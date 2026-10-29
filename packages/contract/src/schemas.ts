@@ -741,12 +741,24 @@ export const isClosed = (issue: Pick<Issue, "status" | "closedAt">) =>
 
 // The API sets syncedAt. The blockers come with SetIssueBlockers.
 export const UpsertIssue = Issue.omit({ syncedAt: true, blockers: true }).extend({
+  // The createdAt of the issue in Linear. The API does not store it.
+  createdAt: Timestamp,
   // The keys the issue had before it moved to another team. The API deletes their rows and does not
   // store these keys.
   previousKeys: z.array(IssueKey).default([]),
+  // True when the issue moved in from a team that Watch Tower does not store. Linear keeps the createdAt of
+  // the issue after the move, so the API decides sightable by the updatedAt. The API does not store it.
+  movedIn: z.boolean().default(false),
 });
 
 export const UpsertIssues = z.array(UpsertIssue);
+
+// The query of PUT /issues. fetchStartedAt: when the sync started to get all the issues from Linear. The first
+// PUT /issues sets the first sync to the earlier of fetchStartedAt and the time of the PUT.
+export const UpsertIssuesQuery = z.object({ fetchStartedAt: Timestamp.optional() });
+
+// The keys of the issues that Linear deleted or moved out of the teams. The API deletes their rows.
+export const RemoveIssues = z.array(IssueKey);
 
 // One "blocks" relation: blocker blocks issue.
 // The sync sends no title: the API reads it from the synced issues.

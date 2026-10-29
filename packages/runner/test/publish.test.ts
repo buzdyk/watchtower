@@ -210,31 +210,6 @@ describe("publish of a draft", () => {
     expect(state.pending).toEqual([]);
   });
 
-  it("moves the root to Todo when it has no doc", async () => {
-    const { linear, publish } = setup(drafted({ docs: [draftDoc({ ref: "WT-14" })] }));
-    await publish();
-    expect(linear.setStatus.mock.calls).toEqual([
-      ["WT-14", "Todo"],
-      ["WT-12", "Todo"],
-    ]);
-  });
-
-  it("moves the root once, with no false drift, when step 5 fails after the move of a root with no doc", async () => {
-    const { fake, linear, state, click, publish } = setup(drafted({ docs: [draftDoc({ ref: "WT-14" })] }));
-    fake.drafts.published.mockRejectedValueOnce(new Error("HTTP 503"));
-    await publish();
-    expect(state.draft.publishFailure).toMatchObject({ step: "complete" });
-
-    click("w2");
-    await publish();
-    expect(state.draft.publishFailure).toBeNull();
-    expect(state.draft.completedAt).not.toBeNull();
-    expect(linear.setStatus.mock.calls).toEqual([
-      ["WT-14", "Todo"],
-      ["WT-12", "Todo"],
-    ]);
-  });
-
   it("writes the spec of an issue In Progress or Done, and keeps its status", async () => {
     const start = drafted({ docs: [draftDoc({ ref: "WT-12", markdown: spec }), draftDoc({ ref: "WT-13" }), draftDoc({ ref: "WT-14" })] });
     const { fake, linear, state, issues, publish } = setup(start);
@@ -248,30 +223,6 @@ describe("publish of a draft", () => {
     expect(state.draft.docs.every((d) => d.publishedAt !== null)).toBe(true);
     expect(state.draft.completedAt).not.toBeNull();
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", error: null });
-  });
-
-  it("keeps a root In Progress with no doc, and reads no false drift on a retry", async () => {
-    const { fake, linear, state, issues, click, publish } = setup(drafted({ docs: [draftDoc({ ref: "WT-14" })] }));
-    issues.set("WT-12", { ...issues.get("WT-12")!, status: "In Progress" });
-    fake.drafts.published.mockRejectedValueOnce(new Error("HTTP 503"));
-    await publish();
-    expect(state.draft.publishFailure).toMatchObject({ step: "complete" });
-
-    click("w2");
-    await publish();
-    expect(state.draft.publishFailure).toBeNull();
-    expect(state.draft.completedAt).not.toBeNull();
-    expect(linear.setStatus.mock.calls).toEqual([["WT-14", "Todo"]]);
-    expect(issues.get("WT-12")!.status).toBe("In Progress");
-  });
-
-  it("writes nothing when the root changed in Linear and the draft has no doc", async () => {
-    const { fake, linear, state, issues, publish } = setup(drafted({ docs: [] }));
-    issues.set("WT-12", { ...issues.get("WT-12")!, description: "Edited in Linear.", updatedAt: later });
-    await publish();
-    expect(state.draft.publishFailure).toMatchObject({ step: "check", changed: ["WT-12"] });
-    expect(linear.setStatus).not.toHaveBeenCalled();
-    expect(fake.runs.update).not.toHaveBeenCalled();
   });
 
   it("goes on from step 3 after a failure there: no second issue, each description written once", async () => {
@@ -489,6 +440,24 @@ describe("publish of a draft", () => {
     expect(state.draft.publishFailure).toMatchObject({ step: "check", changed: ["WT-12"] });
     expect(state.draft.completedAt).toBeNull();
     expect(linear.setDescription.mock.calls.filter(([key]) => key === "WT-12")).toHaveLength(1);
+  });
+
+  it("stops the retry at the check when someone edits an issue in Linear after the write", async () => {
+    const { linear, state, issues, click, publish } = setup();
+    linear.setBlockedBy.mockRejectedValueOnce(new Error("HTTP 503"));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "relate", ref: "new-a", changed: [] });
+
+    // Someone edits WT-12 in Linear after the write of the first click.
+    issues.set("WT-12", { ...issues.get("WT-12")!, description: "Edited in Linear.", updatedAt: later });
+    linear.setBlockedBy.mockClear();
+    linear.setStatus.mockClear();
+    click("w2");
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "check", changed: ["WT-12"] });
+    expect(state.draft.completedAt).toBeNull();
+    expect(linear.setBlockedBy).not.toHaveBeenCalled();
+    expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
   it("does not read the issue of a create doc as a change after a later run took the draft and the doc is saved again", async () => {
@@ -898,8 +867,10 @@ describe("sync after a publish", () => {
         description: i.description,
         prs: [],
         closedAt: null,
+        createdAt: i.updatedAt,
         updatedAt: i.updatedAt,
       })),
+      gone: [],
       next: null,
     }));
     const stop = new AbortController();
@@ -919,6 +890,7 @@ describe("sync after a publish", () => {
     await vi.waitFor(() =>
       expect(fake.issues.upsert).toHaveBeenCalledWith(
         expect.arrayContaining([expect.objectContaining({ key: "WT-12", status: "Todo" })]),
+        expect.anything(),
       ),
     );
     await end();
@@ -939,6 +911,7 @@ describe("sync after a publish", () => {
     await vi.waitFor(() =>
       expect(fake.issues.upsert).toHaveBeenCalledWith(
         expect.arrayContaining([expect.objectContaining({ key: "WT-12", status: "Todo" })]),
+        expect.anything(),
       ),
     );
     await end();
@@ -1058,14 +1031,47 @@ describe("changedIssues", () => {
     expect(changedIssues(d, epic())).toEqual([]);
   });
 
-  it("does not check a member whose doc has a write or a publish", () => {
-    const d = drafted({
-      docs: [draftDoc({ ref: "WT-12", writtenAt: later }), draftDoc({ ref: "WT-13", action: "cancel", publishedAt: later })],
+  describe("a member whose doc has a write or a publish", () => {
+    const written = textHash({ title: epic()[0]!.title, description: spec });
+    // The draft after a write of WT-12 and a move of WT-13. hash: the hash that the write of WT-12 gave.
+    const d = (hash: string | null = written) =>
+      drafted({
+        members: epic().map((i) => (i.key === "WT-12" ? { ...epicMember(i), textHash: hash ?? textHash(i) } : epicMember(i))),
+        docs: [
+          draftDoc({ ref: "WT-12", markdown: spec, writtenAt: later }),
+          draftDoc({ ref: "WT-13", action: "cancel", markdown: "", publishedAt: later }),
+        ],
+      });
+
+    it("does not count a member with the text of the write, also with a new relation or status", () => {
+      expect(changedIssues(d(), now("WT-12", { description: spec }))).toEqual([]);
+      expect(changedIssues(d(), now("WT-12", { description: spec, status: "Todo" }))).toEqual([]);
     });
-    const epicNow = now("WT-12", { title: "Written by the publish" }).map((i) =>
-      i.key === "WT-13" ? { ...i, status: "Canceled", description: "", updatedAt: later } : i,
-    );
-    expect(changedIssues(d, epicNow)).toEqual([]);
+
+    it.each([
+      ["title", { description: spec, title: "Edited in Linear" }],
+      ["description", { description: "Edited in Linear." }],
+    ])("counts a member whose %s someone edited after the write", (_name, over) => {
+      expect(changedIssues(d(), now("WT-12", over))).toEqual(["WT-12"]);
+    });
+
+    // The write gave no hash: the member keeps the hash of the read, and the text of the write differs from it.
+    it("counts a member whose write gave no hash", () => {
+      expect(changedIssues(d(null), now("WT-12", { description: spec }))).toEqual(["WT-12"]);
+    });
+
+    it("does not count a cancel doc with a publish whose issue is Canceled with the same text", () => {
+      expect(changedIssues(d(), now("WT-13", { status: "Canceled" }).map((i) => (i.key === "WT-12" ? { ...i, description: spec } : i)))).toEqual([]);
+    });
+
+    it("does not check a member with no hash", () => {
+      const old = d();
+      old.members = old.members.map((m) => ({ ...m, textHash: null }));
+      const epicNow = now("WT-12", { title: "Written by the publish" }).map((i) =>
+        i.key === "WT-13" ? { ...i, status: "Canceled", description: "", updatedAt: later } : i,
+      );
+      expect(changedIssues(old, epicNow)).toEqual([]);
+    });
   });
 
   it("counts a member with no hash whose updatedAt moved, and takes the later of the member and the doc", () => {

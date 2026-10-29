@@ -376,7 +376,9 @@ export const issues = pgTable(
     closedAt: timestamptz("closed_at"),
     updatedAt: timestamptz("updated_at").notNull(),
     syncedAt: timestamptz("synced_at").notNull(),
-    // True: the issue came after the first sync, or its status changed after it, so it can become a sighting.
+    // True: the issue can become a sighting. Linear created it after the first sync started. Or it moved in from a
+    // team that Watch Tower does not store, and Linear changed it after the first sync started. Or a change after the
+    // first sync gave it another status.
     sightable: boolean("sightable").notNull().default(false),
   },
   (t) => [index("issues_status_idx").on(t.status), index("issues_updated_at_idx").on(t.updatedAt)],
@@ -476,7 +478,7 @@ export const suggestions = pgTable(
   (t) => [index("suggestions_watch_idx").on(t.watchId), uniqueIndex("suggestions_tool_call_idx").on(t.toolCallId)],
 );
 
-// One row: when the API stored the first issues. Issues that come after it can become sightings.
+// One row: when the first sync started. Issues that Linear creates after it can become sightings.
 export const issueSync = pgTable("issue_sync", {
   id: integer("id").primaryKey(),
   firstSyncAt: timestamptz("first_sync_at").notNull(),

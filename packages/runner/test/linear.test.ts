@@ -6,6 +6,7 @@ const node = {
   previousIdentifiers: [],
   title: "Ship it",
   description: null,
+  createdAt: "2026-10-05T00:00:00.000Z",
   updatedAt: "2026-10-06T00:00:00.000Z",
   completedAt: null,
   canceledAt: null,
@@ -113,7 +114,12 @@ describe("listIssues", () => {
     });
     expect(body.query).toContain("includeArchived: true");
     expect(body.query).toContain("previousIdentifiers");
-    expect(res).toEqual({ issues: [expect.objectContaining({ key: "WT-5" })], next: "c2" });
+    expect(body.query).toContain("createdAt");
+    expect(res).toEqual({
+      issues: [expect.objectContaining({ key: "WT-5", createdAt: "2026-10-05T00:00:00.000Z" })],
+      gone: [],
+      next: "c2",
+    });
   });
 
   it("asks for all the issues without a cursor, and gives no next page after the last one", async () => {
@@ -123,9 +129,74 @@ describe("listIssues", () => {
 
     expect(requests[0]!.body.variables).toEqual({ filter: { team: { key: { in: ["WT"] } } }, after: null });
     expect(res.next).toBeNull();
+    expect(res.gone).toEqual([]);
   });
 
-  it("keeps an archived issue and skips a deleted one", async () => {
+  it("gives the keys with a team prefix of the deleted issues of the teams, since the cursor", async () => {
+    stubFetch(
+      page([
+        node,
+        { ...node, identifier: "WT-7", previousIdentifiers: ["NS-2", "XY-1", "WT-3"], trashed: true },
+        { ...node, identifier: "NS-8", previousIdentifiers: ["AB2-3"], team: { key: "NS" }, trashed: true },
+      ]),
+    );
+
+    const res = await createLinear("lin_api_test").listIssues({
+      teams: ["NS", "WT"],
+      updatedSince: "2026-10-01T00:00:00.000Z",
+      after: null,
+    });
+
+    expect(res.issues.map((i) => i.key)).toEqual(["WT-5"]);
+    expect(res.gone).toEqual(["WT-7", "NS-2", "WT-3", "NS-8"]);
+  });
+
+  it("goes on to the issues of the other teams after the last page of the teams, since the cursor", async () => {
+    stubFetch(page([node], { hasNextPage: false, endCursor: "c2" }));
+
+    const res = await createLinear("lin_api_test").listIssues({ teams: ["WT"], updatedSince: "2026-10-01T00:00:00.000Z", after: "c1" });
+
+    expect(res.next).toBe("moved:");
+  });
+
+  it("gives the keys with a team prefix of the issues that moved out, with only their previous keys", async () => {
+    const requests = stubFetch(
+      page(
+        [
+          { previousIdentifiers: ["WT-8", "AB2-3", "NS-4"] },
+          { previousIdentifiers: ["XY-1", "AB2-3"] },
+          { previousIdentifiers: [] },
+        ],
+        { hasNextPage: true, endCursor: "m2" },
+      ),
+    );
+    const linear = createLinear("lin_api_test");
+
+    const res = await linear.listIssues({ teams: ["NS", "WT"], updatedSince: "2026-10-01T00:00:00.000Z", after: "moved:" });
+
+    const [{ body }] = requests as [(typeof requests)[0]];
+    expect(body.variables).toEqual({
+      filter: { team: { key: { nin: ["NS", "WT"] } }, updatedAt: { gte: "2026-10-01T00:00:00.000Z" } },
+      after: null,
+    });
+    expect(body.query).toContain("includeArchived: true");
+    expect(body.query).toMatch(/nodes \{ previousIdentifiers \}/);
+    expect(res).toEqual({ issues: [], gone: ["WT-8", "NS-4"], next: "moved:m2" });
+  });
+
+  it("asks for the next page of the other teams, and gives no next page after the last one", async () => {
+    const requests = stubFetch(page([{ previousIdentifiers: ["WT-1", "NS-1"] }], { hasNextPage: false, endCursor: "m3" }));
+
+    const res = await createLinear("lin_api_test").listIssues({ teams: ["WT"], updatedSince: "2026-10-01T00:00:00.000Z", after: "moved:m2" });
+
+    expect(requests[0]!.body.variables).toEqual({
+      filter: { team: { key: { nin: ["WT"] } }, updatedAt: { gte: "2026-10-01T00:00:00.000Z" } },
+      after: "m2",
+    });
+    expect(res).toEqual({ issues: [], gone: ["WT-1"], next: null });
+  });
+
+  it("keeps an archived issue and skips a deleted one, with no gone keys without a cursor", async () => {
     const requests = stubFetch(
       page([
         { ...node, identifier: "WT-6", trashed: false },
@@ -138,6 +209,7 @@ describe("listIssues", () => {
 
     expect(requests[0]!.body.query).toMatch(/\btrashed\b/);
     expect(res.issues.map((i) => i.key)).toEqual(["WT-6", "WT-5"]);
+    expect(res.gone).toEqual([]);
   });
 
   it("throws when Linear sends errors", async () => {

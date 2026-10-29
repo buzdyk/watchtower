@@ -260,11 +260,27 @@ export function draftRoutes(db: Api) {
         // The issue that the publish made for a "new-" doc: a second doc of its key would write it twice.
         const holder = docs.find((d) => NewRef.safeParse(d.ref).success && d.linearKey === input.ref);
         if (holder) throw invalid("ref", `${input.ref} is the issue of ${holder.ref}: save ${holder.ref}`);
+        // A blocker by its Linear key is the "new-" doc of that issue: the checks count both refs as one.
+        const docOf = new Map(docs.flatMap((d) => (NewRef.safeParse(d.ref).success && d.linearKey ? [[d.linearKey, d.ref]] : [])));
+        const mapped = (refs: string[]) => [...new Set(refs.map((ref) => docOf.get(ref) ?? ref))];
+        // The publish relates no canceled issue: a cancel has no blockers.
+        const blockedBy = input.action === "cancel" ? [] : mapped(input.blockedBy);
         const known = new Set([...draft.members.map((m) => m.key), ...docs.map((d) => d.ref), input.ref]);
-        const unknown = input.blockedBy.filter((ref) => !known.has(ref));
+        const unknown = blockedBy.filter((ref) => !known.has(ref));
         if (unknown.length) throw invalid("blockedBy", `not in the draft: ${unknown.join(", ")}`);
-        const edges = new Map(docs.map((d) => [d.ref, d.blockedBy]));
-        edges.set(input.ref, input.blockedBy);
+        // The publish relates no issue to a canceled issue.
+        const canceled = blockedBy.filter((ref) => ref !== input.ref && docs.find((d) => d.ref === ref)?.action === "cancel");
+        if (canceled.length) {
+          const refs = canceled.length === 1 ? `${canceled[0]} is` : `${canceled.slice(0, -1).join(", ")} and ${canceled.at(-1)} are`;
+          throw invalid("blockedBy", `${refs} canceled`);
+        }
+        // A cancel doc has no edges, also an old row with blockers.
+        const edges = new Map(docs.map((d) => [d.ref, d.action === "cancel" ? [] : mapped(d.blockedBy)]));
+        edges.set(input.ref, blockedBy);
+        if (input.action === "cancel") {
+          const blocked = [...edges].filter(([ref, refs]) => ref !== input.ref && refs.includes(input.ref)).map(([ref]) => ref);
+          if (blocked.length) throw invalid("ref", `${input.ref} blocks ${blocked.join(", ")}`);
+        }
         const cycle = findCycle(edges);
         if (cycle) throw invalid("blockedBy", `a cycle: ${cycle.join(" -> ")}`);
 
@@ -274,7 +290,7 @@ export function draftRoutes(db: Api) {
           action: input.action,
           title: input.title,
           markdown,
-          blockedBy: input.blockedBy,
+          blockedBy,
           problems: input.action === "cancel" ? [] : checkSpec(markdown),
           // A write of the publish to the issue is later than the read of the run.
           linearUpdatedAt: later(member?.updatedAt ?? null, existing?.linearUpdatedAt ?? null),

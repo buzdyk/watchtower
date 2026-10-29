@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import type { HookCallback, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   ApiRequestError,
@@ -25,7 +26,9 @@ import {
   patientClient,
   SUPERVISOR_CONTRACT,
   SUPERVISOR_NO_HEARTBEAT,
+  SUPERVISOR_STOP_WAITS,
   SUPERVISOR_STOPPED,
+  stopOnSignals,
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { assistant, fakeClient, init, question, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
@@ -58,7 +61,10 @@ const opsRun = (over: Partial<Run> = {}) =>
   run({ id: "ops1", watchId: "wops", issue: null, kind: "ops", opsAction: "up", status: "running", ...over });
 const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
 
-async function setup(turns: Turn[], over: { exec?: Parameters<typeof fakeExec>[0]; now?: () => number; probe?: Client } = {}) {
+async function setup(
+  turns: Turn[],
+  over: { exec?: Parameters<typeof fakeExec>[0]; now?: () => number; probe?: Client; heartbeatMs?: number } = {},
+) {
   const { fake, client, lease } = fakeClient();
   const exec = fakeExec(over.exec);
   const cwd = await tempCheckout();
@@ -75,6 +81,7 @@ async function setup(turns: Turn[], over: { exec?: Parameters<typeof fakeExec>[0
     log,
     ...(over.now ? { now: over.now } : {}),
     ...(over.probe ? { probe: over.probe } : {}),
+    ...(over.heartbeatMs ? { heartbeatMs: over.heartbeatMs } : {}),
   });
   return { fake, client, lease, exec, cwd, supervisor, calls: q.calls, log };
 }
@@ -347,6 +354,89 @@ describe("the supervisor", () => {
     await settled();
     await s.supervisor.stop();
     expect(release).toBeDefined();
+    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED);
+  });
+
+  it("waits on a stop for the op_execute in progress, with the heartbeat, then aborts the query and interrupts the run", async () => {
+    let aborted = false;
+    const s = await setup(
+      [
+        async function* ({ options, call }) {
+          yield init("sdk-ops");
+          options.abortController!.signal.addEventListener("abort", () => (aborted = true));
+          await call(OP_EXECUTE);
+          await new Promise<void>((resolve) => options.abortController!.signal.addEventListener("abort", () => resolve()));
+          throw new Error("aborted");
+        },
+      ],
+      { heartbeatMs: 1 },
+    );
+    const real = s.exec.exec.getMockImplementation()!;
+    let finish!: () => void;
+    s.exec.exec.mockImplementation(async (file, args, o) => {
+      if ([file, ...args].join(" ") !== "make up") return real(file, args, o);
+      await new Promise<void>((resolve) => (finish = resolve));
+      return { exitCode: 0, output: "make up: ok\n" };
+    });
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await s.supervisor.tick();
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    let stopped = false;
+    const stop = s.supervisor.stop().then(() => (stopped = true));
+    const beats = s.fake.runs.heartbeat.mock.calls.length;
+    await vi.waitFor(() => expect(s.fake.runs.heartbeat.mock.calls.length).toBeGreaterThan(beats + 2));
+    expect(stopped).toBe(false);
+    expect(aborted).toBe(false);
+    expect(s.fake.runs.interrupt).not.toHaveBeenCalled();
+    finish();
+    await stop;
+    expect(aborted).toBe(true);
+    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED);
+  });
+
+  it("a stop while start awaits the first heartbeat interrupts the run and runs no command", async () => {
+    const s = await setup([
+      async function* ({ call }) {
+        yield init("sdk-ops");
+        await call(OP_EXECUTE);
+        yield result();
+      },
+    ]);
+    let release!: () => void;
+    s.fake.runs.heartbeat.mockImplementationOnce(() => new Promise<Run>((resolve) => (release = () => resolve(opsRun()))));
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await s.supervisor.tick();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    const stop = s.supervisor.stop();
+    release();
+    await stop;
+    expect(s.calls).toHaveLength(0);
+    expect(s.exec.lines()).not.toContain("make up");
+    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED);
+  });
+
+  it("a stop while resume changes the run to running interrupts the run, and the answer stays pending", async () => {
+    const s = await setup([
+      async function* ({ call }) {
+        yield init("sdk-ops");
+        await call(OP_EXECUTE);
+        yield result();
+      },
+    ]);
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
+    s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(GO_ON)]));
+    s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
+    s.fake.runs.get.mockResolvedValue(opsRun({ status: "waiting", sdkSessionId: "sdk-ops" }));
+    let release!: () => void;
+    s.fake.runs.update.mockImplementationOnce(() => new Promise<Run>((resolve) => (release = () => resolve(opsRun()))));
+    await s.supervisor.tick();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    const stop = s.supervisor.stop();
+    release();
+    await stop;
+    expect(s.calls).toHaveLength(0);
+    expect(s.exec.lines()).not.toContain("make up");
+    expect(s.fake.wakeups.ack).not.toHaveBeenCalled();
     expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED);
   });
 
@@ -1068,5 +1158,21 @@ describe("patientClient", () => {
     for (const status of [502, 503, 504]) expect(noAnswer(new ApiRequestError(status, null))).toBe(true);
     for (const status of [400, 404, 409, 500]) expect(noAnswer(new ApiRequestError(status, null))).toBe(false);
     expect(noAnswer(new Error("Invalid input"))).toBe(false);
+  });
+});
+
+describe("stopOnSignals", () => {
+  it("stops once on the first signal, and only logs on a signal again", () => {
+    const signals = new EventEmitter();
+    const stop = vi.fn();
+    const log = vi.fn();
+    stopOnSignals(signals, stop, log);
+    signals.emit("SIGTERM");
+    signals.emit("SIGINT");
+    signals.emit("SIGTERM");
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls).toEqual([[SUPERVISOR_STOP_WAITS], [SUPERVISOR_STOP_WAITS]]);
+    expect(signals.listenerCount("SIGTERM")).toBe(1);
+    expect(signals.listenerCount("SIGINT")).toBe(1);
   });
 });
