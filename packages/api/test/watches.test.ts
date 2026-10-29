@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runs, watches } from "../src/db/schema.ts";
-import { agentRun, decisionInput, issueInput, questionInput, scopingWatchWithoutIssue, setup } from "./helpers.ts";
+import { agentRun, decisionInput, issueInput, questionInput, scopingWatchWithoutIssue, setup, syncTodo } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -57,6 +57,7 @@ describe("watches", () => {
 
   it("starts a watch on an issue with an implementation run, and not without an issue", async () => {
     const { call, client } = await setup();
+    await syncTodo(client);
     const { run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     expect(run).toMatchObject({ issue: "WT-1", kind: "implementation" });
 
@@ -71,6 +72,7 @@ describe("watches", () => {
     const { client } = await setup();
     const { watch, run } = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(run.id, { status: "done" });
+    await syncTodo(client);
     const dev = await client.runs.create({ watchId: watch.id, kind: "implementation" });
     await client.runs.update(dev.id, { status: "running" });
     const beat = await client.runs.heartbeat(dev.id);
@@ -84,6 +86,7 @@ describe("watches", () => {
     const { client } = await setup();
     const first = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(first.run.id, { status: "done" });
+    await syncTodo(client);
     const dev = await client.runs.create({ watchId: first.watch.id, kind: "implementation" });
     const other = await client.watches.create({ prompt: "Explore" });
     await client.runs.update(dev.id, { status: "done" });
@@ -323,6 +326,7 @@ describe("mark a watch done", () => {
     const { client, watch, run } = await withRun();
     expect((await client.runs.update(run.id, { status: "done" })).status).toBe("done");
     expect((await client.watches.get(watch.id)).doneAt).toBeNull();
+    await syncTodo(client);
     const next = await client.runs.create({ watchId: watch.id, kind: "implementation" });
     await client.runs.update(next.id, { status: "failed", error: "It broke." });
     const got = await client.watches.get(watch.id);
@@ -853,7 +857,7 @@ describe("start a run in a watch", () => {
     const { client, watch } = await scoped("Scoping");
     expect(await errorOf(client.watches.startRun(watch.id, { kind: "implementation", prompt: "" }))).toMatchObject({
       status: 409,
-      body: { error: "issue WT-1 has not passed scoping: it is Scoping, not Todo or In Progress" },
+      body: { error: "issue WT-1 is Scoping: a dev run needs Todo or In Progress" },
     });
     expect(await client.watches.startRun(watch.id, { kind: "scoping", prompt: "Go on" })).toMatchObject({ kind: "scoping" });
     const other = await setup();
@@ -861,7 +865,7 @@ describe("start a run in a watch", () => {
     await other.client.runs.update(run.id, { status: "done" });
     expect(await errorOf(other.client.watches.startRun(unsynced.id, { kind: "implementation", prompt: "" }))).toMatchObject({
       status: 409,
-      body: { error: "issue WT-2 has not passed scoping: it is not synced, not Todo or In Progress" },
+      body: { error: "issue WT-2 is not synced: a dev run needs Todo or In Progress" },
     });
     expect((await other.client.watches.get(unsynced.id)).issueStatus).toBeNull();
   });
@@ -870,7 +874,7 @@ describe("start a run in a watch", () => {
     const { client, watch } = await scoped("");
     expect(await errorOf(client.watches.startRun(watch.id, { kind: "implementation", prompt: "" }))).toMatchObject({
       status: 409,
-      body: { error: "issue WT-1 has not passed scoping: it is unknown, not Todo or In Progress" },
+      body: { error: "issue WT-1 is unknown: a dev run needs Todo or In Progress" },
     });
   });
 
@@ -921,5 +925,84 @@ describe("start a run in a watch", () => {
     const { call, watch } = await scoped();
     expect((await call("POST", "/watches/missing/runs", { kind: "implementation", prompt: "" })).status).toBe(404);
     expect((await call("POST", `/watches/${watch.id}/runs`, { kind: "review", prompt: "" })).status).toBe(400);
+  });
+});
+
+// Each start of a dev run by the user needs the issue in Todo or In Progress: POST /watches/:id/runs, POST /runs
+// and POST /watches. The other kinds start on an issue in any status.
+describe("the status gate of a dev run", () => {
+  const refused = (issue: string, status: string) => ({
+    status: 409,
+    body: { error: `issue ${issue} is ${status}: a dev run needs Todo or In Progress` },
+  });
+
+  // A watch on WT-1 whose scoping run ended, with the issue in the status, or not synced for null.
+  async function scopedWatch(status: string | null) {
+    const ctx = await setup();
+    if (status !== null) await ctx.client.issues.upsert([issueInput({ status })]);
+    const { watch, run } = await ctx.client.watches.create({ issue: "WT-1" });
+    await ctx.client.runs.update(run.id, { status: "done" });
+    return { ...ctx, watch };
+  }
+
+  for (const route of ["POST /watches/:id/runs", "POST /runs"] as const) {
+    const start = (call: Awaited<ReturnType<typeof setup>>["call"], watchId: string, kind = "implementation") =>
+      route === "POST /runs"
+        ? call("POST", "/runs", { watchId, kind })
+        : call("POST", `/watches/${watchId}/runs`, { kind, prompt: "" });
+
+    for (const status of ["Todo", "In Progress"]) {
+      it(`${route} queues a dev run on an issue in ${status}`, async () => {
+        const { call, watch } = await scopedWatch(status);
+        expect(await start(call, watch.id)).toMatchObject({ status: 201, body: { kind: "implementation", status: "queued" } });
+      });
+    }
+
+    for (const [status, shown] of [["Scoping", "Scoping"], [null, "not synced"]] as const) {
+      it(`${route} returns 409 for a dev run on an issue that is ${shown}, and writes no run`, async () => {
+        const { call, client, watch } = await scopedWatch(status);
+        expect(await start(call, watch.id)).toEqual(refused("WT-1", shown));
+        expect((await client.watches.get(watch.id)).runs.map((r) => r.kind)).toEqual(["scoping"]);
+      });
+    }
+  }
+
+  it("POST /runs starts a scoping, handoff or merge run on an issue that is not synced", async () => {
+    const { client, watch } = await scopedWatch(null);
+    for (const kind of ["scoping", "handoff", "merge"] as const) {
+      const run = await client.runs.create({ watchId: watch.id, kind, prompt: "Go on" });
+      expect(run).toMatchObject({ kind, status: "queued" });
+      await client.runs.update(run.id, { status: "done" });
+    }
+  });
+
+  for (const status of ["Todo", "In Progress"]) {
+    it(`POST /watches starts a watch with a dev run on an issue in ${status}`, async () => {
+      const { call, client } = await setup();
+      await client.issues.upsert([issueInput({ status })]);
+      expect(await call("POST", "/watches", { issue: "WT-1", kind: "implementation" })).toMatchObject({
+        status: 201,
+        body: { watch: { issue: "WT-1" }, run: { kind: "implementation", status: "queued" } },
+      });
+    });
+  }
+
+  for (const [status, shown] of [["Scoping", "Scoping"], [null, "not synced"]] as const) {
+    it(`POST /watches returns 409 for a dev run on an issue that is ${shown}, and writes no watch and no run`, async () => {
+      const { call, client } = await setup();
+      if (status !== null) await client.issues.upsert([issueInput({ status })]);
+      expect(await call("POST", "/watches", { issue: "WT-1", kind: "implementation" })).toEqual(refused("WT-1", shown));
+      expect(await client.watches.list()).toEqual([]);
+      expect(await client.runs.list()).toEqual([]);
+    });
+  }
+
+  it("POST /watches starts a watch with a scoping, handoff or merge run, or a chat, on an issue that is not synced", async () => {
+    const { client } = await setup();
+    for (const [i, kind] of (["scoping", "handoff", "merge"] as const).entries()) {
+      const { run } = await client.watches.create({ issue: `WT-${i + 1}`, kind });
+      expect(run).toMatchObject({ kind, status: "queued" });
+    }
+    expect((await client.watches.create({ prompt: "Look", kind: "chat" })).run).toMatchObject({ kind: "chat" });
   });
 });

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CreateActivity } from "@watchtower/contract";
 import { parseRetentionDays } from "../src/routes/activity.ts";
-import { agentRun, setup } from "./helpers.ts";
+import { agentRun, setup, syncTodo } from "./helpers.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -61,6 +61,7 @@ describe("run activity", () => {
     const first = await agentRun(client, "WT-1");
     const other = await agentRun(client, "WT-2");
     await client.runs.update(first.id, { status: "done" });
+    await syncTodo(client);
     const second = (await client.runs.create({ watchId: first.watchId, kind: "implementation" }));
     await client.runs.addActivity(first.id, toolCall({ at: "2026-10-26T09:00:00.000Z" }));
     await client.runs.addActivity(second.id, toolCall({ at: "2026-10-26T09:00:01.000Z" }));

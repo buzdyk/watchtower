@@ -1102,7 +1102,7 @@ describe("bulk actions", () => {
     const user = setupUser(signal);
     const client = fakeClient({ inProgress: async () => scoping() });
     client.watches.startRun.mockImplementation(async (id) => {
-      if (id === "w2") throw new ApiRequestError(409, { error: "issue WT-2 has not passed scoping: it is Scoping, not Todo or In Progress" });
+      if (id === "w2") throw new ApiRequestError(409, { error: "issue WT-2 is Scoping: a dev run needs Todo or In Progress" });
       return run({ id: `r-${id}`, watchId: id, kind: "implementation" });
     });
     const v = view(client, "/watches/scoping");
@@ -1115,7 +1115,7 @@ describe("bulk actions", () => {
     }
     const alert = await v.findByRole("alert");
     expect(alert).toHaveTextContent("Started dev on 2 watches.");
-    expect(alert).toHaveTextContent("Failed: WT-2: issue WT-2 has not passed scoping");
+    expect(alert).toHaveTextContent("Failed: WT-2: issue WT-2 is Scoping: a dev run needs Todo or In Progress");
     expect(cardLabels(v.getAllByRole("article"))).toEqual(["WT-2 watch"]);
     expect(v.getByRole("checkbox", { name: "Select WT-2" })).toBeChecked();
     expect(v.getByText("1 selected")).toBeInTheDocument();

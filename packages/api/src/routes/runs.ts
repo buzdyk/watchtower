@@ -27,7 +27,7 @@ import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, valida
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { addWakeup } from "./wakeups.ts";
-import { doneBlocker, isChat, isOps, requireNotDone, requireWatch } from "./watches.ts";
+import { doneBlocker, isChat, isOps, requireDevStatus, requireNotDone, requireWatch } from "./watches.ts";
 
 // The statuses of an active run. See activeRunStatuses.
 export const active = activeRunStatuses;
@@ -231,9 +231,15 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
   return new Hono()
     .post("/", async (c) => {
       const input = await readBody(c, CreateRun);
-      const row = await db.write(async (tx) =>
-        insertRun(tx, await requireWatch(tx, input.watchId), input.kind, input.prompt, input.baseSha),
-      );
+      // A dev run needs an issue in DEV_STATUSES. A watch without an issue gets the 400 of insertRun.
+      const row = await db.write(async (tx) => {
+        const watch = await requireWatch(tx, input.watchId);
+        if (input.kind === "implementation" && watch.issue) {
+          requireNotDone(watch);
+          await requireDevStatus(tx, watch.issue);
+        }
+        return insertRun(tx, watch, input.kind, input.prompt, input.baseSha);
+      });
       return c.json(row satisfies Run, 201);
     })
     .get("/", async (c) => {

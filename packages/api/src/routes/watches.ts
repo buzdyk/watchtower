@@ -255,18 +255,26 @@ async function issueStatus(store: Reader, issue: string | null): Promise<string 
   return (await first(store.select({ status: issues.status }).from(issues).where(eq(issues.key, issue)).limit(1)))?.status ?? null;
 }
 
-// A run that the user starts in the watch. A dev run needs an issue in DEV_STATUSES: the issue has passed
-// scoping, or an earlier dev run moved it to In Progress. insertRun refuses a watch with an active run.
+// Throws 409 when the issue is not in DEV_STATUSES: the issue has not passed scoping, and no earlier dev run
+// moved it to In Progress. Each start of a dev run by the user calls it: POST /watches/:id/runs, POST /runs
+// and POST /watches. insertRun and startWatch do not: the Dev link of an extraction starts a dev run on an
+// issue that is not synced yet.
+export async function requireDevStatus(store: Reader, issue: string): Promise<void> {
+  const status = await issueStatus(store, issue);
+  if (!status || !DEV_STATUSES.includes(status)) {
+    throw conflict(`issue ${issue} is ${status === null ? "not synced" : status || "unknown"}: a dev run needs ${DEV_STATUSES.join(" or ")}`);
+  }
+}
+
+// A run that the user starts in the watch. A dev run needs an issue in DEV_STATUSES (requireDevStatus).
+// insertRun refuses a watch with an active run.
 async function startRun(store: Store, id: string, input: { kind: StartKind; prompt: string }): Promise<Run> {
   const watch = await requireWatch(store, id);
   requireNotDone(watch);
   await requireChatFits(store, watch, input.kind);
   if (input.kind === "implementation") {
     if (!watch.issue) throw conflict("a dev run needs a watch with an issue");
-    const status = await issueStatus(store, watch.issue);
-    if (!status || !DEV_STATUSES.includes(status)) {
-      throw conflict(`issue ${watch.issue} has not passed scoping: it is ${status === null ? "not synced" : status || "unknown"}, not ${DEV_STATUSES.join(" or ")}`);
-    }
+    await requireDevStatus(store, watch.issue);
   }
   return insertRun(store, watch, input.kind, input.prompt);
 }
@@ -331,10 +339,13 @@ export type WatchRouteOptions = {
 
 export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_DAYS }: WatchRouteOptions = {}) {
   return new Hono()
-    // Starts the watch and its first run in one transaction.
+    // Starts the watch and its first run in one transaction. A dev run needs an issue in DEV_STATUSES.
     .post("/", async (c) => {
       const input = await readBody(c, CreateWatch);
-      const started = await db.write((tx) => startWatch(tx, input));
+      const started = await db.write(async (tx) => {
+        if (input.kind === "implementation" && input.issue) await requireDevStatus(tx, input.issue);
+        return startWatch(tx, input);
+      });
       return c.json(started satisfies StartedWatch, 201);
     })
     .get("/", async (c) => {

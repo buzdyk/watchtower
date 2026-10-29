@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { INTERRUPT_LIMIT, type Client, type PutRunStack } from "@watchtower/contract";
-import { setup, startRun } from "./helpers.ts";
+import { setup, startRun, syncTodo } from "./helpers.ts";
 
 const report = (over: Partial<PutRunStack> = {}): PutRunStack => ({
   project: "watchtower-wt-157",
@@ -237,6 +237,7 @@ describe("run stacks", () => {
     // A second run in the watch of the run, in the same worktree.
     async function nextRun(client: Client, run: { id: string; watchId: string; worktree: string | null }) {
       await client.runs.update(run.id, { status: "done" });
+      await syncTodo(client);
       const next = await client.runs.create({ watchId: run.watchId, kind: "implementation" });
       return client.runs.update(next.id, { status: "running", worktree: run.worktree });
     }

@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, type Client, RUN_IS_RUNNING, WAKEUP_NOT_PENDING } from "@watchtower/contract";
-import { agentRun, questionInput, scopingWatchWithoutIssue, setup, startRun } from "./helpers.ts";
+import { agentRun, questionInput, scopingWatchWithoutIssue, setup, startRun, syncTodo } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -15,6 +15,7 @@ describe("runs", () => {
     const { watch } = await client.watches.create({ issue: "WT-1" });
     const first = await client.runs.list();
     await client.runs.update(first[0]!.id, { status: "done" });
+    await syncTodo(client);
 
     const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "implementation" });
     expect(status).toBe(201);
@@ -55,6 +56,7 @@ describe("runs", () => {
 
   it("queues a handoff run in a watch with an issue", async () => {
     const { client } = await setup();
+    await syncTodo(client);
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     await client.runs.update(run.id, { status: "done" });
     const handoff = await client.runs.create({ watchId: watch.id, kind: "handoff" });
@@ -73,6 +75,7 @@ describe("runs", () => {
 
   it("queues a merge run in a watch with an issue", async () => {
     const { client } = await setup();
+    await syncTodo(client);
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     await client.runs.update(run.id, { status: "done" });
     const merge = await client.runs.create({ watchId: watch.id, kind: "merge" });
@@ -81,6 +84,7 @@ describe("runs", () => {
 
   it("keeps the base commit of a merge run that the runner queues, and lets the runner set it", async () => {
     const { client } = await setup();
+    await syncTodo(client);
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     await client.runs.update(run.id, { status: "done" });
     const queued = "a".repeat(40);
@@ -93,6 +97,7 @@ describe("runs", () => {
 
   it("returns 400 for a base commit on a run that is not a merge run, or one that is not a full hash", async () => {
     const { call, client } = await setup();
+    await syncTodo(client);
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     await client.runs.update(run.id, { status: "done" });
     const handoff = await call("POST", "/runs", { watchId: watch.id, kind: "handoff", baseSha: "a".repeat(40) });
@@ -113,6 +118,7 @@ describe("runs", () => {
 
   it("refuses a handoff run while a run of the watch is queued, running, waiting or interrupted", async () => {
     const { client } = await setup();
+    await syncTodo(client);
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     const second = () => errorOf(client.runs.create({ watchId: watch.id, kind: "handoff" }));
     expect(await second()).toMatchObject({ status: 409 });
@@ -233,6 +239,7 @@ describe("runs", () => {
     expect((await startRun(client, "WT-2")).status).toBe("queued");
 
     await client.runs.update(run.id, { status: "failed", error: "worktree exists" });
+    await syncTodo(client);
     const retry = await client.runs.create({ watchId: run.watchId, kind: "implementation" });
     expect(retry.status).toBe("queued");
 
@@ -303,6 +310,7 @@ describe("runs", () => {
 
   it("keeps the base of a dev run that the runner sets", async () => {
     const { client } = await setup();
+    await syncTodo(client);
     const { run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     expect((await client.runs.update(run.id, { base: "greg/wt-7-work" })).base).toBe("greg/wt-7-work");
     expect((await client.runs.get(run.id)).base).toBe("greg/wt-7-work");
