@@ -617,11 +617,12 @@ export function createRunner({
 
   // Holds each queued dev run with two or more open blockers that have a branch, and frees each held run that
   // has fewer. The claim skips a held run, so the claim after this check gets a free run. A check that fails
-  // leaves the run as it is, and the next poll checks it again.
+  // leaves the run as it is, and the next poll checks it again. The check skips a queued run that the runner cannot
+  // read: it cannot read its hold. A newer runner holds it, or the claim of this runner fails it.
   async function holdQueued(): Promise<void> {
     let queued: Run[];
     try {
-      queued = await client.runs.list({ status: "queued" });
+      ({ runs: queued } = await client.runs.listReadable({ status: "queued" }));
     } catch (err) {
       log(`hold check: the runner cannot list the queued runs: ${err}`);
       return;
