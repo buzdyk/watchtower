@@ -178,7 +178,7 @@ describe("runs", () => {
     }
   });
 
-  it("lists newest first, filters by issue, by status and by active, and gets one run", async () => {
+  it("lists newest first, filters by issue and gets one run", async () => {
     const { client } = await setup();
     const first = await startRun(client, "WT-1");
     const second = await startRun(client, "WT-2");
@@ -188,32 +188,6 @@ describe("runs", () => {
     expect((await client.runs.list({ status: "running" })).map((r) => r.id)).toEqual([first.id]);
     expect((await client.runs.list({ issue: "WT-2", status: "running" })).map((r) => r.id)).toEqual([]);
     expect(await client.runs.get(second.id)).toEqual(second);
-    await client.runs.update(second.id, { status: "done" });
-    expect((await client.runs.list({ status: "active" })).map((r) => r.id)).toEqual([first.id]);
-  });
-
-  it("lists each queued, running, waiting and interrupted run for status active, and no failed or done run", async () => {
-    const { client } = await setup();
-    // One active run for each watch and each issue, so each run has its own issue.
-    const queued = await startRun(client, "WT-1");
-    const running = await startRun(client, "WT-2");
-    const waiting = await startRun(client, "WT-3");
-    const interrupted = await startRun(client, "WT-4");
-    const failed = await startRun(client, "WT-5");
-    const done = await startRun(client, "WT-6");
-    await client.runs.update(running.id, { status: "running" });
-    await client.runs.update(waiting.id, { status: "waiting" });
-    await client.runs.update(interrupted.id, { status: "running" });
-    await client.runs.interrupt(interrupted.id, "The runner stopped.");
-    await client.runs.update(failed.id, { status: "failed", error: "It broke." });
-    await client.runs.update(done.id, { status: "done" });
-    const listed = await client.runs.list({ status: "active" });
-    expect(listed.map((r) => [r.id, r.status])).toEqual([
-      [interrupted.id, "interrupted"],
-      [waiting.id, "waiting"],
-      [running.id, "running"],
-      [queued.id, "queued"],
-    ]);
   });
 
   it("returns 404 for an unknown run", async () => {

@@ -233,20 +233,6 @@ const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
 // rateLimitType of the SDK, or null when the runner does not know it.
 type Pause = { since: number; until: number; limit: string | null };
 
-// A wakeup whose run got a 409 on the change to running. seen: the holders of the run at the 409, or null when
-// the runner did not know the active runs then. noted: the chat has the note of the wakeup.
-type Blocked = { run: Pick<Run, "id" | "watchId" | "issue">; seen: string | null; noted: boolean };
-
-// The active runs that can hold the run: the run itself when it is running, and each other run of its watch or
-// of its issue. Each status change sets updatedAt, and a heartbeat does not. Null when no run holds it.
-function holders(r: Blocked["run"], runs: readonly Run[]): string | null {
-  const held = runs
-    .filter((x) => (x.id === r.id ? x.status === "running" : x.watchId === r.watchId || (r.issue !== null && x.issue === r.issue)))
-    .map((x) => `${x.id}:${x.status}:${x.updatedAt}`)
-    .sort();
-  return held.length ? held.join(",") : null;
-}
-
 // The start of the chat note of a failed turn. A turn that put text of the agent in the chat replied, so the
 // note does not say that the agent could not reply.
 function failedTurn(replied: boolean): string {
@@ -354,11 +340,8 @@ export function createRunner({
   // The last line of the hold check of each queued dev run. The same line logs once.
   const holdLines = new Map<string, string>();
   // The answer and chat-reply wakeups whose run cannot run now, by ID: the run is running, or another run
-  // is active. The runner logged them and told the user. A poll skips such a wakeup while the active runs that
-  // can hold its run are the same as at the 409 (holders), so a quiet poll makes no calls for it.
-  const blocked = new Map<string, Blocked>();
-  // The active runs, from the heartbeat check of the last poll. Null when the read failed.
-  let activeRuns: Run[] | null = null;
+  // is active. The runner logged them. True when the chat has the note of the wakeup.
+  const blocked = new Map<string, boolean>();
   // IDs of the answer wakeups whose run has an open question. The runner logged them.
   const answersWait = new Set<string>();
   // IDs of the wakeups whose turn started, and whose ack failed. The prompt of the turn has them, so a poll
@@ -933,28 +916,26 @@ export function createRunner({
         }
         return "done";
       }
-      // The run is running, or another run is active. The wakeup stays pending, and a later poll resumes the
-      // run. A running run with no turn gets no heartbeat: the heartbeat check interrupts it, and its
-      // runner-restarted wakeup goes first. The error of the 409 gives the case, as the watch can change
-      // after the update. One log line for each wakeup, not one for each poll.
-      // A message or an answer of the user also gets one note in the chat, for the 409 that first blocks it. A
-      // batch of answers gets one note. A restart or usage-limit wakeup gets no note: the user sent nothing.
-      // A run that was not running at the read, and is running at the update, had a resume of another runner
-      // between the two: that turn can have the wakeup, so the note waits for a 409 on a run read as running.
+      // The run is running, or another run is active: the wakeup stays pending, and a later poll tries it again.
+      // The error of the 409 gives the case. One log line for each wakeup. A message or an answer of the user
+      // gets one note for each batch. A restart or usage-limit wakeup gets none.
+      // A 409 on a run that was not running at the read is a race with the resume of another runner: no note.
       const until = err.message === RUN_IS_RUNNING ? "it stops running" : "the other run ends";
-      const seen = activeRuns && holders(r, activeRuns);
       const what = wakeup.reason === "chat-reply" ? "Your message" : ANSWERED.has(wakeup.reason) ? "Your answer" : null;
       const raced = err.message === RUN_IS_RUNNING && r.status !== "running";
-      const note = what !== null && !raced;
       let unnoted = false;
       for (const w of wakeups) {
-        const was = blocked.get(w.id);
-        if (note && !was?.noted) unnoted = true;
-        blocked.set(w.id, { run: r, seen, noted: note || !!was?.noted });
-        if (was) continue;
+        const noted = blocked.get(w.id);
+        if (!noted) unnoted = true;
+        if (noted !== undefined) continue;
+        blocked.set(w.id, false);
         log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} resumes when ${until}.`);
       }
-      if (unnoted) await postNote(r.id, `${what} waits: ${err.message}. The agent gets it when ${until}.`);
+      if (what !== null && !raced && unnoted) {
+        const text = `${what} waits: ${err.message}. The agent gets it when ${until}.`;
+        for (const w of wakeups) blocked.set(w.id, true);
+        await postNote(r.id, text);
+      }
       return "done";
     }
     for (const w of wakeups) blocked.delete(w.id);
@@ -1644,13 +1625,6 @@ export function createRunner({
     return true;
   }
 
-  // True when the wakeup is blocked and the active runs that can hold its run are the same as at the 409: the
-  // change to running gets the 409 again. A failed read of the active runs, or no holder, gives false.
-  function stillBlocked(wakeupId: string): boolean {
-    const b = blocked.get(wakeupId);
-    return !!b?.seen && activeRuns !== null && holders(b.run, activeRuns) === b.seen;
-  }
-
   // A wakeup whose turn started and whose ack failed: the ack only, with no turn.
   async function ackDelivered(wakeup: Wakeup): Promise<void> {
     try {
@@ -1703,7 +1677,7 @@ export function createRunner({
         await ackDelivered(wakeup);
         continue;
       }
-      if (held || active.has(wakeup.runId) || stillBlocked(wakeup.id)) continue;
+      if (held || active.has(wakeup.runId)) continue;
       // The check awaits. Another caller of poll can start the run in that time.
       if (wakeup.reason === "question-answered" && ((await asking(wakeup)) || active.has(wakeup.runId))) continue;
       exclusive(wakeup.runId, () => resume(wakeup)).catch((err) => log(`resume ${wakeup.runId}: ${err}`));
@@ -1716,24 +1690,13 @@ export function createRunner({
   // startRun leaves a run with no heartbeat. Its resume fails it with no Agent SDK session. The runner that
   // claimed a run beats from the claim, so a slow start in another runner does not go stale.
   // The supervisor checks the ops runs, so the runner skips them (ADR 0017).
-  // The read takes all the active runs, for the blocked wakeups of the poll. An interrupt replaces its run in
-  // them. When that read fails, for example on a queued run that does not parse, the check reads only the
-  // running runs. The blocked wakeups then have no active runs, and the poll tries them again.
   async function interruptStale(): Promise<void> {
-    activeRuns = null;
-    const runs = await client.runs.list({ status: "active" }).then(
-      (runs) => (activeRuns = runs),
-      (err) => {
-        log(`heartbeat check: read the active runs: ${err}. The check reads the running runs.`);
-        return client.runs.list({ status: "running" });
-      },
-    );
-    for (const [i, r] of runs.entries()) {
-      if (r.status !== "running" || r.kind === "ops" || active.has(r.id) || claimedIds.has(r.id)) continue;
+    for (const r of await client.runs.list({ status: "running" })) {
+      if (r.kind === "ops" || active.has(r.id) || claimedIds.has(r.id)) continue;
       const alive = r.lastHeartbeatAt ?? r.claimedAt;
       if (alive === null || now() - Date.parse(alive) <= STALE_BEATS * heartbeatMs) continue;
       try {
-        runs[i] = await client.runs.interrupt(r.id, NO_HEARTBEAT);
+        await client.runs.interrupt(r.id, NO_HEARTBEAT);
         log(`run ${r.id}: ${NO_HEARTBEAT}`);
       } catch (err) {
         // 409: the run is not running any more, for example since its runner ended it.

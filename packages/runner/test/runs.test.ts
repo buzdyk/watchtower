@@ -1152,7 +1152,7 @@ describe("implementation runs", () => {
     expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__hand_back");
     expect(calls[0]!.options.cwd).toBe("/wt");
     // Only the heartbeat check of the poll lists runs. The tools do not come from a list of runs.
-    expect(fake.runs.list.mock.calls).toEqual([[{ status: "active" }]]);
+    expect(fake.runs.list.mock.calls).toEqual([[{ status: "running" }]]);
   });
 });
 

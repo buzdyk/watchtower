@@ -250,8 +250,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     },
     runs: {
       create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),
-      // Newest first. status active: each queued, running, waiting or interrupted run.
-      list: (params: s.ListRunsQuery = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
+      // Newest first.
+      list: (params: { issue?: string; status?: s.RunStatus } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
       get: (runId: string) => call("GET", `/runs/${id(runId)}`, s.Run),
       // The oldest queued run, now running. Null on a 204: no run is queued. UnreadableRunError when the run does
       // not parse. UnreadableBodyError when the body is not JSON. Without kind: never an ops run (the runner).
