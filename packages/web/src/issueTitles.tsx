@@ -8,7 +8,7 @@ const IssueTitlesContext = createContext<ReadonlyMap<string, string> | null>(nul
 
 export function IssueTitlesProvider({ children }: { children: ReactNode }) {
   const client = useClient();
-  const { data } = useLive(() => client.issues.titles(), topicsOf("issues"));
+  const { data } = useLive(() => client.issues.titles(), topicsOf("issueTitles"));
   const titles = useMemo(() => new Map((data ?? []).map((i) => [i.key, i.title])), [data]);
   return <IssueTitlesContext value={titles}>{children}</IssueTitlesContext>;
 }

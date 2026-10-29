@@ -62,6 +62,17 @@ describe("issue title next to the key", () => {
     expect(client.issues.list).not.toHaveBeenCalled();
   });
 
+  it("does not load the titles again on a change of the blockers only", async () => {
+    const client = fakeClient({ runs: async () => [done()], issues: async () => synced });
+    renderApp(client, "/events");
+    await titlesLanded();
+    const calls = client.issues.titles.mock.calls.length;
+    await act(async () => changes.change("issue_blockers"));
+    // A load starts in the listener of the change. The empty act gives a pending load time to run.
+    await act(async () => {});
+    expect(client.issues.titles).toHaveBeenCalledTimes(calls);
+  });
+
   it("shows the title on the run and the question events of the Events page", async () => {
     renderApp(
       fakeClient({ runs: async () => [done()], all: async () => [question()], issues: async () => synced }),
