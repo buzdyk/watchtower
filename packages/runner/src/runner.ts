@@ -407,6 +407,8 @@ export function createRunner({
   const syncStop = new AbortController();
   let syncing: Promise<void> | undefined;
   let lastSyncAt = -Infinity;
+  // A forced sync came during a sync in flight: one more sync starts after it.
+  let resync = false;
   const hints = jev
     ? createHints({ client, jev, branchFiles: branchFilesOf(createBranchFiles({ base: `origin/${prBase}`, log }), order, prBase), log })
     : undefined;
@@ -1123,6 +1125,9 @@ export function createRunner({
   async function publish(wakeup: Wakeup): Promise<Outcome> {
     try {
       await publishDraft(client, linear, wakeup);
+      // The store gets the moved issues at once, so the watch page shows Start dev run. A direct upsert of
+      // the root would move the sync cursor past the issues that changed in Linear after the last sync.
+      syncIssues(true);
       return "done";
     } catch (err) {
       if (!(err instanceof PublishError)) {
@@ -1872,16 +1877,28 @@ export function createRunner({
   }
 
   // Starts a sync of the Linear issues in the background, so that a slow or failed Linear call does
-  // not stop the wakeups and the runs. At most one sync at a time.
-  function syncIssues(): void {
-    if (syncing || syncStop.signal.aborted || Date.now() - lastSyncAt < syncMs) return;
+  // not stop the wakeups and the runs. At most one sync at a time. force skips the wait of syncMs, for a
+  // change in Linear that the store must get at once. A forced call during a sync in flight starts one more
+  // sync after it, as the sync in flight can have read Linear before the change.
+  function syncIssues(force = false): void {
+    if (syncStop.signal.aborted) return;
+    if (syncing) {
+      if (force) resync = true;
+      return;
+    }
+    if (!force && Date.now() - lastSyncAt < syncMs) return;
     lastSyncAt = Date.now();
     syncing = issueSync
       .sync(syncStop.signal)
       .catch((err) => {
         if (!syncStop.signal.aborted) log(`sync: ${err}`);
       })
-      .finally(() => (syncing = undefined));
+      .finally(() => {
+        syncing = undefined;
+        if (!resync) return;
+        resync = false;
+        syncIssues(true);
+      });
   }
 
   // Asks Jev about the open sightings and the unfiled extractions in the background, as the sync does. At most
