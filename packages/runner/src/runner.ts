@@ -340,7 +340,7 @@ export function createRunner({
   // IDs of the wakeups whose turn started, and whose ack failed. The prompt of the turn has them, so a poll
   // acks them and starts no turn.
   const delivered = new Set<string>();
-  // The ID of the first wakeup of a turn to the run that resume read before the change to running. A lost
+  // From the ID of the first wakeup of a turn to the run that resume read before the change to running. A lost
   // response leaves the run running, so a retry reads the run as running: the entry gives it the read of the
   // first try. A success or a 409 of the change clears the entry, and so does a poll that does not list it.
   const readBefore = new Map<string, Run>();
