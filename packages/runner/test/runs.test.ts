@@ -176,6 +176,19 @@ describe("claim", () => {
     },
   );
 
+  it("fails an implementation run on an issue with no status, and names the status unknown", async () => {
+    const { runner, worktrees, runUpdates } = setup({
+      queue: [run({ kind: "implementation" })],
+      found: issue({ status: "" }),
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(runUpdates()).toEqual([
+      ["run1", { status: "failed", error: "WT-12 has status unknown. A dev run needs Todo or In Progress." }],
+    ]);
+  });
+
   it.each(["In Progress", "In Review", "Done", "Backlog"])(
     "fails a run without a kind on an issue in %s",
     async (status) => {

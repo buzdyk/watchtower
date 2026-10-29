@@ -549,7 +549,7 @@ export function createRunner({
       }
       // The API gates a dev run on its issue store, which can be up to one sync old. The live status decides.
       if (kind === "implementation" && issue.status !== SCOPED_STATUS && issue.status !== "In Progress") {
-        throw new Error(`${issue.key} has status ${issue.status}. A dev run needs ${SCOPED_STATUS} or In Progress.`);
+        throw new Error(`${issue.key} has status ${issue.status || "unknown"}. A dev run needs ${SCOPED_STATUS} or In Progress.`);
       }
       const { base, heldBy } = await order.of(r, { atClaim: true });
       if (heldBy.length) {
