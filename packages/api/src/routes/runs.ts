@@ -237,11 +237,13 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
   return new Hono()
     .post("/", async (c) => {
       const input = await readBody(c, CreateRun);
-      // A dev run needs an issue in DEV_STATUSES. A watch without an issue gets the 400 of insertRun.
+      // A dev run needs an issue in DEV_STATUSES. The checks of a done watch and of a chat come first, as in
+      // startRun. A watch without an issue gets the 400 of insertRun.
       const row = await db.write(async (tx) => {
         const watch = await requireWatch(tx, input.watchId);
         if (input.kind === "implementation" && watch.issue) {
           requireNotDone(watch);
+          await requireChatFits(tx, watch, input.kind);
           await requireDevStatus(tx, watch.issue);
         }
         return insertRun(tx, watch, input.kind, input.prompt, input.baseSha);

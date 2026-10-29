@@ -1030,6 +1030,18 @@ describe("the status gate of a dev run", () => {
     }
   }
 
+  // The check of the chat comes before the check of the status, on both routes.
+  it("POST /runs and POST /watches/:id/runs return 400 for a dev run in a chat on an issue in Scoping", async () => {
+    const { call, client } = await setup();
+    await client.issues.upsert([issueInput({ status: "Scoping" })]);
+    const { watch, run } = await client.watches.create({ prompt: "Look", kind: "chat" });
+    await client.runs.update(run.id, { status: "done" });
+    await client.watches.link(watch.id, { issue: "WT-1" });
+    const chatOnly = { status: 400, body: { error: "a chat takes only chat runs, not a implementation run" } };
+    expect(await call("POST", "/runs", { watchId: watch.id, kind: "implementation" })).toMatchObject(chatOnly);
+    expect(await call("POST", `/watches/${watch.id}/runs`, { kind: "implementation", prompt: "" })).toMatchObject(chatOnly);
+  });
+
   it("POST /runs starts a scoping, handoff or merge run on an issue that is not synced", async () => {
     const { client, watch } = await scopedWatch(null);
     for (const kind of ["scoping", "handoff", "merge"] as const) {
