@@ -87,6 +87,15 @@ describe("op_check", () => {
     expect(logs[0]).toMatch(/^ops run ops1: The run newer does not parse: kind: .+\. The check counts it as a running run\.$/);
   });
 
+  it("counts an unreadable running run without an ID", async () => {
+    const { call, fake } = await opsSetup("up", {}, { log: () => {} });
+    serveRuns(fake, [{ kind: "deploy", status: "running" }]);
+    expect((await call(OP_CHECK)).json.runningRuns).toEqual([{ id: null, kind: "deploy", issue: null, watchId: null, unreadable: true }]);
+    const res = await call(OP_EXECUTE);
+    expect(res.error).toBe(true);
+    expect(res.text).toContain("these runs are running: a run without an ID (deploy, no issue, unreadable)");
+  });
+
   it("gives the blockers of a pull: another branch, changed tracked files, commits that origin/main does not have", async () => {
     const { call } = await opsSetup("pull", { branch: "feature", changed: ["Makefile"], ahead: 2 });
     expect((await call(OP_CHECK)).json.pullBlockers).toEqual([

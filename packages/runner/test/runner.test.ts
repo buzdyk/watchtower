@@ -2,7 +2,7 @@ import type { HookCallback, McpSdkServerConfigWithInstance, SDKMessage } from "@
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
-import { ApiRequestError, type Client, RUN_IS_RUNNING } from "@watchtower/contract";
+import { ApiRequestError, type Client, Run, RUN_IS_RUNNING, UnreadableRunError } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
 import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps } from "../src/runner.ts";
 import {
@@ -2206,6 +2206,68 @@ describe("restarts", () => {
       expect(unreadableLines(logs)).toHaveLength(1);
       expect(unreadableLines(logs)[0]).toMatch(/^resume: /);
       expect(logs.filter((l) => l.startsWith("resume "))).toEqual([]);
+    });
+
+    it("skips with no log an unreadable running ops run: the supervisor checks it", async () => {
+      const { fake, runner, clock, logs } = setup(async function* () {
+        yield result();
+      }, 1_000);
+      serveRuns(fake, [{ ...run({ id: "newer", kind: "ops", lastHeartbeatAt: at, claimedAt: at, status: "running" }), opsAction: "reboot" }]);
+      clock.now = 60_000;
+      await runner.poll();
+      expect(logs.filter((l) => l.includes("does not parse"))).toEqual([]);
+      expect(fake.runs.interrupt).not.toHaveBeenCalled();
+    });
+
+    it("does not say that a newer runner can read a claimed run that it fails later", async () => {
+      const { fake, runner, logs } = setup(async function* () {
+        yield result();
+      });
+      const raw = rows[0]!;
+      // The claim sets the run running.
+      const served: unknown[] = [];
+      serveRuns(fake, served);
+      fake.runs.claim.mockRejectedValueOnce(new UnreadableRunError("newer", raw, Run.safeParse(raw).error!));
+      fake.runs.failUnreadable.mockRejectedValueOnce(new Error("503"));
+      await runner.claim();
+      served.push(raw);
+      await runner.poll();
+      expect(logs.filter((l) => l.includes("can read it"))).toEqual([]);
+      await runner.claim();
+      const failed = ["newer", "This runner does not know the kind deploy. Restart the runner."];
+      expect(fake.runs.failUnreadable.mock.calls).toEqual([failed, failed]);
+    });
+
+    it("serves the rows as the api does: a 404 for a run that is not there, a strict list, and the issue filter", async () => {
+      const { fake } = fakeClient();
+      serveRuns(fake, [rows[0]]);
+      const gone = await fake.runs.get("gone").catch((err: unknown) => err);
+      expect(gone).toBeInstanceOf(ApiRequestError);
+      expect((gone as ApiRequestError).status).toBe(404);
+      await expect(fake.runs.list({ status: "running" })).rejects.toThrow();
+      expect(await fake.runs.listReadable({ issue: "WT-99" })).toEqual({ runs: [], unreadable: [] });
+    });
+
+    it("keys the log of a resume on the run ID of the wakeup, not on the ID of the error", async () => {
+      const { fake, runner, calls, logs } = setup(async function* () {
+        yield result();
+      });
+      const raw = { id: 7, kind: "deploy" };
+      fake.runs.get.mockRejectedValue(new UnreadableRunError(null, raw, Run.safeParse(raw).error!));
+      fake.wakeups.pending.mockResolvedValue([
+        wakeup({ id: "wk1", runId: "newer", reason: "runner-restarted" }),
+        wakeup({ id: "wk2", runId: "other", reason: "runner-restarted" }),
+      ]);
+      await runner.poll();
+      await runner.idle();
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toEqual([]);
+      expect(fake.wakeups.ack).not.toHaveBeenCalled();
+      expect(logs.filter((l) => l.startsWith("resume:"))).toEqual([
+        expect.stringMatching(/^resume: The run newer does not parse: /),
+        expect.stringMatching(/^resume: The run other does not parse: /),
+      ]);
     });
   });
 

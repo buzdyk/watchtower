@@ -394,16 +394,92 @@ describe("the supervisor", () => {
     });
 
     it("resumes the next wakeup after a skipped wakeup of the unreadable run", async () => {
-      const s = await setup([], { now: () => at });
-      serveRuns(s.fake, [newer("interrupted"), opsRun({ status: "done" })]);
+      const s = await setup([
+        async function* ({ prompt, options }) {
+          expect(prompt).toBe(OPS_RESTART_PROMPT);
+          expect(options.resume).toBe("sdk-1");
+          yield result();
+        },
+      ], { now: () => at });
+      serveRuns(s.fake, [newer("interrupted"), opsRun({ status: "interrupted", sdkSessionId: "sdk-1" })]);
       s.fake.wakeups.pending.mockResolvedValue([
         wakeup({ id: "wk9", runId: "ops9", reason: "runner-restarted" }),
         wakeup({ id: "wk1", runId: "ops1", reason: "runner-restarted" }),
       ]);
       await tickAndWait(s.supervisor);
       await tickAndWait(s.supervisor);
-      // ops1 is not interrupted, so its restart wakeup is acked with no turn.
-      expect(s.fake.wakeups.ack.mock.calls).toEqual([["wk1"]]);
+      expect(s.calls).toHaveLength(1);
+      expect(s.fake.wakeups.ack.mock.calls.filter(([id]) => id === "wk9")).toEqual([]);
+      expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wk1");
+    });
+
+    it("resumes the run when it reads again, and logs it only once", async () => {
+      const s = await setup([
+        async function* ({ prompt, options }) {
+          expect(prompt).toBe(OPS_RESTART_PROMPT);
+          expect(options.resume).toBe("sdk-9");
+          yield result();
+        },
+      ], { now: () => at });
+      // A status that is newer than this supervisor.
+      const rows: unknown[] = [{ ...opsRun({ id: "ops9", sdkSessionId: "sdk-9" }), status: "paused" }];
+      serveRuns(s.fake, rows);
+      s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk9", runId: "ops9", reason: "runner-restarted" })]);
+      await tickAndWait(s.supervisor);
+      expect(s.calls).toEqual([]);
+      rows[0] = opsRun({ id: "ops9", status: "interrupted", sdkSessionId: "sdk-9" });
+      await tickAndWait(s.supervisor);
+      expect(s.calls).toHaveLength(1);
+      expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wk9");
+      expect(lines(s.log)).toHaveLength(1);
+    });
+
+    it("gives the wakeup to resume when the read of a skipped run fails with another error", async () => {
+      const s = await setup([], { now: () => at });
+      serveRuns(s.fake, [newer("interrupted")]);
+      s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk9", runId: "ops9", reason: "runner-restarted" })]);
+      await tickAndWait(s.supervisor);
+      s.fake.runs.get.mockRejectedValue(new Error("the api is down"));
+      await tickAndWait(s.supervisor);
+      expect(s.log).toHaveBeenCalledWith("ops run wk9: Error: the api is down");
+      expect(s.fake.runs.claim).not.toHaveBeenCalled();
+    });
+
+    it("skips with no log an unreadable running run that is not an ops run: the runner checks it", async () => {
+      const s = await setup([], { now: () => at });
+      serveRuns(s.fake, [{ ...run({ id: "ops9", status: "running", lastHeartbeatAt: old }), kind: "deploy" }]);
+      await s.supervisor.tick();
+      expect(s.log.mock.calls.filter(([l]) => String(l).includes("does not parse"))).toEqual([]);
+      expect(s.fake.runs.interrupt).not.toHaveBeenCalled();
+    });
+
+    it("does not say that a newer supervisor can read a claimed run that it fails later", async () => {
+      const s = await setup([], { now: () => at });
+      const raw = newer("running");
+      // The claim sets the run running.
+      const rows: unknown[] = [];
+      serveRuns(s.fake, rows);
+      const parseError = new z.ZodError([{ code: "custom", path: ["opsAction"], message: "Invalid input", input: "reboot" }]);
+      s.fake.runs.claim.mockRejectedValueOnce(new UnreadableRunError("ops9", raw, parseError));
+      s.fake.runs.failUnreadable.mockRejectedValueOnce(new Error("503"));
+      await s.supervisor.tick();
+      rows.push(raw);
+      await s.supervisor.tick();
+      expect(s.log.mock.calls.filter(([l]) => String(l).includes("can read it"))).toEqual([]);
+      expect(s.fake.runs.failUnreadable.mock.calls.map(([id]) => id)).toEqual(["ops9", "ops9"]);
+    });
+
+    it("keys the skip of a wakeup on the run ID of the wakeup, not on the ID of the error", async () => {
+      const s = await setup([], { now: () => at });
+      const raw = newer("interrupted");
+      const parseError = new z.ZodError([{ code: "custom", path: ["id"], message: "Invalid input", input: null }]);
+      s.fake.runs.get.mockRejectedValue(new UnreadableRunError(null, raw, parseError));
+      s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk9", runId: "ops9", reason: "runner-restarted" })]);
+      await tickAndWait(s.supervisor);
+      await tickAndWait(s.supervisor);
+      await tickAndWait(s.supervisor);
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+      expect(s.log.mock.calls.filter(([l]) => String(l).includes("does not parse"))).toHaveLength(1);
     });
   });
 

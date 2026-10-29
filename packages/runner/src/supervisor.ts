@@ -11,7 +11,7 @@ import {
 import { createOpsTools, OP_FINISH, OPS_TOOLS, type OpsToolset } from "./ops-tools.ts";
 import type { OpsPort } from "./ops.ts";
 import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from "./prompts.ts";
-import { ACTIVITY_FLUSH_MS, type QueryFn, unreadableLine } from "./runner.ts";
+import { ACTIVITY_FLUSH_MS, type QueryFn, rawKind, unreadableLine } from "./runner.ts";
 import { masked, sessionEnv } from "./session-env.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION } from "./tools.ts";
@@ -78,9 +78,12 @@ export function createSupervisor({
   // The claimed runs that the supervisor cannot read and did not fail yet: the ID and the error.
   const unfailed = new Map<string, string>();
   // The IDs of the runs that the supervisor cannot read and logged, for the life of the process: each such run
-  // logs once, and nextWakeup skips its wakeups. A run without a readable ID logs as null. The supervisor does
-  // not interrupt or fail such a run, and does not ack its wakeups: a newer supervisor on the same api can read it.
+  // logs once. A run without a readable ID logs as null. The supervisor does not interrupt or fail such a run,
+  // and does not ack its wakeups: a newer supervisor on the same api can read it.
   const unreadableLogged = new Set<string | null>();
+  // The IDs of the runs whose resume found them unreadable. nextWakeup skips their wakeups, and reads each such
+  // run again at each tick: a run that now reads leaves the set, and its wakeups go on.
+  const unreadableSkipped = new Set<string>();
   // The log line of the last failed stale check, until a check succeeds. The same failure at each poll logs once.
   let staleError: string | null = null;
 
@@ -141,7 +144,12 @@ export function createSupervisor({
   // with no sign of life, and its runner-restarted wakeup resumes it.
   async function interruptStale(): Promise<void> {
     const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
-    for (const err of unreadable) skipUnreadable("interrupt stale", err);
+    // The runner checks each run that is not an ops run, also a run of a kind that the supervisor does not know.
+    // A run in unfailed is a run that the supervisor fails later. Neither logs.
+    for (const err of unreadable) {
+      if ((err.runId !== null && unfailed.has(err.runId)) || rawKind(err) !== "ops") continue;
+      skipUnreadable("interrupt stale", err);
+    }
     for (const r of runs) {
       if (r.kind !== "ops" || r.id === current) continue;
       const alive = r.lastHeartbeatAt ?? r.claimedAt;
@@ -159,7 +167,14 @@ export function createSupervisor({
   // question. A chat message goes back: the ops agent reads only its answers. The other reasons need no turn.
   // The wakeups of a run that the supervisor cannot read stay pending, and the next wakeup or the claim goes on.
   async function nextWakeup(): Promise<Wakeup | null> {
-    const pending = (await client.wakeups.pending({ kind: "ops" })).filter((w) => !unreadableLogged.has(w.runId));
+    const all = await client.wakeups.pending({ kind: "ops" });
+    // A run that reads, or another error, leaves the set: resume then reads the run, as for each wakeup.
+    for (const runId of unreadableSkipped) {
+      if (!all.some((w) => w.runId === runId)) continue;
+      const err = await client.runs.get(runId).then(() => null, (e: unknown) => e);
+      if (!(err instanceof UnreadableRunError)) unreadableSkipped.delete(runId);
+    }
+    const pending = all.filter((w) => !unreadableSkipped.has(w.runId));
     for (const w of pending) {
       if (w.reason === "chat-reply") await client.wakeups.ack(w.id, { delivered: false });
       else if (w.reason !== "runner-restarted" && w.reason !== "question-answered") await client.wakeups.ack(w.id);
@@ -195,9 +210,10 @@ export function createSupervisor({
     try {
       found = await client.runs.get(w.runId);
     } catch (err) {
-      // No turn and no ack: the wakeup stays pending, and nextWakeup skips it from now on.
+      // No turn and no ack: the wakeup stays pending, and nextWakeup skips it until the run reads.
       if (!(err instanceof UnreadableRunError)) throw err;
       skipUnreadable("resume", err, w.runId);
+      unreadableSkipped.add(w.runId);
       return;
     }
     const action = OpsAction.safeParse(found.opsAction);

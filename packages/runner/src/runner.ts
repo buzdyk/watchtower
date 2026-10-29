@@ -1669,10 +1669,14 @@ export function createRunner({
   // startRun leaves a run with no heartbeat. Its resume fails it with no Agent SDK session. The runner that
   // claimed a run beats from the claim, so a slow start in another runner does not go stale.
   // The supervisor checks the ops runs, so the runner skips them (ADR 0017). It also skips a run that it cannot
-  // read: a newer runner on the same API can run it.
+  // read: a newer runner on the same API can run it. An unreadable ops run is the run of the supervisor, and a
+  // run in unfailed is a run that this runner fails later, so neither logs.
   async function interruptStale(): Promise<void> {
     const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
-    for (const err of unreadable) skipUnreadable("heartbeat check", err);
+    for (const err of unreadable) {
+      if ((err.runId !== null && unfailed.has(err.runId)) || rawKind(err) === "ops") continue;
+      skipUnreadable("heartbeat check", err);
+    }
     for (const r of runs) {
       if (r.kind === "ops" || active.has(r.id) || claimedIds.has(r.id)) continue;
       const alive = r.lastHeartbeatAt ?? r.claimedAt;
@@ -2326,6 +2330,12 @@ function unparsed(err: UnreadableRunError): string {
 // The error of a run that does not parse, on one line, for a log.
 export function unreadableLine(err: UnreadableRunError, runId = err.runId): string {
   return `The run ${runId ?? "without an ID"} does not parse: ${parseIssues(err)}`;
+}
+
+// The kind of the raw run that does not parse, or null when it has no kind of type string.
+export function rawKind(err: UnreadableRunError): string | null {
+  const kind = err.raw !== null && typeof err.raw === "object" ? (err.raw as { kind?: unknown }).kind : undefined;
+  return typeof kind === "string" ? kind : null;
 }
 
 function parseIssues(err: UnreadableRunError): string {
