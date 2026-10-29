@@ -76,6 +76,11 @@ function rawRunning(err: UnreadableRunError): RunningRun {
   return { id: err.runId, kind: text(raw.kind), issue: text(raw.issue), watchId: text(raw.watchId), unreadable: true };
 }
 
+// The text as one sentence: with a period at the end, but not a second one after the period of git output.
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+const fetchReason = (error: string) => sentence(`git cannot fetch origin main: ${error}`);
+const checkoutReason = (error: string) => sentence(`git cannot read the checkout: ${error}`);
+
 const ONCE = "op_execute already ran in this run. It runs once. Nothing ran.";
 // A call while another call runs: the first call can still refuse, so this call does not say that it ran.
 const IN_PROGRESS = "Another op_execute call is in progress. Nothing ran.";
@@ -164,8 +169,8 @@ export function createOpsTools({
       const blockers =
         action === "pull"
           ? [
-              ...(fetchError !== null ? [`git cannot fetch origin main: ${fetchError}.`] : []),
-              ...("error" in checkout ? [`git cannot read the checkout: ${checkout.error}.`] : pullBlockers(checkout, fetchError === null)),
+              ...(fetchError !== null ? [fetchReason(fetchError)] : []),
+              ...("error" in checkout ? [checkoutReason(checkout.error)] : pullBlockers(checkout, fetchError === null)),
             ]
           : [];
       lastCheck = { blockers };
@@ -196,13 +201,13 @@ export function createOpsTools({
           const fetchError = await ops.fetch().then(() => null, (err: Error) => err.message);
           // lastCheck gets the reason too, so that the summary of op_finish has it.
           if (fetchError !== null) {
-            lastCheck = { blockers: [`git cannot fetch origin main: ${fetchError}.`] };
-            return refuse(`The pull does not run: git cannot fetch origin main: ${fetchError}. Nothing ran.`);
+            lastCheck = { blockers: [fetchReason(fetchError)] };
+            return refuse(`The pull does not run: ${fetchReason(fetchError)} Nothing ran.`);
           }
           const checkout = await ops.checkout().catch((err: Error) => err);
           if (checkout instanceof Error) {
-            lastCheck = { blockers: [`git cannot read the checkout: ${checkout.message}.`] };
-            return refuse(`The pull does not run: git cannot read the checkout: ${checkout.message}. Nothing ran.`);
+            lastCheck = { blockers: [checkoutReason(checkout.message)] };
+            return refuse(`The pull does not run: ${checkoutReason(checkout.message)} Nothing ran.`);
           }
           const blockers = pullBlockers(checkout);
           if (blockers.length) {
