@@ -538,6 +538,31 @@ describe("migrations", { timeout: 60_000 }, () => {
     ]);
   });
 
+  it("rename failed_before to chat_before and give each old value the status failed", async () => {
+    const db = emptyDb();
+    const before = migrationsUpTo("20261028192436_ops_follow_up");
+    dirs.push(before);
+    await migrate(db, before, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ${at})`);
+    for (const [id, failedBefore] of [
+      ["run1", { error: "boom" }],
+      ["run2", { error: null }],
+      ["run3", null],
+    ] as const) {
+      const value = failedBefore === null ? null : JSON.stringify(failedBefore);
+      await db.execute(
+        sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, failed_before, created_at, updated_at) VALUES (${id}, 'w1', 'WT-1', 'implementation', '', 'done', ${value}::jsonb, ${at}, ${at})`,
+      );
+    }
+    await migrate(db, migrationsFolder, silent);
+    expect(await rows(db, sql`SELECT id, chat_before FROM runs ORDER BY id`)).toEqual([
+      { id: "run1", chat_before: { status: "failed", error: "boom" } },
+      { id: "run2", chat_before: { status: "failed", error: null } },
+      { id: "run3", chat_before: null },
+    ]);
+  });
+
   it("add runs_active_watch_unique to a store with runs", async () => {
     const db = emptyDb();
     const before = migrationsUpTo("20261027181742_timestamptz");

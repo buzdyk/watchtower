@@ -789,7 +789,7 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "SQLite it is.", subagent: null });
     expect(fake.runs.update.mock.calls).toEqual([
-      ["run1", { status: "running", error: null }],
+      ["run1", { status: "running", error: null, chatBefore: { status: "done", error: null } }],
       ["run1", { status: "done" }],
     ]);
   });
@@ -805,11 +805,11 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(1);
-    // The change to running keeps the error of the failed run as failedBefore of the turn.
+    // The change to running keeps the error of the failed run as chatBefore of the turn.
     expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", {
       status: "running",
       error: null,
-      failedBefore: { error: "boom" },
+      chatBefore: { status: "failed", error: "boom" },
     });
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "Retried.", subagent: null });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
@@ -923,7 +923,7 @@ describe("wakeups", () => {
     expect(calls[0]!.prompt).toContain("Your question to the user is still open.");
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "I wait for your answer.", subagent: null });
     expect(fake.runs.update.mock.calls).toEqual([
-      ["run1", { status: "running", error: null }],
+      ["run1", { status: "running", error: null, chatBefore: { status: "waiting", error: null } }],
       ["run1", { status: "waiting" }],
     ]);
     expect(fake.drafts.complete).not.toHaveBeenCalled();
@@ -980,8 +980,25 @@ describe("wakeups", () => {
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
-  // A run without an issue has no draft, so it waits for an answer also with no question open.
-  it("says that a run without an issue still waits for the answer when its chat turn fails with no question open", async () => {
+  // A run without an issue has no draft. With no question open, it waits for the turn of an answer.
+  it("says that the answer resumes a run without an issue when its chat turn fails with no question open", async () => {
+    const { fake, runner } = setup(async function* () {
+      throw new Error("overloaded");
+    });
+    fake.runs.get.mockImplementation(async (id: string) => stored({ id, issue: null }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
+    fake.wakeups.pending
+      .mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })])
+      .mockResolvedValueOnce([wakeup({ id: "wa", reason: "question-answered", refId: "q1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
+      text: "The agent could not reply: Error: overloaded. Your answer resumes it.",
+    });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+  });
+
+  it("does not say that a run without an issue waits for an answer when its chat turn fails with no question and no answer", async () => {
     const { fake, runner } = setup(async function* () {
       throw new Error("overloaded");
     });
@@ -990,9 +1007,7 @@ describe("wakeups", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
-      text: "The agent could not reply: Error: overloaded. It still waits for your answer.",
-    });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded." });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
