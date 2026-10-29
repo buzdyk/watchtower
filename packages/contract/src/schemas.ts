@@ -748,6 +748,9 @@ export const UpsertIssue = Issue.omit({ syncedAt: true, blockers: true }).extend
 
 export const UpsertIssues = z.array(UpsertIssue);
 
+// The keys of the issues that Linear deleted or moved out of the teams. The API deletes their rows.
+export const RemoveIssues = z.array(IssueKey);
+
 // One "blocks" relation: blocker blocks issue.
 // The sync sends no title: the API reads it from the synced issues.
 export const IssueBlocking = z.object({ issue: IssueKey, blocker: IssueBlocker.omit({ title: true }) });

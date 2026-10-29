@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, type RunnerTask, type RunnerTestCase, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { sightingHints, sightings } from "../src/db/schema.ts";
 import { issueInput, questionInput, setup, startRun } from "./helpers.ts";
 
 afterEach(() => {
@@ -441,5 +443,68 @@ describe("issues", () => {
     const { call } = await setup();
     const res = await call("PUT", "/issues", [{ ...issueInput(), key: "XX-1", team: "XX" }]);
     expect(res.status).toBe(400);
+  });
+});
+
+describe("POST /issues/remove", () => {
+  const at = "2026-10-24T10:00:00.000Z";
+
+  // A sighting of the issue, with one hint.
+  async function sighting(db: Awaited<ReturnType<typeof setup>>["db"], issue: string, status: "open" | "dismissed") {
+    const id = randomUUID();
+    await db.insert(sightings).values({ id, issue, status, message: null, watchId: null, createdAt: at, decidedAt: status === "open" ? null : at });
+    await db
+      .insert(sightingHints)
+      .values({ id: randomUUID(), sightingId: id, forUpdatedAt: at, model: "haiku", pDev: 0.5, answer: "dev", createdAt: at });
+    return id;
+  }
+
+  it("deletes the rows of the keys, clears the parent of their children, and returns the deleted keys", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([
+      issueInput({ key: "WT-5" }),
+      issueInput({ key: "WT-6", parent: "WT-5" }),
+      issueInput({ key: "NS-2", team: "NS" }),
+      issueInput({ key: "WT-7", parent: "WT-9" }),
+    ]);
+
+    expect(await client.issues.remove(["WT-5", "NS-2", "WT-8"])).toEqual(["NS-2", "WT-5"]);
+    const rows = await client.issues.list();
+    expect(rows.map((i) => [i.key, i.parent]).sort()).toEqual([
+      ["WT-6", null],
+      ["WT-7", "WT-9"],
+    ]);
+  });
+
+  it("changes nothing for a key with no row", async () => {
+    const { client, db } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-6", parent: "WT-5" })]);
+    await sighting(db, "WT-5", "open");
+
+    expect(await client.issues.remove(["WT-5"])).toEqual([]);
+    expect((await client.issues.get("WT-6")).parent).toBe("WT-5");
+    expect(await db.select().from(sightings)).toHaveLength(1);
+  });
+
+  it("deletes the open sightings of the removed keys with their hints, and keeps their decided sightings, watches, runs and questions", async () => {
+    const { client, db } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-5" }), issueInput({ key: "WT-6" })]);
+    await sighting(db, "WT-6", "open");
+    const decided = await sighting(db, "WT-5", "dismissed");
+    const run = await startRun(client, "WT-5");
+    await client.questions.create(questionInput(run.id));
+
+    expect(await client.issues.remove(["WT-5", "WT-6"])).toEqual(["WT-5", "WT-6"]);
+    expect((await db.select().from(sightings)).map((s) => s.id)).toEqual([decided]);
+    expect((await db.select().from(sightingHints)).map((h) => h.sightingId)).toEqual([decided]);
+    expect((await client.watches.list({ issue: "WT-5" })).map((w) => w.id)).toEqual([run.watchId]);
+    expect((await client.runs.list({ issue: "WT-5" })).map((r) => r.id)).toEqual([run.id]);
+    expect(await client.questions.list({ issue: "WT-5" })).toHaveLength(1);
+  });
+
+  it("answers 200 and no keys for an empty body, and 400 for a key that is not valid", async () => {
+    const { call } = await setup();
+    expect(await call("POST", "/issues/remove", [])).toEqual({ status: 200, body: [] });
+    expect((await call("POST", "/issues/remove", ["nope"])).status).toBe(400);
   });
 });
