@@ -994,7 +994,7 @@ describe("implementation runs", () => {
     await runner.idle();
     expect(runUpdates()[0]).toEqual([
       "run1",
-      { status: "running", error: null, failedBefore: { error: "The agent ended without a PR." } },
+      { status: "running", error: null, chatBefore: { status: "failed", error: "The agent ended without a PR." } },
     ]);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
   });

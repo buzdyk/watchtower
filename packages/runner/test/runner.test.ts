@@ -789,7 +789,7 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "SQLite it is.", subagent: null });
     expect(fake.runs.update.mock.calls).toEqual([
-      ["run1", { status: "running", error: null }],
+      ["run1", { status: "running", error: null, chatBefore: { status: "done", error: null } }],
       ["run1", { status: "done" }],
     ]);
   });
@@ -805,11 +805,11 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(1);
-    // The change to running keeps the error of the failed run as failedBefore of the turn.
+    // The change to running keeps the error of the failed run as chatBefore of the turn.
     expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", {
       status: "running",
       error: null,
-      failedBefore: { error: "boom" },
+      chatBefore: { status: "failed", error: "boom" },
     });
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "Retried.", subagent: null });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
@@ -923,7 +923,7 @@ describe("wakeups", () => {
     expect(calls[0]!.prompt).toContain("Your question to the user is still open.");
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "I wait for your answer.", subagent: null });
     expect(fake.runs.update.mock.calls).toEqual([
-      ["run1", { status: "running", error: null }],
+      ["run1", { status: "running", error: null, chatBefore: { status: "waiting", error: null } }],
       ["run1", { status: "waiting" }],
     ]);
     expect(fake.drafts.complete).not.toHaveBeenCalled();

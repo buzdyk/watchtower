@@ -130,14 +130,14 @@ describe("interrupt", () => {
     expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
   });
 
-  it("keeps failedBefore of the turn on the interrupted run", async () => {
+  it("keeps chatBefore of the turn on the interrupted run", async () => {
     const { client } = await setup();
     const run = await agentRun(client);
     await client.runs.update(run.id, { status: "failed", error: EARLIER });
-    await client.runs.update(run.id, { status: "running", error: null, failedBefore: { error: EARLIER } });
+    await client.runs.update(run.id, { status: "running", error: null, chatBefore: { status: "failed", error: EARLIER } });
     const interrupted = await client.runs.interrupt(run.id, LIMIT, { resumeAt: RESET });
-    expect(interrupted).toMatchObject({ status: "interrupted", error: LIMIT, failedBefore: { error: EARLIER } });
-    expect(await client.runs.get(run.id)).toMatchObject({ failedBefore: { error: EARLIER } });
+    expect(interrupted).toMatchObject({ status: "interrupted", error: LIMIT, chatBefore: { status: "failed", error: EARLIER } });
+    expect(await client.runs.get(run.id)).toMatchObject({ chatBefore: { status: "failed", error: EARLIER } });
   });
 
   it("returns 400 for a resumeAt that is not a timestamp", async () => {
