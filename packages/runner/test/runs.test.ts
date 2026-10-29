@@ -1826,10 +1826,10 @@ describe("handoff runs that the runner queues", () => {
     expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
   });
 
-  it("queue no second handoff run when the handoff run that gave the watch its PR started before prOpenedAt", async () => {
+  it("queue no second handoff run when a handoff run that started before prOpenedAt was active after it", async () => {
     const { fake, runner } = setup({ queue: [run({ kind: "implementation" })] });
-    // The handoff run started at t0 - 60s, found the PR that the user opened, and gave it to the watch at
-    // t0 - 59s. The dev run then gets the same PR from open_pr.
+    // The handoff run started at t0 - 60s. The PR got its time at t0 - 59s, for example from the web form.
+    // The dev run then gets the same PR from open_pr.
     const t0 = Date.parse(at);
     const iso = (ms: number) => new Date(t0 + ms).toISOString();
     fake.watches.get.mockResolvedValue(
@@ -1960,14 +1960,13 @@ describe("handoff runs", () => {
     expect(calls[0]!.prompt).toBe("/handoff-pr 9");
   });
 
-  it("give a watch with no PR the time that the PR opened on GitHub, not the time of the run", async () => {
+  it("send to setPr the time that the PR opened on GitHub, not the time of the run, for a watch with no PR", async () => {
     const { fake, runner, github } = setup({ queue: [handoffRun()], found: inReview });
     const createdAt = "2026-10-01T07:15:00.000Z";
     github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "main", createdAt });
     await runner.claim();
     await runner.idle();
     expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: createdAt });
-    await expect(fake.watches.setPr.mock.results[0]!.value).resolves.toMatchObject({ prUrl, prOpenedAt: createdAt });
   });
 
   it("fail when the open PR of the branch is not the PR of the watch, and start no agent", async () => {

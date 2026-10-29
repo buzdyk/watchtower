@@ -408,7 +408,7 @@ export function fakeClient() {
     watches: {
       get: vi.fn(async (id: string): Promise<WatchWithRuns> => watchWithRuns({ id })),
       // The rule of the API: a URL that is not a GitHub pull request URL fails, as the 400 of the route does.
-      // With no openedAt, the time of the call.
+      // With no openedAt, the fake writes the fixed time now.
       setPr: vi.fn(async (id: string, input: SetWatchPr) => ({
         id,
         issue: "WT-12",
