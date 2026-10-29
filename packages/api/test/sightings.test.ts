@@ -614,6 +614,27 @@ describe("the first sync", () => {
     expect(await db.select({ sightable: issues.sightable }).from(issues).where(eq(issues.key, "WT-9"))).toEqual([{ sightable: true }]);
   });
 
+  it("makes no issue sightable whose createdAt without milliseconds equals a fetchStartedAt without milliseconds", async () => {
+    const { client, db } = await setup();
+    const start = before(5).replace(".000Z", "Z");
+    expect(start).not.toBe(before(5));
+    const later = new Date(Date.parse(start) + 1).toISOString();
+    await client.issues.upsert(
+      [
+        issueInput({ key: "WT-1", status: "Todo", createdAt: start, updatedAt: after() }),
+        issueInput({ key: "WT-2", status: "Todo", createdAt: later, updatedAt: after() }),
+      ],
+      { fetchStartedAt: start },
+    );
+
+    const rows = await db.select({ key: issues.key, sightable: issues.sightable }).from(issues).orderBy(issues.key);
+    expect(rows).toEqual([
+      { key: "WT-1", sightable: false },
+      { key: "WT-2", sightable: true },
+    ]);
+    expect((await client.sightings.list()).map((s) => s.issue)).toEqual(["WT-2"]);
+  });
+
   it("makes a new issue sightable only when its createdAt is after the first sync", async () => {
     const { client, db } = await synced();
     await client.issues.upsert([
