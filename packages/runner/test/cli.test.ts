@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -91,5 +91,57 @@ describe("cli serve", () => {
       code: 1,
       stderr: "serve needs LINEAR_TOKEN. Set it to a Linear API key.\n",
     });
+  }, 20_000);
+});
+
+// Runs cli supervise with the env against a closed port, until it exits or writes its start line, and
+// returns its exit code (null when it started) and its stderr. A started supervisor is killed with its
+// process group, so that no supervisor stays up.
+function supervise(env: Record<string, string>): Promise<{ code: number | null; stderr: string }> {
+  const child = spawn("node_modules/.bin/tsx", ["src/cli.ts", "supervise"], {
+    cwd: dir,
+    detached: true,
+    stdio: ["ignore", "ignore", "pipe"],
+    env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", ...env },
+  });
+  let stderr = "";
+  return new Promise((resolve, reject) => {
+    const kill = () => {
+      try {
+        process.kill(-child.pid!, "SIGKILL");
+      } catch {}
+    };
+    const timer = setTimeout(() => {
+      kill();
+      reject(new Error(`cli supervise neither exited nor started in 15 s: ${stderr}`));
+    }, 15_000);
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+      if (!stderr.includes("supervisor: pid ")) return;
+      clearTimeout(timer);
+      kill();
+      resolve({ code: null, stderr });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      kill();
+      resolve({ code, stderr });
+    });
+  });
+}
+
+describe("cli supervise", () => {
+  it("fails in a run of the runner", async () => {
+    expect(await supervise({ WATCHTOWER_RUN: "1" })).toEqual({
+      code: 1,
+      stderr: "supervise: WATCHTOWER_RUN is set: a run of the runner never starts a supervisor.\n",
+    });
+  }, 20_000);
+
+  it("reads an empty WATCHTOWER_RUN as unset", async () => {
+    const { code, stderr } = await supervise({ WATCHTOWER_RUN: "" });
+    expect(code).toBeNull();
+    expect(stderr).toContain("supervisor: pid ");
+    expect(stderr).not.toContain("WATCHTOWER_RUN is set");
   }, 20_000);
 });
