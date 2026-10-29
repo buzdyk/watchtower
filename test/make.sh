@@ -11,7 +11,8 @@ cd "$(dirname "$0")/.."
 # WORKTREE_RUNNER=1 in the shell starts a runner in a worktree. The checks below set it only where
 # they test it.
 # The prune checks use the default NET_GRACE of 300 s and PRUNE_AGE of 72h, not the values of the shell.
-unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE PRUNE_AGE
+# STUB_DELAY of the shell does not delay each stub: the checks below set it only where they test it.
+unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE PRUNE_AGE STUB_DELAY
 tmp=$(mktemp -d)
 mkdir -p "$tmp/docker/ps" "$tmp/docker/created" "$tmp/docker/containers" && : > "$tmp/docker/networks"
 fails=0
@@ -38,10 +39,14 @@ require("http").createServer((req, res) => {
 });' "$tmp/api.port" &
 api=$!
 
+# Kills the stubs that the test started outside make, with their sessions: they lead their own sessions.
+# The marker of a stub of the checkout is $tmp, and of a stub of a worktree it is $tmp/wt.
+kill_stubs() {
+  for pid in $(pgrep -f "^sh test/stub-runner.sh $tmp(/wt)?( |$)"); do pkill -KILL -s "$pid" 2>/dev/null; done
+}
 cleanup() {
   pid=$(cat "$tmp/runner.pid" 2>/dev/null) && pkill -KILL -s "$pid" 2>/dev/null
-  # The stubs that the test started outside make lead their own sessions.
-  for pid in $(pgrep -f "^sh test/stub-runner.sh $tmp( |$)"); do pkill -KILL -s "$pid" 2>/dev/null; done
+  kill_stubs
   for pid in $(pgrep -f "^sh test/stub-supervisor.sh $tmp( |$)"); do
     pkill -KILL -s "$(ps -o sid= -p "$pid" | tr -d ' ')" 2>/dev/null; kill -KILL "$pid" 2>/dev/null
   done
@@ -127,10 +132,15 @@ two_runners() {
 }
 stopped_both() { for sid in $old_sids; do [ "$(session_count "$sid")" -eq 0 ] || return 1; done; [ "$(stubs)" -le 1 ]; }
 
-# The stub of the worktree starts 4 s late, more than the old wait of 3 s (WT-516). The test waits up
-# to 10 s for it, and then checks that it runs, so a slow start gives one failure.
+# The stub of the worktree starts 4 s late. The test waits up to 10 s for it and checks that it runs,
+# so a slow start fails "the runner of a worktree runs before the stops" first. Without wt_sid, the
+# checks that the stops leave it alive then fail too. The limit is a time in microseconds, not a count
+# of passes: under load, a pass takes more than 0.1 s.
 STUB_DELAY=4 stray "$checkout/.worktrees/wt-1/packages/runner" "$tmp/wt"
-for _ in $(seq 100); do [ -n "$(serving "$checkout/.worktrees/wt-1/packages/runner")" ] && break; sleep 0.1; done
+wt_end=$((${EPOCHREALTIME/[.,]/} + 10000000))
+until [ -n "$(serving "$checkout/.worktrees/wt-1/packages/runner")" ] || [ "${EPOCHREALTIME/[.,]/}" -ge "$wt_end" ]; do
+  sleep 0.1
+done
 wt_sid=$(sessions_of "$checkout/.worktrees/wt-1/packages/runner")
 check "the runner of a worktree runs before the stops" '[[ $wt_sid =~ ^[0-9]+$ ]] && [ "$(session_count "$wt_sid")" -gt 0 ]'
 
@@ -142,21 +152,21 @@ check "status lists each runner process of the checkout, not the runner of the w
 out=$(m runner)
 check "runner stops both runners of the checkout, with their sessions" 'stopped_both && [[ $out == *"runner: stopping"* ]]'
 check "runner starts one new runner" '[ "$(stubs)" -eq 1 ] && alive "$(cat "$tmp/runner.pid")"'
-check "runner leaves the runner of a worktree alive" '[ "$(session_count "$wt_sid")" -gt 0 ] && [ -n "$(serving "$checkout/.worktrees/wt-1/packages/runner")" ]'
+check "runner leaves the runner of a worktree alive" '[ -n "$wt_sid" ] && [ "$(session_count "$wt_sid")" -gt 0 ] && [ -n "$(serving "$checkout/.worktrees/wt-1/packages/runner")" ]'
 
 m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
 two_runners
 old_sids=$(sessions_of "$STUB_CWD")
 m COMPOSE=true up >/dev/null
 check "up stops both runners of the checkout, with their sessions, and starts one" 'stopped_both && [ "$(stubs)" -eq 1 ]'
-check "up leaves the runner of a worktree alive" '[ "$(session_count "$wt_sid")" -gt 0 ]'
+check "up leaves the runner of a worktree alive" '[ -n "$wt_sid" ] && [ "$(session_count "$wt_sid")" -gt 0 ]'
 
 m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)' >/dev/null
 two_runners
 old_sids=$(sessions_of "$STUB_CWD")
 m COMPOSE=true down >/dev/null
 check "down stops both runners of the checkout, with their sessions" 'stopped_both && [ "$(stubs)" -eq 0 ]'
-check "down leaves the runner of a worktree alive" '[ "$(session_count "$wt_sid")" -gt 0 ]'
+check "down leaves the runner of a worktree alive" '[ -n "$wt_sid" ] && [ "$(session_count "$wt_sid")" -gt 0 ]'
 
 # Waits up to 3 s for n runner processes of the checkout.
 wait_serving() { for _ in $(seq 30); do [ "$(serving "$STUB_CWD" | wc -l)" -eq "$1" ] && return; sleep 0.1; done; }
@@ -221,7 +231,15 @@ out=$(m -f Makefile -f - stop <<<'stop: ; @$(stop_runner)')
 check "the stop of a runner in the session of a live shell stops the runner with SIGTERM, not the shell" \
   '[[ $out == *"in the session of another process"* ]] && [ -s "$tmp/clean-stop" ] && [[ $out != *SIGKILL* ]] && alive "$shell_sid" && [ -z "$(serving "$STUB_CWD")" ]'
 pkill -KILL -s "$shell_sid"
-pkill -KILL -s "$wt_sid"
+[ -z "$wt_sid" ] || pkill -KILL -s "$wt_sid"
+# A stub of a worktree that starts late is still in its delay when the test ends. kill_stubs kills it too.
+late_stub() { pgrep -f "^sh test/stub-runner.sh $tmp/wt( |$)" | head -1; }
+STUB_DELAY=60 stray "$checkout/.worktrees/wt-1/packages/runner" "$tmp/wt"
+for _ in $(seq 30); do late=$(late_stub); [ -n "$late" ] && break; sleep 0.1; done
+kill_stubs
+for _ in $(seq 10); do [ -z "$(late_stub)" ] && break; sleep 0.1; done
+check "kill_stubs kills a stub of a worktree in its delay, with its session" \
+  '[ -n "$late" ] && [ -z "$(late_stub)" ] && [ "$(session_count "$late")" -eq 0 ]'
 m runner >/dev/null
 
 pid=$(cat "$tmp/runner.pid"); pkill -KILL -s "$pid"; sleep 0.2
