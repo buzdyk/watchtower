@@ -32,8 +32,9 @@ export const NO_FINISH = "The agent ended the turn without op_finish.";
 // Ops page does not restart the supervisor, so the supervisor claims the ops runs also with another contract.
 export const SUPERVISOR_CONTRACT =
   "supervisor: the contract of this supervisor is not the contract of the api. Restart the supervisor: make supervisor";
-// The log line when a SIGINT or SIGTERM comes again while the stop waits.
-export const SUPERVISOR_STOP_WAITS = "supervisor: the stop waits for the ops command in progress";
+// The log line when a SIGINT or SIGTERM comes again while the stop waits. The stop also waits when no ops command
+// runs: for the abort of the turn and the interrupt of its run.
+export const SUPERVISOR_STOP_WAITS = "supervisor: the stop goes on. It waits for an ops command in progress and for the end of the turn";
 // The missed heartbeats after which a running ops run that this supervisor does not run is interrupted, as in
 // the runner.
 const STALE_BEATS = 3;

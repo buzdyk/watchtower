@@ -64,7 +64,7 @@ export type OpsToolset = {
   asked: () => boolean;
   // The input of op_finish, with the facts of the run in the summary. Null until the agent calls it.
   finished: () => OpsFinish | null;
-  // Resolves when the op_execute in progress ends, at once when none runs. A stop of the supervisor waits for it.
+  // Resolves when the op_execute in progress ends, at once when none runs.
   executing: () => Promise<void>;
 };
 
