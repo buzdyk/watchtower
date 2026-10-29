@@ -116,6 +116,12 @@ describe("jev extraction", () => {
 describe("extraction state", () => {
   it("says so when a part is empty", () => {
     expect(parentIssueText(null)).toBe("No parent issue.");
+    expect(parentIssueText({ key: "WT-999", title: null, description: null })).toBe(
+      "Parent issue WT-999 (its text is not in the store).",
+    );
+    expect(parentIssueText({ key: "WT-999", title: "A title", description: null })).toBe(
+      "Parent issue WT-999 (its text is not in the store).",
+    );
     expect(dialogText([])).toBe("No dialog.");
     expect(branchFilesText([])).toBe("No branch files.");
   });

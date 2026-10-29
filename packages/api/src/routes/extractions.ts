@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   CreateExtractionHint,
@@ -82,6 +82,10 @@ function decodeCursor(cursor: string): SortKey {
 const after = ({ r, t, seq }: SortKey) =>
   sql`(${rank} > ${r} OR (${rank} = ${r} AND (${sortTime} < ${t}::timestamptz OR (${sortTime} = ${t}::timestamptz AND ${extractions.seq} < ${seq}))))`;
 const PendingQuery = CreateExtractionHint.pick({ question: true });
+
+// How long an extraction waits for the issue of its watch to come in the store, after its createdAt. After that,
+// GET /extractions/hints/pending lists it with the issue key only.
+export const ISSUE_WAIT_MS = 60 * 60 * 1000;
 
 // The IDs of the extractions that have a file-extraction wakeup that waits for the runner.
 async function pendingFiles(store: Reader, ids: string[]): Promise<Set<string>> {
@@ -260,16 +264,17 @@ export async function listExtractions(store: Reader, watchId: string): Promise<E
 }
 
 // The text that Jev reads for an extraction: the issue of the watch, the dialog before the extraction and
-// the worktree of the latest run.
+// the worktree of the latest run. An issue with no row in the store has the key only.
 async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watchId" | "title" | "body" | "team" | "createdAt">) {
-  const issue = await first(
+  const watch = await first(
     store
-      .select({ key: issues.key, title: issues.title, description: issues.description })
+      .select({ key: watches.issue, title: issues.title, description: issues.description })
       .from(watches)
-      .innerJoin(issues, eq(issues.key, watches.issue))
+      .leftJoin(issues, eq(issues.key, watches.issue))
       .where(eq(watches.id, row.watchId))
       .limit(1),
   );
+  const issue = watch?.key ? { key: watch.key, title: watch.title, description: watch.description } : null;
   // The newest DIALOG_MESSAGES messages, whole: the runner cuts them after its secret filter. A subagent message
   // is not in the dialog.
   const before = await store
@@ -280,7 +285,7 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
     .limit(DIALOG_MESSAGES);
   return {
     extractionId: row.id,
-    issue: issue ?? null,
+    issue,
     title: row.title,
     body: row.body,
     team: row.team,
@@ -326,14 +331,19 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         .innerJoin(watches, eq(watches.id, extractions.watchId))
         .leftJoin(extractionHints, and(eq(extractionHints.extractionId, extractions.id), eq(extractionHints.question, question)))
         // A watch can name an issue that the store does not have yet. Its extraction waits for the issue, so Jev
-        // does not read "No parent issue." for it.
+        // does not read "No parent issue." for it. After ISSUE_WAIT_MS the issue may never come in, so the
+        // extraction is pending with the issue key only.
         .leftJoin(issues, eq(issues.key, watches.issue))
         .where(
           and(
             eq(extractions.status, "unfiled"),
             isNull(watches.doneAt),
             isNull(extractionHints.id),
-            or(isNull(watches.issue), isNotNull(issues.key)),
+            or(
+              isNull(watches.issue),
+              isNotNull(issues.key),
+              lte(extractions.createdAt, new Date(Date.now() - ISSUE_WAIT_MS).toISOString()),
+            ),
           ),
         )
         .orderBy(asc(extractions.createdAt), asc(extractions.seq));

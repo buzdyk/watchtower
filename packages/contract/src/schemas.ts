@@ -999,8 +999,9 @@ export function extractionDialog(messages: DialogMessage[]): DialogMessage[] {
 export const PendingExtractionHint = z.object({
   extractionId: Id,
   // The issue of the watch. Null in a watch without an issue. An extraction on a watch that names an issue
-  // with no row in the store is not pending.
-  issue: z.object({ key: IssueKey, title: z.string(), description: z.string() }).nullable(),
+  // with no row in the store is not pending until it is ISSUE_WAIT_MS old (packages/api). Then the issue has
+  // the key only: its title and description are null.
+  issue: z.object({ key: IssueKey, title: z.string().nullable(), description: z.string().nullable() }).nullable(),
   title: z.string(),
   body: z.string(),
   team: Team,
