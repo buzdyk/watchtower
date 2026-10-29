@@ -2,16 +2,19 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import * as schemas from "./schemas.ts";
 
-// The version of the shapes of the contract: a sha256 of the JSON Schema of each exported schema, sorted by
-// name. It changes only when a shape changes. The api sends it on GET /health. The runner compares it with
-// the version of the api before each claim, because the api reloads the contract and the runner does not.
-// This module uses node:crypto, so it is not in the index that the web imports.
+// The version of the shapes of the contract: a sha256 of the JSON Schema (input and output) of each exported
+// schema, sorted by name. It changes only when a shape changes. The function of a refine or a transform is not
+// in the JSON Schema. It uses node:crypto, so the index does not export it: the index must load in a browser.
 export function contractVersion(exports: Record<string, unknown>): string {
   const hash = createHash("sha256");
   for (const name of Object.keys(exports).sort()) {
     const schema = exports[name];
     if (!(schema instanceof z.ZodType)) continue;
-    hash.update(JSON.stringify([name, z.toJSONSchema(schema, { unrepresentable: "any" })]));
+    // The output JSON Schema of a schema that ends in a transform is {}, so the input JSON Schema is also in
+    // the hash.
+    const output = z.toJSONSchema(schema, { io: "output", unrepresentable: "any" });
+    const input = z.toJSONSchema(schema, { io: "input", unrepresentable: "any" });
+    hash.update(JSON.stringify([name, output, input]));
   }
   return hash.digest("hex");
 }

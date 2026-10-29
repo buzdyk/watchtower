@@ -22,6 +22,18 @@ describe("CONTRACT_VERSION", () => {
     expect(contractVersion({ ...schemas, RunKind: z.enum(["scoping"]) })).not.toBe(CONTRACT_VERSION);
   });
 
+  it("changes when the input of a schema with a transform changes shape", () => {
+    expect(contractVersion({ ...schemas, CreateWatch: z.object({ prompt: z.number() }).transform((w) => w) })).not.toBe(
+      CONTRACT_VERSION,
+    );
+  });
+
+  it("does not change for a refine", () => {
+    expect(contractVersion({ ...schemas, ClaimStop: schemas.ClaimStop.refine((c) => c.reason.length > 3) })).toBe(
+      CONTRACT_VERSION,
+    );
+  });
+
   it("does not change for an export that is not a schema", () => {
     expect(contractVersion({ ...schemas, NOT_A_SCHEMA: 7 })).toBe(CONTRACT_VERSION);
   });
