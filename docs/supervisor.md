@@ -56,9 +56,15 @@ When the fast-forward changes `packages/runner/src/supervisor.ts`, `ops.ts`, `op
 
 The pull never resets, stashes or forces. When the fast-forward succeeds and `make install` fails, the run fails and says that the fast-forward happened. A new pull then runs the install again. The new pull changes no files and names no follow-up, so the failed run names it: in `opsFollowUp`, and in the summary as "After the install succeeds, run up."
 
+## The contract version
+
+Before each claim of an ops run, the supervisor reads `GET /health`, as the runner does: see [runner.md](runner.md#the-claim-backoff). The api reloads the contract after a checkout update, and the supervisor does not. When the `contract` of the api is not the `CONTRACT_VERSION` of the supervisor, `.data/supervisor.log` says "supervisor: the contract of this supervisor is not the contract of the api. Restart the supervisor: make supervisor". The supervisor claims also then: the ops runs restart the stack, and a stop of the claims would block the Ops page. The `runner` action does not restart the supervisor, so run `make supervisor` in a shell.
+
+The log says this line once. It says the line again only after a read of the same version and then a read of another version. The read has no retries, and it waits up to 5 s. When the api does not answer, answers with an error, or sends no version, the supervisor claims with no check. The log says once that the supervisor cannot read the version, and says it again only after a read that succeeds.
+
 ## Restarts and the api
 
-When the api does not answer, the supervisor tries each api call again every 2 seconds until the api answers. `make up` recreates the api, and `tsx watch` restarts it after a pull.
+When the api does not answer, the supervisor tries each api call again every 2 seconds until the api answers. The reads of `op_health` and of the contract version have no retries. `make up` recreates the api, and `tsx watch` restarts it after a pull.
 
 When the supervisor stops, it interrupts the run of its turn. When it crashes, its run stays running with no heartbeat. The next supervisor interrupts an ops run after 3 missed heartbeats (90 seconds). The `runner-restarted` wakeup of the interrupt resumes the run. A command that ran in the cut turn has no result in the new turn, so the run then fails with the state that `op_health` reads.
 
