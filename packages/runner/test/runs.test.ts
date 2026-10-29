@@ -4886,6 +4886,84 @@ describe("serve on the changes of the store", () => {
     await end();
   });
 
+  // An answer wakeup whose run waits while another run of the watch waits too: no run beats, and only a change
+  // of the runs can end the block.
+  function blockedServing() {
+    const { fake, client } = fakeClient();
+    const stream = fakeChanges();
+    const calls: string[] = [];
+    const runner = createRunner({
+      client,
+      query: () =>
+        (async function* () {
+          calls.push("turn");
+          yield result();
+        })(),
+      linear: fakeLinear(),
+      github: fakeGitHub(),
+      worktrees: fakeWorktrees(),
+      pollMs: 5,
+      changes: stream.changes,
+      log: () => {},
+    });
+    fake.runs.get.mockResolvedValue(run({ kind: "scoping", status: "waiting", sdkSessionId: "sdk-1", worktree: "/repo" }));
+    fake.wakeups.pending.mockResolvedValue([wakeup()]);
+    // The ack ends the wakeup.
+    fake.wakeups.ack.mockImplementation(async () => (fake.wakeups.pending.mockResolvedValue([]), wakeup()));
+    const stop = new AbortController();
+    const start = () => runner.serve(stop.signal);
+    const end = async (done: Promise<unknown>) => (stop.abort(), await done, await runner.stop());
+    return { fake, stream, calls, start, end };
+  }
+
+  const conflict = () => new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" });
+
+  it("tries a blocked wakeup again only after a change of the runs, with no call on the polls before it", async () => {
+    const { fake, stream, calls, start, end } = blockedServing();
+    fake.runs.update.mockRejectedValueOnce(conflict());
+    const done = start();
+    await stream.open;
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledTimes(1));
+    const polls = fake.wakeups.pending.mock.calls.length;
+    await vi.waitFor(() => expect(fake.wakeups.pending.mock.calls.length).toBeGreaterThan(polls + 4));
+    expect(fake.runs.update).toHaveBeenCalledTimes(1);
+    expect(fake.runs.get).toHaveBeenCalledTimes(1);
+    expect(fake.watches.get).toHaveBeenCalledTimes(1);
+
+    // The other run ended.
+    stream.send({ kind: "change", topic: "runs" });
+    await vi.waitFor(() => expect(calls).toEqual(["turn"]));
+    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { status: "running", error: null });
+    await end(done);
+  });
+
+  it("tries a blocked wakeup again after a new connection of the stream, which can miss changes", async () => {
+    const { fake, stream, calls, start, end } = blockedServing();
+    fake.runs.update.mockRejectedValueOnce(conflict());
+    const done = start();
+    await stream.open;
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledTimes(1));
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(calls).toEqual(["turn"]));
+    await end(done);
+  });
+
+  // The change of the runs comes after the reads of the resume and before its 409 is handled: it is not lost.
+  it("tries a blocked wakeup again when the runs change during the resume that found the block", async () => {
+    const { fake, stream, calls, start, end } = blockedServing();
+    fake.runs.update.mockImplementationOnce(async () => {
+      stream.send({ kind: "change", topic: "runs" });
+      throw conflict();
+    });
+    const done = start();
+    await stream.open;
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(calls).toEqual(["turn"]));
+    await end(done);
+  });
+
   it("polls after pollMs with no change", async () => {
     const { fake, stream, end } = serving(20);
     await stream.open;
