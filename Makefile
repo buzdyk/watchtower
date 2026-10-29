@@ -41,7 +41,7 @@ SUPERVISOR_PID := $(DATA)/supervisor.pid
 SUPERVISOR_LOG := $(DATA)/supervisor.log
 # Seconds that make supervisor waits after SIGTERM, then SIGKILL. Longer than the longest ops command.
 SUPERVISOR_STOP_TIMEOUT ?= 600
-# Seconds to wait after SIGTERM, then SIGKILL.
+# Seconds that the stop of the runner waits after SIGTERM, then SIGKILL.
 STOP_TIMEOUT ?= 10
 # The cwd of a runner process of this checkout: pnpm runs cli.ts in the runner package. A runner of a
 # worktree has its cwd under .worktrees/, so the stop of this checkout leaves it alive.
