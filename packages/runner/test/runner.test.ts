@@ -1363,7 +1363,7 @@ describe("wakeups", () => {
     expect(calls).toHaveLength(0);
     expect(logs.filter((l) => l.includes(RUN_IS_RUNNING))).toHaveLength(3);
     expect(fake.runs.addMessage.mock.calls).toEqual([
-      ["run1", { text: `Your answer waits: ${RUN_IS_RUNNING}. The agent gets it when it stops running.` }],
+      ["run1", { text: `Your answers wait: ${RUN_IS_RUNNING}. The agent gets it when it stops running.` }],
     ]);
 
     // A later poll gets the 409 again, and posts no note.

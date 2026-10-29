@@ -957,7 +957,8 @@ export function createRunner({
       // gets one note for each batch, marked when its post succeeds. A restart or usage-limit wakeup gets none.
       // A 409 on a run that was not running at the read is a race with the resume of another runner: no note.
       const until = err.message === RUN_IS_RUNNING ? "it stops running" : "the other run ends";
-      const what = wakeup.reason === "chat-reply" ? "Your message" : ANSWERED.has(wakeup.reason) ? "Your answer" : null;
+      const answers = wakeups.length > 1 ? "Your answers wait" : "Your answer waits";
+      const what = wakeup.reason === "chat-reply" ? "Your message waits" : ANSWERED.has(wakeup.reason) ? answers : null;
       const raced = err.message === RUN_IS_RUNNING && r.status !== "running";
       let unnoted = false;
       for (const w of wakeups) {
@@ -968,7 +969,7 @@ export function createRunner({
         log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} resumes when ${until}.`);
       }
       if (what !== null && !raced && unnoted) {
-        const text = `${what} waits: ${err.message}. The agent gets it when ${until}.`;
+        const text = `${what}: ${err.message}. The agent gets it when ${until}.`;
         if (await postNote(r.id, text)) {
           for (const w of wakeups) {
             const block = blocked.get(w.id);
