@@ -655,11 +655,30 @@ describe("spawnExec", () => {
 
   it("sends SIGKILL to a command that does not exit on SIGTERM", async () => {
     const started = Date.now();
-    const script = `process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)`;
+    const script = `process.on("SIGTERM", () => {}); console.log(process.pid); setInterval(() => {}, 1000)`;
     const res = await spawnExec(process.execPath, ["-e", script], { cwd: process.cwd(), env: process.env, timeout: 300 });
-    expect(res.exitCode).toBe(124);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(300 + KILL_GRACE_MS);
-    expect(Date.now() - started).toBeLessThan(300 + KILL_GRACE_MS + 3_000);
+    const pid = Number(res.output.split("\n")[0]);
+    // A pid of 0 or NaN would signal the process group of the test.
+    const alive = () => {
+      if (!Number.isInteger(pid) || pid <= 0) return false;
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    try {
+      expect(pid).toBeGreaterThan(0);
+      expect(res.exitCode).toBe(124);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(300 + KILL_GRACE_MS);
+      expect(Date.now() - started).toBeLessThan(300 + KILL_GRACE_MS + 3_000);
+      // The process is gone, not only the result: a git that ignores SIGTERM must not keep its lock files.
+      for (let i = 0; i < 20 && alive(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(alive()).toBe(false);
+    } finally {
+      if (alive()) process.kill(pid, "SIGKILL");
+    }
   }, 10_000);
 
   it("gives the exit code and the output of a command that ends before its timeout", async () => {
