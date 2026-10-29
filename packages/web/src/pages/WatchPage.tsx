@@ -106,14 +106,21 @@ function WatchChat({ watchId }: { watchId: string }) {
   // Each load of the watch gets a number when it starts: the loads of the page and the one-off loads after an action.
   // A one-off load that ends after a newer load is dropped, so it does not put an older watch on the page.
   const watchLoads = useRef(0);
+  // Each direct write of the watch on the page: a save, a link, Mark done or a new run. A one-off load that
+  // started before a write is dropped, so it does not put the watch from before the write on the page.
+  const watchWrites = useRef(0);
   const state = useLive(() => {
     const load = ++watchLoads.current;
     return loadChat(client, watchId, () => facts.current).then((chat) => ({ ...chat, watchLoad: load }));
   }, topicsOf("watch", "messages", "questions"));
   const reloadWatch = () => {
     const load = ++watchLoads.current;
+    const writes = watchWrites.current;
     client.watches.get(watchId).then(
-      (watch) => state.update((chat) => (load < chat.watchLoad ? chat : { ...chat, watch, watchLoad: load })),
+      (watch) =>
+        state.update((chat) =>
+          load < chat.watchLoad || writes !== watchWrites.current ? chat : { ...chat, watch, watchLoad: load },
+        ),
       () => {},
     );
   };
@@ -259,7 +266,10 @@ function WatchChat({ watchId }: { watchId: string }) {
         },
       };
     });
-  const changeWatch = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
+  const changeWatch = (watch: Watch) => {
+    watchWrites.current += 1;
+    state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
+  };
   // The linked issue shows at once: the header, the Draft tab and the cards of the issue. The watch then
   // gives its runs with the issue. The form or the button of the link goes from the page, so the heading of
   // the issue gets the focus. The header shows before the focus moves, because the heading is new.
@@ -277,12 +287,15 @@ function WatchChat({ watchId }: { watchId: string }) {
     state.data && !state.data.watch.issue && !state.data.watch.doneAt && !isOps(state.data.watch) ? linkIssue : null;
   // The new run shows at once. The watch then tells what waits, as after a sent message.
   const runStarted = (run: Run) => {
+    watchWrites.current += 1;
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, run], latestRunUnstarted: false } }));
     reloadWatch();
   };
   // The new run shows at once and hides Start dev run, and disables Hand off, Merge main and Mark done, so the page does not wait for the next load.
-  const handedOff = (r: Run) =>
+  const handedOff = (r: Run) => {
+    watchWrites.current += 1;
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, r] } }));
+  };
   // A sent message can make Mark done wait for the agent. The watch tells if it does, so the page
   // does not wait for the next load. A failed load keeps the last watch until that load.
   const sent = (message: Message) => {
