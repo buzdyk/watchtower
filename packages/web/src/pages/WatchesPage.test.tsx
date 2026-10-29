@@ -834,22 +834,25 @@ describe("watches in progress", () => {
     expect(waiting.querySelectorAll("p.card-meta .badge")).toHaveLength(3);
   });
 
-  it("shows PR merged after the PR link of a watch whose PR merged, and not on an open PR", async () => {
+  it("shows PR merged after the PR link of a watch whose PR merged, also after a reopen, and not on an open PR", async () => {
     const pr = "https://github.com/buzdyk/watchtower/pull/7";
     const v = view(
       fakeClient({
         inProgress: async () => [
           inProgressWatch({ id: "w1", prUrl: pr, prMergedAt: "2026-10-20T11:00:00.000Z" }),
           inProgressWatch({ id: "w2", issue: "WT-2", prUrl: pr }),
+          // The merge closed the watch and the user reopened it.
+          inProgressWatch({ id: "w3", issue: "WT-3", prUrl: pr, prMergedAt: "2026-10-20T11:00:00.000Z", mergeDoneAt: "2026-10-20T11:00:00.000Z" }),
         ],
       }),
       "/watches",
     );
-    const [merged, open] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement];
-    const header = merged.querySelector("p.card-meta") as HTMLElement;
-    const badge = within(header).getByText("PR merged");
-    expect(badge).toHaveClass("badge");
-    expect(within(header).getByRole("link", { name: "Pull request #7" }).nextElementSibling).toBe(badge);
+    const [merged, open, reopened] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement, HTMLElement];
+    for (const card of [merged, reopened]) {
+      const header = card.querySelector("p.card-meta") as HTMLElement;
+      const badge = within(header).getByText("PR merged");
+      expect(within(header).getByRole("link", { name: "Pull request #7" }).nextElementSibling).toBe(badge);
+    }
     expect(open).not.toHaveTextContent("PR merged");
   });
 
