@@ -20,6 +20,7 @@ import {
   question,
   result,
   run,
+  settled,
   wakeup,
 } from "./fakes.ts";
 
@@ -888,9 +889,50 @@ describe("sync after a publish", () => {
     linear.setBlockedBy.mockRejectedValueOnce(new Error("HTTP 503"));
     await vi.waitFor(() => expect(fake.drafts.failPublish).toHaveBeenCalled());
     await runner.idle();
-    await new Promise((r) => setTimeout(r, 10));
+    await settled();
     expect(linear.listIssues).toHaveBeenCalledTimes(1);
     await end();
+  });
+
+  // stop() comes while the publish waits for the API. The publish then ends done, and starts no sync.
+  it("starts no sync when a publish ends done after stop", async () => {
+    const { fake, runner, end } = served();
+    const hold = deferred();
+    const published = fake.drafts.published.getMockImplementation()!;
+    fake.drafts.published.mockImplementationOnce(async (root, input) => {
+      await hold.promise;
+      return published(root, input);
+    });
+    await vi.waitFor(() => expect(fake.drafts.published).toHaveBeenCalled());
+    expect(fake.issues.cursor).toHaveBeenCalledTimes(1);
+    const stop = vi.spyOn(runner, "stop");
+    const ending = end();
+    await vi.waitFor(() => expect(stop).toHaveBeenCalled());
+    hold.resolve();
+    await ending;
+    await settled();
+    expect(fake.issues.cursor).toHaveBeenCalledTimes(1);
+  });
+
+  // The publish ends done during the first sync, and stop() comes before that sync ends. The sync after it
+  // does not start.
+  it("starts no sync after a sync in flight when stop comes during it", async () => {
+    const { fake, linear, runner, end } = served();
+    const hang = deferred();
+    const list = linear.listIssues.getMockImplementation()!;
+    linear.listIssues.mockImplementationOnce(async (input) => {
+      await hang.promise;
+      return list(input);
+    });
+    await vi.waitFor(() => expect(fake.drafts.published).toHaveBeenCalled());
+    await runner.idle();
+    const stop = vi.spyOn(runner, "stop");
+    const ending = end();
+    await vi.waitFor(() => expect(stop).toHaveBeenCalled());
+    hang.resolve();
+    await ending;
+    await settled();
+    expect(fake.issues.cursor).toHaveBeenCalledTimes(1);
   });
 });
 
