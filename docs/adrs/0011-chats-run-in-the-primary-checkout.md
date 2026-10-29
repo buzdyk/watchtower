@@ -1,5 +1,7 @@
 # 0011. Chats run in the primary checkout of the runner
 
+[ADR 0019](0019-chats-are-read-only.md) makes a chat read-only: no write tools, no `Bash`, no commit and no push. It also lets more than one chat be open.
+
 [ADR 0012](0012-handoff-runs-and-chats-get-the-github-token.md) gives `GH_TOKEN` to the run of a chat. `SECRETS` still masks it.
 
 [ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md) fast-forwards the primary checkout when it has no changes to tracked files. A new chat can start on a newer `main`.

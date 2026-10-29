@@ -5,7 +5,7 @@ import { useStartDraft } from "../startDraft.tsx";
 
 const FOCUSABLE = "a[href], button:not(:disabled), textarea:not(:disabled), input:not(:disabled)";
 
-// The + next to the Watches title. It opens a popup with the start form. A started watch opens its page.
+// The + next to Chats in the nav. It opens a popup with the start form. A started watch opens its page.
 // A typed prompt stays after the popup closes.
 // The popup is not in a portal: in the mobile menu, a click in a portal is outside the menu and closes it.
 export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
@@ -13,7 +13,7 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
-  const { prompt, setPrompt, sending, setSending, error, setError, chatConflict, setChatConflict } = useStartDraft();
+  const { prompt, setPrompt, sending, setSending, error, setError } = useStartDraft();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -103,16 +103,10 @@ export function StartWatchDialog({ onNavigate }: { onNavigate?: () => void }) {
               onSendingChange={setSending}
               error={error}
               onErrorChange={setError}
-              chatConflict={chatConflict}
-              onChatConflictChange={setChatConflict}
               onStarted={(s) => {
                 setOpen(false);
                 onNavigate?.();
                 navigate(`/watches/${encodeURIComponent(s.watch.id)}`);
-              }}
-              onLinkClick={() => {
-                setOpen(false);
-                onNavigate?.();
               }}
             />
           </div>

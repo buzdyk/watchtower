@@ -252,6 +252,16 @@ a {
   justify-content: space-between;
 }
 
+.nav-link-row {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.nav-link-row > a {
+  flex: 1;
+}
+
 /* A target of 26px, more than the 24px minimum of WCAG 2.5.8. */
 .nav-add {
   width: 2rem;

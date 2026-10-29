@@ -12,7 +12,7 @@ const menuButton = () => screen.getByRole("button", { name: "Menu" });
 const popup = () => screen.queryByRole("navigation", { name: "Menu" });
 
 describe("layout", () => {
-  it("shows the app name and the nav links in the side menu, with Inbox and Watches as titles", async () => {
+  it("shows the app name and the nav links in the side menu, with Inbox and Watches as titles and Chats apart", async () => {
     renderApp(fakeClient({ sightings: async () => [sighting()] }));
     const side = screen.getByRole("navigation", { name: "Main" });
     expect(screen.getAllByText("Watch Tower").length).toBeGreaterThan(0);
@@ -36,7 +36,11 @@ describe("layout", () => {
     expect(within(inbox).getAllByRole("link").map((l) => l.textContent)).toEqual(["Routing 1 open", "Questions", "Extractions", "Asks"]);
     expect(within(side).getByText("Watches").closest("a")).toBeNull();
     const watches = within(side).getByRole("list", { name: "Watches" });
-    expect(within(watches).getAllByRole("link").map((l) => l.textContent)).toEqual(["Scoping", "Dev", "Handoff", "Chats"]);
+    expect(within(watches).getAllByRole("link").map((l) => l.textContent)).toEqual(["Scoping", "Dev", "Handoff"]);
+    // The start button is next to Chats, not in the Watches title.
+    const chats = within(side).getByRole("link", { name: "Chats" });
+    expect(chats.closest("ul")).not.toBe(watches);
+    expect(chats.parentElement).toContainElement(within(side).getByRole("button", { name: "Start a watch" }));
     // Done and Events are for a look back: they go last, apart from the titles.
     const done = within(side).getByRole("link", { name: "Done" });
     expect(done.closest(".nav-minor")).toBe(within(side).getByRole("link", { name: "Events" }).closest(".nav-minor"));
