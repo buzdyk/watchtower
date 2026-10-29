@@ -2694,5 +2694,59 @@ describe("restarts", () => {
       expect(pending.map((w) => w.id)).toEqual(["w1"]);
       expect(current()).toMatchObject({ status: "waiting", error: null });
     });
+
+    // The ack of a failed PR check delivers the wakeup, so the turn started: a stop during the ack interrupts
+    // the run and does not put it back.
+    it("interrupts the run when stop comes during the ack of a failed PR check of a handoff run", async () => {
+      const { client, fake, pending, run: current } = store(stored({ kind: "handoff", status: "waiting", branch: "wt-12" }), [
+        wakeup(),
+      ]);
+      const github = fakeGitHub();
+      github.findOpenPr.mockRejectedValue(new Error("gh is down"));
+      const gate = deferred();
+      const ack = fake.wakeups.ack.getMockImplementation()!;
+      fake.wakeups.ack.mockImplementation(async (id: string) => {
+        await gate.promise;
+        return ack(id);
+      });
+      const a = runner(client, async function* () {
+        yield result();
+      }, { github });
+      await stopDuring(a.runner, () => expect(fake.wakeups.ack).toHaveBeenCalled(), gate);
+      expect(a.calls).toHaveLength(0);
+      expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", STOPPED);
+      expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "waiting" }));
+      expect(pending.map((w) => w.id)).toEqual(["wr"]);
+      expect(current().status).toBe("interrupted");
+    });
+
+    // The flag of stop() aborts only a resume turn. The first turn of a claimed run that stop() catches in the
+    // setup of work() runs, and stop() waits for it.
+    it("runs the first turn of a claimed run when stop comes during the setup of the work", async () => {
+      const { fake, client, run: current } = store(
+        run({ kind: "scoping", status: "running", lastHeartbeatAt: null, claimedAt: new Date().toISOString() }),
+        [],
+      );
+      fake.runs.claim.mockResolvedValueOnce(current());
+      const gate = deferred();
+      const linear = fakeLinear();
+      const get = linear.getIssue.getMockImplementation()!;
+      linear.getIssue.mockImplementation(async (key) => {
+        await gate.promise;
+        return get(key);
+      });
+      const a = runner(client, async function* () {
+        yield init("sdk-1");
+        yield result();
+      }, { linear });
+      await a.runner.claim();
+      await vi.waitFor(() => expect(linear.getIssue).toHaveBeenCalled());
+      const stopping = a.runner.stop();
+      gate.resolve();
+      await stopping;
+      expect(a.calls).toHaveLength(1);
+      expect(fake.runs.interrupt).not.toHaveBeenCalled();
+      expect(current()).toMatchObject({ status: "done", error: null, sdkSessionId: "sdk-1" });
+    });
   });
 });

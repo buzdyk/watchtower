@@ -326,7 +326,8 @@ export function createRunner({
 }: RunnerDeps) {
   const active = new Map<string, Promise<Outcome>>();
   const controllers = new Set<AbortController>();
-  // True after stop(). A turn that begins later is aborted at once: stop() came during an await of its resume.
+  // True after stop(). A resume turn that begins later is aborted at once: stop() came during an await of its
+  // resume.
   let turnsStopped = false;
   // Issue key (or watch ID, in a watch without an issue) to the work on its run. One run for each at a time.
   const working = new Map<string, Promise<void>>();
@@ -1077,11 +1078,9 @@ export function createRunner({
       stop();
     }
     const { outcome, error, asked, usageLimit, prUrl, handedBack, stoppedBeforeStart } = ended;
-    // A stop before a resume turn started does not interrupt the run: no wakeup of the turn is acked, and the
-    // run goes back to its status and error from before the lock, so the pending wakeups resume it as usual.
-    // PATCH cannot set interrupted: an interrupted run is interrupted again, and its new runner-restarted
-    // wakeup ends at the CUT check. When the PATCH fails, the run stays running, and the heartbeat check of the
-    // next runner interrupts it.
+    // PATCH cannot set interrupted, so an interrupted run is interrupted again: its new runner-restarted wakeup
+    // ends at the CUT check. When the PATCH fails, the run stays running, and the heartbeat check of the next
+    // runner interrupts it.
     const back = options.before;
     if (stoppedBeforeStart && back && (back.status === "waiting" || back.status === "failed" || back.status === "done")) {
       await client.runs.update(r.id, { status: back.status, error: back.error }).catch((err) => {
@@ -1151,6 +1150,7 @@ export function createRunner({
       afterTurn,
       stopBeats = () => {},
       onInit,
+      before,
     }: TurnOptions = {},
   ): Promise<TurnEnd> {
     const scoping = r.kind === "scoping";
@@ -1158,10 +1158,13 @@ export function createRunner({
     const chatRun = r.kind === "chat";
     // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013).
     const onPr = r.kind === "handoff" || r.kind === "merge";
-    // The controller is in controllers before the PR check, so that stop() also aborts a turn that waits for it.
+    // A resume turn that begins after stop() is aborted at once, so the flag stops a resume turn when the stop
+    // comes before or during the PR check. The controller is in controllers before the PR check. A first turn is
+    // not aborted by the flag: it runs, and stop() waits for it. In a first turn, runPr gives the PR that the
+    // start checked, and does not wait.
     const abortController = new AbortController();
     controllers.add(abortController);
-    if (turnsStopped) abortController.abort();
+    if (turnsStopped && before) abortController.abort();
     // runPr does not throw, so the finally below always removes the controller.
     const pr = onPr ? await runPr(r, cwd) : undefined;
     const handoff = pr && "url" in pr ? { prUrl: pr.url, pr: prNumber(pr.url), merge: r.kind === "merge" } : undefined;
@@ -1216,8 +1219,8 @@ export function createRunner({
     // subagent message does not stop the agent, so it is not a hit.
     let rejected: SDKRateLimitInfo | null = null;
     let rateLimited = false;
-    // True from the call of onStart: the wakeups of the turn are delivered. A stop before it is a stop before the
-    // turn started.
+    // True from the call of query(), or of onStart after a failed PR check: the wakeups of the turn are delivered.
+    // A stop before it is a stop before the turn started.
     let started = false;
     try {
       if (inCheckout) await updating;
