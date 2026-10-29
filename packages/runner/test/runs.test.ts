@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
 import type { LinearIssue } from "../src/linear.ts";
 import { textHash } from "../src/publish.ts";
-import { CONTRACT_STOP, createRunner, GH_LOGIN_NOTE, linearNote, type RunnerDeps } from "../src/runner.ts";
+import { CONTRACT_STOP, createRunner, linearNote, type RunnerDeps } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { chatReplyPrompt } from "../src/prompts.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
@@ -5088,7 +5088,7 @@ describe("Linear access", () => {
   });
 });
 
-// A chat: a person leads it in the primary checkout of the runner (ADR 0011, ADR 0012).
+// A chat: a person leads it in the primary checkout of the runner, which it only reads (ADR 0011, ADR 0019).
 describe("chats", () => {
   const append = (options: Options) => (options.systemPrompt as { append: string }).append;
   const chat = (over: Partial<Run> = {}) => run({ issue: null, kind: "chat", prompt: "  /adr Chats in the checkout  ", ...over });
@@ -5102,7 +5102,7 @@ describe("chats", () => {
     fake.runs.addMessage.mock.calls.filter(([, m]) => m.text.startsWith("This watch is now on"));
   const notes = (fake: ReturnType<typeof setup>["fake"]) =>
     fake.runs.addMessage.mock.calls
-      .filter(([, m]) => m.text === GH_LOGIN_NOTE || m.text.startsWith("The linear MCP server"));
+      .filter(([, m]) => m.text.startsWith("The linear MCP server"));
 
   it("updates the checkout first, then works in the repo root on the message as it is, with no branch and no worktree", async () => {
     const checkout = fakeCheckout();
@@ -5131,7 +5131,7 @@ describe("chats", () => {
     expect(calls[0]!.options.cwd).toBe("/repo");
   });
 
-  it("gives the session the setup of a normal Claude Code session, with only the watchtower server and no Linear proxy", async () => {
+  it("gives the session the settings of a normal Claude Code session and only the read tools, with only the watchtower server and no Linear proxy", async () => {
     const listTools = vi.fn(async () => []);
     const linearMcp = () => ({ listTools, instructions: async () => undefined, callTool: vi.fn() });
     const { runner, calls } = setup({ queue: [chat()], env, script: chatDone, linearToken: "lin", linearMcp });
@@ -5142,13 +5142,14 @@ describe("chats", () => {
     expect(options.strictMcpConfig).toBeUndefined();
     // The linear server of .mcp.json applies as it is.
     expect(Object.keys(options.mcpServers!)).toEqual(["watchtower"]);
-    expect(options.tools).toEqual({ type: "preset", preset: "claude_code" });
-    expect(options.disallowedTools).toEqual(["Agent"]);
+    expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
+    expect(options.disallowedTools).toEqual(["Agent", "Bash", "Edit", "Write", "NotebookEdit"]);
     expect(options.permissionMode).toBe("bypassPermissions");
     expect(options.allowDangerouslySkipPermissions).toBe(true);
     // The proxy lists the tools of the remote server. A chat starts no proxy.
     expect(listTools).not.toHaveBeenCalled();
-    expect(append(options)).toContain("Commit on main and push main to origin only when the person asks.");
+    expect(append(options)).toContain("The chat is read-only");
+    expect(append(options)).not.toMatch(/Commit on main|push main/);
     expect(append(options)).not.toContain("Linear is read-only for you.");
   });
 
@@ -5194,15 +5195,14 @@ describe("chats", () => {
     expect(runUpdates().filter(([, u]) => "status" in (u as object))).toEqual([["run1", { status: "waiting" }]]);
   });
 
-  it("gives the session GH_TOKEN and LINEAR_TOKEN of the runner env, no other secret, and WATCHTOWER_RUN", async () => {
+  it("gives the session LINEAR_TOKEN of the runner env, no other secret, and WATCHTOWER_RUN", async () => {
     const { runner, calls } = setup({ queue: [chat()], env: { ...env, GITHUB_TOKEN: "ghp", WATCHTOWER_RUN: "0" }, script: chatDone });
     await runner.claim();
     await runner.idle();
     const sessionEnv = calls[0]!.options.env!;
-    expect(sessionEnv.GH_TOKEN).toBe("gh-secret-123");
     // The linear server of .mcp.json sends LINEAR_TOKEN in a header (ADR 0011).
     expect(sessionEnv.LINEAR_TOKEN).toBe("lin-secret");
-    for (const key of ["GITHUB_TOKEN", "WATCHTOWER_TOKEN"]) expect(sessionEnv).not.toHaveProperty(key);
+    for (const key of ["GH_TOKEN", "GITHUB_TOKEN", "WATCHTOWER_TOKEN"]) expect(sessionEnv).not.toHaveProperty(key);
     expect(sessionEnv.WATCHTOWER_RUN).toBe("1");
   });
 
@@ -5545,25 +5545,8 @@ describe("chats", () => {
     expect(linkNotes(s.fake)).toHaveLength(1);
   });
 
-  it("posts the GitHub login note once for each run when the runner env has no GH_TOKEN", async () => {
-    const { fake, runner, stored } = setup({ queue: [chat()], env: { PATH: "/bin" }, script: chatDone });
-    await runner.claim();
-    await runner.idle();
-    expect(notes(fake)).toEqual([["run1", { text: GH_LOGIN_NOTE }, { timeoutMs: POST_TIMEOUT_MS }]]);
-    // The next turn finds the note in the messages of the watch.
-    fake.runs.get.mockResolvedValueOnce(stored({ kind: "chat", issue: null, status: "done", worktree: null }));
-    fake.watches.messages.mockResolvedValue([
-      message({ id: "m0", author: "agent", runId: "run1", text: GH_LOGIN_NOTE }),
-      message({ id: "m1", text: "Go on." }),
-    ]);
-    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
-    expect(notes(fake)).toHaveLength(1);
-  });
-
-  it("posts no login note when GH_TOKEN is set and the linear server is connected", async () => {
-    const { fake, runner } = setup({ queue: [chat()], env, script: chatDone });
+  it("posts no note when the runner env has no GH_TOKEN and the linear server is connected", async () => {
+    const { fake, runner } = setup({ queue: [chat()], env: { LINEAR_TOKEN: "lin-secret", PATH: "/bin" }, script: chatDone });
     await runner.claim();
     await runner.idle();
     expect(notes(fake)).toEqual([]);
@@ -5680,7 +5663,8 @@ describe("chats", () => {
     expect(options.resume).toBe("sdk-1");
     expect(options.settingSources).toEqual(["user", "project", "local"]);
     expect(options.permissionMode).toBe("bypassPermissions");
-    expect(options.env!.GH_TOKEN).toBe("gh-secret-123");
+    expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
+    expect(options.env).not.toHaveProperty("GH_TOKEN");
   });
 });
 

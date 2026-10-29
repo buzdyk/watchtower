@@ -280,11 +280,11 @@ describe("chats in the prompts", () => {
     expect(chatPrompt("  ")).toBe("The user started this run with no message. Ask what to do.");
   });
 
-  it("tells a chat that it works on main, commits and pushes only when the person asks, and merges nothing", () => {
+  it("tells a chat that it works on main and is read-only", () => {
     const append = systemAppend(true, false, undefined, true);
     expect(append).toContain("This is a chat in the primary checkout of the runner, on main.");
-    expect(append).toContain("Commit on main and push main to origin only when the person asks.");
-    expect(append).toContain("Do not merge a PR from a chat.");
+    expect(append).toContain("The chat is read-only");
+    expect(append).not.toMatch(/Commit on main|push main|gh and git/);
     expect(append).toContain("call ask_question");
     expect(append).toContain("suggest_issues");
     expect(append).not.toContain("Linear is read-only for you.");
