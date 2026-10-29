@@ -263,14 +263,19 @@ export function draftRoutes(db: Api) {
         // A blocker by its Linear key is the "new-" doc of that issue: the checks count both refs as one.
         const docOf = new Map(docs.flatMap((d) => (NewRef.safeParse(d.ref).success && d.linearKey ? [[d.linearKey, d.ref]] : [])));
         const mapped = (refs: string[]) => [...new Set(refs.map((ref) => docOf.get(ref) ?? ref))];
-        const blockedBy = mapped(input.blockedBy);
+        // The publish relates no canceled issue: a cancel has no blockers.
+        const blockedBy = input.action === "cancel" ? [] : mapped(input.blockedBy);
         const known = new Set([...draft.members.map((m) => m.key), ...docs.map((d) => d.ref), input.ref]);
         const unknown = blockedBy.filter((ref) => !known.has(ref));
         if (unknown.length) throw invalid("blockedBy", `not in the draft: ${unknown.join(", ")}`);
         // The publish relates no issue to a canceled issue.
         const canceled = blockedBy.filter((ref) => ref !== input.ref && docs.find((d) => d.ref === ref)?.action === "cancel");
-        if (canceled.length) throw invalid("blockedBy", `${canceled.join(", ")} is canceled`);
-        const edges = new Map(docs.map((d) => [d.ref, mapped(d.blockedBy)]));
+        if (canceled.length) {
+          const refs = canceled.length === 1 ? `${canceled[0]} is` : `${canceled.slice(0, -1).join(", ")} and ${canceled.at(-1)} are`;
+          throw invalid("blockedBy", `${refs} canceled`);
+        }
+        // A cancel doc has no edges, also a row that a save stored with blockers.
+        const edges = new Map(docs.map((d) => [d.ref, d.action === "cancel" ? [] : mapped(d.blockedBy)]));
         edges.set(input.ref, blockedBy);
         if (input.action === "cancel") {
           const blocked = [...edges].filter(([ref, refs]) => ref !== input.ref && refs.includes(input.ref)).map(([ref]) => ref);

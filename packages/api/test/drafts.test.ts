@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PublishFailure } from "@watchtower/contract";
+import { and, eq } from "drizzle-orm";
+import { draftDocs } from "../src/db/schema.ts";
 import { agentRun, issueInput, questionInput, setup, syncTodo } from "./helpers.ts";
 
 const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
@@ -577,6 +579,70 @@ describe("draft publish", () => {
     expect(res.body.issues[0]).toEqual({ path: "blockedBy", message: "WT-3 is canceled" });
     const byKey = await save({ ref: "WT-2", action: "update", blockedBy: ["WT-200"] });
     expect(byKey.body.issues[0]).toEqual({ path: "blockedBy", message: "new-a is canceled" });
+  });
+
+  it("returns 400 with each canceled blocker", async () => {
+    const { save } = await opened();
+    await save({ ref: "WT-2", action: "cancel", markdown: "" });
+    await save({ ref: "WT-3", action: "cancel", markdown: "" });
+    const res = await save({ ref: "new-a", action: "create", blockedBy: ["WT-2", "WT-3"] });
+    expect(res.status).toBe(400);
+    expect(res.body.issues[0]).toEqual({ path: "blockedBy", message: "WT-2 and WT-3 are canceled" });
+  });
+
+  it("stores no blockers for a cancel, so a cancel does not block a cancel", async () => {
+    const { client, save } = await opened();
+    expect((await save({ ref: "WT-3", action: "cancel", markdown: "", blockedBy: ["WT-2"] })).status).toBe(200);
+    expect((await save({ ref: "WT-2", action: "cancel", markdown: "" })).status).toBe(200);
+    expect((await client.drafts.get("WT-1")).docs.map((d) => [d.ref, d.blockedBy])).toEqual([
+      ["WT-3", []],
+      ["WT-2", []],
+    ]);
+  });
+
+  it("saves a cancel blocked by a cancel", async () => {
+    const { save } = await opened();
+    expect((await save({ ref: "WT-2", action: "cancel", markdown: "" })).status).toBe(200);
+    const res = await save({ ref: "WT-3", action: "cancel", markdown: "", blockedBy: ["WT-2"] });
+    expect(res.status).toBe(200);
+    expect(res.body.docs.map((d: { ref: string; blockedBy: string[] }) => [d.ref, d.blockedBy])).toEqual([
+      ["WT-2", []],
+      ["WT-3", []],
+    ]);
+  });
+
+  it("saves a cancel of a ref that a stored cancel doc has as a blocker", async () => {
+    const { db, save } = await opened();
+    await save({ ref: "WT-3", action: "cancel", markdown: "" });
+    await db.update(draftDocs).set({ blockedBy: ["WT-2"] }).where(and(eq(draftDocs.root, "WT-1"), eq(draftDocs.ref, "WT-3")));
+    expect((await save({ ref: "WT-2", action: "cancel", markdown: "" })).status).toBe(200);
+  });
+
+  // A save of new-b blocked by WT-200 before new-a holds WT-200 stores WT-200 as it is.
+  async function blockedByKey() {
+    const t = await opened();
+    await t.client.drafts.open("WT-1", { runId: t.run.id, members: [...members, { key: "WT-200", updatedAt: "2026-10-23T10:00:00.000Z" }] });
+    await t.save({ ref: "new-a", action: "create" });
+    expect((await t.save({ ref: "new-b", action: "create", blockedBy: ["WT-200"] })).body.docs[1]).toMatchObject({
+      ref: "new-b",
+      blockedBy: ["WT-200"],
+    });
+    await t.client.drafts.markDoc("WT-1", "new-a", { runId: t.run.id, step: "create", linearKey: "WT-200" });
+    return t;
+  }
+
+  it("returns 400 for a cycle through a key that another doc stored before the create", async () => {
+    const { save } = await blockedByKey();
+    const res = await save({ ref: "new-a", action: "create", blockedBy: ["new-b"] });
+    expect(res.status).toBe(400);
+    expect(res.body.issues[0]).toEqual({ path: "blockedBy", message: "a cycle: new-a -> new-b -> new-a" });
+  });
+
+  it("returns 400 for a cancel of a new- doc that another doc stored by its key before the create", async () => {
+    const { save } = await blockedByKey();
+    const res = await save({ ref: "new-a", action: "cancel", markdown: "" });
+    expect(res.status).toBe(400);
+    expect(res.body.issues[0]).toEqual({ path: "ref", message: "new-a blocks new-b" });
   });
 
   it("returns 400 for a cancel of a ref that another doc is blocked by", async () => {
