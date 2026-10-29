@@ -262,7 +262,7 @@ endef
 # env -u removes these names from the env of the runner and the supervisor: the state of make
 # (MAKE_STATE), and each variable of the make command line. Without it, the agent of a run gets them, and
 # its make up starts a runner or stops the runner of this checkout. The WATCHTOWER_ names stay: the runner
-# reads its config from them. A variable of the shell env stays, unless the make command line sets it too.
+# reads its config from them. Another variable of the shell env stays, unless the make command line sets it too.
 # sessionEnv of the runner also removes MAKE_STATE from the env of the agent.
 MAKE_STATE := MAKEFLAGS MFLAGS MAKELEVEL MAKEOVERRIDES MAKE_TERMOUT MAKE_TERMERR WORKTREE WORKTREE_RUNNER DATA ENV_FILE \
 	PRIMARY_ENV_FILE
