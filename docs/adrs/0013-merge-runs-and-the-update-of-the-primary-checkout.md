@@ -78,10 +78,16 @@ The runner fast-forwards the primary checkout to `origin/<base>`:
   such as another branch or changes to tracked files, with the turn in brackets. When no blocker
   stops an update, the reason is the turn.
 
-Each update fetches `origin/<base>` first, also when it then skips the fast-forward. A fetch
-moves only refs. A skip says how many commits of `origin/<base>` the checkout does not have,
-as of this fetch. After a failed fetch, the skip has no count, and its reason gives the error
-of the fetch.
+Each update reads the local blockers first, with no fetch: the branch, changes to tracked files,
+then a compose stack that runs. These reads do not wait in the queue of the fetches. When one of
+them stops the fast-forward, the update returns at once, and a run that starts in the checkout
+does not wait for GitHub. The fetch of `origin/<base>` and the count then run in the background,
+in the queue of the fetches, and the skip reports after them. The background never
+fast-forwards. A checkout with only a compose stack that runs, at `origin/<base>` after the fetch,
+is current. When no local blocker stops the fast-forward, or a read of the local blockers fails,
+the update fetches `origin/<base>` first and then reads the checkout. A fetch moves only refs. A
+skip says how many commits of `origin/<base>` the checkout does not have, as of this fetch. After
+a failed fetch, the skip has no count, and its reason gives the error of the fetch.
 
 An update moves only files. It does not restart the runner or a compose stack. A restart stays
 manual until the runner recovers the runs that a restart stops (WT-32).

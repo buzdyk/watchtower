@@ -464,6 +464,74 @@ describe("createCheckout", () => {
     });
   });
 
+  describe("the local blockers, before the fetch", () => {
+    const stack = [{ Name: "watchtower", Status: "running(3)", ConfigFiles: "/repo/compose.yaml" }];
+    const changes = " M README.md\n";
+
+    it("reads the branch, the changes to tracked files and the stacks, with no fetch", async () => {
+      expect(await setup({ branch: "greg/wt-12", stacks: stack }).checkout.blocked()).toBe("the checkout is on greg/wt-12, not main");
+      expect(await setup({ status: changes, stacks: stack }).checkout.blocked()).toBe("the checkout has uncommitted changes");
+      expect(await setup({ stacks: stack }).checkout.blocked()).toMatch(/compose stack/);
+      const { exec, checkout } = setup();
+      expect(await checkout.blocked()).toBeNull();
+      expect(exec.mock.calls.map(([, args]) => args[0])).not.toContain("fetch");
+    });
+
+    it("reads the stacks only when the branch and the files do not block", async () => {
+      const { exec, checkout } = setup({ status: changes });
+      await checkout.blocked();
+      expect(exec.mock.calls.map(([file]) => file)).not.toContain("docker");
+    });
+
+    it("throws when docker compose ls times out", async () => {
+      const killed = Object.assign(new Error("Command failed"), { killed: true, signal: "SIGTERM", code: null });
+      await expect(setup({ stacks: killed }).checkout.blocked()).rejects.toThrow("docker compose ls timed out after 15s");
+    });
+
+    it("skips after the fetch with the count, and merges nothing", async () => {
+      const { checkout, gitCalls } = setup({ status: changes, behind: "4" });
+      expect(await checkout.skip("the checkout has uncommitted changes")).toEqual({
+        status: "skipped",
+        reason: "the checkout has uncommitted changes",
+        commit: OLD,
+        behind: 4,
+      });
+      const calls = gitCalls().map((a) => a[0]);
+      expect(calls[0]).toBe("fetch");
+      expect(calls).not.toContain("merge");
+    });
+
+    it("never fast-forwards, also when the checkout no longer has the blocker", async () => {
+      const { checkout, gitCalls } = setup();
+      expect(await checkout.skip("the checkout is on greg/wt-12, not main")).toMatchObject({ status: "skipped", behind: 5 });
+      expect(gitCalls().map((a) => a[0])).not.toContain("merge");
+    });
+
+    it("gives current for a checkout with only a stack that is up, at origin/main after the fetch", async () => {
+      const blocked = await setup({ stacks: stack }).checkout.blocked();
+      const { checkout, gitCalls } = setup({ stacks: stack, origin: OLD });
+      expect(await checkout.skip(blocked!)).toEqual({ status: "current", commit: OLD });
+      expect(gitCalls().map((a) => a[0])).not.toContain("merge");
+    });
+
+    it("skips with the stack and the count when origin/main has new commits", async () => {
+      const blocked = await setup({ stacks: stack }).checkout.blocked();
+      const { checkout } = setup({ stacks: stack });
+      expect(await checkout.skip(blocked!)).toEqual({ status: "skipped", reason: blocked, commit: OLD, behind: 5 });
+    });
+
+    it("gives no count when the fetch fails, and adds the error of the fetch to the reason", async () => {
+      const { checkout, gitCalls } = setup({ stacks: stack, origin: OLD, fetch: Object.assign(new Error("exit 128"), { stderr: "fatal: unable to access" }) });
+      expect(await checkout.skip("the checkout has uncommitted changes")).toEqual({
+        status: "skipped",
+        reason: "the checkout has uncommitted changes; git fetch failed: fatal: unable to access",
+        commit: OLD,
+        behind: null,
+      });
+      expect(gitCalls().map((a) => a[0])).not.toContain("rev-list");
+    });
+  });
+
   it("counts against the origin of now in a real repo, also when it skips a checkout with changes", async () => {
     const dir = mkdtempSync(join(tmpdir(), "runner-checkout-"));
     const gitEnv = {

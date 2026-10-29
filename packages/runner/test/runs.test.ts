@@ -3394,6 +3394,7 @@ describe("the primary checkout", () => {
     );
     expect(checkout.check).toHaveBeenCalledWith("a turn runs in the checkout");
     expect(checkout.update).not.toHaveBeenCalled();
+    expect(checkout.blocked).toHaveBeenCalledTimes(1);
     gate.resolve();
     await runner.stop();
   });
@@ -3594,7 +3595,8 @@ describe("the primary checkout", () => {
     hung.resolve();
     await update;
     await runner.idle();
-    expect(order).toEqual(["docker killed", "agent"]);
+    // blocked() throws on the timeout, so the update runs as without blocked(), and lists the stacks again.
+    expect(order).toEqual(["docker killed", "docker killed", "agent"]);
     await runner.stop();
     expect(fake.checkout.report).toHaveBeenCalledWith({
       status: "skipped",
@@ -3603,6 +3605,119 @@ describe("the primary checkout", () => {
       behind: 3,
       reason: "docker compose ls timed out after 15s",
     });
+  });
+
+  // A git that answers at once, except a fetch that waits for fetched. Docker lists a stack of the checkout that is up.
+  function stackUpExec(fetched: Promise<void>, fetchError?: Error) {
+    return vi.fn<ExecFn>(async (file, args) => {
+      if (file === "docker") return { stdout: JSON.stringify([{ Name: "watchtower", Status: "running(3)", ConfigFiles: "/repo/compose.yaml" }]), stderr: "" };
+      if (args[0] === "fetch") {
+        await fetched;
+        if (fetchError) throw fetchError;
+      }
+      if (args[0] === "rev-parse") return { stdout: args[1] === "--abbrev-ref" ? "main\n" : `${args[1] === "HEAD" ? "1111111aaaa" : "2222222bbbb"}\n`, stderr: "" };
+      if (args[0] === "rev-list") return { stdout: "3\n", stderr: "" };
+      return { stdout: "", stderr: "" };
+    });
+  }
+
+  it("starts a scoping run before the fetch settles when a compose stack of the checkout is up, and reports the count after the fetch", async () => {
+    const fetched = deferred();
+    const exec = stackUpExec(fetched.promise);
+    const checkout = createCheckout({ repo: "/repo", base: "main", env: { PATH: "/bin" }, exec });
+    const { fake, runner, calls } = setup({ found: scoping, checkout });
+    await runner.claim();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]!.options.cwd).toBe("/repo");
+    expect(fake.checkout.report).not.toHaveBeenCalled();
+    fetched.resolve();
+    await runner.idle();
+    await runner.stop();
+    expect(fake.checkout.report).toHaveBeenCalledWith({
+      status: "skipped",
+      base: "main",
+      commit: "1111111aaaa",
+      behind: 3,
+      reason: "a compose stack of the checkout is up, and new files would restart it",
+    });
+    expect(exec.mock.calls.map(([, args]) => args[0])).not.toContain("merge");
+  });
+
+  it("returns at once on a local blocker when the fetch fails, and reports a skip with no count and the error of the fetch", async () => {
+    const fetched = deferred();
+    const exec = stackUpExec(fetched.promise, Object.assign(new Error("exit 128"), { stderr: "fatal: unable to access" }));
+    const checkout = createCheckout({ repo: "/repo", base: "main", env: { PATH: "/bin" }, exec });
+    const { fake, runner } = setup({ checkout });
+    await runner.updateCheckout(true);
+    expect(fake.checkout.report).not.toHaveBeenCalled();
+    fetched.resolve();
+    await runner.stop();
+    expect(fake.checkout.report).toHaveBeenCalledWith({
+      status: "skipped",
+      base: "main",
+      commit: "1111111aaaa",
+      behind: null,
+      reason: "a compose stack of the checkout is up, and new files would restart it; git fetch failed: fatal: unable to access",
+    });
+  });
+
+  it("runs the skip of a local blocker in the queue of the fetches, and starts no second update while it runs", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout();
+    checkout.blocked.mockResolvedValue("the checkout has uncommitted changes");
+    checkout.skip.mockImplementation(async (reason) => {
+      await pending.promise;
+      return { status: "skipped", reason, commit: "3333333cccc", behind: 2 };
+    });
+    const { fake, runner } = setup({ checkout });
+    await runner.updateCheckout(true);
+    await runner.updateCheckout(true);
+    expect(checkout.skip).toHaveBeenCalledTimes(1);
+    expect(checkout.update).not.toHaveBeenCalled();
+    let stopped = false;
+    const stop = runner.stop().then(() => (stopped = true));
+    await settled();
+    expect(stopped).toBe(false);
+    pending.resolve();
+    await stop;
+    expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "the checkout has uncommitted changes", behind: 2 }));
+  });
+
+  it("waits for the fetch and the update when no local blocker stops the fast-forward", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout(async () => {
+      await pending.promise;
+      return { status: "updated", from: "1111111aaaa", to: "2222222bbbb" };
+    });
+    const { runner } = setup({ checkout });
+    let done = false;
+    const update = runner.updateCheckout(true).then(() => (done = true));
+    await settled();
+    expect(checkout.blocked).toHaveBeenCalledTimes(1);
+    expect(done).toBe(false);
+    pending.resolve();
+    await update;
+    expect(checkout.skip).not.toHaveBeenCalled();
+    expect(checkout.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the fetch and the update when the read of the local blockers fails", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout(async () => {
+      await pending.promise;
+      return { status: "skipped", reason: "docker compose ls timed out after 15s", commit: "1111111aaaa", behind: 3 };
+    });
+    checkout.blocked.mockRejectedValue(new Error("docker compose ls timed out after 15s"));
+    const { fake, runner } = setup({ checkout });
+    let done = false;
+    const update = runner.updateCheckout(true).then(() => (done = true));
+    await settled();
+    expect(done).toBe(false);
+    pending.resolve();
+    await update;
+    expect(checkout.skip).not.toHaveBeenCalled();
+    await runner.stop();
+    expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "docker compose ls timed out after 15s", behind: 3 }));
   });
 
   it("updates at most once in checkoutMs on the serve tick, and logs a skip with the same reason once", async () => {
