@@ -1281,7 +1281,6 @@ async function loadChat(
   return { watch, entries: entries.toSorted((a, b) => at(a).localeCompare(at(b))).reverse(), facts, factsFailed };
 }
 
-// The last facts when they have each key, else null.
 function kept(last: PickFacts | null, keys: string[]): PickFacts | null {
   return last && keys.every((key) => last.keys.has(key)) ? last : null;
 }
