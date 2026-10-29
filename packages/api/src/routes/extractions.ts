@@ -214,10 +214,9 @@ async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionD
   await tx.update(extractions).set({ fixMessageId: message.id }).where(eq(extractions.id, extraction.id));
 }
 
-// Back to unfiled withdraws the Fix here message while no agent has it: no chat-reply wakeup delivered it.
-// A chat-reply wakeup of the message with no ack gets an ack with delivered false, so the runner does not
-// pick it up. A message that an agent got stays, and a late fix_extraction gets 409. A Fix here from before
-// fixMessageId changes no message.
+// Withdraws the Fix here message while no chat-reply wakeup delivered it. A chat-reply wakeup of it with no ack
+// gets an ack with delivered false, so the runner does not pick it up. A message that an agent got stays. A
+// null messageId (a Fix here from before fixMessageId) changes no message.
 async function withdrawFixMessage(tx: Store, messageId: string | null) {
   if (!messageId) return;
   const ofMessage = and(eq(wakeups.reason, "chat-reply"), eq(wakeups.refId, messageId));
@@ -292,11 +291,18 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
       .limit(1),
   );
   // The newest DIALOG_MESSAGES messages, whole: the runner cuts them after its secret filter. A subagent message
-  // is not in the dialog.
+  // is not in the dialog. A withdrawn message is not in the dialog: no agent got it, so it is not a request.
   const before = await store
     .select({ author: messages.author, text: messages.text })
     .from(messages)
-    .where(and(eq(messages.watchId, row.watchId), isNull(messages.subagentId), lt(messages.createdAt, row.createdAt)))
+    .where(
+      and(
+        eq(messages.watchId, row.watchId),
+        isNull(messages.subagentId),
+        isNull(messages.withdrawnAt),
+        lt(messages.createdAt, row.createdAt),
+      ),
+    )
     .orderBy(desc(messages.createdAt), desc(messages.seq))
     .limit(DIALOG_MESSAGES);
   return {

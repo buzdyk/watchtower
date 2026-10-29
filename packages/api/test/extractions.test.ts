@@ -1,6 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
-import { type Client, EXTRACTION_PAGE_MAX } from "@watchtower/contract";
+import { type Client, EXTRACTION_PAGE_MAX, EXTRACTION_QUESTION } from "@watchtower/contract";
 import { extractions, wakeups, watches } from "../src/db/schema.ts";
 import { fixHereMessage } from "../src/routes/extractions.ts";
 import { giveBackMessage } from "../src/routes/messages.ts";
@@ -819,10 +819,14 @@ describe("fix here", () => {
       });
       await client.extractions.unfix(e.id);
       expect(await withdrawnAt(client, run.watchId)).not.toBeNull();
+      // A next run gets a session, and the waiting messages go to it. The withdrawn message does not.
+      const r2 = await client.watches.startRun(run.watchId, { kind: "scoping", prompt: "Scope more." });
+      await client.runs.update(r2.id, { status: "running", sdkSessionId: "sdk-2" });
+      expect(await chatReplies(client)).toEqual([]);
+      await client.runs.update(r2.id, { status: "done" });
       // The unfiled extraction blocks Mark done for its own reason, so the user drops it.
       await client.extractions.drop(e.id);
       expect((await call("POST", `/watches/${run.watchId}/done`)).status).toBe(200);
-      expect(await chatReplies(client)).toEqual([]);
     });
 
     it("withdraws the Fix here message when no run had a session, and a run that gets a session later does not get it", async () => {
@@ -872,12 +876,30 @@ describe("fix here", () => {
       const { client, db, run, e } = await inWorktree();
       await client.runs.update(run.id, { status: "done" });
       await client.extractions.fixHere(e.id);
-      await client.extractions.unfix(e.id);
+      // r2 gets its session while the wakeup of run waits, so r2 gets no wakeup of the message now.
       const r2 = await client.watches.startRun(run.watchId, { kind: "scoping", prompt: "Scope more." });
       await client.runs.update(r2.id, { status: "running", sdkSessionId: "sdk-2" });
+      await client.extractions.unfix(e.id);
+      expect(await chatReplies(client)).toEqual([]);
+      // Unfix acked the wakeup, so the runner cannot give the message back through the ack route. The test
+      // calls giveBackMessage.
       const [message] = await userMessages(client, run.watchId);
       await db.transaction((tx) => giveBackMessage(tx, { runId: run.id }, message!.id));
       expect(await chatReplies(client)).toEqual([]);
+    });
+
+    it("keeps a withdrawn message out of the dialog of a later hint", async () => {
+      const { client, db, run, e } = await inWorktree();
+      // A hint waits for the issue of the watch.
+      await client.issues.upsert([issueInput({ key: "WT-1" })]);
+      await client.extractions.fixHere(e.id);
+      await client.extractions.unfix(e.id);
+      const e2 = await client.extractions.record({ runId: run.id, ...extraction, title: "Log the sync errors" });
+      // A later createdAt than the Fix here message, also when the two rows get the same millisecond.
+      await db.update(extractions).set({ createdAt: "2099-01-01T00:00:00.000Z" }).where(eq(extractions.id, e2.id));
+      const hint = (await client.extractions.pendingHints(EXTRACTION_QUESTION)).find((h) => h.extractionId === e2.id);
+      expect(hint!.dialog.map((m) => m.text)).not.toContain(fixHereMessage(e));
+      expect(hint!.dialog.some((m) => m.text.includes("Fix the extraction"))).toBe(false);
     });
 
     it("returns 409 on a done watch, and works after the user reopens the watch", async () => {
