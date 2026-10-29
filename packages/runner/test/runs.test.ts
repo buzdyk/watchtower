@@ -917,6 +917,137 @@ describe("implementation runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
+  it("fail the run with the push error when a later open_pr call fails after the first one opened the PR", async () => {
+    const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+    const { fake, runner, github, runUpdates, stored } = setup({
+      handoffAfterDev: "auto",
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ prUrl }));
+    // The watch holds the PR of the run: a done run would queue a handoff run.
+    fake.watches.get.mockImplementation(async (id: string) =>
+      watchWithRuns({
+        id,
+        prUrl,
+        prOpenedAt: run().createdAt,
+        runs: [run({ kind: "implementation", status: "done", prUrl })],
+      }),
+    );
+    github.push.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("git push failed: rejected"));
+    await runner.claim();
+    await runner.idle();
+    expect(github.push).toHaveBeenCalledTimes(2);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("end done when the agent hands back after a failed open_pr on a run with a PR", async () => {
+    const { fake, runner, github, runUpdates, stored } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        await call("hand_back", { gap: "No store chosen." });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
+    github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("end done when a later open_pr pushes to the PR of the run and the read of the watch fails", async () => {
+    let second = false;
+    const { fake, runner, github, runUpdates, stored } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        second = true;
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        second = false;
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
+    fake.watches.get.mockImplementation(async (id: string) => {
+      if (second) throw new Error("api 503");
+      return watchWithRuns({ id });
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(github.push).toHaveBeenCalledTimes(2);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("end done when a later open_pr pushes to the branch of the run's PR and gh fails", async () => {
+    const { fake, runner, github, runUpdates, stored } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
+    github.openDraftPr
+      .mockResolvedValueOnce("https://github.com/buzdyk/watchtower/pull/9")
+      .mockRejectedValueOnce(new Error("gh pr list failed: HTTP 502"));
+    await runner.claim();
+    await runner.idle();
+    expect(github.push).toHaveBeenCalledTimes(2);
+    expect(github.openDraftPr).toHaveBeenCalledTimes(2);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("fail the run when open_pr opens a PR other than the PR of the run and the write to the watch fails", async () => {
+    const { fake, runner, runUpdates, stored } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/1" }));
+    fake.watches.setPr.mockRejectedValueOnce(new Error("HTTP 503"));
+    await runner.claim();
+    await runner.idle();
+    const error = "The PR https://github.com/buzdyk/watchtower/pull/9 is open. HTTP 503";
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error }]);
+  });
+
+  it("fail a chat turn on a done run with a PR when its open_pr push fails", async () => {
+    const { fake, runner, github, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({
+        kind: "implementation",
+        status: "done",
+        branch: "greg/wt-12",
+        worktree: "/wt",
+        prUrl: "https://github.com/buzdyk/watchtower/pull/9",
+      }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Rename the table." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
+    await runner.poll();
+    await runner.idle();
+    expect(github.push).toHaveBeenCalledTimes(1);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
+  });
+
   it("end done when the PR opens and the move to In Review fails", async () => {
     const { runner, linear, runUpdates } = setup();
     linear.setStatus.mockResolvedValueOnce("2026-10-22T09:00:00.000Z").mockRejectedValueOnce(new Error("Linear 500"));
