@@ -155,7 +155,7 @@ describe("listIssues", () => {
     expect(res).toEqual({ issues: [], gone: ["WT-1"], next: null });
   });
 
-  it("keeps an archived issue and skips a deleted one", async () => {
+  it("keeps an archived issue and skips a deleted one, with no gone keys without a cursor", async () => {
     const requests = stubFetch(
       page([
         { ...node, identifier: "WT-6", trashed: false },
@@ -168,6 +168,7 @@ describe("listIssues", () => {
 
     expect(requests[0]!.body.query).toMatch(/\btrashed\b/);
     expect(res.issues.map((i) => i.key)).toEqual(["WT-6", "WT-5"]);
+    expect(res.gone).toEqual([]);
   });
 
   it("throws when Linear sends errors", async () => {
