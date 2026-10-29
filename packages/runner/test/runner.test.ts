@@ -1060,12 +1060,14 @@ describe("wakeups", () => {
     fake.runs.update.mockRejectedValue(new ApiRequestError(409, { error: RUN_IS_RUNNING }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
     fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    await runner.poll();
-    await runner.idle();
-    await runner.poll();
-    await runner.idle();
+    // Three polls: each 409 sets the block again, and the block keeps the note mark.
+    for (let i = 0; i < 3; i++) {
+      await runner.poll();
+      await runner.idle();
+    }
     expect(calls).toHaveLength(0);
     expect(fake.runs.update.mock.calls).toEqual([
+      ["run1", { status: "running", error: null }],
       ["run1", { status: "running", error: null }],
       ["run1", { status: "running", error: null }],
     ]);
