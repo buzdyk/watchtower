@@ -3,10 +3,10 @@ import type { RunKind } from "@watchtower/contract";
 // The runner keeps these for its own tools. The agent of a run never gets them.
 export const SECRETS = ["GH_TOKEN", "GITHUB_TOKEN", "LINEAR_TOKEN", "JEV_API_TOKEN", "WATCHTOWER_TOKEN"];
 // The runner keeps these too. They are not secret, so masked() leaves their values in the text.
-// The agent uses the api of its own stack, never the api of the runner. The state of make is from
-// the make command that started the runner: with it, a make up of the agent starts a runner too, or
-// stops the runner of the checkout. The Makefile removes the same names (MAKE_STATE). The runner
-// removes them too, for a runner that did not start through make.
+// The agent uses the api of its own stack, never the api of the runner. The state of make is from the
+// make command that started the runner: with it, a make up of the agent starts a runner too, or stops
+// the runner of the checkout. The Makefile removes the same names (MAKE_STATE). This list covers a
+// runner that did not start through make.
 export const MAKE_STATE = [
   "MAKEFLAGS",
   "MFLAGS",
@@ -14,7 +14,12 @@ export const MAKE_STATE = [
   "MAKEOVERRIDES",
   "MAKE_TERMOUT",
   "MAKE_TERMERR",
-  "WORKTREE", "WORKTREE_RUNNER", "DATA", "ENV_FILE", "PRIMARY_ENV_FILE"];
+  "WORKTREE",
+  "WORKTREE_RUNNER",
+  "DATA",
+  "ENV_FILE",
+  "PRIMARY_ENV_FILE",
+];
 const RUNNER_ONLY = ["WATCHTOWER_API_URL", ...MAKE_STATE];
 
 // The secrets that the session of a run of the kind gets (ADR 0012). gh and git use GH_TOKEN: a handoff

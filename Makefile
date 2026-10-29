@@ -259,26 +259,26 @@ if [ -n "$(WATCHTOWER_RUN)" ]; then \
 fi
 endef
 
-# setsid makes the runner the leader of a new session, so a closed terminal does not stop it.
-# The session leader writes its own pid: setsid forks when it is already a process group leader.
-# The names that env -u removes from the env of the runner and the supervisor: the state of make,
-# and each variable of the make command line. Make exports a command-line variable to its commands,
-# so without the removal the runner gives it to the agent of a run: with WORKTREE_RUNNER=1, DATA,
-# ENV_FILE or PRIMARY_ENV_FILE, a make up of the agent in its worktree starts a runner, or stops the
-# runner of this checkout. The WATCHTOWER_ names stay: the runner reads its config from them. A
-# variable of the shell env stays too: the runner needs its tokens, HOME and the devcontainer env.
-# sessionEnv of the runner removes the same state of make from the env of the agent.
+# env -u removes these names from the env of the runner and the supervisor: the state of make
+# (MAKE_STATE), and each variable of the make command line. Without it, the agent of a run gets them, and
+# its make up starts a runner or stops the runner of this checkout. The WATCHTOWER_ names stay: the runner
+# reads its config from them. A variable of the shell env stays, unless the make command line sets it too.
+# sessionEnv of the runner also removes MAKE_STATE from the env of the agent.
 MAKE_STATE := MAKEFLAGS MFLAGS MAKELEVEL MAKEOVERRIDES MAKE_TERMOUT MAKE_TERMERR WORKTREE WORKTREE_RUNNER DATA ENV_FILE \
 	PRIMARY_ENV_FILE
 # $(call strip_chars,x,chars) is x without each of the chars.
 strip_chars = $(if $(2),$(call strip_chars,$(subst $(firstword $(2)),,$(1)),$(wordlist 2,$(words $(2)),$(2))),$(1))
 NAME_CHARS := _ a b c d e f g h i j k l m n o p q r s t u v w x y z A B C D E F G H I J K L M N O P Q R S T U V W X Y Z \
 	0 1 2 3 4 5 6 7 8 9
-# $(call shell_name,x) is x when x is a name of the shell, [A-Za-z_][A-Za-z0-9_]*, else empty.
+# $(call shell_name,x) is x when x is a name of the shell, [A-Za-z_][A-Za-z0-9_]*, else empty. Make exports
+# only a command-line variable with a name of the shell. Another name, such as X&true, can run a command in
+# the recipe, so UNSET_ENV does not include it.
 shell_name = $(if $(call strip_chars,$(1),$(NAME_CHARS)),,$(if $(filter 0% 1% 2% 3% 4% 5% 6% 7% 8% 9%,$(1)),,$(1)))
 COMMAND_LINE_NAMES = $(foreach v,$(.VARIABLES),$(if $(filter command line,$(origin $(v))),$(call shell_name,$(v))))
 UNSET_ENV = $(addprefix -u ,$(sort $(MAKE_STATE) $(filter-out WATCHTOWER_%,$(COMMAND_LINE_NAMES))))
 
+# setsid makes the runner the leader of a new session, so a closed terminal does not stop it.
+# The session leader writes its own pid: setsid forks when it is already a process group leader.
 define start_runner
 if [ -n "$(NO_RUNNER_PORT)" ]; then \
 	echo "runner: not started, $(ENV_FILE) has no WATCHTOWER_API_PORT. A worktree runner needs the port of the worktree api." >&2; \
