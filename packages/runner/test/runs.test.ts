@@ -934,6 +934,45 @@ describe("implementation runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
   });
 
+  it("end done when a later open_pr pushes to the PR of the run and the read of the watch fails", async () => {
+    let second = false;
+    const { fake, runner, github, runUpdates, stored } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        second = true;
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        second = false;
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
+    fake.watches.get.mockImplementation(async (id: string) => {
+      if (second) throw new Error("api 503");
+      return watchWithRuns({ id });
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(github.push).toHaveBeenCalledTimes(2);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("fail the run when open_pr opens a PR other than the PR of the run and the write to the watch fails", async () => {
+    const { fake, runner, runUpdates, stored } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/1" }));
+    fake.watches.setPr.mockRejectedValueOnce(new Error("HTTP 503"));
+    await runner.claim();
+    await runner.idle();
+    const error = "The PR https://github.com/buzdyk/watchtower/pull/9 is open. HTTP 503";
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error }]);
+  });
+
   it("fail a chat turn on a done run with a PR when its open_pr push fails", async () => {
     const { fake, runner, github, runUpdates, stored } = setup({
       queue: [],

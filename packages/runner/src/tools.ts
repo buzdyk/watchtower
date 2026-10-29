@@ -52,7 +52,7 @@ export type Toolset = {
   // True after hand_back moved the issue to Scoping. The run must then end.
   handedBack: () => boolean;
   // The result of the last open_pr call of this turn. Null when the turn did not call it.
-  pr: () => { url: string } | { error: string } | null;
+  pr: () => { url: string } | { error: string; opened?: string } | null;
 };
 
 export const ASK_QUESTION = "ask_question";

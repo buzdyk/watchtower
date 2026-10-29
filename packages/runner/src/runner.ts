@@ -1414,6 +1414,7 @@ export function createRunner({
       }
     }
     // The PR that open_pr gave in the turn, and the hand back of the turn, for the handoff run after a dev run.
+    // A call with a failed write after the open gives no PR: the run ends done only when it holds that PR.
     const opened = tools.pr();
     const prUrl = opened && "url" in opened ? { prUrl: opened.url } : {};
     return { outcome: "done", error: null, asked: false, handedBack: tools.handedBack(), ...prUrl };
@@ -1540,19 +1541,22 @@ export function createRunner({
   }
 
   // The error of the last open_pr call of the turn, also when the run has a PR: a failed push leaves the PR
-  // without the last commits. Else null when the run has a PR, or that the agent ended without a PR. A chat
-  // turn that did not call open_pr needs no PR: the agent can have handed back in an earlier turn.
+  // without the last commits. A call that pushed and that gh opened the PR of the run for, with a failed write
+  // after it, gives null: the PR has the commits. Else null when the run has a PR, or that the agent ended
+  // without a PR. A chat turn that did not call open_pr needs no PR: the agent can have handed back in an
+  // earlier turn.
   async function missingPr(r: Run, tools: Toolset, chat: boolean): Promise<string | null> {
     const pr = tools.pr();
     if (pr && "url" in pr) return null;
-    if (pr) return masked(pr.error, env);
-    if (chat) return null;
+    if (pr && !pr.opened) return masked(pr.error, env);
+    if (chat && !pr) return null;
     let prUrl: string | null;
     try {
       prUrl = (await client.runs.get(r.id)).prUrl;
     } catch (err) {
       return masked(`The agent ended, and the runner could not read the PR of the run: ${message(err)}`, env);
     }
+    if (pr?.opened) return prUrl && samePr(prUrl, pr.opened) ? null : masked(pr.error, env);
     return prUrl ? null : "The agent ended without a PR.";
   }
 
