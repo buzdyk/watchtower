@@ -1414,7 +1414,7 @@ export function createRunner({
       }
     }
     // The PR that open_pr gave in the turn, and the hand back of the turn, for the handoff run after a dev run.
-    // A call that failed after gh gave the PR gives no PR here: the handoff reads the PR of the run from the watch.
+    // A call that failed after the push gives no PR here: the handoff reads the PR of the run from the watch.
     const opened = tools.pr();
     const prUrl = opened && "url" in opened ? { prUrl: opened.url } : {};
     return { outcome: "done", error: null, asked: false, handedBack: tools.handedBack(), ...prUrl };
@@ -1541,13 +1541,14 @@ export function createRunner({
   }
 
   // Null when the run ends with a PR, else the reason that it does not. The last open_pr call of the turn
-  // decides, also when the run has a PR: a failed call can leave the PR without the last commits. A call that
-  // pushed and got the PR of the run from gh, then failed a write, counts as a PR. With no open_pr call, a chat
-  // turn needs no PR: the agent can have handed back in an earlier turn.
+  // decides, also when the run has a PR: a call that failed before the push leaves the PR without the last
+  // commits. A call that pushed, then failed, counts when the run has a PR: the PR is on the branch of the run.
+  // When gh gave a different PR, the PR of the run is not open, so the call does not count. With no open_pr
+  // call, a chat turn needs no PR: the agent can have handed back in an earlier turn.
   async function missingPr(r: Run, tools: Toolset, chat: boolean): Promise<string | null> {
     const pr = tools.pr();
     if (pr && "url" in pr) return null;
-    if (pr && !pr.opened) return masked(pr.error, env);
+    if (pr && !pr.pushed) return masked(pr.error, env);
     if (chat && !pr) return null;
     let prUrl: string | null;
     try {
@@ -1555,7 +1556,7 @@ export function createRunner({
     } catch (err) {
       return masked(`The agent ended, and the runner could not read the PR of the run: ${message(err)}`, env);
     }
-    if (pr?.opened) return prUrl && samePr(prUrl, pr.opened) ? null : masked(pr.error, env);
+    if (pr) return prUrl && (!pr.opened || samePr(prUrl, pr.opened)) ? null : masked(pr.error, env);
     return prUrl ? null : "The agent ended without a PR.";
   }
 

@@ -985,6 +985,26 @@ describe("implementation runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
+  it("end done when a later open_pr pushes to the branch of the run's PR and gh fails", async () => {
+    const { fake, runner, github, runUpdates, stored } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
+    github.openDraftPr
+      .mockResolvedValueOnce("https://github.com/buzdyk/watchtower/pull/9")
+      .mockRejectedValueOnce(new Error("gh pr list failed: HTTP 502"));
+    await runner.claim();
+    await runner.idle();
+    expect(github.push).toHaveBeenCalledTimes(2);
+    expect(github.openDraftPr).toHaveBeenCalledTimes(2);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
   it("fail the run when open_pr opens a PR other than the PR of the run and the write to the watch fails", async () => {
     const { fake, runner, runUpdates, stored } = setup({
       script: async function* ({ call }) {
