@@ -340,6 +340,10 @@ export function createRunner({
   // IDs of the wakeups whose turn started, and whose ack failed. The prompt of the turn has them, so a poll
   // acks them and starts no turn.
   const delivered = new Set<string>();
+  // The ID of the first wakeup of a turn to the run that resume read before the change to running. A lost
+  // response leaves the run running, so a retry reads the run as running: the entry gives it the read of the
+  // first try. A success or a 409 of the change clears the entry, and so does a poll that does not list it.
+  const readBefore = new Map<string, Run>();
   // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
   const claimedIds = new Set<string>();
   // Set when a claimed run has no readable ID: the runner cannot fail it, so it stops claiming. Else each claim
@@ -829,8 +833,15 @@ export function createRunner({
       wakeups = answered.some((w) => w.id === wakeup.id) ? answered : [wakeup];
     }
     const found = await client.runs.get(wakeup.runId);
+    // A retry of a change to running whose response was lost: the status, the error and failedBefore are
+    // those before the change, which wrote them. Each check below and the turn then read them as a first try.
+    const before = readBefore.get(wakeups[0]!.id);
+    const read =
+      before && found.status === "running"
+        ? { ...found, status: before.status, error: before.error, failedBefore: before.failedBefore }
+        : found;
     // A run from before the kind was stored: an implementation run has a branch.
-    const r = { ...found, kind: found.kind ?? (found.branch ? "implementation" : "scoping") } satisfies Run;
+    const r = { ...read, kind: read.kind ?? (read.branch ? "implementation" : "scoping") } satisfies Run;
     // Only an interrupted run has a turn to resume. A run of a second stop, before the ack of the first
     // wakeup, has two runner-restarted wakeups: the first resumes it, and the second ends here. A run that
     // is running again has a turn in progress, or the heartbeat check interrupts it.
@@ -885,14 +896,11 @@ export function createRunner({
         : CUT.has(wakeup.reason) && r.failedBefore
           ? r.failedBefore
           : undefined;
-    // The run runs again for the turn, so the page shows the agent at work. The change to running is the
-    // lock of the turn: the runner sends it also for a run that it read as running, and starts the turn only
-    // when the change succeeds. It sets failedBefore of the turn, and a change without it clears it. 409 when
-    // the run is running, the watch is done or another run of it is active: the run stays as it is, and the
-    // agent does not resume.
-    // The change carries the wakeup that starts the turn, the first of a batch of answers, and this runner:
-    // the lock is on that wakeup. 409 when another runner ended its turn after the read above. A retry of this
-    // runner after a lost response gets the run as it is, and the turn starts.
+    // The change to running is the lock of the turn. It carries the first wakeup of the batch and this runner,
+    // and sets failedBefore of the turn (a change without it clears it). The turn starts only when the change
+    // succeeds. 409: the run is running, the wakeup is not pending, the watch is done or another run is active.
+    // A retry of this runner after a lost response gets the run as it is.
+    readBefore.set(wakeups[0]!.id, r);
     try {
       await client.runs.update(r.id, {
         status: "running",
@@ -901,14 +909,22 @@ export function createRunner({
         runner: lease.runner,
         ...(failed ? { failedBefore: failed } : {}),
       });
+      readBefore.delete(wakeups[0]!.id);
     } catch (err) {
       if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
+      readBefore.delete(wakeups[0]!.id);
       // Another turn took the wakeup and acked it. The run stays as it is, and the next poll does not list
       // the wakeup.
       if (err.message === WAKEUP_NOT_PENDING) {
         const w = wakeups[0]!;
         blocked.delete(w.id);
         log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} does not resume for it.`);
+        return "done";
+      }
+      // The run runs with the turn of another wakeup, which resumes the run: as for a second stop above.
+      if (err.message === RUN_IS_RUNNING && CUT.has(wakeup.reason)) {
+        await client.wakeups.ack(wakeup.id);
+        blocked.delete(wakeup.id);
         return "done";
       }
       // A done watch never lets the run run again. The runner gives a chat message back, and drops an
@@ -1635,6 +1651,7 @@ export function createRunner({
     for (const id of blocked) if (!ids.has(id)) blocked.delete(id);
     for (const id of answersWait) if (!ids.has(id)) answersWait.delete(id);
     for (const id of delivered) if (!ids.has(id)) delivered.delete(id);
+    for (const id of readBefore.keys()) if (!ids.has(id)) readBefore.delete(id);
     // A runner-restarted or usage-limit wakeup goes before the other wakeups of its run. Its turn completes the
     // turn that the stop or the limit cut, and a later wakeup then resumes the run. Else a chat turn ends the
     // run, and the restart turn then resumes a run that has no work to continue.

@@ -1,9 +1,11 @@
 import type { HookCallback, McpSdkServerConfigWithInstance, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { randomUUID } from "node:crypto";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, type Client, RUN_IS_RUNNING, WAKEUP_NOT_PENDING } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
+import { RESTART_PROMPT, USAGE_LIMIT_PROMPT } from "../src/prompts.ts";
 import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps } from "../src/runner.ts";
 import {
   assistant,
@@ -2367,8 +2369,8 @@ describe("restarts", () => {
     });
 
     // The change to running commits, and its response is lost. The retry of the next poll carries the same
-    // wakeup: the API gives the run as it is, and the turn starts. Without it, the retry gets 409, no turn
-    // starts, and the heartbeat check interrupts the run.
+    // wakeup: the API gives the run as it is, and the turn starts. Without the retry case, the retry gets 409,
+    // no turn starts, and the heartbeat check interrupts the run.
     it("starts the turn on a retry of a change to running whose response was lost", async () => {
       const { fake, client, pending, run: current } = store(stored({ status: "waiting" }), [wakeup()]);
       const apply = fake.runs.update.getMockImplementation()!;
@@ -2394,6 +2396,102 @@ describe("restarts", () => {
       expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
       expect(pending).toEqual([]);
       expect(current().status).toBe("done");
+    });
+
+    // The first change to running applies and its response is lost. The next poll reads the run as running.
+    // The retry uses the read of the first try: a lost response does not change the turn or how the run ends.
+    function loseFirstResponse(fake: ReturnType<typeof fakeClient>["fake"]) {
+      const apply = fake.runs.update.getMockImplementation()!;
+      fake.runs.update.mockImplementationOnce(async (id, input) => {
+        await apply(id, input);
+        throw new TypeError("fetch failed");
+      });
+    }
+    const oneResult: Script = async function* () {
+      yield init("sdk-1");
+      yield result();
+    };
+
+    it.each([
+      ["runner-restarted", RESTART_PROMPT],
+      ["usage-limit", USAGE_LIMIT_PROMPT],
+    ] as const)("starts the %s turn of an interrupted run on a retry whose response was lost", async (reason, prompt) => {
+      const cut = wakeup({ reason, refId: "run1" });
+      const { fake, client, pending, run: current } = store(stored({ status: "interrupted", error: STOPPED }), [cut]);
+      loseFirstResponse(fake);
+      const a = runner(client, oneResult);
+
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(a.calls).toHaveLength(0);
+      expect(current().status).toBe("running");
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(a.calls).toHaveLength(1);
+      expect(a.calls[0]!.prompt).toBe(prompt);
+      expect(fake.runs.interrupt).not.toHaveBeenCalled();
+      expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+      expect(pending).toEqual([]);
+      expect(current().status).toBe("done");
+    });
+
+    it("leaves a waiting run with no open question waiting after a chat turn on a retry whose response was lost", async () => {
+      const { fake, client, run: current } = store(stored({ status: "waiting" }), [wakeup({ reason: "chat-reply", refId: "m1" })]);
+      fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "How is it going?" })]);
+      loseFirstResponse(fake);
+      const a = runner(client, oneResult);
+
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(current().status).toBe("running");
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(a.calls).toHaveLength(1);
+      expect(current().status).toBe("waiting");
+    });
+
+    it("leaves a failed implementation run failed with its error after a chat turn on a retry whose response was lost", async () => {
+      const failedRun = stored({ kind: "implementation", status: "failed", error: "boom", branch: "b", worktree: "/wt" });
+      const { fake, client, run: current } = store(failedRun, [wakeup({ reason: "chat-reply", refId: "m1" })]);
+      fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Try again." })]);
+      loseFirstResponse(fake);
+      const a = runner(client, oneResult);
+
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(current()).toMatchObject({ status: "running", error: null });
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(a.calls).toHaveLength(1);
+      expect(current()).toMatchObject({ status: "failed", error: "boom" });
+    });
+
+    // The change to running of the first try applies, and its response is lost. Then the heartbeat check of
+    // another runner interrupts the run, and that runner resumes it for its own wakeup. The retry of the first
+    // wakeup gets 409: the run is running. That turn completes the cut turn, so the runner acks the wakeup.
+    it("acks a runner-restarted wakeup whose retry finds the run running with the turn of another wakeup", async () => {
+      const cut = wakeup({ reason: "runner-restarted", refId: "run1" });
+      const { fake, client, pending, run: current } = store(stored({ status: "interrupted", error: STOPPED }), [cut]);
+      loseFirstResponse(fake);
+      const a = runner(client, oneResult);
+
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(current().status).toBe("running");
+      // The other runner: the interrupt, then the change to running for its wakeup wr and the ack of wr.
+      await client.runs.interrupt("run1", STOPPED);
+      await client.runs.update("run1", { status: "running", error: null, wakeupId: "wr", runner: randomUUID() });
+      await client.wakeups.ack("wr");
+      expect(pending.map((w) => w.id)).toEqual(["w1"]);
+
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(a.calls).toHaveLength(0);
+      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", expect.objectContaining({ wakeupId: "w1" }));
+      await expect(fake.runs.update.mock.results.at(-1)!.value).rejects.toThrow(RUN_IS_RUNNING);
+      expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+      expect(pending).toEqual([]);
+      expect(current().status).toBe("running");
     });
 
     // A waiting run keeps the heartbeat of its last turn. The turn of runner A sends its first heartbeat only
