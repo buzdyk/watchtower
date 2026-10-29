@@ -56,7 +56,8 @@ describe("the ops tools", () => {
 describe("commandEnv", () => {
   // A supervisor in a worktree has WORKTREE_RUNNER=1. Its make up must start the worktree runner again.
   it("keeps WORKTREE_RUNNER, and drops WATCHTOWER_RUN and the state of make", () => {
-    const env = commandEnv({ PATH: "/usr/bin", WORKTREE_RUNNER: "1", WATCHTOWER_RUN: "1", MAKELEVEL: "1", WORKTREE: "1", DATA: "/x" });
+    const make = ["MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "MAKE_TERMOUT", "MAKE_TERMERR", "WORKTREE", "DATA", "ENV_FILE", "PRIMARY_ENV_FILE"];
+    const env = commandEnv({ PATH: "/usr/bin", WORKTREE_RUNNER: "1", WATCHTOWER_RUN: "1", ...Object.fromEntries(make.map((key) => [key, "1"])) });
     expect(env).toEqual({ PATH: "/usr/bin", WORKTREE_RUNNER: "1" });
   });
 });

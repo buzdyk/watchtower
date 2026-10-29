@@ -259,11 +259,26 @@ if [ -n "$(WATCHTOWER_RUN)" ]; then \
 fi
 endef
 
+# env -u removes these names from the env of the runner and the supervisor: the state of make
+# (MAKE_STATE), and each variable of the make command line. Without it, the agent of a run gets them, and
+# its make up starts a runner or stops the runner of this checkout. The WATCHTOWER_ names stay: the runner
+# reads its config from them. Another variable of the shell env stays, unless the make command line sets it too.
+# sessionEnv of the runner also removes MAKE_STATE from the env of the agent.
+MAKE_STATE := MAKEFLAGS MFLAGS MAKELEVEL MAKEOVERRIDES MAKE_TERMOUT MAKE_TERMERR WORKTREE WORKTREE_RUNNER DATA ENV_FILE \
+	PRIMARY_ENV_FILE
+# $(call strip_chars,x,chars) is x without each of the chars.
+strip_chars = $(if $(2),$(call strip_chars,$(subst $(firstword $(2)),,$(1)),$(wordlist 2,$(words $(2)),$(2))),$(1))
+NAME_CHARS := _ a b c d e f g h i j k l m n o p q r s t u v w x y z A B C D E F G H I J K L M N O P Q R S T U V W X Y Z \
+	0 1 2 3 4 5 6 7 8 9
+# $(call shell_name,x) is x when x is a name of the shell, [A-Za-z_][A-Za-z0-9_]*, else empty. Make exports
+# only a command-line variable with a name of the shell. Another name, such as X&true, can run a command in
+# the recipe, so UNSET_ENV does not include it.
+shell_name = $(if $(call strip_chars,$(1),$(NAME_CHARS)),,$(if $(filter 0% 1% 2% 3% 4% 5% 6% 7% 8% 9%,$(1)),,$(1)))
+COMMAND_LINE_NAMES = $(foreach v,$(.VARIABLES),$(if $(filter command line,$(origin $(v))),$(call shell_name,$(v))))
+UNSET_ENV = $(addprefix -u ,$(sort $(MAKE_STATE) $(filter-out WATCHTOWER_%,$(COMMAND_LINE_NAMES))))
+
 # setsid makes the runner the leader of a new session, so a closed terminal does not stop it.
 # The session leader writes its own pid: setsid forks when it is already a process group leader.
-# env -u removes the state of make from the env of the runner. Without it, the runner gives
-# WORKTREE_RUNNER=1, DATA, ENV_FILE and PRIMARY_ENV_FILE to the agent of a run. Then a make up of
-# the agent in its worktree starts a runner, or stops the runner of this checkout.
 define start_runner
 if [ -n "$(NO_RUNNER_PORT)" ]; then \
 	echo "runner: not started, $(ENV_FILE) has no WATCHTOWER_API_PORT. A worktree runner needs the port of the worktree api." >&2; \
@@ -274,14 +289,14 @@ if [ -n "$(PRIMARY_RUNNER_PORT)" ]; then \
 	exit 1; \
 fi; \
 mkdir -p $(DATA); \
-env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u WORKTREE -u WORKTREE_RUNNER -u DATA -u ENV_FILE -u PRIMARY_ENV_FILE \
+env $(UNSET_ENV) \
 	setsid sh -c 'echo $$$$ > $(PID); exec nohup $(RUNNER)' </dev/null >>$(LOG) 2>&1 & \
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(PID) ] && break; sleep 0.1; done; \
 echo "runner: $$(cat $(PID)), log in $(LOG)"
 endef
 
-# The supervisor starts as the runner does: detached in a session of its own, with no state of make in
-# its env, and only against the api of this checkout. A command of an ops action runs in that session.
+# The supervisor starts as the runner does: detached in a session of its own, without the names of
+# UNSET_ENV in its env, and only against the api of this checkout. A command of an ops action runs in that session.
 # A runner that make up or make runner starts there leads its own session, so a stop of the supervisor
 # leaves it alive. In a worktree, the supervisor gets WORKTREE_RUNNER=1: its make up then starts a runner.
 define start_supervisor
@@ -294,7 +309,7 @@ if [ -n "$(PRIMARY_RUNNER_PORT)" ]; then \
 	exit 1; \
 fi; \
 mkdir -p $(DATA); rm -f $(SUPERVISOR_PID); \
-env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u WORKTREE -u WORKTREE_RUNNER -u DATA -u ENV_FILE -u PRIMARY_ENV_FILE \
+env $(UNSET_ENV) \
 	$(if $(WORKTREE),WORKTREE_RUNNER=1) setsid sh -c 'echo $$$$ > $(SUPERVISOR_PID); exec nohup $(SUPERVISOR)' </dev/null >>$(SUPERVISOR_LOG) 2>&1 & \
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(SUPERVISOR_PID) ] && break; sleep 0.1; done; \
 echo "supervisor: $$(cat $(SUPERVISOR_PID)), log in $(SUPERVISOR_LOG)"

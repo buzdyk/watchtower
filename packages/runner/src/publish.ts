@@ -190,11 +190,10 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
           if (!(err instanceof LinearDeletedIdError)) throw err;
           throw new Error(`${err.message} Save the doc of ${doc.ref} under a new ref, then drop ${doc.ref}.`);
         });
+      // The mark has no "write": createIssue can return an issue of an earlier click with its old text, and
+      // it does not return the text that Linear stored. Step 2 writes the title and the spec of the doc, and
+      // gives the hash of the text that Linear stored.
       await mark(doc, "create", { linearKey: key });
-      // The create wrote the title and the spec. The mark gives no hash: createIssue does not return the text
-      // that Linear stored, and it can return an issue of an earlier click. The draft gets a member for the new
-      // issue only at a later open, which reads the hash from Linear.
-      await mark(doc, "write");
     });
   }
   // The issue of a ref: the issue that step 1 made for a "new-" doc, also when the doc is a cancel now.

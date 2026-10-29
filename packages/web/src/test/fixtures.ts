@@ -78,6 +78,7 @@ export function message(overrides: Partial<Message> = {}): Message {
     text: "Reading the API routes.",
     subagent: null,
     createdAt: "2026-10-20T09:59:00.000Z",
+    withdrawnAt: null,
     ...overrides,
   });
 }
