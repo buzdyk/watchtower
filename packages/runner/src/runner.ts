@@ -29,7 +29,7 @@ import {
   type Wakeup,
 } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
-import { type CheckoutPort, type CheckoutUpdate, toReport } from "./checkout.ts";
+import { type CheckoutPort, type CheckoutUpdate, failure, toReport } from "./checkout.ts";
 import { DEFAULT_CONFIG, type HandoffAfterDev, type MergeMain } from "./config.ts";
 import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
 import type { ChangeStream } from "./events.ts";
@@ -409,6 +409,8 @@ export function createRunner({
   let updating: Promise<void> | undefined;
   // A check of the checkout during a turn there: a fetch and a count, with no fast-forward. No turn waits for it.
   let checking: Promise<void> | undefined;
+  // The fetch and the count of a skip that the local blockers gave, after the update returned. No run waits for it.
+  let skipping: Promise<void> | undefined;
   let lastCheckoutAt = -Infinity;
   // The last result that the runner logged. A skip with the same reason logs once, not on each tick.
   let lastCheckoutLog = "";
@@ -1848,13 +1850,16 @@ export function createRunner({
       .finally(() => (hinting = undefined));
   }
 
-  // Fast-forwards the primary checkout in the background, at most once each checkoutMs. force skips the
-  // wait, for a run that starts there. At most one update at a time, and none during a turn there: then
-  // the runner only checks the checkout. A failed update leaves the checkout as it is, and the run reads
-  // it as it is.
+  // Fast-forwards the primary checkout in the background, at most once each checkoutMs. force skips the wait,
+  // for a run that starts there. At most one update at a time, and none during a turn there: then the runner
+  // only checks the checkout. A failed update leaves the checkout as it is. The update reads the local blockers
+  // first, out of the queue of the fetches. A blocker returns the update at once, and skipCheckout fetches,
+  // counts and reports in the queue. A failed read is a blocker, and its error is the reason of the skip.
   function updateCheckout(force = false): Promise<void> {
     if (!checkout || checkoutStopped) return Promise.resolve();
     if (updating) return updating;
+    // A skip in the background reads the checkout that it found blocked. A new update waits for the next call.
+    if (skipping) return Promise.resolve();
     if (!force && now() - lastCheckoutAt < checkoutMs) return Promise.resolve();
     if (inRoot.size) {
       checkCheckout(checkout);
@@ -1862,14 +1867,38 @@ export function createRunner({
     }
     lastCheckoutAt = now();
     const port = checkout;
-    updating = fetching
-      // stop() can come while the update waits for a fetch. The update does not start then.
-      .then(() => (checkoutStopped ? undefined : port.update()))
-      .then((result) => result && settleCheckout(port.base, result))
+    updating = port
+      .blocked()
+      // A read that fails, such as a docker compose ls that times out, is a blocker. A full update would
+      // read the stacks again and wait for the same timeout. The skip gives no current for this blocker.
+      .then(
+        (blocked) => (blocked === null ? null : { reason: blocked, failed: false }),
+        (err: unknown) => ({ reason: failure(err), failed: true }),
+      )
+      .then((blocked) => {
+        // stop() can come while the update reads the blockers, or waits for a fetch. The update does not start then.
+        if (checkoutStopped) return;
+        if (blocked !== null) return skipCheckout(port, blocked.reason, blocked.failed);
+        const next = fetching
+          .then(() => (checkoutStopped ? undefined : port.update()))
+          .then((result) => result && settleCheckout(port.base, result));
+        fetching = next.catch(() => {});
+        return next;
+      })
       .catch((err) => log(`checkout: ${err}`))
       .finally(() => (updating = undefined));
-    fetching = updating;
     return updating;
+  }
+
+  // The fetch and the count of a skip that blocked() gave. It waits in the queue of the fetches, and no
+  // caller waits for it. It fast-forwards nothing. failed says that blocked() threw.
+  function skipCheckout(port: CheckoutPort, blocked: string, failed: boolean): void {
+    skipping = fetching
+      .then(() => (checkoutStopped ? undefined : port.skip(blocked, failed)))
+      .then((result) => result && settleCheckout(port.base, result))
+      .catch((err) => log(`checkout: ${err}`))
+      .finally(() => (skipping = undefined));
+    fetching = skipping;
   }
 
   // During a turn in the checkout, the runner fetches and counts, and reports the state, so that the web
@@ -2385,7 +2414,7 @@ export function createRunner({
     hintStop.abort();
     diskStopped = true;
     disk?.stop?.();
-    await Promise.all([idle(), syncing, hinting, updating, checking, queueing, endingMerged, diskChecking]);
+    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, diskChecking]);
     await Promise.all([reporting, diskReporting]);
   }
 
