@@ -1125,7 +1125,7 @@ describe("implementation runs", () => {
     await runner.idle();
     expect(runUpdates()[0]).toEqual([
       "run1",
-      { status: "running", error: null, failedBefore: { error: "The agent ended without a PR." } },
+      { status: "running", error: null, chatBefore: { status: "failed", error: "The agent ended without a PR." } },
     ]);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
   });
@@ -1865,6 +1865,9 @@ describe("handoff runs", () => {
   it("keep a waiting handoff run waiting after a chat message when its PR merged", async () => {
     const { fake, runner, calls, github, runUpdates } = resumeHandoff({ status: "waiting" }, "chat-reply");
     github.findOpenPr.mockResolvedValueOnce(null);
+    fake.questions.list.mockImplementation(async (params) =>
+      params?.status === "open" ? [question({ status: "open", answer: null })] : [],
+    );
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
