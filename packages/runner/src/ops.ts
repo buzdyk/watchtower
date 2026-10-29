@@ -32,6 +32,9 @@ export const SERVICES = ["watchtower-db", "watchtower-api", "watchtower-web", "w
 export const OUTPUT_TAIL = 4000;
 // The most lines of .data/runner.log that a result keeps.
 const LOG_LINES = 40;
+// The most time that a command of spawnExec has to exit after the SIGTERM of its timeout. After it, the command
+// gets SIGKILL.
+export const KILL_GRACE_MS = 2_000;
 // The most time that git fetch origin main of op_check and op_execute runs, as the fetches of checkout.ts and github.ts.
 export const FETCH_TIMEOUT_MS = 60_000;
 
@@ -75,7 +78,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
 
   async function gitRaw(...args: string[]): Promise<string> {
     const { exitCode, output } = await run("git", ...args);
-    if (exitCode !== 0) throw new Error(`git ${args.join(" ")} exited with ${exitCode}: ${tail(output, 500)}`);
+    if (exitCode !== 0) throw new Error(`git ${args.join(" ")} exited with ${exitCode}: ${tail(output.trim(), 500)}`);
     return output;
   }
 
@@ -211,29 +214,44 @@ function lines(text: string): string[] {
 }
 
 // Runs a command with no shell, and keeps the end of its output. A command that does not start exits 127. A
-// command that runs longer than its timeout gets SIGKILL, and the result is exit 124 with a "timed out" line at the
-// end. The result does not wait for close: a child process of the command can keep the pipes open.
+// command that runs longer than its timeout gets SIGTERM, as with the timeout of execFile: git then removes its lock
+// files before it exits. A command that does not exit KILL_GRACE_MS after SIGTERM gets SIGKILL. The result of a
+// timeout is exit 124 with a "timed out" line at the end. After a timeout, the result does not wait for close: a
+// child process of the command can keep the pipes open.
 export const spawnExec: Exec = (file, args, { cwd, env, timeout }) =>
   new Promise((resolve) => {
     let output = "";
+    let timedOut = false;
+    let kill: NodeJS.Timeout | null = null;
     const keep = (chunk: Buffer) => {
       output = (output + chunk.toString("utf8")).slice(-4 * OUTPUT_TAIL);
     };
     const child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     const done = (result: ExecResult) => {
       if (timer) clearTimeout(timer);
+      if (kill) clearTimeout(kill);
       resolve(result);
+    };
+    const timeoutResult = () => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+      done({ exitCode: 124, output: `${output}${[file, ...args].join(" ")} timed out after ${timeout! / 1000} s\n` });
     };
     const timer = timeout
       ? setTimeout(() => {
-          child.kill("SIGKILL");
-          child.stdout.destroy();
-          child.stderr.destroy();
-          done({ exitCode: 124, output: `${output}${[file, ...args].join(" ")} timed out after ${timeout / 1000} s\n` });
+          timedOut = true;
+          child.kill("SIGTERM");
+          kill = setTimeout(() => {
+            child.kill("SIGKILL");
+            timeoutResult();
+          }, KILL_GRACE_MS);
         }, timeout)
       : null;
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
     child.on("error", (err) => done({ exitCode: 127, output: `${output}${err.message}\n` }));
+    child.on("exit", () => {
+      if (timedOut) timeoutResult();
+    });
     child.on("close", (code, signal) => done({ exitCode: code ?? (signal ? 128 : 1), output }));
   });
