@@ -11,6 +11,7 @@ import {
   type ChatBefore,
   LEASE_TTL_MS,
   type Client,
+  DEV_STATUSES,
   type DiskSpace,
   type EpicMember,
   type InProgressWatch,
@@ -548,8 +549,8 @@ export function createRunner({
         return;
       }
       // The API gates a dev run on its issue store, which can be up to one sync old. The live status decides.
-      if (kind === "implementation" && issue.status !== SCOPED_STATUS && issue.status !== "In Progress") {
-        throw new Error(`${issue.key} has status ${issue.status || "unknown"}. A dev run needs ${SCOPED_STATUS} or In Progress.`);
+      if (kind === "implementation" && !DEV_STATUSES.includes(issue.status)) {
+        throw new Error(`${issue.key} has status ${issue.status || "unknown"}. A dev run needs ${DEV_STATUSES.join(" or ")}.`);
       }
       const { base, heldBy } = await order.of(r, { atClaim: true });
       if (heldBy.length) {
