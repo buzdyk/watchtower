@@ -2371,6 +2371,40 @@ describe("watch header", () => {
     expect(line.nextElementSibling).toBe(headerDone());
   });
 
+  it.each([
+    ["with an issue", {}],
+    ["with no issue", { issue: null }],
+  ] as const)("shows PR merged after the PR link of an open watch %s, and not on an open PR or a done watch", async (_, base) => {
+    const pr = "https://github.com/buzdyk/watchtower/pull/9";
+    const merged = "2026-10-21T11:00:00.000Z";
+    let current = { ...withRuns(run({ status: "done" })), ...base, prUrl: pr, prMergedAt: merged as string | null, doneAt: null as string | null };
+    const client = fakeClient({
+      getWatch: async () => current,
+      getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages" }),
+    });
+    renderApp(client, "/watches/w1");
+    const heading = await screen.findByRole("heading", { level: 1, name: "issue" in base ? "Watch" : "Store the agent messages" });
+    const link = await screen.findByRole("link", { name: "Pull request #9" });
+    const badge = await screen.findByText("PR merged");
+    expect(badge).toHaveClass("badge");
+    expect(link.nextElementSibling).toBe(badge);
+    expect(badge.parentElement).toBe(heading.parentElement);
+    cleanup();
+
+    // The PR is open.
+    current = { ...current, prMergedAt: null };
+    renderApp(client, "/watches/w1");
+    await screen.findByRole("link", { name: "Pull request #9" });
+    expect(screen.queryByText("PR merged")).not.toBeInTheDocument();
+    cleanup();
+
+    // The merge closed the watch: the done line shows instead.
+    current = { ...current, prMergedAt: merged, mergeDoneAt: merged, doneAt: merged };
+    renderApp(client, "/watches/w1");
+    await waitFor(() => expect(headerDone()).not.toBeNull());
+    expect(screen.queryByText("PR merged")).not.toBeInTheDocument();
+  });
+
   it("shows no done line in the header of an open watch, and drops it after Resume", async () => {
     const user = userEvent.setup();
     const done = { ...withRuns(run({ status: "done" })), doneAt: "2026-10-21T12:00:00.000Z" as string | null };

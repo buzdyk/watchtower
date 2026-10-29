@@ -24,6 +24,7 @@ import { BoxToggle, boxKey, useBoxOpen, useChatBoxes, type Box } from "../compon
 import { DiskHold } from "../components/DiskHold.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
+import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { PrIconLink } from "../components/IconLinks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
@@ -291,6 +292,8 @@ function WatchChat({ watchId }: { watchId: string }) {
   };
   // The PR of the watch shows in the header as an icon link, not on its run cards.
   const prUrl = state.data?.watch.prUrl ?? null;
+  // An open watch can stay open after the merge of its PR. A done watch shows the done line instead.
+  const prMerged = Boolean(state.data?.watch.prMergedAt && !state.data.watch.doneAt);
   // Mark done and Resume are in the Actions tab, so the header tells on each tab that the watch is done.
   // The line gets the focus after Mark done.
   const doneAt = state.data?.watch.doneAt ?? null;
@@ -310,7 +313,7 @@ function WatchChat({ watchId }: { watchId: string }) {
     <section className="page" aria-labelledby="page-title">
       {/* A new header for each key, so the data of an old key does not show. */}
       {issue ? (
-        <IssueHeader key={issue} issue={issue} titleLine prUrl={prUrl} underTitle={doneLine}>
+        <IssueHeader key={issue} issue={issue} titleLine prUrl={prUrl} prMerged={prMerged} underTitle={doneLine}>
           {chat && (
             <p className="card-meta">
               <span>Chat</span>
@@ -322,6 +325,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           <div className="title-line">
             <h1 id="page-title">{chat ? "Chat" : "Watch"}</h1>
             {prUrl && <PrIconLink url={prUrl} />}
+            {prUrl && prMerged && <PrMergedBadge />}
           </div>
           {doneLine}
           {state.data && (
