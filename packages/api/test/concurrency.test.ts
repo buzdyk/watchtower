@@ -38,7 +38,7 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
   const name = `wt_test_${randomUUID().replaceAll("-", "")}`;
   let admin: pg.Client;
   let url: string;
-  // Two api processes: each has its own pool of one connection, as openDb opens it.
+  // Two api processes: each has its own pool, as openDb opens it. Only the write lock keeps their writes apart.
   let one: Db & { $client: pg.Pool };
   let two: Db & { $client: pg.Pool };
   // One api process with a pool of four connections.
