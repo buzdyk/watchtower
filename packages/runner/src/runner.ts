@@ -1942,7 +1942,7 @@ export function createRunner({
       return await worktrees.ensureWorktree({ ...input, fetched: true });
     } catch (err) {
       if (fetchError === undefined) throw err;
-      throw new Error(`${message(err)}; git fetch origin failed before make worktree: ${fetchError}`, { cause: err });
+      throw new Error(`${message(err)} (before make worktree, git fetch origin failed: ${fetchError})`, { cause: err });
     }
   }
 

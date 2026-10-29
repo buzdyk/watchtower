@@ -3413,7 +3413,7 @@ describe("the primary checkout", () => {
         "run1",
         {
           status: "failed",
-          error: "BASE 'origin/x' is not a commit.; git fetch origin failed before make worktree: git fetch failed: cannot lock ref [redacted]",
+          error: "BASE 'origin/x' is not a commit. (before make worktree, git fetch origin failed: git fetch failed: cannot lock ref [redacted])",
         },
       ],
     ]);
