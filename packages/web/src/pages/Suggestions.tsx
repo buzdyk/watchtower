@@ -7,9 +7,10 @@ import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
 
 // What the cards need besides the list: the synced issues, the watch that is not done of each issue, and the issues
-// with a watch in any state. loadId: each load gives a new id. A copy of the facts, for example after a start on a
-// card, keeps the id.
+// with a watch in any state. keys: the keys of the load. loadId: each load gives a new id. A copy of the facts, for
+// example after a start on a card, keeps the keys and the id.
 export type PickFacts = {
+  keys: Set<string>;
   issues: Map<string, Issue>;
   openWatches: Map<string, Watch>;
   watchedIssues: Set<string>;
@@ -31,7 +32,7 @@ export async function loadPickFacts(client: WebClient, keys: string[]): Promise<
     watchedIssues.add(w.issue);
     if (!w.doneAt && !openWatches.has(w.issue)) openWatches.set(w.issue, w);
   }
-  return { issues: new Map(issues.map((i) => [i.key, i])), openWatches, watchedIssues, loadId };
+  return { keys: new Set(keys), issues: new Map(issues.map((i) => [i.key, i])), openWatches, watchedIssues, loadId };
 }
 
 // The Linear status of an issue that waits for work, and the kind of the watch that starts it.

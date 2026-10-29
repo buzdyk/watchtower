@@ -765,6 +765,35 @@ describe("suggestion cards", () => {
     expect(within(c).getByRole("button", { name: "Start dev" })).toBeInTheDocument();
   });
 
+  it("drops the last facts and shows the alert when a load with a new key cannot load them", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let lists = [suggestion()];
+    let fail = false;
+    page([], {
+      getWatch: async () => withSuggestions(...lists),
+      // IssueTitlesProvider reads all the issues with no params. That read is not the read of the cards.
+      issues: async ({ keys } = {}) => {
+        if (keys && fail) throw new Error("down");
+        return [issue({ key: "WT-20", title: "Prove runs", status: "Todo" }), issue({ key: "WT-7", title: "Sync", status: "Backlog" })];
+      },
+    });
+    const c = await card("WT-20");
+    expect(await within(c).findByRole("button", { name: "Start dev" })).toBeInTheDocument();
+    lists = [
+      suggestion(),
+      suggestion({ id: "s2", items: [{ issue: "WT-7", summary: "It is the next step." }], createdAt: "2026-10-20T10:03:00.000Z" }),
+    ];
+    fail = true;
+    await reload();
+    const sync = await card("WT-7");
+    // The last facts have only WT-20, so they do not tell about WT-7.
+    await waitFor(() =>
+      expect(factsNotes()).toEqual([["alert", "Could not load the issues. The cards show the key and the summary only."]]),
+    );
+    expect(within(sync).getByText("It is the next step.")).toBeInTheDocument();
+    expect(within(sync).queryByRole("button", { name: "Start scoping" })).not.toBeInTheDocument();
+  });
+
   it("shows one alert above the chat for two lists when no load gave facts, and a later load removes it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let fail = true;

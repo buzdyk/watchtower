@@ -1257,18 +1257,20 @@ function FactsNote({ chat }: { chat: Chat }) {
   );
 }
 
-// last: the facts of the page. A failed load of the facts keeps them.
+// last: the facts of the page. A failed load of the facts keeps them only when they have each key of the cards. The
+// facts of a load have only the issues of its keys, so they do not tell about a key of a new list.
 async function loadChat(
   client: WebClient,
   watchId: string,
   last: () => PickFacts | null,
 ): Promise<Omit<Chat, "watchLoad">> {
   const [watch, messages] = await Promise.all([client.watches.get(watchId), client.watches.messages(watchId)]);
+  const keys = suggestedKeys(watch.suggestions);
   const [perRun, loaded] = await Promise.all([
     Promise.all(watch.runs.map((run) => runEntries(client, run))),
-    watch.suggestions.length ? loadPickFacts(client, suggestedKeys(watch.suggestions)).catch(() => undefined) : null,
+    watch.suggestions.length ? loadPickFacts(client, keys).catch(() => undefined) : null,
   ]);
-  const facts = loaded === undefined ? last() : loaded;
+  const facts = loaded === undefined ? kept(last(), keys) : loaded;
   const factsFailed = loaded === undefined;
   const entries: Entry[] = [
     ...perRun.flat(),
@@ -1277,6 +1279,11 @@ async function loadChat(
   ];
   // Newest first. The reverse of the oldest-first sort keeps entries with the same time in reverse order too.
   return { watch, entries: entries.toSorted((a, b) => at(a).localeCompare(at(b))).reverse(), facts, factsFailed };
+}
+
+// The last facts when they have each key, else null.
+function kept(last: PickFacts | null, keys: string[]): PickFacts | null {
+  return last && keys.every((key) => last.keys.has(key)) ? last : null;
 }
 
 // The keys of the cards of all the lists, each key once.
