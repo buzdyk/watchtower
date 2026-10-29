@@ -2,6 +2,7 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
 import type { UpdateRun, Wakeup } from "@watchtower/contract";
 import type { DiskPort } from "../src/disk.ts";
+import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { createRunner, USAGE_LIMIT_DELAY_MS } from "../src/runner.ts";
 import {
   assistant,
@@ -713,10 +714,10 @@ describe("a usage limit", () => {
       expect(second.calls[0]!.prompt).toMatch(RESTART);
       expect(second.fake.runs.addMessage).toHaveBeenCalledWith("run1", {
         text: "The agent could not reply: Error: overloaded. Your answer resumes it.",
-      });
+      }, { timeoutMs: POST_TIMEOUT_MS });
       expect(second.fake.runs.addMessage).not.toHaveBeenCalledWith("run1", {
         text: expect.stringContaining("still waits for your answer"),
-      });
+      }, { timeoutMs: POST_TIMEOUT_MS });
       expect(second.fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
       expect(first.store.current.status).toBe("waiting");
     });
@@ -735,7 +736,7 @@ describe("a usage limit", () => {
       expect(second.calls).toHaveLength(0);
       expect(second.fake.runs.addMessage).toHaveBeenCalledWith("run1", {
         text: "The agent could not reply: greg/wt-12 has no open PR.",
-      });
+      }, { timeoutMs: POST_TIMEOUT_MS });
       expect(second.fake.runs.update.mock.calls.at(-1)).toEqual(["run1", { status: "done" }]);
       expect(first.store.current).toMatchObject({ status: "done", error: null });
     });

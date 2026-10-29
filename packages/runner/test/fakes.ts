@@ -18,6 +18,7 @@ import type {
   IssueSyncStatus,
   MarkDraftDoc,
   MergedWatchResult,
+  RequestOptions,
   ReportCheckout,
   ReportDisk,
   ReportRunner,
@@ -270,11 +271,14 @@ export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
   };
 }
 
-// A primary checkout that is current. A check gives a skip with its reason, 2 commits behind origin.
+// A primary checkout that is current, with no local blocker. A check, and a skip after a local blocker, give
+// a skip with the reason, 2 commits behind origin.
 export function fakeCheckout(update?: CheckoutPort["update"]) {
   return {
     base: "main",
     update: vi.fn<CheckoutPort["update"]>(update ?? (async () => ({ status: "current", commit: "3333333cccc" }))),
+    blocked: vi.fn<CheckoutPort["blocked"]>(async () => null),
+    skip: vi.fn<CheckoutPort["skip"]>(async (reason) => ({ status: "skipped", reason, commit: "3333333cccc", behind: 2 })),
     check: vi.fn<CheckoutPort["check"]>(async (reason) => ({ status: "skipped", reason, commit: "3333333cccc", behind: 2 })),
   };
 }
@@ -384,10 +388,10 @@ export function fakeClient() {
       interrupt: vi.fn(async (id: string, reason: string, _more?: { resumeAt?: string }) =>
         run({ id, status: "interrupted", error: reason }),
       ),
-      addMessage: vi.fn(async (runId: string, input: { text: string }) =>
+      addMessage: vi.fn(async (runId: string, input: { text: string }, _options?: RequestOptions) =>
         message({ author: "agent", runId, text: input.text }),
       ),
-      addActivity: vi.fn(async (runId: string, input: CreateActivity): Promise<Activity> => ({
+      addActivity: vi.fn(async (runId: string, input: CreateActivity, _options?: RequestOptions): Promise<Activity> => ({
         ...CreateActivity.parse(input),
         id: "a1",
         runId,

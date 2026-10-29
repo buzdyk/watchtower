@@ -58,7 +58,7 @@ The pull never resets, stashes or forces. When the fast-forward succeeds and `ma
 
 ## Restarts and the api
 
-When the api does not answer, the supervisor tries each api call again every 2 seconds until the api answers. `make up` recreates the api, and `tsx watch` restarts it after a pull.
+When the api does not answer, the supervisor tries each api call again every 2 s until the api answers. `make up` recreates the api, and `tsx watch` restarts it after a pull. A post of a chat message or of an activity record that gets no answer in 5 s is the exception: it gets at most 3 tries, as in the runner (see the activity log in [runner.md](runner.md)).
 
 When the supervisor stops, it interrupts the run of its turn. A turn that asked a question sets the run waiting instead.
 
