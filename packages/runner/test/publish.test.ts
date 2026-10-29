@@ -491,6 +491,24 @@ describe("publish of a draft", () => {
     expect(linear.setDescription.mock.calls.filter(([key]) => key === "WT-12")).toHaveLength(1);
   });
 
+  it("stops the retry at the check when someone edits an issue in Linear after the write", async () => {
+    const { linear, state, issues, click, publish } = setup();
+    linear.setBlockedBy.mockRejectedValueOnce(new Error("HTTP 503"));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "relate", ref: "new-a", changed: [] });
+
+    // Someone edits WT-12 in Linear after the write of the first click.
+    issues.set("WT-12", { ...issues.get("WT-12")!, description: "Edited in Linear.", updatedAt: later });
+    linear.setBlockedBy.mockClear();
+    linear.setStatus.mockClear();
+    click("w2");
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "check", changed: ["WT-12"] });
+    expect(state.draft.completedAt).toBeNull();
+    expect(linear.setBlockedBy).not.toHaveBeenCalled();
+    expect(linear.setStatus).not.toHaveBeenCalled();
+  });
+
   it("does not read the issue of a create doc as a change after a later run took the draft and the doc is saved again", async () => {
     const start = drafted();
     start.docs[2] = { ...start.docs[2]!, markdown: "* Retry the run." };
@@ -1018,14 +1036,47 @@ describe("changedIssues", () => {
     expect(changedIssues(d, epicNow)).toEqual(["WT-15"]);
   });
 
-  it("does not check a member whose doc has a write or a publish", () => {
-    const d = drafted({
-      docs: [draftDoc({ ref: "WT-12", writtenAt: later }), draftDoc({ ref: "WT-13", action: "cancel", publishedAt: later })],
+  describe("a member whose doc has a write or a publish", () => {
+    const written = textHash({ title: epic()[0]!.title, description: spec });
+    // The draft after a write of WT-12 and a move of WT-13. hash: the hash that the write of WT-12 gave.
+    const d = (hash: string | null = written) =>
+      drafted({
+        members: epic().map((i) => (i.key === "WT-12" ? { ...epicMember(i), textHash: hash ?? textHash(i) } : epicMember(i))),
+        docs: [
+          draftDoc({ ref: "WT-12", markdown: spec, writtenAt: later }),
+          draftDoc({ ref: "WT-13", action: "cancel", markdown: "", publishedAt: later }),
+        ],
+      });
+
+    it("does not count a member with the text of the write, also with a new relation or status", () => {
+      expect(changedIssues(d(), now("WT-12", { description: spec }))).toEqual([]);
+      expect(changedIssues(d(), now("WT-12", { description: spec, status: "Todo" }))).toEqual([]);
     });
-    const epicNow = now("WT-12", { title: "Written by the publish" }).map((i) =>
-      i.key === "WT-13" ? { ...i, status: "Canceled", description: "", updatedAt: later } : i,
-    );
-    expect(changedIssues(d, epicNow)).toEqual([]);
+
+    it.each([
+      ["title", { description: spec, title: "Edited in Linear" }],
+      ["description", { description: "Edited in Linear." }],
+    ])("counts a member whose %s someone edited after the write", (_name, over) => {
+      expect(changedIssues(d(), now("WT-12", over))).toEqual(["WT-12"]);
+    });
+
+    // Someone changed the title after the check, so the write gave no hash: the member keeps the hash of the read.
+    it("counts a member whose write gave no hash when the title differs from the read", () => {
+      expect(changedIssues(d(null), now("WT-12", { title: "Edited in Linear", description: spec }))).toEqual(["WT-12"]);
+    });
+
+    it("does not count a cancel doc with a publish whose issue is Canceled with the same text", () => {
+      expect(changedIssues(d(), now("WT-13", { status: "Canceled" }).map((i) => (i.key === "WT-12" ? { ...i, description: spec } : i)))).toEqual([]);
+    });
+
+    it("does not check a member with no hash", () => {
+      const old = d();
+      old.members = old.members.map((m) => ({ ...m, textHash: null }));
+      const epicNow = now("WT-12", { title: "Written by the publish" }).map((i) =>
+        i.key === "WT-13" ? { ...i, status: "Canceled", description: "", updatedAt: later } : i,
+      );
+      expect(changedIssues(old, epicNow)).toEqual([]);
+    });
   });
 
   it("counts a member with no hash whose updatedAt moved, and takes the later of the member and the doc", () => {
