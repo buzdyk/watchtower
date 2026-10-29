@@ -235,6 +235,11 @@ const USAGE_LIMIT_MIN_MS = 60_000;
 // The wakeups whose turn completes a turn that was cut: a stop of the runner, or a usage limit.
 const CUT = new Set<string>(["runner-restarted", "usage-limit"]);
 
+// The block of an answer or chat-reply wakeup whose change to running got a 409. watchId and issue: the watch
+// and the issue of the run. While a running run has the same watch or the same issue, each change to running
+// gets a 409. seen: the count of runs changes at the start of the resume, or null when serve read no stream then.
+type Block = { watchId: string; issue: string | null; seen: number | null };
+
 // A pause of the runner at a usage limit, in milliseconds by the clock of the runner. limit: the
 // rateLimitType of the SDK, or null when the runner does not know it.
 type Pause = { since: number; until: number; limit: string | null };
@@ -342,9 +347,14 @@ export function createRunner({
   const order = createOrder({ client, linear, github, root: worktrees.root });
   // The last line of the hold check of each queued dev run. The same line logs once.
   const holdLines = new Map<string, string>();
-  // IDs of the answer and chat-reply wakeups whose run cannot run now: the run is running, or another run
-  // is active. The runner logged them.
-  const blocked = new Set<string>();
+  // The answer and chat-reply wakeups whose run cannot run now, by wakeup ID: the run is running, or another
+  // run is active. The runner logged them. A poll skips such a wakeup until the block can be gone. See stillBlocked.
+  const blocked = new Map<string, Block>();
+  // The count of the "runs" changes and the ready events of the stream of serve. A block keeps the count at
+  // the start of its resume. streamed: serve reads the stream, so the count follows the changes of the runs.
+  // A lost event of the stream sets streamed to false until the next ready.
+  let runsSeen = 0;
+  let streamed = false;
   // IDs of the answer wakeups whose run has an open question. The runner logged them.
   const answersWait = new Set<string>();
   // IDs of the wakeups whose turn started, and whose ack failed. The prompt of the turn has them, so a poll
@@ -829,6 +839,8 @@ export function createRunner({
   // Resumes the run of the wakeup with its Agent SDK session ID. A done or failed run runs again: the
   // same run, not a new one.
   async function resume(wakeup: Wakeup): Promise<Outcome> {
+    // Before each read of the run: a change of the runs after it lets a later poll try the wakeup again.
+    const seen = streamed ? runsSeen : null;
     // One turn gets each pending answer of the run. The poll starts it only when the run has no open
     // question, so no answer to a question of this turn comes later. A delivered answer is in an earlier turn.
     let wakeups = [wakeup];
@@ -923,8 +935,9 @@ export function createRunner({
       // after the update. One log line for each wakeup, not one for each poll.
       const until = err.message === RUN_IS_RUNNING ? "it stops running" : "the other run ends";
       for (const w of wakeups) {
-        if (blocked.has(w.id)) continue;
-        blocked.add(w.id);
+        const logged = blocked.has(w.id);
+        blocked.set(w.id, { watchId: r.watchId, issue: r.issue, seen });
+        if (logged) continue;
         log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} resumes when ${until}.`);
       }
       return "done";
@@ -1657,14 +1670,17 @@ export function createRunner({
     // Before the wakeups: a pending answer to a run that is running with no turn starts a resume on each
     // poll, and the check skips a run that a resume holds. The interrupt then makes a runner-restarted
     // wakeup that this poll reads, and that goes first.
-    await interruptStale().catch((err) => log(`heartbeat check: ${err}`));
+    const running = await interruptStale().catch((err) => {
+      log(`heartbeat check: ${err}`);
+      return null;
+    });
     const pending = await client.wakeups.pending();
     storedPause = pauseOf(pending);
     // The API can end a filing and lose the response, so the runner does not know that it ended.
     // A wakeup that is not pending and has no filing in progress needs no failure time.
     const ids = new Set(pending.map((w) => w.id));
     for (const id of fileFailures.keys()) if (!ids.has(id) && !filing.has(id)) fileFailures.delete(id);
-    for (const id of blocked) if (!ids.has(id)) blocked.delete(id);
+    for (const id of blocked.keys()) if (!ids.has(id)) blocked.delete(id);
     for (const id of answersWait) if (!ids.has(id)) answersWait.delete(id);
     for (const id of delivered) if (!ids.has(id)) delivered.delete(id);
     // A runner-restarted or usage-limit wakeup goes before the other wakeups of its run. Its turn completes the
@@ -1696,6 +1712,7 @@ export function createRunner({
         continue;
       }
       if (held || active.has(wakeup.runId)) continue;
+      if (stillBlocked(wakeup.id, running)) continue;
       // The check awaits. Another caller of poll can start the run in that time.
       if (wakeup.reason === "question-answered" && ((await asking(wakeup)) || active.has(wakeup.runId))) continue;
       exclusive(wakeup.runId, () => resume(wakeup)).catch((err) => log(`resume ${wakeup.runId}: ${err}`));
@@ -1708,8 +1725,11 @@ export function createRunner({
   // startRun leaves a run with no heartbeat. Its resume fails it with no Agent SDK session. The runner that
   // claimed a run beats from the claim, so a slow start in another runner does not go stale.
   // The supervisor checks the ops runs, so the runner skips them (ADR 0017).
-  async function interruptStale(): Promise<void> {
+  // Returns the runs that are running after the check.
+  async function interruptStale(): Promise<Run[]> {
+    const running = new Map<string, Run>();
     for (const r of await client.runs.list({ status: "running" })) {
+      running.set(r.id, r);
       if (r.kind === "ops" || active.has(r.id) || claimedIds.has(r.id)) continue;
       const alive = r.lastHeartbeatAt ?? r.claimedAt;
       if (alive === null || now() - Date.parse(alive) <= STALE_BEATS * heartbeatMs) continue;
@@ -1720,7 +1740,22 @@ export function createRunner({
         // 409: the run is not running any more, for example since its runner ended it.
         if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
       }
+      running.delete(r.id);
     }
+    return [...running.values()];
+  }
+
+  // True when a poll skips the blocked wakeup with no call, as the block cannot be gone yet. A run in running,
+  // the runs that this poll read as running, has the watch or the issue of the blocked run. This run can be the
+  // blocked run, another run of the watch, or a run of another watch on the same issue. Or the stream of serve gave no change of the runs
+  // since the start of the resume that found the block. A heartbeat is a change of the runs, so the count holds
+  // the wakeup only while no run beats. running is null when the poll could not read the runs.
+  function stillBlocked(wakeupId: string, running: Run[] | null): boolean {
+    const block = blocked.get(wakeupId);
+    if (!block) return false;
+    const blocks = (o: Run) => o.watchId === block.watchId || (block.issue !== null && o.issue === block.issue);
+    if (running?.some(blocks)) return true;
+    return streamed && block.seen === runsSeen;
   }
 
   // Starts a sync of the Linear issues in the background, so that a slow or failed Linear call does
@@ -2220,6 +2255,14 @@ export function createRunner({
     let workedAt = -Infinity;
     const streaming = changes
       ? changes((event) => {
+          // A ready can follow missed changes, so it counts as a change of the runs. After a lost, the count does
+          // not follow the changes of the runs until the next ready.
+          if (event.kind === "lost") {
+            streamed = false;
+            return;
+          }
+          if (event.kind === "ready" || event.topic === "runs") runsSeen += 1;
+          if (event.kind === "ready") streamed = true;
           if (event.kind === "ready" || WAKE_TOPICS.has(event.topic)) {
             changed = true;
             waker.wake();
@@ -2233,6 +2276,7 @@ export function createRunner({
       if (held === "lost") {
         lost.abort();
         await streaming;
+        streamed = false;
         return "lost";
       }
       if (held === "held" && !signal.aborted && (changed || now() - workedAt >= pollMs)) {
@@ -2252,6 +2296,7 @@ export function createRunner({
       await waker.wait(Math.min(LEASE_RENEW_MS, due), signal);
     }
     await streaming;
+    streamed = false;
     return "stopped";
   }
 

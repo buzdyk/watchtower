@@ -22,6 +22,7 @@ import {
   review,
   run,
   wakeup,
+  watchWithRuns,
   type Script,
 } from "./fakes.ts";
 
@@ -1164,6 +1165,38 @@ describe("wakeups", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1", { delivered: false });
+  });
+
+  // The poll reads the running runs for the heartbeat check. While the run that blocks the wakeup is in them,
+  // each change to running gets a 409, so the poll makes no call for the wakeup.
+  it("skips a blocked wakeup with no call while the running run that blocks it is still running", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    const other = run({ id: "run2", status: "running", lastHeartbeatAt: claimed.createdAt });
+    fake.runs.get.mockResolvedValue(stored({ status: "done" }));
+    fake.watches.get.mockResolvedValue(watchWithRuns({ runs: [stored({ status: "done" }), other] }));
+    fake.runs.list.mockResolvedValue([other]);
+    const conflict = new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" });
+    fake.runs.update.mockRejectedValueOnce(conflict);
+    fake.wakeups.pending.mockResolvedValue([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    for (const mock of [fake.runs.get, fake.runs.update, fake.watches.get, fake.questions.list]) mock.mockClear();
+    await runner.poll();
+    await runner.idle();
+    await runner.poll();
+    await runner.idle();
+    for (const mock of [fake.runs.get, fake.runs.update, fake.watches.get, fake.questions.list]) {
+      expect(mock).not.toHaveBeenCalled();
+    }
+
+    // The other run stopped running: the next poll resumes the run.
+    fake.runs.list.mockResolvedValue([]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
   });
 
   it("keeps the wakeup of an answer pending when another run is active, and logs it once", async () => {
