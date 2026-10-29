@@ -48,9 +48,9 @@ type Entry =
   | { kind: "question"; question: Question }
   | { kind: "suggestion"; suggestion: Suggestion };
 
-// facts: for the cards of the suggestions. Null when the watch has no suggestion, or no load gave facts.
-// A failed load keeps the last facts. factsFailed: the last load of the facts failed. Only a watch with a
-// suggestion loads them. watchLoad: the number of the load that gave the watch.
+// facts: for the cards of the suggestions. Null when the watch has no suggestion, or no load gave facts for each
+// key of the cards. A failed load keeps the last facts when they have each key. factsFailed: the last load of the
+// facts failed. Only a watch with a suggestion loads them. watchLoad: the number of the load that gave the watch.
 type Chat = { watch: WatchWithRuns; entries: Entry[]; facts: PickFacts | null; factsFailed: boolean; watchLoad: number };
 
 // The messages of one subagent, newest first.
@@ -153,12 +153,12 @@ function WatchChat({ watchId }: { watchId: string }) {
   const gone = (q: Question) => {
     client.questions.get(q.id).then(answered, () => {});
   };
-  // Fix here writes a user message, so Mark done can wait for the agent. The watch tells if it does, as
-  // after a sent message.
+  // Fix here writes a user message, so Mark done can wait for the agent. Back to unfiled can withdraw that
+  // message, so Mark done can stop waiting. The watch tells if it waits, as after a sent message.
   const changed = (extraction: Extraction) => {
     extractions.update((list) => list.map((e) => (e.id === extraction.id ? extraction : e)));
     unfiledExtractions.update((list) => withChange(list, extraction));
-    if (extraction.status !== "fixing") return;
+    if (extraction.status !== "fixing" && extraction.status !== "unfiled") return;
     reloadWatch();
   };
   const askChanged = (ask: Ask) => {
@@ -1209,7 +1209,7 @@ function ChatLog({ idPrefix, watchId, entries, facts, focusId, box, onAnswered, 
                 />
               ) : e.kind === "message" ? (
                 e.message.author === "user" ? (
-                  <UserMessage text={e.message.text} createdAt={e.message.createdAt} />
+                  <UserMessage text={e.message.text} createdAt={e.message.createdAt} withdrawn={e.message.withdrawnAt !== null} />
                 ) : (
                   <AgentMessage message={e.message} />
                 )
@@ -1274,18 +1274,20 @@ function FactsNote({ chat }: { chat: Chat }) {
   );
 }
 
-// last: the facts of the page. A failed load of the facts keeps them.
+// last: the facts of the page. A failed load of the facts keeps them only when they have each key of the cards. The
+// facts of a load have only the issues of its keys, so they do not tell about a key of a new list.
 async function loadChat(
   client: WebClient,
   watchId: string,
   last: () => PickFacts | null,
 ): Promise<Omit<Chat, "watchLoad">> {
   const [watch, messages] = await Promise.all([client.watches.get(watchId), client.watches.messages(watchId)]);
+  const keys = suggestedKeys(watch.suggestions);
   const [perRun, loaded] = await Promise.all([
     Promise.all(watch.runs.map((run) => runEntries(client, run))),
-    watch.suggestions.length ? loadPickFacts(client).catch(() => undefined) : null,
+    watch.suggestions.length ? loadPickFacts(client, keys).catch(() => undefined) : null,
   ]);
-  const facts = loaded === undefined ? last() : loaded;
+  const facts = loaded === undefined ? kept(last(), keys) : loaded;
   const factsFailed = loaded === undefined;
   const entries: Entry[] = [
     ...perRun.flat(),
@@ -1294,6 +1296,15 @@ async function loadChat(
   ];
   // Newest first. The reverse of the oldest-first sort keeps entries with the same time in reverse order too.
   return { watch, entries: entries.toSorted((a, b) => at(a).localeCompare(at(b))).reverse(), facts, factsFailed };
+}
+
+function kept(last: PickFacts | null, keys: string[]): PickFacts | null {
+  return last && keys.every((key) => last.keys.has(key)) ? last : null;
+}
+
+// The keys of the cards of all the lists, each key once.
+function suggestedKeys(suggestions: Suggestion[]): string[] {
+  return [...new Set(suggestions.flatMap((s) => s.items.map((item) => item.issue)))];
 }
 
 async function runEntries(client: WebClient, run: Run): Promise<Entry[]> {
@@ -1315,12 +1326,14 @@ function entryKey(e: Entry): string {
   return e.kind === "message" ? e.message.id : e.question.id;
 }
 
-function UserMessage({ text, createdAt }: { text: string; createdAt: string }) {
+// A withdrawn message went to no agent: Back to unfiled withdrew it.
+function UserMessage({ text, createdAt, withdrawn = false }: { text: string; createdAt: string; withdrawn?: boolean }) {
   return (
-    <article className="card message message-user" aria-label="Your message">
+    <article className={withdrawn ? "card message message-user message-withdrawn" : "card message message-user"} aria-label="Your message">
       <p className="card-meta">
         <span>You</span>
         <time dateTime={createdAt}>{formatDate(createdAt)}</time>
+        {withdrawn && <span className="badge">withdrawn</span>}
       </p>
       <p className="message-text">{text.trim()}</p>
     </article>

@@ -80,7 +80,8 @@ export async function wakeForWaitingMessages(store: Store, run: { id: string; wa
 
 // The runner gave a chat message back: its run did not resume. The latest run gets the message when it
 // is another run with a session. The run that gave it back does not get it again, so that the runner
-// does not give it back on each poll. Else the message waits for the next run, or the next message.
+// does not give it back on each poll. Else the message waits for the next run, or the next message. A
+// withdrawn message goes to no run.
 export async function giveBackMessage(store: Store, wakeup: { runId: string }, messageId: string) {
   const message = await first(store.select({ watchId: messages.watchId }).from(messages).where(eq(messages.id, messageId)).limit(1));
   if (!message) return;
@@ -88,8 +89,8 @@ export async function giveBackMessage(store: Store, wakeup: { runId: string }, m
   if (latest?.sdkSessionId && latest.id !== wakeup.runId) await wakeForWaitingMessages(store, { id: latest.id, watchId: message.watchId });
 }
 
-// The user messages of the watch with no chat-reply wakeup that waits or that gave the message to the
-// agent, oldest first.
+// The user messages of the watch that are not withdrawn and have no chat-reply wakeup that waits or that
+// gave the message to the agent, oldest first.
 function unwokenMessages(store: Reader, watchId: string) {
   return store
     .select({ id: messages.id })
@@ -98,6 +99,7 @@ function unwokenMessages(store: Reader, watchId: string) {
       and(
         eq(messages.watchId, watchId),
         eq(messages.author, "user"),
+        isNull(messages.withdrawnAt),
         notExists(
           store
             .select({ id: wakeups.id })
