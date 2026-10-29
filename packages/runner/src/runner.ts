@@ -341,6 +341,7 @@ export function createRunner({
   const blocked = new Map<string, Block>();
   // The count of the "runs" changes and the ready events of the stream of serve. A block keeps the count at
   // the start of its resume. streamed: serve reads the stream, so the count follows the changes of the runs.
+  // A lost event of the stream sets streamed to false until the next ready.
   let runsSeen = 0;
   let streamed = false;
   // IDs of the answer wakeups whose run has an open question. The runner logged them.
@@ -1696,7 +1697,7 @@ export function createRunner({
 
   // True when a poll skips the blocked wakeup with no call, as the block cannot be gone yet. A run in running,
   // the runs that this poll read as running, has the watch or the issue of the blocked run. This run can be the
-  // blocked run, or a run of another watch on the same issue. Or the stream of serve gave no change of the runs
+  // blocked run, another run of the watch, or a run of another watch on the same issue. Or the stream of serve gave no change of the runs
   // since the start of the resume that found the block. A heartbeat is a change of the runs, so the count holds
   // the wakeup only while no run beats. running is null when the poll could not read the runs.
   function stillBlocked(wakeupId: string, running: Run[] | null): boolean {
