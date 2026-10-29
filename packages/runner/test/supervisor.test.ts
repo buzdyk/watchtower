@@ -250,7 +250,7 @@ describe("the supervisor", () => {
     s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
     await tickAndWait(s.supervisor);
     expect(s.fake.questions.create).not.toHaveBeenCalled();
-    expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);
+    expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["git fetch origin main"]);
     const end = s.fake.runs.update.mock.calls.at(-1)![1] as { status: string; summary: string };
     expect(end.status).toBe("failed");
     expect(end.summary).toContain("The pull did not run. The checkout is on feature, not on main.");
