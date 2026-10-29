@@ -180,10 +180,10 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
 // A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An
 // open question blocks, because its answer resumes the run. A finding with no answer in a review of a run of the
 // watch blocks in the same way. A message that waits for the agent blocks, because it resumes the run. An answer
-// that waits for its run blocks, because the resume of a done watch fails. An extraction that the runner files is
-// still unfiled. The unfiled check is last, and the merged-PR check of the
-// runner matches its text with isUnfiledBlock: when it is the block, the runner files the leftover extractions
-// (ADR 0016).
+// that waits for its run blocks, because the resume of a done watch fails. A chat skips these two checks, because a
+// person leads it (closeWaits). An extraction that the runner files is still unfiled. The unfiled check is last,
+// and the merged-PR check of the runner matches its text with isUnfiledBlock: when it is the block, the runner
+// files the leftover extractions (ADR 0016).
 export async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
   const run = await first(
     store
@@ -213,8 +213,9 @@ export async function doneBlocker(store: Store, watch: Watch): Promise<string | 
       .limit(1),
   );
   if (finding) return "a review of the watch has a finding with no answer";
-  if (await messageWaits(store, watch.id)) return DONE_WAITS.messageWaits;
-  if (await answerWaits(store, watch.id)) return DONE_WAITS.answerWaits;
+  const chat = await isChat(store, watch.id);
+  if (!chat && (await messageWaits(store, watch.id))) return DONE_WAITS.messageWaits;
+  if (!chat && (await answerWaits(store, watch.id))) return DONE_WAITS.answerWaits;
   const unfiled = await first(
     store
       .select({ count: count() })
@@ -226,12 +227,29 @@ export async function doneBlocker(store: Store, watch: Watch): Promise<string | 
   return null;
 }
 
+// Each chat-reply or answer wakeup with no ack gets an ack with delivered false, so the runner does not resume a run
+// of the done watch. An active run blocks Mark done, so no turn is in progress. After Resume, a message waits again.
+async function closeWaits(store: Store, watchId: string) {
+  const ofWatch = store.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watchId));
+  await store
+    .update(wakeups)
+    .set({ ackedAt: now(), delivered: false })
+    .where(
+      and(
+        inArray(wakeups.runId, ofWatch),
+        inArray(wakeups.reason, ["chat-reply", "question-answered", "review-answered"]),
+        isNull(wakeups.ackedAt),
+      ),
+    );
+}
+
 // The user ends the watch, after the checks of doneBlocker. A done watch stays as it is.
 async function markDone(store: Store, id: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.doneAt) return watch;
   const blocked = await doneBlocker(store, watch);
   if (blocked) throw conflict(blocked);
+  if (await isChat(store, watch.id)) await closeWaits(store, watch.id);
   const [done] = await store.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id)).returning(fields(watches));
   return done!;
 }
@@ -252,6 +270,7 @@ async function markMerged(store: Store, id: string, prUrl: string, mergedAt: str
     const [row] = await store.update(watches).set({ prMergedAt }).where(eq(watches.id, watch.id)).returning(fields(watches));
     return { watch: row!, blocked };
   }
+  if (await isChat(store, watch.id)) await closeWaits(store, watch.id);
   const at = now();
   const [done] = await store
     .update(watches)

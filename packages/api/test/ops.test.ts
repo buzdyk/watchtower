@@ -494,7 +494,8 @@ describe("messageWaits of an ops watch", () => {
 
   it("is true for a message with no wakeup in a watch of another kind", async () => {
     const { call, client } = await setup();
-    const { run } = await client.watches.create({ prompt: "Look into the logs", kind: "chat" });
+    // Not a chat: a chat can end with a message that waits.
+    const { run } = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.addMessage(run.watchId, { text: "And the errors?" });
     expect(await client.wakeups.pending()).toEqual([]);
