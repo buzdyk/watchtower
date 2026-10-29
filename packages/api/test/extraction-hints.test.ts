@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EXTRACTION_QUESTION } from "@watchtower/contract";
 import { extractionHints, watches } from "../src/db/schema.ts";
+import { ISSUE_WAIT_MS } from "../src/routes/extractions.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
 
 const T0 = "2026-10-28T10:00:00.000Z";
@@ -62,6 +63,18 @@ describe("extraction hints", () => {
     await client.issues.upsert([issueInput({ key: "WT-999", title: "Sync the labels", description: "Keep them." })]);
     expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([
       { extractionId: e.id, issue: { key: "WT-999", title: "Sync the labels", description: "Keep them." } },
+    ]);
+  });
+
+  it("lists an extraction with the issue key only once it is ISSUE_WAIT_MS old and the store still does not have the issue", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client, "WT-999");
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    vi.setSystemTime((clock += ISSUE_WAIT_MS - 1));
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toEqual([]);
+    vi.setSystemTime((clock += 1));
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([
+      { extractionId: e.id, issue: { key: "WT-999", title: null, description: null } },
     ]);
   });
 
