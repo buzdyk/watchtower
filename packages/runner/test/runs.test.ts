@@ -1757,8 +1757,8 @@ describe("handoff runs that the runner queues", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
-  it("queue no second handoff run when a chat turn ends the dev run done again, in each status of the handoff run", async () => {
-    for (const status of ["queued", "running", "waiting", "interrupted", "done", "failed"] as const) {
+  it("queue no second handoff run when a chat turn ends the dev run done again, in each status of the handoff run but failed", async () => {
+    for (const status of ["queued", "running", "waiting", "interrupted", "done"] as const) {
       const { fake, runner, runUpdates, stored } = setup({
         queue: [],
         script: async function* () {
@@ -1866,6 +1866,27 @@ describe("handoff runs that the runner queues", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("queue a handoff run when a handoff run failed after the PR opened on GitHub and before the watch took the PR", async () => {
+    const { fake, runner } = setup({ queue: [run({ kind: "implementation" })] });
+    // A user opened the PR at t0 - 1h and closed it. A handoff run failed at t0 - 30min. The user opened the PR
+    // again, and a merge run gave the PR to the watch with its GitHub open time. The dev run then ends done.
+    const t0 = Date.parse(at);
+    const iso = (ms: number) => new Date(t0 + ms).toISOString();
+    fake.watches.get.mockResolvedValue(
+      watchWithRuns({
+        prUrl,
+        prOpenedAt: iso(-3_600_000),
+        runs: [
+          run({ kind: "implementation", status: "done", prUrl }),
+          run({ id: "run0", kind: "handoff", status: "failed", createdAt: iso(-1_900_000), updatedAt: iso(-1_800_000) }),
+        ],
+      }),
+    );
+    await runner.claim();
+    await runner.idle();
+    expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
   });
 
   it("log one line when the API refuses the handoff run, and leave the dev run done", async () => {
