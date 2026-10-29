@@ -4,7 +4,8 @@ import * as schemas from "./schemas.ts";
 
 // The version of the shapes of the contract: a sha256 of the JSON Schema (input and output) of each exported
 // schema, sorted by name. It changes only when a shape changes. The function of a refine or a transform is not
-// in the JSON Schema. It uses node:crypto, so the index does not export it: the index must load in a browser.
+// in the JSON Schema. The version covers only the schemas: a shared constant such as LEASE_TTL_MS is not in the
+// version, so a change to it does not change the version. It uses node:crypto, so the index does not export it: the index must load in a browser.
 export function contractVersion(exports: Record<string, unknown>): string {
   const hash = createHash("sha256");
   for (const name of Object.keys(exports).sort()) {
