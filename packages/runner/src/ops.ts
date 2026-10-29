@@ -5,7 +5,12 @@ import type { OpsAction, RunStackService } from "@watchtower/contract";
 
 // The result of a command: its exit code, and its stdout and stderr in the order that they came.
 export type ExecResult = { exitCode: number; output: string };
-export type Exec = (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<ExecResult>;
+// An abort of the signal kills the command, and the result settles at once.
+export type Exec = (
+  file: string,
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal },
+) => Promise<ExecResult>;
 
 // The fixed command of each ops action (ADR 0017), as steps. A step runs only when the step before it exits 0, as
 // with && in a shell. No input of the agent or of a route goes into a step.
@@ -203,13 +208,14 @@ function lines(text: string): string[] {
 }
 
 // Runs a command with no shell, and keeps the end of its output. A command that does not start exits 127.
-export const spawnExec: Exec = (file, args, { cwd, env }) =>
+// An abort of the signal sends SIGTERM to the command and settles with exit code 127 and the abort error.
+export const spawnExec: Exec = (file, args, { cwd, env, signal }) =>
   new Promise((resolve) => {
     let output = "";
     const keep = (chunk: Buffer) => {
       output = (output + chunk.toString("utf8")).slice(-4 * OUTPUT_TAIL);
     };
-    const child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(file, args, { cwd, env, signal, stdio: ["ignore", "pipe", "pipe"] });
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
     child.on("error", (err) => resolve({ exitCode: 127, output: `${output}${err.message}\n` }));

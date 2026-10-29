@@ -13,9 +13,11 @@ import {
   GIB,
   lowDisks,
   minFreeFromEnv,
+  PRUNE_COOLDOWN_MS,
   type Statfs,
   statfsInChild,
 } from "../src/disk.ts";
+import type { Exec, ExecResult } from "../src/ops.ts";
 import { createRunner } from "../src/runner.ts";
 import {
   draft,
@@ -269,6 +271,51 @@ disk.stop();
     disk.stop!();
     expect(await checking).toEqual([{ path: "/", free: null, size: null, error: "the runner stops" }]);
     expect(hung.kill).toHaveBeenCalled();
+  });
+});
+
+describe("the prune of createDisk", () => {
+  it("runs make prune in the checkout of the cli, with no WATCHTOWER_RUN, no state of make and no PRUNE_AGE", async () => {
+    const exec = vi.fn<Exec>(async () => ({ exitCode: 0, output: "prune: done\n" }));
+    const env = { PATH: "/usr/bin", WATCHTOWER_RUN: "run-1", MAKEFLAGS: "-j2", PRUNE_AGE: "1h", HOME: "/home/x" };
+    const disk = createDisk({ minFree: MIN_FREE, pruneCwd: "/cli", exec, env });
+    expect(await disk.prune!()).toEqual({ exitCode: 0, output: "prune: done\n" });
+    expect(exec).toHaveBeenCalledExactlyOnceWith("make", ["prune"], {
+      cwd: "/cli",
+      env: { PATH: "/usr/bin", HOME: "/home/x" },
+      signal: expect.any(AbortSignal),
+    });
+    expect(env.WATCHTOWER_RUN).toBe("run-1");
+  });
+
+  it("has no prune without the checkout of the cli", () => {
+    expect(createDisk({ minFree: MIN_FREE }).prune).toBeUndefined();
+  });
+
+  it("aborts the prune on stop, and starts no prune after stop", async () => {
+    const exec = vi.fn<Exec>(() => new Promise(() => {}));
+    const disk = createDisk({ minFree: MIN_FREE, pruneCwd: "/cli", exec });
+    void disk.prune!();
+    const { signal } = exec.mock.calls[0]![2];
+    expect(signal!.aborted).toBe(false);
+    disk.stop!();
+    expect(signal!.aborted).toBe(true);
+    expect((await disk.prune!()).exitCode).not.toBe(0);
+    expect(exec).toHaveBeenCalledTimes(1);
+  });
+
+  it("kills a real make prune on stop, and the prune settles at once", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "wt-prune-"));
+    onTestFinished(() => rm(dir, { recursive: true, force: true }));
+    await writeFile(join(dir, "Makefile"), "prune:\n\t@echo started; sleep 30\n");
+    const disk = createDisk({ minFree: MIN_FREE, pruneCwd: dir });
+    const pruning = disk.prune!();
+    await slow(200);
+    const started = Date.now();
+    disk.stop!();
+    const result = await pruning;
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(result.exitCode).not.toBe(0);
   });
 });
 
@@ -619,5 +666,151 @@ describe("the disks of the runner", () => {
     await claiming;
     expect(fake.runs.claim).not.toHaveBeenCalled();
     expect(logs).toEqual([]);
+  });
+});
+
+// A disk port with a fake prune. Each prune waits until the test settles it.
+function pruning(disks: () => DiskSpace[], minFree = MIN_FREE) {
+  const settles: ((result: ExecResult | Error) => void)[] = [];
+  const prune = vi.fn(
+    () =>
+      new Promise<ExecResult>((resolve, reject) =>
+        settles.push((result) => (result instanceof Error ? reject(result) : resolve(result))),
+      ),
+  );
+  const stop = vi.fn();
+  const port: DiskPort = { minFree, check: async () => disks(), prune, stop };
+  const settle = (result: ExecResult | Error) => settles.at(-1)!(result);
+  return { port, prune, stop, settle };
+}
+
+const PRUNE_LOG = "disk: /var/lib/docker is low, the runner runs make prune";
+
+describe("the prune of the runner on a low docker disk", () => {
+  it("prunes once on a low /var/lib/docker, and a check with space after the prune ends the hold", async () => {
+    let disks = full;
+    const p = pruning(() => disks);
+    const { fake, runner, logs, disk } = setup(p.port);
+    await runner.claim();
+    expect(fake.runs.claim).not.toHaveBeenCalled();
+    expect(p.prune).toHaveBeenCalledTimes(1);
+    expect(logs).toContain(PRUNE_LOG);
+    disks = roomy;
+    p.settle({ exitCode: 0, output: "prune: build cache older than 72h\nTotal reclaimed space: 30GB\n" });
+    await vi.waitFor(() => expect(logs).toContain("disk: no disk is below the limit. Runs start again."));
+    expect(logs.slice(logs.indexOf(PRUNE_LOG) + 1)).toEqual([
+      "disk: make prune exited with code 0",
+      "disk: prune: build cache older than 72h",
+      "disk: Total reclaimed space: 30GB",
+      "disk: no disk is below the limit. Runs start again.",
+    ]);
+    expect(disk.check).toHaveBeenCalledTimes(2);
+    expect(fake.disk.report).toHaveBeenLastCalledWith({ minFree: MIN_FREE, disks: roomy, held: false });
+    await runner.claim();
+    expect(fake.runs.claim).toHaveBeenCalled();
+    expect(p.prune).toHaveBeenCalledTimes(1);
+    await runner.stop();
+  });
+
+  it("returns the hold at once and does not wait for the prune", async () => {
+    const p = pruning(() => full);
+    const { fake, runner } = setup(p.port);
+    fake.wakeups.pending.mockResolvedValue([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(p.prune).toHaveBeenCalledTimes(1);
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+    await runner.stop();
+  });
+
+  it("logs only the last lines of the output", async () => {
+    let disks = full;
+    const p = pruning(() => disks);
+    const { runner, logs } = setup(p.port);
+    await runner.claim();
+    disks = roomy;
+    const output = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join("\n");
+    p.settle({ exitCode: 0, output });
+    await vi.waitFor(() => expect(logs).toContain("disk: no disk is below the limit. Runs start again."));
+    const lines = logs.filter((l) => l.startsWith("disk: line "));
+    expect(lines).toHaveLength(10);
+    expect(lines.at(-1)).toBe("disk: line 30");
+    await runner.stop();
+  });
+
+  it.each([
+    ["exits non-zero", { exitCode: 2, output: "prune: docker is not reachable\n" }, ["disk: make prune exited with code 2", "disk: prune: docker is not reachable"]],
+    ["does not start", { exitCode: 127, output: "spawn make ENOENT\n" }, ["disk: make prune exited with code 127", "disk: spawn make ENOENT"]],
+    ["throws", new Error("boom"), ["disk: make prune exited with code 127", "disk: boom"]],
+  ])("logs the exit and checks again when the prune %s, and the hold stays while the disk is low", async (_, result, lines) => {
+    const p = pruning(() => full);
+    const { fake, runner, logs, disk } = setup(p.port);
+    await runner.claim();
+    p.settle(result);
+    await vi.waitFor(() => expect(disk.check).toHaveBeenCalledTimes(2));
+    await runner.claim();
+    expect(logs).toEqual([expect.stringContaining("/var/lib/docker has 2.0 GiB free"), PRUNE_LOG, ...lines]);
+    expect(fake.runs.claim).not.toHaveBeenCalled();
+    expect(p.prune).toHaveBeenCalledTimes(1);
+    await runner.stop();
+  });
+
+  it("starts no second prune while a prune runs, or before the cooldown ends, and one after it", async () => {
+    const p = pruning(() => full);
+    const { runner, clock, disk } = setup(p.port);
+    await runner.claim();
+    await runner.claim();
+    expect(p.prune).toHaveBeenCalledTimes(1);
+    clock.now = 1000;
+    p.settle({ exitCode: 0, output: "" });
+    await vi.waitFor(() => expect(disk.check).toHaveBeenCalledTimes(3));
+    expect(p.prune).toHaveBeenCalledTimes(1);
+    clock.now = 1000 + PRUNE_COOLDOWN_MS - 1;
+    await runner.claim();
+    expect(p.prune).toHaveBeenCalledTimes(1);
+    clock.now = 1000 + PRUNE_COOLDOWN_MS;
+    await runner.claim();
+    expect(p.prune).toHaveBeenCalledTimes(2);
+    await runner.stop();
+  });
+
+  it("does not prune when only / is low", async () => {
+    const p = pruning(() => [space("/var/lib/docker", 40 * GIB), space("/", 1 * GIB)]);
+    const { fake, runner, logs } = setup(p.port);
+    await runner.claim();
+    await runner.stop();
+    expect(fake.runs.claim).not.toHaveBeenCalled();
+    expect(p.prune).not.toHaveBeenCalled();
+    expect(logs).not.toContain(PRUNE_LOG);
+  });
+
+  it("does not prune with a limit of 0", async () => {
+    const p = pruning(() => [space("/var/lib/docker", 0), space("/", 0)], 0);
+    const { fake, runner } = setup(p.port);
+    await runner.claim();
+    await runner.stop();
+    expect(fake.runs.claim).toHaveBeenCalled();
+    expect(p.prune).not.toHaveBeenCalled();
+  });
+
+  it("does not prune with a disk port that has no prune", async () => {
+    const { runner, logs } = setup({ minFree: MIN_FREE, check: async () => full });
+    await runner.claim();
+    await runner.stop();
+    expect(logs).not.toContain(PRUNE_LOG);
+  });
+
+  it("kills the prune on stop and does not wait for it, and logs and checks nothing after it", async () => {
+    const p = pruning(() => full);
+    const { runner, logs, disk } = setup(p.port);
+    await runner.claim();
+    const started = Date.now();
+    await runner.stop();
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(p.stop).toHaveBeenCalled();
+    p.settle({ exitCode: 127, output: "The operation was aborted\n" });
+    await slow(10);
+    expect(disk.check).toHaveBeenCalledTimes(1);
+    expect(logs).toEqual([expect.stringContaining("/var/lib/docker has 2.0 GiB free"), PRUNE_LOG]);
   });
 });

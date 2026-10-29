@@ -30,7 +30,7 @@ import {
 import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, toReport } from "./checkout.ts";
 import { DEFAULT_CONFIG, type HandoffAfterDev, type MergeMain } from "./config.ts";
-import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
+import { DOCKER_DISK, type DiskPort, formatGib, lowDisks, PRUNE_COOLDOWN_MS } from "./disk.ts";
 import type { ChangeStream } from "./events.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort, PrState } from "./github.ts";
@@ -40,6 +40,7 @@ import type { JevPort } from "./jev.ts";
 import { HAND_BACK } from "./issue-tools.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
+import type { ExecResult } from "./ops.ts";
 import { changedIssues, changedSection, epicMember, PublishError, publishDraft, readEpic } from "./publish.ts";
 import {
   answersPrompt,
@@ -252,6 +253,8 @@ const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 // A handoff run starts subagents and runs the skills of /handoff-pr (ADR 0009).
 const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
+// The lines at the end of the output of make prune that the log keeps.
+const PRUNE_LOG_LINES = 10;
 // A chat has the default Claude Code tools without subagents (ADR 0011).
 const CHAT_DISALLOWED = ["Agent"];
 // A chat loads the setup of a normal Claude Code session (ADR 0011).
@@ -422,6 +425,9 @@ export function createRunner({
   let lastDiskReportError = "";
   // After stop(), a check that settles holds the claims and the resumes, and logs and reports nothing.
   let diskStopped = false;
+  // The make prune that runs on a low docker disk, with the check after it. stop() does not wait for it.
+  let pruning: Promise<void> | undefined;
+  let lastPruneEndedAt = -Infinity;
   let queueing: Promise<void> | undefined;
   let lastMergeCheckAt = -Infinity;
   let mergeStopped = false;
@@ -1919,7 +1925,32 @@ export function createRunner({
       lastDiskReportAt = now();
       reportDisk({ minFree: port.minFree, disks, held }, state);
     }
+    if (low.some((d) => d.path === DOCKER_DISK)) startPrune(port);
     return held;
+  }
+
+  // On a low docker disk, runs make prune in the background, then checks the disks again. The prune frees
+  // only the docker disk, so a low / starts no prune. One prune at a time, and none for PRUNE_COOLDOWN_MS
+  // after the last one ended.
+  function startPrune(port: DiskPort): void {
+    const prune = port.prune;
+    if (!prune || port.minFree <= 0 || pruning || now() - lastPruneEndedAt < PRUNE_COOLDOWN_MS) return;
+    log(`disk: ${DOCKER_DISK} is low, the runner runs make prune`);
+    pruning = (async () => {
+      let result: ExecResult;
+      try {
+        result = await prune();
+      } catch (err) {
+        result = { exitCode: 127, output: `${err instanceof Error ? err.message : String(err)}\n` };
+      }
+      lastPruneEndedAt = now();
+      if (diskStopped) return;
+      log(`disk: make prune exited with code ${result.exitCode}`);
+      for (const line of lastLines(result.output, PRUNE_LOG_LINES)) log(`disk: ${line}`);
+      // A check that started before the end of the prune does not see the space that it freed.
+      await diskChecking;
+      if (!diskStopped) await diskHeld();
+    })().finally(() => (pruning = undefined));
   }
 
   // The web app shows the last report. The reports go one after the other, so the API keeps the newest.
@@ -2485,3 +2516,8 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 
 // The reason that a turn ends before its agent starts. Its message is the error of the run.
 class TurnError extends Error {}
+
+// The last lines of the text that are not empty.
+function lastLines(text: string, count: number): string[] {
+  return text.split("\n").map((l) => l.trimEnd()).filter((l) => l !== "").slice(-count);
+}
