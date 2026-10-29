@@ -207,7 +207,7 @@ export function fakeLinear(found: LinearIssue = issue()) {
   const created = new Map<string, string>();
   return {
     created,
-    listIssues: vi.fn(async (_input: ListIssuesInput): Promise<IssuePage> => ({ issues: [], next: null })),
+    listIssues: vi.fn(async (_input: ListIssuesInput): Promise<IssuePage> => ({ issues: [], gone: [], next: null })),
     listBlockings: vi.fn(async (_input: ListBlockingsInput): Promise<BlockingPage> => ({ blockings: [], next: null })),
     getIssue: vi.fn(async (_key: string) => found),
     blockers: vi.fn(async (_key: string): Promise<Omit<IssueBlocker, "title">[]> => []),
@@ -457,6 +457,7 @@ export function fakeClient() {
         issues.map(({ previousKeys: _previousKeys, ...i }) => ({ ...i, syncedAt: now, blockers: [] })),
       ),
       setBlockers: vi.fn(async (blockings: IssueBlocking[]): Promise<IssueBlocking[]> => blockings),
+      remove: vi.fn(async (_keys: string[]): Promise<string[]> => []),
       // The synced issue, with no blockers by default.
       get: vi.fn(async (key: string): Promise<Issue> => ({
         key,

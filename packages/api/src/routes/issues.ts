@@ -7,6 +7,7 @@ import {
   IssueKey,
   IssueSyncStatus,
   type IssueTitle,
+  RemoveIssues,
   SetIssueBlockers,
   UpsertIssues,
 } from "@watchtower/contract";
@@ -206,6 +207,21 @@ export function issueRoutes(db: Api) {
       return c.json(
         all.map(({ issue, blocker, status, closedAt }) => ({ issue, blocker: { key: blocker, status, closedAt } })) satisfies IssueBlocking[],
       );
+    })
+    // Deletes the rows of the issues that Linear deleted or moved out of the teams. Their children lose the
+    // parent, and their open sightings go with their hints. Their decided sightings, watches, runs and
+    // questions stay. Returns the keys of the rows it deleted.
+    .post("/remove", async (c) => {
+      const keys = await readBody(c, RemoveIssues);
+      if (!keys.length) return c.json([] satisfies string[]);
+      const removed = await db.write(async (tx) => {
+        const removed = (await tx.delete(issues).where(inArray(issues.key, keys)).returning({ key: issues.key })).map((r) => r.key);
+        if (!removed.length) return removed;
+        await tx.update(issues).set({ parent: null }).where(inArray(issues.parent, removed));
+        await tx.delete(sightings).where(and(inArray(sightings.issue, removed), eq(sightings.status, "open")));
+        return removed;
+      });
+      return c.json(removed.sort() satisfies string[]);
     })
     .get("/cursor", async (c) => {
       const at = (await first(db.select({ at: max(issues.updatedAt) }).from(issues)))?.at ?? null;

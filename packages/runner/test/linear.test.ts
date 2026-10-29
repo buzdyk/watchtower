@@ -99,7 +99,7 @@ describe("listBlockings", () => {
 });
 
 describe("listIssues", () => {
-  it("asks for the issues of the teams since the cursor, archived ones too", async () => {
+  it("asks for the issues of all the teams since the cursor, archived ones too", async () => {
     const requests = stubFetch(page([node], { hasNextPage: true, endCursor: "c2" }));
     const linear = createLinear("lin_api_test");
 
@@ -108,12 +108,12 @@ describe("listIssues", () => {
     const [{ body, init }] = requests as [(typeof requests)[0]];
     expect(new Headers(init.headers).get("Authorization")).toBe("lin_api_test");
     expect(body.variables).toEqual({
-      filter: { team: { key: { in: ["NS", "WT"] } }, updatedAt: { gte: "2026-10-01T00:00:00.000Z" } },
+      filter: { updatedAt: { gte: "2026-10-01T00:00:00.000Z" } },
       after: "c1",
     });
     expect(body.query).toContain("includeArchived: true");
     expect(body.query).toContain("previousIdentifiers");
-    expect(res).toEqual({ issues: [expect.objectContaining({ key: "WT-5" })], next: "c2" });
+    expect(res).toEqual({ issues: [expect.objectContaining({ key: "WT-5" })], gone: [], next: "c2" });
   });
 
   it("asks for all the issues without a cursor, and gives no next page after the last one", async () => {
@@ -123,6 +123,36 @@ describe("listIssues", () => {
 
     expect(requests[0]!.body.variables).toEqual({ filter: { team: { key: { in: ["WT"] } } }, after: null });
     expect(res.next).toBeNull();
+    expect(res.gone).toEqual([]);
+  });
+
+  it("gives the keys of the teams of the deleted issues and the issues that moved out, since the cursor", async () => {
+    stubFetch(
+      page([
+        node,
+        { ...node, identifier: "WT-7", previousIdentifiers: ["NS-2", "XY-1", "WT-3"], trashed: true },
+        { ...node, identifier: "XY-9", previousIdentifiers: ["WT-8", "AB2-3", "NS-4"], team: { key: "XY" } },
+        { ...node, identifier: "XY-10", previousIdentifiers: ["XY-1", "AB2-3"], team: { key: "XY" } },
+        { ...node, identifier: "XY-11", team: { key: "XY" }, trashed: true },
+      ]),
+    );
+
+    const res = await createLinear("lin_api_test").listIssues({
+      teams: ["NS", "WT"],
+      updatedSince: "2026-10-01T00:00:00.000Z",
+      after: null,
+    });
+
+    expect(res.issues.map((i) => i.key)).toEqual(["WT-5"]);
+    expect(res.gone).toEqual(["WT-7", "NS-2", "WT-3", "WT-8", "NS-4"]);
+  });
+
+  it("gives no key of a team that the sync does not read", async () => {
+    stubFetch(page([{ ...node, identifier: "NS-9", previousIdentifiers: ["WT-1", "NS-1"], team: { key: "NS" }, trashed: true }]));
+
+    const res = await createLinear("lin_api_test").listIssues({ teams: ["WT"], updatedSince: "2026-10-01T00:00:00.000Z", after: null });
+
+    expect(res).toEqual({ issues: [], gone: ["WT-1"], next: null });
   });
 
   it("keeps an archived issue and skips a deleted one", async () => {

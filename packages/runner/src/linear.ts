@@ -42,12 +42,14 @@ export type LinearIssue = {
 // An issue after a write: the text that Linear stored, which the drift check of the next publish reads.
 export type WrittenIssue = { updatedAt: string; title: string; description: string };
 
-// One page of the issues of the teams, in no fixed order.
-export type IssuePage = { issues: UpsertIssue[]; next: string | null };
+// One page of the issues of the teams, in no fixed order. gone: the keys of the teams of the issues on the
+// page that Linear deleted or moved out of the teams. Only an incremental sync fills it.
+export type IssuePage = { issues: UpsertIssue[]; gone: string[]; next: string | null };
 
 export type ListIssuesInput = {
   teams: readonly Team[];
-  // Only the issues with this updatedAt or a later one. Null: all the issues.
+  // Only the issues with this updatedAt or a later one. Null: all the issues of the teams. When it is set,
+  // the query has no team filter, so that it gets the issues that moved out of the teams.
   updatedSince: string | null;
   // The cursor of the page to get. Null: the first page.
   after: string | null;
@@ -97,7 +99,8 @@ export type SaveDocumentInput = {
 };
 
 export type LinearPort = {
-  // All the issues of the teams, in all statuses and archived ones too, but not deleted ones.
+  // All the issues of the teams, in all statuses and archived ones too, but not deleted ones. With
+  // updatedSince, also the keys of the deleted issues and of the issues that moved out of the teams.
   listIssues: (input: ListIssuesInput) => Promise<IssuePage>;
   // All the "blocks" relations to the issues of the teams. The blocker can be in any team.
   listBlockings: (input: ListBlockingsInput) => Promise<BlockingPage>;
@@ -413,6 +416,21 @@ const GITHUB_PR = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
 // drops these keys.
 const TEAM_KEY = new RegExp(`^(${Team.options.join("|")})-\\d+$`);
 
+// The nodes of an incremental sync: the issues of the teams, and the keys of the teams of the deleted
+// issues and of the issues that moved out of the teams. A node of another team with no key of the teams
+// was never stored, so it is left out.
+function sortNodes(nodes: IssueNode[], teams: readonly Team[]): Pick<IssuePage, "issues" | "gone"> {
+  const ofTeams = (key: string) => teams.some((t) => key.startsWith(`${t}-`)) && TEAM_KEY.test(key);
+  const issues: UpsertIssue[] = [];
+  const gone: string[] = [];
+  for (const node of nodes) {
+    const inTeams = teams.some((t) => t === node.team.key);
+    if (inTeams && !node.trashed) issues.push(toIssue(node));
+    else gone.push(...[...(inTeams ? [node.identifier] : []), ...node.previousIdentifiers].filter(ofTeams));
+  }
+  return { issues, gone };
+}
+
 export function toIssue(node: IssueNode): UpsertIssue {
   const parent = node.parent?.identifier ?? null;
   return {
@@ -474,15 +492,14 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
 
   return {
     async listIssues({ teams, updatedSince, after, signal }) {
-      const filter = {
-        team: { key: { in: teams } },
-        ...(updatedSince ? { updatedAt: { gte: updatedSince } } : {}),
-      };
+      const filter = updatedSince ? { updatedAt: { gte: updatedSince } } : { team: { key: { in: teams } } };
       const data = await request<IssuesData>(ISSUES_QUERY, { filter, after }, "list the issues", signal);
       if (!data) throw new Error("Linear sent no issues.");
       const { nodes, pageInfo } = data.issues;
-      const kept = nodes.filter((n) => !n.trashed);
-      return { issues: kept.map(toIssue), next: pageInfo.hasNextPage ? pageInfo.endCursor : null };
+      const next = pageInfo.hasNextPage ? pageInfo.endCursor : null;
+      if (!updatedSince) return { issues: nodes.filter((n) => !n.trashed).map(toIssue), gone: [], next };
+      const { issues, gone } = sortNodes(nodes, teams);
+      return { issues, gone, next };
     },
 
     async listBlockings({ teams, after, signal }) {

@@ -840,6 +840,7 @@ describe("sync after a publish", () => {
         closedAt: null,
         updatedAt: i.updatedAt,
       })),
+      gone: [],
       next: null,
     }));
     const stop = new AbortController();

@@ -15,6 +15,7 @@ type Cursor = { at: string | null; keys: Set<string> };
 // Copies the Linear issues of the teams into Watch Tower. Each call gets the issues with an updatedAt
 // at or after the highest stored one. It stores them oldest first. Linear sends the issues at the
 // cursor again. The sync skips the stored ones, so it does not write an issue that did not change.
+// Before it stores them, it removes the rows of the issues that Linear deleted or moved out of the teams.
 // Then it reads all the "blocks" relations and replaces the stored ones: a change to a relation does not
 // always change the updatedAt of the issue.
 export function createSync({ client, linear, teams = TEAMS }: SyncDeps) {
@@ -24,13 +25,22 @@ export function createSync({ client, linear, teams = TEAMS }: SyncDeps) {
     const cursor = await client.issues.cursor();
     const from: Cursor = { at: cursor.at, keys: new Set(cursor.keys) };
     const fetched: UpsertIssue[] = [];
+    const gone: string[] = [];
     let after: string | null = null;
     do {
       signal?.throwIfAborted();
       const page: IssuePage = await abortable(linear.listIssues({ teams, updatedSince: from.at, after, signal }), signal);
       fetched.push(...page.issues);
+      gone.push(...page.gone);
       after = page.next;
     } while (after);
+
+    // Before the upserts, so that a failed remove stops the sync before the cursor moves, and the next
+    // sync gets these issues again. Their blocker rows go with the setBlockers below.
+    if (gone.length) {
+      signal?.throwIfAborted();
+      await client.issues.remove([...new Set(gone)]);
+    }
 
     const fresh = fetched.filter((i) => !(from.at && time(i.updatedAt) === time(from.at) && from.keys.has(i.key)));
     // Oldest first, so that a failed PUT leaves the cursor before the issues it did not store.

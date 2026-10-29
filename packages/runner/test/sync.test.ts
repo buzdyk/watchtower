@@ -21,17 +21,21 @@ function linearIssue(over: Partial<UpsertIssue> = {}): UpsertIssue {
   };
 }
 
+// A gone issue of the fake Linear: the key of the teams of an issue that Linear deleted or moved out of
+// the teams, and the updatedAt of that change.
+type Gone = { key: string; updatedAt: string };
+
 // A stand-in for Linear: the issues of the teams, two on each page, with the updatedAt filter, and the
-// "blocks" relations, two on each page.
+// "blocks" relations, two on each page. With updatedSince, the first page gives the gone keys since then.
 function fakeLinearIssues(issues: UpsertIssue[], blockings: IssueBlocking[] = []) {
-  const state = { issues, blockings };
+  const state = { issues, blockings, gone: [] as Gone[] };
   const listIssues = vi.fn(async ({ teams, updatedSince, after }: ListIssuesInput) => {
-    const matching = state.issues.filter(
-      (i) => teams.includes(i.team) && (!updatedSince || Date.parse(i.updatedAt) >= Date.parse(updatedSince)),
-    );
+    const since = (at: string) => !updatedSince || Date.parse(at) >= Date.parse(updatedSince);
+    const matching = state.issues.filter((i) => teams.includes(i.team) && since(i.updatedAt));
     const start = after ? Number(after) : 0;
     const next = start + 2 < matching.length ? String(start + 2) : null;
-    return { issues: matching.slice(start, start + 2), next };
+    const gone = updatedSince && !after ? state.gone.filter((g) => since(g.updatedAt)).map((g) => g.key) : [];
+    return { issues: matching.slice(start, start + 2), gone, next };
   });
   const listBlockings = vi.fn(async ({ after }: ListBlockingsInput) => {
     const start = after ? Number(after) : 0;
@@ -60,14 +64,15 @@ function fakeStore(stored: Issue[] = []) {
     const keys = [...rows.values()].filter((i) => Date.parse(i.updatedAt) === top).map((i) => i.key);
     return { at: new Date(top).toISOString(), keys: keys.sort() };
   });
+  const remove = vi.fn(async (keys: string[]) => keys.filter((k) => rows.delete(k)));
   const synced = vi.fn(async () => ({ lastSyncAt: "2026-10-24T00:00:00.000Z" }));
   const blockings: IssueBlocking[] = [];
   const setBlockers = vi.fn(async (input: IssueBlocking[]) => {
     blockings.splice(0, blockings.length, ...input);
     return input;
   });
-  const client = { issues: { upsert, list, cursor, synced, setBlockers } } as unknown as Client;
-  return { rows, upsert, list, cursor, synced, setBlockers, blockings, client };
+  const client = { issues: { upsert, list, cursor, synced, setBlockers, remove } } as unknown as Client;
+  return { rows, upsert, list, cursor, synced, setBlockers, remove, blockings, client };
 }
 
 const closedIssue = (key: string, status: string, day: string) =>
@@ -179,6 +184,49 @@ describe("sync", () => {
     expect(store.rows.size).toBe(150);
   });
 
+  it("removes a stored issue that Linear then deletes, and one that moves out of the teams, before the upserts", async () => {
+    const { state, linear } = fakeLinearIssues([linearIssue(), linearIssue({ key: "WT-2" }), linearIssue({ key: "WT-3" })]);
+    const store = fakeStore();
+    const { sync } = createSync({ client: store.client, linear });
+    await sync();
+    expect(store.remove).not.toHaveBeenCalled();
+
+    // Linear deletes WT-1 and moves WT-2 to a team that the sync does not read. WT-3 changes.
+    const later = "2026-10-05T00:00:00.000Z";
+    state.issues = [linearIssue({ key: "WT-3", title: "Changed", updatedAt: later })];
+    state.gone = [
+      { key: "WT-1", updatedAt: later },
+      { key: "WT-2", updatedAt: later },
+    ];
+    await sync();
+
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-1", "WT-2"]);
+    expect([...store.rows.keys()]).toEqual(["WT-3"]);
+    const order = (fn: { mock: { invocationCallOrder: number[] } }) => fn.mock.invocationCallOrder.at(-1)!;
+    expect(order(store.upsert)).toBeGreaterThan(order(store.remove));
+  });
+
+  it("stores nothing when the remove fails, and removes the same issues on the next sync", async () => {
+    const { state, linear } = fakeLinearIssues([linearIssue(), linearIssue({ key: "WT-2" })]);
+    const store = fakeStore();
+    const { sync } = createSync({ client: store.client, linear });
+    await sync();
+
+    const later = "2026-10-05T00:00:00.000Z";
+    state.issues = [linearIssue({ key: "WT-2", title: "Changed", updatedAt: later })];
+    state.gone = [{ key: "WT-1", updatedAt: later }];
+    store.upsert.mockClear();
+    store.remove.mockRejectedValueOnce(new Error("The API is down"));
+    await expect(sync()).rejects.toThrow("The API is down");
+    expect(store.upsert).not.toHaveBeenCalled();
+    expect(store.synced).toHaveBeenCalledTimes(1);
+
+    await sync();
+    expect(linear.listIssues).toHaveBeenLastCalledWith(expect.objectContaining({ updatedSince: "2026-10-01T00:00:00.000Z" }));
+    expect(store.remove).toHaveBeenLastCalledWith(["WT-1"]);
+    expect([...store.rows.keys()]).toEqual(["WT-2"]);
+  });
+
   it("writes the issue at the cursor again when it changes", async () => {
     const { state, linear } = fakeLinearIssues([linearIssue(), ...closed]);
     const store = fakeStore();
@@ -197,7 +245,7 @@ describe("sync", () => {
     const { linear } = fakeLinearIssues([linearIssue(), ...closed]);
     const store = fakeStore();
     const { sync } = createSync({ client: store.client, linear });
-    linear.listIssues.mockImplementationOnce(async () => ({ issues: [linearIssue()], next: "1" }));
+    linear.listIssues.mockImplementationOnce(async () => ({ issues: [linearIssue()], gone: [], next: "1" }));
     linear.listIssues.mockRejectedValueOnce(new Error("Linear is down"));
 
     await expect(sync()).rejects.toThrow("Linear is down");
@@ -413,7 +461,7 @@ describe("serve", () => {
 
   it("syncs the issues on a tick", async () => {
     const { fake, linear, runner } = setup();
-    linear.listIssues.mockResolvedValue({ issues: [linearIssue()], next: null });
+    linear.listIssues.mockResolvedValue({ issues: [linearIssue()], gone: [], next: null });
     await serveUntil(runner, () => fake.issues.upsert.mock.calls.length > 0);
     expect(fake.issues.upsert).toHaveBeenCalledWith([linearIssue()]);
   });
@@ -432,7 +480,7 @@ describe("serve", () => {
     const hang = deferred();
     linear.listIssues.mockImplementation(async () => {
       await hang.promise;
-      return { issues: [], next: null };
+      return { issues: [], gone: [], next: null };
     });
     fake.runs.claim.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
     const stop = new AbortController();
@@ -449,7 +497,7 @@ describe("serve", () => {
     const hang = deferred();
     linear.listIssues.mockImplementation(async () => {
       await hang.promise;
-      return { issues: [linearIssue()], next: null };
+      return { issues: [linearIssue()], gone: [], next: null };
     });
     const stop = new AbortController();
     const serving = runner.serve(stop.signal);
