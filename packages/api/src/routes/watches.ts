@@ -180,9 +180,9 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
 // The check of Mark done that keeps the watch open, with the text of its 409. Null when all the checks pass.
 // A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An
 // open question blocks, because its answer resumes the run. A finding with no answer in a review of a run of the
-// watch blocks in the same way. A message that waits for the agent blocks, because
-// it resumes the run. An answer that waits for its run blocks, because the resume of a done watch fails. An
-// extraction that the runner files is still unfiled. The unfiled check is last, and the merged-PR check of the
+// watch blocks in the same way. A message that waits for the agent blocks, because it resumes the run. An answer
+// that waits for its run blocks, because the resume of a done watch fails. An extraction that the runner files is
+// still unfiled. The unfiled check is last, and the merged-PR check of the
 // runner matches its text with isUnfiledBlock: when it is the block, the runner files the leftover extractions
 // (ADR 0016).
 export async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
