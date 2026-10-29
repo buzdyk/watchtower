@@ -43,6 +43,8 @@ SUPERVISOR_LOG := $(DATA)/supervisor.log
 SUPERVISOR_STOP_TIMEOUT ?= 600
 # Seconds that the stop of the runner waits after SIGTERM, then SIGKILL.
 STOP_TIMEOUT ?= 10
+# Seconds that the stop waits for /runs?status=running.
+LIST_TIMEOUT ?= 5
 # The cwd of a runner process of this checkout: pnpm runs cli.ts in the runner package. A runner of a
 # worktree has its cwd under .worktrees/, so the stop of this checkout leaves it alive.
 # The test points RUNNER_CWD at a temp dir, so that it does not stop the runner of the checkout.
@@ -470,9 +472,12 @@ for p in $$found; do \
 done; \
 $(if $(filter command line,$(origin STOP_HOOK)),. "$(STOP_HOOK)";) \
 if [ -n "$$sids$$procs" ]; then \
-	running=$$(curl -fsS --max-time 5 $${WATCHTOWER_TOKEN:+-H "Authorization: Bearer $$WATCHTOWER_TOKEN"} \
-		"$$WATCHTOWER_API_URL/runs?status=running" 2>/dev/null \
-		| jq -r '.[] | select(.status == "running" and .kind != "ops") | "  \(.id) \(.issue // "no issue") \(.kind // "from status")"' 2>/dev/null); \
+	running=""; \
+	if list=$$(curl -fsS --max-time $(LIST_TIMEOUT) $${WATCHTOWER_TOKEN:+-H "Authorization: Bearer $$WATCHTOWER_TOKEN"} \
+		"$$WATCHTOWER_API_URL/runs?status=running" 2>/dev/null); then \
+		running=$$(printf '%s' "$$list" \
+			| jq -r '.[] | select(.status == "running" and .kind != "ops") | "  \(.id) \(.issue // "no issue") \(.kind // "from status")"' 2>/dev/null); \
+	else echo "runner: no list of the running runs: the api did not answer in $(LIST_TIMEOUT) s or answered with an error"; fi; \
 	if [ -n "$$running" ]; then echo "runner restart stops these running runs:"; echo "$$running"; fi; \
 	for sid in $$sids; do \
 		echo "runner: stopping $$sid"; \
