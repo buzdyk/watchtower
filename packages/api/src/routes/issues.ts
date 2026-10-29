@@ -61,7 +61,7 @@ export function issueRoutes(db: Api) {
           // An issue that moved back has its key in previousKeys too.
           const gone = previousKeys.filter((k) => k !== issue.key);
           const goneRows = gone.length
-            ? await tx.select({ sightable: issues.sightable }).from(issues).where(inArray(issues.key, gone))
+            ? await tx.select({ sightable: issues.sightable, status: issues.status }).from(issues).where(inArray(issues.key, gone))
             : [];
           if (gone.length) {
             await tx.delete(issues).where(inArray(issues.key, gone));
@@ -119,10 +119,13 @@ export function issueRoutes(db: Api) {
             syncedAt: at,
           };
           const { key: _key, ...changes } = row;
-          // A moved issue keeps the flag of its previous rows. A new issue is sightable when Linear
-          // changed it after the first sync. A stored issue becomes sightable when a change after the
-          // first sync gives it another status, and never stops being sightable.
-          const sightable = goneRows.length ? goneRows.some((r) => r.sightable) : row.updatedAt > firstSyncAt;
+          // A new issue is sightable when Linear changed it after the first sync. A stored or moved issue becomes
+          // sightable when a change after the first sync gives it another status, and never stops being sightable.
+          // A moved issue keeps the flag of its previous rows.
+          const sightable = goneRows.length
+            ? goneRows.some((r) => r.sightable) ||
+              (row.updatedAt > firstSyncAt && goneRows.every((r) => r.status !== row.status))
+            : row.updatedAt > firstSyncAt;
           const rows = await tx
             .insert(issues)
             .values({ ...row, sightable })

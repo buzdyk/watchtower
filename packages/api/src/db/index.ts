@@ -46,12 +46,11 @@ export function api(db: Db): Api {
 
 export const migrationsFolder = fileURLToPath(new URL("../../drizzle", import.meta.url));
 
-// Opens a pool of one connection to the store at `url` and applies the pending migrations. The writes run
-// one at a time through the write lock of `api` (ADR 0014), not through the pool of one. A query inside a
-// transaction must use the transaction: a query on the database waits for the one connection, so it waits
-// forever.
+// Opens a pool of four connections to the store at `url` and applies the pending migrations. The write lock of
+// `api` (ADR 0014), not the pool, runs the writes one at a time. A query inside a transaction must use the
+// transaction: a query on the database runs on another connection, outside the transaction and its lock.
 export async function openDb(url: string): Promise<Db & { $client: pg.Pool }> {
-  const pool = new pg.Pool({ connectionString: url, max: 1 });
+  const pool = new pg.Pool({ connectionString: url, max: 4 });
   // An idle connection that the server closes, for example on a restart of Postgres, emits an error. The
   // pool opens a new connection for the next query, so the api logs it and goes on.
   pool.on("error", (err) => console.error("store: idle connection error:", err.message));
