@@ -12,8 +12,8 @@ import { run } from "./fakes.ts";
 
 const exec = promisify(execFile);
 const dir = fileURLToPath(new URL("..", import.meta.url));
-// The limit of one child of the cli. tsx transpiles the cli at each start, and a loaded host makes that slow.
-// The limit of each test is above it, so that the limit of the child fires first.
+// The time limit of each child process that runs the cli. tsx transpiles the cli at each start, and a loaded
+// host makes that slow. The limit of each test is above it, so that the limit of the child fires first.
 const childMs = 45_000;
 
 // Runs the cli against a fake API and returns the bodies of the requests to it.
