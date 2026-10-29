@@ -228,9 +228,10 @@ export const WAKE_TOPICS: ReadonlySet<string> = new Set(["runs", "wakeups"]);
 // The longest wait before a claim after a stop.
 const CLAIM_RETRY_MAX_MS = 60 * 60_000;
 
-// The reason of the claim stop when the contract of the runner is not the contract of the api.
+// The reason of the claim stop when the contract of the runner is not the contract of the api. It has no
+// period at its end, as the other reasons: the log and the Dashboard add one.
 export const CONTRACT_STOP =
-  "The contract of this runner is not the contract of the api. Restart the runner: make runner, or the runner action of the Ops page.";
+  "The contract of this runner is not the contract of the api. Restart the runner: make runner, or the runner action of the Ops page";
 
 // The longest wait for GET /health before a claim.
 const HEALTH_TIMEOUT_MS = 5_000;
@@ -578,6 +579,9 @@ export function createRunner({
     if (paused || diskFull) return;
     if (claimStop && now() < claimStop.retryAt) return;
     if (await otherContract()) {
+      // Each kind of stop has its own series: a version stop does not take the time and the wait of a stop
+      // for an unreadable claim.
+      if (claimStop && claimStop.reason !== CONTRACT_STOP) claimStop = null;
       await stopClaim(CONTRACT_STOP);
       return;
     }
@@ -679,15 +683,14 @@ export function createRunner({
   }
 
   // True when GET /health gives a contract version that is not the version of this runner. The api reloads
-  // the contract after a checkout update, and the runner keeps the contract that it started with, so the
-  // check runs before each claim. An api that does not answer, or that sends no version, gives false: the
-  // claim handles its error as before.
+  // the contract after a checkout update and the runner does not, so the check runs before each claim. An
+  // api that does not answer, or that sends no version, gives false, and the claim goes on.
   async function otherContract(): Promise<boolean> {
     try {
       const { contract } = await client.health({ timeoutMs: HEALTH_TIMEOUT_MS });
       return contract !== undefined && contract !== CONTRACT_VERSION;
     } catch (err) {
-      log(`claim: the runner cannot read the contract version of the api. It claims as before: ${err}`);
+      log(`claim: the runner cannot read the contract version of the api, so it claims without the check: ${err}`);
       return false;
     }
   }
