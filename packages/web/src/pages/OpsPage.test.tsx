@@ -315,7 +315,7 @@ describe("ops page", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(server + skew);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    // The supervisor staleness check uses the browser clock: out of this test, the report is current by that clock.
+    // The supervisor staleness check uses the browser clock, so the report time comes from that clock.
     const supervisor = { pid: 42, reportedAt: ago(30_000) };
     const shown = op({ opsAction: "runner", createdAt: new Date(server - 60_000).toISOString() });
     let state = ops({ supervisor, last: { runner: shown, pull: null, up: null } });
