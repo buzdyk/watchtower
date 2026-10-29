@@ -505,8 +505,25 @@ describe("draft publish", () => {
     const res = await save({ ref: "new-a", action: "cancel", markdown: "" });
     expect(res.status).toBe(200);
     expect(res.body.docs).toMatchObject([{ ref: "new-a", action: "cancel", markdown: "", linearKey: "WT-200" }]);
-    await client.drafts.open("WT-1", { runId: run.id, members });
+    await client.drafts.open("WT-1", { runId: run.id, members: [...members, { key: "WT-200", updatedAt: "2026-10-23T10:00:00.000Z" }] });
     expect((await client.drafts.get("WT-1")).docs).toMatchObject([{ ref: "new-a", action: "cancel", linearKey: "WT-200" }]);
+  });
+
+  it("reopens without the issue of a proposed child: deletes its doc and removes it from the blockedBy of the other docs", async () => {
+    const { client, run, save } = await created();
+    await save({ ref: "new-b", action: "create", blockedBy: ["new-a"] });
+    await save({ ref: "new-c", action: "create" });
+    await client.drafts.markDoc("WT-1", "new-c", { runId: run.id, step: "create", linearKey: "WT-201" });
+    await save({ ref: "WT-2", action: "update", blockedBy: ["new-a", "new-c"] });
+    const reopened = await client.drafts.open("WT-1", {
+      runId: run.id,
+      members: [...members, { key: "WT-201", updatedAt: "2026-10-23T10:00:00.000Z" }],
+    });
+    expect(reopened.docs.map((d) => [d.ref, d.linearKey, d.blockedBy])).toEqual([
+      ["new-b", null, []],
+      ["new-c", "WT-201", []],
+      ["WT-2", null, ["new-c"]],
+    ]);
   });
 
   it("returns 400 for a cancel of a proposed child that is not in Linear", async () => {

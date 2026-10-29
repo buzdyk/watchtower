@@ -573,6 +573,38 @@ describe("publish of a draft", () => {
     expect(asked.linear.createIssue).not.toHaveBeenCalled();
   });
 
+  // An earlier publish made new-a in Linear as WT-200. Then Linear deleted WT-200, or moved it to another parent.
+  it.each([
+    ["create", draftDoc({ ref: "new-a", action: "create", title: "Retry", markdown: spec, linearKey: "WT-200", linearUpdatedAt: null })],
+    ["cancel", draftDoc({ ref: "new-a", action: "cancel", title: "Retry", markdown: "", linearKey: "WT-200", linearUpdatedAt: null })],
+  ])("writes nothing when the issue of a %s doc is no longer a child of the epic", async (_action, doc) => {
+    const start = drafted();
+    start.docs[2] = doc;
+    const { fake, linear, state, publish } = setup(start);
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "check", ref: null, changed: ["WT-200"] });
+    expect(linear.createIssue).not.toHaveBeenCalled();
+    expect(linear.setDescription).not.toHaveBeenCalled();
+    expect(linear.setBlockedBy).not.toHaveBeenCalled();
+    expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(fake.runs.update).not.toHaveBeenCalled();
+  });
+
+  it("tells the agent in the next turn that the issue of a new- doc is no longer a child of the epic", async () => {
+    const start = drafted();
+    start.docs[2] = { ...start.docs[2]!, linearKey: "WT-200" };
+    const { fake, state, calls, publish } = setup(start);
+    await publish();
+    expect(state.draft.publishFailure?.changed).toEqual(["WT-200"]);
+
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
+    state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
+    await publish();
+    expect(calls[0]!.prompt).toContain("WT-200 is no longer a child of the epic. The draft drops its doc.");
+    expect(calls[0]!.prompt).not.toContain("Issue: WT-200");
+    expect(fake.drafts.open).toHaveBeenCalledWith("WT-12", { runId: "run1", members: epic().map(epicMember) });
+  });
+
   it("counts a child that came into the epic in Linear as a change", async () => {
     const { state, issues, publish } = setup();
     issues.set("WT-15", issue({ key: "WT-15", updatedAt: read }));
@@ -1016,6 +1048,14 @@ describe("changedIssues", () => {
     d.docs[2] = { ...d.docs[2]!, linearKey: "WT-200" };
     const epicNow = [...epic(), issue({ key: "WT-200", updatedAt: later }), issue({ key: "WT-15", updatedAt: read })];
     expect(changedIssues(d, epicNow)).toEqual(["WT-15"]);
+  });
+
+  it("counts the issue of a new- doc that is no longer a child of the epic, but not when the doc is published", () => {
+    const d = drafted();
+    d.docs[2] = { ...d.docs[2]!, linearKey: "WT-200" };
+    expect(changedIssues(d, epic())).toEqual(["WT-200"]);
+    d.docs[2] = { ...d.docs[2]!, writtenAt: later, relatedAt: later, publishedAt: later };
+    expect(changedIssues(d, epic())).toEqual([]);
   });
 
   it("does not check a member whose doc has a write or a publish", () => {
