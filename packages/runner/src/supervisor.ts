@@ -79,6 +79,9 @@ export function createSupervisor({
   const unfailed = new Map<string, string>();
   // The log line of the last failed stale check, until a check succeeds. The same failure at each poll logs once.
   let staleError: string | null = null;
+  // IDs of the wakeups whose turn started, and whose ack failed. The prompt of the turn has them, so a tick acks
+  // them and starts no turn.
+  const delivered = new Set<string>();
 
   // One tick: the heartbeat check, then one wakeup or one claim when no run is in progress.
   // An error of the heartbeat check does not stop the wakeups and the claim.
@@ -152,7 +155,18 @@ export function createSupervisor({
   // The wakeup that resumes a run now: a runner-restarted wakeup first, then an answer to a run with no open
   // question. A chat message goes back: the ops agent reads only its answers. The other reasons need no turn.
   async function nextWakeup(): Promise<Wakeup | null> {
-    const pending = await client.wakeups.pending({ kind: "ops" });
+    const all = await client.wakeups.pending({ kind: "ops" });
+    const ids = new Set(all.map((w) => w.id));
+    for (const id of delivered) if (!ids.has(id)) delivered.delete(id);
+    for (const w of all.filter((w) => delivered.has(w.id))) {
+      try {
+        await client.wakeups.ack(w.id);
+        delivered.delete(w.id);
+      } catch (err) {
+        log(`ack ${w.reason} ${w.refId}: ${err}`);
+      }
+    }
+    const pending = all.filter((w) => !delivered.has(w.id));
     for (const w of pending) {
       if (w.reason === "chat-reply") await client.wakeups.ack(w.id, { delivered: false });
       else if (w.reason !== "runner-restarted" && w.reason !== "question-answered") await client.wakeups.ack(w.id);
@@ -184,7 +198,7 @@ export function createSupervisor({
     // gets them: nextWakeup gives it first, and an answer can come while the run is running with no turn, for
     // example when the change to waiting failed.
     const answers = (await client.wakeups.pending({ kind: "ops" })).filter(
-      (x) => x.runId === w.runId && x.reason === "question-answered",
+      (x) => x.runId === w.runId && x.reason === "question-answered" && !delivered.has(x.id),
     );
     const others = answers.filter((x) => x.id !== w.id);
     // Only an interrupted run has a turn to resume after a stop. The answers of a restart that ends here stay
@@ -221,9 +235,17 @@ export function createSupervisor({
       for (const x of wakeups) await client.wakeups.ack(x.id);
       return;
     }
-    await turn({ ...found, opsAction: action.data }, prompt, found.sdkSessionId ?? null, () =>
-      Promise.all(wakeups.map((x) => client.wakeups.ack(x.id))).then(() => {}),
-    );
+    // The prompt has each wakeup, so a failed ack does not fail the turn: a later tick acks the wakeup and
+    // starts no turn.
+    await turn({ ...found, opsAction: action.data }, prompt, found.sdkSessionId ?? null, async () => {
+      const acks = await Promise.allSettled(wakeups.map((x) => client.wakeups.ack(x.id)));
+      acks.forEach((ack, i) => {
+        if (ack.status === "fulfilled") return;
+        const x = wakeups[i]!;
+        delivered.add(x.id);
+        log(`ack ${x.reason} ${x.refId}: ${ack.reason}. A later tick acks it.`);
+      });
+    });
   }
 
   // A turn of the ops agent, then the run ends with the report of op_finish, waits for an answer, or is

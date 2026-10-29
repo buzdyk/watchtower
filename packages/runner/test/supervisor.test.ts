@@ -600,6 +600,58 @@ describe("the supervisor", () => {
     expect(s.calls).toHaveLength(2);
   });
 
+  // The ack of one wakeup of a turn fails and the ack of the other succeeds. The prompt has both, so the turn goes
+  // on, and a later tick acks the failed one with no second turn.
+  it("runs the restart turn with the answer when the ack of the restart wakeup fails, and acks it later with no turn", async () => {
+    let at = Date.parse("2026-10-28T10:00:00.000Z");
+    const prompts: string[] = [];
+    const after: Turn = async function* ({ prompt }) {
+      prompts.push(prompt);
+      yield init("sdk-ops");
+      yield result();
+    };
+    const s = await setup([askOnly, after], { now: () => at });
+    let current = opsRun({ claimedAt: new Date(at).toISOString(), lastHeartbeatAt: new Date(at).toISOString() });
+    const pending: Wakeup[] = [];
+    let down = true;
+    let ackDown = true;
+    s.fake.runs.claim.mockResolvedValueOnce(current);
+    s.fake.runs.get.mockImplementation(async () => current);
+    s.fake.runs.list.mockImplementation(async (params) => (params?.status === current.status ? [current] : []));
+    s.fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
+      const change = input as Partial<Run>;
+      if (change.status === "waiting" && down) throw new Error("the api is down");
+      return (current = { ...current, ...change });
+    });
+    s.fake.runs.interrupt.mockImplementation(async (id: string, reason: string) => {
+      pending.push(wakeup({ id: "wr", runId: id, reason: "runner-restarted", refId: id }));
+      return (current = { ...current, status: "interrupted", error: reason });
+    });
+    s.fake.questions.list.mockResolvedValue([]);
+    s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
+    s.fake.wakeups.pending.mockImplementation(async () => [...pending]);
+    s.fake.wakeups.ack.mockImplementation(async (id: string) => {
+      if (id === "wr" && ackDown) throw new Error("the ack is lost");
+      return pending.splice(pending.findIndex((w) => w.id === id), 1)[0]!;
+    });
+
+    await tickAndWait(s.supervisor);
+    down = false;
+    pending.push(wakeup({ id: "wk1", runId: "ops1", refId: "q1" }));
+    at += 91_000;
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(2);
+    expect(prompts[0]!.startsWith(OPS_RESTART_PROMPT)).toBe(true);
+    expect(prompts[0]).toContain(`Chosen option: ${GO_ON} (Go on)`);
+    expect(s.log).toHaveBeenCalledWith("ack runner-restarted ops1: Error: the ack is lost. A later tick acks it.");
+    expect(pending.map((w) => w.id)).toEqual(["wr"]);
+
+    ackDown = false;
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(2);
+    expect(pending).toEqual([]);
+  });
+
   // A second runner-restarted wakeup of a run that waits again. Its ack does not take the answer of the run.
   it("keeps a pending answer pending when it acks a runner-restarted wakeup of a run that is not interrupted", async () => {
     const prompts: string[] = [];
