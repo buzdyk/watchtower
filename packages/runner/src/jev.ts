@@ -59,11 +59,11 @@ const Response = z.object({
 export const routingState = ({ title, description }: RoutingInput) => `Title: ${title}\n\nDescription:\n${description}`;
 
 // The parts of the extraction state, after the context.
-// An issue with a null title is not in the store of the api: Jev reads its key only.
+// An issue with a null title or description is not in the store of the api: Jev reads its key only.
 export const parentIssueText = (issue: ExtractionInput["issue"]) =>
   !issue
     ? "No parent issue."
-    : issue.title === null
+    : issue.title === null || issue.description === null
       ? `Parent issue ${issue.key} (its text is not in the store).`
       : `Parent issue ${issue.key}: ${issue.title}\n\nDescription:\n${issue.description}`;
 
