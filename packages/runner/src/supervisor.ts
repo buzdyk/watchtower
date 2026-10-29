@@ -197,6 +197,9 @@ export function createSupervisor({
     const prompt = found.sdkSessionId
       ? (answered ?? OPS_RESTART_PROMPT)
       : [opsPrompt(action.data), ...(answered ? [answered] : [])].join("\n\n");
+    // The stop came after a question of the agent and before the change to waiting. A restart turn does not
+    // know of the question and asks again, so the run waits with no turn, and the answer resumes it.
+    const asked = restart && (await client.questions.list({ runId: found.id, status: "open" })).length > 0;
     try {
       await client.runs.update(found.id, { status: "running", error: null });
     } catch (err) {
@@ -206,6 +209,12 @@ export function createSupervisor({
         return;
       }
       throw err;
+    }
+    // Only a running run can wait, so the change to running comes first: it is also the lock of the run.
+    if (asked) {
+      await client.runs.update(found.id, { status: "waiting" }).catch((err) => log(`wait run ${found.id}: ${err}`));
+      for (const x of wakeups) await client.wakeups.ack(x.id);
+      return;
     }
     await turn({ ...found, opsAction: action.data }, prompt, found.sdkSessionId ?? null, () =>
       Promise.all(wakeups.map((x) => client.wakeups.ack(x.id))).then(() => {}),

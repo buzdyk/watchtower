@@ -1,5 +1,14 @@
 import type { HookCallback, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, ApiTimeoutError, createClient, type Run, UnreadableRunError, type Wakeup } from "@watchtower/contract";
+import {
+  ApiRequestError,
+  ApiTimeoutError,
+  createClient,
+  type Question,
+  RUN_IS_NOT_RUNNING,
+  type Run,
+  UnreadableRunError,
+  type Wakeup,
+} from "@watchtower/contract";
 import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
 import { createOpsTools, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, type OpsToolset } from "../src/ops-tools.ts";
@@ -466,6 +475,75 @@ describe("the supervisor", () => {
     expect(s.calls).toHaveLength(1);
     expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);
     expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", summary: "make up ran in an earlier turn." }));
+  });
+
+  // A turn that only asks.
+  const askOnly: Turn = async function* ({ call }) {
+    yield init("sdk-ops");
+    await call(ASK_QUESTION, goOnQuestion);
+    yield result();
+  };
+
+  it("logs a failed change to waiting after the question, and leaves the run to the stale check", async () => {
+    const s = await setup([askOnly]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    s.fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as Partial<Run>).status === "waiting") throw new Error("the api is down");
+      return run({ id });
+    });
+    await tickAndWait(s.supervisor);
+    expect(s.fake.questions.create).toHaveBeenCalledTimes(1);
+    expect(s.log).toHaveBeenCalledWith("wait run ops1: Error: the api is down");
+    expect(s.fake.runs.interrupt).not.toHaveBeenCalled();
+  });
+
+  // The change to waiting after the question fails, as after a crash of the supervisor. The stale check
+  // interrupts the run. A restart turn does not know of the question and asks again, so the restart sets the
+  // run waiting with no turn, and the answer resumes it.
+  it("sets an interrupted ops run with an open question waiting, with no restart turn", async () => {
+    let at = Date.parse("2026-10-28T10:00:00.000Z");
+    const s = await setup([askOnly], { now: () => at });
+    // The run, the wakeups and the open questions, as the api keeps them.
+    let current = opsRun({ claimedAt: new Date(at).toISOString(), lastHeartbeatAt: new Date(at).toISOString() });
+    const pending: Wakeup[] = [];
+    const open: Question[] = [];
+    let down = true;
+    s.fake.runs.claim.mockResolvedValueOnce(current);
+    s.fake.runs.get.mockImplementation(async () => current);
+    s.fake.runs.list.mockImplementation(async (params) => (params?.status === current.status ? [current] : []));
+    s.fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
+      const change = input as Partial<Run>;
+      if (change.status === "waiting" && down) throw new Error("the api is down");
+      if (change.status === "waiting" && current.status !== "running") {
+        throw new ApiRequestError(409, { error: RUN_IS_NOT_RUNNING });
+      }
+      return (current = { ...current, ...change });
+    });
+    s.fake.runs.interrupt.mockImplementation(async (id: string, reason: string) => {
+      pending.push(wakeup({ id: "wr", runId: id, reason: "runner-restarted", refId: id }));
+      return (current = { ...current, status: "interrupted", error: reason });
+    });
+    s.fake.questions.create.mockImplementation(async () => {
+      const q = question({ id: "q1", runId: "ops1", issue: null, status: "open", answer: null });
+      open.push(q);
+      return q;
+    });
+    s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [...open] : []));
+    s.fake.wakeups.pending.mockImplementation(async () => [...pending]);
+    s.fake.wakeups.ack.mockImplementation(async (id: string) => pending.splice(pending.findIndex((w) => w.id === id), 1)[0]!);
+
+    await tickAndWait(s.supervisor);
+    expect(current.status).toBe("running");
+    expect(s.log).toHaveBeenCalledWith("wait run ops1: Error: the api is down");
+
+    down = false;
+    at += 91_000;
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_NO_HEARTBEAT);
+    expect(s.calls).toHaveLength(1);
+    expect(s.fake.questions.create).toHaveBeenCalledTimes(1);
+    expect(current.status).toBe("waiting");
+    expect(pending).toEqual([]);
   });
 
   it("gives a chat message back, and acks a runner-restarted wakeup of a run that is not interrupted", async () => {
