@@ -3,7 +3,7 @@
 # The stub is pnpm: its child runs in STUB_CWD with "cli.ts supervise" in its command line, as tsx and node
 # do. On SIGTERM the stub gives SIGTERM to the child, and the child writes its pid to $1/supervisor-stop and
 # exits. With the second argument stubborn, the child ignores SIGTERM, as a supervisor that waits for its ops
-# command, and writes its pid to $1/supervisor-stubborn when it ignores it.
+# command. It writes its pid to $1/supervisor-stubborn after it sets SIGTERM to ignored, before a SIGTERM comes.
 export STUB_DIR="$1"
 if [ "$2" = stubborn ]; then
   on_term='trap "" TERM; echo $$ >> "$STUB_DIR/supervisor-stubborn"'
