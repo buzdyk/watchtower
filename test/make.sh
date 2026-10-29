@@ -668,6 +668,7 @@ check "supervisor says how long the stop waits for an ops command" '[[ $out == *
 m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp stubborn" >/dev/null
 stubborn=$(cat "$tmp/supervisor.pid")
 for _ in $(seq 30); do [ -s "$tmp/supervisor-stubborn" ] && break; sleep 0.1; done
+check "the stubborn stub supervisor is ready" '[ -s "$tmp/supervisor-stubborn" ]'
 start=$SECONDS
 out=$(m supervisor STOP_TIMEOUT=30 SUPERVISOR_STOP_TIMEOUT=1)
 took=$((SECONDS - start)); new=$(cat "$tmp/supervisor.pid")
