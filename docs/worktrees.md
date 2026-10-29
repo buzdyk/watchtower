@@ -28,11 +28,12 @@ The port of the primary api is `WATCHTOWER_API_PORT` of the `.env` of the primar
 
 ## A run of the runner
 
-A run of the runner starts no runner through make. The runner sets `WATCHTOWER_RUN=1` in the env of each run. With it:
+A run of the runner starts no runner through make or `cli serve`. The runner sets `WATCHTOWER_RUN=1` in the env of each run. With it:
 
 - `make up` starts no runner and no supervisor.
 - `make up` and `make down` do not stop the runner.
 - `make runner` and `make supervisor` fail.
+- `cli serve` fails before it reads `LINEAR_TOKEN`. This also applies to `pnpm --filter @watchtower/runner start serve` and `pnpm dev:runner serve`. An empty `WATCHTOWER_RUN` is the same as no `WATCHTOWER_RUN`.
 
 This applies in a worktree and in the primary checkout of the runner, where a chat runs. A chat shares the pid file of the live runner: a stop of the runner ends the chat too, and nothing starts the runner again. In a worktree, a run also keeps a runner that a person started there. That runner then talks to the new api of the `make up`.
 
