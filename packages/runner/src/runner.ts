@@ -371,9 +371,9 @@ export function createRunner({
   const delivered = new Set<string>();
   // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
   const claimedIds = new Set<string>();
-  // Set when a claimed run has no readable ID: the runner cannot fail it, so it stops claiming. Else each claim
-  // sets one more run running for good. The cause can go away (a response cut off mid-body), so the runner
-  // claims again after a wait. delay: the wait of this stop. A readable run or no run clears it.
+  // Set when the runner stops claiming: a claimed run has no readable ID, the claim body cannot be read, or the
+  // api has another contract version. The runner claims again after a wait. delay: the wait of this stop. A
+  // readable run or no run clears it. The same version on GET /health clears a version stop.
   let claimStop: { reason: string; since: number; retryAt: number; delay: number } | null = null;
   // The state of the claim that the API has, as JSON. Undefined before the first report that succeeded,
   // so that the first claim of a new runner clears a stop of the last one.
@@ -695,8 +695,7 @@ export function createRunner({
     }
   }
 
-  // The claim gave no run that the runner can fail by its ID. The runner stops claiming, and backs off
-  // with each stop in a row.
+  // The runner stops claiming, and backs off with each stop in a row.
   async function stopClaim(reason: string): Promise<void> {
     const delay = claimStop ? Math.min(claimStop.delay * 2, CLAIM_RETRY_MAX_MS) : claimRetryMs;
     const at = now();
