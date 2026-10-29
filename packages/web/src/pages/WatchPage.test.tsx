@@ -1242,6 +1242,28 @@ describe("watch extractions", () => {
       expect(markDone).toBeDisabled();
     });
 
+    it("ends the wait of Mark done for the message after Back to unfiled, before the next load: the Fix here message is withdrawn (WT-438)", async () => {
+      const user = userEvent.setup();
+      let waits = true;
+      fixable(async () => [extraction({ id: "e1", status: "fixing" })], {
+        getWatch: async () => ({ ...withRuns(inWorktree), messageWaits: waits }),
+        unfix: async (id) => {
+          waits = false;
+          return extraction({ id, status: "unfiled" });
+        },
+      });
+      await openActions();
+      const markDone = actions().getByRole("button", { name: "Mark done" });
+      await waitFor(() => expect(markDone).toHaveAccessibleDescription("Mark done waits for the reply to the message."));
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+      await user.click(await within(card).findByRole("button", { name: "Back to unfiled" }));
+      // The unfiled extraction blocks Mark done for its own reason.
+      await waitFor(() =>
+        expect(markDone).toHaveAccessibleDescription("Mark done waits for 1 unfiled extraction to be filed or dropped."),
+      );
+    });
+
     it("shows the error when Fix here fails, and keeps the actions", async () => {
       const user = userEvent.setup();
       fixable(async () => [extraction({ id: "e1" })], {

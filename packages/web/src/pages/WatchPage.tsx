@@ -145,12 +145,12 @@ function WatchChat({ watchId }: { watchId: string }) {
   const gone = (q: Question) => {
     client.questions.get(q.id).then(answered, () => {});
   };
-  // Fix here writes a user message, so Mark done can wait for the agent. The watch tells if it does, as
-  // after a sent message.
+  // Fix here writes a user message, so Mark done can wait for the agent. Back to unfiled can withdraw that
+  // message, so Mark done can stop waiting. The watch tells if it waits, as after a sent message.
   const changed = (extraction: Extraction) => {
     extractions.update((list) => list.map((e) => (e.id === extraction.id ? extraction : e)));
     unfiledExtractions.update((list) => withChange(list, extraction));
-    if (extraction.status !== "fixing") return;
+    if (extraction.status !== "fixing" && extraction.status !== "unfiled") return;
     reloadWatch();
   };
   const askChanged = (ask: Ask) => {
