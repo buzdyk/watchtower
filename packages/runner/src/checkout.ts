@@ -23,8 +23,9 @@ export type CheckoutPort = {
   // Fetches origin/<base> and gives the skip of a blocker that blocked() gave, with the count. It never
   // fast-forwards. After the fetch, it reads the branch and the changes again: their blocker is the reason.
   // With no such blocker, a checkout at origin/<base> is current. After a failed fetch, the skip has no
-  // count, and its reason gives the error of the fetch.
-  skip: (blocked: string) => Promise<CheckoutUpdate>;
+  // count, and its reason gives the error of the fetch. failed says that blocked() threw, and that
+  // blocked is its error: then the skip gives no current.
+  skip: (blocked: string, failed?: boolean) => Promise<CheckoutUpdate>;
   // Fetches origin/<base> and reads the checkout, but changes no file. Gives current when the checkout is
   // on <base> at origin/<base> with no local changes, else a skip. The reason of the skip is the blocker
   // of an update with the reason of the check in brackets, or only the reason of the check. A compose
@@ -145,7 +146,7 @@ export function createCheckout({
     return (await stackUp()) ? STACK_UP : null;
   }
 
-  async function skip(blocked: string): Promise<CheckoutUpdate> {
+  async function skip(blocked: string, failed = false): Promise<CheckoutUpdate> {
     const fetchError = await fetch();
     let reason = blocked;
     try {
@@ -153,7 +154,7 @@ export function createCheckout({
       // changes again, and their blocker replaces the blocker of blocked().
       const local = await blocker();
       if (local !== null) reason = local;
-      else if (fetchError === null) {
+      else if (fetchError === null && !failed) {
         const head = await git(["rev-parse", "HEAD"]);
         const origin = await git(["rev-parse", `origin/${base}`]);
         // A checkout at origin/<base> needs no new files, so a stack that runs leaves it current.
@@ -227,7 +228,7 @@ function withFetchError(reason: string, fetchError: string): string {
   return `${reason}; git fetch failed: ${fetchError}`;
 }
 
-function failure(err: unknown): string {
+export function failure(err: unknown): string {
   const stderr = (err as { stderr?: string }).stderr?.trim();
   return stderr || (err instanceof Error ? err.message : String(err));
 }

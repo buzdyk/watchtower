@@ -3633,14 +3633,49 @@ describe("the primary checkout", () => {
     hung.resolve();
     await update;
     await runner.idle();
-    // blocked() throws on the timeout, and the update lists the stacks again.
-    expect(order).toEqual(["docker killed", "docker killed", "agent"]);
+    // blocked() throws at the timeout. The error is a blocker, so docker runs one time and the agent
+    // does not wait for the fetch.
+    expect(order).toEqual(["docker killed", "agent"]);
     await runner.stop();
     expect(fake.checkout.report).toHaveBeenCalledWith({
       status: "skipped",
       base: "main",
       commit: "1111111aaaa",
       behind: 3,
+      reason: "docker compose ls timed out after 15s",
+    });
+    const steps = exec.mock.calls.map(([file, args]) => (file === "docker" ? "docker" : args[0]));
+    expect(steps.filter((step) => step === "docker")).toHaveLength(1);
+    expect(steps.indexOf("fetch")).toBeLessThan(steps.indexOf("rev-list"));
+    expect(steps).not.toContain("merge");
+  });
+
+  it("skips a checkout at origin/main when the read of the stacks times out, and starts the agent before the fetch settles", async () => {
+    const fetched = deferred();
+    // A docker that execFile kills at the timeout. HEAD is at origin/main, and the fetch waits for fetched.
+    const exec = vi.fn<ExecFn>(async (file, args) => {
+      if (file === "docker") {
+        throw Object.assign(new Error("Command failed: docker compose ls --format json"), { killed: true, signal: null, code: 255 });
+      }
+      if (args[0] === "fetch") await fetched.promise;
+      if (args[0] === "rev-parse") return { stdout: args[1] === "--abbrev-ref" ? "main\n" : "1111111aaaa\n", stderr: "" };
+      if (args[0] === "rev-list") return { stdout: "0\n", stderr: "" };
+      return { stdout: "", stderr: "" };
+    });
+    const checkout = createCheckout({ repo: "/repo", base: "main", env: { PATH: "/bin" }, exec });
+    const { fake, runner, calls } = setup({ found: scoping, checkout });
+    await runner.claim();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(fake.checkout.report).not.toHaveBeenCalled();
+    fetched.resolve();
+    await runner.idle();
+    await runner.stop();
+    expect(fake.checkout.report).toHaveBeenCalledTimes(1);
+    expect(fake.checkout.report).toHaveBeenCalledWith({
+      status: "skipped",
+      base: "main",
+      commit: "1111111aaaa",
+      behind: 0,
       reason: "docker compose ls timed out after 15s",
     });
   });
@@ -3740,21 +3775,20 @@ describe("the primary checkout", () => {
     expect(checkout.update).toHaveBeenCalledTimes(1);
   });
 
-  it("waits for the fetch and the update when the read of the local blockers fails", async () => {
+  it("returns at once when the read of the local blockers fails, and skips with the error in the queue of the fetches", async () => {
     const pending = deferred();
-    const checkout = fakeCheckout(async () => {
-      await pending.promise;
-      return { status: "skipped", reason: "docker compose ls timed out after 15s", commit: "1111111aaaa", behind: 3 };
-    });
+    const checkout = fakeCheckout();
     checkout.blocked.mockRejectedValue(new Error("docker compose ls timed out after 15s"));
+    checkout.skip.mockImplementation(async (reason) => {
+      await pending.promise;
+      return { status: "skipped", reason, commit: "1111111aaaa", behind: 3 };
+    });
     const { fake, runner } = setup({ checkout });
-    let done = false;
-    const update = runner.updateCheckout(true).then(() => (done = true));
-    await settled();
-    expect(done).toBe(false);
+    await runner.updateCheckout(true);
+    expect(checkout.update).not.toHaveBeenCalled();
+    expect(checkout.skip).toHaveBeenCalledWith("docker compose ls timed out after 15s", true);
+    expect(fake.checkout.report).not.toHaveBeenCalled();
     pending.resolve();
-    await update;
-    expect(checkout.skip).not.toHaveBeenCalled();
     await runner.stop();
     expect(fake.checkout.report).toHaveBeenCalledWith(expect.objectContaining({ reason: "docker compose ls timed out after 15s", behind: 3 }));
   });

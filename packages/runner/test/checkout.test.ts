@@ -514,6 +514,17 @@ describe("createCheckout", () => {
       expect(gitCalls().map((a) => a[0])).not.toContain("merge");
     });
 
+    it("gives no current for a checkout at origin/main when blocked() threw, and keeps its error as the reason", async () => {
+      const { checkout, gitCalls } = setup({ origin: OLD, behind: "0" });
+      expect(await checkout.skip("docker compose ls timed out after 15s", true)).toEqual({
+        status: "skipped",
+        reason: "docker compose ls timed out after 15s",
+        commit: OLD,
+        behind: 0,
+      });
+      expect(gitCalls().map((a) => a[0])).not.toContain("merge");
+    });
+
     it("skips with the stack and the count when origin/main has new commits", async () => {
       const blocked = await setup({ stacks: stack }).checkout.blocked();
       const { checkout } = setup({ stacks: stack });

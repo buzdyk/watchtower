@@ -28,7 +28,7 @@ import {
   type Wakeup,
 } from "@watchtower/contract";
 import { answerComment } from "./activity.ts";
-import { type CheckoutPort, type CheckoutUpdate, toReport } from "./checkout.ts";
+import { type CheckoutPort, type CheckoutUpdate, failure, toReport } from "./checkout.ts";
 import { DEFAULT_CONFIG, type HandoffAfterDev, type MergeMain } from "./config.ts";
 import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
 import type { ChangeStream } from "./events.ts";
@@ -1790,7 +1790,7 @@ export function createRunner({
   // for a run that starts there. At most one update at a time, and none during a turn there: then the runner
   // only checks the checkout. A failed update leaves the checkout as it is. The update reads the local blockers
   // first, out of the queue of the fetches. A blocker returns the update at once, and skipCheckout fetches,
-  // counts and reports in the queue. A failed read gives a full update.
+  // counts and reports in the queue. A failed read is a blocker, and its error is the reason of the skip.
   function updateCheckout(force = false): Promise<void> {
     if (!checkout || checkoutStopped) return Promise.resolve();
     if (updating) return updating;
@@ -1805,11 +1805,16 @@ export function createRunner({
     const port = checkout;
     updating = port
       .blocked()
-      .catch(() => null)
+      // A read that fails, such as a docker compose ls that times out, is a blocker. A full update would
+      // read the stacks again and wait for the same timeout. The skip gives no current for this blocker.
+      .then(
+        (blocked) => (blocked === null ? null : { reason: blocked, failed: false }),
+        (err: unknown) => ({ reason: failure(err), failed: true }),
+      )
       .then((blocked) => {
         // stop() can come while the update reads the blockers, or waits for a fetch. The update does not start then.
         if (checkoutStopped) return;
-        if (blocked !== null) return skipCheckout(port, blocked);
+        if (blocked !== null) return skipCheckout(port, blocked.reason, blocked.failed);
         const next = fetching
           .then(() => (checkoutStopped ? undefined : port.update()))
           .then((result) => result && settleCheckout(port.base, result));
@@ -1822,10 +1827,10 @@ export function createRunner({
   }
 
   // The fetch and the count of a skip that blocked() gave. It waits in the queue of the fetches, and no
-  // caller waits for it. It fast-forwards nothing.
-  function skipCheckout(port: CheckoutPort, blocked: string): void {
+  // caller waits for it. It fast-forwards nothing. failed says that blocked() threw.
+  function skipCheckout(port: CheckoutPort, blocked: string, failed: boolean): void {
     skipping = fetching
-      .then(() => (checkoutStopped ? undefined : port.skip(blocked)))
+      .then(() => (checkoutStopped ? undefined : port.skip(blocked, failed)))
       .then((result) => result && settleCheckout(port.base, result))
       .catch((err) => log(`checkout: ${err}`))
       .finally(() => (skipping = undefined));
