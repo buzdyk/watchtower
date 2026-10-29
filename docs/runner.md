@@ -103,6 +103,10 @@ When the API does not answer the post of a record or of a chat message, the runn
 
 Agents post questions through the `watchtower` tools, not the API ([ADR 0004](adrs/0004-watch-tower-owns-the-agent-message-store-and-api.md)). Each question belongs to a run. The user answers it in the inbox or on the page of its watch.
 
+The run stays running until the turn of the question ends. Then the runner sets the run waiting. An answer that comes before then gets 409 on its change to running. The API refuses with 409 a change to waiting of a run that is not running. Thus a late end of a turn does not make an ended or interrupted run active again. A waiting run stays waiting, and a retry of the change gets 200.
+
+When the change to waiting fails, the run stays running with no heartbeat, and the heartbeat check interrupts it. The restart turn then also gets the pending answers of the run, unless the run has another open question. When the supervisor resumes an interrupted ops run with an open question, it sets the run waiting with no turn, and the answer resumes it.
+
 ## The stream
 
 The runner reads `GET /events` to claim runs and resume wakeups at once: see [events.md](events.md).

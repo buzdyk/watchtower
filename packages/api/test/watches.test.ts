@@ -190,8 +190,9 @@ describe("mark a watch done", () => {
     });
     // The question is answered, so no open question blocks. The run waits for its resume.
     const question = await client.questions.create(questionInput(run.id));
+    // The runner sets the run waiting after the turn of the question.
+    await client.runs.update(run.id, { status: "waiting" });
     await client.questions.answer(question.id, { optionKey: "a", text: null });
-    expect((await client.runs.get(run.id)).status).toBe("waiting");
     expect(await errorOf(client.watches.done(watch.id))).toMatchObject({
       status: 409,
       body: { error: "the watch has a queued, running, waiting or interrupted run" },

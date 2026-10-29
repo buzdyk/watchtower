@@ -354,12 +354,13 @@ describe("claim", () => {
     const first = setup({ script: asks, queue: [run()] });
     await first.runner.claim();
     await first.runner.idle();
-    // The API set the run waiting when it stored the question.
+    // The runner sets the run waiting after the turn of the question.
     expect(first.fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1" }));
     expect(first.runUpdates().map(([, update]) => update)).toEqual([
       { branch: "greg/wt-12-store-the-runs", base: null },
       { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" },
       { sdkSessionId: "sdk-1" },
+      { status: "waiting" },
     ]);
 
     const second = setup({ queue: [], script: async function* () { yield result(); } });
@@ -1466,12 +1467,13 @@ describe("implementation runs", () => {
     await runner.poll();
     await runner.idle();
     expect(fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1" }));
-    // The API set the run waiting when it stored the question. The runner sends no end status.
+    // The runner sets the run waiting after the turn of the question.
     expect(runUpdates()).toEqual([
       [
         "run1",
         { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "failed", error: "The agent ended without a PR." } },
       ],
+      ["run1", { status: "waiting" }],
     ]);
     expect(fake.runs.addMessage).not.toHaveBeenCalledWith("run1", expect.objectContaining({ text: expect.stringMatching(/could not reply/) }));
   });
@@ -5134,7 +5136,7 @@ describe("chats", () => {
     });
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().filter(([, u]) => "status" in (u as object))).toEqual([]);
+    expect(runUpdates().filter(([, u]) => "status" in (u as object))).toEqual([["run1", { status: "waiting" }]]);
   });
 
   it("gives the session GH_TOKEN and LINEAR_TOKEN of the runner env, no other secret, and WATCHTOWER_RUN", async () => {
