@@ -1713,6 +1713,9 @@ describe("handoff runs", () => {
   it("keep a waiting handoff run waiting after a chat message when its PR merged", async () => {
     const { fake, runner, calls, github, runUpdates } = resumeHandoff({ status: "waiting" }, "chat-reply");
     github.findOpenPr.mockResolvedValueOnce(null);
+    fake.questions.list.mockImplementation(async (params) =>
+      params?.status === "open" ? [question({ status: "open", answer: null })] : [],
+    );
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);

@@ -62,12 +62,13 @@ function setup(script: Script, store = createStore(), disk?: DiskPort) {
   const q = fakeQuery(script);
   const logs: string[] = [];
   const clock = store.clock;
+  const github = fakeGitHub();
   const runner = createRunner({
     client,
     query: q.query,
     toolset: q.toolset,
     linear: fakeLinear(),
-    github: fakeGitHub(),
+    github,
     worktrees: fakeWorktrees(),
     heartbeatMs: 60_000,
     disk,
@@ -75,7 +76,7 @@ function setup(script: Script, store = createStore(), disk?: DiskPort) {
     log: (line) => logs.push(line),
     now: () => clock.now,
   });
-  return { fake, runner, calls: q.calls, logs, store };
+  return { fake, runner, calls: q.calls, logs, store, github };
 }
 
 function createStore() {
@@ -555,7 +556,7 @@ describe("a usage limit", () => {
       expect(first.store.current).toMatchObject({ status: "failed", error: EARLIER });
     });
 
-    it("sets chatBefore again on the next chat turn, and clears it on the next change to running that has none", async () => {
+    it("sets chatBefore again on the next chat turn, and clears it on the change to running of a turn that is not a chat turn", async () => {
       const { fake, runner, store } = failedRun(async function* () {
         yield init("sdk-1");
         yield result();
@@ -574,9 +575,10 @@ describe("a usage limit", () => {
         chatBefore: { status: "waiting", error: null },
       });
       expect(store.current.chatBefore).toEqual({ status: "waiting", error: null });
-      // A turn that is not a chat turn: the change to running has no chatBefore.
-      store.current = { ...store.current, status: "interrupted", chatBefore: null };
-      store.pending.push(wakeup({ id: "wr", reason: "runner-restarted", refId: "run1" }));
+      // The turn of an answer is not a chat turn and not a restart: its change to running has no chatBefore,
+      // and the API clears the chatBefore of the chat turn.
+      store.current = { ...store.current, status: "waiting" };
+      store.pending.push(wakeup({ id: "wa", reason: "question-answered", refId: "q1" }));
       await runner.poll();
       await runner.idle();
       expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null });
@@ -690,6 +692,46 @@ describe("a usage limit", () => {
       expect(second.fake.runs.update).toHaveBeenNthCalledWith(3, "run1", { status: "running", error: null });
       expect(first.store.current).toMatchObject({ status: "done", error: null, chatBefore: null });
       expect(first.store.pending).toEqual([]);
+    });
+
+    it("does not say that the run still waits for the answer when the restart turn fails after the answer came while the run was interrupted", async () => {
+      const first = await cut(impl({ status: "waiting" }), chatReply);
+      // The user answers the question while the run is interrupted: no question is open.
+      first.store.pending.push(answered);
+      const second = setup(async function* () {
+        throw new Error("overloaded");
+      }, first.store);
+      second.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [question()]));
+      await second.runner.poll();
+      await second.runner.idle();
+      expect(second.calls[0]!.prompt).toMatch(RESTART);
+      expect(second.fake.runs.addMessage).toHaveBeenCalledWith("run1", {
+        text: "The agent could not reply: Error: overloaded. Your answer resumes it.",
+      });
+      expect(second.fake.runs.addMessage).not.toHaveBeenCalledWith("run1", {
+        text: expect.stringContaining("still waits for your answer"),
+      });
+      expect(second.fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+      expect(first.store.current.status).toBe("waiting");
+    });
+
+    it("leaves a done handoff run done after a restart when its PR merged while the run was interrupted, and tells the user in the chat", async () => {
+      const handoff = run({ kind: "handoff", status: "done", branch: "greg/wt-12", worktree: "/wt", sdkSessionId: "sdk-1" });
+      const first = await cut(handoff, chatReply);
+      expect(first.store.current.chatBefore).toEqual({ status: "done", error: null });
+      const second = setup(async function* () {
+        yield init("sdk-1");
+        yield result();
+      }, first.store);
+      second.github.findOpenPr.mockResolvedValue(null);
+      await second.runner.poll();
+      await second.runner.idle();
+      expect(second.calls).toHaveLength(0);
+      expect(second.fake.runs.addMessage).toHaveBeenCalledWith("run1", {
+        text: "The agent could not reply: greg/wt-12 has no open PR.",
+      });
+      expect(second.fake.runs.update.mock.calls.at(-1)).toEqual(["run1", { status: "done" }]);
+      expect(first.store.current).toMatchObject({ status: "done", error: null });
     });
 
     it("runs a restart turn with no chatBefore as a turn that is not a chat turn: an implementation run with no PR fails", async () => {

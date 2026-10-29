@@ -856,8 +856,6 @@ export function createRunner({
     // A chat message to a run that waits for an answer: after the turn, the run waits for the answer
     // again. A waiting run can have an answer whose wakeup is not done yet. An interrupted run can have an
     // open question: the runner can stop after the status update and before the ack.
-    // The runner can also stop in such a chat turn, or a usage limit can stop it: the restart turn or the
-    // usage-limit turn then leaves the run waiting too.
     // A scoping run on an issue waits for the publish of its draft, not for an answer: its turn
     // leaves it waiting anyway.
     const draftRun = r.kind === "scoping" && r.issue !== null;
@@ -1376,12 +1374,16 @@ export function createRunner({
     if (keepWaiting && !tools.handedBack()) {
       if (error) {
         log(`chat turn of run ${r.id}: ${error}. The run waits for its answer again.`);
-        // The user sees in the chat that the agent did not reply, and what the run waits for. A scoping run on
-        // an issue can wait for the publish of its draft, with no question open, or for the turn of an answer.
-        const asking =
-          !(scoping && r.issue) ||
-          (await client.questions.list({ runId: r.id, status: "open" }).then((q) => q.length > 0, () => true));
-        const wait = asking ? " It still waits for your answer." : await draftWait(r.issue!, r.id);
+        // The user sees in the chat that the agent did not reply, and what the run waits for. A run can wait
+        // with no question open: for the turn of an answer, or for the publish of the draft of a scoping run
+        // on an issue. For example, the user answered while the run was interrupted, and the restart turn
+        // failed.
+        const asking = await client.questions.list({ runId: r.id, status: "open" }).then((q) => q.length > 0, () => true);
+        const wait = asking
+          ? " It still waits for your answer."
+          : scoping && r.issue
+            ? await draftWait(r.issue, r.id)
+            : await answerWait(r.id);
         const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.${wait}`, env);
         await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
       }
@@ -1468,6 +1470,19 @@ export function createRunner({
   // fails, the draft gives the sentence. When the read of the draft fails, the sentence is empty. A delivered
   // answer gets no turn.
   async function draftWait(root: string, runId: string): Promise<string> {
+    const answered = await answerWait(runId);
+    if (answered) return answered;
+    const draft = await client.drafts.get(root).catch((err) => {
+      log(`read draft ${root}: ${err}`);
+      return null;
+    });
+    return draft && !draft.completedAt && !draft.outdated && !draft.publishing ? " The draft waits for Scoping complete." : "";
+  }
+
+  // The sentence of the chat after a failed chat turn of a waiting run with no open question: an answer
+  // whose wakeup is pending resumes the run next. Else the sentence is empty. When the read of the wakeups
+  // fails, the sentence is empty. A delivered answer gets no turn.
+  async function answerWait(runId: string): Promise<string> {
     const answered = await client.wakeups.pending().then(
       (pending) => pending.some((w) => w.runId === runId && w.reason === "question-answered" && !delivered.has(w.id)),
       (err) => {
@@ -1475,12 +1490,7 @@ export function createRunner({
         return false;
       },
     );
-    if (answered) return " Your answer resumes it.";
-    const draft = await client.drafts.get(root).catch((err) => {
-      log(`read draft ${root}: ${err}`);
-      return null;
-    });
-    return draft && !draft.completedAt && !draft.outdated && !draft.publishing ? " The draft waits for Scoping complete." : "";
+    return answered ? " Your answer resumes it." : "";
   }
 
   // Publishes the draft at the end of its run. The API refuses a draft with no spec of the root, with
