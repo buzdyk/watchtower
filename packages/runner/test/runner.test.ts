@@ -2355,6 +2355,22 @@ describe("restarts", () => {
     ]);
   });
 
+  // A queued run that does not parse fails the read of the active runs. The running runs still get the check.
+  it("interrupts a stale run from the list of the running runs when the read of the active runs fails", async () => {
+    const { fake, runner, clock, logs } = setup(async function* () {
+      yield result();
+    }, 1_000);
+    const at = new Date(0).toISOString();
+    fake.runs.list.mockImplementation(async (params) => {
+      if (params?.status === "active") throw new Error("unreadable run");
+      return params?.status === "running" ? [run({ id: "stale", lastHeartbeatAt: at, claimedAt: at })] : [];
+    });
+    clock.now = 60_000;
+    await runner.poll();
+    expect(fake.runs.interrupt.mock.calls).toEqual([["stale", "No heartbeat. The runner stopped without a clean shutdown."]]);
+    expect(logs.some((l) => l.includes("read the active runs: Error: unreadable run"))).toBe(true);
+  });
+
   it("does not claim, resume or interrupt an ops run: the claim and the wakeups have no kind, and the check skips ops runs", async () => {
     const { fake, runner, clock } = setup(async function* () {
       yield result();

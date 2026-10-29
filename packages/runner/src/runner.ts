@@ -1717,11 +1717,17 @@ export function createRunner({
   // claimed a run beats from the claim, so a slow start in another runner does not go stale.
   // The supervisor checks the ops runs, so the runner skips them (ADR 0017).
   // The read takes all the active runs, for the blocked wakeups of the poll. An interrupt replaces its run in
-  // them.
+  // them. When that read fails, for example on a queued run that does not parse, the check reads only the
+  // running runs. The blocked wakeups then have no active runs, and the poll tries them again.
   async function interruptStale(): Promise<void> {
     activeRuns = null;
-    const runs = await client.runs.list({ status: "active" });
-    activeRuns = runs;
+    const runs = await client.runs.list({ status: "active" }).then(
+      (runs) => (activeRuns = runs),
+      (err) => {
+        log(`heartbeat check: read the active runs: ${err}. The check reads the running runs.`);
+        return client.runs.list({ status: "running" });
+      },
+    );
     for (const [i, r] of runs.entries()) {
       if (r.status !== "running" || r.kind === "ops" || active.has(r.id) || claimedIds.has(r.id)) continue;
       const alive = r.lastHeartbeatAt ?? r.claimedAt;
