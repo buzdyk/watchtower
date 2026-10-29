@@ -3385,7 +3385,7 @@ describe("start dev run", () => {
     const client = fakeClient({
       getWatch: async () => scoped(),
       startWatchRun: async () => {
-        throw new ApiRequestError(409, { error: "issue WT-12 has not passed scoping: it is Scoping, not Todo" });
+        throw new ApiRequestError(409, { error: "issue WT-12 has not passed scoping: it is Scoping, not Todo or In Progress" });
       },
     });
     renderApp(client, "/watches/w1");
@@ -3394,13 +3394,31 @@ describe("start dev run", () => {
     await user.type(within(form()).getByLabelText("Message (optional)"), "Keep it small");
     await user.click(startDev());
     expect(await actions().findByRole("alert")).toHaveTextContent(
-      "Could not start the dev run: issue WT-12 has not passed scoping: it is Scoping, not Todo",
+      "Could not start the dev run: issue WT-12 has not passed scoping: it is Scoping, not Todo or In Progress",
     );
     expect(startDev()).toBeEnabled();
     expect(within(form()).getByLabelText("Message (optional)")).toHaveValue("Keep it small");
   });
 
-  it.each(["Scoping", "In Progress", null])("is not on a watch whose issue is %s", async (issueStatus) => {
+  // A dev run that failed leaves its issue in In Progress.
+  it("is on a watch whose issue is In Progress, with a failed dev run and no active run", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      getWatch: async () =>
+        scoped({
+          issueStatus: "In Progress",
+          runs: [run({ kind: "scoping", status: "done" }), run({ id: "r2", kind: "implementation", status: "failed" })],
+        }),
+      startWatchRun: async () => run({ id: "r3", kind: "implementation", status: "queued" }),
+    });
+    renderApp(client, "/watches/w1");
+    await openActions();
+    await actions().findByRole("form", { name: "Start dev run" });
+    await user.click(startDev());
+    expect(client.watches.startRun).toHaveBeenCalledWith("w1", { kind: "implementation", prompt: "" });
+  });
+
+  it.each(["Scoping", "Backlog", "Done", null])("is not on a watch whose issue is %s", async (issueStatus) => {
     renderApp(fakeClient({ getWatch: async () => scoped({ issueStatus }) }), "/watches/w1");
     await openActions();
     await waitFor(() => expect(mergeMain()).toBeEnabled());

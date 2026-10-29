@@ -835,11 +835,25 @@ describe("start a run in a watch", () => {
     expect(await client.watches.startRun(watch.id, { kind: "implementation" })).toMatchObject({ prompt: "", status: "queued" });
   });
 
-  it("returns 409 for an implementation run when the issue is not in Todo or not synced, and not for a scoping run", async () => {
+  // A dev run that failed leaves its issue in In Progress.
+  it("queues an implementation run on a watch whose issue is In Progress after a failed dev run", async () => {
+    const { client, watch } = await scoped("In Progress");
+    const failed = await client.watches.startRun(watch.id, { kind: "implementation", prompt: "" });
+    await client.runs.update(failed.id, { status: "failed" });
+    const got = await client.watches.startRun(watch.id, { kind: "implementation", prompt: "Again" });
+    expect(got).toMatchObject({ watchId: watch.id, kind: "implementation", prompt: "Again", status: "queued" });
+    expect((await client.watches.get(watch.id)).runs.map((r) => [r.kind, r.status])).toEqual([
+      ["scoping", "done"],
+      ["implementation", "failed"],
+      ["implementation", "queued"],
+    ]);
+  });
+
+  it("returns 409 for an implementation run when the issue is not in Todo or In Progress or not synced, and not for a scoping run", async () => {
     const { client, watch } = await scoped("Scoping");
     expect(await errorOf(client.watches.startRun(watch.id, { kind: "implementation", prompt: "" }))).toMatchObject({
       status: 409,
-      body: { error: "issue WT-1 has not passed scoping: it is Scoping, not Todo" },
+      body: { error: "issue WT-1 has not passed scoping: it is Scoping, not Todo or In Progress" },
     });
     expect(await client.watches.startRun(watch.id, { kind: "scoping", prompt: "Go on" })).toMatchObject({ kind: "scoping" });
     const other = await setup();
@@ -847,9 +861,17 @@ describe("start a run in a watch", () => {
     await other.client.runs.update(run.id, { status: "done" });
     expect(await errorOf(other.client.watches.startRun(unsynced.id, { kind: "implementation", prompt: "" }))).toMatchObject({
       status: 409,
-      body: { error: "issue WT-2 has not passed scoping: it is not synced, not Todo" },
+      body: { error: "issue WT-2 has not passed scoping: it is not synced, not Todo or In Progress" },
     });
     expect((await other.client.watches.get(unsynced.id)).issueStatus).toBeNull();
+  });
+
+  it("returns 409 for an implementation run when the issue has an empty status", async () => {
+    const { client, watch } = await scoped("");
+    expect(await errorOf(client.watches.startRun(watch.id, { kind: "implementation", prompt: "" }))).toMatchObject({
+      status: 409,
+      body: { error: "issue WT-1 has not passed scoping: it is unknown, not Todo or In Progress" },
+    });
   });
 
   it("returns 409 for an implementation run in a watch without an issue from before chats", async () => {

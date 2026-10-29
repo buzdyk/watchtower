@@ -199,7 +199,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       merged: (watchId: string, input: s.MergedWatch) =>
         call("POST", `/watches/${id(watchId)}/merged`, s.MergedWatchResult, input),
       // A new run in the watch. 409 when the watch is done or has an active run, and for an implementation
-      // run when the watch has no issue or its issue is not in Todo: it has not passed scoping. 400 when the
+      // run when the watch has no issue or its issue is not in Todo or In Progress. 400 when the
       // watch is an ops watch.
       startRun: (watchId: string, input: s.StartWatchRun) =>
         call("POST", `/watches/${id(watchId)}/runs`, s.Run, input),
