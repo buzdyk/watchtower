@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, RUN_IS_RUNNING } from "@watchtower/contract";
+import { ApiRequestError, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING } from "@watchtower/contract";
 import { agentRun, questionInput, scopingWatchWithoutIssue, setup, startRun } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
@@ -493,6 +493,40 @@ describe("runs", () => {
       const results = await Promise.all([call("POST", "/runs/claim"), call("POST", "/runs/claim")]);
       expect(results.map((r) => r.status).toSorted()).toEqual([200, 204]);
       expect(results.find((r) => r.status === 200)!.body).toMatchObject({ id: run.id, status: "running" });
+    });
+  });
+
+  // Only the turn of a running run sets it waiting. A late change of a turn that another runner interrupted
+  // must not make an interrupted or ended run active again, so that an answer starts no second turn.
+  describe("the change to waiting", () => {
+    it("sets a running run waiting", async () => {
+      const { client } = await setup();
+      const run = await agentRun(client);
+      expect((await client.runs.update(run.id, { status: "waiting" })).status).toBe("waiting");
+    });
+
+    it("gives 409 on an interrupted, failed, done or waiting run, and changes nothing", async () => {
+      const { call, client } = await setup();
+      const interrupted = await agentRun(client, "WT-1");
+      await client.runs.interrupt(interrupted.id, "The runner stopped.");
+      const failed = await agentRun(client, "WT-2");
+      await client.runs.update(failed.id, { status: "failed", error: "Linear is down" });
+      const done = await agentRun(client, "WT-3");
+      await client.runs.update(done.id, { status: "done" });
+      const waiting = await agentRun(client, "WT-4");
+      await client.runs.update(waiting.id, { status: "waiting" });
+
+      for (const [run, before] of [
+        [interrupted, "interrupted"],
+        [failed, "failed"],
+        [done, "done"],
+        [waiting, "waiting"],
+      ] as const) {
+        const { status, body } = await call("PATCH", `/runs/${run.id}`, { status: "waiting", worktree: "/w" });
+        expect(status).toBe(409);
+        expect(body).toEqual({ error: RUN_IS_NOT_RUNNING });
+        expect(await client.runs.get(run.id)).toMatchObject({ status: before, worktree: null });
+      }
     });
   });
 });

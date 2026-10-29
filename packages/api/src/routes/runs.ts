@@ -12,6 +12,7 @@ import {
   InterruptRun,
   PutRunStack,
   Run,
+  RUN_IS_NOT_RUNNING,
   RUN_IS_RUNNING,
   UpdateRun,
   type Activity,
@@ -42,6 +43,11 @@ export async function requireRun(store: Reader, id: string): Promise<RunRow> {
 }
 
 type StackRow = typeof runStacks.$inferSelect;
+
+// The condition of the update of a run on the status before: a change to running needs a run that is not
+// running, and a change to waiting needs a run that is running.
+const turnGate = (status: RunRow["status"] | undefined) =>
+  status === "running" ? ne(runs.status, "running") : status === "waiting" ? eq(runs.status, "running") : undefined;
 
 const isEnded = (status: RunRow["status"]) => status === "done" || status === "failed";
 
@@ -273,6 +279,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const run = await requireRun(tx, c.req.param("id"));
         // A run has one agent turn at a time: the change to running is the lock of the turn.
         if (input.status === "running" && run.status === "running") throw conflict(RUN_IS_RUNNING);
+        // Only the turn of a running run sets it waiting, at the end of the turn. A late change of a turn that
+        // another runner interrupted, or of a run that ended, does not make the run active again.
+        if (input.status === "waiting" && run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
         if (input.status && active.includes(input.status)) {
           // A done or failed run that becomes active again, for example on a chat message or an answer,
           // is work in the watch again.
@@ -302,11 +311,12 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const [row] = await tx
           .update(runs)
           .set({ ...queue, ...change, ...turn, updatedAt: at })
-          .where(and(eq(runs.id, run.id), input.status === "running" ? ne(runs.status, "running") : undefined))
+          .where(and(eq(runs.id, run.id), turnGate(input.status)))
           .returning(fields(runs));
         // The global write lock of db.write (ADR 0014) runs the writes one after the other on any pool
-        // size, so the read check above stops a second change to running. The WHERE is a second protection.
-        if (!row) throw conflict(RUN_IS_RUNNING);
+        // size, so the read checks above stop a second change to running and a change to waiting of a run that
+        // is not running. The WHERE is a second protection.
+        if (!row) throw conflict(input.status === "waiting" ? RUN_IS_NOT_RUNNING : RUN_IS_RUNNING);
         // The agent of the run has its first Agent SDK session: it can resume. Each user message of the
         // watch that waits then gets a chat-reply wakeup for the run. The wakeups come before the end of an
         // ops watch, so that its checks of Mark done see them and the watch stays open.
