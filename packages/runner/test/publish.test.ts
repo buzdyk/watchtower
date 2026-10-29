@@ -562,6 +562,21 @@ describe("publish of a draft", () => {
     expect(fake.runs.update).not.toHaveBeenCalled();
   });
 
+  it("tells the agent in the next turn that the issue of a new- doc is no longer a child of the epic", async () => {
+    const start = drafted();
+    start.docs[2] = { ...start.docs[2]!, linearKey: "WT-200" };
+    const { fake, state, calls, publish } = setup(start);
+    await publish();
+    expect(state.draft.publishFailure?.changed).toEqual(["WT-200"]);
+
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
+    state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
+    await publish();
+    expect(calls[0]!.prompt).toContain("WT-200 is no longer a child of the epic. The draft drops its doc.");
+    expect(calls[0]!.prompt).not.toContain("Issue: WT-200");
+    expect(fake.drafts.open).toHaveBeenCalledWith("WT-12", { runId: "run1", members: epic().map(epicMember) });
+  });
+
   it("counts a child that came into the epic in Linear as a change", async () => {
     const { state, issues, publish } = setup();
     issues.set("WT-15", issue({ key: "WT-15", updatedAt: read }));
