@@ -720,6 +720,48 @@ describe("claim", () => {
       expect(fake.runs.claim).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+      ["fails", () => Promise.reject(new Error("health: ECONNREFUSED"))],
+      ["has no contract", () => Promise.resolve({ ok: true as const })],
+    ])("keeps the version stop and its series when GET /health %s after the wait", async (_, health) => {
+      const log = vi.fn();
+      let clock = 0;
+      const { fake, runner } = setup({ log, queue: [], now: () => clock });
+      fake.health.mockResolvedValueOnce({ ok: true, contract: "other" });
+      await runner.claim();
+      clock = 60_000;
+      fake.health.mockImplementationOnce(health);
+      fake.runs.claim.mockRejectedValueOnce(new Error("claim: ECONNREFUSED"));
+      await expect(runner.claim()).rejects.toThrow("claim: ECONNREFUSED");
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining("The runner claims runs again."));
+      expect(fake.runner.report.mock.calls.map(([r]) => r.claimStop?.reason ?? null)).toEqual([null, CONTRACT_STOP]);
+      fake.health.mockResolvedValueOnce({ ok: true, contract: "other" });
+      await runner.claim();
+      expect(fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: { reason: CONTRACT_STOP, since: new Date(0).toISOString(), retryAt: new Date(180_000).toISOString() },
+        usageLimit: null,
+      });
+    });
+
+    it("starts a new series for a stop for an unreadable claim after a version stop", async () => {
+      let clock = 0;
+      const { fake, runner } = setup({ queue: [], now: () => clock });
+      fake.health.mockResolvedValueOnce({ ok: true, contract: "other" });
+      await runner.claim();
+      clock = 60_000;
+      fake.health.mockResolvedValueOnce({ ok: true });
+      fake.runs.claim.mockRejectedValueOnce(unreadable({ id: 7 }));
+      await runner.claim();
+      expect(fake.runner.report).toHaveBeenLastCalledWith({
+        claimStop: {
+          reason: expect.stringMatching(/^The claimed run without an ID does not parse: /),
+          since: new Date(60_000).toISOString(),
+          retryAt: new Date(120_000).toISOString(),
+        },
+        usageLimit: null,
+      });
+    });
+
     it("starts a new series for a version stop after a stop for an unreadable claim", async () => {
       let clock = 0;
       const { fake, runner } = setup({ queue: [], now: () => clock });

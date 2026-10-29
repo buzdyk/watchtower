@@ -373,7 +373,7 @@ export function createRunner({
   const claimedIds = new Set<string>();
   // Set when the runner stops claiming: a claimed run has no readable ID, the claim body cannot be read, or the
   // api has another contract version. The runner claims again after a wait. delay: the wait of this stop. A
-  // readable run or no run clears it. The same version on GET /health clears a version stop.
+  // readable run or no run clears it. The same version on GET /health also clears a version stop.
   let claimStop: { reason: string; since: number; retryAt: number; delay: number } | null = null;
   // The state of the claim that the API has, as JSON. Undefined before the first report that succeeded,
   // so that the first claim of a new runner clears a stop of the last one.
@@ -578,14 +578,12 @@ export function createRunner({
     const diskFull = await diskHeld();
     if (paused || diskFull) return;
     if (claimStop && now() < claimStop.retryAt) return;
-    if (await otherContract()) {
-      // Each kind of stop has its own series: a version stop does not take the time and the wait of a stop
-      // for an unreadable claim.
-      if (claimStop && claimStop.reason !== CONTRACT_STOP) claimStop = null;
+    const contract = await apiContract();
+    if (contract !== null && contract !== CONTRACT_VERSION) {
       await stopClaim(CONTRACT_STOP);
       return;
     }
-    if (claimStop?.reason === CONTRACT_STOP) {
+    if (claimStop?.reason === CONTRACT_STOP && contract === CONTRACT_VERSION) {
       log("claim: the contract of the api is the contract of this runner. The runner claims runs again.");
       claimStop = null;
       await reportClaim();
@@ -682,21 +680,22 @@ export function createRunner({
     await failUnfailed();
   }
 
-  // True when GET /health gives a contract version that is not the version of this runner. The api reloads
-  // the contract after a checkout update and the runner does not, so the check runs before each claim. An
-  // api that does not answer, or that sends no version, gives false, and the claim goes on.
-  async function otherContract(): Promise<boolean> {
+  // The contract version of the api on GET /health. The api reloads the contract after a checkout update and
+  // the runner does not, so the check runs before each claim. Null when the api does not answer or sends no
+  // version: the claim goes on, and a version stop stays until the claim clears it.
+  async function apiContract(): Promise<string | null> {
     try {
-      const { contract } = await client.health({ timeoutMs: HEALTH_TIMEOUT_MS });
-      return contract !== undefined && contract !== CONTRACT_VERSION;
+      return (await client.health({ timeoutMs: HEALTH_TIMEOUT_MS })).contract ?? null;
     } catch (err) {
       log(`claim: the runner cannot read the contract version of the api, so it claims without the check: ${err}`);
-      return false;
+      return null;
     }
   }
 
-  // The runner stops claiming, and backs off with each stop in a row.
+  // The runner stops claiming, and backs off with each stop in a row. A version stop and a stop for an
+  // unreadable claim each have their own series.
   async function stopClaim(reason: string): Promise<void> {
+    if (claimStop && (claimStop.reason === CONTRACT_STOP) !== (reason === CONTRACT_STOP)) claimStop = null;
     const delay = claimStop ? Math.min(claimStop.delay * 2, CLAIM_RETRY_MAX_MS) : claimRetryMs;
     const at = now();
     claimStop = { reason: brief(reason), since: claimStop?.since ?? at, retryAt: at + delay, delay };

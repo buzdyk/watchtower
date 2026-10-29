@@ -56,9 +56,9 @@ The runner stops the claims and tries again after 1 minute when:
 - the claim response body cannot be read as JSON
 - the api has another contract version.
 
-Each stop in a row doubles the wait, up to 1 hour. A stop of another cause starts a new series. The Dashboard shows the stop, its cause and the next try.
+Each stop in a row doubles the wait, up to 1 hour. A version stop and a stop for an unreadable claim each have their own series. The Dashboard shows the stop, its cause and the next try.
 
-Before each claim, the runner reads `GET /health`. When its `contract` is not the `CONTRACT_VERSION` of the runner, the runner stops the claims, and the Dashboard says to restart the runner. The api reloads the contract after a checkout update, and the runner does not. An api that does not answer in 5 s, that answers with an error, or that sends no version, does not stop the claims. At the next try, when the two versions are the same, the stop clears and the runner claims. The version is a hash of the JSON Schema of each contract schema. The function of a refine or of a transform is not in the JSON Schema, so a change to it does not change the version.
+Before each claim, the runner reads `GET /health`. When its `contract` is not the `CONTRACT_VERSION` of the runner, the runner stops the claims, and the Dashboard says to restart the runner. The api reloads the contract after a checkout update, and the runner does not. An api that does not answer in 5 s, that answers with an error, or that sends no version, does not stop the claims. At the next try, when the two versions are the same, the stop clears and the runner claims. When the runner cannot read the version at the next try, it claims, and the stop stays until the claim gives a readable run or no run. The version is a hash of the JSON Schema of each contract schema. The function of a refine or of a transform is not in the JSON Schema, so a change to it does not change the version.
 
 ## The usage-limit pause
 
