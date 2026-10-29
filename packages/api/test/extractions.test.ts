@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { type Client, EXTRACTION_PAGE_MAX, EXTRACTION_QUESTION } from "@watchtower/contract";
@@ -861,6 +862,22 @@ describe("fix here", () => {
       await client.extractions.unfix(e.id);
       expect(await withdrawnAt(client, run.watchId)).toBeNull();
       expect((await call("POST", `/extractions/${e.id}/fixed`, { runId: run.id, sha })).status).toBe(409);
+    });
+
+    it("keeps the Fix here message whose turn the runner locked before the ack of the wakeup (WT-438)", async () => {
+      const { client, db, run, e } = await inWorktree();
+      await client.runs.update(run.id, { status: "waiting" });
+      await client.extractions.fixHere(e.id);
+      const [wakeup] = await chatReplies(client);
+      // The runner locks the turn of the wakeup, and acks it later in the turn.
+      await client.runs.update(run.id, { status: "running", wakeupId: wakeup!.id, runner: randomUUID() });
+      await client.extractions.unfix(e.id);
+      expect(await withdrawnAt(client, run.watchId)).toBeNull();
+      expect(await chatReplies(client)).toEqual([expect.objectContaining({ id: wakeup!.id })]);
+      await client.wakeups.ack(wakeup!.id);
+      expect(await withdrawnAt(client, run.watchId)).toBeNull();
+      const [row] = await db.select().from(wakeups).where(eq(wakeups.id, wakeup!.id));
+      expect(row).toMatchObject({ delivered: true });
     });
 
     it("changes no message for a Fix here from before fixMessageId", async () => {

@@ -216,7 +216,10 @@ async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionD
 
 // Withdraws the Fix here message while no chat-reply wakeup delivered it. A chat-reply wakeup of it with no ack
 // gets an ack with delivered false, so the runner does not pick it up. A message that an agent got stays. A
-// null messageId (a Fix here from before fixMessageId) changes no message.
+// chat-reply wakeup with no ack whose turn has the lock (a running run with that turnWakeupId) also counts as
+// delivered: the runner acks it later in the turn, and the agent gets the message. The global write lock
+// (ADR 0014) makes the check exact. An interrupted run keeps its turnWakeupId, so the check also needs the
+// status running. A null messageId (a Fix here from before fixMessageId) changes no message.
 async function withdrawFixMessage(tx: Store, messageId: string | null) {
   if (!messageId) return;
   const ofMessage = and(eq(wakeups.reason, "chat-reply"), eq(wakeups.refId, messageId));
@@ -228,6 +231,15 @@ async function withdrawFixMessage(tx: Store, messageId: string | null) {
       .limit(1),
   );
   if (delivered) return;
+  const locked = await first(
+    tx
+      .select({ id: wakeups.id })
+      .from(wakeups)
+      .innerJoin(runs, and(eq(runs.turnWakeupId, wakeups.id), eq(runs.status, "running")))
+      .where(and(ofMessage, isNull(wakeups.ackedAt)))
+      .limit(1),
+  );
+  if (locked) return;
   const at = now();
   await tx.update(wakeups).set({ ackedAt: at, delivered: false }).where(and(ofMessage, isNull(wakeups.ackedAt)));
   await tx.update(messages).set({ withdrawnAt: at }).where(and(eq(messages.id, messageId), isNull(messages.withdrawnAt)));
@@ -464,7 +476,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
     })
     // Back to unfiled: the fix did not come, so the fixing extraction is unfiled again. File, Drop and Fix
     // here then work again, and a late fix_extraction gets 409. The Fix here message is withdrawn while no
-    // agent has it (withdrawFixMessage). 409 for each status other than fixing, also for a repeat call. 409
+    // agent has it and no turn of it has the lock (withdrawFixMessage). 409 for each status other than fixing, also for a repeat call. 409
     // on a done watch: a done watch has no unfiled extraction. The user reopens it first.
     .post("/:id/unfix", async (c) => {
       const row = await db.write(async (tx) => {
