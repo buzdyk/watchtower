@@ -932,8 +932,10 @@ export function createRunner({
       prompt = answersPrompt(await batchQuestions(r.id, wakeups));
     } else {
       prompt = await resumePrompt(client, wakeup, questionOpen);
-      // A run with another open question waits for that answer too: its answer turn gets all the answers.
-      if (CUT.has(wakeup.reason) && !asked && answered.length > 0) {
+      // A run with another open question waits for that answer too: its answer turn gets all the answers. A
+      // restart turn that leaves the run waiting, for example of a chat turn on a waiting run, keeps the answers
+      // pending too: the answer turn after it gets them.
+      if (CUT.has(wakeup.reason) && !keepWaiting && answered.length > 0) {
         wakeups = [wakeup, ...answered];
         prompt = [prompt, answersPrompt(await batchQuestions(r.id, answered))].join("\n\n");
       }
