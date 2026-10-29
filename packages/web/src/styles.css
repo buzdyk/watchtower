@@ -617,6 +617,23 @@ a {
   color: var(--muted);
 }
 
+.working-heartbeat {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+/* A dashed border, so the card does not read as a message. */
+.message-working {
+  margin-bottom: var(--space-4);
+  border-style: dashed;
+  box-shadow: none;
+}
+
+.message-working .message-text {
+  color: var(--muted);
+}
+
 .badge {
   display: inline-block;
   padding: 0 var(--space-2);
@@ -907,6 +924,22 @@ button.box-toggle {
 
 button.box-toggle:hover,
 button.box-toggle:focus-visible {
+  color: var(--text);
+}
+
+button.copy-button {
+  flex-shrink: 0;
+  padding: var(--space-1);
+  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) auto;
+  color: var(--muted);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+}
+
+button.copy-button:hover,
+button.copy-button:focus-visible {
   color: var(--text);
 }
 

@@ -26,6 +26,7 @@ import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { Markdown } from "../components/Markdown.tsx";
+import { CopyButton } from "../components/CopyButton.tsx";
 import { PrIconLink } from "../components/IconLinks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { formatDate } from "../time.ts";
@@ -38,7 +39,7 @@ import { DraftPanel, loadDraft } from "./Draft.tsx";
 import { AskList } from "./Asks.tsx";
 import { ExtractionList, unfiledCount } from "./Extractions.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
-import { RunCard } from "./RunCard.tsx";
+import { AgentWorking, RunCard } from "./RunCard.tsx";
 import { loadPickFacts, SuggestionList, type PickFacts } from "./Suggestions.tsx";
 
 // The prompt of a run is the first user message of the run.
@@ -387,6 +388,7 @@ function WatchChat({ watchId }: { watchId: string }) {
               onSent={sent}
             />
           ))}
+        {state.data && <AgentWorking run={state.data.watch.runs.at(-1)} />}
         {state.data && (
           <ChatLog
             idPrefix={id}
@@ -1334,6 +1336,7 @@ function UserMessage({ text, createdAt, withdrawn = false }: { text: string; cre
         <span>You</span>
         <time dateTime={createdAt}>{formatDate(createdAt)}</time>
         {withdrawn && <span className="badge">withdrawn</span>}
+        <CopyButton text={text.trim()} />
       </p>
       <p className="message-text">{text.trim()}</p>
     </article>
@@ -1468,6 +1471,7 @@ function AgentMessage({ message }: { message: Message }) {
       <p className="card-meta">
         <span>{message.subagent?.label ?? "Agent"}</span>
         <time dateTime={message.createdAt}>{formatDate(message.createdAt)}</time>
+        <CopyButton text={message.text} />
       </p>
       <Markdown text={message.text} />
     </article>
