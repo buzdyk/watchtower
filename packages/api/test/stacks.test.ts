@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, type RunnerTask, type RunnerTestCase, vi } from "vitest";
 import { INTERRUPT_LIMIT, type Client, type PutRunStack } from "@watchtower/contract";
 import { setup, startRun, syncTodo } from "./helpers.ts";
 
@@ -26,6 +26,14 @@ async function endWatch(client: Client, run: { id: string; watchId: string }) {
 }
 
 describe("run stacks", () => {
+  // 15_000 is the testTimeout of vitest.config.ts.
+  it("gives only the test that serves 65536 runs a 120 s timeout", ({ task }) => {
+    const tests = (t: RunnerTask): RunnerTestCase[] => (t.type === "suite" ? t.tasks.flatMap(tests) : t.type === "test" ? [t] : []);
+    expect(tests(task.suite!).filter((t) => t.timeout !== 15_000).map((t) => [t.name, t.timeout])).toEqual([
+      ["serves the stacks of more than 65535 runs", 120_000],
+    ]);
+  });
+
   it("stores a report for a run with a worktree, with the time of the api", async () => {
     const { call, client } = await setup();
     const run = await worktreeRun(client);
@@ -313,6 +321,8 @@ describe("run stacks", () => {
   });
 
   // Postgres takes at most 65535 parameters in one statement.
+  // The test inserts 65535 runs, and two routes each send a body of 65536 runs. In a full run on a
+  // loaded host, this can take more than 60 s.
   it("serves the stacks of more than 65535 runs", async () => {
     const { call, db, client } = await setup();
     const first = await worktreeRun(client);
@@ -332,7 +342,7 @@ describe("run stacks", () => {
     expect(watch.status).toBe(200);
     expect(watch.body.runs).toHaveLength(65536);
     expect(watch.body.runs.at(-1)).toMatchObject({ id: first.id, stack });
-  }, 60_000);
+  }, 120_000);
 
   it("has no route that takes a project name or acts on a stack", async () => {
     const { call, client } = await setup();
