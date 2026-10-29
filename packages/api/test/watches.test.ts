@@ -547,6 +547,14 @@ describe("mark a watch done on the merge of its PR", () => {
     expect((await call("POST", `/watches/${watch.id}/merged`, { prUrl: "https://example.com/9", mergedAt })).status).toBe(400);
   });
 
+  it("rejects a mergedAt in the year 0000, which Postgres does not store, and leaves the watch open", async () => {
+    const { call, client, watch, run } = await withPr();
+    // The run is done: a merge with a valid mergedAt ends the watch.
+    await client.runs.update(run.id, { status: "done" });
+    expect((await call("POST", `/watches/${watch.id}/merged`, { prUrl: pr, mergedAt: "0000-01-01T00:00:00Z" })).status).toBe(400);
+    expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: pr, prMergedAt: null, mergeDoneAt: null, doneAt: null });
+  });
+
   it("clears prMergedAt and mergeDoneAt on a new PR, so the merge of the new PR can end the watch", async () => {
     const { client, watch, run } = await withPr();
     await client.runs.update(run.id, { status: "done" });
@@ -796,6 +804,35 @@ describe("set the PR of a watch", () => {
       prUrl: other,
       prOpenedAt: "2026-10-26T11:00:00.000Z",
     });
+  });
+
+  it("writes openedAt as the time of a new PR, and keeps the time for the same PR again with or without openedAt", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-26T10:00:00.000Z"));
+    const { client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    const openedAt = "2026-10-20T08:30:00.000Z";
+    expect(await client.watches.setPr(watch.id, { prUrl: pr, openedAt })).toMatchObject({ prUrl: pr, prOpenedAt: openedAt });
+    vi.setSystemTime(new Date("2026-10-26T11:00:00.000Z"));
+    expect(await client.watches.setPr(watch.id, { prUrl: pr })).toMatchObject({ prOpenedAt: openedAt });
+    expect(await client.watches.setPr(watch.id, { prUrl: pr, openedAt: "2026-10-21T08:30:00.000Z" })).toMatchObject({
+      prOpenedAt: openedAt,
+    });
+    expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: pr, prOpenedAt: openedAt });
+  });
+
+  it("rejects an openedAt that is not a timestamp", async () => {
+    const { call, client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    expect((await call("POST", `/watches/${watch.id}/pr`, { prUrl: pr, openedAt: "yesterday" })).status).toBe(400);
+    expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: null, prOpenedAt: null });
+  });
+
+  it("rejects an openedAt in the year 0000, which Postgres does not store", async () => {
+    const { call, client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    expect((await call("POST", `/watches/${watch.id}/pr`, { prUrl: pr, openedAt: "0000-01-01T00:00:00Z" })).status).toBe(400);
+    expect(await client.watches.get(watch.id)).toMatchObject({ prUrl: null, prOpenedAt: null });
   });
 
   it("sets the PR of a done watch, and the Done list gives it", async () => {

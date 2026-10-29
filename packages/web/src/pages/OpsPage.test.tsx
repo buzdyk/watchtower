@@ -267,15 +267,71 @@ describe("ops page", () => {
 
   it("keeps the error of a failed start when a load shows only the op from before the press", async () => {
     const user = userEvent.setup();
-    let state = ops({ last: { runner: op({ opsAction: "runner", createdAt: ago(60_000) }), pull: null, up: null } });
+    const createdAt = ago(60_000);
+    let state = ops({ last: { runner: op({ opsAction: "runner", createdAt }), pull: null, up: null } });
     renderApp(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), "/ops");
     const [runner] = await buttons();
     await user.click(runner!);
     expect(await within(page()).findByRole("alert")).toHaveTextContent("Could not start the op: network down");
-    state = ops({ last: { runner: op({ opsAction: "runner", summary: "Loaded again.", createdAt: ago(60_000) }), pull: null, up: null } });
+    state = ops({ last: { runner: op({ opsAction: "runner", summary: "Loaded again.", createdAt }), pull: null, up: null } });
     await act(async () => changes.change("runs"));
     expect(await within(card("Restart the runner")).findByText("Loaded again.")).toBeInTheDocument();
     expect(within(page()).getByRole("alert")).toHaveTextContent("Could not start the op: network down");
+  });
+
+  it("keeps the error of a failed start when the card showed no op and a load shows no op", async () => {
+    const user = userEvent.setup();
+    let state = ops();
+    renderApp(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), "/ops");
+    const [runner] = await buttons();
+    await user.click(runner!);
+    expect(await within(page()).findByRole("alert")).toHaveTextContent("Could not start the op: network down");
+    state = ops({ last: { runner: null, pull: op({ summary: "Loaded again." }), up: null } });
+    await act(async () => changes.change("runs"));
+    expect(await within(card("Pull main")).findByText("Loaded again.")).toBeInTheDocument();
+    expect(within(card("Restart the runner")).getByText("No op yet.")).toBeInTheDocument();
+    expect(within(page()).getByRole("alert")).toHaveTextContent("Could not start the op: network down");
+  });
+
+  it("removes the error of a failed start when the card showed no op and a load shows an op of that action", async () => {
+    const user = userEvent.setup();
+    let state = ops();
+    renderApp(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), "/ops");
+    const [runner] = await buttons();
+    await user.click(runner!);
+    expect(await within(page()).findByRole("alert")).toHaveTextContent("Could not start the op: network down");
+    // The server time of the op is before the browser time of the press: the check does not use the browser clock.
+    state = ops({ last: { runner: op({ opsAction: "runner", status: "running", createdAt: ago(60_000) }), pull: null, up: null } });
+    await act(async () => changes.change("runs"));
+    expect(await within(card("Restart the runner")).findByText("running")).toBeInTheDocument();
+    expect(within(page()).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["behind", -10 * 60_000],
+    ["ahead of", 10 * 60_000],
+  ])("compares server times only, when the browser clock runs %s the server clock", async (_, skew) => {
+    const server = Date.parse("2026-10-20T10:00:00.000Z");
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(server + skew);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    // The supervisor staleness check uses the browser clock, so the report time comes from that clock.
+    const supervisor = { pid: 42, reportedAt: ago(30_000) };
+    const shown = op({ opsAction: "runner", createdAt: new Date(server - 60_000).toISOString() });
+    let state = ops({ supervisor, last: { runner: shown, pull: null, up: null } });
+    renderApp(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), "/ops");
+    const [runner] = await buttons();
+    await user.click(runner!);
+    expect(await within(page()).findByRole("alert")).toHaveTextContent("Could not start the op: network down");
+    state = ops({ supervisor, last: { runner: { ...shown, summary: "Loaded again." }, pull: null, up: null } });
+    await act(async () => changes.change("runs"));
+    expect(await within(card("Restart the runner")).findByText("Loaded again.")).toBeInTheDocument();
+    expect(within(page()).getByRole("alert")).toHaveTextContent("Could not start the op: network down");
+    const next = op({ id: "op2", opsAction: "runner", status: "running", createdAt: new Date(server).toISOString() });
+    state = ops({ supervisor, last: { runner: next, pull: null, up: null } });
+    await act(async () => changes.change("runs"));
+    expect(await within(card("Restart the runner")).findByText("running")).toBeInTheDocument();
+    expect(within(page()).queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("loads again on a change of the supervisor report", async () => {

@@ -37,7 +37,7 @@ import { contractReader } from "./contract-check.ts";
 import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
 import type { ChangeStream } from "./events.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
-import type { GitHubPort, PrState } from "./github.ts";
+import type { GitHubPort, OpenPr, PrState } from "./github.ts";
 import { createBranchFiles } from "./branch-files.ts";
 import { createHints } from "./hints.ts";
 import type { JevPort } from "./jev.ts";
@@ -59,7 +59,7 @@ import {
   withIssueLine,
   withUserMessage,
 } from "./prompts.ts";
-import { masked, secretValues, sessionEnv } from "./session-env.ts";
+import { masked, secretValues, sessionEnv } from "./run-env.ts";
 import { branchFilesOf, createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
 import { createSync } from "./sync.ts";
@@ -1261,16 +1261,18 @@ export function createRunner({
   }
 
   // Queues one handoff run for each PR of the watch. A handoff run active at or after prOpenedAt (its
-  // updatedAt) is for that PR, in any status. An update of an earlier handoff run, or a link of an issue, moves
-  // updatedAt: the user then starts the handoff run. A merged PR gets none. A failed queue logs one line, and the
-  // dev run stays done. turnPrUrl: the PR that open_pr gave in the turn, also when the write to the run failed.
+  // updatedAt) is for that PR, in each status but failed. prOpenedAt is the open time on GitHub, so a handoff run
+  // that failed before the watch took the PR can be later than it: a failed handoff run does not count. An
+  // update of an earlier handoff run, or a link of an issue, moves updatedAt: the user then starts the handoff
+  // run. A merged PR gets none. A failed queue logs one line, and the dev run stays done. turnPrUrl: the PR that
+  // open_pr gave in the turn, also when the write to the run failed.
   async function queueHandoff(r: Working, turnPrUrl: string | undefined): Promise<void> {
     try {
       const watch = await client.watches.get(r.watchId);
       const prUrl = turnPrUrl ?? watch.runs.find((x) => x.id === r.id)?.prUrl;
       if (!prUrl || !watch.prUrl || !watch.prOpenedAt || watch.prMergedAt || !samePr(prUrl, watch.prUrl)) return;
       const opened = Date.parse(watch.prOpenedAt);
-      if (watch.runs.some((x) => x.kind === "handoff" && Date.parse(x.updatedAt) >= opened)) return;
+      if (watch.runs.some((x) => x.kind === "handoff" && x.status !== "failed" && Date.parse(x.updatedAt) >= opened)) return;
       // A hand back in an earlier turn of the run left the issue in Scoping: the run did not finish the issue.
       if (r.issue && (await linear.getIssue(r.issue)).status === "Scoping") return;
       const queued = await client.runs.create({ watchId: r.watchId, kind: "handoff" });
@@ -1710,14 +1712,15 @@ export function createRunner({
 
   // The open PR of the branch, when it is the PR of the watch. A watch with no PR takes the open PR of the
   // branch, for example a PR that a user opened. Throws when the branch has no open PR, or another one.
+  // The watch takes the time that the PR opened on GitHub, not the time of the run.
   // After a rename or a move of the repo, gh gives the PR a new URL. The run works on that URL, and the watch
   // keeps its URL and the time of the open: GitHub redirects the old URL.
-  async function watchPr(watchId: string, cwd: string, branch: string): Promise<{ url: string; base: string }> {
+  async function watchPr(watchId: string, cwd: string, branch: string): Promise<OpenPr> {
     const open = await github.findOpenPr({ cwd, branch });
     if (!open) throw new Error(`${branch} has no open PR.`);
     const { prUrl } = await client.watches.get(watchId);
     if (!prUrl) {
-      await client.watches.setPr(watchId, { prUrl: open.url });
+      await client.watches.setPr(watchId, { prUrl: open.url, openedAt: open.createdAt });
       return open;
     }
     if (!samePr(open.url, prUrl)) throw new Error(`The open PR of ${branch} changed from ${prUrl} to ${open.url}.`);

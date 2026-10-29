@@ -190,8 +190,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // issue store has no row for the key. 409 when the watch is done, has another issue or is an ops watch,
       // or when the issue is closed or has a watch that is not done or an active run.
       link: (watchId: string, input: s.LinkWatch) => call("POST", `/watches/${id(watchId)}/issue`, s.Watch, input),
-      // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt. A new PR also sets
-      // prMergedAt and mergeDoneAt back to null. A new URL of the same PR, and the same URL again, keep them.
+      // Sets the pull request of the watch. A new URL replaces the PR and prOpenedAt: openedAt, else the time
+      // of the call. A new PR also sets prMergedAt and mergeDoneAt back to null. A new URL of the same PR, and
+      // the same URL again, keep them.
       setPr: (watchId: string, input: s.SetWatchPr) => call("POST", `/watches/${id(watchId)}/pr`, s.Watch, input),
       // The runner saw the merge of the PR at prUrl. Sets prMergedAt, and marks the watch done after the
       // checks of Mark done. blocked: the check that failed. The merge marks a watch done only once. When
