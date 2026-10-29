@@ -707,6 +707,20 @@ export const Issue = z.object({
   blockers: z.array(IssueBlocker),
 });
 
+// A comma list of IssueKey, for example "WT-1,WT-2". Parsed as the status of ExtractionListQuery.
+const IssueKeyList = z
+  .string()
+  .transform((value) => value.split(","))
+  .pipe(z.array(IssueKey).min(1));
+
+// GET /issues. status and keys both apply. keys: only the rows of these keys. A key without a row is not in the
+// result. No filter gives all the rows.
+export const IssueListQuery = z.object({ status: z.string().optional(), keys: IssueKeyList.optional() });
+
+// GET /watches, newest first. issue and issues both apply. issues: only the watches of these issues, in any state.
+// No filter gives all the watches.
+export const WatchListQuery = z.object({ issue: IssueKey.optional(), issues: IssueKeyList.optional() });
+
 // The Linear statuses of a closed issue. An issue in another status is closed when it has a closedAt: a team can
 // name its own completed status, for example "Released".
 export const CLOSED_STATUSES = ["Done", "Canceled", "Duplicate"];

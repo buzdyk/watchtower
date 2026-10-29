@@ -188,6 +188,39 @@ describe("suggestion cards", () => {
     expect(within(c).queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("reads only the issues and the watches of the suggested keys, each key once", async () => {
+    const stored = [issue({ key: "WT-20", title: "Prove runs", status: "Todo" }), issue({ key: "WT-7", title: "Sync", status: "Backlog" })];
+    const client = page(
+      [
+        suggestion({
+          items: [
+            { issue: "WT-20", summary: "It unblocks the proofs in runs." },
+            { issue: "WT-7", summary: "It is the next step." },
+          ],
+        }),
+        suggestion({ id: "s2", items: [{ issue: "WT-20", summary: "It is still the next step." }], createdAt: "2026-10-20T10:03:00.000Z" }),
+      ],
+      {
+        // The api filters: only the rows of the keys.
+        issues: async ({ keys } = {}) => (keys ? stored.filter((i) => keys.includes(i.key)) : stored),
+        watches: async ({ issues } = {}) =>
+          [watch({ id: "w5", issue: "WT-20" }), watch({ id: "w6", issue: "WT-30" })].filter((w) => !issues || issues.includes(w.issue!)),
+      },
+    );
+    const sync = await card("WT-7");
+    expect(await within(sync).findByText("Sync")).toBeInTheDocument();
+    expect(within(sync).getByText("Backlog")).toBeInTheDocument();
+    const prove = (await screen.findAllByRole("article", { name: "WT-20 suggestion" }))[0]!;
+    expect(within(prove).getByText("Prove runs")).toBeInTheDocument();
+    expect(within(prove).getByText("Todo")).toBeInTheDocument();
+    expect(within(prove).getByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute("href", "/watches/w5");
+    // The read of the cards has the keys. The titles next to the issue keys of the app read all the issues with no
+    // params: that read is not the read of the cards.
+    expect(client.issues.list).toHaveBeenCalledWith({ keys: ["WT-20", "WT-7"] });
+    expect(client.issues.list.mock.calls.filter(([params]) => params !== undefined)).toEqual([[{ keys: ["WT-20", "WT-7"] }]]);
+    expect(client.watches.list.mock.calls).toEqual([[{ issues: ["WT-20", "WT-7"] }]]);
+  });
+
   it("starts a watch when each watch of the issue is done", async () => {
     page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo" })],

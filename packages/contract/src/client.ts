@@ -177,7 +177,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       create: (input: s.CreateWatch, options?: RequestOptions) =>
         call("POST", "/watches", s.StartedWatch, input, options),
       // Newest first.
-      list: (params: { issue?: string } = {}) => call("GET", `/watches${query(params)}`, z.array(s.Watch)),
+      // See WatchListQuery. An empty issues sends no issues, as no issues does: the api gives the watches of all
+      // the issues.
+      list: ({ issues = [], ...params }: { issue?: string; issues?: string[] } = {}) =>
+        call("GET", `/watches${query({ ...params, issues: issues.join(",") || undefined })}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
       // The user ends the watch. 409 while a run of the watch is queued, running, waiting or interrupted, a
       // question of one of its runs is open, a review of one of its runs has a finding with no answer, a message
@@ -333,7 +336,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     issues: {
       // Writes the issues that are new or have a newer updatedAt, and returns the rows it wrote.
       upsert: (issues: s.UpsertIssue[]) => call("PUT", "/issues", z.array(s.Issue), issues),
-      list: (params: { status?: string } = {}) => call("GET", `/issues${query(params)}`, z.array(s.Issue)),
+      // See IssueListQuery. An empty keys sends no keys, as no keys does: the api gives all the rows.
+      list: ({ keys = [], ...params }: { status?: string; keys?: string[] } = {}) =>
+        call("GET", `/issues${query({ ...params, keys: keys.join(",") || undefined })}`, z.array(s.Issue)),
       // One synced issue. The key is an IssueKey: a key that is not valid gives 400. 404 when the store
       // has no row for the key.
       get: (key: string) => call("GET", `/issues/${id(key)}`, s.Issue),

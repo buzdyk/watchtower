@@ -50,6 +50,36 @@ describe("watches", () => {
     expect(run).toMatchObject({ issue: "WT-1", kind: "scoping", prompt: "Keep it small" });
   });
 
+  it("lists only the watches of the issues, in any state, newest first, with the issue filter too", async () => {
+    const { client, call } = await setup();
+    const done = await client.watches.create({ prompt: "", issue: "WT-1" });
+    await client.runs.update(done.run.id, { status: "done" });
+    await client.watches.done(done.watch.id);
+    const open = await client.watches.create({ prompt: "", issue: "WT-1" });
+    const other = await client.watches.create({ prompt: "", issue: "WT-2" });
+    const outside = await client.watches.create({ prompt: "", issue: "WT-3" });
+    const chat = await client.watches.create({ prompt: "Look into the logs", issue: null });
+    const ids = (rows: { id: string }[]) => rows.map((w) => w.id);
+
+    expect(ids(await client.watches.list({ issues: ["WT-1", "WT-2", "WT-9"] }))).toEqual([
+      other.watch.id,
+      open.watch.id,
+      done.watch.id,
+    ]);
+    expect(ids(await client.watches.list({ issues: ["WT-2", "WT-3"], issue: "WT-3" }))).toEqual([outside.watch.id]);
+    expect(ids(await client.watches.list())).toEqual([
+      chat.watch.id,
+      outside.watch.id,
+      other.watch.id,
+      open.watch.id,
+      done.watch.id,
+    ]);
+    expect(ids((await call("GET", "/watches?issues=WT-2")).body)).toEqual([other.watch.id]);
+    for (const query of ["issues=", "issues=WT-1,", "issues=WT-1,nope"]) {
+      expect((await call("GET", `/watches?${query}`)).status, query).toBe(400);
+    }
+  });
+
   it("returns 400 on the prompt without an issue key and a prompt", async () => {
     const { call, client } = await setup();
     const { status, body } = await call("POST", "/watches", { prompt: "  ", issue: null });

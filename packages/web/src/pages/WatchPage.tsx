@@ -1266,7 +1266,7 @@ async function loadChat(
   const [watch, messages] = await Promise.all([client.watches.get(watchId), client.watches.messages(watchId)]);
   const [perRun, loaded] = await Promise.all([
     Promise.all(watch.runs.map((run) => runEntries(client, run))),
-    watch.suggestions.length ? loadPickFacts(client).catch(() => undefined) : null,
+    watch.suggestions.length ? loadPickFacts(client, suggestedKeys(watch.suggestions)).catch(() => undefined) : null,
   ]);
   const facts = loaded === undefined ? last() : loaded;
   const factsFailed = loaded === undefined;
@@ -1277,6 +1277,11 @@ async function loadChat(
   ];
   // Newest first. The reverse of the oldest-first sort keeps entries with the same time in reverse order too.
   return { watch, entries: entries.toSorted((a, b) => at(a).localeCompare(at(b))).reverse(), facts, factsFailed };
+}
+
+// The keys of the cards of all the lists, each key once.
+function suggestedKeys(suggestions: Suggestion[]): string[] {
+  return [...new Set(suggestions.flatMap((s) => s.items.map((item) => item.issue)))];
 }
 
 async function runEntries(client: WebClient, run: Run): Promise<Entry[]> {

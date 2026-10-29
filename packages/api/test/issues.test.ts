@@ -39,6 +39,25 @@ describe("issues", () => {
     expect((await client.issues.list({ status: "Duplicate" }))[0]?.closedAt).toBe("2026-10-03T00:00:00.000Z");
   });
 
+  it("lists only the rows of the keys, in the order of the full list, with the status filter too", async () => {
+    const { client, call } = await setup();
+    await client.issues.upsert([
+      issueInput({ key: "WT-1", updatedAt: "2026-10-01T00:00:00.000Z" }),
+      issueInput({ key: "WT-2", status: "Done", updatedAt: "2026-10-02T00:00:00.000Z" }),
+      issueInput({ key: "WT-3", updatedAt: "2026-10-03T00:00:00.000Z" }),
+    ]);
+    const keys = (rows: { key: string }[]) => rows.map((i) => i.key);
+
+    // WT-9 has no row, so it is not in the result.
+    expect(keys(await client.issues.list({ keys: ["WT-1", "WT-9", "WT-3"] }))).toEqual(["WT-3", "WT-1"]);
+    expect(keys(await client.issues.list({ keys: ["WT-1", "WT-2"], status: "Todo" }))).toEqual(["WT-1"]);
+    expect(keys(await client.issues.list())).toEqual(["WT-3", "WT-2", "WT-1"]);
+    expect(keys((await call("GET", "/issues?keys=WT-2")).body)).toEqual(["WT-2"]);
+    for (const query of ["keys=", "keys=WT-1,", "keys=WT-1,nope"]) {
+      expect((await call("GET", `/issues?${query}`)).status, query).toBe(400);
+    }
+  });
+
   it("writes an issue again when its updatedAt is newer", async () => {
     const { client } = await setup();
     await client.issues.upsert([issueInput()]);

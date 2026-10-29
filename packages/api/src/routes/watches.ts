@@ -13,6 +13,7 @@ import {
   SetWatchPr,
   StartWatchRun,
   Watch,
+  WatchListQuery,
   isClosed,
   samePr,
   unfiledBlock,
@@ -48,8 +49,6 @@ import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { active, insertRun, requireChatFits, selectRuns, toRun } from "./runs.ts";
 import { addSuggestion, listSuggestions } from "./suggestions.ts";
-
-const ListQuery = Watch.pick({ issue: true }).partial();
 
 export async function requireWatch(store: Reader, id: string): Promise<Watch> {
   const row = await first(store.select(fields(watches)).from(watches).where(eq(watches.id, id)).limit(1));
@@ -362,11 +361,11 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       return c.json(started satisfies StartedWatch, 201);
     })
     .get("/", async (c) => {
-      const { issue } = validate(ListQuery, c.req.query());
+      const { issue, issues } = validate(WatchListQuery, c.req.query());
       const rows = await db
         .select(fields(watches))
         .from(watches)
-        .where(issue ? eq(watches.issue, issue) : undefined)
+        .where(and(issue ? eq(watches.issue, issue) : undefined, issues ? inArray(watches.issue, issues) : undefined))
         .orderBy(desc(watches.createdAt), desc(watches.seq));
       return c.json(rows satisfies Watch[]);
     })

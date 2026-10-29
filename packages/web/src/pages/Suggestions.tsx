@@ -18,10 +18,11 @@ export type PickFacts = {
 
 let lastLoadId = 0;
 
-// Throws when the issues or the watches do not load.
-export async function loadPickFacts(client: WebClient): Promise<PickFacts> {
+// Reads only the issues and the watches of keys: the keys of the cards. Throws when the issues or the watches do
+// not load.
+export async function loadPickFacts(client: WebClient, keys: string[]): Promise<PickFacts> {
   const loadId = ++lastLoadId;
-  const [issues, watches] = await Promise.all([client.issues.list(), client.watches.list()]);
+  const [issues, watches] = await Promise.all([client.issues.list({ keys }), client.watches.list({ issues: keys })]);
   const openWatches = new Map<string, Watch>();
   const watchedIssues = new Set<string>();
   // Newest first, so the first watch of an issue is its newest.
