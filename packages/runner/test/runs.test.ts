@@ -156,6 +156,25 @@ describe("claim", () => {
     expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Progress");
   });
 
+  it.each(["Canceled", "Scoping", "Backlog", "Done", "In Review"])(
+    "fails an implementation run on an issue in %s, with no worktree and no status change",
+    async (status) => {
+      const { fake, runner, calls, linear, worktrees, runUpdates } = setup({
+        queue: [run({ kind: "implementation" })],
+        found: issue({ status }),
+      });
+      await runner.claim();
+      await runner.idle();
+      expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+      expect(linear.setStatus).not.toHaveBeenCalled();
+      expect(fake.runs.heartbeat).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+      expect(runUpdates()).toEqual([
+        ["run1", { status: "failed", error: `WT-12 has status ${status}. A dev run needs Todo or In Progress.` }],
+      ]);
+    },
+  );
+
   it.each(["In Progress", "In Review", "Done", "Backlog"])(
     "fails a run without a kind on an issue in %s",
     async (status) => {

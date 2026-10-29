@@ -546,6 +546,10 @@ export function createRunner({
         await startRun(r, { kind, prompt, cwd: worktrees.root, branch: null, worktree: null, epic }, stopBeats);
         return;
       }
+      // The API gates a dev run on its issue store, which can be up to one sync old. The live status decides.
+      if (kind === "implementation" && issue.status !== SCOPED_STATUS && issue.status !== "In Progress") {
+        throw new Error(`${issue.key} has status ${issue.status}. A dev run needs ${SCOPED_STATUS} or In Progress.`);
+      }
       const { base, heldBy } = await order.of(r, { atClaim: true });
       if (heldBy.length) {
         // Linear has two or more open blockers with a branch. The run waits in the queue again, and the claim
