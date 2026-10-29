@@ -3,7 +3,7 @@ import { type Client, OpsAction, type Run, type RunnerLease, type RunStackServic
 import { z } from "zod";
 import { changesSupervisor, commandText, type CheckoutFacts, type ExecuteResult, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
 import { unreadableLine } from "./runner.ts";
-import { maskStrings } from "./session-env.ts";
+import { maskStrings } from "./run-env.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
 
 export const OP_CHECK = "op_check";

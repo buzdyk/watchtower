@@ -2,7 +2,7 @@ import { ExtractionAction, extractionDialog, type DialogMessage, type PendingExt
 import { z } from "zod";
 import extraction from "./jev-extraction.json" with { type: "json" };
 import routing from "./jev-routing.json" with { type: "json" };
-import { masked } from "./session-env.ts";
+import { masked } from "./run-env.ts";
 
 // Jev (TypeSafe) is a judgment model: it gets a state and typed questions, and it gives
 // probabilities. The routing schema is a copy of schemas/v3/routing.json of the routing spike (WT-22).
