@@ -86,10 +86,11 @@ in the queue of the fetches, and the skip reports after them. The background nev
 fast-forwards. After the fetch, the skip reads the branch and the changes to tracked files again,
 and their blocker is the reason. With no such blocker, a checkout at `origin/<base>` is current.
 While the background skip runs, an update starts no fast-forward. The next update after the skip
-reads the checkout again. When no local blocker stops the fast-forward, or a read of the local blockers fails,
-the update fetches `origin/<base>` first and then reads the checkout. A fetch moves only refs. A
-skip says how many commits of `origin/<base>` the checkout does not have, as of this fetch. After
-a failed fetch, the skip has no count, and its reason gives the error of the fetch.
+reads the checkout again. When no local blocker stops the fast-forward, or a read of the local
+blockers fails, the update fetches `origin/<base>` first and then reads the checkout. A fetch
+moves only refs. A skip says how many commits of `origin/<base>` the checkout does not have, as of
+this fetch. After a failed fetch, the skip has no count, and its reason gives the error of the
+fetch.
 
 An update moves only files. It does not restart the runner or a compose stack. A restart stays
 manual until the runner recovers the runs that a restart stops (WT-32).
