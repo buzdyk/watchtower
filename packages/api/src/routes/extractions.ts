@@ -476,8 +476,9 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
     })
     // Back to unfiled: the fix did not come, so the fixing extraction is unfiled again. File, Drop and Fix
     // here then work again, and a late fix_extraction gets 409. The Fix here message is withdrawn while no
-    // agent has it and no turn of it has the lock (withdrawFixMessage). 409 for each status other than fixing, also for a repeat call. 409
-    // on a done watch: a done watch has no unfiled extraction. The user reopens it first.
+    // agent has it and no turn of it has the lock (withdrawFixMessage). 409 for each status other than
+    // fixing, also for a repeat call. 409 on a done watch: a done watch has no unfiled extraction. The user
+    // reopens it first.
     .post("/:id/unfix", async (c) => {
       const row = await db.write(async (tx) => {
         const extraction = await requireExtraction(tx, c.req.param("id"));
