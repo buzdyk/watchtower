@@ -980,6 +980,39 @@ describe("wakeups", () => {
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
+  it("says that the chat turn of a waiting run failed when the agent replied before the error", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield assistant([{ type: "text", text: "Because X." }]);
+      throw new Error("overloaded");
+    });
+    openQuestion(fake);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.addMessage.mock.calls).toEqual([
+      ["run1", { text: "Because X.", subagent: null }],
+      ["run1", { text: "The turn of the agent failed: Error: overloaded. It still waits for your answer." }],
+    ]);
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+  });
+
+  // A subagent text is not a reply of the agent.
+  it("says that the agent could not reply when only a subagent wrote before the error", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield assistant([{ type: "text", text: "Looking." }], "toolu_1");
+      throw new Error("overloaded");
+    });
+    openQuestion(fake);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", {
+      text: "The agent could not reply: Error: overloaded. It still waits for your answer.",
+    });
+  });
+
   // A run without an issue has no draft, so it waits for an answer also with no question open.
   it("says that a run without an issue still waits for the answer when its chat turn fails with no question open", async () => {
     const { fake, runner } = setup(async function* () {

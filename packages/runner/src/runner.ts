@@ -247,6 +247,12 @@ function holders(r: Blocked["run"], runs: readonly Run[]): string | null {
   return held.length ? held.join(",") : null;
 }
 
+// The start of the chat note of a failed turn. A turn that put text of the agent in the chat replied, so the
+// note does not say that the agent could not reply.
+function failedTurn(replied: boolean): string {
+  return replied ? "The turn of the agent failed" : "The agent could not reply";
+}
+
 const SERVER = "watchtower";
 // The wakeups that start no agent turn.
 const NO_TURN = new Set<string>(["scoping-complete", "file-extraction"]);
@@ -1211,6 +1217,8 @@ export function createRunner({
     let error: string | null = null;
     // True when the agent did not start: the handoff or merge run has no PR to work on.
     let notStarted = false;
+    // True when the chat has text of the agent from this turn. Text of a subagent does not count.
+    let replied = false;
     // A turn in the primary checkout waits for an update that runs, and no update starts during the turn.
     const inCheckout = cwd === worktrees.root;
     if (inCheckout) inRoot.add(r.id);
@@ -1353,7 +1361,12 @@ export function createRunner({
           const text = masked(assistantText(message), env);
           const subagent = subagentOf(subagents, message);
           // The chat is the chat of the watch of the run.
-          if (text) await client.runs.addMessage(r.id, { text, subagent }).catch((err) => log(`message ${r.id}: ${err}`));
+          if (text) {
+            await client.runs.addMessage(r.id, { text, subagent }).then(
+              () => (replied ||= message.parent_tool_use_id === null),
+              (err) => log(`message ${r.id}: ${err}`),
+            );
+          }
         } else if (message.type === "result") {
           const failed = resultError(message);
           error = failed === null ? null : masked(failed, env);
@@ -1402,13 +1415,13 @@ export function createRunner({
     if (keepWaiting && !tools.handedBack()) {
       if (error) {
         log(`chat turn of run ${r.id}: ${error}. The run waits for its answer again.`);
-        // The user sees in the chat that the agent did not reply, and what the run waits for. A scoping run on
+        // The user sees in the chat that the turn failed, and what the run waits for. A scoping run on
         // an issue can wait for the publish of its draft, with no question open, or for the turn of an answer.
         const asking =
           !(scoping && r.issue) ||
           (await client.questions.list({ runId: r.id, status: "open" }).then((q) => q.length > 0, () => true));
         const wait = asking ? " It still waits for your answer." : await draftWait(r.issue!, r.id);
-        const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.${wait}`, env);
+        const text = masked(`${failedTurn(replied)}: ${error.replace(/\.+$/, "")}.${wait}`, env);
         await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
       }
       return { outcome: "waiting", error: null, asked: false };
@@ -1424,12 +1437,12 @@ export function createRunner({
     // The chat turn did not fix the failed run: it opened no PR and did not hand back. A failed open_pr
     // call gives its own error below. A chat turn does not fix a failed handoff or merge run.
     const fixed = r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null);
-    // The new error goes to the log and to the chat, so the user sees that the agent did not reply.
+    // The new error goes to the log and to the chat, so the user sees that the turn failed.
     if (failed && (r.kind === "implementation" || onPr) && !fixed) {
       if (error) {
         const said = error.replace(/\.+$/, "");
         log(`turn of run ${r.id}: ${said}. The run stays failed with its earlier error.`);
-        const text = masked(`The agent could not reply: ${said}.`, env);
+        const text = masked(`${failedTurn(replied)}: ${said}.`, env);
         await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
       }
       return { outcome: "failed", error: failed.error, asked: false };
