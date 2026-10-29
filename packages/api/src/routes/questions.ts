@@ -58,8 +58,7 @@ export function questionRoutes(db: Api) {
         if (before) return { row: before, repeat: true };
         const at = now();
         const run = await requireRun(tx, input.runId);
-        // The watch lock comes before the write of the watch, as in a link of an issue. In the opposite order the
-        // two requests can deadlock.
+        // The watch lock comes before the read of the issue: a link of an issue waits for the commit of the question.
         const issue = await watchIssue(tx, run);
         // The run status stays: the agent asks during a turn, and the runner sets the run waiting after the turn.
         // Until then an answer's change to running gets 409, and no second turn starts on the session.

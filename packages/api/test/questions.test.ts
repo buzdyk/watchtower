@@ -413,7 +413,8 @@ describe("ADR link", () => {
   });
 });
 
-// A create of a question and a link of an issue lock the watch row before they read its issue or write a run.
+// A create of a question locks the watch row before it reads the issue. A link of an issue locks it before it
+// writes the runs and the questions.
 // PGlite has one connection and cannot run the race, so each test reads pg_locks in the transaction just before
 // the write to questions or runs. A `for update` holds a RowShareLock on watches; a plain select and the update
 // of the watch do not. An insert that refers to the watch (a run, a message) also takes a RowShareLock for the
