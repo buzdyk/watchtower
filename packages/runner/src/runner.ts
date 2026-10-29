@@ -498,7 +498,7 @@ export function createRunner({
       const issue = await linear.getIssue(r.issue);
       if (r.kind === "handoff") {
         // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
-        const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
+        const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch });
         const { url: prUrl } = await watchPr(r.watchId, cwd, issue.branch);
         const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);
         await startRun(r, { kind: "handoff", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl }, stopBeats);
@@ -507,7 +507,7 @@ export function createRunner({
       if (r.kind === "merge") {
         // The run merges the base into the PR of the watch, in the worktree of the issue (ADR 0013).
         // The agent has no token, so the runner fetches the base for it. The issue stays in its status.
-        const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
+        const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch });
         const open = await watchPr(r.watchId, cwd, issue.branch);
         const baseError = mergeBaseError(open);
         if (baseError) throw new Error(baseError);
@@ -548,7 +548,7 @@ export function createRunner({
       await client.runs.update(r.id, { branch: issue.branch, base });
       // A run with one open blocker that has a branch is stacked on that branch. Its PR goes into that branch.
       const from = base ? { base: `origin/${base}` } : {};
-      const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch, ...from });
+      const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch, ...from });
       if (issue.status !== "In Progress") await linear.setStatus(issue.key, "In Progress");
       await startRun(r, { kind, prompt, cwd, branch: issue.branch, worktree: cwd, ...(base ? { base } : {}) }, stopBeats);
     } catch (err) {
@@ -1922,6 +1922,18 @@ export function createRunner({
     const next = fetching.then(() => github.fetch({ cwd }));
     fetching = next.catch(() => {});
     return next;
+  }
+
+  // make worktree fetches origin outside the queue of the fetches, so the runner fetches in the root through the
+  // queue first, and make skips its fetch. Only the fetch waits in the queue, not the install. A fetch that fails
+  // logs as the WARN line of the script, and make runs on the refs that it has.
+  async function ensureWorktree(input: { key: string; branch: string; base?: string }): Promise<string> {
+    try {
+      await fetchOrigin(worktrees.root);
+    } catch (err) {
+      log(`make worktree NAME=${input.key.toLowerCase()}: WARN: git fetch origin failed: ${masked(message(err), env)}`);
+    }
+    return worktrees.ensureWorktree({ ...input, fetched: true });
   }
 
   // Checks for open PRs that are behind origin/<prBase> in the background, at most once each mergeMs, and

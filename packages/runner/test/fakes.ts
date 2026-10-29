@@ -266,7 +266,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
 export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
   return {
     root: "/repo",
-    ensureWorktree: vi.fn(async (_input: { key: string; branch: string; base?: string }) => path),
+    ensureWorktree: vi.fn(async (_input: { key: string; branch: string; base?: string; fetched?: boolean }) => path),
   };
 }
 

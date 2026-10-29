@@ -18,7 +18,8 @@ export type WorktreePort = {
   // When a worktree under .worktrees/ of another name has the branch checked out, returns that
   // worktree. When the primary checkout or a worktree outside .worktrees/ has it, throws. base: the ref that a
   // new branch starts from, by default origin/<base> of the runner. An existing branch keeps its base.
-  ensureWorktree: (input: { key: string; branch: string; base?: string }) => Promise<string>;
+  // fetched: the caller fetched origin, so make gets WORKTREE_SKIP_FETCH=1 and does not fetch.
+  ensureWorktree: (input: { key: string; branch: string; base?: string; fetched?: boolean }) => Promise<string>;
 };
 
 const execFileAsync: ExecFn = promisify(execFile);
@@ -60,13 +61,15 @@ export function createWorktrees({
   // worktrees do not use. Two makes at the same time can collide, so they run in sequence.
   let queue: Promise<unknown> = Promise.resolve();
 
-  async function runMake(name: string, path: string, branch: string, from: string): Promise<string> {
+  async function runMake(name: string, path: string, branch: string, from: string, fetched: boolean): Promise<string> {
     let stdout: string;
     let stderr: string;
     try {
+      // WORKTREE_SKIP_FETCH comes only from fetched, not from the env of the runner.
+      const { WORKTREE_SKIP_FETCH: _, ...env } = process.env;
       ({ stdout, stderr } = await exec("make", ["worktree"], {
         cwd: repo,
-        env: { ...process.env, NAME: name, BRANCH: branch, BASE: from },
+        env: { ...env, NAME: name, BRANCH: branch, BASE: from, ...(fetched ? { WORKTREE_SKIP_FETCH: "1" } : {}) },
       }));
     } catch (err) {
       const stderr = (err as { stderr?: string }).stderr?.trim();
@@ -83,10 +86,10 @@ export function createWorktrees({
 
   return {
     root: repo,
-    ensureWorktree({ key, branch, base: from = base }) {
+    ensureWorktree({ key, branch, base: from = base, fetched = false }) {
       const name = key.toLowerCase();
       const path = join(repo, ".worktrees", name);
-      const next = queue.then(() => runMake(name, path, branch, from));
+      const next = queue.then(() => runMake(name, path, branch, from, fetched));
       queue = next.catch(() => {});
       return next;
     },
