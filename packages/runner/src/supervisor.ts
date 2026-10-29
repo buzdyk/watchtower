@@ -327,8 +327,8 @@ export function createSupervisor({
     const beats = beat(r.id, abortController.signal);
     const tools: OpsToolset = opsTools({ client, probe, run: r, ops, mask, log });
     controllers.set(abortController, tools);
-    // A stop can come before the turn is in controllers: in the heartbeat of start, or in the api reads of
-    // resume. The turn then runs no query, and its run is interrupted.
+    // A stop can come after the stop checks of tick and before the turn is in controllers. The turn then runs no
+    // query, and its run is interrupted.
     if (stopped) abortController.abort();
     const activity = activityLog({ client, runId: r.id, mask, log });
     const stopAfter: HookCallback = async () =>

@@ -415,6 +415,31 @@ describe("the supervisor", () => {
     expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED);
   });
 
+  it("a stop while resume changes the run to running interrupts the run, and the answer stays pending", async () => {
+    const s = await setup([
+      async function* ({ call }) {
+        yield init("sdk-ops");
+        await call(OP_EXECUTE);
+        yield result();
+      },
+    ]);
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
+    s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(GO_ON)]));
+    s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
+    s.fake.runs.get.mockResolvedValue(opsRun({ status: "waiting", sdkSessionId: "sdk-ops" }));
+    let release!: () => void;
+    s.fake.runs.update.mockImplementationOnce(() => new Promise<Run>((resolve) => (release = () => resolve(opsRun()))));
+    await s.supervisor.tick();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    const stop = s.supervisor.stop();
+    release();
+    await stop;
+    expect(s.calls).toHaveLength(0);
+    expect(s.exec.lines()).not.toContain("make up");
+    expect(s.fake.wakeups.ack).not.toHaveBeenCalled();
+    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED);
+  });
+
   it("interrupts a running ops run with a stale heartbeat, and skips the other kinds", async () => {
     const at = Date.parse("2026-10-28T10:00:00.000Z");
     const s = await setup([], { now: () => at });
