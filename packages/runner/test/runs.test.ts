@@ -121,6 +121,7 @@ describe("claim", () => {
     expect(worktrees.ensureWorktree).toHaveBeenCalledWith({
       key: "WT-12",
       branch: "greg/wt-12-store-the-runs",
+      fetched: true,
     });
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "In Progress");
     expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
@@ -1679,7 +1680,7 @@ describe("handoff runs", () => {
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs" });
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
     expect(calls[0]!.prompt).toBe("/handoff-pr 9");
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
@@ -1710,16 +1711,17 @@ describe("handoff runs", () => {
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12" });
-    expect(github.fetch.mock.invocationCallOrder[0]).toBeGreaterThan(github.findOpenPr.mock.invocationCallOrder[0]!);
-    expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
+    // The first fetch is the one in the root, before make worktree.
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.invocationCallOrder[1]).toBeGreaterThan(github.findOpenPr.mock.invocationCallOrder[0]!);
+    expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
     expect(calls[0]!.prompt).toBe("/handoff-pr 9");
   });
 
   it("fail with the error of git when the fetch fails, and start no agent", async () => {
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
     withPr(fake);
-    github.fetch.mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
+    github.fetch.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
@@ -2084,9 +2086,10 @@ describe("merge runs", () => {
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
     await runner.claim();
     await runner.idle();
-    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs" });
-    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12" });
-    expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    // The first fetch is the one in the root, before make worktree.
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
     expect(calls[0]!.prompt).toContain("Merge origin/main into the branch of PR #9.");
     expect(calls[0]!.prompt).toContain("call push_branch");
     expect(calls[0]!.prompt).toContain("Message from the user:\n\nKeep the new route of main.");
@@ -2097,7 +2100,7 @@ describe("merge runs", () => {
       { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", baseSha: MAIN_SHA },
     ]);
     expect(github.head).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", ref: "origin/main" });
-    expect(github.head.mock.invocationCallOrder[0]).toBeGreaterThan(github.fetch.mock.invocationCallOrder[0]!);
+    expect(github.head.mock.invocationCallOrder[0]).toBeGreaterThan(github.fetch.mock.invocationCallOrder[1]!);
     // The agent ends: the run is done, and the issue keeps its status.
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
     expect(linear.setStatus).not.toHaveBeenCalled();
@@ -2137,6 +2140,36 @@ describe("merge runs", () => {
     expect(github.pushHead).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
   });
 
+  it("push through push_branch only after an update of the checkout settles: the push writes the refs of origin", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout(async () => {
+      await pending.promise;
+      return { status: "current", commit: "3333333cccc" };
+    });
+    let pushedBeforeUpdate: boolean | undefined;
+    const { runner, github } = setup({
+      queue: [mergeRun()],
+      found: inReview,
+      checkout,
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        const update = runner.updateCheckout(true);
+        const push = call("push_branch", {});
+        await settled();
+        pushedBeforeUpdate = github.pushHead.mock.calls.length > 0;
+        pending.resolve();
+        await update;
+        await push;
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(pushedBeforeUpdate).toBe(false);
+    expect(github.pushHead).toHaveBeenCalledTimes(1);
+    expect(checkout.update.mock.invocationCallOrder.at(-1)).toBeLessThan(github.pushHead.mock.invocationCallOrder[0]!);
+  });
+
   it("deny git push and gh pr edit, with reasons that name push_branch", async () => {
     let gate: Options["hooks"];
     const { runner } = setup({
@@ -2169,14 +2202,15 @@ describe("merge runs", () => {
     expect(calls[0]!.prompt).toContain("Merge origin/main into the branch of PR #9.");
   });
 
-  it("fail when the open PR of the branch is not the PR of the watch, and fetch nothing and start no agent", async () => {
+  it("fail when the open PR of the branch is not the PR of the watch, and fetch nothing in the worktree and start no agent", async () => {
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
     github.findOpenPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main" });
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(github.fetch).not.toHaveBeenCalled();
+    // Only the fetch in the root before make worktree.
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
     expect(fake.watches.setPr).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
       [
@@ -2189,24 +2223,26 @@ describe("merge runs", () => {
     ]);
   });
 
-  it("fail when the branch has no open PR, and fetch nothing and start no agent", async () => {
+  it("fail when the branch has no open PR, and fetch nothing in the worktree and start no agent", async () => {
     const { runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
     github.findOpenPr.mockResolvedValueOnce(null);
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(github.fetch).not.toHaveBeenCalled();
+    // Only the fetch in the root before make worktree.
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
     expect(runUpdates()).toEqual([["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR." }]]);
   });
 
-  it("fail a merge run on a PR whose base is not main, before the fetch and the agent", async () => {
+  it("fail a merge run on a PR whose base is not main, before the fetch in the worktree and the agent", async () => {
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
     github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11" });
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(github.fetch).not.toHaveBeenCalled();
+    // Only the fetch in the root before make worktree.
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
     expect(runUpdates()).toEqual([
       [
         "run1",
@@ -2239,7 +2275,9 @@ describe("merge runs", () => {
 
   it("fail with the error of git when the fetch fails, and start no agent", async () => {
     const { runner, calls, github, runUpdates } = setup({ queue: [mergeRun()], found: inReview });
-    github.fetch.mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
+    github.fetch.mockImplementation(async ({ cwd }) => {
+      if (cwd !== "/repo") throw new Error("git fetch failed: fatal: unable to access");
+    });
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
@@ -2675,20 +2713,21 @@ describe("merge runs that the runner queues", () => {
 
   it("start the fetch of a merge run only after the fetch of a check ends", async () => {
     const pending = deferred();
-    const { fake, runner, github, calls } = behind([watchRow()]);
+    const { fake, runner, github, calls, linear, worktrees } = behind([watchRow()]);
     fake.runs.claim.mockResolvedValueOnce(run({ kind: "merge" }));
     github.fetch.mockImplementationOnce(() => pending.promise);
     const check = runner.queueMerges();
     await runner.claim();
-    // The merge run asks for the open PR just before its fetch. The fetch waits for the end of the macrotask.
-    await vi.waitFor(() => expect(github.findOpenPr).toHaveBeenCalled());
-    await new Promise((r) => setImmediate(r));
+    // The merge run reads its issue just before the fetch in the root that comes before make worktree.
+    await vi.waitFor(() => expect(linear.getIssue).toHaveBeenCalled());
+    await settled();
     expect(github.fetch).toHaveBeenCalledTimes(1);
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
     expect(calls).toHaveLength(0);
     pending.resolve();
     await check;
     await runner.idle();
-    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
     expect(calls).toHaveLength(1);
   });
 
@@ -3533,6 +3572,89 @@ describe("the primary checkout", () => {
     expect(checkout.update).toHaveBeenCalledTimes(1);
   });
 
+  // make worktree skips its own fetch: the runner fetches in the root in the queue of the fetches, so that two
+  // fetches do not lock the same ref.
+  it("makes the worktree of a dev run only after an update of the checkout settles, and with fetched", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout(async () => {
+      await pending.promise;
+      return { status: "current", commit: "3333333cccc" };
+    });
+    const { runner, linear, worktrees, github, calls } = setup({ checkout });
+    const update = runner.updateCheckout(true);
+    await runner.claim();
+    await vi.waitFor(() => expect(linear.getIssue).toHaveBeenCalledWith("WT-12"));
+    await settled();
+    expect(github.fetch).not.toHaveBeenCalled();
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    pending.resolve();
+    await update;
+    await runner.idle();
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
+    expect(checkout.update.mock.invocationCallOrder[0]).toBeLessThan(github.fetch.mock.invocationCallOrder[0]!);
+    expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(worktrees.ensureWorktree.mock.invocationCallOrder[0]!);
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("logs a failed fetch before make worktree as a WARN line, and makes the worktree on the refs that it has", async () => {
+    const log = vi.fn();
+    const { runner, worktrees, github, calls, runUpdates } = setup({ log, env: { GH_TOKEN: "ghp_secret" } });
+    github.fetch.mockRejectedValueOnce(new Error("git fetch failed: cannot lock ref ghp_secret"));
+    await runner.claim();
+    await runner.idle();
+    expect(log).toHaveBeenCalledWith("make worktree NAME=wt-12: WARN: git fetch origin failed: git fetch failed: cannot lock ref [redacted]");
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    expect(calls).toHaveLength(1);
+    expect(runUpdates().filter(([, u]) => (u as { status?: string }).status === "failed")).toEqual([]);
+  });
+
+  it("pushes for open_pr only after an update of the checkout settles: the push writes the refs of origin", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout(async () => {
+      await pending.promise;
+      return { status: "current", commit: "3333333cccc" };
+    });
+    let pushedBeforeUpdate: boolean | undefined;
+    const { runner, github } = setup({
+      checkout,
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        const update = runner.updateCheckout(true);
+        const open = call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        await settled();
+        pushedBeforeUpdate = github.push.mock.calls.length > 0;
+        pending.resolve();
+        await update;
+        await open;
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(pushedBeforeUpdate).toBe(false);
+    expect(github.push).toHaveBeenCalledTimes(1);
+    expect(checkout.update.mock.invocationCallOrder.at(-1)).toBeLessThan(github.push.mock.invocationCallOrder[0]!);
+  });
+
+  it("gives the masked error of a failed fetch in the error of the run when make worktree then fails", async () => {
+    const { runner, worktrees, github, calls, runUpdates } = setup({ env: { GH_TOKEN: "ghp_secret" } });
+    github.fetch.mockRejectedValueOnce(new Error("git fetch failed: cannot lock ref ghp_secret"));
+    worktrees.ensureWorktree.mockRejectedValueOnce(new Error("BASE 'origin/x' is not a commit."));
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates().filter(([, u]) => (u as { status?: string }).status === "failed")).toEqual([
+      [
+        "run1",
+        {
+          status: "failed",
+          error: "BASE 'origin/x' is not a commit. (before make worktree, git fetch origin failed: git fetch failed: cannot lock ref [redacted])",
+        },
+      ],
+    ]);
+  });
+
   it("does not update for a run in a worktree", async () => {
     const checkout = fakeCheckout();
     const { runner } = setup({ checkout });
@@ -4109,12 +4231,13 @@ describe("the primary checkout", () => {
       return endedAtFetch;
     }
 
-    // The merge run asks for the open PR just before its fetch. After settled(), a fetch that does not wait in the
-    // queue has started.
+    // The merge run reads its issue just before the fetch in the root that comes before make worktree. After
+    // settled(), a fetch that does not wait in the queue has started.
     async function expectNoFetch(s: ReturnType<typeof setup>, agents: number) {
-      await vi.waitFor(() => expect(s.github.findOpenPr).toHaveBeenCalled());
+      await vi.waitFor(() => expect(s.linear.getIssue).toHaveBeenCalledWith("WT-12"));
       await settled();
       expect(s.github.fetch).not.toHaveBeenCalled();
+      expect(s.worktrees.ensureWorktree).not.toHaveBeenCalled();
       expect(s.calls).toHaveLength(agents);
     }
 
@@ -4135,8 +4258,8 @@ describe("the primary checkout", () => {
       await update;
       await s.runner.idle();
       expect(checkout.update).toHaveBeenCalledTimes(1);
-      expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo/.worktrees/wt-12" }]]);
-      expect(endedAtFetch).toEqual([true]);
+      expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+      expect(endedAtFetch).toEqual([true, true]);
       expect(log.mock.calls.filter(([m]) => m === failure)).toHaveLength(fail ? 1 : 0);
       expect(s.calls).toHaveLength(1);
       expect(s.calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
@@ -4182,8 +4305,8 @@ describe("the primary checkout", () => {
         await expectNoFetch(s, 1);
         checkoutFetch.release();
         await vi.waitFor(() => expect(s.calls).toHaveLength(2));
-        expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo/.worktrees/wt-12" }]]);
-        expect(endedAtFetch).toEqual([true]);
+        expect(s.github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+        expect(endedAtFetch).toEqual([true, true]);
         expect(log.mock.calls.filter(([m]) => m === failure)).toHaveLength(fail ? 1 : 0);
         expect(s.calls[1]!.options.cwd).toBe("/repo/.worktrees/wt-12");
       } finally {
