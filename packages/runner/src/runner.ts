@@ -445,9 +445,15 @@ export function createRunner({
   const mergedLines = new Map<string, string>();
   // The last error line of the filing of each leftover extraction. The same line logs once.
   const fileLines = new Map<string, string>();
-  // The fetches of the runner and the updates and checks of the checkout run one at a time, in one queue: the
-  // worktrees share the refs of the repo, and two fetches at a time can fail on a ref lock.
+  // The fetches and pushes of the runner and the updates and checks of the checkout run one at a time, in one
+  // queue: the worktrees share the refs of the repo, and two of them at a time can fail on a ref lock.
   let fetching: Promise<unknown> = Promise.resolve();
+  // The github of the issue tools: a push writes refs/remotes/origin/<branch>, so it waits in the queue too.
+  const queuedGithub: GitHubPort = {
+    ...github,
+    push: (input) => inFetchQueue(() => github.push(input)),
+    pushHead: (input) => inFetchQueue(() => github.pushHead(input)),
+  };
 
   // Starts the agent of a claimed run. When the agent gets its Agent SDK session, the API makes a
   // chat-reply wakeup for each message that the user sent while the run started, and a poll gives it
@@ -772,7 +778,7 @@ export function createRunner({
     return {
       run: { id: r.id, watchId: r.watchId, branch: r.branch, worktree: r.worktree },
       linear,
-      github,
+      github: queuedGithub,
       base: async () => (r.kind === "implementation" ? await order.onOrigin(r.base) : null) ?? prBase,
     };
   }
@@ -1920,10 +1926,14 @@ export function createRunner({
     diskReporting = next;
   }
 
-  function fetchOrigin(cwd: string): Promise<void> {
-    const next = fetching.then(() => github.fetch({ cwd }));
+  function inFetchQueue<T>(work: () => Promise<T>): Promise<T> {
+    const next = fetching.then(work);
     fetching = next.catch(() => {});
     return next;
+  }
+
+  function fetchOrigin(cwd: string): Promise<void> {
+    return inFetchQueue(() => github.fetch({ cwd }));
   }
 
   // make worktree fetches origin outside the queue of the fetches, so the runner fetches in the root through the

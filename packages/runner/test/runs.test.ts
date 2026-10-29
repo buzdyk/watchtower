@@ -1997,6 +1997,36 @@ describe("merge runs", () => {
     expect(github.pushHead).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
   });
 
+  it("push through push_branch only after an update of the checkout settles: the push writes the refs of origin", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout(async () => {
+      await pending.promise;
+      return { status: "current", commit: "3333333cccc" };
+    });
+    let pushedBeforeUpdate: boolean | undefined;
+    const { runner, github } = setup({
+      queue: [mergeRun()],
+      found: inReview,
+      checkout,
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        const update = runner.updateCheckout(true);
+        const push = call("push_branch", {});
+        await settled();
+        pushedBeforeUpdate = github.pushHead.mock.calls.length > 0;
+        pending.resolve();
+        await update;
+        await push;
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(pushedBeforeUpdate).toBe(false);
+    expect(github.pushHead).toHaveBeenCalledTimes(1);
+    expect(checkout.update.mock.invocationCallOrder.at(-1)).toBeLessThan(github.pushHead.mock.invocationCallOrder[0]!);
+  });
+
   it("deny git push and gh pr edit, with reasons that name push_branch", async () => {
     let gate: Options["hooks"];
     const { runner } = setup({
@@ -3399,6 +3429,34 @@ describe("the primary checkout", () => {
     expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
     expect(calls).toHaveLength(1);
     expect(runUpdates().filter(([, u]) => (u as { status?: string }).status === "failed")).toEqual([]);
+  });
+
+  it("pushes for open_pr only after an update of the checkout settles: the push writes the refs of origin", async () => {
+    const pending = deferred();
+    const checkout = fakeCheckout(async () => {
+      await pending.promise;
+      return { status: "current", commit: "3333333cccc" };
+    });
+    let pushedBeforeUpdate: boolean | undefined;
+    const { runner, github } = setup({
+      checkout,
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        const update = runner.updateCheckout(true);
+        const open = call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        await settled();
+        pushedBeforeUpdate = github.push.mock.calls.length > 0;
+        pending.resolve();
+        await update;
+        await open;
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(pushedBeforeUpdate).toBe(false);
+    expect(github.push).toHaveBeenCalledTimes(1);
+    expect(checkout.update.mock.invocationCallOrder.at(-1)).toBeLessThan(github.push.mock.invocationCallOrder[0]!);
   });
 
   it("gives the masked error of a failed fetch in the error of the run when make worktree then fails", async () => {
