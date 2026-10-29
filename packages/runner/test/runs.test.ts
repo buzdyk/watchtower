@@ -8,6 +8,7 @@ import { createCheckout } from "../src/checkout.ts";
 import type { LinearIssue } from "../src/linear.ts";
 import { textHash } from "../src/publish.ts";
 import { createRunner, GH_LOGIN_NOTE, linearNote, type RunnerDeps } from "../src/runner.ts";
+import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { chatReplyPrompt } from "../src/prompts.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import type { ExecFn } from "../src/worktree.ts";
@@ -1837,7 +1838,7 @@ describe("handoff runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).toHaveBeenCalled();
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
@@ -1849,7 +1850,7 @@ describe("handoff runs", () => {
     expect(calls).toHaveLength(0);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: greg/wt-12 has no open PR. It still waits for your answer.",
-    });
+    }, { timeoutMs: POST_TIMEOUT_MS });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting" }]);
   });
 
@@ -1873,7 +1874,7 @@ describe("handoff runs", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
   });
 
@@ -4365,9 +4366,11 @@ describe("chats", () => {
     yield result();
   };
   const linkNotes = (fake: ReturnType<typeof setup>["fake"]) =>
-    fake.runs.addMessage.mock.calls.filter(([, m]) => m.text.startsWith("This watch is now on"));
+    fake.runs.addMessage.mock.calls.filter(([, m]) => m.text.startsWith("This watch is now on")).map(([id, m]) => [id, m]);
   const notes = (fake: ReturnType<typeof setup>["fake"]) =>
-    fake.runs.addMessage.mock.calls.filter(([, m]) => m.text === GH_LOGIN_NOTE || m.text.startsWith("The linear MCP server"));
+    fake.runs.addMessage.mock.calls
+      .filter(([, m]) => m.text === GH_LOGIN_NOTE || m.text.startsWith("The linear MCP server"))
+      .map(([id, m]) => [id, m]);
 
   it("updates the checkout first, then works in the repo root on the message as it is, with no branch and no worktree", async () => {
     const checkout = fakeCheckout();
@@ -4493,7 +4496,7 @@ describe("chats", () => {
     });
     await runner.claim();
     await runner.idle();
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The token is [redacted].", subagent: null });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The token is [redacted].", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
   });
 
   it("gives a chat without an issue the tools of a watch without an issue, suggest_issues included, and no draft tools", async () => {

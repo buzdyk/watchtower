@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, type Client, RUN_IS_RUNNING } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
 import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps } from "../src/runner.ts";
+import { POST_TIMEOUT_MS } from "../src/post.ts";
 import {
   assistant,
   deferred,
@@ -112,6 +113,52 @@ describe("startRun", () => {
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "Reading the spec.\n\nFound the route.",
       subagent: null,
+    }, { timeoutMs: POST_TIMEOUT_MS });
+  });
+
+  describe("a chat message post that the api does not answer", () => {
+    const script = async function* () {
+      yield init("sdk-1");
+      yield assistant([{ type: "text", text: "Found the route." }]);
+      yield result();
+    };
+    const posted = ["run1", { text: "Found the route.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS }];
+
+    // Starts the run with fake timers, moves the clock by ms, and returns the outcome of the run.
+    async function startWith(fake: ReturnType<typeof setup>["fake"], runner: ReturnType<typeof setup>["runner"], ms: number) {
+      vi.useFakeTimers();
+      try {
+        const started = runner.startRun(claimed, start);
+        await vi.waitFor(() => expect(fake.runs.addMessage).toHaveBeenCalled());
+        await vi.advanceTimersByTimeAsync(ms);
+        return await started;
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    it("is tried again after 1 s, and the message is posted", async () => {
+      const { fake, runner, logs } = setup(script);
+      fake.runs.addMessage.mockRejectedValueOnce(new TypeError("fetch failed"));
+      expect(await startWith(fake, runner, 1_000)).toBe("done");
+      expect(fake.runs.addMessage.mock.calls).toEqual([posted, posted]);
+      expect(logs.filter((l) => l.startsWith("message "))).toEqual([]);
+    });
+
+    it("is logged and dropped after the 3rd try, and the run goes on", async () => {
+      const { fake, runner, logs } = setup(script);
+      fake.runs.addMessage.mockRejectedValue(new ApiRequestError(504, null));
+      expect(await startWith(fake, runner, 3_000)).toBe("done");
+      expect(fake.runs.addMessage).toHaveBeenCalledTimes(3);
+      expect(logs.filter((l) => l.startsWith("message "))).toHaveLength(1);
+    });
+
+    it("is logged and dropped at once, with no retry, when the api answers with an error", async () => {
+      const { fake, runner, logs } = setup(script);
+      fake.runs.addMessage.mockRejectedValueOnce(new ApiRequestError(400, null));
+      expect(await startWith(fake, runner, 0)).toBe("done");
+      expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
+      expect(logs.filter((l) => l.startsWith("message "))).toHaveLength(1);
     });
   });
 
@@ -267,6 +314,7 @@ describe("startRun", () => {
           toolUseId: "toolu_9",
           agent: null,
         }),
+        { timeoutMs: POST_TIMEOUT_MS },
       ],
     ]);
   });
@@ -292,7 +340,7 @@ describe("startRun", () => {
     });
     expect(await runner.startRun(claimed, start)).toBe("done");
     expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The plan has three", subagent: null });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The plan has three", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
   });
 
   it("starts the agent without the secrets, the API URL and the make state of the runner, with the run marker", async () => {
@@ -335,7 +383,7 @@ describe("startRun", () => {
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The .env has LINEAR_TOKEN=[redacted] in /home/agent.",
       subagent: null,
-    });
+    }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "Failed with [redacted]" });
   });
 
@@ -406,15 +454,15 @@ describe("startRun", () => {
     }, 60_000, env);
     expect(await runner.startRun(claimed, start)).toBe("done");
     expect(fake.runs.addMessage.mock.calls).toEqual([
-      ["run1", { text: "I start the grills.", subagent: null }],
-      ["run1", { text: "State 1.", subagent: { id: "a1", label: "Grill: State" } }],
-      ["run1", { text: "Review 1.", subagent: { id: "a2", label: "reviewer" } }],
-      ["run1", { text: "State 2.", subagent: { id: "a1", label: "Grill: State" } }],
-      ["run1", { text: "Plain.", subagent: { id: "a3", label: "Subagent" } }],
-      ["run1", { text: "Masked [redacted].", subagent: { id: "a4", label: "Grill [redacted]" } }],
-      ["run1", { text: "Unknown.", subagent: { id: "a9", label: "Subagent" } }],
-      ["run1", { text: "Nested 1.", subagent: { id: "a5", label: "Nested" } }],
-      ["run1", { text: "All grills are done.", subagent: null }],
+      ["run1", { text: "I start the grills.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: "State 1.", subagent: { id: "a1", label: "Grill: State" } }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: "Review 1.", subagent: { id: "a2", label: "reviewer" } }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: "State 2.", subagent: { id: "a1", label: "Grill: State" } }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: "Plain.", subagent: { id: "a3", label: "Subagent" } }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: "Masked [redacted].", subagent: { id: "a4", label: "Grill [redacted]" } }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: "Unknown.", subagent: { id: "a9", label: "Subagent" } }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: "Nested 1.", subagent: { id: "a5", label: "Nested" } }, { timeoutMs: POST_TIMEOUT_MS }],
+      ["run1", { text: "All grills are done.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
     expect(JSON.stringify(fake.runs.addMessage.mock.calls)).not.toContain("thinking");
   });
@@ -787,7 +835,7 @@ describe("wakeups", () => {
     expect(calls[0]!.options.resume).toBe("sdk-1");
     expect(calls[0]!.prompt).toContain("Message from the user:\n\nUse SQLite.");
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "SQLite it is.", subagent: null });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "SQLite it is.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update.mock.calls).toEqual([
       ["run1", { status: "running", error: null }],
       ["run1", { status: "done" }],
@@ -811,7 +859,7 @@ describe("wakeups", () => {
       error: null,
       failedBefore: { error: "boom" },
     });
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "Retried.", subagent: null });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "Retried.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
     expect(fake.runs.update).toHaveBeenCalledTimes(2);
   });
@@ -921,7 +969,7 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(calls[0]!.prompt).toContain("Your question to the user is still open.");
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "I wait for your answer.", subagent: null });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "I wait for your answer.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update.mock.calls).toEqual([
       ["run1", { status: "running", error: null }],
       ["run1", { status: "waiting" }],
@@ -934,7 +982,7 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(2);
-    expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is.", subagent: null });
+    expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
   });
 
   it("leaves a waiting run waiting when the turn of a chat reply fails", async () => {
@@ -960,7 +1008,7 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(2);
-    expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is.", subagent: null });
+    expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
   });
 
   it("posts a masked agent message to the chat when the chat turn of a waiting run fails", async () => {
@@ -976,7 +1024,7 @@ describe("wakeups", () => {
     expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: Error: overloaded [redacted]. It still waits for your answer.",
-    });
+    }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
@@ -992,7 +1040,7 @@ describe("wakeups", () => {
     await runner.idle();
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: Error: overloaded. It still waits for your answer.",
-    });
+    }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
@@ -1060,7 +1108,7 @@ describe("wakeups", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w2" })]);
     await runner.poll();
     await runner.idle();
-    expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is.", subagent: null });
+    expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
   });
 
   it("gives back a chat reply and resumes no run when the watch is done", async () => {
@@ -1827,7 +1875,7 @@ describe("answers to more than one question", () => {
     expect(calls).toHaveLength(2);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: Error: overloaded. The draft waits for Scoping complete.",
-    });
+    }, { timeoutMs: POST_TIMEOUT_MS });
     expect(pending.map((w) => w.id)).toEqual(["w-q2"]);
   });
 

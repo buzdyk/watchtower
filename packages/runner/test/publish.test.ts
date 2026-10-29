@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { LinearDeletedIdError, LinearLastingError, type LinearIssue } from "../src/linear.ts";
 import { changedIssues, epicMember, publishId, textHash } from "../src/publish.ts";
 import { createRunner } from "../src/runner.ts";
+import { POST_TIMEOUT_MS } from "../src/post.ts";
 import {
   draft,
   draftDoc,
@@ -641,7 +642,7 @@ describe("publish of a draft", () => {
     await publish();
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: Error: Claude API 500. The draft waits for Scoping complete.",
-    });
+    }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
@@ -653,7 +654,7 @@ describe("publish of a draft", () => {
     state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
     agent.turnFails = true;
     await publish();
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: Claude API 500." });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: Claude API 500." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
@@ -667,7 +668,7 @@ describe("publish of a draft", () => {
       fake.drafts.get.mockRejectedValue(new Error("api down"));
     };
     await publish();
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: Claude API 500." });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: Claude API 500." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
@@ -682,7 +683,7 @@ describe("publish of a draft", () => {
       state.draft.publishing = true;
     };
     await publish();
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: Claude API 500." });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: Claude API 500." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
@@ -696,7 +697,7 @@ describe("publish of a draft", () => {
       state.draft.completedAt = "2026-10-27T00:00:00.000Z";
     };
     await publish();
-    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: Claude API 500." });
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: Claude API 500." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
@@ -712,7 +713,7 @@ describe("publish of a draft", () => {
     await publish();
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: Error: Claude API 500. Your answer resumes it.",
-    });
+    }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
     expect(state.pending.map((w) => w.id)).toEqual(["w3"]);
   });
@@ -729,7 +730,7 @@ describe("publish of a draft", () => {
     await publish();
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: Error: Claude API 500. The draft waits for Scoping complete.",
-    });
+    }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
@@ -747,7 +748,7 @@ describe("publish of a draft", () => {
     await publish();
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: Error: Claude API 500. It still waits for your answer.",
-    });
+    }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 
@@ -760,7 +761,7 @@ describe("publish of a draft", () => {
     await publish();
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: Error: Claude API 500. It still waits for your answer.",
-    });
+    }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
   });
 

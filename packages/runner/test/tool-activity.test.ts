@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
-import { ACTIVITY_NAME_MAX, ACTIVITY_SUMMARY_MAX, CreateActivity } from "@watchtower/contract";
+import { ACTIVITY_NAME_MAX, ACTIVITY_SUMMARY_MAX, ApiRequestError, ApiTimeoutError, CreateActivity } from "@watchtower/contract";
+import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { activityLog, maskedHash, toActivity, toolSummary } from "../src/tool-activity.ts";
 import { deferred, fakeClient, settled } from "./fakes.ts";
 
@@ -338,6 +339,87 @@ describe("activityLog", () => {
     expect(fake.runs.addActivity).toHaveBeenCalledTimes(2);
   });
 
+  // The pinning test of WT-384: a post that the api does not answer is tried again, not dropped.
+  it("tries a post again when the api does not answer, and keeps the row", async () => {
+    const { fake, client } = fakeClient();
+    fake.runs.addActivity.mockRejectedValueOnce(new TypeError("fetch failed"));
+    const lines: string[] = [];
+    const log = activityLog({ client, runId: "run1", mask, log: (l) => lines.push(l) });
+    vi.useFakeTimers();
+    try {
+      await log.hooks.PostToolUse[0]!.hooks[0]!(postToolUse(), "toolu_1", { signal });
+      await vi.advanceTimersByTimeAsync(1_000);
+      await log.flush();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(fake.runs.addActivity).toHaveBeenCalledTimes(2);
+    expect(fake.runs.addActivity.mock.calls[1]![2]).toEqual({ timeoutMs: POST_TIMEOUT_MS });
+    expect(lines).toEqual([]);
+    expect(log.pending()).toBe(0);
+  });
+
+  it("keeps the posts in the order of the events across a retry", async () => {
+    const { fake, client } = fakeClient();
+    fake.runs.addActivity.mockRejectedValueOnce(new TypeError("fetch failed")).mockRejectedValueOnce(new ApiRequestError(503, null));
+    const log = activityLog({ client, runId: "run1", mask, log: () => {} });
+    const hook = log.hooks.PostToolUse[0]!.hooks[0]!;
+    vi.useFakeTimers();
+    try {
+      await hook(postToolUse({ tool_use_id: "toolu_1" }), "toolu_1", { signal });
+      await hook(postToolUse({ tool_use_id: "toolu_2" }), "toolu_2", { signal });
+      await log.hooks.Stop[0]!.hooks[0]!({ ...base, hook_event_name: "Stop", stop_hook_active: false } as HookInput, undefined, { signal });
+      // The next posts wait while the first post waits for its next try.
+      await vi.advanceTimersByTimeAsync(2_999);
+      expect(fake.runs.addActivity.mock.calls.map(([, a]) => a.toolUseId)).toEqual(["toolu_1", "toolu_1"]);
+      await vi.advanceTimersByTimeAsync(1);
+      await log.flush();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(fake.runs.addActivity.mock.calls.map(([, a]) => [a.kind, a.toolUseId ?? null])).toEqual([
+      ["tool", "toolu_1"],
+      ["tool", "toolu_1"],
+      ["tool", "toolu_1"],
+      ["tool", "toolu_2"],
+      ["stop", null],
+    ]);
+  });
+
+  it("drops a post after the 3rd try with no answer, logs it, and posts the next activity", async () => {
+    const { fake, client } = fakeClient();
+    const down = new TypeError("fetch failed");
+    fake.runs.addActivity.mockRejectedValueOnce(down).mockRejectedValueOnce(down).mockRejectedValueOnce(new ApiTimeoutError(POST_TIMEOUT_MS));
+    const lines: string[] = [];
+    const log = activityLog({ client, runId: "run1", mask, log: (l) => lines.push(l) });
+    const hook = log.hooks.PostToolUse[0]!.hooks[0]!;
+    vi.useFakeTimers();
+    try {
+      await hook(postToolUse({ tool_use_id: "toolu_1" }), "toolu_1", { signal });
+      await hook(postToolUse({ tool_use_id: "toolu_2" }), "toolu_2", { signal });
+      await vi.advanceTimersByTimeAsync(3_000);
+      await log.flush();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(lines).toEqual(["activity run1: ApiTimeoutError: the API did not answer in 5 s"]);
+    expect(fake.runs.addActivity.mock.calls.map(([, a]) => a.toolUseId)).toEqual(["toolu_1", "toolu_1", "toolu_1", "toolu_2"]);
+  });
+
+  it("drops a post at once, with no retry, when the api answers with an error", async () => {
+    const { fake, client } = fakeClient();
+    fake.runs.addActivity.mockRejectedValueOnce(new ApiRequestError(400, null)).mockRejectedValueOnce(new ApiRequestError(500, null));
+    const lines: string[] = [];
+    const log = activityLog({ client, runId: "run1", mask, log: (l) => lines.push(l) });
+    const hook = log.hooks.PostToolUse[0]!.hooks[0]!;
+    await hook(postToolUse({ tool_use_id: "toolu_1" }), "toolu_1", { signal });
+    await hook(postToolUse({ tool_use_id: "toolu_2" }), "toolu_2", { signal });
+    await hook(postToolUse({ tool_use_id: "toolu_3" }), "toolu_3", { signal });
+    await log.flush();
+    expect(lines).toHaveLength(2);
+    expect(fake.runs.addActivity.mock.calls.map(([, a]) => a.toolUseId)).toEqual(["toolu_1", "toolu_2", "toolu_3"]);
+  });
+
   it("logs an input that it cannot read, and gives the agent no output", async () => {
     const { fake, client } = fakeClient();
     const lines: string[] = [];
@@ -367,7 +449,7 @@ describe("activityLog", () => {
     await deny(pre, "toolu_3", { signal });
     await log.flush();
     expect(fake.runs.addActivity.mock.calls).toEqual([
-      ["run1", expect.objectContaining({ status: "denied", summary: "git push origin main", agent: { id: "agent-1", type: "Explore" } })],
+      ["run1", expect.objectContaining({ status: "denied", summary: "git push origin main", agent: { id: "agent-1", type: "Explore" } }), { timeoutMs: POST_TIMEOUT_MS }],
     ]);
   });
 

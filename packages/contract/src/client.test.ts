@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, createClient, UnreadableBodyError, UnreadableRunError } from "./client.ts";
+import { CreateActivity } from "./schemas.ts";
 
 const run = {
   id: "run1",
@@ -249,6 +250,27 @@ describe("watches.create", () => {
     });
     const api = createClient({ baseUrl: "http://api", fetch: fetch as unknown as typeof globalThis.fetch });
     expect(await api.watches.create(input, { timeoutMs: 1000 }).catch((e: unknown) => e)).toBe(failure);
+  });
+});
+
+describe("runs.addActivity and runs.addMessage", () => {
+  // A fetch that never answers. It stops like a real fetch when the signal aborts.
+  const silent = vi.fn(
+    (_url: string, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+      }),
+  );
+  const api = createClient({ baseUrl: "http://api", fetch: silent as unknown as typeof globalThis.fetch });
+
+  it("stops the post and throws ApiTimeoutError when the API does not answer within timeoutMs", async () => {
+    const activity = CreateActivity.parse({ kind: "stop", at: run.createdAt });
+    const posts = [
+      api.runs.addActivity("run1", activity, { timeoutMs: 20 }),
+      api.runs.addMessage("run1", { text: "hi" }, { timeoutMs: 20 }),
+    ];
+    for (const post of posts) expect(await post.catch((e: unknown) => e)).toBeInstanceOf(ApiTimeoutError);
+    expect(silent.mock.calls.map(([url]) => url)).toEqual(["http://api/runs/run1/activity", "http://api/runs/run1/messages"]);
   });
 });
 

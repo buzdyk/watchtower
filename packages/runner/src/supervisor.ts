@@ -1,7 +1,6 @@
 import { createSdkMcpServer, type HookCallback, type Options } from "@anthropic-ai/claude-agent-sdk";
 import {
   ApiRequestError,
-  ApiTimeoutError,
   type Client,
   OpsAction,
   type Run,
@@ -10,6 +9,7 @@ import {
 } from "@watchtower/contract";
 import { createOpsTools, OP_FINISH, OPS_TOOLS, type OpsToolset } from "./ops-tools.ts";
 import type { OpsPort } from "./ops.ts";
+import { noAnswer, retryPost } from "./post.ts";
 import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from "./prompts.ts";
 import { ACTIVITY_FLUSH_MS, type QueryFn } from "./runner.ts";
 import { masked, sessionEnv } from "./session-env.ts";
@@ -272,7 +272,7 @@ export function createSupervisor({
               .filter((t) => t !== "")
               .join("\n\n"),
           );
-          if (text) await client.runs.addMessage(r.id, { text }).catch((err) => log(`message ${r.id}: ${err}`));
+          if (text) await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
         } else if (message.type === "result") {
           error = message.subtype === "success" ? (message.is_error ? message.result || "error" : null) : message.subtype;
         }
@@ -289,7 +289,7 @@ export function createSupervisor({
     flushWait.abort();
     const finished = tools.finished();
     if (finished) {
-      await client.runs.addMessage(r.id, { text: finished.summary }).catch((err) => log(`message ${r.id}: ${err}`));
+      await retryPost((o) => client.runs.addMessage(r.id, { text: finished.summary }, o)).catch((err) => log(`message ${r.id}: ${err}`));
       await client.runs.update(r.id, {
         status: finished.status,
         summary: finished.summary,
@@ -353,13 +353,6 @@ export function createSupervisor({
   }
 
   return { tick, serve, idle, stop, interruptStale };
-}
-
-// True for an error of a call that the api did not answer: no connection, a timeout, or a proxy with no api.
-export function noAnswer(err: unknown): boolean {
-  if (err instanceof ApiTimeoutError) return true;
-  if (err instanceof ApiRequestError) return [502, 503, 504].includes(err.status);
-  return err instanceof TypeError && /fetch failed|network|ECONNREFUSED|ECONNRESET|socket/i.test(`${err.message} ${String(err.cause ?? "")}`);
 }
 
 // The client with each call tried again, each retryMs, until the api answers. make up recreates the api, and
