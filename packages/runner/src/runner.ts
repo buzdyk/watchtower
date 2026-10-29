@@ -1928,14 +1928,22 @@ export function createRunner({
 
   // make worktree fetches origin outside the queue of the fetches, so the runner fetches in the root through the
   // queue first, and make skips its fetch. Only the fetch waits in the queue, not the install. A fetch that fails
-  // logs as the WARN line of the script, and make runs on the refs that it has.
+  // logs as the WARN line of the script, and make runs on the refs that it has. When make then fails, its error
+  // gets the masked error of the fetch, because the fetch is a possible cause.
   async function ensureWorktree(input: { key: string; branch: string; base?: string }): Promise<string> {
+    let fetchError: string | undefined;
     try {
       await fetchOrigin(worktrees.root);
     } catch (err) {
-      log(`make worktree NAME=${input.key.toLowerCase()}: WARN: git fetch origin failed: ${masked(message(err), env)}`);
+      fetchError = masked(message(err), env);
+      log(`make worktree NAME=${input.key.toLowerCase()}: WARN: git fetch origin failed: ${fetchError}`);
     }
-    return worktrees.ensureWorktree({ ...input, fetched: true });
+    try {
+      return await worktrees.ensureWorktree({ ...input, fetched: true });
+    } catch (err) {
+      if (fetchError === undefined) throw err;
+      throw new Error(`${message(err)}; git fetch origin failed before make worktree: ${fetchError}`, { cause: err });
+    }
   }
 
   // Checks for open PRs that are behind origin/<prBase> in the background, at most once each mergeMs, and

@@ -3400,6 +3400,24 @@ describe("the primary checkout", () => {
     expect(runUpdates().filter(([, u]) => (u as { status?: string }).status === "failed")).toEqual([]);
   });
 
+  it("gives the masked error of a failed fetch in the error of the run when make worktree then fails", async () => {
+    const { runner, worktrees, github, calls, runUpdates } = setup({ env: { GH_TOKEN: "ghp_secret" } });
+    github.fetch.mockRejectedValueOnce(new Error("git fetch failed: cannot lock ref ghp_secret"));
+    worktrees.ensureWorktree.mockRejectedValueOnce(new Error("BASE 'origin/x' is not a commit."));
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates().filter(([, u]) => (u as { status?: string }).status === "failed")).toEqual([
+      [
+        "run1",
+        {
+          status: "failed",
+          error: "BASE 'origin/x' is not a commit.; git fetch origin failed before make worktree: git fetch failed: cannot lock ref [redacted]",
+        },
+      ],
+    ]);
+  });
+
   it("does not update for a run in a worktree", async () => {
     const checkout = fakeCheckout();
     const { runner } = setup({ checkout });
