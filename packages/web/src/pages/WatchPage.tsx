@@ -106,8 +106,8 @@ function WatchChat({ watchId }: { watchId: string }) {
   // Each load of the watch gets a number when it starts: the loads of the page and the one-off loads after an action.
   // A one-off load that ends after a newer load is dropped, so it does not put an older watch on the page.
   const watchLoads = useRef(0);
-  // Each direct write of the watch on the page: a save, a link, Mark done or a new run. A one-off load that
-  // started before a write is dropped, so it does not put the watch from before the write on the page.
+  // Each direct write of the watch on the page. A one-off load that started before a write is dropped, so it
+  // does not put the watch from before the write on the page.
   const watchWrites = useRef(0);
   const state = useLive(() => {
     const load = ++watchLoads.current;
