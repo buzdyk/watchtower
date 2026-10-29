@@ -117,7 +117,7 @@ export function createDisk({
     });
   }
 
-  // PRUNE_AGE goes from the env, so the prune keeps the default of the Makefile.
+  // The env of the prune has no PRUNE_AGE, so the prune uses the default of the Makefile.
   const pruneEnv = commandEnv(env);
   delete pruneEnv.PRUNE_AGE;
 

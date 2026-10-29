@@ -1,8 +1,8 @@
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createClient, CreateWatch } from "@watchtower/contract";
 import { createCheckout } from "./checkout.ts";
+import { cliCheckout } from "./cli-checkout.ts";
 import { CONFIG_PATH, type Config, configLog, loadConfig } from "./config.ts";
 import { createDisk, minFreeFromEnv } from "./disk.ts";
 import { sseChanges } from "./events.ts";
@@ -113,11 +113,6 @@ async function serve(): Promise<void> {
   }
   // A runner that lost the lease exits 1. A clean stop releases the lease after stop() ends.
   if ((await serveUntilStop(runner, shutdown.signal)) !== 0) process.exit(1);
-}
-
-// The root of the checkout of this cli. WATCHTOWER_REPO can be a different repo.
-function cliCheckout(): string {
-  return fileURLToPath(new URL("../../../", import.meta.url)).replace(/\/$/, "");
 }
 
 // The supervisor runs the ops runs in the checkout of this cli, outside the runner and outside compose (ADR 0017).

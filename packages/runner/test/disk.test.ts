@@ -304,20 +304,65 @@ describe("the prune of createDisk", () => {
     expect(exec).toHaveBeenCalledTimes(1);
   });
 
-  it("kills a real make prune on stop, and the prune settles at once", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "wt-prune-"));
-    onTestFinished(() => rm(dir, { recursive: true, force: true }));
-    await writeFile(join(dir, "Makefile"), "prune:\n\t@echo started; sleep 30\n");
+  it("kills a real make prune and the docker command of its shell on stop, and the prune settles at once", async () => {
+    const dir = await sleepingPrune();
     const disk = createDisk({ minFree: MIN_FREE, pruneCwd: dir });
     const pruning = disk.prune!();
-    await slow(200);
+    const pid = await vi.waitFor(
+      async () => {
+        const pid = Number(await readFile(join(dir, "child.pid"), "utf8"));
+        expect(pid).toBeGreaterThan(0);
+        return pid;
+      },
+      { timeout: 5000 },
+    );
     const started = Date.now();
     disk.stop!();
     const result = await pruning;
     expect(Date.now() - started).toBeLessThan(1000);
-    expect(result.exitCode).not.toBe(0);
+    expect(result).toEqual({ exitCode: 127, output: expect.stringContaining("The operation was aborted") });
+    // The shell of the recipe dies with make, and its child must not live on.
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" })));
   });
+
+  it("lets the runner process exit after stop, while the prune runs a command in the shell of the recipe", async () => {
+    const dir = await sleepingPrune();
+    const script = join(dir, "runner.mts");
+    await writeFile(
+      script,
+      `import { existsSync } from "node:fs";
+import { createDisk } from ${JSON.stringify(fileURLToPath(new URL("../src/disk.ts", import.meta.url)))};
+const disk = createDisk({ minFree: ${MIN_FREE}, pruneCwd: ${JSON.stringify(dir)} });
+void disk.prune();
+while (!existsSync(${JSON.stringify(join(dir, "child.pid"))})) await new Promise((resolve) => setTimeout(resolve, 20));
+process.stdout.write(String(Date.now()));
+disk.stop();
+`,
+    );
+    const { stdout } = await execFileAsync(process.execPath, ["--import", "tsx", script], {
+      cwd: fileURLToPath(new URL("..", import.meta.url)),
+      timeout: 10_000,
+    });
+    expect(Date.now() - Number(stdout)).toBeLessThan(2000);
+  }, 15_000);
 });
+
+// A temp checkout with a Makefile whose prune runs more than one command in its shell, as make prune does.
+// The child of the shell writes its pid to child.pid and sleeps. The test kills a child that stays alive.
+async function sleepingPrune(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "wt-prune-"));
+  onTestFinished(async () => {
+    const pid = Number(await readFile(join(dir, "child.pid"), "utf8").catch(() => ""));
+    if (pid > 0) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {}
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+  await writeFile(join(dir, "Makefile"), "prune:\n\t@echo started; sh -c 'echo $$$$ > child.pid; exec sleep 30'; echo after\n");
+  return dir;
+}
 
 describe("lowDisks", () => {
   it("gives the disks below the limit, and not a disk at the limit or one that it could not read", () => {
@@ -709,6 +754,37 @@ describe("the prune of the runner on a low docker disk", () => {
     await runner.claim();
     expect(fake.runs.claim).toHaveBeenCalled();
     expect(p.prune).toHaveBeenCalledTimes(1);
+    await runner.stop();
+  });
+
+  it("a check that runs when the prune ends does not hide the space that the prune freed", async () => {
+    // The second check reads the disks before the prune ends, and settles after it.
+    let release!: () => void;
+    const late = new Promise<void>((resolve) => (release = resolve));
+    let checks = 0;
+    const p = pruning(() => full);
+    const { fake, runner, logs, disk } = setup({
+      ...p.port,
+      check: async () => {
+        checks += 1;
+        if (checks === 1) return full;
+        if (checks === 2) {
+          await late;
+          return full;
+        }
+        return roomy;
+      },
+    });
+    await runner.claim();
+    const second = runner.claim();
+    await vi.waitFor(() => expect(disk.check).toHaveBeenCalledTimes(2));
+    p.settle({ exitCode: 0, output: "" });
+    await vi.waitFor(() => expect(logs).toContain("disk: make prune exited with code 0"));
+    release();
+    await second;
+    await vi.waitFor(() => expect(logs).toContain("disk: no disk is below the limit. Runs start again."));
+    expect(disk.check).toHaveBeenCalledTimes(3);
+    expect(fake.disk.report).toHaveBeenLastCalledWith({ minFree: MIN_FREE, disks: roomy, held: false });
     await runner.stop();
   });
 

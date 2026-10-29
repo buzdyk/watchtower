@@ -5,7 +5,7 @@ import type { OpsAction, RunStackService } from "@watchtower/contract";
 
 // The result of a command: its exit code, and its stdout and stderr in the order that they came.
 export type ExecResult = { exitCode: number; output: string };
-// An abort of the signal kills the command, and the result settles at once.
+// An abort of the signal kills the process group of the command, and the result settles at once.
 export type Exec = (
   file: string,
   args: string[],
@@ -208,16 +208,34 @@ function lines(text: string): string[] {
 }
 
 // Runs a command with no shell, and keeps the end of its output. A command that does not start exits 127.
-// An abort of the signal sends SIGTERM to the command and settles with exit code 127 and the abort error.
+// With a signal, the command runs in its own process group. An abort sends SIGTERM to the group, so that the
+// children of the command stop too, and the result settles at once with exit code 127 and the abort error. A child
+// that keeps the pipes open does not keep the runner process alive.
 export const spawnExec: Exec = (file, args, { cwd, env, signal }) =>
   new Promise((resolve) => {
     let output = "";
     const keep = (chunk: Buffer) => {
       output = (output + chunk.toString("utf8")).slice(-4 * OUTPUT_TAIL);
     };
-    const child = spawn(file, args, { cwd, env, signal, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(file, args, { cwd, env, detached: signal !== undefined, stdio: ["ignore", "pipe", "pipe"] });
+    const abort = () => {
+      try {
+        if (child.pid !== undefined) process.kill(-child.pid, "SIGTERM");
+      } catch {
+        // ESRCH: the group has exited.
+      }
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.unref();
+      resolve({ exitCode: 127, output: `${output}The operation was aborted\n` });
+    };
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
     child.on("error", (err) => resolve({ exitCode: 127, output: `${output}${err.message}\n` }));
-    child.on("close", (code, signal) => resolve({ exitCode: code ?? (signal ? 128 : 1), output }));
+    child.on("close", (code, killSignal) => resolve({ exitCode: code ?? (killSignal ? 128 : 1), output }));
+    if (signal?.aborted) abort();
+    else if (signal) {
+      signal.addEventListener("abort", abort, { once: true });
+      child.on("close", () => signal.removeEventListener("abort", abort));
+    }
   });
