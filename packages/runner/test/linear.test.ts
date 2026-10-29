@@ -174,7 +174,7 @@ describe("listIssues", () => {
       after: null,
     });
     expect(body.query).toContain("includeArchived: true");
-    expect(body.query).not.toContain("description");
+    expect(body.query).toMatch(/nodes \{ previousIdentifiers \}/);
     expect(res).toEqual({ issues: [], gone: ["WT-8", "NS-4"], next: "moved:m2" });
   });
 

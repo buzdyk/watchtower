@@ -174,7 +174,7 @@ const MOVED_QUERY = `
   }
 `;
 
-// The start of the cursor of a page of MOVED_QUERY. The cursor of a page of ISSUES_QUERY has no start.
+// The prefix of a cursor of MOVED_QUERY. A cursor of ISSUES_QUERY has no such prefix.
 const MOVED = "moved:";
 
 // All the relations of the workspace. Linear has no filter for them.
