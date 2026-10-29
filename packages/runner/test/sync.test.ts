@@ -228,6 +228,24 @@ describe("sync", () => {
     expect([...store.rows.keys()].sort()).toEqual(["WT-4", "WT-5", "WT-6"]);
   });
 
+  it("does not store the older copy of an issue that a later page of the same fetch gives as gone", async () => {
+    const { linear } = fakeLinearIssues([linearIssue({ key: "WT-1" }), linearIssue({ key: "WT-2" })]);
+    const store = fakeStore();
+    const { sync } = createSync({ client: store.client, linear });
+    await sync();
+
+    // Linear changes WT-2, then deletes it while the sync reads the pages: page 1 gives it, page 2 gives it as gone.
+    const later = "2026-10-05T00:00:00.000Z";
+    linear.listIssues
+      .mockResolvedValueOnce({ issues: [linearIssue({ key: "WT-2", title: "Changed", updatedAt: later })], gone: [], next: "1" })
+      .mockResolvedValueOnce({ issues: [linearIssue({ key: "WT-3", updatedAt: later })], gone: ["WT-2"], next: null });
+    await sync();
+
+    expect(store.remove).toHaveBeenCalledExactlyOnceWith(["WT-2"]);
+    expect(store.upsert).toHaveBeenLastCalledWith([expect.objectContaining({ key: "WT-3" })]);
+    expect([...store.rows.keys()].sort()).toEqual(["WT-1", "WT-3"]);
+  });
+
   it("stores nothing when the remove fails, and removes the same issues on the next sync", async () => {
     const { state, linear } = fakeLinearIssues([linearIssue(), linearIssue({ key: "WT-2" })]);
     const store = fakeStore();

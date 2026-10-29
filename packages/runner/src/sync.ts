@@ -35,14 +35,19 @@ export function createSync({ client, linear, teams = TEAMS }: SyncDeps) {
       after = page.next;
     } while (after);
 
+    const removed = new Set(gone);
     // Before the upserts, so that a failed remove stops the sync before the cursor moves, and the next
     // sync gets these issues again. Their blocker rows go with the setBlockers below.
     if (gone.length) {
       signal?.throwIfAborted();
-      await client.issues.remove([...new Set(gone)]);
+      await client.issues.remove([...removed]);
     }
 
-    const fresh = fetched.filter((i) => !(from.at && time(i.updatedAt) === time(from.at) && from.keys.has(i.key)));
+    // A key in gone and in fetched came twice in this fetch: Linear deleted the issue or moved it out after
+    // the page that gave it. Its copy in fetched is older than that change, so the sync does not store it.
+    const fresh = fetched.filter(
+      (i) => !removed.has(i.key) && !(from.at && time(i.updatedAt) === time(from.at) && from.keys.has(i.key)),
+    );
     // Oldest first, so that a failed PUT leaves the cursor before the issues it did not store.
     fresh.sort((a, b) => time(a.updatedAt) - time(b.updatedAt));
     for (let i = 0; i < fresh.length; i += CHUNK) {
