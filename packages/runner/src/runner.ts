@@ -28,9 +28,11 @@ import {
   UnreadableRunError,
   type Wakeup,
 } from "@watchtower/contract";
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, failure, toReport } from "./checkout.ts";
 import { DEFAULT_CONFIG, type HandoffAfterDev, type MergeMain } from "./config.ts";
+import { contractReader } from "./contract-check.ts";
 import { type DiskPort, formatGib, lowDisks } from "./disk.ts";
 import type { ChangeStream } from "./events.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
@@ -228,6 +230,11 @@ export const WAKE_TOPICS: ReadonlySet<string> = new Set(["runs", "wakeups"]);
 // The longest wait before a claim after a stop.
 const CLAIM_RETRY_MAX_MS = 60 * 60_000;
 
+// The reason of the claim stop when the contract of the runner is not the contract of the api. It has no
+// period at its end, as the other reasons: the log and the Dashboard add one.
+export const CONTRACT_STOP =
+  "The contract of this runner is not the contract of the api. Restart the runner: make runner, or the runner action of the Ops page";
+
 // The pause at a Claude usage limit when the SDK gives no reset time, or a reset time that is less than
 // USAGE_LIMIT_MIN_MS ahead.
 export const USAGE_LIMIT_DELAY_MS = 15 * 60_000;
@@ -376,9 +383,9 @@ export function createRunner({
   const readBefore = new Map<string, Run>();
   // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
   const claimedIds = new Set<string>();
-  // Set when a claimed run has no readable ID: the runner cannot fail it, so it stops claiming. Else each claim
-  // sets one more run running for good. The cause can go away (a response cut off mid-body), so the runner
-  // claims again after a wait. delay: the wait of this stop. A readable run or no run clears it.
+  // Set when the runner stops claiming: a claimed run has no readable ID, the claim body cannot be read, or the
+  // api has another contract version. The runner claims again after a wait. delay: the wait of this stop. A
+  // readable run or no run clears it. The same version on GET /health also clears a version stop.
   let claimStop: { reason: string; since: number; retryAt: number; delay: number } | null = null;
   // The state of the claim that the API has, as JSON. Undefined before the first report that succeeded,
   // so that the first claim of a new runner clears a stop of the last one.
@@ -406,6 +413,8 @@ export function createRunner({
   const syncStop = new AbortController();
   let syncing: Promise<void> | undefined;
   let lastSyncAt = -Infinity;
+  // A forced sync came during a sync in flight: one more sync starts after it.
+  let resync = false;
   const hints = jev
     ? createHints({ client, jev, branchFiles: branchFilesOf(createBranchFiles({ base: `origin/${prBase}`, log }), order, prBase), log })
     : undefined;
@@ -464,9 +473,15 @@ export function createRunner({
   const mergedLines = new Map<string, string>();
   // The last error line of the filing of each leftover extraction. The same line logs once.
   const fileLines = new Map<string, string>();
-  // The fetches of the runner and the updates and checks of the checkout run one at a time, in one queue: the
-  // worktrees share the refs of the repo, and two fetches at a time can fail on a ref lock.
+  // The fetches and pushes of the runner and the updates and checks of the checkout run one at a time, in one
+  // queue: the worktrees share the refs of the repo, and two of them at a time can fail on a ref lock.
   let fetching: Promise<unknown> = Promise.resolve();
+  // The github of the issue tools: a push writes refs/remotes/origin/<branch>, so it waits in the queue too.
+  const queuedGithub: GitHubPort = {
+    ...github,
+    push: (input) => inFetchQueue(() => github.push(input)),
+    pushHead: (input) => inFetchQueue(() => github.pushHead(input)),
+  };
 
   // Starts the agent of a claimed run. When the agent gets its Agent SDK session, the API makes a
   // chat-reply wakeup for each message that the user sent while the run started, and a poll gives it
@@ -518,7 +533,7 @@ export function createRunner({
       if (r.kind === "handoff") {
         // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
         // The runner fetches origin for it: step 0 of /handoff-pr compares origin/main with origin/<base>.
-        const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
+        const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch });
         const { url: prUrl } = await watchPr(r.watchId, cwd, issue.branch);
         await fetchOrigin(cwd);
         const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);
@@ -528,7 +543,7 @@ export function createRunner({
       if (r.kind === "merge") {
         // The run merges the base into the PR of the watch, in the worktree of the issue (ADR 0013).
         // The agent has no token, so the runner fetches the base for it. The issue stays in its status.
-        const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch });
+        const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch });
         const open = await watchPr(r.watchId, cwd, issue.branch);
         const baseError = mergeBaseError(open);
         if (baseError) throw new Error(baseError);
@@ -573,7 +588,7 @@ export function createRunner({
       await client.runs.update(r.id, { branch: issue.branch, base });
       // A run with one open blocker that has a branch is stacked on that branch. Its PR goes into that branch.
       const from = base ? { base: `origin/${base}` } : {};
-      const cwd = await worktrees.ensureWorktree({ key: issue.key, branch: issue.branch, ...from });
+      const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch, ...from });
       if (issue.status !== "In Progress") await linear.setStatus(issue.key, "In Progress");
       await startRun(r, { kind, prompt, cwd, branch: issue.branch, worktree: cwd, ...(base ? { base } : {}) }, stopBeats);
     } catch (err) {
@@ -594,6 +609,16 @@ export function createRunner({
     const diskFull = await diskHeld();
     if (paused || diskFull) return;
     if (claimStop && now() < claimStop.retryAt) return;
+    const contract = await apiContract();
+    if (contract !== null && contract !== CONTRACT_VERSION) {
+      await stopClaim(CONTRACT_STOP);
+      return;
+    }
+    if (claimStop?.reason === CONTRACT_STOP && contract === CONTRACT_VERSION) {
+      log("claim: the contract of the api is the contract of this runner. The runner claims runs again.");
+      claimStop = null;
+      await reportClaim();
+    }
     while (working.size < maxRuns) {
       let r: Run | null;
       try {
@@ -687,9 +712,18 @@ export function createRunner({
     await failUnfailed();
   }
 
-  // The claim gave no run that the runner can fail by its ID. The runner stops claiming, and backs off
-  // with each stop in a row.
+  // The contract version of the api, before each claim. Null: the claim goes on, and a version stop stays until
+  // the claim clears it.
+  const apiContract = contractReader(
+    client,
+    log,
+    (err) => `claim: the runner cannot read the contract version of the api, so it claims without the check: ${err}`,
+  );
+
+  // The runner stops claiming, and backs off with each stop in a row. A version stop and a stop for an
+  // unreadable claim each have their own series.
   async function stopClaim(reason: string): Promise<void> {
+    if (claimStop && (claimStop.reason === CONTRACT_STOP) !== (reason === CONTRACT_STOP)) claimStop = null;
     const delay = claimStop ? Math.min(claimStop.delay * 2, CLAIM_RETRY_MAX_MS) : claimRetryMs;
     const at = now();
     claimStop = { reason: brief(reason), since: claimStop?.since ?? at, retryAt: at + delay, delay };
@@ -796,7 +830,7 @@ export function createRunner({
     return {
       run: { id: r.id, watchId: r.watchId, branch: r.branch, worktree: r.worktree },
       linear,
-      github,
+      github: queuedGithub,
       base: async () => (r.kind === "implementation" ? await order.onOrigin(r.base) : null) ?? prBase,
     };
   }
@@ -1134,6 +1168,9 @@ export function createRunner({
   async function publish(wakeup: Wakeup): Promise<Outcome> {
     try {
       await publishDraft(client, linear, wakeup);
+      // The store gets the moved issues at once, so the watch page shows Start dev run. A direct upsert of
+      // the root would move the sync cursor past the issues that changed in Linear after the last sync.
+      syncIssues(true);
       return "done";
     } catch (err) {
       if (!(err instanceof PublishError)) {
@@ -1883,16 +1920,28 @@ export function createRunner({
   }
 
   // Starts a sync of the Linear issues in the background, so that a slow or failed Linear call does
-  // not stop the wakeups and the runs. At most one sync at a time.
-  function syncIssues(): void {
-    if (syncing || syncStop.signal.aborted || Date.now() - lastSyncAt < syncMs) return;
+  // not stop the wakeups and the runs. At most one sync at a time. force skips the wait of syncMs, for a
+  // change in Linear that the store must get at once. A forced call during a sync in flight starts one more
+  // sync after it, as the sync in flight can have read Linear before the change.
+  function syncIssues(force = false): void {
+    if (syncStop.signal.aborted) return;
+    if (syncing) {
+      if (force) resync = true;
+      return;
+    }
+    if (!force && Date.now() - lastSyncAt < syncMs) return;
     lastSyncAt = Date.now();
     syncing = issueSync
       .sync(syncStop.signal)
       .catch((err) => {
         if (!syncStop.signal.aborted) log(`sync: ${err}`);
       })
-      .finally(() => (syncing = undefined));
+      .finally(() => {
+        syncing = undefined;
+        if (!resync) return;
+        resync = false;
+        syncIssues(true);
+      });
   }
 
   // Asks Jev about the open sightings and the unfiled extractions in the background, as the sync does. At most
@@ -2069,10 +2118,34 @@ export function createRunner({
     diskReporting = next;
   }
 
-  function fetchOrigin(cwd: string): Promise<void> {
-    const next = fetching.then(() => github.fetch({ cwd }));
+  function inFetchQueue<T>(work: () => Promise<T>): Promise<T> {
+    const next = fetching.then(work);
     fetching = next.catch(() => {});
     return next;
+  }
+
+  function fetchOrigin(cwd: string): Promise<void> {
+    return inFetchQueue(() => github.fetch({ cwd }));
+  }
+
+  // make worktree fetches origin outside the queue of the fetches, so the runner fetches in the root through the
+  // queue first, and make skips its fetch. Only the fetch waits in the queue, not the install. A fetch that fails
+  // logs as the WARN line of the script, and make runs on the refs that it has. When make then fails, its error
+  // gets the masked error of the fetch, because the fetch is a possible cause.
+  async function ensureWorktree(input: { key: string; branch: string; base?: string }): Promise<string> {
+    let fetchError: string | undefined;
+    try {
+      await fetchOrigin(worktrees.root);
+    } catch (err) {
+      fetchError = masked(message(err), env);
+      log(`make worktree NAME=${input.key.toLowerCase()}: WARN: git fetch origin failed: ${fetchError}`);
+    }
+    try {
+      return await worktrees.ensureWorktree({ ...input, fetched: true });
+    } catch (err) {
+      if (fetchError === undefined) throw err;
+      throw new Error(`${message(err)} (before make worktree, git fetch origin failed: ${fetchError})`, { cause: err });
+    }
   }
 
   // Checks for open PRs that are behind origin/<prBase> in the background, at most once each mergeMs, and

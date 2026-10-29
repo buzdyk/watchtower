@@ -260,12 +260,15 @@ describe("the follow-up of a pull", () => {
 describe("a pull that changes the supervisor", () => {
   const fact = "The pull changed the supervisor. Run `make supervisor` to load the new supervisor.";
 
-  it("says in the summary to run make supervisor, for each file that the supervisor loads and for the contract", async () => {
+  it("says in the summary to run make supervisor, for each file of the code of the runner package and for the contract", async () => {
     for (const f of [
       "packages/runner/src/supervisor.ts",
       "packages/runner/src/ops.ts",
       "packages/runner/src/ops-tools.ts",
       "packages/runner/src/prompts.ts",
+      "packages/runner/src/runner.ts",
+      "packages/runner/src/contract-check.ts",
+      "packages/runner/src/disk.ts",
       "packages/contract/src/schemas.ts",
     ]) {
       const { call, tools } = await opsSetup("pull", { files: [f, "docs/stack.md"] });
@@ -285,7 +288,7 @@ describe("a pull that changes the supervisor", () => {
   });
 
   it("does not say it when the pull changed no file that the supervisor loads", async () => {
-    const { call, tools } = await opsSetup("pull", { files: ["packages/runner/src/runner.ts", "packages/api/src/app.ts"] });
+    const { call, tools } = await opsSetup("pull", { files: ["packages/runner/test/runs.test.ts", "packages/runner/eval/extraction/run.ts", "packages/api/src/app.ts"] });
     await call(OP_EXECUTE);
     await call(OP_FINISH, { status: "done", summary: "Pulled." });
     expect(tools.finished()!.summary).not.toContain("make supervisor");

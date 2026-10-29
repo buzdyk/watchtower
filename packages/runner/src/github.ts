@@ -66,6 +66,9 @@ function parsePr(pr: GhPr, url: string, cmd: string): PrState & { base: string }
 const execFileAsync: ExecFn = promisify(execFile);
 // A fetch stops after this time.
 const FETCH_TIMEOUT_MS = 60_000;
+// A push stops after this time. A push waits in the queue of the fetches of the runner, so a push that hangs must
+// not hold the queue.
+const PUSH_TIMEOUT_MS = 120_000;
 // The most PRs of a branch that gh pr list gives.
 const BRANCH_PRS_LIMIT = 30;
 // What gh pr view prints when the branch has no PR.
@@ -121,7 +124,11 @@ export function createGitHub({
     },
 
     async push({ cwd, branch }) {
-      await run("git", ["push", "-u", "origin", branch], cwd);
+      // No password prompt, and a time limit, as in a fetch.
+      await run("git", ["push", "-u", "origin", branch], cwd, {
+        env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+        timeout: PUSH_TIMEOUT_MS,
+      });
     },
 
     async fetch({ cwd }) {
@@ -178,7 +185,11 @@ export function createGitHub({
     },
 
     async pushHead({ cwd, branch }) {
-      await run("git", ["push", "origin", `HEAD:refs/heads/${branch}`], cwd);
+      // No password prompt, and a time limit, as in a fetch.
+      await run("git", ["push", "origin", `HEAD:refs/heads/${branch}`], cwd, {
+        env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+        timeout: PUSH_TIMEOUT_MS,
+      });
     },
 
     async setPrBody({ cwd, url, body }) {

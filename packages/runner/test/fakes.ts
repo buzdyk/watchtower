@@ -1,3 +1,4 @@
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
   Ask,
@@ -267,7 +268,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
 export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
   return {
     root: "/repo",
-    ensureWorktree: vi.fn(async (_input: { key: string; branch: string; base?: string }) => path),
+    ensureWorktree: vi.fn(async (_input: { key: string; branch: string; base?: string; fetched?: boolean }) => path),
   };
 }
 
@@ -474,7 +475,7 @@ export function fakeClient() {
     disk: {
       report: vi.fn(async (input: ReportDisk) => ({ report: { ...input, reportedAt: now } })),
     },
-    health: vi.fn(async (_options?: unknown) => ({ ok: true as const })),
+    health: vi.fn(async (_options?: unknown): Promise<{ ok: true; contract?: string }> => ({ ok: true, contract: CONTRACT_VERSION })),
     supervisor: {
       report: vi.fn(async (input: { pid: number }) => ({ ...input, reportedAt: now })),
     },

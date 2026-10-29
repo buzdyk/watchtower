@@ -792,9 +792,10 @@ export const DiskState = z.object({ report: DiskReport.nullable() });
 
 // --- Runner ------------------------------------------------------------------
 
-// The claim of the runner stopped: a claimed run had no readable ID, so the runner could not fail it.
-// Each claim then sets one more run running for good, so the runner waits before it claims again.
-// Queued runs wait until then.
+// The claim of the runner stopped. The causes: a claimed run had no readable ID, so the runner could not
+// fail it, or the claim response body could not be read, or the contract of the runner is not the
+// contract of the api (GET /health). A claim of an unreadable run sets one more run running until the
+// stale check interrupts it (WT-217), so the runner waits before it claims again. Queued runs wait until then.
 export const ClaimStop = z.object({
   // The error of the claim that stopped it.
   reason: z.string().min(1),

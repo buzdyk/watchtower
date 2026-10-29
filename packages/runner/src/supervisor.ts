@@ -8,6 +8,8 @@ import {
   UnreadableRunError,
   type Wakeup,
 } from "@watchtower/contract";
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
+import { contractReader } from "./contract-check.ts";
 import { createOpsTools, OP_FINISH, OPS_TOOLS, type OpsToolset } from "./ops-tools.ts";
 import type { OpsPort } from "./ops.ts";
 import { noAnswer, retryPost } from "./post.ts";
@@ -26,6 +28,10 @@ const TOOL_TIMEOUT_MS = 60 * 60_000;
 export const SUPERVISOR_STOPPED = "The supervisor stopped before the turn ended.";
 export const SUPERVISOR_NO_HEARTBEAT = "No heartbeat. The supervisor stopped without a clean shutdown.";
 export const NO_FINISH = "The agent ended the turn without op_finish.";
+// The log line when the contract of the supervisor is not the contract of the api. The runner action of the
+// Ops page does not restart the supervisor, so the supervisor claims the ops runs also with another contract.
+export const SUPERVISOR_CONTRACT =
+  "supervisor: the contract of this supervisor is not the contract of the api. Restart the supervisor: make supervisor";
 // The missed heartbeats after which a running ops run that this supervisor does not run is interrupted, as in
 // the runner.
 const STALE_BEATS = 3;
@@ -90,6 +96,15 @@ export function createSupervisor({
   // IDs of the wakeups whose turn started, and whose ack failed. The prompt of the turn has them, so a tick acks
   // them and starts no turn.
   const delivered = new Set<string>();
+  // The contract version of the api, before each ops claim. It reads through probe: patientClient tries again
+  // while the api is down.
+  const apiContract = contractReader(
+    probe,
+    log,
+    (err) => `supervisor: the supervisor cannot read the contract version of the api, so it claims without the check: ${err}`,
+  );
+  // True after a read of another contract version, until a read of the same version. The line logs once.
+  let otherContract = false;
 
   // One tick: the heartbeat check, then one wakeup or one claim when no run is in progress.
   // An error of the heartbeat check does not stop the wakeups and the claim.
@@ -104,8 +119,12 @@ export function createSupervisor({
     }
     await failUnfailed();
     if (busy || stopped) return;
+    // A stop can come while the tick waits on the api. The tick then starts no run: stop() does not wait for it.
     const next = await nextWakeup();
+    if (stopped) return;
     if (next) return track(next.id, () => resume(next));
+    await checkContract();
+    if (stopped) return;
     let r: Run | null;
     try {
       r = await client.runs.claim({ kind: "ops" });
@@ -119,6 +138,17 @@ export function createSupervisor({
       return;
     }
     if (r) return track(r.id, () => start(r));
+  }
+
+  // The check of the contract version before an ops claim. Another version logs SUPERVISOR_CONTRACT and the
+  // claim goes on: the ops runs restart the stack, and a stop of the claim would block them. An unknown version
+  // keeps the state.
+  async function checkContract(): Promise<void> {
+    const contract = await apiContract();
+    if (contract === null) return;
+    const other = contract !== CONTRACT_VERSION;
+    if (other && !otherContract) log(SUPERVISOR_CONTRACT);
+    otherContract = other;
   }
 
   // A run stays in unfailed until its fail succeeds or answers 404. A failed fail tries again at the next tick.

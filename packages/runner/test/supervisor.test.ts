@@ -2,6 +2,7 @@ import type { HookCallback, Options, SDKMessage } from "@anthropic-ai/claude-age
 import {
   ApiRequestError,
   ApiTimeoutError,
+  type Client,
   createClient,
   type Question,
   RUN_IS_NOT_RUNNING,
@@ -9,6 +10,7 @@ import {
   UnreadableRunError,
   type Wakeup,
 } from "@watchtower/contract";
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
 import { createOpsTools, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, type OpsToolset } from "../src/ops-tools.ts";
@@ -21,6 +23,7 @@ import {
   NO_FINISH,
   OPS_TOOL_NAMES,
   patientClient,
+  SUPERVISOR_CONTRACT,
   SUPERVISOR_NO_HEARTBEAT,
   SUPERVISOR_STOPPED,
 } from "../src/supervisor.ts";
@@ -55,7 +58,7 @@ const opsRun = (over: Partial<Run> = {}) =>
   run({ id: "ops1", watchId: "wops", issue: null, kind: "ops", opsAction: "up", status: "running", ...over });
 const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
 
-async function setup(turns: Turn[], over: { exec?: Parameters<typeof fakeExec>[0]; now?: () => number } = {}) {
+async function setup(turns: Turn[], over: { exec?: Parameters<typeof fakeExec>[0]; now?: () => number; probe?: Client } = {}) {
   const { fake, client, lease } = fakeClient();
   const exec = fakeExec(over.exec);
   const cwd = await tempCheckout();
@@ -71,6 +74,7 @@ async function setup(turns: Turn[], over: { exec?: Parameters<typeof fakeExec>[0
     opsTools: q.opsTools,
     log,
     ...(over.now ? { now: over.now } : {}),
+    ...(over.probe ? { probe: over.probe } : {}),
   });
   return { fake, client, lease, exec, cwd, supervisor, calls: q.calls, log };
 }
@@ -889,6 +893,108 @@ describe("the supervisor", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("the contract version before an ops claim", () => {
+    const lines = (log: ReturnType<typeof vi.fn>, text: string) => log.mock.calls.map(([l]) => l as string).filter((l) => l.includes(text));
+    const unread = "the supervisor cannot read the contract version of the api";
+
+    it("logs the restart line once over two ticks when the api has another contract, and claims at each tick", async () => {
+      const s = await setup([]);
+      s.fake.health.mockResolvedValue({ ok: true, contract: "other" });
+      await tickAndWait(s.supervisor);
+      await tickAndWait(s.supervisor);
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+      expect(s.log.mock.calls.filter(([l]) => l === SUPERVISOR_CONTRACT)).toHaveLength(1);
+      expect(SUPERVISOR_CONTRACT).toBe(
+        "supervisor: the contract of this supervisor is not the contract of the api. Restart the supervisor: make supervisor",
+      );
+    });
+
+    it("logs no line and claims when the api has the contract of this supervisor", async () => {
+      const s = await setup([]);
+      await tickAndWait(s.supervisor);
+      expect(s.fake.health).toHaveBeenCalledWith({ timeoutMs: 5_000 });
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(1);
+      expect(lines(s.log, "contract")).toEqual([]);
+    });
+
+    it("logs the restart line again when the versions are the same and then not the same again", async () => {
+      const s = await setup([]);
+      s.fake.health
+        .mockResolvedValueOnce({ ok: true, contract: "other" })
+        .mockResolvedValueOnce({ ok: true, contract: CONTRACT_VERSION })
+        .mockResolvedValueOnce({ ok: true, contract: "other" });
+      for (let i = 0; i < 3; i++) await tickAndWait(s.supervisor);
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(3);
+      expect(s.log.mock.calls.filter(([l]) => l === SUPERVISOR_CONTRACT)).toHaveLength(2);
+    });
+
+    it("claims when GET /health fails, and logs the failed read once over two ticks", async () => {
+      const s = await setup([]);
+      s.fake.health.mockRejectedValue(new TypeError("fetch failed"));
+      await tickAndWait(s.supervisor);
+      await tickAndWait(s.supervisor);
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+      expect(lines(s.log, unread)).toEqual([
+        "supervisor: the supervisor cannot read the contract version of the api, so it claims without the check: TypeError: fetch failed",
+      ]);
+    });
+
+    it("logs no restart line when GET /health fails, and logs it at a later read of another contract", async () => {
+      const s = await setup([]);
+      s.fake.health.mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce({ ok: true, contract: "other" });
+      await tickAndWait(s.supervisor);
+      expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_CONTRACT);
+      await tickAndWait(s.supervisor);
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+      expect(s.log.mock.calls.filter(([l]) => l === SUPERVISOR_CONTRACT)).toHaveLength(1);
+    });
+
+    it("logs no restart line and claims when GET /health has no contract", async () => {
+      const s = await setup([]);
+      s.fake.health.mockResolvedValue({ ok: true });
+      await tickAndWait(s.supervisor);
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(1);
+      expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_CONTRACT);
+    });
+
+    it("claims no run when the supervisor stops while it reads the version", async () => {
+      const s = await setup([]);
+      let answer!: (h: { ok: true; contract: string }) => void;
+      s.fake.health.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const tick = s.supervisor.tick();
+      await vi.waitFor(() => expect(s.fake.health).toHaveBeenCalled());
+      await s.supervisor.stop();
+      answer({ ok: true, contract: CONTRACT_VERSION });
+      await tick;
+      expect(s.fake.runs.claim).not.toHaveBeenCalled();
+    });
+
+    it("starts no run when the supervisor stops while it reads the wakeups", async () => {
+      const s = await setup([]);
+      let answer!: (w: Wakeup[]) => void;
+      s.fake.wakeups.pending.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const tick = s.supervisor.tick();
+      await vi.waitFor(() => expect(s.fake.wakeups.pending).toHaveBeenCalled());
+      await s.supervisor.stop();
+      answer([wakeup({ id: "wk2", runId: "ops1", reason: "runner-restarted", refId: "ops1" })]);
+      await tick;
+      await s.supervisor.idle();
+      expect(s.fake.runs.get).not.toHaveBeenCalled();
+      expect(s.fake.health).not.toHaveBeenCalled();
+      expect(s.fake.runs.claim).not.toHaveBeenCalled();
+    });
+
+    it("reads the version through probe, not through the client with retries", async () => {
+      const probe = fakeClient();
+      probe.fake.health.mockResolvedValue({ ok: true, contract: "other" });
+      const s = await setup([], { probe: probe.client });
+      await tickAndWait(s.supervisor);
+      expect(probe.fake.health).toHaveBeenCalledWith({ timeoutMs: 5_000 });
+      expect(s.fake.health).not.toHaveBeenCalled();
+      expect(s.log).toHaveBeenCalledWith(SUPERVISOR_CONTRACT);
+    });
   });
 });
 

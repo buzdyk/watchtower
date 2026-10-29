@@ -36,6 +36,19 @@ describe("ensureWorktree", () => {
     expect(make.mock.calls[0]![2].env).toMatchObject({ NAME: "wt-12", BRANCH: "b", BASE: "origin/greg/wt-7" });
   });
 
+  it("gives make WORKTREE_SKIP_FETCH=1 only when the caller fetched", async () => {
+    vi.stubEnv("WORKTREE_SKIP_FETCH", "1");
+    try {
+      const { make, worktrees } = setup();
+      await worktrees.ensureWorktree({ key: "WT-12", branch: "b", fetched: true });
+      await worktrees.ensureWorktree({ key: "WT-13", branch: "c" });
+      await worktrees.ensureWorktree({ key: "WT-14", branch: "d", fetched: false });
+      expect(make.mock.calls.map(([, , { env }]) => env.WORKTREE_SKIP_FETCH)).toEqual(["1", undefined, undefined]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("runs make once for a worktree that exists, and logs its WARN lines", async () => {
     const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
     const path = join(repo, ".worktrees", "wt-12");

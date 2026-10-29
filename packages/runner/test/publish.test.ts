@@ -1,11 +1,12 @@
 import { ApiRequestError, type DraftDoc, type MarkDraftDoc, type ScopingDraft } from "@watchtower/contract";
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LinearDeletedIdError, LinearLastingError, type LinearIssue } from "../src/linear.ts";
 import { changedIssues, epicMember, publishId, textHash } from "../src/publish.ts";
-import { createRunner } from "../src/runner.ts";
+import { createRunner, type RunnerDeps } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
 import {
+  deferred,
   draft,
   draftDoc,
   fakeClient,
@@ -19,6 +20,7 @@ import {
   question,
   result,
   run,
+  settled,
   wakeup,
 } from "./fakes.ts";
 
@@ -52,7 +54,7 @@ const stored = (markdown: string) => markdown.replace(/^\* /gm, "- ");
 const STEP_COLUMN = { create: "linearKey", write: "writtenAt", relate: "relatedAt", move: "publishedAt" } as const;
 
 // A runner with a draft store and a Linear that keep their state, as the API and Linear would.
-function setup(start: ScopingDraft = drafted(), env: NodeJS.ProcessEnv = {}) {
+function setup(start: ScopingDraft = drafted(), env: NodeJS.ProcessEnv = {}, over: Partial<RunnerDeps> = {}) {
   const { fake, client } = fakeClient();
   const linear = fakeLinear();
   // turnFails: the next agent turn throws. onTurn: the tool calls of the agent in its turn.
@@ -160,6 +162,7 @@ function setup(start: ScopingDraft = drafted(), env: NodeJS.ProcessEnv = {}) {
     worktrees: fakeWorktrees(),
     env,
     log: (line) => logs.push(line),
+    ...over,
   });
   // The user clicks "Scoping complete" again. As the API, the click keeps the changes that the agent did not
   // read yet.
@@ -816,6 +819,120 @@ describe("publish of a draft", () => {
     await runner.poll();
     await runner.idle();
     expect(state.draft.completedAt).not.toBeNull();
+  });
+});
+
+describe("sync after a publish", () => {
+  // A runner that serves with a sync interval longer than the test. The first tick syncs, then the poll
+  // publishes. The fake Linear lists the issues of the epic as they are at the call.
+  function served(start?: ScopingDraft) {
+    const t = setup(start, {}, { syncMs: 60_000 });
+    t.linear.listIssues.mockImplementation(async () => ({
+      issues: [...t.issues.values()].map((i) => ({
+        key: i.key,
+        team: "WT" as const,
+        title: i.title,
+        status: i.status,
+        parent: null,
+        labels: [],
+        description: i.description,
+        prs: [],
+        closedAt: null,
+        updatedAt: i.updatedAt,
+      })),
+      next: null,
+    }));
+    const stop = new AbortController();
+    const serving = t.runner.serve(stop.signal);
+    const end = async () => {
+      stop.abort();
+      await serving;
+      await t.runner.stop();
+    };
+    return { ...t, end };
+  }
+
+  it("syncs the moved issues at once when a publish ends done inside the sync interval", async () => {
+    const { fake, linear, end } = served();
+    await vi.waitFor(() => expect(fake.drafts.published).toHaveBeenCalled());
+    await vi.waitFor(() => expect(linear.listIssues).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() =>
+      expect(fake.issues.upsert).toHaveBeenCalledWith(
+        expect.arrayContaining([expect.objectContaining({ key: "WT-12", status: "Todo" })]),
+      ),
+    );
+    await end();
+  });
+
+  it("starts one more sync after a sync in flight when a publish ends done during it", async () => {
+    const { fake, linear, end } = served();
+    const hang = deferred();
+    const list = linear.listIssues.getMockImplementation()!;
+    linear.listIssues.mockImplementationOnce(async (input) => {
+      await hang.promise;
+      return list(input);
+    });
+    await vi.waitFor(() => expect(fake.drafts.published).toHaveBeenCalled());
+    expect(linear.listIssues).toHaveBeenCalledTimes(1);
+    hang.resolve();
+    await vi.waitFor(() => expect(linear.listIssues).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() =>
+      expect(fake.issues.upsert).toHaveBeenCalledWith(
+        expect.arrayContaining([expect.objectContaining({ key: "WT-12", status: "Todo" })]),
+      ),
+    );
+    await end();
+  });
+
+  it("starts no sync after a failed publish", async () => {
+    const { fake, linear, runner, end } = served();
+    linear.setBlockedBy.mockRejectedValueOnce(new Error("HTTP 503"));
+    await vi.waitFor(() => expect(fake.drafts.failPublish).toHaveBeenCalled());
+    await runner.idle();
+    await settled();
+    expect(linear.listIssues).toHaveBeenCalledTimes(1);
+    await end();
+  });
+
+  // stop() comes while the publish waits for the API. The publish then ends done, and starts no sync.
+  it("starts no sync when a publish ends done after stop", async () => {
+    const { fake, runner, end } = served();
+    const hold = deferred();
+    const published = fake.drafts.published.getMockImplementation()!;
+    fake.drafts.published.mockImplementationOnce(async (root, input) => {
+      await hold.promise;
+      return published(root, input);
+    });
+    await vi.waitFor(() => expect(fake.drafts.published).toHaveBeenCalled());
+    expect(fake.issues.cursor).toHaveBeenCalledTimes(1);
+    const stop = vi.spyOn(runner, "stop");
+    const ending = end();
+    await vi.waitFor(() => expect(stop).toHaveBeenCalled());
+    hold.resolve();
+    await ending;
+    await settled();
+    expect(fake.issues.cursor).toHaveBeenCalledTimes(1);
+  });
+
+  // The publish ends done during the first sync, and stop() comes before that sync ends. The sync after it
+  // does not start.
+  it("starts no sync after a sync in flight when stop comes during it", async () => {
+    const { fake, linear, runner, end } = served();
+    const hang = deferred();
+    const list = linear.listIssues.getMockImplementation()!;
+    linear.listIssues.mockImplementationOnce(async (input) => {
+      await hang.promise;
+      return list(input);
+    });
+    await vi.waitFor(() => expect(fake.drafts.published).toHaveBeenCalled());
+    await runner.idle();
+    const stop = vi.spyOn(runner, "stop");
+    const ending = end();
+    await vi.waitFor(() => expect(stop).toHaveBeenCalled());
+    hang.resolve();
+    await ending;
+    await settled();
+    expect(fake.issues.cursor).toHaveBeenCalledTimes(1);
   });
 });
 
