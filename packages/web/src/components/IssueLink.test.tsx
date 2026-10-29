@@ -177,6 +177,7 @@ describe("issue title next to the key", () => {
 
     title = "Store the runs in SQLite";
     await reload();
+    await within(card).findByText("Store the runs in SQLite");
     expectTitle(card, "WT-12", "Store the runs in SQLite");
     expect(within(card).queryByText("Store the runs")).not.toBeInTheDocument();
   });
