@@ -108,9 +108,12 @@ export function createSupervisor({
     }
     await failUnfailed();
     if (busy || stopped) return;
+    // A stop can come while the tick waits on the api. The tick then starts no run: stop() does not wait for it.
     const next = await nextWakeup();
+    if (stopped) return;
     if (next) return track(next.id, () => resume(next));
     await checkContract();
+    if (stopped) return;
     let r: Run | null;
     try {
       r = await client.runs.claim({ kind: "ops" });

@@ -546,6 +546,51 @@ describe("the supervisor", () => {
       ]);
     });
 
+    it("logs no restart line when GET /health fails, and logs it at a later read of another contract", async () => {
+      const s = await setup([]);
+      s.fake.health.mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce({ ok: true, contract: "other" });
+      await tickAndWait(s.supervisor);
+      expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_CONTRACT);
+      await tickAndWait(s.supervisor);
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+      expect(s.log.mock.calls.filter(([l]) => l === SUPERVISOR_CONTRACT)).toHaveLength(1);
+    });
+
+    it("logs no restart line and claims when GET /health has no contract", async () => {
+      const s = await setup([]);
+      s.fake.health.mockResolvedValue({ ok: true });
+      await tickAndWait(s.supervisor);
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(1);
+      expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_CONTRACT);
+    });
+
+    it("claims no run when the supervisor stops while it reads the version", async () => {
+      const s = await setup([]);
+      let answer!: (h: { ok: true; contract: string }) => void;
+      s.fake.health.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const tick = s.supervisor.tick();
+      await vi.waitFor(() => expect(s.fake.health).toHaveBeenCalled());
+      await s.supervisor.stop();
+      answer({ ok: true, contract: CONTRACT_VERSION });
+      await tick;
+      expect(s.fake.runs.claim).not.toHaveBeenCalled();
+    });
+
+    it("starts no run when the supervisor stops while it reads the wakeups", async () => {
+      const s = await setup([]);
+      let answer!: (w: Wakeup[]) => void;
+      s.fake.wakeups.pending.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const tick = s.supervisor.tick();
+      await vi.waitFor(() => expect(s.fake.wakeups.pending).toHaveBeenCalled());
+      await s.supervisor.stop();
+      answer([wakeup({ id: "wk2", runId: "ops1", reason: "runner-restarted", refId: "ops1" })]);
+      await tick;
+      await s.supervisor.idle();
+      expect(s.fake.runs.get).not.toHaveBeenCalled();
+      expect(s.fake.health).not.toHaveBeenCalled();
+      expect(s.fake.runs.claim).not.toHaveBeenCalled();
+    });
+
     it("reads the version through probe, not through the client with retries", async () => {
       const probe = fakeClient();
       probe.fake.health.mockResolvedValue({ ok: true, contract: "other" });
