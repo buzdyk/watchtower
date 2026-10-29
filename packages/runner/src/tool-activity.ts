@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { HookCallback, HookCallbackMatcher, HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { ACTIVITY_NAME_MAX, ACTIVITY_SUMMARY_MAX, type ActivityAgent, type Client, type CreateActivity } from "@watchtower/contract";
+import { retryPost } from "./post.ts";
 
 // The activity of a run: each tool call, each end of a turn, and the start and end of each subagent. The
 // hooks of the Agent SDK give it.
@@ -333,8 +334,8 @@ export type ActivityLog = {
   pending: () => number;
 };
 
-// Posts the activity of the run in the order of the events, one post at a time. A failed post is logged,
-// and the next post goes on.
+// Posts the activity of the run in the order of the events, one post at a time. A post that the api does not
+// answer is tried again (retryPost), and the next post waits. A failed post is logged, and the next post goes on.
 export function activityLog({
   client,
   runId,
@@ -353,7 +354,7 @@ export function activityLog({
   const post = (activity: CreateActivity) => {
     pending += 1;
     queue = queue.then(() =>
-      client.runs.addActivity(runId, activity).then(
+      retryPost((o) => client.runs.addActivity(runId, activity, o)).then(
         () => {
           pending -= 1;
         },
