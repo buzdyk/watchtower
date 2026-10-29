@@ -26,11 +26,11 @@ async function endWatch(client: Client, run: { id: string; watchId: string }) {
 }
 
 describe("run stacks", () => {
-  // 15_000 is the testTimeout of vitest.config.ts. The pin reads every test of the file, also a test
+  // The pin has the testTimeout of the run, and it reads every test of the file, also a test
   // outside this describe.
   it("gives only the test that serves 65536 runs a 120 s timeout", ({ task }) => {
     const tests = (t: RunnerTask): RunnerTestCase[] => (t.type === "suite" ? t.tasks.flatMap(tests) : t.type === "test" ? [t] : []);
-    expect(tests(task.file).filter((t) => t.timeout !== 15_000).map((t) => [t.name, t.timeout])).toEqual([
+    expect(tests(task.file).filter((t) => t.timeout !== task.timeout).map((t) => [t.name, t.timeout])).toEqual([
       ["serves the stacks of more than 65535 runs", 120_000],
     ]);
   });
