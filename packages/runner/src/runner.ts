@@ -819,13 +819,16 @@ export function createRunner({
   async function resume(wakeup: Wakeup): Promise<Outcome> {
     // One turn gets each pending answer of the run. The poll starts it only when the run has no open
     // question, so no answer to a question of this turn comes later. A delivered answer is in an earlier turn.
+    // A restart or usage-limit turn also gets the pending answers: the poll starts it first, and an answer
+    // can come while the run is running with no turn, for example when the change to waiting failed.
     let wakeups = [wakeup];
-    if (wakeup.reason === "question-answered") {
-      const answered = (await client.wakeups.pending()).filter(
+    let answered: Wakeup[] = [];
+    if (wakeup.reason === "question-answered" || CUT.has(wakeup.reason)) {
+      answered = (await client.wakeups.pending()).filter(
         (w) => w.runId === wakeup.runId && w.reason === "question-answered" && !delivered.has(w.id),
       );
-      wakeups = answered.some((w) => w.id === wakeup.id) ? answered : [wakeup];
     }
+    if (wakeup.reason === "question-answered") wakeups = answered.some((w) => w.id === wakeup.id) ? answered : [wakeup];
     const found = await client.runs.get(wakeup.runId);
     // A run from before the kind was stored: an implementation run has a branch.
     const r = { ...found, kind: found.kind ?? (found.branch ? "implementation" : "scoping") } satisfies Run;
@@ -872,6 +875,11 @@ export function createRunner({
       prompt = answersPrompt(await batchQuestions(r.id, wakeups));
     } else {
       prompt = await resumePrompt(client, wakeup, questionOpen);
+      // A run with another open question waits for that answer too: its answer turn gets all the answers.
+      if (CUT.has(wakeup.reason) && !asked && answered.length > 0) {
+        wakeups = [wakeup, ...answered];
+        prompt = [prompt, answersPrompt(await batchQuestions(r.id, answered))].join("\n\n");
+      }
     }
     // A chat turn on a failed implementation run that opens no PR and does not hand back leaves the run
     // failed, with its earlier error. A restart or usage-limit turn after such a chat turn does the same: the
@@ -909,8 +917,8 @@ export function createRunner({
       }
       // The run is running, or another run is active. The wakeup stays pending, and a later poll resumes the
       // run. A running run with no turn gets no heartbeat: the heartbeat check interrupts it, and its
-      // runner-restarted wakeup goes first. The error of the 409 gives the case, as the watch can change
-      // after the update. One log line for each wakeup, not one for each poll.
+      // runner-restarted wakeup goes first, with the pending answers. The error of the 409 gives the case, as the
+      // watch can change after the update. One log line for each wakeup, not one for each poll.
       const until = err.message === RUN_IS_RUNNING ? "it stops running" : "the other run ends";
       for (const w of wakeups) {
         if (blocked.has(w.id)) continue;

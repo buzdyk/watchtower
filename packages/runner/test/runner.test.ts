@@ -2267,8 +2267,8 @@ describe("restarts", () => {
   // The API is the lock of a turn, so it holds across runner processes.
   describe("one turn for each run", () => {
     // One store for the runners: the run and the wakeups that the API keeps. The change to running is a
-    // compare-and-set, and sets the heartbeat, as in the API. The change to waiting needs a running run, as in
-    // the API.
+    // compare-and-set, and sets the heartbeat, as in the API. The change to waiting needs a running run, and
+    // leaves a waiting run as it is, as in the API.
     function store(initial: ReturnType<typeof stored>, wakeups: ReturnType<typeof wakeup>[]) {
       const { fake, client } = fakeClient();
       let current = initial;
@@ -2285,6 +2285,7 @@ describe("restarts", () => {
         if (change.status === "running" && current.status === "running") {
           throw new ApiRequestError(409, { error: RUN_IS_RUNNING });
         }
+        if (change.status === "waiting" && current.status === "waiting") return current;
         if (change.status === "waiting" && current.status !== "running") {
           throw new ApiRequestError(409, { error: RUN_IS_NOT_RUNNING });
         }
@@ -2433,6 +2434,89 @@ describe("restarts", () => {
       expect(pending).toEqual([]);
       expect(current().status).toBe("waiting");
       expect(fake.questions.create).toHaveBeenCalledTimes(1);
+    });
+
+    // The change to waiting after the question fails, so the run stays running with no beats. The answer of the
+    // user then waits, and the heartbeat check interrupts the run. The restart turn goes first, so it gets the
+    // answer: a restart turn without it continues the work with no answer.
+    it("gives the pending answer to the restart turn of a run whose change to waiting failed", async () => {
+      const { fake, client, pending, run: current } = store(stored({ status: "waiting" }), [wakeup()]);
+      const update = fake.runs.update.getMockImplementation()!;
+      let down = true;
+      fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+        if ((input as { status?: string }).status === "waiting" && down) {
+          down = false;
+          throw new Error("down");
+        }
+        return update(id, input);
+      });
+      fake.questions.get.mockImplementation(async (id: string) =>
+        question({ id, question: "Which port?", answer: { ...question().answer!, optionKey: "b", text: "Use 8080." } }),
+      );
+      const clock = { now: Date.now() };
+      let turns = 0;
+      const { runner: r, calls, logs } = runner(
+        client,
+        async function* ({ call }) {
+          yield init("sdk-1");
+          if (turns++ === 0) {
+            await call("ask_question", {
+              question: "Which port?",
+              options: [
+                { key: "a", label: "3000" },
+                { key: "b", label: "8080" },
+              ],
+              recommendation: "a",
+            });
+          }
+          yield result();
+        },
+        { heartbeatMs: 1_000, now: () => clock.now },
+      );
+
+      await r.poll();
+      await r.idle();
+      expect(logs).toContain("end run run1: Error: down");
+      expect(current().status).toBe("running");
+
+      // The user answers. The heartbeat check of the next poll interrupts the run.
+      pending.push(wakeup({ id: "w2", refId: "q2" }));
+      clock.now += 60_000;
+      await r.poll();
+      await r.idle();
+      expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String));
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.prompt).toMatch(/^The runner restarted before your last turn ended\./);
+      expect(calls[1]!.prompt).toContain("Your question has an answer.");
+      expect(calls[1]!.prompt).toContain("Answer text: Use 8080.");
+      expect(fake.wakeups.ack).toHaveBeenCalledWith("wr");
+      expect(fake.wakeups.ack).toHaveBeenCalledWith("w2");
+      expect(pending).toEqual([]);
+
+      await r.poll();
+      await r.idle();
+      expect(calls).toHaveLength(2);
+      expect(current().status).toBe("done");
+    });
+
+    // The answer of the other question comes in the answer turn of the open question, with all the answers.
+    it("keeps a pending answer pending in the restart turn of a run with another open question", async () => {
+      const { fake, client, pending } = store(stored({ status: "interrupted" }), [
+        wakeup({ id: "wr", reason: "runner-restarted", refId: "run1" }),
+        wakeup({ id: "w2", refId: "q2" }),
+      ]);
+      openQuestion(fake);
+      const { runner: r, calls } = runner(client, async function* () {
+        yield init("sdk-1");
+        yield result();
+      });
+
+      await r.poll();
+      await r.idle();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.prompt).toContain("Your question to the user is still open.");
+      expect(calls[0]!.prompt).not.toContain("has an answer");
+      expect(pending.map((w) => w.id)).toEqual(["w2"]);
     });
 
     // A waiting run keeps the heartbeat of its last turn. The turn of runner A sends its first heartbeat only
@@ -2661,18 +2745,17 @@ describe("restarts", () => {
       expect(logs).toEqual([`question-answered q1: ${RUN_IS_RUNNING}. Run run1 resumes when it stops running.`]);
 
       // The heartbeat check interrupts the run, and the same poll resumes it with the restart turn. The
-      // answer waits for the next poll.
+      // restart turn also gets the answer, and a later poll starts no turn.
       clock.now = 60_000;
       await r.poll();
       await r.idle();
       expect(calls).toHaveLength(1);
-      expect(pending.map((w) => w.id)).toEqual(["wa"]);
+      expect(pending).toEqual([]);
       expect(calls[0]!.prompt).toMatch(/^The runner restarted before your last turn ended\./);
+      expect(calls[0]!.prompt).toContain("Your question has an answer.");
       await r.poll();
       await r.idle();
-      expect(calls).toHaveLength(2);
-      expect(calls[1]!.prompt).not.toMatch(/^The runner restarted/);
-      expect(pending).toEqual([]);
+      expect(calls).toHaveLength(1);
     });
   });
 });

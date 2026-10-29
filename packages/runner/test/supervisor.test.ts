@@ -514,6 +514,7 @@ describe("the supervisor", () => {
     s.fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
       const change = input as Partial<Run>;
       if (change.status === "waiting" && down) throw new Error("the api is down");
+      if (change.status === "waiting" && current.status === "waiting") return current;
       if (change.status === "waiting" && current.status !== "running") {
         throw new ApiRequestError(409, { error: RUN_IS_NOT_RUNNING });
       }
@@ -544,6 +545,59 @@ describe("the supervisor", () => {
     expect(s.fake.questions.create).toHaveBeenCalledTimes(1);
     expect(current.status).toBe("waiting");
     expect(pending).toEqual([]);
+  });
+
+  // The change to waiting after the question fails, so the run stays running with no beats. The user answers,
+  // and the stale check interrupts the run. The restart turn goes first, so it gets the answer: a restart turn
+  // without it does not know of the answer and asks again.
+  it("gives the pending answer to the restart turn of an ops run whose change to waiting failed", async () => {
+    let at = Date.parse("2026-10-28T10:00:00.000Z");
+    const prompts: string[] = [];
+    const after: Turn = async function* ({ prompt }) {
+      prompts.push(prompt);
+      yield init("sdk-ops");
+      yield result();
+    };
+    const s = await setup([askOnly, after], { now: () => at });
+    let current = opsRun({ claimedAt: new Date(at).toISOString(), lastHeartbeatAt: new Date(at).toISOString() });
+    const pending: Wakeup[] = [];
+    let down = true;
+    s.fake.runs.claim.mockResolvedValueOnce(current);
+    s.fake.runs.get.mockImplementation(async () => current);
+    s.fake.runs.list.mockImplementation(async (params) => (params?.status === current.status ? [current] : []));
+    s.fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
+      const change = input as Partial<Run>;
+      if (change.status === "waiting" && down) throw new Error("the api is down");
+      return (current = { ...current, ...change });
+    });
+    s.fake.runs.interrupt.mockImplementation(async (id: string, reason: string) => {
+      pending.push(wakeup({ id: "wr", runId: id, reason: "runner-restarted", refId: id }));
+      return (current = { ...current, status: "interrupted", error: reason });
+    });
+    s.fake.questions.list.mockResolvedValue([]);
+    s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
+    s.fake.wakeups.pending.mockImplementation(async () => [...pending]);
+    s.fake.wakeups.ack.mockImplementation(async (id: string) => pending.splice(pending.findIndex((w) => w.id === id), 1)[0]!);
+
+    await tickAndWait(s.supervisor);
+    expect(current.status).toBe("running");
+
+    // The user answers. The next tick interrupts the run and resumes it.
+    down = false;
+    pending.push(wakeup({ id: "wk1", runId: "ops1", refId: "q1" }));
+    at += 91_000;
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_NO_HEARTBEAT);
+    expect(s.calls).toHaveLength(2);
+    expect(prompts[0]!.startsWith(OPS_RESTART_PROMPT)).toBe(true);
+    expect(prompts[0]).toContain("Your question has an answer.");
+    expect(prompts[0]).toContain(`Chosen option: ${GO_ON} (Go on)`);
+    expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wr");
+    expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wk1");
+    expect(pending).toEqual([]);
+
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(2);
   });
 
   it("gives a chat message back, and acks a runner-restarted wakeup of a run that is not interrupted", async () => {

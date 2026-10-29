@@ -180,26 +180,31 @@ export function createSupervisor({
     const found = await client.runs.get(w.runId);
     const action = OpsAction.safeParse(found.opsAction);
     const restart = w.reason === "runner-restarted";
-    // One turn gets each pending answer of the run, and at least the answer of this wakeup.
-    const answers = restart
-      ? []
-      : (await client.wakeups.pending({ kind: "ops" })).filter((x) => x.runId === w.runId && x.reason === "question-answered");
-    const wakeups = restart || !answers.some((x) => x.id === w.id) ? [w, ...answers.filter((x) => x.id !== w.id)] : answers;
-    // Only an interrupted run has a turn to resume after a stop.
+    // One turn gets each pending answer of the run, and at least the answer of this wakeup. A restart turn also
+    // gets them: nextWakeup gives it first, and an answer can come while the run is running with no turn, for
+    // example when the change to waiting failed.
+    const answers = (await client.wakeups.pending({ kind: "ops" })).filter(
+      (x) => x.runId === w.runId && x.reason === "question-answered",
+    );
+    const others = answers.filter((x) => x.id !== w.id);
+    // Only an interrupted run has a turn to resume after a stop. The answers of a restart that ends here stay
+    // pending: their own wakeups resume the run.
     if ((restart && found.status !== "interrupted") || found.kind !== "ops" || !action.success) {
-      for (const x of wakeups) await client.wakeups.ack(x.id);
+      for (const x of restart ? [w] : [w, ...others]) await client.wakeups.ack(x.id);
       return;
     }
-    const answered = restart ? null : answersPrompt(await Promise.all(wakeups.map((x) => client.questions.get(x.refId))));
+    // The stop came after a question of the agent and before the change to waiting. A restart turn does not
+    // know of the question and asks again, so the run waits with no turn, and the answer resumes it. Its answer
+    // turn then gets all the answers.
+    const asked = restart && (await client.questions.list({ runId: found.id, status: "open" })).length > 0;
+    const wakeups = restart && asked ? [w] : !restart && answers.some((x) => x.id === w.id) ? answers : [w, ...others];
+    const given = wakeups.filter((x) => x.reason === "question-answered");
+    const answered = given.length > 0 ? answersPrompt(await Promise.all(given.map((x) => client.questions.get(x.refId)))) : null;
     // A run with no Agent SDK session gets a new turn with the ops prompt. Example: patientClient tried a claim
     // again after the api claimed the run, and no turn started. The note check of op_execute keeps the command
     // to one run.
-    const prompt = found.sdkSessionId
-      ? (answered ?? OPS_RESTART_PROMPT)
-      : [opsPrompt(action.data), ...(answered ? [answered] : [])].join("\n\n");
-    // The stop came after a question of the agent and before the change to waiting. A restart turn does not
-    // know of the question and asks again, so the run waits with no turn, and the answer resumes it.
-    const asked = restart && (await client.questions.list({ runId: found.id, status: "open" })).length > 0;
+    const first = found.sdkSessionId ? (restart ? [OPS_RESTART_PROMPT] : []) : [opsPrompt(action.data)];
+    const prompt = [...first, ...(answered ? [answered] : [])].join("\n\n");
     try {
       await client.runs.update(found.id, { status: "running", error: null });
     } catch (err) {
