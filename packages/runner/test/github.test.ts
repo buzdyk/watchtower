@@ -20,10 +20,20 @@ function setup(view: { stdout: string } | Error) {
 }
 
 describe("createGitHub", () => {
-  it("pushes the branch with git and the runner env", async () => {
+  it("pushes the branch with git and the runner env, with no password prompt and a timeout", async () => {
     const { exec, github } = setup(new Error("none"));
     await github.push({ cwd: "/wt", branch: "greg/wt-12" });
-    expect(exec).toHaveBeenCalledWith("git", ["push", "-u", "origin", "greg/wt-12"], { cwd: "/wt", env });
+    expect(exec).toHaveBeenCalledWith("git", ["push", "-u", "origin", "greg/wt-12"], {
+      cwd: "/wt",
+      env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+      timeout: 120_000,
+    });
+  });
+
+  it("says that a push timed out when it hits the timeout: a push waits in the queue of the fetches", async () => {
+    const { exec, github } = setup(new Error("none"));
+    exec.mockRejectedValueOnce(Object.assign(new Error("Command failed: git push"), { stderr: "", killed: true, signal: "SIGTERM" }));
+    await expect(github.pushHead({ cwd: "/wt", branch: "greg/wt-12" })).rejects.toThrow("git push timed out after 120 s");
   });
 
   it("fetches origin with git and the runner env, with no password prompt and a timeout", async () => {
@@ -132,10 +142,14 @@ describe("createGitHub", () => {
     await expect(setup(failed("HTTP 401: Bad credentials\n")).github.openDraftPr(pr)).rejects.toThrow("HTTP 401");
   });
 
-  it("pushes HEAD to the branch with no force", async () => {
+  it("pushes HEAD to the branch with no force, with no password prompt and a timeout", async () => {
     const { exec, github } = setup(new Error("none"));
     await github.pushHead({ cwd: "/wt", branch: "greg/wt-12" });
-    expect(exec).toHaveBeenCalledWith("git", ["push", "origin", "HEAD:refs/heads/greg/wt-12"], { cwd: "/wt", env });
+    expect(exec).toHaveBeenCalledWith("git", ["push", "origin", "HEAD:refs/heads/greg/wt-12"], {
+      cwd: "/wt",
+      env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+      timeout: 120_000,
+    });
   });
 
   it("sets the body of the PR and marks it ready with gh", async () => {
