@@ -520,6 +520,27 @@ describe("createCheckout", () => {
       expect(await checkout.skip(blocked!)).toEqual({ status: "skipped", reason: blocked, commit: OLD, behind: 5 });
     });
 
+    it("reads the changes again after the fetch, and gives no current for a checkout that has changes now", async () => {
+      const blocked = await setup({ stacks: stack }).checkout.blocked();
+      const { checkout } = setup({ stacks: stack, status: changes, origin: OLD, behind: "0" });
+      expect(await checkout.skip(blocked!)).toEqual({
+        status: "skipped",
+        reason: "the checkout has uncommitted changes",
+        commit: OLD,
+        behind: 0,
+      });
+    });
+
+    it("reads the branch again after the fetch, and its blocker replaces the blocker of blocked()", async () => {
+      const { checkout } = setup({ branch: "greg/wt-12" });
+      expect(await checkout.skip("the checkout has uncommitted changes")).toEqual({
+        status: "skipped",
+        reason: "the checkout is on greg/wt-12, not main",
+        commit: OLD,
+        behind: 5,
+      });
+    });
+
     it("gives no count when the fetch fails, and adds the error of the fetch to the reason", async () => {
       const { checkout, gitCalls } = setup({ stacks: stack, origin: OLD, fetch: Object.assign(new Error("exit 128"), { stderr: "fatal: unable to access" }) });
       expect(await checkout.skip("the checkout has uncommitted changes")).toEqual({

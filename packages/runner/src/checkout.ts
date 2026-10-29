@@ -21,8 +21,9 @@ export type CheckoutPort = {
   // The order is the order of update(): the branch, changes to tracked files, then a compose stack that is up.
   blocked: () => Promise<string | null>;
   // Fetches origin/<base> and gives the skip of a blocker that blocked() gave, with the count. It never
-  // fast-forwards. A checkout with only a stack that is up, at origin/<base> after the fetch, is current,
-  // as in an update. After a failed fetch, the skip has no count, and its reason gives the error of the fetch.
+  // fast-forwards. After the fetch, it reads the branch and the changes again: their blocker is the reason.
+  // With no such blocker, a checkout at origin/<base> is current. After a failed fetch, the skip has no
+  // count, and its reason gives the error of the fetch.
   skip: (blocked: string) => Promise<CheckoutUpdate>;
   // Fetches origin/<base> and reads the checkout, but changes no file. Gives current when the checkout is
   // on <base> at origin/<base> with no local changes, else a skip. The reason of the skip is the blocker
@@ -137,8 +138,7 @@ export function createCheckout({
     return null;
   }
 
-  // The reads of blocker() and stackUp() need no fetch, so a run that starts in the checkout does not wait
-  // for the queue of the fetches when one of them stops the update. A read that fails throws.
+  // The reads need no fetch. A read that fails throws.
   async function blocked(): Promise<string | null> {
     const local = await blocker();
     if (local !== null) return local;
@@ -147,17 +147,23 @@ export function createCheckout({
 
   async function skip(blocked: string): Promise<CheckoutUpdate> {
     const fetchError = await fetch();
-    if (fetchError !== null) return skipped(withFetchError(blocked, fetchError), false);
-    if (blocked !== STACK_UP) return skipped(blocked, true);
+    let reason = blocked;
     try {
-      const head = await git(["rev-parse", "HEAD"]);
-      const origin = await git(["rev-parse", `origin/${base}`]);
-      // A checkout at origin/<base> needs no new files, so a stack that runs leaves it current.
-      if (head === origin) return { status: "current", commit: head };
-      return await skipped(blocked, true);
+      // The checkout can change while the skip waits for the fetch. The skip reads the branch and the
+      // changes again, and their blocker replaces the blocker of blocked().
+      const local = await blocker();
+      if (local !== null) reason = local;
+      else if (fetchError === null) {
+        const head = await git(["rev-parse", "HEAD"]);
+        const origin = await git(["rev-parse", `origin/${base}`]);
+        // A checkout at origin/<base> needs no new files, so a stack that runs leaves it current.
+        if (head === origin) return { status: "current", commit: head };
+      }
     } catch (err) {
-      return await skipped(failure(err), true);
+      if (fetchError === null) reason = failure(err);
     }
+    if (fetchError !== null) return skipped(withFetchError(reason, fetchError), false);
+    return skipped(reason, true);
   }
 
   // A checkout on its base, with no local changes and at origin/<base> after the fetch, is current. Else
