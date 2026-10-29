@@ -835,7 +835,7 @@ describe("start a run in a watch", () => {
     expect(await client.watches.startRun(watch.id, { kind: "implementation" })).toMatchObject({ prompt: "", status: "queued" });
   });
 
-  // A dev run that failed leaves its issue in In Progress: the user starts a new dev run.
+  // A dev run that failed leaves its issue in In Progress.
   it("queues an implementation run on a watch whose issue is In Progress after a failed dev run", async () => {
     const { client, watch } = await scoped("In Progress");
     const failed = await client.watches.startRun(watch.id, { kind: "implementation", prompt: "" });

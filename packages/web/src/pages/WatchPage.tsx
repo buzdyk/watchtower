@@ -752,9 +752,10 @@ function IssueRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run
   );
 }
 
-// An implementation run on the issue, after the scoping run or a dev run that failed: the issue is in Todo or
-// In Progress (DEV_STATUSES) and no run of the watch is active. The message is optional: it is the first user message of the run. The new run hides the form.
-// IssueRuns keeps the sending state, so a start of any run disables the form and the run buttons.
+// An implementation run on the issue, after the scoping run or a failed dev run: the issue is in DEV_STATUSES
+// and no run of the watch is active. The message is optional: it is the first user message of the run. The
+// new run hides the form. IssueRuns keeps the sending state, so a start of any run disables the form and the
+// run buttons.
 function StartDevRun({
   watchId,
   sending,
