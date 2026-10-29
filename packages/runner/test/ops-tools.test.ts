@@ -1,9 +1,11 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
-import { commandEnv, FETCH_TIMEOUT_MS, OPS_COMMANDS, parseComposePs, pullFollowUp, spawnExec } from "../src/ops.ts";
+import { commandEnv, FETCH_TIMEOUT_MS, KILL_GRACE_MS, OPS_COMMANDS, parseComposePs, pullFollowUp, spawnExec } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, run, serveRuns } from "./fakes.ts";
 import { callTool, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
@@ -304,6 +306,25 @@ describe("the fetch of a pull", () => {
     const fetchCall = exec.exec.mock.calls.find(([file, args]) => [file, ...args].join(" ") === FETCH)!;
     expect(fetchCall[2].timeout).toBe(FETCH_TIMEOUT_MS);
     expect(FETCH_TIMEOUT_MS).toBe(60_000);
+  });
+
+  it("ends each fetch and checkout reason with one period, also when the git output ends with a period and a newline", async () => {
+    const sshFail = { [FETCH]: { exitCode: 128, output: "fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n" } };
+    const notRepo = { "git rev-parse --abbrev-ref HEAD": { exitCode: 128, output: "fatal: not a git repository\n" } };
+    const { call } = await opsSetup("pull", { fail: { ...sshFail, ...notRepo } });
+    const { json } = await call(OP_CHECK);
+    expect(json.pullBlockers).toEqual([
+      "git cannot fetch origin main: fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.",
+      "git cannot read the checkout: git rev-parse --abbrev-ref HEAD exited with 128: fatal: not a git repository.",
+    ]);
+    expect((await call(OP_EXECUTE)).text).toBe(
+      "The pull does not run: git cannot fetch origin main: fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists. Nothing ran.",
+    );
+    const { call: call2, exec } = await opsSetup("pull", { fail: notRepo });
+    expect((await call2(OP_EXECUTE)).text).toBe(
+      "The pull does not run: git cannot read the checkout: git rev-parse --abbrev-ref HEAD exited with 128: fatal: not a git repository. Nothing ran.",
+    );
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH]);
   });
 
   it("runner and up fetch nothing", async () => {
@@ -621,6 +642,25 @@ describe("spawnExec", () => {
     expect(res.exitCode).toBe(124);
     expect(res.output).toMatch(/timed out after 0\.3 s\n$/);
   });
+
+  it("sends SIGTERM first at the timeout, so that git can remove its lock files before it exits", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "spawn-exec-"));
+    const cleaned = join(dir, "cleaned");
+    const script = `process.on("SIGTERM", () => { require("node:fs").writeFileSync(${JSON.stringify(cleaned)}, ""); process.exit(143); }); setInterval(() => {}, 1000)`;
+    const res = await spawnExec(process.execPath, ["-e", script], { cwd: process.cwd(), env: process.env, timeout: 300 });
+    expect(res.exitCode).toBe(124);
+    expect(existsSync(cleaned)).toBe(true);
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("sends SIGKILL to a command that does not exit on SIGTERM", async () => {
+    const started = Date.now();
+    const script = `process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)`;
+    const res = await spawnExec(process.execPath, ["-e", script], { cwd: process.cwd(), env: process.env, timeout: 300 });
+    expect(res.exitCode).toBe(124);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(300 + KILL_GRACE_MS);
+    expect(Date.now() - started).toBeLessThan(300 + KILL_GRACE_MS + 3_000);
+  }, 10_000);
 
   it("gives the exit code and the output of a command that ends before its timeout", async () => {
     const res = await spawnExec(process.execPath, ["-e", "console.log('ok'); process.exit(3)"], { cwd: process.cwd(), env: process.env, timeout: 10_000 });
