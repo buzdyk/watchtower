@@ -1568,16 +1568,17 @@ describe("handoff runs", () => {
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12" });
-    expect(github.fetch.mock.invocationCallOrder[0]).toBeGreaterThan(github.findOpenPr.mock.invocationCallOrder[0]!);
-    expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
+    // The first fetch is the one in the root, before make worktree.
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.invocationCallOrder[1]).toBeGreaterThan(github.findOpenPr.mock.invocationCallOrder[0]!);
+    expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
     expect(calls[0]!.prompt).toBe("/handoff-pr 9");
   });
 
   it("fail with the error of git when the fetch fails, and start no agent", async () => {
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
     withPr(fake);
-    github.fetch.mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
+    github.fetch.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
