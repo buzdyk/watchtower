@@ -39,6 +39,9 @@ const relation = (issue: string, blocker: string) => `${issue} ${blocker}`;
 const { sightable: _sightable, ...stored } = fields(issues);
 const issueColumns = { ...stored, blockers: blockersOf(issues.key) };
 
+// The order of GET /issues and GET /issues/titles: the newest update first, and the key breaks a tie.
+const listOrder = [desc(issues.updatedAt), desc(issues.key)] as const;
+
 // When the API stored the first issues. The first call sets it.
 async function firstSync(store: Store, at: string): Promise<string> {
   const row = await first(store.select().from(issueSync).limit(1));
@@ -232,7 +235,7 @@ export function issueRoutes(db: Api) {
       const rows = await db
         .select({ key: issues.key, title: issues.title })
         .from(issues)
-        .orderBy(desc(issues.updatedAt), desc(issues.key));
+        .orderBy(...listOrder);
       return c.json(rows satisfies IssueTitle[]);
     })
     // One synced issue. 404 when the store has no row for the key.
@@ -248,7 +251,7 @@ export function issueRoutes(db: Api) {
         .select(issueColumns)
         .from(issues)
         .where(status ? eq(issues.status, status) : undefined)
-        .orderBy(desc(issues.updatedAt), desc(issues.key));
+        .orderBy(...listOrder);
       return c.json(rows satisfies Issue[]);
     });
 }
