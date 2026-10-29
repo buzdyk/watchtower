@@ -1,8 +1,9 @@
-import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
 import { commandEnv, FETCH_TIMEOUT_MS, KILL_GRACE_MS, OPS_COMMANDS, parseComposePs, pullFollowUp, spawnExec } from "../src/ops.ts";
@@ -327,6 +328,15 @@ describe("the fetch of a pull", () => {
     expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH]);
   });
 
+  it("names no output in a fetch and checkout reason when git fails with no output", async () => {
+    const silent = { [FETCH]: { exitCode: 128, output: "" }, "git rev-parse --abbrev-ref HEAD": { exitCode: 128, output: "\n" } };
+    const { call } = await opsSetup("pull", { fail: silent });
+    expect((await call(OP_CHECK)).json.pullBlockers).toEqual([
+      "git cannot fetch origin main: git exited with 128.",
+      "git cannot read the checkout: git rev-parse --abbrev-ref HEAD exited with 128: no output.",
+    ]);
+  });
+
   it("runner and up fetch nothing", async () => {
     for (const action of ["runner", "up"] as const) {
       const { call, exec } = await opsSetup(action);
@@ -631,55 +641,99 @@ describe("parseComposePs", () => {
 });
 
 describe("spawnExec", () => {
-  it("kills a command that runs longer than its timeout, and gives exit 124 with a timed out line", async () => {
-    const started = Date.now();
-    const res = await spawnExec(process.execPath, ["-e", "console.log('started'); setInterval(() => {}, 1000)"], {
-      cwd: process.cwd(),
-      env: process.env,
-      timeout: 300,
+  // A pid of 0 or NaN would signal the process group of the test.
+  const alive = (pid: number) => {
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // Waits up to ms for the process to stop. True when it stopped.
+  const gone = async (pid: number, ms: number) => {
+    for (let i = 0; i < ms / 50 && alive(pid); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    return !alive(pid);
+  };
+  // A temp dir for the test. Each command of the test writes its pid to the pids file with the code of save. After
+  // the test, also after a failed assert or a timeout of the test, each process of the file gets SIGKILL and the
+  // dir is removed.
+  const scratch = async () => {
+    const dir = await mkdtemp(join(tmpdir(), "spawn-exec-"));
+    const file = join(dir, "pids");
+    const pids = () => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(Number) : []);
+    onTestFinished(async () => {
+      for (const pid of pids()) if (alive(pid)) process.kill(pid, "SIGKILL");
+      await rm(dir, { recursive: true, force: true });
     });
+    return { dir, pids, save: `require("node:fs").appendFileSync(${JSON.stringify(file)}, process.pid + "\\n");` };
+  };
+  // A node script that starts a second node with the script, with the same stdout and stderr.
+  const withChild = (script: string) =>
+    `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(script)}], { stdio: ["ignore", "inherit", "inherit"] });`;
+  const opts = (timeout?: number) => ({ cwd: process.cwd(), env: process.env, timeout });
+
+  it("kills a command that runs longer than its timeout, and gives exit 124 with a timed out line", async () => {
+    const { save } = await scratch();
+    const started = Date.now();
+    const res = await spawnExec(process.execPath, ["-e", `${save} console.log("started"); setInterval(() => {}, 1000)`], opts(300));
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(res.exitCode).toBe(124);
     expect(res.output).toMatch(/timed out after 0\.3 s\n$/);
   });
 
   it("sends SIGTERM first at the timeout, so that git can remove its lock files before it exits", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "spawn-exec-"));
+    const { dir, save } = await scratch();
     const cleaned = join(dir, "cleaned");
-    const script = `process.on("SIGTERM", () => { require("node:fs").writeFileSync(${JSON.stringify(cleaned)}, ""); process.exit(143); }); setInterval(() => {}, 1000)`;
-    const res = await spawnExec(process.execPath, ["-e", script], { cwd: process.cwd(), env: process.env, timeout: 300 });
+    const script = `${save} process.on("SIGTERM", () => { require("node:fs").writeFileSync(${JSON.stringify(cleaned)}, ""); process.exit(143); }); setInterval(() => {}, 1000)`;
+    const res = await spawnExec(process.execPath, ["-e", script], opts(300));
     expect(res.exitCode).toBe(124);
     expect(existsSync(cleaned)).toBe(true);
-    await rm(dir, { recursive: true, force: true });
   });
 
   it("sends SIGKILL to a command that does not exit on SIGTERM", async () => {
+    const { pids, save } = await scratch();
     const started = Date.now();
-    const script = `process.on("SIGTERM", () => {}); console.log(process.pid); setInterval(() => {}, 1000)`;
-    const res = await spawnExec(process.execPath, ["-e", script], { cwd: process.cwd(), env: process.env, timeout: 300 });
-    const pid = Number(res.output.split("\n")[0]);
-    // A pid of 0 or NaN would signal the process group of the test.
-    const alive = () => {
-      if (!Number.isInteger(pid) || pid <= 0) return false;
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    try {
-      expect(pid).toBeGreaterThan(0);
-      expect(res.exitCode).toBe(124);
-      expect(Date.now() - started).toBeGreaterThanOrEqual(300 + KILL_GRACE_MS);
-      expect(Date.now() - started).toBeLessThan(300 + KILL_GRACE_MS + 3_000);
-      // The process is gone, not only the result: a git that ignores SIGTERM must not keep its lock files.
-      for (let i = 0; i < 20 && alive(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(alive()).toBe(false);
-    } finally {
-      if (alive()) process.kill(pid, "SIGKILL");
-    }
+    const script = `${save} process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)`;
+    const res = await spawnExec(process.execPath, ["-e", script], opts(300));
+    expect(res.exitCode).toBe(124);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(300 + KILL_GRACE_MS);
+    expect(Date.now() - started).toBeLessThan(300 + KILL_GRACE_MS + 3_000);
+    // The process is gone, not only the result: a git that ignores SIGTERM must not keep its lock files.
+    expect(pids()).toHaveLength(1);
+    expect(await gone(pids()[0]!, 1_000)).toBe(true);
   }, 10_000);
+
+  // A helper of git, as git-remote-https or ssh, is a child process of git.
+  it("sends the SIGTERM of the timeout to the child processes of the command too", async () => {
+    const { pids, save } = await scratch();
+    const script = `${save} ${withChild(`${save} setInterval(() => {}, 1000)`)} setInterval(() => {}, 1000)`;
+    const res = await spawnExec(process.execPath, ["-e", script], opts(1_000));
+    expect(res.exitCode).toBe(124);
+    expect(pids()).toHaveLength(2);
+    for (const pid of pids()) expect(await gone(pid, 1_000), `pid ${pid}`).toBe(true);
+  }, 10_000);
+
+  it("sends SIGKILL after the grace to a child process that does not exit on SIGTERM, also when the command exited", async () => {
+    const { pids, save } = await scratch();
+    const script = `${save} ${withChild(`${save} process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)`)} setInterval(() => {}, 1000)`;
+    const res = await spawnExec(process.execPath, ["-e", script], opts(1_000));
+    expect(res.exitCode).toBe(124);
+    expect(pids()).toHaveLength(2);
+    for (const pid of pids()) expect(await gone(pid, KILL_GRACE_MS + 1_000), `pid ${pid}`).toBe(true);
+  }, 10_000);
+
+  // The stop of make supervisor waits for the session of the supervisor, and its SIGKILL goes to that session. A
+  // command with a timeout must not leave it.
+  it("starts a command in the session and the process group of the caller, also with a timeout", async () => {
+    const ids = (pid: number) => execFileSync("ps", ["-o", "sid=,pgid=", "-p", String(pid)], { encoding: "utf8" }).trim().split(/\s+/);
+    const script = `console.log(require("node:child_process").execFileSync("ps", ["-o", "sid=,pgid=", "-p", String(process.pid)], { encoding: "utf8" }).trim())`;
+    for (const timeout of [undefined, 10_000]) {
+      const res = await spawnExec(process.execPath, ["-e", script], opts(timeout));
+      expect(res.output.trim().split(/\s+/), `timeout ${timeout}`).toEqual(ids(process.pid));
+    }
+  });
 
   it("gives the exit code and the output of a command that ends before its timeout", async () => {
     const res = await spawnExec(process.execPath, ["-e", "console.log('ok'); process.exit(3)"], { cwd: process.cwd(), env: process.env, timeout: 10_000 });
