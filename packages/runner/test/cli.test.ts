@@ -12,6 +12,9 @@ import { run } from "./fakes.ts";
 
 const exec = promisify(execFile);
 const dir = fileURLToPath(new URL("..", import.meta.url));
+// The limit of one child of the cli. tsx transpiles the cli at each start, and a loaded host makes that slow.
+// The limit of each test is above it, so that the limit of the child fires first.
+const childMs = 45_000;
 
 // Runs the cli against a fake API and returns the bodies of the requests to it.
 async function cli(args: string[]): Promise<unknown[]> {
@@ -31,6 +34,7 @@ async function cli(args: string[]): Promise<unknown[]> {
   try {
     await exec("node_modules/.bin/tsx", ["src/cli.ts", ...args], {
       cwd: dir,
+      timeout: childMs,
       env: { ...process.env, WATCHTOWER_API_URL: `http://127.0.0.1:${port}`, WATCHTOWER_TOKEN: "" },
     });
   } finally {
@@ -42,31 +46,31 @@ async function cli(args: string[]): Promise<unknown[]> {
 describe("cli run", () => {
   it("starts a scoping run without --kind", async () => {
     expect(await cli(["run", "WT-1"])).toEqual([{ issue: "WT-1", prompt: "", kind: "scoping" }]);
-  }, 20_000);
+  }, 60_000);
 
   it("starts the kind of --kind", async () => {
     expect(await cli(["run", "WT-1", "--kind", "implementation"])).toEqual([
       { issue: "WT-1", prompt: "", kind: "implementation" },
     ]);
-  }, 20_000);
+  }, 60_000);
 
   it("starts a handoff run with --kind handoff", async () => {
     expect(await cli(["run", "WT-1", "--kind", "handoff"])).toEqual([{ issue: "WT-1", prompt: "", kind: "handoff" }]);
-  }, 20_000);
+  }, 60_000);
 
   it("starts a merge run with --kind merge", async () => {
     expect(await cli(["run", "WT-1", "--kind", "merge"])).toEqual([{ issue: "WT-1", prompt: "", kind: "merge" }]);
-  }, 20_000);
+  }, 60_000);
 
   it("starts a chat without an issue, with or without --kind chat", async () => {
     const chat = { issue: null, prompt: "Write an ADR", kind: "chat" };
     expect(await cli(["run", "--prompt", "Write an ADR"])).toEqual([chat]);
     expect(await cli(["run", "--kind", "chat", "--prompt", "Write an ADR"])).toEqual([chat]);
-  }, 20_000);
+  }, 120_000);
 
   it("starts no chat with an issue", async () => {
     await expect(cli(["run", "WT-1", "--kind", "chat"])).rejects.toThrow();
-  }, 20_000);
+  }, 60_000);
 });
 
 // Runs cli serve with the env and returns the error of the exit. A closed port and a timeout: without
@@ -74,7 +78,7 @@ describe("cli run", () => {
 function serve(env: Record<string, string>): Promise<unknown> {
   return exec("node_modules/.bin/tsx", ["src/cli.ts", "serve"], {
     cwd: dir,
-    timeout: 15_000,
+    timeout: childMs,
     env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", ...env },
   }).catch((e: { code?: number; stderr?: string }) => e);
 }
@@ -84,18 +88,18 @@ const guard = "serve: WATCHTOWER_RUN is set: a run of the runner never starts a 
 describe("cli serve", () => {
   it("fails in a run of the runner with a token", async () => {
     expect(await serve({ WATCHTOWER_RUN: "1", LINEAR_TOKEN: "x" })).toMatchObject({ code: 1, stderr: guard });
-  }, 20_000);
+  }, 60_000);
 
   it("fails in a run of the runner without a token, before the token check", async () => {
     expect(await serve({ WATCHTOWER_RUN: "1", LINEAR_TOKEN: "" })).toMatchObject({ code: 1, stderr: guard });
-  }, 20_000);
+  }, 60_000);
 
   it("reads an empty WATCHTOWER_RUN as unset", async () => {
     expect(await serve({ WATCHTOWER_RUN: "", LINEAR_TOKEN: "" })).toMatchObject({
       code: 1,
       stderr: "serve needs LINEAR_TOKEN. Set it to a Linear API key.\n",
     });
-  }, 20_000);
+  }, 60_000);
 });
 
 // The process groups of the started supervisors. afterEach and the exit of the worker kill each one that
@@ -131,8 +135,8 @@ function supervise(env: Record<string, string>): Promise<{ code: number | null; 
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       killGroup(pid);
-      reject(new Error(`cli supervise neither exited nor started in 15 s: ${stderr}`));
-    }, 15_000);
+      reject(new Error(`cli supervise neither exited nor started in ${childMs / 1000} s: ${stderr}`));
+    }, childMs);
     child.stderr.on("data", (chunk) => {
       stderr += chunk;
       if (!stderr.includes("supervisor: pid ")) return;
@@ -162,7 +166,7 @@ describe("cli supervise", () => {
       code: 1,
       stderr: "supervise: WATCHTOWER_RUN is set: a run of the runner never starts a supervisor.\n",
     });
-  }, 20_000);
+  }, 60_000);
 
   it("reads an empty WATCHTOWER_RUN as unset", async () => {
     const { code, stderr, cwd } = await supervise({ WATCHTOWER_RUN: "" });
@@ -170,5 +174,5 @@ describe("cli supervise", () => {
     expect(cwd).toBe(tmpdir());
     expect(stderr).toContain("supervisor: pid ");
     expect(stderr).not.toContain("WATCHTOWER_RUN is set");
-  }, 20_000);
+  }, 60_000);
 });

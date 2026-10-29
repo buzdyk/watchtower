@@ -62,6 +62,18 @@ const work = (fake: ReturnType<typeof fakeClient>["fake"]) =>
   fake.runner.report.mock.calls.length +
   fake.inProgress.list.mock.calls.length;
 
+// Before each poll, a take of the lease after the previous poll. A tick that only renews takes the lease and
+// does no work, so the takes and the polls do not pair by index.
+function expectTakeBeforeEachPoll(fake: ReturnType<typeof fakeClient>["fake"]) {
+  const takes = fake.runner.lease.mock.invocationCallOrder;
+  const polls = fake.wakeups.pending.mock.invocationCallOrder;
+  expect(polls.length).toBeGreaterThan(0);
+  polls.forEach((poll, i) => {
+    const previous = polls[i - 1] ?? 0;
+    expect(takes.some((take) => take > previous && take < poll), `a take before poll ${i}`).toBe(true);
+  });
+}
+
 const leaseCalls = (fake: ReturnType<typeof fakeClient>["fake"], who: { runner: string }) =>
   fake.runner.lease.mock.calls.filter(([input]) => input.runner === who.runner).length;
 
@@ -79,15 +91,28 @@ describe("the runner lease", () => {
     stop.abort();
     expect(await serving).toBe("stopped");
     await a.runner.stop();
-    // Each tick: the take, then the poll, then the claim.
-    const order = (fn: { mock: { invocationCallOrder: number[] } }, i: number) => fn.mock.invocationCallOrder[i]!;
-    for (const i of [0, 1]) {
-      expect(order(fake.runner.lease, i)).toBeLessThan(order(fake.wakeups.pending, i));
-      expect(order(fake.wakeups.pending, i)).toBeLessThan(order(fake.runner.lease, i + 1));
-    }
-    expect(order(fake.runner.lease, 0)).toBeLessThan(order(fake.runs.claim, 0));
+    // Each work: a take, then the poll, then the claim.
+    expectTakeBeforeEachPoll(fake);
+    expect(fake.runner.lease.mock.invocationCallOrder[0]!).toBeLessThan(fake.runs.claim.mock.invocationCallOrder[0]!);
     expect(lease.holder).toEqual({ ...A, expiresAt: expect.any(String) });
     expect(a.logs).toEqual(["lease: this runner (pid 101) holds the runner lease."]);
+  });
+
+  it("takes the lease before each work, also on the ticks that only renew", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A, done, { pollMs: 30_000 });
+    const stop = new AbortController();
+    const serving = a.runner.serve(stop.signal);
+    // Work at 0 s, 30 s and 60 s. The ticks at 10, 20, 40 and 50 s only renew.
+    await vi.advanceTimersByTimeAsync(60_000);
+    stop.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await serving).toBe("stopped");
+    await a.runner.stop();
+    expect(fake.wakeups.pending.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(fake.runner.lease.mock.calls.length).toBeGreaterThan(fake.wakeups.pending.mock.calls.length);
+    expectTakeBeforeEachPoll(fake);
   });
 
   it("waits while another runner holds the lease, logs the pid of the holder once, and takes it on its release", async () => {
