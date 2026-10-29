@@ -790,7 +790,8 @@ describe("suggestion cards", () => {
       expect(factsNotes()).toEqual([["alert", "Could not load the issues. The cards show the key and the summary only."]]),
     );
     expect(within(sync).getByText("It is the next step.")).toBeInTheDocument();
-    expect(within(sync).queryByRole("button", { name: "Start scoping" })).not.toBeInTheDocument();
+    // The WT-20 card also loses its facts, so it has no start.
+    expect(within(await card("WT-20")).queryByRole("button", { name: "Start dev" })).not.toBeInTheDocument();
   });
 
   it("shows one alert above the chat for two lists when no load gave facts, and a later load removes it", async () => {
