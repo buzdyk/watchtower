@@ -2387,8 +2387,8 @@ describe("merge runs", () => {
       script: async function* ({ call }) {
         yield init("sdk-1");
         const update = runner.updateCheckout(true);
-        // The update reads the blockers out of the queue of the fetches, then waits in the queue.
-        await vi.waitFor(() => expect(checkout.update).toHaveBeenCalled());
+        // The update reads the blockers out of the queue of the fetches. It joins the queue first, then the push.
+        await settled();
         const push = call("push_branch", {});
         await settled();
         pushedBeforeUpdate = github.pushHead.mock.calls.length > 0;
