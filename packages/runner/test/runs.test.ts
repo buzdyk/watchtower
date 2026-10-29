@@ -4886,7 +4886,7 @@ describe("serve on the changes of the store", () => {
     await end();
   });
 
-  // An answer wakeup whose run waits while another run of the watch waits too: no run beats, and only a change
+  // An answer wakeup whose run is done while another run of the watch waits: no run beats, and only a change
   // of the runs can end the block.
   function blockedServing() {
     const { fake, client } = fakeClient();
@@ -4906,7 +4906,7 @@ describe("serve on the changes of the store", () => {
       changes: stream.changes,
       log: () => {},
     });
-    fake.runs.get.mockResolvedValue(run({ kind: "scoping", status: "waiting", sdkSessionId: "sdk-1", worktree: "/repo" }));
+    fake.runs.get.mockResolvedValue(run({ kind: "scoping", status: "done", sdkSessionId: "sdk-1", worktree: "/repo" }));
     fake.wakeups.pending.mockResolvedValue([wakeup()]);
     // The ack ends the wakeup.
     fake.wakeups.ack.mockImplementation(async () => (fake.wakeups.pending.mockResolvedValue([]), wakeup()));
