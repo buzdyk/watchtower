@@ -2,7 +2,7 @@ import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk"
 import { type Client, OpsAction, type Run, type RunnerLease, type RunStackService } from "@watchtower/contract";
 import { z } from "zod";
 import { changesSupervisor, commandText, type CheckoutFacts, type ExecuteResult, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
-import { maskStrings } from "./session-env.ts";
+import { maskStrings } from "./run-env.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
 
 export const OP_CHECK = "op_check";

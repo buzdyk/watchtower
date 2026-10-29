@@ -12,7 +12,7 @@ import { createOpsTools, OP_FINISH, OPS_TOOLS, type OpsToolset } from "./ops-too
 import type { OpsPort } from "./ops.ts";
 import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from "./prompts.ts";
 import { ACTIVITY_FLUSH_MS, type QueryFn } from "./runner.ts";
-import { masked, sessionEnv } from "./session-env.ts";
+import { masked, sessionEnv } from "./run-env.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION } from "./tools.ts";
 
