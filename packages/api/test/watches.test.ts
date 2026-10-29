@@ -991,8 +991,6 @@ describe("start a run in a watch", () => {
   });
 });
 
-// Each start of a dev run by the user needs the issue in Todo or In Progress: POST /watches/:id/runs, POST /runs
-// and POST /watches. The other kinds start on an issue in any status.
 describe("the status gate of a dev run", () => {
   const refused = (issue: string, status: string) => ({
     status: 409,
@@ -1072,7 +1070,7 @@ describe("the status gate of a dev run", () => {
     });
   }
 
-  it("POST /watches starts a watch with a scoping, handoff or merge run, or a chat, on an issue that is not synced", async () => {
+  it("POST /watches starts a scoping, handoff or merge run on an issue that is not synced, and a chat", async () => {
     const { client } = await setup();
     for (const [i, kind] of (["scoping", "handoff", "merge"] as const).entries()) {
       const { run } = await client.watches.create({ issue: `WT-${i + 1}`, kind });

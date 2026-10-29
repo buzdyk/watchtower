@@ -279,10 +279,8 @@ async function issueStatus(store: Reader, issue: string | null): Promise<string 
   return (await first(store.select({ status: issues.status }).from(issues).where(eq(issues.key, issue)).limit(1)))?.status ?? null;
 }
 
-// Throws 409 when the issue is not in DEV_STATUSES: the issue has not passed scoping, and no earlier dev run
-// moved it to In Progress. Each start of a dev run by the user calls it: POST /watches/:id/runs, POST /runs
-// and POST /watches. insertRun and startWatch do not: the Dev link of an extraction starts a dev run on an
-// issue that is not synced yet.
+// Throws 409 when the issue is not in DEV_STATUSES. insertRun and startWatch do not call it: the Dev link of an
+// extraction starts a dev run on an issue that is not synced yet.
 export async function requireDevStatus(store: Reader, issue: string): Promise<void> {
   const status = await issueStatus(store, issue);
   if (!status || !DEV_STATUSES.includes(status)) {
@@ -363,7 +361,7 @@ export type WatchRouteOptions = {
 
 export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_DAYS }: WatchRouteOptions = {}) {
   return new Hono()
-    // Starts the watch and its first run in one transaction. A dev run needs an issue in DEV_STATUSES.
+    // Starts the watch and its first run in one transaction.
     .post("/", async (c) => {
       const input = await readBody(c, CreateWatch);
       const started = await db.write(async (tx) => {

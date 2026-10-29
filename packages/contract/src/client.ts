@@ -173,7 +173,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("POST", `/findings/${id(findingId)}/answers`, s.Finding, input),
     },
     watches: {
-      // Starts the watch and its first run. 409 when the issue has a watch that is not done or an active run.
+      // Starts the watch and its first run. 409 when the issue has a watch that is not done or an active run,
+      // and for an implementation run when the issue is not in Todo or In Progress.
       create: (input: s.CreateWatch, options?: RequestOptions) =>
         call("POST", "/watches", s.StartedWatch, input, options),
       // Newest first.
@@ -267,6 +268,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("POST", `/extractions/${id(extractionId)}/hints`, s.ExtractionHint, input),
     },
     runs: {
+      // A new run in the watch. 409 when the watch is done or has an active run, and for an implementation run
+      // when its issue is not in Todo or In Progress.
       create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),
       // Newest first.
       list: (params: { issue?: string; status?: s.RunStatus } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
