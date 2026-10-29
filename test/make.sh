@@ -689,9 +689,10 @@ check "make up with the env of a worktree supervisor keeps a runner alive" 'aliv
 m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
 
 # Make exports each variable of its command line to its commands. The runner and the supervisor get none
-# of them, also not one that the Makefile does not read (FOO). The WATCHTOWER_ names stay (WT-187).
+# of them, also not one that the Makefile does not read (FOO), and no MAKE_ name of the state of make.
+# The WATCHTOWER_ names stay (WT-187).
 : > "$tmp/runner.log"; : > "$tmp/supervisor.log"
-out=$(m COMPOSE=true up STOP_TIMEOUT=5 FOO=1 2>&1)
+out=$(MAKE_TERMOUT=/dev/null MAKE_TERMERR=/dev/null m COMPOSE=true up STOP_TIMEOUT=5 FOO=1 2>&1)
 logged "^stub runner "
 for _ in $(seq 30); do grep -q "^stub supervisor " "$tmp/supervisor.log" && break; sleep 0.1; done
 check "up with command-line variables starts a runner and a supervisor" 'alive "$(cat "$tmp/runner.pid")" && [ "$(sups)" -eq 1 ]'

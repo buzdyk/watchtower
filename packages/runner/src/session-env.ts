@@ -7,7 +7,14 @@ export const SECRETS = ["GH_TOKEN", "GITHUB_TOKEN", "LINEAR_TOKEN", "JEV_API_TOK
 // the make command that started the runner: with it, a make up of the agent starts a runner too, or
 // stops the runner of the checkout. The Makefile removes the same names (MAKE_STATE). The runner
 // removes them too, for a runner that did not start through make.
-export const MAKE_STATE = ["MAKEFLAGS", "MFLAGS", "MAKELEVEL", "WORKTREE", "WORKTREE_RUNNER", "DATA", "ENV_FILE", "PRIMARY_ENV_FILE"];
+export const MAKE_STATE = [
+  "MAKEFLAGS",
+  "MFLAGS",
+  "MAKELEVEL",
+  "MAKEOVERRIDES",
+  "MAKE_TERMOUT",
+  "MAKE_TERMERR",
+  "WORKTREE", "WORKTREE_RUNNER", "DATA", "ENV_FILE", "PRIMARY_ENV_FILE"];
 const RUNNER_ONLY = ["WATCHTOWER_API_URL", ...MAKE_STATE];
 
 // The secrets that the session of a run of the kind gets (ADR 0012). gh and git use GH_TOKEN: a handoff

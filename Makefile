@@ -268,7 +268,8 @@ endef
 # runner of this checkout. The WATCHTOWER_ names stay: the runner reads its config from them. A
 # variable of the shell env stays too: the runner needs its tokens, HOME and the devcontainer env.
 # sessionEnv of the runner removes the same state of make from the env of the agent.
-MAKE_STATE := MAKEFLAGS MFLAGS MAKELEVEL WORKTREE WORKTREE_RUNNER DATA ENV_FILE PRIMARY_ENV_FILE
+MAKE_STATE := MAKEFLAGS MFLAGS MAKELEVEL MAKEOVERRIDES MAKE_TERMOUT MAKE_TERMERR WORKTREE WORKTREE_RUNNER DATA ENV_FILE \
+	PRIMARY_ENV_FILE
 UNSET_ENV = $(addprefix -u ,$(sort $(MAKE_STATE) $(filter-out WATCHTOWER_%,$(foreach v,$(.VARIABLES),$(if $(filter command line,$(origin $(v))),$(v))))))
 
 define start_runner
