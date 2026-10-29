@@ -138,6 +138,17 @@ describe("sightings", () => {
     expect((await client.sightings.list({ status: "open" })).map((s) => s.issue)).toEqual(["WT-1"]);
   });
 
+  it("opens one sighting when an issue of the first sync moves to another team and to Todo after the first sync", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1", status: "In Progress", updatedAt: "2026-10-01T00:00:00.000Z" })]);
+    vi.setSystemTime(LATER_SYNC);
+    await client.issues.upsert([
+      issueInput({ key: "NS-9", team: "NS", status: "Todo", previousKeys: ["WT-1"], updatedAt: after() }),
+    ]);
+
+    expect((await client.sightings.list({ status: "open" })).map((s) => s.issue)).toEqual(["NS-9"]);
+  });
+
   it("opens no sighting when an issue of the first sync changes after it and keeps its status", async () => {
     const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1", updatedAt: "2026-10-01T00:00:00.000Z" })]);

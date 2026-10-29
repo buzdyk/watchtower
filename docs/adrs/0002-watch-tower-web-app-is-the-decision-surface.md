@@ -27,7 +27,8 @@ the asking agent back to work.
 - The issues that exist at the first sync do not become sightings. Such an issue becomes a
   sighting when Linear changes its status after the first sync and the new status is Backlog,
   Scoping or Todo. An edit that keeps the status does not make it a sighting. An issue that moves
-  to another team keeps the flag of its previous key: the move does not make it a sighting.
+  to another team keeps the flag of its previous key. It becomes a sighting when the move comes
+  after the first sync and gives it another status.
 - Every decision the agent cannot settle on its own becomes a question with options and a
   recommendation, shown in the Watch Tower web app. The user answers there and the same run
   resumes.
