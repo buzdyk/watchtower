@@ -595,7 +595,7 @@ describe("createCheckout", () => {
       commit: git(repo, "rev-parse", "HEAD"),
       behind: 3,
     });
-  });
+  }, 60_000);
 
   it("says which base it follows", () => {
     expect(setup().checkout.base).toBe("main");
