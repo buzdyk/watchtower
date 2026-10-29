@@ -629,8 +629,22 @@ export const UpdateRun = z
     // Only on an ops run. The API drops them on the other kinds.
     summary: z.string().min(1).nullable(),
     opsFollowUp: OpsAction.nullable(),
+    // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
+    // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
+    wakeupId: Id,
+    // The runner process that sends the change: the runner of its lease. Only with wakeupId. A second runner
+    // that read the same wakeup is not a retry: it gets 409 RUN_IS_RUNNING.
+    runner: z.uuid(),
   })
-  .partial();
+  .partial()
+  .refine((input) => input.wakeupId === undefined || input.status === "running", {
+    message: "wakeupId needs status running",
+    path: ["wakeupId"],
+  })
+  .refine((input) => input.runner === undefined || input.wakeupId !== undefined, {
+    message: "runner needs wakeupId",
+    path: ["runner"],
+  });
 
 // The runner stopped before the turn of a running run ended. reason: why, for the error of the run.
 // resumeAt: the turn ended at a Claude usage limit. The wakeup is usage-limit, due at resumeAt. It is not
@@ -643,6 +657,9 @@ export const INTERRUPT_LIMIT = 3;
 
 // The error of the 409 of a change to running on a run that is running.
 export const RUN_IS_RUNNING = "the run is running";
+
+// The error of the 409 of a change to running whose wakeupId is not a pending wakeup of the run.
+export const WAKEUP_NOT_PENDING = "the wakeup is not pending";
 
 // --- Issues ----------------------------------------------------------------
 

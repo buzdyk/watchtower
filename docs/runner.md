@@ -62,6 +62,14 @@ Before each claim, the runner reads `GET /health`. When its `contract` is not th
 
 The supervisor reads the version before each claim of an ops run, and it does not stop the claims: see [supervisor.md](supervisor.md#the-contract-version).
 
+## A running run that the contract cannot read
+
+A run can have a kind or a field that is newer than the contract of the runner. A newer runner on the same api can read and run it. Thus the runner does not interrupt or fail a running run that it cannot read and did not claim. It does not resume such a run, and does not ack its wakeups, so the wakeups stay pending. `.data/runner.log` says once for each run that the runner skips it. The runner skips an ops run with no log: the supervisor checks the ops runs.
+
+The supervisor does the same for the ops runs. It skips the wakeups of an ops run that it cannot read, and goes on to the next wakeup or the claim. At each tick it reads again each skipped run that has a pending wakeup. When the run reads, its wakeups go on.
+
+The check of the queue skips a queued run that the runner cannot read: the runner cannot read its hold. The order of a dev run reads the other runs of the issue and of its blockers. An unreadable run counts there as a dev run when its raw kind is `implementation` or missing and its raw branch is a string. The order then uses its raw branch and base.
+
 ## The usage-limit pause
 
 When a turn stops at a Claude usage limit, the run is interrupted with a usage-limit wakeup. The wakeup is due at the reset: the `resetsAt` of the Agent SDK, or 15 minutes from now when the SDK gives none or one less than 1 minute ahead. Until then, the runner claims no run and resumes no run. A publish and the filing of an extraction go on. A restart of the runner keeps the pause, because the runner reads it from the pending wakeups. The Dashboard shows the reset time.
@@ -88,6 +96,8 @@ With no file, each key has its default.
 The runner records each tool call of a run, each end of a turn, and the start and end of each subagent. The Activity tab of the watch shows them. A record keeps the tool, a short summary of the input, the result and the duration. The summary of a command is its first line. A URL loses its credentials and its query. The runner masks the secrets in the summary.
 
 When the push gate denies a tool call, the record keeps the call with the result Denied. A record also keeps a hash of the input and a hash of the output. It never keeps the contents of a file or the output of a tool. The API shows a record for 30 days, and deletes it when the next record comes in after that. To change the limit, set `WATCHTOWER_ACTIVITY_RETENTION_DAYS` in `.env`, to a number of days up to 36500.
+
+When the API does not answer the post of a record or of a chat message, the runner tries the post again after 1 s and after 2 s. Each try stops after 5 s. After the 3rd try, the runner logs the error and drops the post. An answer with an error drops the post at once. A post that the API wrote but did not answer can show twice.
 
 ## Questions
 
