@@ -4,9 +4,9 @@ import { Link, Navigate, useParams } from "react-router";
 import {
   ApiRequestError,
   CreateMessage,
+  DEV_STATUSES,
   DONE_WAITS,
   LinkWatch,
-  SCOPED_STATUS,
   SetWatchPr,
   StartKind,
   type Ask,
@@ -24,6 +24,7 @@ import { BoxToggle, boxKey, useBoxOpen, useChatBoxes, type Box } from "../compon
 import { DiskHold } from "../components/DiskHold.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
+import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { PrIconLink } from "../components/IconLinks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
@@ -106,14 +107,21 @@ function WatchChat({ watchId }: { watchId: string }) {
   // Each load of the watch gets a number when it starts: the loads of the page and the one-off loads after an action.
   // A one-off load that ends after a newer load is dropped, so it does not put an older watch on the page.
   const watchLoads = useRef(0);
+  // Each direct write of the watch on the page. A one-off load that started before a write is dropped, so it
+  // does not put the watch from before the write on the page.
+  const watchWrites = useRef(0);
   const state = useLive(() => {
     const load = ++watchLoads.current;
     return loadChat(client, watchId, () => facts.current).then((chat) => ({ ...chat, watchLoad: load }));
   }, topicsOf("watch", "messages", "questions"));
   const reloadWatch = () => {
     const load = ++watchLoads.current;
+    const writes = watchWrites.current;
     client.watches.get(watchId).then(
-      (watch) => state.update((chat) => (load < chat.watchLoad ? chat : { ...chat, watch, watchLoad: load })),
+      (watch) =>
+        state.update((chat) =>
+          load < chat.watchLoad || writes !== watchWrites.current ? chat : { ...chat, watch, watchLoad: load },
+        ),
       () => {},
     );
   };
@@ -259,7 +267,10 @@ function WatchChat({ watchId }: { watchId: string }) {
         },
       };
     });
-  const changeWatch = (watch: Watch) => state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
+  const changeWatch = (watch: Watch) => {
+    watchWrites.current += 1;
+    state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
+  };
   // The linked issue shows at once: the header, the Draft tab and the cards of the issue. The watch then
   // gives its runs with the issue. The form or the button of the link goes from the page, so the heading of
   // the issue gets the focus. The header shows before the focus moves, because the heading is new.
@@ -277,12 +288,15 @@ function WatchChat({ watchId }: { watchId: string }) {
     state.data && !state.data.watch.issue && !state.data.watch.doneAt && !isOps(state.data.watch) ? linkIssue : null;
   // The new run shows at once. The watch then tells what waits, as after a sent message.
   const runStarted = (run: Run) => {
+    watchWrites.current += 1;
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, run], latestRunUnstarted: false } }));
     reloadWatch();
   };
   // The new run shows at once and hides Start dev run, and disables Hand off, Merge main and Mark done, so the page does not wait for the next load.
-  const handedOff = (r: Run) =>
+  const handedOff = (r: Run) => {
+    watchWrites.current += 1;
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, r] } }));
+  };
   // A sent message can make Mark done wait for the agent. The watch tells if it does, so the page
   // does not wait for the next load. A failed load keeps the last watch until that load.
   const sent = (message: Message) => {
@@ -291,6 +305,8 @@ function WatchChat({ watchId }: { watchId: string }) {
   };
   // The PR of the watch shows in the header as an icon link, not on its run cards.
   const prUrl = state.data?.watch.prUrl ?? null;
+  // A watch can stay open after the merge of its PR. A done watch shows the done line instead.
+  const prMerged = Boolean(state.data?.watch.prMergedAt && !state.data.watch.doneAt);
   // Mark done and Resume are in the Actions tab, so the header tells on each tab that the watch is done.
   // The line gets the focus after Mark done.
   const doneAt = state.data?.watch.doneAt ?? null;
@@ -310,7 +326,7 @@ function WatchChat({ watchId }: { watchId: string }) {
     <section className="page" aria-labelledby="page-title">
       {/* A new header for each key, so the data of an old key does not show. */}
       {issue ? (
-        <IssueHeader key={issue} issue={issue} titleLine prUrl={prUrl} underTitle={doneLine}>
+        <IssueHeader key={issue} issue={issue} titleLine prUrl={prUrl} prMerged={prMerged} underTitle={doneLine}>
           {chat && (
             <p className="card-meta">
               <span>Chat</span>
@@ -322,6 +338,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           <div className="title-line">
             <h1 id="page-title">{chat ? "Chat" : "Watch"}</h1>
             {prUrl && <PrIconLink url={prUrl} />}
+            {prUrl && prMerged && <PrMergedBadge />}
           </div>
           {doneLine}
           {state.data && (
@@ -721,7 +738,7 @@ function IssueRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run
 
   return (
     <>
-      {!running && watch.issueStatus === SCOPED_STATUS && (
+      {!running && DEV_STATUSES.includes(watch.issueStatus ?? "") && (
         <StartDevRun watchId={watch.id} sending={sending} onSending={setSending} onStarted={onStarted} />
       )}
       <div className="watch-end">
@@ -752,9 +769,10 @@ function IssueRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run
   );
 }
 
-// An implementation run on the issue, after the scoping run: the issue is in Todo and no run of the watch is
-// active. The message is optional: it is the first user message of the run. The new run hides the form.
-// IssueRuns keeps the sending state, so a start of any run disables the form and the run buttons.
+// An implementation run on the issue, after the scoping run or a failed dev run: the issue is in DEV_STATUSES
+// and no run of the watch is active. The message is optional: it is the first user message of the run. The
+// new run hides the form. IssueRuns keeps the sending state, so a start of any run disables the form and the
+// run buttons.
 function StartDevRun({
   watchId,
   sending,

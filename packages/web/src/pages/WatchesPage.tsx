@@ -6,6 +6,7 @@ import { CheckoutLine } from "../components/CheckoutLine.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { PrLink } from "../components/PrLink.tsx";
+import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { formatDate } from "../time.ts";
 import { useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
@@ -323,6 +324,7 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
           <time dateTime={watch.createdAt}>{formatDate(watch.createdAt)}</time>
         </span>
         {watch.prUrl && <PrLink url={watch.prUrl} />}
+        {watch.prUrl && watch.prMergedAt && <PrMergedBadge />}
         {watch.openQuestions > 0 && (
           <span className="badge badge-waiting">{plural(watch.openQuestions, "open question", "open questions")}</span>
         )}
@@ -350,6 +352,8 @@ function WatchCard({ row: { watch } }: { row: WatchRow }) {
             Done <time dateTime={watch.doneAt}>{formatDate(watch.doneAt)}</time>
           </span>
         )}
+        {/* A reopen and a later Mark done give a new doneAt, so the merge did not close the watch. */}
+        {watch.doneAt && watch.mergeDoneAt === watch.doneAt && <span className="badge badge-done">Closed on merge</span>}
         {watch.prUrl && <PrLink url={watch.prUrl} />}
       </p>
       <TitleLine watch={watch} />

@@ -4,7 +4,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { extraction, inProgressWatch, issue, question, run, sighting, watch } from "../test/fixtures.ts";
-import { fakeClient, renderApp, reload } from "../test/render.tsx";
+import { changes, fakeClient, renderApp, reload } from "../test/render.tsx";
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
 const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
@@ -52,6 +52,27 @@ const answered = question({
 });
 
 describe("issue title next to the key", () => {
+  it("loads the titles from GET /issues/titles, not from GET /issues, on mount and on each change of the issues", async () => {
+    const client = fakeClient({ runs: async () => [done()], issues: async () => synced });
+    renderApp(client, "/events");
+    await titlesLanded();
+    const calls = client.issues.titles.mock.calls.length;
+    await act(async () => changes.change("issues"));
+    await waitFor(() => expect(client.issues.titles.mock.calls.length).toBeGreaterThan(calls));
+    expect(client.issues.list).not.toHaveBeenCalled();
+  });
+
+  it("does not load the titles again on a change of the blockers only", async () => {
+    const client = fakeClient({ runs: async () => [done()], issues: async () => synced });
+    renderApp(client, "/events");
+    await titlesLanded();
+    const calls = client.issues.titles.mock.calls.length;
+    await act(async () => changes.change("issue_blockers"));
+    // A load starts in the listener of the change. The empty act gives a pending load time to run.
+    await act(async () => {});
+    expect(client.issues.titles).toHaveBeenCalledTimes(calls);
+  });
+
   it("shows the title on the run and the question events of the Events page", async () => {
     renderApp(
       fakeClient({ runs: async () => [done()], all: async () => [question()], issues: async () => synced }),
@@ -94,7 +115,7 @@ describe("issue title next to the key", () => {
     await userEvent.click(await screen.findByRole("tab", { name: "Answers" }));
     const decision = await screen.findByRole("article", { name: "Which store holds agent messages?" });
     // The titles are loaded, so a title would show by now.
-    await waitFor(() => expect(client.issues.list).toHaveBeenCalled());
+    await waitFor(() => expect(client.issues.titles).toHaveBeenCalled());
     await act(async () => {});
     expectNoTitle(within(decision).getByRole("link", { name: "WT-12" }));
     expect(within(decision).queryByText("Store the runs")).not.toBeInTheDocument();
@@ -167,6 +188,7 @@ describe("issue title next to the key", () => {
 
     title = "Store the runs in SQLite";
     await reload();
+    await within(card).findByText("Store the runs in SQLite");
     expectTitle(card, "WT-12", "Store the runs in SQLite");
     expect(within(card).queryByText("Store the runs")).not.toBeInTheDocument();
   });

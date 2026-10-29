@@ -18,10 +18,18 @@ export type GitHubPort = {
   behind: (input: { cwd: string; branch: string; base: string }) => Promise<number>;
   // True when a merge of origin/<base> into origin/<branch> has conflicts. Git makes no commit and changes no file.
   conflicts: (input: { cwd: string; branch: string; base: string }) => Promise<boolean>;
-  // Returns the URL of the PR. Returns the open PR of the branch when there is one.
-  openDraftPr: (input: { cwd: string; branch: string; base: string; title: string; body: string }) => Promise<string>;
-  // The open PR of the branch and its base branch (baseRefName). Null when the branch has no open PR.
-  findOpenPr: (input: { cwd: string; branch: string }) => Promise<{ url: string; base: string } | null>;
+  // Returns the URL of the PR. Returns the open PR of the branch when there is one, with the time that it opened
+  // (createdAt). createdAt is null for a new PR.
+  openDraftPr: (input: {
+    cwd: string;
+    branch: string;
+    base: string;
+    title: string;
+    body: string;
+  }) => Promise<{ url: string; createdAt: string | null }>;
+  // The open PR of the branch, its base branch (baseRefName) and the time that it opened (createdAt). Null when the
+  // branch has no open PR.
+  findOpenPr: (input: { cwd: string; branch: string }) => Promise<OpenPr | null>;
   // Pushes HEAD to the branch on origin, with no force. Git rejects a push that is not a fast-forward.
   pushHead: (input: { cwd: string; branch: string }) => Promise<void>;
   // Sets the body of the PR.
@@ -39,6 +47,8 @@ export type GitHubPort = {
 };
 
 export type PrState = { state: "OPEN" | "CLOSED"; mergedAt: null } | { state: "MERGED"; mergedAt: string };
+
+export type OpenPr = { url: string; base: string; createdAt: string };
 
 type GhPr = { url?: unknown; state?: unknown; mergedAt?: unknown; baseRefName?: unknown; isCrossRepository?: unknown };
 
@@ -66,6 +76,9 @@ function parsePr(pr: GhPr, url: string, cmd: string): PrState & { base: string }
 const execFileAsync: ExecFn = promisify(execFile);
 // A fetch stops after this time.
 const FETCH_TIMEOUT_MS = 60_000;
+// A push stops after this time. A push waits in the queue of the fetches of the runner, so a push that hangs must
+// not hold the queue.
+const PUSH_TIMEOUT_MS = 120_000;
 // The most PRs of a branch that gh pr list gives.
 const BRANCH_PRS_LIMIT = 30;
 // What gh pr view prints when the branch has no PR.
@@ -94,19 +107,28 @@ export function createGitHub({
     }
   }
 
+  // The open time goes into the API as the time of the PR, so a time that Date.parse cannot read is an error.
+  // The API takes only the ISO form in UTC.
+  function openTime(open: { url: string; createdAt: unknown }): string {
+    if (typeof open.createdAt !== "string" || Number.isNaN(Date.parse(open.createdAt))) {
+      throw new Error(`gh pr view gave the open time ${JSON.stringify(open.createdAt)} for ${open.url}`);
+    }
+    return new Date(open.createdAt).toISOString();
+  }
+
   // Null only when gh finds no PR for the branch. Another failure of gh, such as a bad token, throws.
-  async function openPr(cwd: string, branch: string): Promise<{ url: string; base: string } | null> {
+  async function openPr(cwd: string, branch: string): Promise<{ url: string; base: string; createdAt: unknown } | null> {
     let stdout: string;
     try {
-      ({ stdout } = await exec("gh", ["pr", "view", branch, "--json", "url,state,baseRefName"], { cwd, env }));
+      ({ stdout } = await exec("gh", ["pr", "view", branch, "--json", "url,state,baseRefName,createdAt"], { cwd, env }));
     } catch (err) {
       const stderr = (err as { stderr?: string }).stderr?.trim();
       const text = stderr || (err instanceof Error ? err.message : String(err));
       if (NO_PR.test(text)) return null;
       throw new Error(`gh pr view failed: ${text}`);
     }
-    const pr = JSON.parse(stdout) as { url?: string; state?: string; baseRefName?: string };
-    return pr.state === "OPEN" && pr.url ? { url: pr.url, base: pr.baseRefName ?? "" } : null;
+    const pr = JSON.parse(stdout) as { url?: string; state?: string; baseRefName?: string; createdAt?: unknown };
+    return pr.state === "OPEN" && pr.url ? { url: pr.url, base: pr.baseRefName ?? "", createdAt: pr.createdAt } : null;
   }
 
   return {
@@ -121,7 +143,11 @@ export function createGitHub({
     },
 
     async push({ cwd, branch }) {
-      await run("git", ["push", "-u", "origin", branch], cwd);
+      // No password prompt, and a time limit, as in a fetch.
+      await run("git", ["push", "-u", "origin", branch], cwd, {
+        env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+        timeout: PUSH_TIMEOUT_MS,
+      });
     },
 
     async fetch({ cwd }) {
@@ -173,12 +199,18 @@ export function createGitHub({
       }
     },
 
-    findOpenPr({ cwd, branch }) {
-      return openPr(cwd, branch);
+    async findOpenPr({ cwd, branch }) {
+      const open = await openPr(cwd, branch);
+      if (!open) return null;
+      return { ...open, createdAt: openTime(open) };
     },
 
     async pushHead({ cwd, branch }) {
-      await run("git", ["push", "origin", `HEAD:refs/heads/${branch}`], cwd);
+      // No password prompt, and a time limit, as in a fetch.
+      await run("git", ["push", "origin", `HEAD:refs/heads/${branch}`], cwd, {
+        env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+        timeout: PUSH_TIMEOUT_MS,
+      });
     },
 
     async setPrBody({ cwd, url, body }) {
@@ -229,7 +261,7 @@ export function createGitHub({
 
     async openDraftPr({ cwd, branch, base, title, body }) {
       const existing = await openPr(cwd, branch);
-      if (existing) return existing.url;
+      if (existing) return { url: existing.url, createdAt: openTime(existing) };
       const out = await run(
         "gh",
         ["pr", "create", "--draft", "--base", base, "--head", branch, "--title", title, "--body", body],
@@ -237,7 +269,7 @@ export function createGitHub({
       );
       const url = out.trim().split("\n").at(-1)?.trim();
       if (!url) throw new Error("gh pr create did not print the PR URL.");
-      return url;
+      return { url, createdAt: null };
     },
   };
 }

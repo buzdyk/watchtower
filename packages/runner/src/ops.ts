@@ -1,15 +1,17 @@
 import { spawn } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { OpsAction, RunStackService } from "@watchtower/contract";
 
 // The result of a command: its exit code, and its stdout and stderr in the order that they came.
 export type ExecResult = { exitCode: number; output: string };
+// timeout: the most milliseconds that the command runs. After it, the command is killed and the result is not 0.
 // An abort of the signal kills the process group of the command, and the result settles at once.
 export type Exec = (
   file: string,
   args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal },
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal },
 ) => Promise<ExecResult>;
 
 // The fixed command of each ops action (ADR 0017), as steps. A step runs only when the step before it exits 0, as
@@ -36,6 +38,11 @@ export const SERVICES = ["watchtower-db", "watchtower-api", "watchtower-web", "w
 export const OUTPUT_TAIL = 4000;
 // The most lines of .data/runner.log that a result keeps.
 const LOG_LINES = 40;
+// The most time that a command of spawnExec has to exit after the SIGTERM of its timeout. After it, the command
+// gets SIGKILL.
+export const KILL_GRACE_MS = 2_000;
+// The most time that git fetch origin main of op_check and op_execute runs, as the fetches of checkout.ts and github.ts.
+export const FETCH_TIMEOUT_MS = 60_000;
 
 export type CheckoutFacts = { branch: string; changedFiles: string[]; ahead: number; behind: number };
 
@@ -77,8 +84,15 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
 
   async function gitRaw(...args: string[]): Promise<string> {
     const { exitCode, output } = await run("git", ...args);
-    if (exitCode !== 0) throw new Error(`git ${args.join(" ")} exited with ${exitCode}: ${tail(output, 500)}`);
+    if (exitCode !== 0) throw new Error(`git ${args.join(" ")} exited with ${exitCode}: ${tail(output.trim(), 500) || "no output"}`);
     return output;
+  }
+
+  // Fetches origin main, so that the counts of checkout() are against the origin/main of now. Throws with the
+  // tail of the git output when git fails.
+  async function fetch(): Promise<void> {
+    const { exitCode, output } = await exec("git", ["fetch", "origin", "main"], { ...options, timeout: FETCH_TIMEOUT_MS });
+    if (exitCode !== 0) throw new Error(tail(output.trim(), 500) || `git exited with ${exitCode}`);
   }
 
   async function checkout(): Promise<CheckoutFacts> {
@@ -151,7 +165,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     }
   }
 
-  return { checkout, services, runnerPid, runnerLogTail, execute };
+  return { fetch, checkout, services, runnerPid, runnerLogTail, execute };
 }
 
 // The follow-up of a pull from the files that it changed (ADR 0017). A change to the image or the
@@ -170,12 +184,10 @@ export function pullFollowUp(files: string[]): OpsAction | null {
   return null;
 }
 
-// The files that the supervisor loads at its start: its code and the contract. A change to them takes effect
-// only after make supervisor.
-const SUPERVISOR_FILES = ["supervisor.ts", "ops.ts", "ops-tools.ts", "prompts.ts"].map((f) => `packages/runner/src/${f}`);
-
+// The supervisor loads the code of the runner package and the contract at its start. A change to them takes
+// effect only after make supervisor.
 export function changesSupervisor(files: string[]): boolean {
-  return files.some((f) => SUPERVISOR_FILES.includes(f) || f.startsWith("packages/contract/"));
+  return files.some((f) => f.startsWith("packages/runner/src/") || f.startsWith("packages/contract/"));
 }
 
 // The services of docker compose ps --format json: a JSON array, or one JSON object for each line.
@@ -207,17 +219,114 @@ function lines(text: string): string[] {
   return text.split("\n").map((l) => l.trimEnd()).filter((l) => l !== "");
 }
 
-// Runs a command with no shell, and keeps the end of its output. A command that does not start exits 127.
-// With a signal, the command runs in its own process group. An abort sends SIGTERM to the group, and the result
-// settles at once with exit code 127 and the abort error. A child that keeps the pipes open does not keep this
-// process alive.
-export const spawnExec: Exec = (file, args, { cwd, env, signal }) =>
+// The child processes of a command, at each depth, as /proc gives them. Each pid has its start time (field 22 of
+// /proc/<pid>/stat), so that a signal does not go to a new process with a reused pid. Without /proc, the tree is
+// empty.
+type Tree = Map<number, string>;
+
+function startTime(pid: number): string | null {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function childPids(pid: number): number[] {
+  try {
+    return readdirSync(`/proc/${pid}/task`).flatMap((tid) =>
+      readFileSync(`/proc/${pid}/task/${tid}/children`, "utf8").split(" ").filter(Boolean).map(Number),
+    );
+  } catch {
+    return [];
+  }
+}
+
+// Adds each pid and its child processes, at each depth, to tree. A pid that is not alive, or that has a start time
+// that is not its start time in tree, is not added.
+function collect(tree: Tree, pids: number[]): Tree {
+  const queue = [...pids];
+  while (queue.length > 0) {
+    const pid = queue.shift()!;
+    const start = startTime(pid);
+    if (start === null || (tree.has(pid) && tree.get(pid) !== start)) continue;
+    tree.set(pid, start);
+    queue.push(...childPids(pid).filter((c) => !tree.has(c)));
+  }
+  return tree;
+}
+
+// Sends the signal to each process of the tree that still has its start time. A pid that is not a positive integer
+// would signal a process group. An error of the kill is not thrown: it comes from a timer, and it would stop the
+// supervisor. ESRCH: the process is gone.
+function signalTree(tree: Tree, sig: NodeJS.Signals): void {
+  for (const [pid, start] of tree) {
+    if (!Number.isInteger(pid) || pid <= 0 || startTime(pid) !== start) continue;
+    try {
+      process.kill(pid, sig);
+    } catch {
+      // The process is gone.
+    }
+  }
+}
+
+// Runs a command with no shell, and keeps the end of its output. A command that does not start exits 127. A
+// command that runs longer than its timeout gets SIGTERM, as with the timeout of execFile: git then removes its lock
+// files before it exits. Each signal of a timeout goes to the command and to its child processes: a helper of git,
+// as git-remote-https or ssh, then stops with git. KILL_GRACE_MS after SIGTERM, each of these processes that did
+// not exit gets SIGKILL, also when the command exited: a helper that does not exit on SIGTERM then stops too. With
+// no signal, the command stays in the session of the caller: the stop of make supervisor waits for the session, and
+// its SIGKILL goes to the session. The result of a timeout is exit 124 with a "timed out" line at the end. After a
+// timeout, the result does not wait for close: a child process of the command can keep the pipes open.
+// With a signal, the command runs in its own session and process group. An abort sends SIGTERM to the group, and
+// the result settles at once with exit code 127 and the abort error. A child that keeps the pipes open does not keep
+// this process alive.
+export const spawnExec: Exec = (file, args, { cwd, env, timeout, signal }) =>
   new Promise((resolve) => {
     let output = "";
+    let timedOut = false;
     const keep = (chunk: Buffer) => {
       output = (output + chunk.toString("utf8")).slice(-4 * OUTPUT_TAIL);
     };
     const child = spawn(file, args, { cwd, env, detached: signal !== undefined, stdio: ["ignore", "pipe", "pipe"] });
+    // The child processes of the command that get the signals of the timeout. The command gets them from
+    // child.kill: after the command exits, child.kill sends nothing, also when its pid is reused.
+    const tree: Tree = new Map();
+    const running = () => child.exitCode === null && child.signalCode === null && child.pid !== undefined;
+    const signalAll = (sig: NodeJS.Signals) => {
+      collect(tree, [...tree.keys(), ...(running() ? childPids(child.pid!) : [])]);
+      child.kill(sig);
+      signalTree(tree, sig);
+    };
+    // The SIGKILL of a timeout stays: a child process of the command can run after the command exits.
+    const done = (result: ExecResult) => {
+      if (timer) clearTimeout(timer);
+      resolve(result);
+    };
+    const timeoutResult = () => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+      done({ exitCode: 124, output: `${output}${[file, ...args].join(" ")} timed out after ${timeout! / 1000} s\n` });
+    };
+    const timer = timeout
+      ? setTimeout(() => {
+          timedOut = true;
+          signalAll("SIGTERM");
+          setTimeout(() => {
+            // signalAll reads the tree again: a process that started after the SIGTERM gets SIGKILL too.
+            signalAll("SIGKILL");
+            timeoutResult();
+          }, KILL_GRACE_MS);
+        }, timeout)
+      : null;
+    child.stdout.on("data", keep);
+    child.stderr.on("data", keep);
+    child.on("error", (err) => done({ exitCode: 127, output: `${output}${err.message}\n` }));
+    child.on("exit", () => {
+      if (timedOut) timeoutResult();
+    });
+    child.on("close", (code, killSignal) => done({ exitCode: code ?? (killSignal ? 128 : 1), output }));
     const abort = () => {
       try {
         if (child.pid !== undefined) process.kill(-child.pid, "SIGTERM");
@@ -227,12 +336,8 @@ export const spawnExec: Exec = (file, args, { cwd, env, signal }) =>
       child.stdout.destroy();
       child.stderr.destroy();
       child.unref();
-      resolve({ exitCode: 127, output: `${output}The operation was aborted\n` });
+      done({ exitCode: 127, output: `${output}The operation was aborted\n` });
     };
-    child.stdout.on("data", keep);
-    child.stderr.on("data", keep);
-    child.on("error", (err) => resolve({ exitCode: 127, output: `${output}${err.message}\n` }));
-    child.on("close", (code, killSignal) => resolve({ exitCode: code ?? (killSignal ? 128 : 1), output }));
     if (signal?.aborted) abort();
     else if (signal) {
       signal.addEventListener("abort", abort, { once: true });

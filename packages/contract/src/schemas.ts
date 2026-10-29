@@ -4,7 +4,11 @@ import { z } from "zod";
 // A change here is a change to all three.
 
 export const Id = z.string().min(1);
-export const Timestamp = z.string().datetime();
+// Postgres has no year 0000, so a timestamp in it gives a 500: the schema refuses it.
+export const Timestamp = z
+  .string()
+  .datetime()
+  .refine((at) => !at.startsWith("0000-"), "a year from 0001 to 9999");
 export const IssueKey = z.string().regex(/^[A-Z]+-\d+$/, "Linear issue key, for example WT-12");
 // The key of a blocker. The blocker can be in a team that Watch Tower does not store, and the key of
 // such a team can have a digit, for example AB2-3. Only an IssueKey has an issue page.
@@ -550,8 +554,11 @@ export const StartWatchRun = z.object({
 });
 
 // The Linear status in which an issue has passed scoping: it has its spec. The publish of a draft moves the
-// issue to it, the runner starts a dev run on it, and POST /watches/:id/runs starts a dev run only then.
+// issue to it, and the runner starts a dev run on it. DEV_STATUSES holds it.
 export const SCOPED_STATUS = "Todo";
+
+// The Linear statuses in which a dev run can start: the issue has passed scoping, or an earlier dev run started on it.
+export const DEV_STATUSES: readonly string[] = [SCOPED_STATUS, "In Progress"];
 
 // The body of POST /watches/:id/issue: the Linear issue of a watch that started without one.
 export const LinkWatch = z.object({ issue: IssueKey });
@@ -559,8 +566,10 @@ export const LinkWatch = z.object({ issue: IssueKey });
 // The body of POST /watches/:id/pr: the pull request of the watch. It replaces the PR that the watch had.
 // Only a GitHub pull request URL: the runner compares PRs by their /pull/<n> part, so any other URL makes
 // each handoff and merge run fail. The number <n> has no leading zero.
+// openedAt is the time that the PR opened on GitHub. With no openedAt, the API writes the time of the call.
 export const SetWatchPr = z.object({
   prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
+  openedAt: Timestamp.optional(),
 });
 
 // True when the two URLs name the same PR. The branch is in one repo, so the number names its PR: a rename
@@ -658,6 +667,9 @@ export const INTERRUPT_LIMIT = 3;
 // The error of the 409 of a change to running on a run that is running.
 export const RUN_IS_RUNNING = "the run is running";
 
+// The error of the 409 of a change to waiting on a run that is not running. An ended or interrupted run does
+// not become waiting. A waiting run stays waiting, with no 409.
+export const RUN_IS_NOT_RUNNING = "the run is not running";
 // The error of the 409 of a change to running whose wakeupId is not a pending wakeup of the run.
 export const WAKEUP_NOT_PENDING = "the wakeup is not pending";
 
@@ -700,6 +712,9 @@ export const Issue = z.object({
   // The issues that block the issue, sorted by key: the team, then the number.
   blockers: z.array(IssueBlocker),
 });
+
+// Only the key and the title of a synced issue.
+export const IssueTitle = Issue.pick({ key: true, title: true });
 
 // The Linear statuses of a closed issue. An issue in another status is closed when it has a closedAt: a team can
 // name its own completed status, for example "Released".
@@ -789,9 +804,10 @@ export const DiskState = z.object({ report: DiskReport.nullable() });
 
 // --- Runner ------------------------------------------------------------------
 
-// The claim of the runner stopped: a claimed run had no readable ID, so the runner could not fail it.
-// Each claim then sets one more run running for good, so the runner waits before it claims again.
-// Queued runs wait until then.
+// The claim of the runner stopped. The causes: a claimed run had no readable ID, so the runner could not
+// fail it, or the claim response body could not be read, or the contract of the runner is not the
+// contract of the api (GET /health). A claim of an unreadable run sets one more run running until the
+// stale check interrupts it (WT-217), so the runner waits before it claims again. Queued runs wait until then.
 export const ClaimStop = z.object({
   // The error of the claim that stopped it.
   reason: z.string().min(1),
@@ -986,8 +1002,9 @@ export function extractionDialog(messages: DialogMessage[]): DialogMessage[] {
 export const PendingExtractionHint = z.object({
   extractionId: Id,
   // The issue of the watch. Null in a watch without an issue. An extraction on a watch that names an issue
-  // with no row in the store is not pending.
-  issue: z.object({ key: IssueKey, title: z.string(), description: z.string() }).nullable(),
+  // with no row in the store is not pending until it is ISSUE_WAIT_MS old (packages/api). Then the issue has
+  // the key only: its title and description are null.
+  issue: z.object({ key: IssueKey, title: z.string().nullable(), description: z.string().nullable() }).nullable(),
   title: z.string(),
   body: z.string(),
   team: Team,
@@ -1181,7 +1198,7 @@ export const Sighting = z.object({
 });
 
 // Scope starts a watch on the issue with a scoping run, and dev with a dev run. A dev run needs the issue in
-// SCOPED_STATUS, as on a watch. Dismiss takes the sighting out of the inbox and starts nothing.
+// SCOPED_STATUS. Dismiss takes the sighting out of the inbox and starts nothing.
 export const SightingAction = z.enum(["dismiss", "scope", "dev"]);
 
 // The message of a decision is optional. A blank message is stored as null.
@@ -1426,6 +1443,7 @@ export type IssuePr = z.infer<typeof IssuePr>;
 export type IssueBlocker = z.infer<typeof IssueBlocker>;
 export type IssueBlocking = z.infer<typeof IssueBlocking>;
 export type Issue = z.infer<typeof Issue>;
+export type IssueTitle = z.infer<typeof IssueTitle>;
 export type UpsertIssue = z.input<typeof UpsertIssue>;
 export type IssueCursor = z.infer<typeof IssueCursor>;
 export type IssueSyncStatus = z.infer<typeof IssueSyncStatus>;

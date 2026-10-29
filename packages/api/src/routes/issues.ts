@@ -6,6 +6,7 @@ import {
   IssueCursor,
   IssueKey,
   IssueSyncStatus,
+  type IssueTitle,
   SetIssueBlockers,
   UpsertIssues,
 } from "@watchtower/contract";
@@ -38,6 +39,9 @@ const relation = (issue: string, blocker: string) => `${issue} ${blocker}`;
 const { sightable: _sightable, ...stored } = fields(issues);
 const issueColumns = { ...stored, blockers: blockersOf(issues.key) };
 
+// The order of GET /issues and GET /issues/titles: the newest update first, and the key breaks a tie.
+const listOrder = [desc(issues.updatedAt), desc(issues.key)] as const;
+
 // When the API stored the first issues. The first call sets it.
 async function firstSync(store: Store, at: string): Promise<string> {
   const row = await first(store.select().from(issueSync).limit(1));
@@ -61,7 +65,7 @@ export function issueRoutes(db: Api) {
           // An issue that moved back has its key in previousKeys too.
           const gone = previousKeys.filter((k) => k !== issue.key);
           const goneRows = gone.length
-            ? await tx.select({ sightable: issues.sightable }).from(issues).where(inArray(issues.key, gone))
+            ? await tx.select({ sightable: issues.sightable, status: issues.status }).from(issues).where(inArray(issues.key, gone))
             : [];
           if (gone.length) {
             await tx.delete(issues).where(inArray(issues.key, gone));
@@ -119,10 +123,13 @@ export function issueRoutes(db: Api) {
             syncedAt: at,
           };
           const { key: _key, ...changes } = row;
-          // A moved issue keeps the flag of its previous rows. A new issue is sightable when Linear
-          // changed it after the first sync. A stored issue becomes sightable when a change after the
-          // first sync gives it another status, and never stops being sightable.
-          const sightable = goneRows.length ? goneRows.some((r) => r.sightable) : row.updatedAt > firstSyncAt;
+          // A new issue is sightable when Linear changed it after the first sync. A stored or moved issue becomes
+          // sightable when a change after the first sync gives it another status, and never stops being sightable.
+          // A moved issue keeps the flag of its previous rows.
+          const sightable = goneRows.length
+            ? goneRows.some((r) => r.sightable) ||
+              (row.updatedAt > firstSyncAt && goneRows.every((r) => r.status !== row.status))
+            : row.updatedAt > firstSyncAt;
           const rows = await tx
             .insert(issues)
             .values({ ...row, sightable })
@@ -222,6 +229,15 @@ export function issueRoutes(db: Api) {
       const lastSyncAt = (await first(db.select().from(issueSyncStatus).limit(1)))?.lastSyncAt ?? null;
       return c.json({ lastSyncAt } satisfies IssueSyncStatus);
     })
+    // Only the key and the title of each synced issue, in the order of GET /issues. Before "/:key", so that
+    // "titles" is not read as a key.
+    .get("/titles", async (c) => {
+      const rows = await db
+        .select({ key: issues.key, title: issues.title })
+        .from(issues)
+        .orderBy(...listOrder);
+      return c.json(rows satisfies IssueTitle[]);
+    })
     // One synced issue. 404 when the store has no row for the key.
     .get("/:key", async (c) => {
       const key = validate(IssueKey, c.req.param("key"));
@@ -235,7 +251,7 @@ export function issueRoutes(db: Api) {
         .select(issueColumns)
         .from(issues)
         .where(status ? eq(issues.status, status) : undefined)
-        .orderBy(desc(issues.updatedAt), desc(issues.key));
+        .orderBy(...listOrder);
       return c.json(rows satisfies Issue[]);
     });
 }

@@ -333,7 +333,10 @@ real_git=$(command -v git)
 cat >"$tmp/gitbin/git" <<STUB
 #!/bin/sh
 case "\$1" in
-  fetch) [ -n "\${GIT_STUB_HANG_FETCH:-}" ] && exec sleep 30 ;;
+  # GIT_STUB_FETCH_LOG=<file>: each fetch writes a line in the file.
+  fetch)
+    [ -z "\${GIT_STUB_FETCH_LOG:-}" ] || echo fetch >>"\$GIT_STUB_FETCH_LOG"
+    [ -n "\${GIT_STUB_HANG_FETCH:-}" ] && exec sleep 30 ;;
   worktree) case " \${GIT_STUB_FAIL:-} " in *" \$2 "*) exit 1 ;; esac ;;
 esac
 # git -C <worktree> merge: GIT_STUB_MERGE=dirty changes a tracked file and fails with a message
@@ -504,6 +507,15 @@ start=$SECONDS
 out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_HANG_FETCH=1 WORKTREE_FETCH_TIMEOUT=1 mw NAME=slow 2>&1); rc=$?
 check "a fetch that hangs: a warning and the worktree, in less than 15 s" \
   '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/slow" ] && [[ $out == *"WARN: git fetch origin"* ]] && [ $((SECONDS - start)) -lt 15 ]'
+
+# WORKTREE_SKIP_FETCH=1: the caller fetched. The script runs no fetch.
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" GIT_STUB_HANG_FETCH=1 WORKTREE_SKIP_FETCH=1 mw NAME=nofetch 2>&1); rc=$?
+check "WORKTREE_SKIP_FETCH=1: no git fetch, no warning, and the worktree" \
+  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/nofetch" ] && [ ! -e "$tmp/fetches" ] && [[ $out != *WARN* ]]'
+rm -f "$tmp/fetches"
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" mw NAME=withfetch 2>&1); rc=$?
+check "no WORKTREE_SKIP_FETCH: one git fetch" \
+  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/withfetch" ] && [ "$(cat "$tmp/fetches" 2>/dev/null)" = fetch ]'
 
 # A quote or a backtick in BRANCH does not go into the shell text of the recipe.
 out=$(cd "$repo" && NAME=quoted BRANCH='q"b`x' make --no-print-directory worktree 2>&1); rc=$?

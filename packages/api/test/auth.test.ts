@@ -1,10 +1,11 @@
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it } from "vitest";
 import { setup } from "./helpers.ts";
 
 describe("auth", () => {
   it("serves /health without a token", async () => {
     const { call } = await setup();
-    expect(await call("GET", "/health", undefined, null)).toEqual({ status: 200, body: { ok: true } });
+    expect(await call("GET", "/health", undefined, null)).toEqual({ status: 200, body: { ok: true, contract: CONTRACT_VERSION } });
   });
 
   it("rejects a missing or wrong token", async () => {

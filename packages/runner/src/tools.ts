@@ -20,7 +20,7 @@ import { createHandoffTools, PUSH_BRANCH } from "./handoff-tools.ts";
 import { createIssueTools, type IssueToolContext } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
 import { createScopingTools, type ScopingToolContext } from "./scoping-tools.ts";
-import { maskStrings } from "./session-env.ts";
+import { maskStrings } from "./run-env.ts";
 
 export type ToolContext = {
   client: Client;

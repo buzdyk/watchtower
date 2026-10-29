@@ -10,7 +10,8 @@
     "zod": "^4.6.7"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./version": "./src/version.ts"
   },
   "main": "./src/index.ts"
 }

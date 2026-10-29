@@ -1,22 +1,34 @@
 import type { HookCallback, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, ApiTimeoutError, createClient, type Run, UnreadableRunError, type Wakeup } from "@watchtower/contract";
+import {
+  ApiRequestError,
+  ApiTimeoutError,
+  type Client,
+  createClient,
+  type Question,
+  RUN_IS_NOT_RUNNING,
+  type Run,
+  UnreadableRunError,
+  type Wakeup,
+} from "@watchtower/contract";
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
 import { createOpsTools, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, type OpsToolset } from "../src/ops-tools.ts";
 import { createOps } from "../src/ops.ts";
+import { noAnswer, POST_TIMEOUT_MS, retryPost } from "../src/post.ts";
 import { OPS_RESTART_PROMPT, opsPrompt } from "../src/prompts.ts";
 import type { QueryFn } from "../src/runner.ts";
 import {
   createSupervisor,
-  noAnswer,
   NO_FINISH,
   OPS_TOOL_NAMES,
   patientClient,
+  SUPERVISOR_CONTRACT,
   SUPERVISOR_NO_HEARTBEAT,
   SUPERVISOR_STOPPED,
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
-import { fakeClient, init, question, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
+import { assistant, fakeClient, init, question, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
 import { callTool, fakeExec, isRead, tempCheckout } from "./ops-fakes.ts";
 
 type Turn = (ctx: {
@@ -46,7 +58,7 @@ const opsRun = (over: Partial<Run> = {}) =>
   run({ id: "ops1", watchId: "wops", issue: null, kind: "ops", opsAction: "up", status: "running", ...over });
 const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
 
-async function setup(turns: Turn[], over: { exec?: Parameters<typeof fakeExec>[0]; now?: () => number } = {}) {
+async function setup(turns: Turn[], over: { exec?: Parameters<typeof fakeExec>[0]; now?: () => number; probe?: Client } = {}) {
   const { fake, client, lease } = fakeClient();
   const exec = fakeExec(over.exec);
   const cwd = await tempCheckout();
@@ -62,6 +74,7 @@ async function setup(turns: Turn[], over: { exec?: Parameters<typeof fakeExec>[0
     opsTools: q.opsTools,
     log,
     ...(over.now ? { now: over.now } : {}),
+    ...(over.probe ? { probe: over.probe } : {}),
   });
   return { fake, client, lease, exec, cwd, supervisor, calls: q.calls, log };
 }
@@ -102,8 +115,10 @@ async function askThenAnswer(action: "runner" | "up", key: string, second: Turn)
   s.fake.runs.list.mockResolvedValue(running);
   await tickAndWait(s.supervisor);
   expect(s.fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "ops1", recommendation: STOP }));
-  // The API set the run waiting. The supervisor does not end it.
-  expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ status: expect.anything() }));
+  // The supervisor sets the run waiting after the turn, and does not end it.
+  expect(s.fake.runs.update.mock.calls.filter(([id, u]) => id === "ops1" && "status" in (u as object))).toEqual([
+    ["ops1", { status: "waiting" }],
+  ]);
   s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
   s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(key)]));
   s.fake.questions.get.mockResolvedValue(answeredWith(key));
@@ -117,6 +132,7 @@ describe("the supervisor", () => {
     const s = await setup([
       async function* ({ call }) {
         yield init("sdk-ops");
+        yield assistant([{ type: "text", text: "I start the stack." }]);
         await call(OP_EXECUTE);
         await call(OP_HEALTH);
         await call(OP_FINISH, { status: "done", summary: "The stack is up." });
@@ -126,6 +142,7 @@ describe("the supervisor", () => {
     s.fake.runs.claim.mockResolvedValueOnce(opsRun());
     await tickAndWait(s.supervisor);
     expect(s.fake.runs.claim).toHaveBeenCalledWith({ kind: "ops" });
+    expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: "I start the stack." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(s.fake.wakeups.pending).toHaveBeenCalledWith({ kind: "ops" });
     const { prompt, options } = s.calls[0]!;
     expect(prompt).toBe(opsPrompt("up"));
@@ -152,7 +169,7 @@ describe("the supervisor", () => {
 
     expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { sdkSessionId: "sdk-ops" });
     expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", { status: "done", summary: "The stack is up.", opsFollowUp: null, error: null });
-    expect(s.fake.runs.addMessage).toHaveBeenLastCalledWith("ops1", { text: "The stack is up." });
+    expect(s.fake.runs.addMessage).toHaveBeenLastCalledWith("ops1", { text: "The stack is up." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["make up"]);
     // The supervisor does not end the watch of an ops run: the api ends it with the run (WT-556).
     expect(s.fake.watches.done).not.toHaveBeenCalled();
@@ -233,7 +250,7 @@ describe("the supervisor", () => {
     s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
     await tickAndWait(s.supervisor);
     expect(s.fake.questions.create).not.toHaveBeenCalled();
-    expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);
+    expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["git fetch origin main"]);
     const end = s.fake.runs.update.mock.calls.at(-1)![1] as { status: string; summary: string };
     expect(end.status).toBe("failed");
     expect(end.summary).toContain("The pull did not run. The checkout is on feature, not on main.");
@@ -605,6 +622,248 @@ describe("the supervisor", () => {
     expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", summary: "make up ran in an earlier turn." }));
   });
 
+  // A turn that only asks.
+  const askOnly: Turn = async function* ({ call }) {
+    yield init("sdk-ops");
+    await call(ASK_QUESTION, goOnQuestion);
+    yield result();
+  };
+
+  it("logs a failed change to waiting after the question, and leaves the run to the stale check", async () => {
+    const s = await setup([askOnly]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    s.fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as Partial<Run>).status === "waiting") throw new Error("the api is down");
+      return run({ id });
+    });
+    await tickAndWait(s.supervisor);
+    expect(s.fake.questions.create).toHaveBeenCalledTimes(1);
+    expect(s.log).toHaveBeenCalledWith("wait run ops1: Error: the api is down");
+    expect(s.fake.runs.interrupt).not.toHaveBeenCalled();
+  });
+
+  // The change to waiting after the question fails, as after a crash of the supervisor. The stale check
+  // interrupts the run. A restart turn does not know of the question and asks again, so the restart sets the
+  // run waiting with no turn, and the answer resumes it.
+  it("sets an interrupted ops run with an open question waiting, with no restart turn", async () => {
+    let at = Date.parse("2026-10-28T10:00:00.000Z");
+    const s = await setup([askOnly], { now: () => at });
+    // The run, the wakeups and the open questions, as the api keeps them.
+    let current = opsRun({ claimedAt: new Date(at).toISOString(), lastHeartbeatAt: new Date(at).toISOString() });
+    const pending: Wakeup[] = [];
+    const open: Question[] = [];
+    let down = true;
+    s.fake.runs.claim.mockResolvedValueOnce(current);
+    s.fake.runs.get.mockImplementation(async () => current);
+    s.fake.runs.list.mockImplementation(async (params) => (params?.status === current.status ? [current] : []));
+    s.fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
+      const change = input as Partial<Run>;
+      if (change.status === "waiting" && down) throw new Error("the api is down");
+      if (change.status === "waiting" && current.status === "waiting") return current;
+      if (change.status === "waiting" && current.status !== "running") {
+        throw new ApiRequestError(409, { error: RUN_IS_NOT_RUNNING });
+      }
+      return (current = { ...current, ...change });
+    });
+    s.fake.runs.interrupt.mockImplementation(async (id: string, reason: string) => {
+      pending.push(wakeup({ id: "wr", runId: id, reason: "runner-restarted", refId: id }));
+      return (current = { ...current, status: "interrupted", error: reason });
+    });
+    s.fake.questions.create.mockImplementation(async () => {
+      const q = question({ id: "q1", runId: "ops1", issue: null, status: "open", answer: null });
+      open.push(q);
+      return q;
+    });
+    s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [...open] : []));
+    s.fake.wakeups.pending.mockImplementation(async () => [...pending]);
+    s.fake.wakeups.ack.mockImplementation(async (id: string) => pending.splice(pending.findIndex((w) => w.id === id), 1)[0]!);
+
+    await tickAndWait(s.supervisor);
+    expect(current.status).toBe("running");
+    expect(s.log).toHaveBeenCalledWith("wait run ops1: Error: the api is down");
+
+    down = false;
+    at += 91_000;
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_NO_HEARTBEAT);
+    expect(s.calls).toHaveLength(1);
+    expect(s.fake.questions.create).toHaveBeenCalledTimes(1);
+    expect(current.status).toBe("waiting");
+    expect(pending).toEqual([]);
+  });
+
+  // The change to waiting after the question fails, so the run stays running with no beats. The user answers,
+  // and the stale check interrupts the run. The restart turn goes first, so it gets the answer: a restart turn
+  // without it does not know of the answer and asks again.
+  it("gives the pending answer to the restart turn of an ops run whose change to waiting failed", async () => {
+    let at = Date.parse("2026-10-28T10:00:00.000Z");
+    const prompts: string[] = [];
+    const after: Turn = async function* ({ prompt }) {
+      prompts.push(prompt);
+      yield init("sdk-ops");
+      yield result();
+    };
+    const s = await setup([askOnly, after], { now: () => at });
+    let current = opsRun({ claimedAt: new Date(at).toISOString(), lastHeartbeatAt: new Date(at).toISOString() });
+    const pending: Wakeup[] = [];
+    let down = true;
+    s.fake.runs.claim.mockResolvedValueOnce(current);
+    s.fake.runs.get.mockImplementation(async () => current);
+    s.fake.runs.list.mockImplementation(async (params) => (params?.status === current.status ? [current] : []));
+    s.fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
+      const change = input as Partial<Run>;
+      if (change.status === "waiting" && down) throw new Error("the api is down");
+      return (current = { ...current, ...change });
+    });
+    s.fake.runs.interrupt.mockImplementation(async (id: string, reason: string) => {
+      pending.push(wakeup({ id: "wr", runId: id, reason: "runner-restarted", refId: id }));
+      return (current = { ...current, status: "interrupted", error: reason });
+    });
+    s.fake.questions.list.mockResolvedValue([]);
+    s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
+    s.fake.wakeups.pending.mockImplementation(async () => [...pending]);
+    s.fake.wakeups.ack.mockImplementation(async (id: string) => pending.splice(pending.findIndex((w) => w.id === id), 1)[0]!);
+
+    await tickAndWait(s.supervisor);
+    expect(current.status).toBe("running");
+
+    // The user answers. The next tick interrupts the run and resumes it.
+    down = false;
+    pending.push(wakeup({ id: "wk1", runId: "ops1", refId: "q1" }));
+    at += 91_000;
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_NO_HEARTBEAT);
+    expect(s.calls).toHaveLength(2);
+    expect(prompts[0]!.startsWith(OPS_RESTART_PROMPT)).toBe(true);
+    expect(prompts[0]).toContain("Your question has an answer.");
+    expect(prompts[0]).toContain(`Chosen option: ${GO_ON} (Go on)`);
+    expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wr");
+    expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wk1");
+    expect(pending).toEqual([]);
+
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(2);
+  });
+
+  // The ack of one wakeup of a turn fails and the ack of the other succeeds. The prompt has both, so the turn goes
+  // on, and a later tick acks the failed one with no second turn.
+  it("runs the restart turn with the answer when the ack of the restart wakeup fails, and acks it later with no turn", async () => {
+    let at = Date.parse("2026-10-28T10:00:00.000Z");
+    const prompts: string[] = [];
+    const after: Turn = async function* ({ prompt }) {
+      prompts.push(prompt);
+      yield init("sdk-ops");
+      yield result();
+    };
+    const s = await setup([askOnly, after], { now: () => at });
+    let current = opsRun({ claimedAt: new Date(at).toISOString(), lastHeartbeatAt: new Date(at).toISOString() });
+    const pending: Wakeup[] = [];
+    let down = true;
+    let ackDown = true;
+    s.fake.runs.claim.mockResolvedValueOnce(current);
+    s.fake.runs.get.mockImplementation(async () => current);
+    s.fake.runs.list.mockImplementation(async (params) => (params?.status === current.status ? [current] : []));
+    s.fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
+      const change = input as Partial<Run>;
+      if (change.status === "waiting" && down) throw new Error("the api is down");
+      return (current = { ...current, ...change });
+    });
+    s.fake.runs.interrupt.mockImplementation(async (id: string, reason: string) => {
+      pending.push(wakeup({ id: "wr", runId: id, reason: "runner-restarted", refId: id }));
+      return (current = { ...current, status: "interrupted", error: reason });
+    });
+    s.fake.questions.list.mockResolvedValue([]);
+    s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
+    s.fake.wakeups.pending.mockImplementation(async () => [...pending]);
+    s.fake.wakeups.ack.mockImplementation(async (id: string) => {
+      if (id === "wr" && ackDown) throw new Error("the ack is lost");
+      return pending.splice(pending.findIndex((w) => w.id === id), 1)[0]!;
+    });
+
+    await tickAndWait(s.supervisor);
+    down = false;
+    pending.push(wakeup({ id: "wk1", runId: "ops1", refId: "q1" }));
+    at += 91_000;
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(2);
+    expect(prompts[0]!.startsWith(OPS_RESTART_PROMPT)).toBe(true);
+    expect(prompts[0]).toContain(`Chosen option: ${GO_ON} (Go on)`);
+    expect(s.log).toHaveBeenCalledWith("ack runner-restarted ops1: Error: the ack is lost. A later tick acks it.");
+    expect(pending.map((w) => w.id)).toEqual(["wr"]);
+
+    ackDown = false;
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(2);
+    expect(pending).toEqual([]);
+  });
+
+  // A second runner-restarted wakeup of a run that waits again. Its ack does not take the answer of the run.
+  it("keeps a pending answer pending when it acks a runner-restarted wakeup of a run that is not interrupted", async () => {
+    const prompts: string[] = [];
+    const s = await setup([
+      async function* ({ prompt }) {
+        prompts.push(prompt);
+        yield init("sdk-ops");
+        yield result();
+      },
+    ]);
+    const pending = [
+      wakeup({ id: "wr", runId: "ops1", reason: "runner-restarted", refId: "ops1" }),
+      wakeup({ id: "wk1", runId: "ops1", refId: "q1" }),
+    ];
+    s.fake.runs.get.mockResolvedValue(opsRun({ status: "waiting", sdkSessionId: "sdk-ops" }));
+    s.fake.questions.list.mockResolvedValue([]);
+    s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
+    s.fake.wakeups.pending.mockImplementation(async () => [...pending]);
+    s.fake.wakeups.ack.mockImplementation(async (id: string) => pending.splice(pending.findIndex((w) => w.id === id), 1)[0]!);
+
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toEqual([]);
+    expect(pending.map((w) => w.id)).toEqual(["wk1"]);
+
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(1);
+    expect(prompts[0]).toContain(`Chosen option: ${GO_ON} (Go on)`);
+    expect(pending).toEqual([]);
+  });
+
+  // The run has another open question, so the restart sets it waiting with no turn. The answer of the first
+  // question stays pending, and the answer turn of the last question gets both answers.
+  it("keeps a pending answer pending in the restart of an ops run with another open question", async () => {
+    const s = await setup([
+      async function* () {
+        yield init("sdk-ops");
+        yield result();
+      },
+    ]);
+    let current = opsRun({ status: "interrupted", sdkSessionId: "sdk-ops" });
+    const open = [question({ id: "q2", runId: "ops1", issue: null, status: "open", answer: null })];
+    const pending = [
+      wakeup({ id: "wr", runId: "ops1", reason: "runner-restarted", refId: "ops1" }),
+      wakeup({ id: "wk1", runId: "ops1", refId: "q1" }),
+    ];
+    s.fake.runs.get.mockImplementation(async () => current);
+    s.fake.runs.update.mockImplementation(async (_id: string, input: unknown) => (current = { ...current, ...(input as Partial<Run>) }));
+    s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [...open] : []));
+    s.fake.questions.get.mockImplementation(async (id: string) => ({ ...answeredWith(GO_ON), id }));
+    s.fake.wakeups.pending.mockImplementation(async () => [...pending]);
+    s.fake.wakeups.ack.mockImplementation(async (id: string) => pending.splice(pending.findIndex((w) => w.id === id), 1)[0]!);
+
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toEqual([]);
+    expect(current.status).toBe("waiting");
+    expect(pending.map((w) => w.id)).toEqual(["wk1"]);
+
+    // The user answers the open question.
+    open.length = 0;
+    pending.push(wakeup({ id: "wk2", runId: "ops1", refId: "q2" }));
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(1);
+    expect(s.fake.questions.get).toHaveBeenCalledWith("q1");
+    expect(s.fake.questions.get).toHaveBeenCalledWith("q2");
+    expect(pending).toEqual([]);
+  });
+
   it("gives a chat message back, and acks a runner-restarted wakeup of a run that is not interrupted", async () => {
     const s = await setup([]);
     s.fake.wakeups.pending.mockResolvedValue([
@@ -634,6 +893,108 @@ describe("the supervisor", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("the contract version before an ops claim", () => {
+    const lines = (log: ReturnType<typeof vi.fn>, text: string) => log.mock.calls.map(([l]) => l as string).filter((l) => l.includes(text));
+    const unread = "the supervisor cannot read the contract version of the api";
+
+    it("logs the restart line once over two ticks when the api has another contract, and claims at each tick", async () => {
+      const s = await setup([]);
+      s.fake.health.mockResolvedValue({ ok: true, contract: "other" });
+      await tickAndWait(s.supervisor);
+      await tickAndWait(s.supervisor);
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+      expect(s.log.mock.calls.filter(([l]) => l === SUPERVISOR_CONTRACT)).toHaveLength(1);
+      expect(SUPERVISOR_CONTRACT).toBe(
+        "supervisor: the contract of this supervisor is not the contract of the api. Restart the supervisor: make supervisor",
+      );
+    });
+
+    it("logs no line and claims when the api has the contract of this supervisor", async () => {
+      const s = await setup([]);
+      await tickAndWait(s.supervisor);
+      expect(s.fake.health).toHaveBeenCalledWith({ timeoutMs: 5_000 });
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(1);
+      expect(lines(s.log, "contract")).toEqual([]);
+    });
+
+    it("logs the restart line again when the versions are the same and then not the same again", async () => {
+      const s = await setup([]);
+      s.fake.health
+        .mockResolvedValueOnce({ ok: true, contract: "other" })
+        .mockResolvedValueOnce({ ok: true, contract: CONTRACT_VERSION })
+        .mockResolvedValueOnce({ ok: true, contract: "other" });
+      for (let i = 0; i < 3; i++) await tickAndWait(s.supervisor);
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(3);
+      expect(s.log.mock.calls.filter(([l]) => l === SUPERVISOR_CONTRACT)).toHaveLength(2);
+    });
+
+    it("claims when GET /health fails, and logs the failed read once over two ticks", async () => {
+      const s = await setup([]);
+      s.fake.health.mockRejectedValue(new TypeError("fetch failed"));
+      await tickAndWait(s.supervisor);
+      await tickAndWait(s.supervisor);
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+      expect(lines(s.log, unread)).toEqual([
+        "supervisor: the supervisor cannot read the contract version of the api, so it claims without the check: TypeError: fetch failed",
+      ]);
+    });
+
+    it("logs no restart line when GET /health fails, and logs it at a later read of another contract", async () => {
+      const s = await setup([]);
+      s.fake.health.mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce({ ok: true, contract: "other" });
+      await tickAndWait(s.supervisor);
+      expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_CONTRACT);
+      await tickAndWait(s.supervisor);
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+      expect(s.log.mock.calls.filter(([l]) => l === SUPERVISOR_CONTRACT)).toHaveLength(1);
+    });
+
+    it("logs no restart line and claims when GET /health has no contract", async () => {
+      const s = await setup([]);
+      s.fake.health.mockResolvedValue({ ok: true });
+      await tickAndWait(s.supervisor);
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(1);
+      expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_CONTRACT);
+    });
+
+    it("claims no run when the supervisor stops while it reads the version", async () => {
+      const s = await setup([]);
+      let answer!: (h: { ok: true; contract: string }) => void;
+      s.fake.health.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const tick = s.supervisor.tick();
+      await vi.waitFor(() => expect(s.fake.health).toHaveBeenCalled());
+      await s.supervisor.stop();
+      answer({ ok: true, contract: CONTRACT_VERSION });
+      await tick;
+      expect(s.fake.runs.claim).not.toHaveBeenCalled();
+    });
+
+    it("starts no run when the supervisor stops while it reads the wakeups", async () => {
+      const s = await setup([]);
+      let answer!: (w: Wakeup[]) => void;
+      s.fake.wakeups.pending.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const tick = s.supervisor.tick();
+      await vi.waitFor(() => expect(s.fake.wakeups.pending).toHaveBeenCalled());
+      await s.supervisor.stop();
+      answer([wakeup({ id: "wk2", runId: "ops1", reason: "runner-restarted", refId: "ops1" })]);
+      await tick;
+      await s.supervisor.idle();
+      expect(s.fake.runs.get).not.toHaveBeenCalled();
+      expect(s.fake.health).not.toHaveBeenCalled();
+      expect(s.fake.runs.claim).not.toHaveBeenCalled();
+    });
+
+    it("reads the version through probe, not through the client with retries", async () => {
+      const probe = fakeClient();
+      probe.fake.health.mockResolvedValue({ ok: true, contract: "other" });
+      const s = await setup([], { probe: probe.client });
+      await tickAndWait(s.supervisor);
+      expect(probe.fake.health).toHaveBeenCalledWith({ timeoutMs: 5_000 });
+      expect(s.fake.health).not.toHaveBeenCalled();
+      expect(s.log).toHaveBeenCalledWith(SUPERVISOR_CONTRACT);
+    });
   });
 });
 
@@ -667,6 +1028,38 @@ describe("patientClient", () => {
     });
     const client = patientClient(createClient({ baseUrl: "http://api", fetch: fetch as typeof globalThis.fetch }), { retryMs: 1, signal: stop.signal, log: () => {} });
     await expect(client.runs.list()).rejects.toThrow("fetch failed");
+  });
+
+  it("does not try again a call with a timeoutMs that times out: retryPost gives it 3 tries", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fake, client: api } = fakeClient();
+      fake.runs.addMessage.mockRejectedValue(new ApiTimeoutError(POST_TIMEOUT_MS));
+      const client = patientClient(api, { retryMs: 1, log: () => {} });
+      const post = retryPost((o) => client.runs.addMessage("ops1", { text: "Hi." }, o));
+      const done = expect(post).rejects.toBeInstanceOf(ApiTimeoutError);
+      await vi.runAllTimersAsync();
+      await done;
+      expect(fake.runs.addMessage).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tries again a call with a timeoutMs that gets no connection, until the api answers", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fake, client: api } = fakeClient();
+      for (let i = 0; i < 5; i += 1) fake.runs.addMessage.mockRejectedValueOnce(new TypeError("fetch failed"));
+      const client = patientClient(api, { retryMs: 1, log: () => {} });
+      const post = retryPost((o) => client.runs.addMessage("ops1", { text: "Hi." }, o));
+      await vi.runAllTimersAsync();
+      await expect(post).resolves.toBeDefined();
+      expect(fake.runs.addMessage).toHaveBeenCalledTimes(6);
+      expect(fake.runs.addMessage).toHaveBeenLastCalledWith("ops1", { text: "Hi." }, { timeoutMs: POST_TIMEOUT_MS });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("counts no connection, a timeout and a 502, 503 or 504 as no answer", () => {

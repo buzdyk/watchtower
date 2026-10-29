@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, type Client, RUN_IS_RUNNING, WAKEUP_NOT_PENDING } from "@watchtower/contract";
-import { agentRun, questionInput, scopingWatchWithoutIssue, setup, startRun } from "./helpers.ts";
+import { ApiRequestError, type Client, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING, WAKEUP_NOT_PENDING } from "@watchtower/contract";
+import { agentRun, questionInput, scopingWatchWithoutIssue, setup, startRun, syncTodo } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -15,6 +15,7 @@ describe("runs", () => {
     const { watch } = await client.watches.create({ issue: "WT-1" });
     const first = await client.runs.list();
     await client.runs.update(first[0]!.id, { status: "done" });
+    await syncTodo(client);
 
     const { status, body } = await call("POST", "/runs", { watchId: watch.id, kind: "implementation" });
     expect(status).toBe(201);
@@ -55,6 +56,7 @@ describe("runs", () => {
 
   it("queues a handoff run in a watch with an issue", async () => {
     const { client } = await setup();
+    await syncTodo(client);
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     await client.runs.update(run.id, { status: "done" });
     const handoff = await client.runs.create({ watchId: watch.id, kind: "handoff" });
@@ -73,6 +75,7 @@ describe("runs", () => {
 
   it("queues a merge run in a watch with an issue", async () => {
     const { client } = await setup();
+    await syncTodo(client);
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     await client.runs.update(run.id, { status: "done" });
     const merge = await client.runs.create({ watchId: watch.id, kind: "merge" });
@@ -81,6 +84,7 @@ describe("runs", () => {
 
   it("keeps the base commit of a merge run that the runner queues, and lets the runner set it", async () => {
     const { client } = await setup();
+    await syncTodo(client);
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     await client.runs.update(run.id, { status: "done" });
     const queued = "a".repeat(40);
@@ -93,6 +97,7 @@ describe("runs", () => {
 
   it("returns 400 for a base commit on a run that is not a merge run, or one that is not a full hash", async () => {
     const { call, client } = await setup();
+    await syncTodo(client);
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     await client.runs.update(run.id, { status: "done" });
     const handoff = await call("POST", "/runs", { watchId: watch.id, kind: "handoff", baseSha: "a".repeat(40) });
@@ -113,12 +118,14 @@ describe("runs", () => {
 
   it("refuses a handoff run while a run of the watch is queued, running, waiting or interrupted", async () => {
     const { client } = await setup();
+    await syncTodo(client);
     const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     const second = () => errorOf(client.runs.create({ watchId: watch.id, kind: "handoff" }));
     expect(await second()).toMatchObject({ status: 409 });
     await client.runs.claim();
     expect(await second()).toMatchObject({ status: 409 });
     await client.questions.create(questionInput(run.id));
+    await client.runs.update(run.id, { status: "waiting" });
     expect((await client.runs.get(run.id)).status).toBe("waiting");
     expect(await second()).toMatchObject({ status: 409 });
     await client.runs.update(run.id, { status: "running" });
@@ -224,6 +231,7 @@ describe("runs", () => {
     expect(await second()).toMatchObject(taken);
     // A run that waits for an answer is still active.
     await client.questions.create(questionInput(run.id));
+    await client.runs.update(run.id, { status: "waiting" });
     expect((await client.runs.get(run.id)).status).toBe("waiting");
     expect(await second()).toMatchObject(taken);
     // A run that the runner resumes after a restart is still active.
@@ -233,6 +241,7 @@ describe("runs", () => {
     expect((await startRun(client, "WT-2")).status).toBe("queued");
 
     await client.runs.update(run.id, { status: "failed", error: "worktree exists" });
+    await syncTodo(client);
     const retry = await client.runs.create({ watchId: run.watchId, kind: "implementation" });
     expect(retry.status).toBe("queued");
 
@@ -303,6 +312,7 @@ describe("runs", () => {
 
   it("keeps the base of a dev run that the runner sets", async () => {
     const { client } = await setup();
+    await syncTodo(client);
     const { run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
     expect((await client.runs.update(run.id, { base: "greg/wt-7-work" })).base).toBe("greg/wt-7-work");
     expect((await client.runs.get(run.id)).base).toBe("greg/wt-7-work");
@@ -419,6 +429,7 @@ describe("runs", () => {
       const { call, client } = await setup();
       const waiting = await agentRun(client, "WT-1");
       await client.questions.create(questionInput(waiting.id));
+      await client.runs.update(waiting.id, { status: "waiting" });
       const interrupted = await agentRun(client, "WT-2");
       await client.runs.interrupt(interrupted.id, "The runner stopped.");
       const done = await agentRun(client, "WT-3");
@@ -446,6 +457,7 @@ describe("runs", () => {
       const { call, client } = await setup();
       const run = await agentRun(client);
       await client.questions.create(questionInput(run.id));
+      await client.runs.update(run.id, { status: "waiting" });
 
       const results = await Promise.all([
         call("PATCH", `/runs/${run.id}`, { status: "running", error: null }),
@@ -464,6 +476,7 @@ describe("runs", () => {
       const { client } = await setup();
       const run = await agentRun(client);
       await client.questions.create(questionInput(run.id));
+      await client.runs.update(run.id, { status: "waiting" });
       expect(await client.runs.get(run.id)).toMatchObject({ status: "waiting", lastHeartbeatAt: "2026-10-20T09:00:00.000Z" });
 
       vi.setSystemTime(new Date("2026-10-20T10:00:00.000Z"));
@@ -529,7 +542,9 @@ describe("runs", () => {
         const read = (await client.wakeups.pending()).find((w) => w.id === wakeupId)!;
         await client.runs.update(run.id, { status: "running", error: null, wakeupId });
         await client.wakeups.ack(wakeupId);
+        // The question leaves the run running: the end of the turn of A sets it waiting.
         await client.questions.create(questionInput(run.id));
+        await client.runs.update(run.id, { status: "waiting" });
 
         const { status, body } = await call("PATCH", `/runs/${run.id}`, { status: "running", error: null, wakeupId: read.id });
         expect(status).toBe(409);
@@ -660,6 +675,49 @@ describe("runs", () => {
       const results = await Promise.all([call("POST", "/runs/claim"), call("POST", "/runs/claim")]);
       expect(results.map((r) => r.status).toSorted()).toEqual([200, 204]);
       expect(results.find((r) => r.status === 200)!.body).toMatchObject({ id: run.id, status: "running" });
+    });
+  });
+
+  // Only a running run becomes waiting. A late change of a turn that another runner interrupted, or of a run that
+  // ended, does not make the run active again. Then an answer starts no second turn. A waiting run stays waiting.
+  describe("the change to waiting", () => {
+    it("sets a running run waiting", async () => {
+      const { client } = await setup();
+      const run = await agentRun(client);
+      expect((await client.runs.update(run.id, { status: "waiting" })).status).toBe("waiting");
+    });
+
+    it("gives 409 on an interrupted, failed or done run, and changes nothing", async () => {
+      const { call, client } = await setup();
+      const interrupted = await agentRun(client, "WT-1");
+      await client.runs.interrupt(interrupted.id, "The runner stopped.");
+      const failed = await agentRun(client, "WT-2");
+      await client.runs.update(failed.id, { status: "failed", error: "Linear is down" });
+      const done = await agentRun(client, "WT-3");
+      await client.runs.update(done.id, { status: "done" });
+
+      for (const [run, before] of [
+        [interrupted, "interrupted"],
+        [failed, "failed"],
+        [done, "done"],
+      ] as const) {
+        const { status, body } = await call("PATCH", `/runs/${run.id}`, { status: "waiting", worktree: "/w" });
+        expect(status).toBe(409);
+        expect(body).toEqual({ error: RUN_IS_NOT_RUNNING });
+        expect(await client.runs.get(run.id)).toMatchObject({ status: before, worktree: null });
+      }
+    });
+
+    // The client sends the change again after a timeout, and the first change can be in the store.
+    it("leaves a waiting run as it is for a change to waiting, with 200", async () => {
+      const { call, client } = await setup();
+      const run = await agentRun(client);
+      const waiting = await client.runs.update(run.id, { status: "waiting" });
+
+      const { status, body } = await call("PATCH", `/runs/${run.id}`, { status: "waiting", worktree: "/w" });
+      expect(status).toBe(200);
+      expect(body).toEqual(waiting);
+      expect(await client.runs.get(run.id)).toEqual(waiting);
     });
   });
 });

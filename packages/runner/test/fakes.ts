@@ -1,3 +1,4 @@
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
   Ask,
@@ -18,6 +19,7 @@ import type {
   IssueSyncStatus,
   MarkDraftDoc,
   MergedWatchResult,
+  RequestOptions,
   ReportCheckout,
   ReportDisk,
   ReportRunner,
@@ -52,11 +54,13 @@ import type {
 } from "../src/linear.ts";
 import type { CheckoutPort } from "../src/checkout.ts";
 import { epicMember } from "../src/publish.ts";
-import type { PrState } from "../src/github.ts";
+import type { OpenPr, PrState } from "../src/github.ts";
 import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
 const now = "2026-10-23T10:00:00.000Z";
+// The time that the PR of the fake GitHub opened (createdAt), before the runs of the tests.
+export const PR_OPENED_AT = "2026-10-22T09:00:00.000Z";
 // The commit of origin/main in the fake GitHub.
 export const MAIN_SHA = "a".repeat(40);
 
@@ -242,12 +246,16 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     behind: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => 0),
     conflicts: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => false),
     openDraftPr: vi.fn(
-      async (_input: { cwd: string; branch: string; base: string; title: string; body: string }) => prUrl,
+      async (_input: { cwd: string; branch: string; base: string; title: string; body: string }) => ({
+        url: prUrl,
+        createdAt: null as string | null,
+      }),
     ),
     findOpenPr: vi.fn(
-      async (_input: { cwd: string; branch: string }): Promise<{ url: string; base: string } | null> => ({
+      async (_input: { cwd: string; branch: string }): Promise<OpenPr | null> => ({
         url: prUrl,
         base: "main",
+        createdAt: PR_OPENED_AT,
       }),
     ),
     pushHead: vi.fn(async (_input: { cwd: string; branch: string }) => {}),
@@ -266,7 +274,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
 export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
   return {
     root: "/repo",
-    ensureWorktree: vi.fn(async (_input: { key: string; branch: string; base?: string }) => path),
+    ensureWorktree: vi.fn(async (_input: { key: string; branch: string; base?: string; fetched?: boolean }) => path),
   };
 }
 
@@ -387,10 +395,10 @@ export function fakeClient() {
       interrupt: vi.fn(async (id: string, reason: string, _more?: { resumeAt?: string }) =>
         run({ id, status: "interrupted", error: reason }),
       ),
-      addMessage: vi.fn(async (runId: string, input: { text: string }) =>
+      addMessage: vi.fn(async (runId: string, input: { text: string }, _options?: RequestOptions) =>
         message({ author: "agent", runId, text: input.text }),
       ),
-      addActivity: vi.fn(async (runId: string, input: CreateActivity): Promise<Activity> => ({
+      addActivity: vi.fn(async (runId: string, input: CreateActivity, _options?: RequestOptions): Promise<Activity> => ({
         ...CreateActivity.parse(input),
         id: "a1",
         runId,
@@ -403,13 +411,14 @@ export function fakeClient() {
     watches: {
       get: vi.fn(async (id: string): Promise<WatchWithRuns> => watchWithRuns({ id })),
       // The rule of the API: a URL that is not a GitHub pull request URL fails, as the 400 of the route does.
-      setPr: vi.fn(async (id: string, input: { prUrl: string }) => ({
+      // With no openedAt, the fake writes the fixed time now.
+      setPr: vi.fn(async (id: string, input: SetWatchPr) => ({
         id,
         issue: "WT-12",
         createdAt: now,
         doneAt: null,
         prUrl: SetWatchPr.parse(input).prUrl,
-        prOpenedAt: now,
+        prOpenedAt: SetWatchPr.parse(input).openedAt ?? now,
         prMergedAt: null,
         mergeDoneAt: null,
       })),
@@ -473,7 +482,7 @@ export function fakeClient() {
     disk: {
       report: vi.fn(async (input: ReportDisk) => ({ report: { ...input, reportedAt: now } })),
     },
-    health: vi.fn(async (_options?: unknown) => ({ ok: true as const })),
+    health: vi.fn(async (_options?: unknown): Promise<{ ok: true; contract?: string }> => ({ ok: true, contract: CONTRACT_VERSION })),
     supervisor: {
       report: vi.fn(async (input: { pid: number }) => ({ ...input, reportedAt: now })),
     },

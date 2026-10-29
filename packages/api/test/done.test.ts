@@ -3,6 +3,16 @@ import { randomUUID } from "node:crypto";
 import { runs, watches } from "../src/db/schema.ts";
 import { agentRun, answerInput, findingInput, issueInput, questionInput, reviewInput, setup } from "./helpers.ts";
 
+// No route starts a review run yet, so the test writes it to the store, in the watch of the author run.
+async function reviewRun(db: Awaited<ReturnType<typeof setup>>["db"], author: { watchId: string; issue: string | null }) {
+  const at = new Date().toISOString();
+  const [reviewer] = await db
+    .insert(runs)
+    .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "review", status: "running", createdAt: at, updatedAt: at })
+    .returning({ id: runs.id });
+  return reviewer!.id;
+}
+
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
 const watch = (id: string, issue: string | null, doneAt: string | null) => ({
@@ -134,16 +144,11 @@ describe("mark done with an answer that waits", () => {
   it("returns 409 while a review-answered wakeup of a run of the watch has no ack", async () => {
     const { client, db } = await setup();
     const author = await client.runs.update((await agentRun(client, "WT-1")).id, { status: "done" });
-    // No route starts a review run yet, so the test writes it to the store.
-    const at = new Date().toISOString();
-    const [reviewer] = await db
-      .insert(runs)
-      .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "review", status: "running", createdAt: at, updatedAt: at })
-      .returning({ id: runs.id });
-    const review = await client.reviews.create(reviewInput(reviewer!.id));
+    const reviewer = await reviewRun(db, author);
+    const review = await client.reviews.create(reviewInput(reviewer));
     const finding = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
     await client.findings.answer(finding.id, { ...answerInput(author.id), triage: "answer" });
-    await client.runs.update(reviewer!.id, { status: "done" });
+    await client.runs.update(reviewer, { status: "done" });
     expect(await errorOf(client.watches.done(author.watchId))).toMatchObject({
       status: 409,
       body: { error: "an answer waits for its run" },
@@ -163,5 +168,52 @@ describe("mark done with an answer that waits", () => {
     await client.wakeups.ack(mine!.id);
     await client.runs.update(run.id, { status: "done" });
     expect((await client.watches.done(run.watchId)).doneAt).not.toBeNull();
+  });
+});
+
+describe("mark done with a finding that has no answer", () => {
+  it("returns 409 while a review of a run of the watch has a finding with no answer", async () => {
+    const { client, db } = await setup();
+    const author = await client.runs.update((await agentRun(client, "WT-1")).id, { status: "done" });
+    const reviewer = await reviewRun(db, author);
+    const review = await client.reviews.create(reviewInput(reviewer));
+    await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
+    await client.runs.update(reviewer, { status: "done" });
+    expect(await errorOf(client.watches.done(author.watchId))).toMatchObject({
+      status: 409,
+      body: { error: "a review of the watch has a finding with no answer" },
+    });
+    expect((await client.watches.get(author.watchId)).doneAt).toBeNull();
+  });
+
+  it("sets doneAt once every finding has an answer and the review-answered wakeup has an ack", async () => {
+    const { client, db } = await setup();
+    const author = await client.runs.update((await agentRun(client, "WT-1")).id, { status: "done" });
+    const reviewer = await reviewRun(db, author);
+    const review = await client.reviews.create(reviewInput(reviewer));
+    const one = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
+    const two = await client.reviews.addFinding(review.id, { ...findingInput("N1"), severity: "non-blocking" });
+    await client.runs.update(reviewer, { status: "done" });
+    await client.findings.answer(one.id, { ...answerInput(author.id), triage: "answer" });
+    expect(await errorOf(client.watches.done(author.watchId))).toMatchObject({
+      status: 409,
+      body: { error: "a review of the watch has a finding with no answer" },
+    });
+    await client.findings.answer(two.id, { ...answerInput(author.id), triage: "answer" });
+    const pending = (await client.wakeups.pending()).filter((w) => w.reason === "review-answered");
+    expect(pending).toHaveLength(1);
+    await client.wakeups.ack(pending[0]!.id);
+    expect((await client.watches.done(author.watchId)).doneAt).not.toBeNull();
+  });
+
+  it("does not block on a finding with no answer in a review of a run of another watch", async () => {
+    const { client, db } = await setup();
+    const author = await client.runs.update((await agentRun(client, "WT-1")).id, { status: "done" });
+    const other = await client.runs.update((await agentRun(client, "WT-2")).id, { status: "done" });
+    const reviewer = await reviewRun(db, other);
+    const review = await client.reviews.create(reviewInput(reviewer));
+    await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
+    await client.runs.update(reviewer, { status: "done" });
+    expect((await client.watches.done(author.watchId)).doneAt).not.toBeNull();
   });
 });
