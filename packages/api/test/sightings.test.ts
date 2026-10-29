@@ -149,6 +149,17 @@ describe("sightings", () => {
     expect((await client.sightings.list({ status: "open" })).map((s) => s.issue)).toEqual(["NS-9"]);
   });
 
+  it("opens no sighting when a chunk of the first sync moves a stored issue to another team and another status", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1", status: "In Progress", updatedAt: "2026-10-01T00:00:00.000Z" })]);
+    // A later chunk of the first sync sends the issue with its new key and a status that Linear set before the first sync.
+    await client.issues.upsert([
+      issueInput({ key: "NS-9", team: "NS", status: "Todo", previousKeys: ["WT-1"], updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+
+    expect(await client.sightings.list()).toEqual([]);
+  });
+
   it("opens no sighting when an issue of the first sync changes after it and keeps its status", async () => {
     const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1", updatedAt: "2026-10-01T00:00:00.000Z" })]);
@@ -387,7 +398,7 @@ describe("sightings", () => {
     expect(await client.sightings.list()).toEqual([]);
   });
 
-  it("opens no sighting for an old issue that moved to another team", async () => {
+  it("opens no sighting for an old issue that moved to another team and kept its status", async () => {
     const { client } = await synced();
     await client.issues.upsert([issueInput({ key: "NS-9", team: "NS", previousKeys: ["WT-1"], updatedAt: after() })]);
 
