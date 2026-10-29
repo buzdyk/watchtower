@@ -918,7 +918,7 @@ export function createRunner({
       }
       // The run is running, or another run is active: the wakeup stays pending, and a later poll tries it again.
       // The error of the 409 gives the case. One log line for each wakeup. A message or an answer of the user
-      // gets one note for each batch. A restart or usage-limit wakeup gets none.
+      // gets one note for each batch, marked when its post succeeds. A restart or usage-limit wakeup gets none.
       // A 409 on a run that was not running at the read is a race with the resume of another runner: no note.
       const until = err.message === RUN_IS_RUNNING ? "it stops running" : "the other run ends";
       const what = wakeup.reason === "chat-reply" ? "Your message" : ANSWERED.has(wakeup.reason) ? "Your answer" : null;
@@ -933,8 +933,7 @@ export function createRunner({
       }
       if (what !== null && !raced && unnoted) {
         const text = `${what} waits: ${err.message}. The agent gets it when ${until}.`;
-        for (const w of wakeups) blocked.set(w.id, true);
-        await postNote(r.id, text);
+        if (await postNote(r.id, text)) for (const w of wakeups) blocked.set(w.id, true);
       }
       return "done";
     }
@@ -1483,8 +1482,12 @@ export function createRunner({
   }
 
   // Posts the note in the messages of the watch. A failed post logs, and the turn goes on.
-  async function postNote(runId: string, text: string): Promise<void> {
-    await client.runs.addMessage(runId, { text }).catch((err) => log(`note ${runId}: ${err}`));
+  // True when the post succeeds.
+  async function postNote(runId: string, text: string): Promise<boolean> {
+    return client.runs.addMessage(runId, { text }).then(
+      () => true,
+      (err) => (log(`note ${runId}: ${err}`), false),
+    );
   }
 
   // The sentence of the chat after a failed chat turn of a scoping run with no open question. An answer

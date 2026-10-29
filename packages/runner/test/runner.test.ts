@@ -1060,6 +1060,27 @@ describe("wakeups", () => {
     ]);
   });
 
+  // A note whose post fails is not marked, so the next poll posts it.
+  it("posts the note of a blocked chat reply on the next poll when its post fails", async () => {
+    const { fake, runner, calls, logs } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "running" }));
+    fake.runs.update.mockRejectedValue(new ApiRequestError(409, { error: RUN_IS_RUNNING }));
+    fake.runs.addMessage.mockRejectedValueOnce(new Error("api down"));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    const note = ["run1", { text: `Your message waits: ${RUN_IS_RUNNING}. The agent gets it when it stops running.` }];
+    for (let i = 0; i < 3; i++) {
+      await runner.poll();
+      await runner.idle();
+    }
+    expect(calls).toHaveLength(0);
+    expect(fake.runs.update).toHaveBeenCalledTimes(3);
+    expect(fake.runs.addMessage.mock.calls).toEqual([note, note]);
+    expect(logs.filter((l) => l.startsWith("note run1:"))).toHaveLength(1);
+  });
+
   // The 409 gives the reason, not a second read of the watch: the turn can end between the two reads.
   it("logs the case of the run on a 409 for a running run, also when the watch shows it waiting", async () => {
     const { fake, runner, calls, logs } = setup(async function* () {
