@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
-import { commandEnv, OPS_COMMANDS, parseComposePs, pullFollowUp } from "../src/ops.ts";
+import { commandEnv, FETCH_TIMEOUT_MS, OPS_COMMANDS, parseComposePs, pullFollowUp, spawnExec } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, run, serveRuns } from "./fakes.ts";
 import { callTool, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
@@ -235,7 +235,7 @@ describe("the fetch of a pull", () => {
     const { call } = await opsSetup("pull", { branch: "feature", fail: failedFetch });
     const { json } = await call(OP_CHECK);
     expect(json.pullBlockers).toEqual([
-      "git cannot fetch origin main: fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com",
+      "git cannot fetch origin main: fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com.",
       "The checkout is on feature, not on main.",
     ]);
     expect(json.checkout).toEqual({ branch: "feature", changedFiles: [], ahead: 0, behind: 2 });
@@ -259,7 +259,6 @@ describe("the fetch of a pull", () => {
     expect(fake.runs.addMessage).not.toHaveBeenCalled();
   });
 
-  // The pinning test: the local commit is on origin/main only after the fetch.
   it("gives no ahead blocker and runs the pull when the local commit is on origin/main after the fetch", async () => {
     const { call, exec } = await opsSetup("pull", { ahead: 1, behind: 0, fetched: { ahead: 0, behind: 3 } });
     expect((await call(OP_CHECK)).json.pullBlockers).toEqual([]);
@@ -267,6 +266,44 @@ describe("the fetch of a pull", () => {
     expect(res.error).toBe(false);
     expect(res.json).toMatchObject({ exitCode: 0, fastForwarded: true });
     expect(exec.lines()).toContain("git merge --ff-only origin/main");
+  });
+
+  it("op_check gives no ahead blocker when the fetch fails, because ahead counts against an old origin/main", async () => {
+    const { call, tools } = await opsSetup("pull", { ahead: 1, fail: failedFetch });
+    const { json } = await call(OP_CHECK);
+    expect(json.pullBlockers).toEqual(["git cannot fetch origin main: fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com."]);
+    expect(json.checkout).toMatchObject({ ahead: 1 });
+    await call(OP_FINISH, { status: "failed", summary: "Failed." });
+    expect(tools.finished()!.summary).not.toContain("commits that origin/main does not have");
+  });
+
+  it("op_finish names the failed fetch of op_execute after a clean op_check", async () => {
+    const { call, tools, exec } = await opsSetup("pull");
+    expect((await call(OP_CHECK)).json.pullBlockers).toEqual([]);
+    exec.state.fail = failedFetch;
+    expect((await call(OP_EXECUTE)).error).toBe(true);
+    await call(OP_FINISH, { status: "failed", summary: "Failed." });
+    expect(tools.finished()!.summary).toBe(
+      "Failed.\n\nThe pull did not run. git cannot fetch origin main: fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com.",
+    );
+  });
+
+  it("op_finish names the failed checkout read of op_execute after a clean op_check", async () => {
+    const { call, tools, exec } = await opsSetup("pull");
+    expect((await call(OP_CHECK)).json.pullBlockers).toEqual([]);
+    exec.state.fail = { "git rev-parse --abbrev-ref HEAD": { exitCode: 128, output: "fatal: not a git repository" } };
+    expect((await call(OP_EXECUTE)).error).toBe(true);
+    await call(OP_FINISH, { status: "failed", summary: "Failed." });
+    expect(tools.finished()!.summary).toContain("The pull did not run. git cannot read the checkout: git rev-parse --abbrev-ref HEAD exited with 128: fatal: not a git repository.");
+  });
+
+  it("op_check gives a blocker when the fetch times out, and the fetch has a timeout of 60 s", async () => {
+    const timedOut = { [FETCH]: { exitCode: 124, output: "git fetch origin main timed out after 60 s\n" } };
+    const { call, exec } = await opsSetup("pull", { fail: timedOut });
+    expect((await call(OP_CHECK)).json.pullBlockers).toEqual(["git cannot fetch origin main: git fetch origin main timed out after 60 s."]);
+    const fetchCall = exec.exec.mock.calls.find(([file, args]) => [file, ...args].join(" ") === FETCH)!;
+    expect(fetchCall[2].timeout).toBe(FETCH_TIMEOUT_MS);
+    expect(FETCH_TIMEOUT_MS).toBe(60_000);
   });
 
   it("runner and up fetch nothing", async () => {
@@ -569,5 +606,24 @@ describe("parseComposePs", () => {
       { name: "watchtower-db", state: "running", health: null },
     ]);
     expect(parseComposePs("")).toEqual([]);
+  });
+});
+
+describe("spawnExec", () => {
+  it("kills a command that runs longer than its timeout, and gives exit 124 with a timed out line", async () => {
+    const started = Date.now();
+    const res = await spawnExec(process.execPath, ["-e", "console.log('started'); setInterval(() => {}, 1000)"], {
+      cwd: process.cwd(),
+      env: process.env,
+      timeout: 300,
+    });
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(res.exitCode).toBe(124);
+    expect(res.output).toMatch(/timed out after 0\.3 s\n$/);
+  });
+
+  it("gives the exit code and the output of a command that ends before its timeout", async () => {
+    const res = await spawnExec(process.execPath, ["-e", "console.log('ok'); process.exit(3)"], { cwd: process.cwd(), env: process.env, timeout: 10_000 });
+    expect(res).toEqual({ exitCode: 3, output: "ok\n" });
   });
 });
