@@ -2,7 +2,7 @@ import type { HookCallback, McpSdkServerConfigWithInstance, SDKMessage } from "@
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
-import { ApiRequestError, type Client, RUN_IS_RUNNING } from "@watchtower/contract";
+import { ApiRequestError, type Client, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
 import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps } from "../src/runner.ts";
 import {
@@ -2267,7 +2267,8 @@ describe("restarts", () => {
   // The API is the lock of a turn, so it holds across runner processes.
   describe("one turn for each run", () => {
     // One store for the runners: the run and the wakeups that the API keeps. The change to running is a
-    // compare-and-set, and sets the heartbeat, as in the API.
+    // compare-and-set, and sets the heartbeat, as in the API. The change to waiting needs a running run, as in
+    // the API.
     function store(initial: ReturnType<typeof stored>, wakeups: ReturnType<typeof wakeup>[]) {
       const { fake, client } = fakeClient();
       let current = initial;
@@ -2284,6 +2285,9 @@ describe("restarts", () => {
         if (change.status === "running" && current.status === "running") {
           throw new ApiRequestError(409, { error: RUN_IS_RUNNING });
         }
+        if (change.status === "waiting" && current.status !== "running") {
+          throw new ApiRequestError(409, { error: RUN_IS_NOT_RUNNING });
+        }
         const beat = change.status === "running" ? { lastHeartbeatAt: new Date().toISOString() } : {};
         return (current = { ...current, ...change, ...beat });
       });
@@ -2292,8 +2296,7 @@ describe("restarts", () => {
         pending.push(wakeup({ id: "wr", reason: "runner-restarted", refId: id }));
         return (current = { ...current, status: "interrupted", error: reason });
       });
-      // As in the API: a question leaves the run status as it is. The runner sets the run waiting after the turn.
-      fake.questions.create.mockImplementation(async () => question({ status: "open", answer: null }));
+      // The default questions.create leaves the run status as it is, as the API does.
       fake.wakeups.pending.mockImplementation(async () => [...pending]);
       fake.wakeups.ack.mockImplementation(async (id: string) => {
         const i = pending.findIndex((w) => w.id === id);
@@ -2343,7 +2346,8 @@ describe("restarts", () => {
     });
 
     // The run of a question stays running until its turn ends. An answer that comes while the turn of runner A
-    // is live must not give runner B a second turn on the session.
+    // is live must not give runner B a second turn on the session. packages/api/test/questions.test.ts pins the
+    // API half: the 409 on the change to running while the turn is live.
     it("starts no turn for an answer while the turn of the question is live in another runner", async () => {
       const { client, pending, run: current } = store(stored({ status: "waiting" }), [wakeup()]);
       const gate = deferred();
@@ -2386,6 +2390,49 @@ describe("restarts", () => {
       expect(a.calls.length + b.calls.length).toBe(2);
       expect(pending).toEqual([]);
       expect(current().status).toBe("done");
+    });
+
+    // The beats of runner A stop while its turn is live, and the heartbeat check of runner B interrupts the run.
+    // The late change to waiting of A gets 409, so the run stays interrupted, and the restart wakeup of B
+    // resumes it with the open question.
+    it("keeps an interrupted run interrupted when the turn of its question ends late", async () => {
+      const { fake, client, pending, run: current } = store(stored({ status: "waiting" }), [wakeup()]);
+      const gate = deferred();
+      let turns = 0;
+      const script: Script = async function* ({ call }) {
+        yield init("sdk-1");
+        if (turns++ === 0) {
+          await call("ask_question", {
+            question: "SQLite or Postgres?",
+            options: [
+              { key: "a", label: "SQLite" },
+              { key: "b", label: "Postgres" },
+            ],
+            recommendation: "a",
+          });
+          openQuestion(fake);
+          await gate.promise;
+        }
+        yield result();
+      };
+      const a = runner(client, script);
+      const b = runner(client, script);
+
+      await a.runner.poll();
+      await vi.waitFor(() => expect(fake.questions.create).toHaveBeenCalled());
+      await client.runs.interrupt("run1", "No heartbeat.");
+      gate.resolve();
+      await a.runner.idle();
+      expect(current().status).toBe("interrupted");
+      expect(a.logs).toContain(`end run run1: ApiRequestError: ${RUN_IS_NOT_RUNNING}`);
+
+      await b.runner.poll();
+      await b.runner.idle();
+      expect(b.calls).toHaveLength(1);
+      expect(b.calls[0]!.prompt).toContain("Your question to the user is still open.");
+      expect(pending).toEqual([]);
+      expect(current().status).toBe("waiting");
+      expect(fake.questions.create).toHaveBeenCalledTimes(1);
     });
 
     // A waiting run keeps the heartbeat of its last turn. The turn of runner A sends its first heartbeat only
