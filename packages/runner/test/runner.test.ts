@@ -1380,6 +1380,33 @@ describe("wakeups", () => {
     expect(calls).toHaveLength(0);
   });
 
+  // The heartbeat check fails the stale run at the interrupt limit, so no restart wakeup comes. The same poll
+  // reads the run as the interrupt gives it, failed, and resumes the run.
+  it("resumes a blocked wakeup in the poll whose heartbeat check fails its stale run", async () => {
+    const { fake, runner, calls, clock } = setup(async function* () {
+      yield result();
+    }, 1_000);
+    const at = new Date(0).toISOString();
+    const running = stored({ status: "running", lastHeartbeatAt: at, claimedAt: at, updatedAt: at });
+    const failed = stored({ status: "failed", error: "It broke.", updatedAt: new Date(60_000).toISOString() });
+    fake.runs.get.mockResolvedValueOnce(running).mockResolvedValue(failed);
+    fake.runs.list.mockResolvedValue([running]);
+    fake.runs.update.mockRejectedValueOnce(new ApiRequestError(409, { error: RUN_IS_RUNNING }));
+    fake.runs.interrupt.mockResolvedValue(failed);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more thing." })]);
+    fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+
+    clock.now = 60_000;
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.interrupt).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.prompt).toContain("One more thing.");
+  });
+
   // Another run of the watch holds the run, also on another issue.
   it("makes no call for a wakeup whose watch has another active run, on a quiet poll", async () => {
     const { fake, runner, calls } = setup(async function* () {
