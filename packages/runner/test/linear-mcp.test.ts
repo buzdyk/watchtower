@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
 import { createLinearMcp, linearProxy, type LinearMcpPort } from "../src/linear-mcp.ts";
-import { masked } from "../src/session-env.ts";
+import { masked } from "../src/run-env.ts";
 
 type Message = { id?: number; method: string; params?: { name?: string; requestId?: number } };
 const tool = (name: string) => ({ name, inputSchema: { type: "object" as const } });

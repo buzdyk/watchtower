@@ -59,7 +59,7 @@ import {
   withIssueLine,
   withUserMessage,
 } from "./prompts.ts";
-import { masked, secretValues, sessionEnv } from "./session-env.ts";
+import { masked, secretValues, sessionEnv } from "./run-env.ts";
 import { branchFilesOf, createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
 import { createSync } from "./sync.ts";
