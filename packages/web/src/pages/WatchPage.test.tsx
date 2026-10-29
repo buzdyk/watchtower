@@ -349,6 +349,22 @@ describe("watch chat", () => {
     expect(user.querySelector(".message-text")).toHaveTextContent("Is **this** bold?");
   });
 
+  it("shows a withdrawn message as muted, with a withdrawn tag", async () => {
+    chat(async () => [], {
+      messages: async () => [
+        message({ id: "m1", author: "user", runId: null, text: "Fix the extraction.", withdrawnAt: "2026-10-20T10:03:00.000Z" }),
+        message({ id: "m2", author: "user", runId: null, text: "Go on.", createdAt: "2026-10-20T10:04:00.000Z" }),
+      ],
+    });
+    const withdrawn = (await screen.findByText("Fix the extraction.")).closest("article")!;
+    const sent = screen.getByText("Go on.").closest("article")!;
+    expect(withdrawn).toHaveClass("message-withdrawn");
+    expect(within(withdrawn).getByText("withdrawn")).toHaveClass("badge");
+    expect(sent).not.toHaveClass("message-withdrawn");
+    expect(within(sent).queryByText("withdrawn")).toBeNull();
+    expect(rulesOf("message-withdrawn").join()).toMatch(/color:\s*var\(--muted\)/);
+  });
+
   it("shows the prompt of a run, a question and its answer as plain text", async () => {
     const prompted = run({ ...started, prompt: "Read **the logs**." });
     const client = fakeClient({
@@ -1224,6 +1240,28 @@ describe("watch extractions", () => {
       const markDone = actions().getByRole("button", { name: "Mark done" });
       await waitFor(() => expect(markDone).toHaveAccessibleDescription("Mark done waits for the reply to the message."));
       expect(markDone).toBeDisabled();
+    });
+
+    it("ends the wait of Mark done for the message after Back to unfiled, before the next load: the Fix here message is withdrawn (WT-438)", async () => {
+      const user = userEvent.setup();
+      let waits = true;
+      fixable(async () => [extraction({ id: "e1", status: "fixing" })], {
+        getWatch: async () => ({ ...withRuns(inWorktree), messageWaits: waits }),
+        unfix: async (id) => {
+          waits = false;
+          return extraction({ id, status: "unfiled" });
+        },
+      });
+      await openActions();
+      const markDone = actions().getByRole("button", { name: "Mark done" });
+      await waitFor(() => expect(markDone).toHaveAccessibleDescription("Mark done waits for the reply to the message."));
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+      await user.click(await within(card).findByRole("button", { name: "Back to unfiled" }));
+      // The unfiled extraction blocks Mark done for its own reason.
+      await waitFor(() =>
+        expect(markDone).toHaveAccessibleDescription("Mark done waits for 1 unfiled extraction to be filed or dropped."),
+      );
     });
 
     it("shows the error when Fix here fails, and keeps the actions", async () => {
@@ -3453,7 +3491,7 @@ describe("start dev run", () => {
     const client = fakeClient({
       getWatch: async () => scoped(),
       startWatchRun: async () => {
-        throw new ApiRequestError(409, { error: "issue WT-12 has not passed scoping: it is Scoping, not Todo or In Progress" });
+        throw new ApiRequestError(409, { error: "issue WT-12 is Scoping: a dev run needs Todo or In Progress" });
       },
     });
     renderApp(client, "/watches/w1");
@@ -3462,7 +3500,7 @@ describe("start dev run", () => {
     await user.type(within(form()).getByLabelText("Message (optional)"), "Keep it small");
     await user.click(startDev());
     expect(await actions().findByRole("alert")).toHaveTextContent(
-      "Could not start the dev run: issue WT-12 has not passed scoping: it is Scoping, not Todo or In Progress",
+      "Could not start the dev run: issue WT-12 is Scoping: a dev run needs Todo or In Progress",
     );
     expect(startDev()).toBeEnabled();
     expect(within(form()).getByLabelText("Message (optional)")).toHaveValue("Keep it small");

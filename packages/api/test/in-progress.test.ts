@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { issueInput, questionInput, setup } from "./helpers.ts";
+import { issueInput, questionInput, setup, syncTodo } from "./helpers.ts";
 
 const extraction = { title: "Retry the Linear sync", body: "It stops after one error.", team: "WT" } as const;
 
@@ -24,6 +24,7 @@ describe("in progress", () => {
 
   it("counts the runs, and gives the newest run with its heartbeat, and the pull request of the watch", async () => {
     const { client } = await setup();
+    await syncTodo(client);
     const { watch, run } = await client.watches.create({ issue: "WT-1" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.setPr(watch.id, { prUrl: "https://github.com/buzdyk/watchtower/pull/1" });

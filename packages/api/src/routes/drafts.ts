@@ -180,13 +180,15 @@ function findCycle(edges: Map<string, string[]>): string[] | null {
   return null;
 }
 
-// Deletes the docs of issue keys that are not in the members, and removes
-// the refs that are not in the draft from the blockedBy of the other docs.
+// Deletes the docs of issue keys that are not in the members, and the "new-" docs whose issue in Linear is
+// not in the members. Removes the refs that are not in the draft from the blockedBy of the other docs.
 async function pruneLeftMembers(store: Store, root: string, members: string[]) {
   const keys = new Set(members);
   const docs = await docRows(store, root);
-  // A "new-" doc stays: also a cancel of the issue that the publish made for it.
-  const left = docs.filter((d) => !NewRef.safeParse(d.ref).success && !keys.has(d.ref));
+  // A "new-" doc stays while its issue is in the epic, or while it has no issue.
+  const left = docs.filter((d) =>
+    NewRef.safeParse(d.ref).success ? d.linearKey !== null && !keys.has(d.linearKey) : !keys.has(d.ref),
+  );
   for (const doc of left) {
     await store.delete(draftDocs).where(and(eq(draftDocs.root, root), eq(draftDocs.ref, doc.ref)));
   }

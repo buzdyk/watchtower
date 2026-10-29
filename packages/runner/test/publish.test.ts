@@ -191,8 +191,11 @@ describe("publish of a draft", () => {
       status: "Backlog",
       parent: "WT-12",
     });
-    // The create wrote the spec of new-a, and a cancel has no spec.
-    expect(linear.setDescription.mock.calls).toEqual([["WT-12", spec, undefined]]);
+    // Step 2 writes the spec of new-a also after the create, and a cancel has no spec.
+    expect(linear.setDescription.mock.calls).toEqual([
+      ["WT-12", spec, undefined],
+      ["WT-200", spec, "Retry"],
+    ]);
     expect(linear.setBlockedBy.mock.calls).toEqual([["WT-200", ["WT-14"]]]);
     expect(linear.setStatus.mock.calls).toEqual([
       ["WT-12", "Todo"],
@@ -243,7 +246,7 @@ describe("publish of a draft", () => {
     // The publish wrote WT-12 and new-a, so their new updatedAt is not a change of someone else.
     expect(state.draft.publishFailure).toBeNull();
     expect(linear.createIssue).toHaveBeenCalledTimes(1);
-    expect(linear.setDescription).toHaveBeenCalledTimes(1);
+    expect(linear.setDescription.mock.calls.map(([key]) => key)).toEqual(["WT-12", "WT-200"]);
     expect(linear.setBlockedBy).toHaveBeenCalledTimes(2);
     expect(state.draft.completedAt).not.toBeNull();
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", error: null });
@@ -263,6 +266,31 @@ describe("publish of a draft", () => {
     expect(state.draft.completedAt).not.toBeNull();
     expect(linear.created.size).toBe(1);
     expect(state.draft.docs.find((d) => d.ref === "new-a")?.linearKey).toBe("WT-200");
+  });
+
+  it("writes the doc saved again to the issue of an earlier click when the find misses it and the create returns it", async () => {
+    const { fake, linear, state, issues, click, publish } = setup();
+    // The first click makes WT-200 with the old spec, and the API does not store its key.
+    fake.drafts.markDoc.mockRejectedValueOnce(new Error("HTTP 503"));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "create", ref: "new-a" });
+    expect(issues.get("WT-200")!.description).toBe(spec);
+
+    // A new scoping run reads WT-200 as a member, and saves new-a again with a new spec.
+    state.draft.runId = "run2";
+    state.draft.members = [...issues.values()].map(epicMember);
+    const markdown = `${spec}\nAnd the logs.`;
+    await fake.drafts.save("WT-12", { runId: "run2", turn: "t2", ref: "new-a", action: "create", title: "Retry", markdown, blockedBy: [] });
+    // The find misses the issue of the first click, and the create returns it with its old text.
+    linear.findIssue.mockResolvedValueOnce(null);
+    click("w2");
+    await publish();
+    expect(state.draft.publishFailure).toBeNull();
+    expect(state.draft.completedAt).not.toBeNull();
+    expect(linear.created.size).toBe(1);
+    expect(issues.get("WT-200")!.description).toBe(markdown);
+    expect(linear.setDescription.mock.calls.filter(([key]) => key === "WT-200")).toEqual([["WT-200", markdown, "Retry"]]);
+    expect(state.draft.docs.find((d) => d.ref === "new-a")).toMatchObject({ linearKey: "WT-200", writtenAt: later });
   });
 
   it("tells to save the doc under a new ref on each click when the issue with its id is deleted", async () => {
@@ -494,6 +522,38 @@ describe("publish of a draft", () => {
     await asked.publish();
     expect(asked.state.draft.publishFailure).toMatchObject({ step: "check", error: "WT-12 has an open question." });
     expect(asked.linear.createIssue).not.toHaveBeenCalled();
+  });
+
+  // An earlier publish made new-a in Linear as WT-200. Then Linear deleted WT-200, or moved it to another parent.
+  it.each([
+    ["create", draftDoc({ ref: "new-a", action: "create", title: "Retry", markdown: spec, linearKey: "WT-200", linearUpdatedAt: null })],
+    ["cancel", draftDoc({ ref: "new-a", action: "cancel", title: "Retry", markdown: "", linearKey: "WT-200", linearUpdatedAt: null })],
+  ])("writes nothing when the issue of a %s doc is no longer a child of the epic", async (_action, doc) => {
+    const start = drafted();
+    start.docs[2] = doc;
+    const { fake, linear, state, publish } = setup(start);
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "check", ref: null, changed: ["WT-200"] });
+    expect(linear.createIssue).not.toHaveBeenCalled();
+    expect(linear.setDescription).not.toHaveBeenCalled();
+    expect(linear.setBlockedBy).not.toHaveBeenCalled();
+    expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(fake.runs.update).not.toHaveBeenCalled();
+  });
+
+  it("tells the agent in the next turn that the issue of a new- doc is no longer a child of the epic", async () => {
+    const start = drafted();
+    start.docs[2] = { ...start.docs[2]!, linearKey: "WT-200" };
+    const { fake, state, calls, publish } = setup(start);
+    await publish();
+    expect(state.draft.publishFailure?.changed).toEqual(["WT-200"]);
+
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
+    state.pending = [wakeup({ id: "w2", reason: "chat-reply", refId: "m1" })];
+    await publish();
+    expect(calls[0]!.prompt).toContain("WT-200 is no longer a child of the epic. The draft drops its doc.");
+    expect(calls[0]!.prompt).not.toContain("Issue: WT-200");
+    expect(fake.drafts.open).toHaveBeenCalledWith("WT-12", { runId: "run1", members: epic().map(epicMember) });
   });
 
   it("counts a child that came into the epic in Linear as a change", async () => {
@@ -939,6 +999,14 @@ describe("changedIssues", () => {
     d.docs[2] = { ...d.docs[2]!, linearKey: "WT-200" };
     const epicNow = [...epic(), issue({ key: "WT-200", updatedAt: later }), issue({ key: "WT-15", updatedAt: read })];
     expect(changedIssues(d, epicNow)).toEqual(["WT-15"]);
+  });
+
+  it("counts the issue of a new- doc that is no longer a child of the epic, but not when the doc is published", () => {
+    const d = drafted();
+    d.docs[2] = { ...d.docs[2]!, linearKey: "WT-200" };
+    expect(changedIssues(d, epic())).toEqual(["WT-200"]);
+    d.docs[2] = { ...d.docs[2]!, writtenAt: later, relatedAt: later, publishedAt: later };
+    expect(changedIssues(d, epic())).toEqual([]);
   });
 
   it("does not check a member whose doc has a write or a publish", () => {

@@ -173,11 +173,14 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("POST", `/findings/${id(findingId)}/answers`, s.Finding, input),
     },
     watches: {
-      // Starts the watch and its first run. 409 when the issue has a watch that is not done or an active run.
+      // Starts the watch and its first run. 409 when the issue has a watch that is not done or an active run,
+      // and for an implementation run when the issue is not in Todo or In Progress.
       create: (input: s.CreateWatch, options?: RequestOptions) =>
         call("POST", "/watches", s.StartedWatch, input, options),
       // Newest first.
-      list: (params: { issue?: string } = {}) => call("GET", `/watches${query(params)}`, z.array(s.Watch)),
+      // See WatchListQuery. An empty issues sends no filter, so the api gives all the watches.
+      list: ({ issues = [], ...params }: { issue?: string; issues?: string[] } = {}) =>
+        call("GET", `/watches${query({ ...params, issues: issues.join(",") || undefined })}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
       // The user ends the watch. 409 while a run of the watch is queued, running, waiting or interrupted, a
       // question of one of its runs is open, a review of one of its runs has a finding with no answer, a message
@@ -267,6 +270,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("POST", `/extractions/${id(extractionId)}/hints`, s.ExtractionHint, input),
     },
     runs: {
+      // A new run in the watch. 409 when the watch is done, when the watch or its issue has an active run, and for
+      // an implementation run when its issue is not in Todo or In Progress.
       create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),
       // Newest first.
       list: (params: { issue?: string; status?: s.RunStatus } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
@@ -334,7 +339,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     issues: {
       // Writes the issues that are new or have a newer updatedAt, and returns the rows it wrote.
       upsert: (issues: s.UpsertIssue[]) => call("PUT", "/issues", z.array(s.Issue), issues),
-      list: (params: { status?: string } = {}) => call("GET", `/issues${query(params)}`, z.array(s.Issue)),
+      // See IssueListQuery. An empty keys sends no filter, so the api gives all the rows.
+      list: ({ keys = [], ...params }: { status?: string; keys?: string[] } = {}) =>
+        call("GET", `/issues${query({ ...params, keys: keys.join(",") || undefined })}`, z.array(s.Issue)),
       // Only the key and the title of each synced issue, in the order of list.
       titles: () => call("GET", "/issues/titles", z.array(s.IssueTitle)),
       // One synced issue. The key is an IssueKey: a key that is not valid gives 400. 404 when the store
