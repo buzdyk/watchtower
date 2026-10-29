@@ -918,7 +918,9 @@ describe("implementation runs", () => {
   });
 
   it("fail the run with the push error when a later open_pr call fails after the first one opened the PR", async () => {
+    const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
     const { fake, runner, github, runUpdates, stored } = setup({
+      handoffAfterDev: "auto",
       script: async function* ({ call }) {
         yield init("sdk-1");
         await call("open_pr", { title: "Store the runs", body: "Adds a table." });
@@ -926,12 +928,38 @@ describe("implementation runs", () => {
         yield result();
       },
     });
-    fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
+    fake.runs.get.mockResolvedValue(stored({ prUrl }));
+    // The watch holds the PR of the run: a done run would queue a handoff run.
+    fake.watches.get.mockImplementation(async (id: string) =>
+      watchWithRuns({
+        id,
+        prUrl,
+        prOpenedAt: run().createdAt,
+        runs: [run({ kind: "implementation", status: "done", prUrl })],
+      }),
+    );
     github.push.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("git push failed: rejected"));
     await runner.claim();
     await runner.idle();
     expect(github.push).toHaveBeenCalledTimes(2);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("end done when the agent hands back after a failed open_pr on a run with a PR", async () => {
+    const { fake, runner, github, runUpdates, stored } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        await call("hand_back", { gap: "No store chosen." });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
+    github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
   it("end done when a later open_pr pushes to the PR of the run and the read of the watch fails", async () => {
