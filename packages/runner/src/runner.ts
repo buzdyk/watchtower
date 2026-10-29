@@ -1369,11 +1369,11 @@ export function createRunner({
       const text = `The turn stopped at a Claude usage limit: ${error.replace(/\.+$/, "")}. The run resumes at ${new Date(resumeAt).toISOString()}.`;
       return { outcome: "interrupted", error: text, asked: false, usageLimit: { resumeAt, limit } };
     }
-    // The question of the agent is still open, so the run waits for its answer again, also after a
-    // failed chat turn: the answer resumes it. The draft is not complete. A hand back ends the run.
+    // The run waits again, also after a failed chat turn: for the answer to its question, for the turn of an
+    // answer, or for the publish of its draft. A hand back ends the run.
     if (keepWaiting && !tools.handedBack()) {
       if (error) {
-        log(`chat turn of run ${r.id}: ${error}. The run waits for its answer again.`);
+        log(`chat turn of run ${r.id}: ${error}. The run waits again.`);
         // The user sees in the chat that the agent did not reply, and what the run waits for. A run can wait
         // with no question open: for the turn of an answer, or for the publish of the draft of a scoping run
         // on an issue. For example, the user answered while the run was interrupted, and the restart turn
@@ -1462,13 +1462,10 @@ export function createRunner({
     await client.runs.addMessage(runId, { text }).catch((err) => log(`note ${runId}: ${err}`));
   }
 
-  // The sentence of the chat after a failed chat turn of a scoping run with no open question. An answer
-  // whose wakeup is pending resumes the run next, and the publish waits for that turn. A draft that is
-  // complete or out of date cannot wait for Scoping complete, for example when the user closed the issue in
-  // Linear: the web then shows no Scoping complete. A draft that publishes does not wait for it either: the
-  // user clicked Scoping complete in the turn, and the publish starts after it. When the read of the wakeups
-  // fails, the draft gives the sentence. When the read of the draft fails, the sentence is empty. A delivered
-  // answer gets no turn.
+  // The sentence of the chat after a failed chat turn of a scoping run with no open question. The sentence
+  // of answerWait comes first: the publish waits for the turn of the answer. A draft that is complete, out of
+  // date or that publishes does not wait for Scoping complete: the web shows no Scoping complete. When the
+  // read of the draft fails, the sentence is empty.
   async function draftWait(root: string, runId: string): Promise<string> {
     const answered = await answerWait(runId);
     if (answered) return answered;
