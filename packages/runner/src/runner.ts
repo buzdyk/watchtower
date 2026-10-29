@@ -183,6 +183,9 @@ type TurnOptions = {
   stopBeats?: () => void;
   // Runs at the init message of the SDK, when the agent starts. It logs its errors.
   onInit?: () => Promise<void>;
+  // The status and the error of the run before the lock of a resume turn. A stop before the turn starts puts
+  // the run back to them. Undefined in the first turn of a claimed run.
+  before?: { status: Run["status"]; error: string | null };
 };
 
 // interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted
@@ -198,6 +201,8 @@ type TurnEnd = {
   usageLimit?: { resumeAt: number; limit: string | null };
   prUrl?: string;
   handedBack?: boolean;
+  // True when stop() came before the turn started: the runner did not call onStart and query().
+  stoppedBeforeStart?: boolean;
 };
 
 const STOPPED = "The runner stopped before the turn ended.";
@@ -321,6 +326,8 @@ export function createRunner({
 }: RunnerDeps) {
   const active = new Map<string, Promise<Outcome>>();
   const controllers = new Set<AbortController>();
+  // True after stop(). A turn that begins later is aborted at once: stop() came during an await of its resume.
+  let turnsStopped = false;
   // Issue key (or watch ID, in a watch without an issue) to the work on its run. One run for each at a time.
   const working = new Map<string, Promise<void>>();
   // Wakeup ID to the filing of its extraction. One filing for each wakeup at a time.
@@ -965,6 +972,7 @@ export function createRunner({
         afterTurn,
         stopBeats,
         onInit,
+        before: { status: r.status, error: r.error },
       });
     } finally {
       stopBeats();
@@ -1068,7 +1076,19 @@ export function createRunner({
     } finally {
       stop();
     }
-    const { outcome, error, asked, usageLimit, prUrl, handedBack } = ended;
+    const { outcome, error, asked, usageLimit, prUrl, handedBack, stoppedBeforeStart } = ended;
+    // A stop before a resume turn started does not interrupt the run: no wakeup of the turn is acked, and the
+    // run goes back to its status and error from before the lock, so the pending wakeups resume it as usual.
+    // PATCH cannot set interrupted: an interrupted run is interrupted again, and its new runner-restarted
+    // wakeup ends at the CUT check. When the PATCH fails, the run stays running, and the heartbeat check of the
+    // next runner interrupts it.
+    const back = options.before;
+    if (stoppedBeforeStart && back && (back.status === "waiting" || back.status === "failed" || back.status === "done")) {
+      await client.runs.update(r.id, { status: back.status, error: back.error }).catch((err) => {
+        log(`put back run ${r.id} after a stop before its turn: ${err}`);
+      });
+      return back.status;
+    }
     if (outcome === "interrupted") {
       // The API sets the run interrupted with a runner-restarted wakeup, or failed after too many in a row.
       // At a usage limit, the wakeup is usage-limit, due at resumeAt, and the run does not fail. The pause
@@ -1138,10 +1158,13 @@ export function createRunner({
     const chatRun = r.kind === "chat";
     // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013).
     const onPr = r.kind === "handoff" || r.kind === "merge";
-    const pr = onPr ? await runPr(r, cwd) : undefined;
-    const handoff = pr && "url" in pr ? { prUrl: pr.url, pr: prNumber(pr.url), merge: r.kind === "merge" } : undefined;
+    // The controller is in controllers before the PR check, so that stop() also aborts a turn that waits for it.
     const abortController = new AbortController();
     controllers.add(abortController);
+    if (turnsStopped) abortController.abort();
+    // runPr does not throw, so the finally below always removes the controller.
+    const pr = onPr ? await runPr(r, cwd) : undefined;
+    const handoff = pr && "url" in pr ? { prUrl: pr.url, pr: prNumber(pr.url), merge: r.kind === "merge" } : undefined;
     const stopAfterQuestion: HookCallback = async () =>
       tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : {};
     const stopAfterHandBack: HookCallback = async () =>
@@ -1193,10 +1216,15 @@ export function createRunner({
     // subagent message does not stop the agent, so it is not a hit.
     let rejected: SDKRateLimitInfo | null = null;
     let rateLimited = false;
+    // True from the call of onStart: the wakeups of the turn are delivered. A stop before it is a stop before the
+    // turn started.
+    let started = false;
     try {
       if (inCheckout) await updating;
       if (pr && "error" in pr) {
+        if (abortController.signal.aborted) throw new Error(STOPPED);
         // The agent does not start. The ack ends the wakeup, so the run does not resume again.
+        started = true;
         await onStart?.();
         throw new TurnError(pr.error);
       }
@@ -1291,6 +1319,9 @@ export function createRunner({
             ...(resumeId ? { resume: resumeId } : {}),
           };
 
+      // A stop during an await above: the turn does not start.
+      if (abortController.signal.aborted) throw new Error(STOPPED);
+      started = true;
       const messages = query({ prompt, options });
       await onStart?.();
       // The label of each subagent that an agent started in this query, by the ID of its Agent call. A
@@ -1352,6 +1383,7 @@ export function createRunner({
       log(`activity ${r.id}: ${activity.pending()} posts not sent after ${ACTIVITY_FLUSH_MS} ms. The run gets its status.`);
     }
     if (error === null && !stopped) await afterTurn?.();
+    if (stopped && !started) return { outcome: "interrupted", error, asked: false, stoppedBeforeStart: true };
 
     // The API set the run waiting when the agent asked, so a stop after the question is a normal pause.
     if (tools.asked()) return { outcome: "waiting", error: null, asked: true };
@@ -2220,6 +2252,7 @@ export function createRunner({
   async function stop(): Promise<void> {
     checkoutStopped = true;
     mergeStopped = true;
+    turnsStopped = true;
     for (const controller of controllers) controller.abort();
     syncStop.abort();
     hintStop.abort();
