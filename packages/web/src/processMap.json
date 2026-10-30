@@ -88,7 +88,8 @@
           "test": "runResumeFailedTest"
         }
       ],
-      "anyMoves": []
+      "anyMoves": [],
+      "notes": []
     },
     {
       "id": "issue",
@@ -169,7 +170,8 @@
           "what": "A person, the overseer or GitHub moves the issue to a different status in Linear.",
           "test": "issueMoveAnyTest"
         }
-      ]
+      ],
+      "notes": []
     },
     {
       "id": "sighting",
@@ -226,7 +228,102 @@
           "test": "sightingLinkTest"
         }
       ],
-      "anyMoves": []
+      "anyMoves": [],
+      "notes": []
+    },
+    {
+      "id": "pr",
+      "title": "PR",
+      "spec": "pr.qnt",
+      "initial": "NoPr",
+      "states": [
+        "NoPr",
+        "PrOpen",
+        "PrMerged",
+        "PrClosed"
+      ],
+      "moves": [
+        {
+          "name": "devDone",
+          "from": "NoPr",
+          "to": "PrOpen",
+          "what": "The dev run ends done with a PR.",
+          "test": "prOpenTest"
+        },
+        {
+          "name": "mergePr",
+          "from": "PrOpen",
+          "to": "PrMerged",
+          "what": "The user merges the PR, or the overseer after a handoff run ends done.",
+          "test": "prMergeTest"
+        },
+        {
+          "name": "closePr",
+          "from": "PrOpen",
+          "to": "PrClosed",
+          "what": "The PR closes with no merge. The watch stays open.",
+          "test": "prCloseTest"
+        },
+        {
+          "name": "devDone",
+          "from": "PrMerged",
+          "to": "PrOpen",
+          "what": "A new dev run ends done with a new PR, for example after a reopen.",
+          "test": "prNewAfterMergeTest"
+        },
+        {
+          "name": "devDone",
+          "from": "PrClosed",
+          "to": "PrOpen",
+          "what": "A new dev run ends done with a new PR.",
+          "test": "prNewAfterCloseTest"
+        }
+      ],
+      "anyMoves": [],
+      "notes": [
+        {
+          "name": "startDev",
+          "state": "NoPr",
+          "what": "The user or the overseer starts a dev run.",
+          "test": "prStartDevNoteTest"
+        },
+        {
+          "name": "queueHandoff",
+          "state": "PrOpen",
+          "what": "After the dev run, or a merge run that ends done, the runner queues the handoff run.",
+          "test": "prQueueHandoffNoteTest"
+        },
+        {
+          "name": "startHandoff",
+          "state": "PrOpen",
+          "what": "The user, or the overseer when the PR has no handoff run, starts a handoff run.",
+          "test": "prStartHandoffNoteTest"
+        },
+        {
+          "name": "mainMoves",
+          "state": "PrOpen",
+          "what": "main moves: the PR is behind main, maybe with a conflict.",
+          "test": "prMainMovesNoteTest"
+        },
+        {
+          "name": "queueMerge",
+          "state": "PrOpen",
+          "what": "The runner queues a merge run for a PR that is behind main with a conflict.",
+          "test": "prQueueMergeNoteTest"
+        },
+        {
+          "name": "endRun",
+          "state": "PrOpen",
+          "what": "A handoff or merge run ends. A merge run that ends done brings the PR up to main.",
+          "test": "prEndRunNoteTest"
+        },
+        {
+          "name": "checkMerged",
+          "state": "PrMerged",
+          "what": "The runner sees the merge. When the checks of Mark done pass, the merge ends the watch, once.",
+          "test": "prCheckMergedNoteTest"
+        }
+      ]
     }
   ]
 }
