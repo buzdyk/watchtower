@@ -1,0 +1,13 @@
+{
+  "name": "@watchtower/specs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "bash check.sh typecheck",
+    "test": "bash check.sh test",
+    "verify": "bash check.sh verify"
+  },
+  "devDependencies": {
+    "@informalsystems/quint": "0.33.1"
+  }
+}

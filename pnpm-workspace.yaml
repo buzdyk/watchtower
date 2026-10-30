@@ -1,4 +1,5 @@
 packages:
   - packages/*
+  - specs/quint
 allowBuilds:
   esbuild: true
