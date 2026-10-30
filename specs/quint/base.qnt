@@ -2,6 +2,7 @@
 //
 // Models: watches, runs, questions and wakeups, with the run statuses of the contract
 // (packages/contract/src/schemas.ts: RunStatus, RunKind, QuestionStatus, WakeupReason).
+// Also the runner and supervisor processes, and the runner lease.
 // Leaves out: text, messages, Linear, GitHub, extractions, drafts, asks. A later segment adds
 // the fields that it needs to World, and emptyWorld gives them a start value.
 // Maps to the code: a world is the store of the api (packages/api/src/db/schema.ts). An id set is
@@ -12,6 +13,12 @@ module base {
   pure val WATCHES = 1.to(4)
   pure val RUNS = 1.to(6)
   pure val QUESTIONS = 1.to(3)
+
+  // The processes: two runners, so that the model has a second runner that takes the lease, and the
+  // supervisor of the ops runs (ADR 0017).
+  pure val RUNNERS = Set(1, 2)
+  pure val SUPERVISOR = 3
+  pure val PROCS = RUNNERS.union(Set(SUPERVISOR))
 
   // Each run belongs to one fixed watch. Watch 1 is a chat (ADR 0011): Mark done of a chat does
   // not wait for an answer (closeWaits in packages/api/src/routes/watches.ts).
@@ -24,7 +31,7 @@ module base {
   type RunStatus = NoRun | Queued | Running | Waiting | Interrupted | Done | Failed
   type RunKind = Scoping | Implementation | Review | Handoff | Merge | Chat | Ops
   type QuestionStatus = NoQuestion | Open | Answered
-  type WakeupReason = QuestionAnswered | ChatReply | RunnerRestarted
+  type WakeupReason = QuestionAnswered | ChatReply | RunnerRestarted | UsageLimit
 
   // Who answered a question. The code stores "user" for both a person and the overseer: the
   // overseer answers through the same api. The model keeps them apart.
@@ -38,6 +45,8 @@ module base {
     inTurn: bool,
     // The agent asked a question in this turn (tools.asked() in packages/runner/src/runner.ts).
     asked: bool,
+    // The process whose turn the api knows: the last change to running. 0 for none.
+    turnBy: int,
   }
 
   type Question = {
@@ -54,6 +63,8 @@ module base {
   }
 
   type Wakeup = {
+    // The clock at its creation: unique, and in the order of the creation.
+    id: int,
     reason: WakeupReason,
     runId: int,
     // The question of a QuestionAnswered wakeup, else 0.
@@ -65,16 +76,33 @@ module base {
     given: int,
   }
 
+  // A runner or the supervisor.
+  type Proc = {
+    up: bool,
+    // It reaches the api. A process that is up and does not reach it still runs its turns.
+    linked: bool,
+    // The runs whose agent turn this process runs.
+    turns: Set[int],
+    // The wakeups that this process gave to a turn and did not ack yet (delivered in runner.ts). A
+    // crash loses them.
+    delivered: Set[int],
+  }
+
   type World = {
     watchDone: int -> bool,
     runs: int -> Run,
     questions: int -> Question,
     wakeups: Set[Wakeup],
+    procs: int -> Proc,
+    // The runner that holds the runner lease (POST /runner/lease), 0 for none.
+    leaseHolder: int,
+    // A turn stopped at a Claude usage limit, and the reset did not come yet.
+    usagePause: bool,
     // A counter that orders the events, for the witnesses.
     clock: int,
   }
 
-  pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false }
+  pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false, turnBy: 0 }
   pure val noQuestion: Question = {
     runId: 0, status: NoQuestion, needsUser: false, deferred: false, answeredBy: Nobody, askedAt: 0, answeredAt: 0,
   }
@@ -84,6 +112,9 @@ module base {
     runs: RUNS.mapBy(_ => noRun),
     questions: QUESTIONS.mapBy(_ => noQuestion),
     wakeups: Set(),
+    procs: PROCS.mapBy(_ => { up: false, linked: false, turns: Set(), delivered: Set() }),
+    leaseHolder: 0,
+    usagePause: false,
     clock: 0,
   }
 
