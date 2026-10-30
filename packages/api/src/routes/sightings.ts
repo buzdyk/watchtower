@@ -7,6 +7,7 @@ import {
   hintAnswer,
   PendingHint,
   Sighting,
+  SIGHTING_DEV_STATUSES,
   SightingHint,
   WAITING_STATUSES,
 } from "@watchtower/contract";
@@ -115,7 +116,7 @@ export function sightingRoutes(db: Api) {
       return c.json(row satisfies SightingHint, 201);
     })
     // A dismiss changes only the sighting, not Linear. Scope starts a watch on the issue with a scoping run,
-    // and dev with a dev run, with the message as its prompt. A dev run needs the issue in WAITING_STATUSES.
+    // and dev with a dev run, with the message as its prompt. A dev run needs the issue in SIGHTING_DEV_STATUSES.
     .post("/:id/decision", async (c) => {
       const input = await readBody(c, DecideSighting);
       const id = c.req.param("id");
@@ -128,9 +129,9 @@ export function sightingRoutes(db: Api) {
             .set({ status: "dismissed", message: input.message, decidedAt: now() })
             .where(eq(sightings.id, id));
         } else {
-          if (input.action === "dev" && !WAITING_STATUSES.includes(sighting.issueStatus ?? "")) {
+          if (input.action === "dev" && !SIGHTING_DEV_STATUSES.includes(sighting.issueStatus ?? "")) {
             throw conflict(
-              `issue ${sighting.issue} is ${sighting.issueStatus ?? "not synced"}: a dev run needs ${WAITING_STATUSES.join(", ")}`,
+              `issue ${sighting.issue} is ${sighting.issueStatus ?? "not synced"}: a dev run needs ${SIGHTING_DEV_STATUSES.join(" or ")}`,
             );
           }
           const kind = input.action === "dev" ? "implementation" : "scoping";

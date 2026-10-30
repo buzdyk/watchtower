@@ -296,15 +296,27 @@ describe("sightings", () => {
     expect(watch.runs).toMatchObject([{ kind: "implementation", prompt: "Keep it small.", status: "queued" }]);
   });
 
-  it.each(["Backlog", "Scoping"])("starts a watch with a dev run on dev, for an issue in %s", async (status) => {
+  it("starts a watch with a dev run on dev, for an issue in Backlog", async () => {
     const { client } = await synced();
-    await client.issues.upsert([issueInput({ key: "WT-2", status, updatedAt: after() })]);
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "Backlog", updatedAt: after() })]);
     const [sighting] = await client.sightings.list();
 
     const decided = await client.sightings.decide(sighting!.id, { action: "dev" });
     expect(decided).toMatchObject({ status: "watched" });
     const watch = await client.watches.get(decided.watchId!);
     expect(watch.runs).toMatchObject([{ kind: "implementation", status: "queued" }]);
+  });
+
+  it("returns 409 on dev for an issue in Scoping, and starts no watch", async () => {
+    const { client, call } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", status: "Scoping", updatedAt: after() })]);
+    const [sighting] = await client.sightings.list();
+
+    const res = await call("POST", `/sightings/${sighting!.id}/decision`, { action: "dev" });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: "issue WT-2 is Scoping: a dev run needs Backlog or Todo" });
+    expect(await client.watches.list()).toEqual([]);
+    expect((await client.sightings.list()).map((s) => s.status)).toEqual(["open"]);
   });
 
   it("returns 400 on the old actions reply, scoping and implementation", async () => {

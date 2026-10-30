@@ -28,7 +28,7 @@ import {
   UnreadableBodyError,
   UnreadableRunError,
   type Wakeup,
-  WAITING_STATUSES,
+  SIGHTING_DEV_STATUSES,
 } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { answerComment } from "./activity.ts";
@@ -308,7 +308,7 @@ export function linearNote(status: string | null): string | null {
 // Each Linear note: a run gets at most one Linear note, also when the status changes between turns.
 const LINEAR_NOTES = [...LINEAR_FIXES.keys()].map((status) => linearNote(status)!);
 const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
-const DEV_RUN_STATUSES = [...new Set([...WAITING_STATUSES, ...DEV_STATUSES])];
+const DEV_RUN_STATUSES = [...new Set([...SIGHTING_DEV_STATUSES, ...DEV_STATUSES])];
 const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",
   [SCOPED_STATUS]: "implementation",
@@ -578,7 +578,7 @@ export function createRunner({
         return;
       }
       // The API gates a dev run on its issue store, which can be up to one sync old. The live status decides:
-      // DEV_STATUSES for a dev run that starts in a watch, and WAITING_STATUSES for Dev on a sighting.
+      // DEV_STATUSES for a dev run that starts in a watch, and SIGHTING_DEV_STATUSES for Dev on a sighting.
       if (kind === "implementation" && !DEV_RUN_STATUSES.includes(issue.status)) {
         throw new Error(`${issue.key} has status ${issue.status || "unknown"}. A dev run needs ${DEV_RUN_STATUSES.join(", ")}.`);
       }
