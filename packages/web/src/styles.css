@@ -220,7 +220,7 @@ a {
   list-style: none;
 }
 
-/* Only the links of the nav items: the start popup in the nav has links of its own. */
+/* Only the links of the nav items, not the controls in a nav item. */
 .nav-links > li > a {
   display: flex;
   align-items: center;
@@ -244,12 +244,6 @@ a {
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
-}
-
-.nav-title-row {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
 }
 
 .nav-link-row {
@@ -549,13 +543,6 @@ a {
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-3);
   align-items: center;
-  margin: 0 0 var(--space-2);
-  font-size: 0.875rem;
-  color: var(--muted);
-}
-
-/* A line of text under a form, with links in the text. Not a flex row, so the sentence stays in one piece. */
-.form-hint {
   margin: 0 0 var(--space-2);
   font-size: 0.875rem;
   color: var(--muted);

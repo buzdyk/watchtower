@@ -171,9 +171,9 @@ describe("run card heartbeat", () => {
   });
 });
 
-describe("agent at work", () => {
+describe("agent status card", () => {
   afterEach(cleanup);
-  const card = () => screen.getByRole("complementary", { name: "Agent at work" });
+  const card = () => screen.getByRole("complementary", { name: "Agent status" });
 
   it("shows the session, the status and the heartbeat age of a running run", () => {
     render(<AgentWorking run={run({ status: "running", lastHeartbeatAt: minutesAgo(1), sdkSessionId: "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d" })} />);
@@ -206,6 +206,15 @@ describe("agent at work", () => {
   it.each(["done", "failed", "waiting"] as const)("shows nothing for a %s run", (status) => {
     const { container } = render(<AgentWorking run={run({ status, lastHeartbeatAt: minutesAgo(1) })} />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("has a name that does not say that the agent works, also when the run is queued, interrupted or late", () => {
+    for (const r of [run({ status: "queued" }), run({ status: "interrupted" }), run({ status: "running", lastHeartbeatAt: minutesAgo(5) })]) {
+      const { unmount } = render(<AgentWorking run={r} />);
+      expect(card()).toBeInTheDocument();
+      expect(screen.queryByRole("complementary", { name: /at work/i })).toBeNull();
+      unmount();
+    }
   });
 
   it("shows nothing for a watch with no run", () => {

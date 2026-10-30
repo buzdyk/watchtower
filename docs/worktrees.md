@@ -36,7 +36,7 @@ A run of the runner starts no runner and no supervisor through make, `cli serve`
 - `cli serve` fails before it reads `LINEAR_TOKEN`. This also applies to `pnpm --filter @watchtower/runner start serve`. `pnpm dev:runner serve` writes the same error and starts no runner, but it does not exit: `tsx watch` waits for a change to a file. An empty `WATCHTOWER_RUN` is the same as no `WATCHTOWER_RUN`.
 - `cli supervise` fails before it starts a supervisor. This also applies to `pnpm --filter @watchtower/runner start supervise`. `pnpm dev:runner supervise` writes the same error and starts no supervisor, but it does not exit: `tsx watch` waits for a change to a file. A second supervisor is a risk because its commands have no `WATCHTOWER_RUN`: its `make up` can start a runner. An empty `WATCHTOWER_RUN` is the same as no `WATCHTOWER_RUN`.
 
-This applies in a worktree and in the primary checkout of the runner, where a chat runs. A chat shares the pid file of the live runner: a stop of the runner ends the chat too, and nothing starts the runner again. In a worktree, a run also keeps a runner that a person started there. That runner then talks to the new api of the `make up`.
+This applies in a worktree. A chat runs in the primary checkout of the runner and has no `Bash` ([ADR 0019](adrs/0019-chats-are-read-only.md)), so it runs no make target. In a worktree, a run also keeps a runner that a person started there. That runner then talks to the new api of the `make up`.
 
 ## Remove a worktree
 
