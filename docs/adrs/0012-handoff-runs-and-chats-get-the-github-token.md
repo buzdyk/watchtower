@@ -39,8 +39,9 @@ that stays in place either way.
   chat. The gate is not a sandbox: a command that the gate does not know, such as `curl` with
   the token, can write to GitHub.
 - A handoff run can fetch, merge the base and read its PR and threads. WT-194 builds this.
-- An implementation run cannot fetch. The runner fetches origin for it, with its own token, before each turn:
-  the fetch of `make worktree` before the first turn, and a fetch in the worktree before each resume.
+- An implementation run cannot fetch. The runner fetches origin for it, with its own token,
+  before each turn: in the root before `make worktree` for the first turn, and in the worktree
+  before each resume. When a fetch fails, the turn starts on the refs that it has.
 - A chat can use `gh` for all that the token allows. ADR 0011 still applies: a change to what a
   chat can push or merge needs a new ADR.
 
