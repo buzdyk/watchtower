@@ -1794,6 +1794,34 @@ describe("handoff runs that the runner queues", () => {
     expect(queued(fake)).toEqual([]);
   });
 
+  it("queue no handoff run after a merge run that ends done when GitHub has the PR closed or merged", async () => {
+    for (const state of [
+      { state: "CLOSED", mergedAt: null, base: "main" },
+      { state: "MERGED", mergedAt: later, base: "main" },
+    ] as const) {
+      const { fake, runner, runUpdates, github } = setup({ queue: [mergeRun()], found: issue({ status: "In Review" }) });
+      afterDev(fake, [mergeEnded()]);
+      github.prState.mockResolvedValue(state);
+      await runner.claim();
+      await runner.idle();
+      expect(runUpdates().at(-1)).toEqual(["run2", { status: "done" }]);
+      expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
+      expect(queued(fake)).toEqual([]);
+    }
+  });
+
+  it("queue no handoff run after a merge run that ends done when GitHub does not give the state of the PR", async () => {
+    const lines: string[] = [];
+    const { fake, runner, runUpdates, github } = setup({ queue: [mergeRun()], found: issue({ status: "In Review" }), log: (l) => lines.push(l) });
+    afterDev(fake, [mergeEnded()]);
+    github.prState.mockRejectedValue(new Error("gh pr failed: HTTP 502"));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run2", { status: "done" }]);
+    expect(queued(fake)).toEqual([]);
+    expect(lines).toContain(`queue a handoff after run run2: the state of ${prUrl}: gh pr failed: HTTP 502`);
+  });
+
   it("queue no handoff run after a merge run that ends done with handoffAfterDev manual, or after its PR merged", async () => {
     for (const [handoffAfterDev, prMergedAt] of [["manual", null], ["auto", later]] as const) {
       const { fake, runner, runUpdates } = setup({ queue: [mergeRun()], found: issue({ status: "In Review" }), handoffAfterDev });

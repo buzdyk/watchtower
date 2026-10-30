@@ -1292,6 +1292,15 @@ export function createRunner({
       if (afterMerge && (dev?.status !== "done" || !dev.prUrl || !samePr(dev.prUrl, watch.prUrl))) return;
       // An issue in Scoping is not finished: a hand back left it there.
       if (r.issue && (await linear.getIssue(r.issue)).status === "Scoping") return;
+      // After a merge run, only when the PR is open on GitHub: the api stores no close, and the user can close the
+      // PR during the merge run. When GitHub does not answer, no handoff.
+      if (afterMerge) {
+        const pr = await github.prState({ cwd: worktrees.root, url: watch.prUrl }).catch((err) => {
+          log(`queue a handoff after run ${r.id}: the state of ${watch.prUrl}: ${message(err)}`);
+          return null;
+        });
+        if (pr?.state !== "OPEN") return;
+      }
       const queued = await client.runs.create({ watchId: r.watchId, kind: "handoff" });
       log(`run ${queued.id}: queued a handoff of ${watch.prUrl} after run ${r.id}`);
     } catch (err) {
