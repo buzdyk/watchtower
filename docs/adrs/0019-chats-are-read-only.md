@@ -34,6 +34,9 @@ Rejected:
 
 - The person commits docs, ADRs and other changes on `main` by hand, or through a watch with an issue.
 - A chat can still write to Linear through the `linear` server, when the person asks.
+- The runner does not limit the MCP servers that the settings load. The servers of the user settings, of
+  plugins and of the claude.ai connectors also reach a chat. A tool of these servers that writes files or
+  runs commands gives a chat that write.
 - A scoping run reads only the changes that a person or a merge made in the checkout, not the changes of a
   chat.
 - The web app shows Chats in its own section of the nav. The start button is next to it.

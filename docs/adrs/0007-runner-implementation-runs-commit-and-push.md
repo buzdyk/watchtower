@@ -6,6 +6,8 @@
 
 [ADR 0012](0012-handoff-runs-and-chats-get-the-github-token.md) gives `GH_TOKEN` to the session of a handoff run and of a chat.
 
+[ADR 0019](0019-chats-are-read-only.md) makes a chat read-only: a chat does not commit and does not push, and it gets no `GH_TOKEN`.
+
 Status: accepted
 Date: 2026-10-23
 
