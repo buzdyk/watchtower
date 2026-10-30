@@ -1388,6 +1388,30 @@ describe("implementation runs", () => {
     );
   });
 
+  it("not fetch origin for a resumed implementation run when the runner stops before the fetch", async () => {
+    const { fake, runner, github, stored } = setup({
+      queue: [],
+      script: async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    let stopping: Promise<void> | undefined;
+    fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
+      const patch = input as Partial<Run>;
+      if (patch.status === "running" && !stopping) stopping = runner.stop();
+      return stored({ kind: "implementation", worktree: "/wt", ...patch });
+    });
+    await runner.poll();
+    await runner.idle();
+    await stopping;
+    expect(stopping).toBeDefined();
+    expect(github.fetch).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["a chat", { kind: "chat" as const, issue: null, worktree: null }],
     ["a scoping run", { kind: "scoping" as const, worktree: null }],

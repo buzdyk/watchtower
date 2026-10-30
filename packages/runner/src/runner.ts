@@ -2164,10 +2164,13 @@ export function createRunner({
     return inFetchQueue(() => github.fetch({ cwd }));
   }
 
-  // A fetch that fails does not stop the turn: the agent works on the refs that it has.
+  // A fetch that fails does not stop the turn: the agent works on the refs that it has. After stop(), the turn
+  // aborts at its start, so it gets no fetch, also when its fetch waits in the queue.
   async function fetchBeforeTurn(runId: string, cwd: string): Promise<void> {
     try {
-      await fetchOrigin(cwd);
+      await inFetchQueue(async () => {
+        if (!turnsStopped) await github.fetch({ cwd });
+      });
     } catch (err) {
       log(`run ${runId}: git fetch origin failed: ${masked(message(err), env)}. The turn starts on the refs that it has.`);
     }
