@@ -105,7 +105,8 @@ module process_map {
   // --- PRs (pr.qnt: segment 3) ---------------------------------------------------------------------
 
   // The PR of a watch. A new dev run that ends done gives the watch a new PR. The handoff and the merge runs do
-  // not change the status of the PR: they are notes.
+  // not change the status of the PR: they are notes. notesListed of pr_map checks that each step that keeps a status
+  // is a note of that status.
   pure val PR_MACHINE: Machine[PrStatus] = {
     title: "PR",
     spec: "pr.qnt",
@@ -121,12 +122,21 @@ module process_map {
     anyMoves: [],
     notes: [
       { name: "startDev", state: NoPr, what: "The user or the overseer starts a dev run.", test: "prStartDevNoteTest" },
+      { name: "endRun", state: NoPr, what: "The dev run fails, with no PR.", test: "prEndRunNoPrNoteTest" },
+      { name: "startDev", state: PrOpen, what: "The user or the overseer starts a new dev run on the open PR.", test: "prStartDevOpenNoteTest" },
+      { name: "devDone", state: PrOpen, what: "A new dev run ends done with a new PR: the watch takes it.", test: "prDevDoneOpenNoteTest" },
       { name: "queueHandoff", state: PrOpen, what: "After the dev run, or a merge run that ends done, the runner queues the handoff run.", test: "prQueueHandoffNoteTest" },
       { name: "startHandoff", state: PrOpen, what: "The user, or the overseer when the PR has no handoff run, starts a handoff run.", test: "prStartHandoffNoteTest" },
       { name: "mainMoves", state: PrOpen, what: "main moves: the PR is behind main, maybe with a conflict.", test: "prMainMovesNoteTest" },
       { name: "queueMerge", state: PrOpen, what: "The runner queues a merge run for a PR that is behind main with a conflict.", test: "prQueueMergeNoteTest" },
-      { name: "endRun", state: PrOpen, what: "A handoff or merge run ends. A merge run that ends done brings the PR up to main.", test: "prEndRunNoteTest" },
+      { name: "endRun", state: PrOpen, what: "A run of the watch ends. A merge run that ends done brings the PR up to main.", test: "prEndRunNoteTest" },
+      { name: "startDev", state: PrMerged, what: "The user or the overseer starts a new dev run before the merge ends the watch.", test: "prStartDevMergedNoteTest" },
+      { name: "queueHandoff", state: PrMerged, what: "The user merged before the runner queued the handoff: the runner queues it, and it holds the end of the watch.", test: "prQueueHandoffMergedNoteTest" },
+      { name: "endRun", state: PrMerged, what: "A run of the watch ends. The next merged-PR check can then end the watch.", test: "prEndRunMergedNoteTest" },
       { name: "checkMerged", state: PrMerged, what: "The runner sees the merge. When the checks of Mark done pass, the merge ends the watch, once.", test: "prCheckMergedNoteTest" },
+      { name: "startDev", state: PrClosed, what: "The user or the overseer starts a new dev run.", test: "prStartDevClosedNoteTest" },
+      { name: "queueHandoff", state: PrClosed, what: "The PR closed before the runner queued the handoff of the dev run: the runner queues it.", test: "prQueueHandoffClosedNoteTest" },
+      { name: "endRun", state: PrClosed, what: "A run of the watch ends, for example a merge run of the PR that closed.", test: "prEndRunClosedNoteTest" },
     ],
   }
 }
@@ -331,14 +341,16 @@ module pr_map {
   import process_map.* from "./process_map"
   import pr as P from "./pr"
 
-  // The status of the PR of each watch before the last step, and the name of the action of that step.
+  // The status of the PR of each watch before the last step, the world before it, and the name of the action of
+  // that step.
   var last: int -> PrStatus
+  var lastW: World
   var act: str
 
   def status(watch: int): PrStatus = P::pr(watch).status
 
-  action record(name: str): bool = all { last' = WATCHES.mapBy(watch => status(watch)), act' = name }
-  action init = all { P::init, last' = WATCHES.mapBy(_ => NoPr), act' = "" }
+  action record(name: str): bool = all { last' = WATCHES.mapBy(watch => status(watch)), lastW' = P::w, act' = name }
+  action init = all { P::init, last' = WATCHES.mapBy(_ => NoPr), lastW' = emptyWorld, act' = "" }
 
   // The actions of P::step, each with its name. A new action of the segment adds its line here.
   action startDev(watch: int, r: int): bool = all { P::startDev(watch, r), record("startDev") }
@@ -374,7 +386,23 @@ module pr_map {
   // Each change of a PR status is a move of the map, by the action that the map names. The simulator then finds
   // a move that the segment adds and the map does not list.
   val movesListed = WATCHES.forall(watch => status(watch) != last.get(watch) implies listed(PR_MACHINE, act, last.get(watch), status(watch)))
-  val inv = P::inv and movesListed
+  // The steps that change a watch but are not notes of the PR machine: they are steps of the run, issue or watch,
+  // and the PR stage does not depend on them. claim starts a turn of a queued run (the run machine). markDone and
+  // reopen end and open the watch (the Done list and the watch page).
+  pure val NOT_NOTED = Set("claim", "markDone", "reopen")
+
+  // The step changed the PR, a run or the done flag of the watch.
+  def touched(watch: int): bool = or {
+    lastW.prs.get(watch) != P::w.prs.get(watch),
+    runsOf(watch).exists(r => lastW.runs.get(r) != P::w.runs.get(r)),
+    lastW.watchDone.get(watch) != P::w.watchDone.get(watch),
+  }
+
+  // Each step that changes a watch and keeps the status of its PR is a note of that status, or a step of NOT_NOTED.
+  // The simulator then finds a step that keeps a state and that the map does not list on that state.
+  val notesListed = WATCHES.forall(watch =>
+    (touched(watch) and status(watch) == last.get(watch)) implies (NOT_NOTED.contains(act) or noted(PR_MACHINE, act, status(watch))))
+  val inv = and { P::inv, movesListed, notesListed }
   def before(name: str, watch: int, src: PrStatus, dst: PrStatus): bool = status(watch) == src and listed(PR_MACHINE, name, src, dst)
   def after(watch: int, dst: PrStatus): bool = status(watch) == dst and inv
   // The PR is in state, and the machine lists the step as a note of state.
@@ -419,6 +447,29 @@ module pr_map {
   run prCheckMergedNoteTest = init.then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false)).then(mergePr(ByUser, 2))
     .expect(noteBefore("checkMerged", 2, PrMerged)).then(checkMerged(2))
     .expect(and { after(2, PrMerged), P::w.watchDone.get(2) })
+  run prEndRunNoPrNoteTest = init.then(startDev(2, 2)).then(claim(2))
+    .expect(noteBefore("endRun", 2, NoPr)).then(endRun(2, Failed)).expect(and { after(2, NoPr), P::w.runs.get(2).status == Failed })
+  run prStartDevOpenNoteTest = init.then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false))
+    .expect(noteBefore("startDev", 2, PrOpen)).then(startDev(2, 7)).expect(and { after(2, PrOpen), P::w.runs.get(7).status == Queued })
+  run prDevDoneOpenNoteTest = init.then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false))
+    .then(startDev(2, 7)).then(claim(7))
+    .expect(noteBefore("devDone", 2, PrOpen)).then(devDone(7, false, false))
+    .expect(and { after(2, PrOpen), P::pr(2).id == P::w.runs.get(7).updatedAt })
+  run prStartDevMergedNoteTest = init.then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false)).then(mergePr(ByUser, 2))
+    .expect(noteBefore("startDev", 2, PrMerged)).then(startDev(2, 7)).expect(and { after(2, PrMerged), P::w.runs.get(7).status == Queued })
+  run prQueueHandoffMergedNoteTest = init.then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false)).then(mergePr(ByUser, 2))
+    .expect(noteBefore("queueHandoff", 2, PrMerged)).then(queueHandoff(2, 6))
+    .expect(and { after(2, PrMerged), P::w.runs.get(6).kind == Handoff, P::w.runs.get(6).status == Queued })
+  run prEndRunMergedNoteTest = init.then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false))
+    .then(queueHandoff(2, 6)).then(claim(6)).then(mergePr(ByUser, 2))
+    .expect(noteBefore("endRun", 2, PrMerged)).then(endRun(6, Done)).expect(and { after(2, PrMerged), P::canCheckMerged(2) })
+  run prStartDevClosedNoteTest = init.then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false)).then(closePr(2))
+    .expect(noteBefore("startDev", 2, PrClosed)).then(startDev(2, 7)).expect(and { after(2, PrClosed), P::w.runs.get(7).status == Queued })
+  run prQueueHandoffClosedNoteTest = init.then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false)).then(closePr(2))
+    .expect(noteBefore("queueHandoff", 2, PrClosed)).then(queueHandoff(2, 6)).expect(and { after(2, PrClosed), not(P::pr(2).handoffDue) })
+  run prEndRunClosedNoteTest = init.then(startDev(2, 2)).then(claim(2)).then(devDone(2, true, true))
+    .then(queueMerge(2, 7)).then(claim(7)).then(closePr(2))
+    .expect(noteBefore("endRun", 2, PrClosed)).then(endRun(7, Done)).expect(and { after(2, PrClosed), P::w.runs.get(7).status == Done })
 }
 
 // The values that export-process-map.mjs writes to the JSON of the web app. quint run gives the one state of

@@ -288,6 +288,24 @@
           "test": "prStartDevNoteTest"
         },
         {
+          "name": "endRun",
+          "state": "NoPr",
+          "what": "The dev run fails, with no PR.",
+          "test": "prEndRunNoPrNoteTest"
+        },
+        {
+          "name": "startDev",
+          "state": "PrOpen",
+          "what": "The user or the overseer starts a new dev run on the open PR.",
+          "test": "prStartDevOpenNoteTest"
+        },
+        {
+          "name": "devDone",
+          "state": "PrOpen",
+          "what": "A new dev run ends done with a new PR: the watch takes it.",
+          "test": "prDevDoneOpenNoteTest"
+        },
+        {
           "name": "queueHandoff",
           "state": "PrOpen",
           "what": "After the dev run, or a merge run that ends done, the runner queues the handoff run.",
@@ -314,14 +332,50 @@
         {
           "name": "endRun",
           "state": "PrOpen",
-          "what": "A handoff or merge run ends. A merge run that ends done brings the PR up to main.",
+          "what": "A run of the watch ends. A merge run that ends done brings the PR up to main.",
           "test": "prEndRunNoteTest"
+        },
+        {
+          "name": "startDev",
+          "state": "PrMerged",
+          "what": "The user or the overseer starts a new dev run before the merge ends the watch.",
+          "test": "prStartDevMergedNoteTest"
+        },
+        {
+          "name": "queueHandoff",
+          "state": "PrMerged",
+          "what": "The user merged before the runner queued the handoff: the runner queues it, and it holds the end of the watch.",
+          "test": "prQueueHandoffMergedNoteTest"
+        },
+        {
+          "name": "endRun",
+          "state": "PrMerged",
+          "what": "A run of the watch ends. The next merged-PR check can then end the watch.",
+          "test": "prEndRunMergedNoteTest"
         },
         {
           "name": "checkMerged",
           "state": "PrMerged",
           "what": "The runner sees the merge. When the checks of Mark done pass, the merge ends the watch, once.",
           "test": "prCheckMergedNoteTest"
+        },
+        {
+          "name": "startDev",
+          "state": "PrClosed",
+          "what": "The user or the overseer starts a new dev run.",
+          "test": "prStartDevClosedNoteTest"
+        },
+        {
+          "name": "queueHandoff",
+          "state": "PrClosed",
+          "what": "The PR closed before the runner queued the handoff of the dev run: the runner queues it.",
+          "test": "prQueueHandoffClosedNoteTest"
+        },
+        {
+          "name": "endRun",
+          "state": "PrClosed",
+          "what": "A run of the watch ends, for example a merge run of the PR that closed.",
+          "test": "prEndRunClosedNoteTest"
         }
       ]
     }
