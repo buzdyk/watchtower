@@ -35,6 +35,7 @@ sudo apt-get update && sudo apt-get install -y openjdk-17-jre-headless
 | File | Main module | What |
 |---|---|---|
 | `base.qnt` | `base_machine` | The shared state and the rules of every segment (module `base`), and the run status machine alone. |
+| `ask_resume.qnt` | `ask_resume` | Segment 1: a question, its answer by the user or the overseer, the wakeup and the resume. |
 
 Add each new spec to `SPECS` in `check.sh`.
 
