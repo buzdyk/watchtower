@@ -125,7 +125,7 @@ export type RunnerDeps = {
   maxMergeRuns?: number;
   // When the runner queues a merge run: merge_main of watchtower.yaml (MergeMain in config.ts).
   mergeMain?: MergeMain;
-  // Whether the runner queues a handoff run when an implementation run ends done with a PR: handoff_after_dev
+  // Whether the runner queues a handoff run when an implementation or merge run ends done with a PR: handoff_after_dev
   // of watchtower.yaml (HandoffAfterDev in config.ts).
   handoffAfterDev?: HandoffAfterDev;
   // The time in milliseconds, as Date.now gives it.
@@ -1261,8 +1261,11 @@ export function createRunner({
         return false;
       },
     );
-    if (stored && outcome === "done" && r.kind === "implementation" && !handedBack && handoffAfterDev === "auto") {
-      await queueHandoff(r, prUrl);
+    // The end of a merge run also queues the handoff: a merge run queued after the dev run makes its queue get
+    // 409 (WT-590).
+    const handoffDue = (r.kind === "implementation" && !handedBack) || r.kind === "merge";
+    if (stored && outcome === "done" && handoffDue && handoffAfterDev === "auto") {
+      await queueHandoff(r, r.kind === "merge" ? undefined : prUrl);
     }
     return outcome;
   }
@@ -1272,11 +1275,11 @@ export function createRunner({
   // that failed before the watch took the PR can be later than it: a failed handoff run does not count. An
   // update of an earlier handoff run, or a link of an issue, moves updatedAt: the user then starts the handoff
   // run. A merged PR gets none. A failed queue logs one line, and the dev run stays done. turnPrUrl: the PR that
-  // open_pr gave in the turn, also when the write to the run failed.
+  // open_pr gave in the turn, also when the write to the run failed. After a merge run, the PR of the watch.
   async function queueHandoff(r: Working, turnPrUrl: string | undefined): Promise<void> {
     try {
       const watch = await client.watches.get(r.watchId);
-      const prUrl = turnPrUrl ?? watch.runs.find((x) => x.id === r.id)?.prUrl;
+      const prUrl = r.kind === "merge" ? watch.prUrl : (turnPrUrl ?? watch.runs.find((x) => x.id === r.id)?.prUrl);
       if (!prUrl || !watch.prUrl || !watch.prOpenedAt || watch.prMergedAt || !samePr(prUrl, watch.prUrl)) return;
       const opened = Date.parse(watch.prOpenedAt);
       if (watch.runs.some((x) => x.kind === "handoff" && x.status !== "failed" && Date.parse(x.updatedAt) >= opened)) return;
