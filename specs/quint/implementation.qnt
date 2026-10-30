@@ -11,13 +11,18 @@
 // limit. The handoff after a dev run and the merge (segment 3). Extractions (segment 5): the Dev link of an
 // extraction starts a dev run with no status check (insertRun). An open_pr call that fails after the push.
 // The primary checkout: a branch exists on origin. The time of the sync: a sync is one step.
+// The worktree of the issue (.worktrees/<key>): the model keeps the changes and the commits on the run, so a
+// new dev run starts with no changes and no commits. In the code it takes the worktree of the earlier run, with
+// its changes and commits. An error after the make of the worktree: the code keeps the branch, so a later run
+// takes its base and is not held. The model holds such a run more often than the code, and breaks no rule.
 // Maps to the code (packages/runner/src/runner.ts unless named):
 //   startDev     POST /watches/:id/runs {"kind":"implementation"} (startRun in packages/api/src/routes/watches.ts),
 //                and POST /runs (packages/api/src/routes/runs.ts). requireDevStatus: the issue store has the
 //                issue in DEV_STATUSES (Todo or In Progress, packages/contract/src/schemas.ts). insertRun:
 //                requireChatFits, and requireNoActiveRun on the issue and on the watch.
 //   startOther   insertRun of a scoping run on the issue: the same run checks, and no status check.
-//   claim        POST /runs/claim (runs.ts): the oldest queued run with an empty heldBy.
+//   claim        POST /runs/claim (runs.ts): a queued run with an empty heldBy. The model leaves out the
+//                order of the claim (the oldest first).
 //   begin        work(): the live Linear status must be in DEV_STATUSES, else the run fails. Then order.of with
 //                atClaim (orderOf in packages/runner/src/order.ts, pickOrder): a held run goes back to the
 //                queue with heldBy. Else the run keeps its branch and its base, ensureWorktree makes the
@@ -174,6 +179,8 @@ module implementation {
     val x = at(r)
     if (w.issueBranch.get(runIssue(r)) >= 0) Set()
     else if (x.heldBy != Set() and w.lastSync <= x.updatedAt) x.heldBy
+    // Only the Dev link of an extraction (segment 5) queues a dev run on an issue that the copy does not
+    // have. In this segment, the branch is not reachable.
     else if (w.issueCopy.get(runIssue(r)) == Unsynced) x.heldBy
     else copyOrder(r)._2
   }

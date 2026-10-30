@@ -2,9 +2,9 @@
 //
 // Models: watches, runs, questions and wakeups, with the run statuses of the contract
 // (packages/contract/src/schemas.ts: RunStatus, RunKind, QuestionStatus, WakeupReason).
-// Also the runner and supervisor processes, the runner lease, the pull request of each watch and the
-// commit of main.
-// Leaves out: text, messages, Linear, GitHub, extractions, drafts, asks. A later segment adds
+// Also the runner and supervisor processes, the runner lease, the pull request of each watch, the
+// commit of main, and the dev-run fields and the blockers (segment 4).
+// Leaves out: text, messages, extractions, drafts, asks. A later segment adds
 // the fields that it needs to World, and emptyWorld gives them a start value.
 // Maps to the code: a world is the store of the api (packages/api/src/db/schema.ts). An id set is
 // small and fixed: an entity that does not exist yet has the status NoRun or NoQuestion.
