@@ -115,8 +115,12 @@ export const KIND_NAMES: Record<RunKind, string> = {
   chat: "chat",
   ops: "ops",
 };
-// A run from before the kind was stored has no kind.
-export const kindName = (run: Pick<Run, "kind">): string => (run.kind ? KIND_NAMES[run.kind] : "run");
+// A run from before the kind was stored is an implementation run when it has a branch, as on the Dev page
+// (WatchesPage.tsx). Else its kind is not known.
+export const kindName = (run: Pick<Run, "kind" | "branch">): string => {
+  const kind = run.kind ?? (run.branch ? "implementation" : null);
+  return kind ? KIND_NAMES[kind] : "run";
+};
 
 // A live entity on the map. state: the spec state, null when the api state does not map to one.
 export type ProcessItem = {

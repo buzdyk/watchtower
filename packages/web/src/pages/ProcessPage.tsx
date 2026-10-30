@@ -213,6 +213,7 @@ function StateList({ machine, items }: { machine: Machine; items: ProcessItem[] 
             </h3>
             {list.length > 0 && <ItemList items={list} />}
             <ApiGap machine={machine} state={state} />
+            <h4>Next</h4>
             <NextMoves machine={machine} state={state} />
             <StateNotes machine={machine} state={state} />
           </li>

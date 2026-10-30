@@ -109,8 +109,26 @@ describe("process page", () => {
     // The arrows are the moves that change the PR. The steps that keep it are notes of its state.
     expect(within(diagram("PR")).getByText("closePr")).toBeInTheDocument();
     const notes = within(diagram("PR")).getByRole("list", { name: "PR PrOpen: steps that keep the state" });
-    expect(within(notes).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["queueHandoff", "startHandoff", "mainMoves", "queueMerge", "endRun"]);
-    expect(within(diagram("PR")).getByRole("list", { name: "PR PrMerged: steps that keep the state" })).toHaveTextContent("checkMerged");
+    expect(within(notes).getAllByRole("listitem").map((l) => l.textContent)).toEqual([
+      "startDev",
+      "devDone",
+      "queueHandoff",
+      "startHandoff",
+      "mainMoves",
+      "queueMerge",
+      "endRun",
+    ]);
+    // A list has only items: the head of the box is not in it, and is hidden from a screen reader.
+    expect(within(notes).getAllByRole("listitem").map((l) => l.textContent).join("")).toBe(notes.textContent);
+    expect(within(diagram("PR")).getByText("Keeps PrOpen")).toHaveAttribute("aria-hidden", "true");
+    // The steps of the runs also keep a merged PR, and a closed PR has its own steps.
+    expect(within(within(diagram("PR")).getByRole("list", { name: "PR PrMerged: steps that keep the state" })).getAllByRole("listitem").map((l) => l.textContent)).toEqual([
+      "startDev",
+      "queueHandoff",
+      "endRun",
+      "checkMerged",
+    ]);
+    expect(within(diagram("PR")).getByRole("list", { name: "PR PrClosed: steps that keep the state" })).toBeInTheDocument();
   });
 
   it("lists the steps that keep a PR state, and the closed PR that the api does not store, in the panel and the phone list", async () => {
@@ -121,6 +139,9 @@ describe("process page", () => {
     const detail = within(machine("PR")).getByRole("region", { name: "PR PrMerged" });
     expect(within(detail).getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toEqual(["Next", "Keeps the state"]);
     expect(within(within(detail).getByRole("list", { name: "Steps that keep PrMerged" })).getAllByRole("listitem").map((l) => l.textContent)).toEqual([
+      "startDev: The user or the overseer starts a new dev run before the merge ends the watch.",
+      "queueHandoff: The user merged before the runner queued the handoff: the runner queues it, and it holds the end of the watch.",
+      "endRun: A run of the watch ends. The next merged-PR check can then end the watch.",
       "checkMerged: The runner sees the merge. When the checks of Mark done pass, the merge ends the watch, once.",
     ]);
     expect(within(within(detail).getByRole("list", { name: "Next from PrMerged" })).getAllByRole("listitem").map((l) => l.textContent)).toEqual([
@@ -132,6 +153,9 @@ describe("process page", () => {
       "PrClosed · not in the api 0",
     ]);
     const closed = within(phoneList("PR")).getByRole("heading", { level: 3, name: /^PrClosed/ }).closest("li");
+    // On the phone too, the moves have the head Next, and the steps that keep the state have their head.
+    const merged = within(phoneList("PR")).getByRole("heading", { level: 3, name: /^PrMerged/ }).closest("li");
+    expect(within(merged as HTMLElement).getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toEqual(["Next", "Keeps the state"]);
     expect(closed).toHaveTextContent("The api does not store a PR that closed with no merge, so no live watch shows here.");
     expect(within(phoneList("PR")).getByRole("link", { name: "WT-20 · handoff running" })).toHaveAttribute("href", "/watches/w3");
   });
