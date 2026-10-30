@@ -174,6 +174,16 @@ module base {
     lastSync: int,
     // The base of the newest dev run of the issue that made its branch, -1 when no run made it.
     issueBranch: int -> int,
+    // --- Segment 5 (extractions) ---
+    extractions: int -> Extraction,
+    // The latest run of each watch (latestRun in packages/api/src/routes/messages.ts), 0 for none. Only the
+    // actions of segment 5 write it.
+    latestRun: int -> int,
+    // The runs whose turn a Fix here message started, until the turn ends.
+    fixTurns: Set[int],
+    // WATCHTOWER_EXTRACTION_AUTO=1: the api does the action of the Jev hint.
+    extractionAuto: bool,
+    // --- End of segment 5 ---
   }
 
   pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false, turnBy: 0, updatedAt: 0, baseSha: 0, forPr: 0,
@@ -210,6 +220,12 @@ module base {
     blockerCopy: BLOCKERS.mapBy(_ => true),
     lastSync: 0,
     issueBranch: ISSUES.mapBy(_ => -1),
+    // --- Segment 5 (extractions) ---
+    extractions: EXTRACTIONS.mapBy(_ => noExtraction),
+    latestRun: WATCHES.mapBy(_ => 0),
+    fixTurns: Set(),
+    extractionAuto: false,
+    // --- End of segment 5 ---
   }
 
   // --- Segment 4 (implementation) ---
@@ -281,6 +297,64 @@ module base {
     turnOnlyWhenRunning(w),
     doneWatchIsIdle(w),
   }
+
+  // --- Segment 5 (extractions) ---
+
+  pure val EXTRACTIONS = 1.to(2)
+
+  // The status of an extraction (ExtractionStatus in packages/contract/src/schemas.ts). NoExtraction: the
+  // agent did not record it yet.
+  type ExtractionStatus = NoExtraction | Unfiled | Filed | Dropped | Fixing | Fixed
+  // The actions of an extraction (ExtractionAction): File, Drop, Fix here, Scope and Dev. NoAction: a hint
+  // with no action at 0.9 or more, or no decision.
+  type ExtractionAction = NoAction | FileAction | DropAction | FixAction | ScopeAction | DevAction
+  // decidedBy of the extraction. The code stores "user" for both a person and the overseer. The model keeps
+  // them apart.
+  type Decider = Undecided | DecidedByUser | DecidedByOverseer | DecidedByJev | DecidedByWatchtower
+  // The then of a file-extraction wakeup (FileThen): no watch, Scope or Dev.
+  type FileThen = NoThen | ThenScope | ThenDev
+
+  type Extraction = {
+    status: ExtractionStatus,
+    // The watch and the run of the agent that recorded it.
+    watch: int,
+    byRun: int,
+    // A file-extraction wakeup with no ack. While the status is unfiled, the extraction is filing.
+    fileWakeup: bool,
+    // The then of that wakeup.
+    fileThen: FileThen,
+    // The last filing failed (error).
+    error: bool,
+    // Linear has an issue with the id of the extraction (createIssue in packages/runner/src/linear.ts).
+    inLinear: bool,
+    // The linked issue: the id of the extraction, 0 for none.
+    issue: int,
+    // The watch that the link started (startedWatchId), 0 for none, and the number of the starts.
+    startedWatch: int,
+    starts: int,
+    decidedBy: Decider,
+    // The action of the last decision.
+    decision: ExtractionAction,
+    // The Jev hint: hinted, and its answer.
+    hinted: bool,
+    hint: ExtractionAction,
+    // A small fix that fits the PR. The code has no such field. The overseer judges it from the text.
+    small: bool,
+    // The overseer left it for the user.
+    deferred: bool,
+    // At the last Fix here, the latest run of the watch had a worktree.
+    fixWorktree: bool,
+    // The agent marked it fixed after the merge of the PR on GitHub.
+    fixedAfterMerge: bool,
+  }
+
+  pure val noExtraction: Extraction = {
+    status: NoExtraction, watch: 0, byRun: 0, fileWakeup: false, fileThen: NoThen, error: false, inLinear: false,
+    issue: 0, startedWatch: 0, starts: 0, decidedBy: Undecided, decision: NoAction, hinted: false, hint: NoAction,
+    small: false, deferred: false, fixWorktree: false, fixedAfterMerge: false,
+  }
+
+  // --- End of segment 5 ---
 }
 
 // The run status machine alone, with no questions: the moves that the api allows. It checks the
