@@ -2,7 +2,8 @@
 //
 // Models: watches, runs, questions and wakeups, with the run statuses of the contract
 // (packages/contract/src/schemas.ts: RunStatus, RunKind, QuestionStatus, WakeupReason).
-// Also the runner and supervisor processes, and the runner lease.
+// Also the runner and supervisor processes, the runner lease, the pull request of each watch and the
+// commit of main.
 // Leaves out: text, messages, Linear, GitHub, extractions, drafts, asks. A later segment adds
 // the fields that it needs to World, and emptyWorld gives them a start value.
 // Maps to the code: a world is the store of the api (packages/api/src/db/schema.ts). An id set is
@@ -11,7 +12,7 @@ module base {
   // --- Ids --------------------------------------------------------------------------------
 
   pure val WATCHES = 1.to(4)
-  pure val RUNS = 1.to(6)
+  pure val RUNS = 1.to(9)
   pure val QUESTIONS = 1.to(3)
 
   // The processes: two runners, so that the model has a second runner that takes the lease, and the
@@ -22,7 +23,7 @@ module base {
 
   // Each run belongs to one fixed watch. Watch 1 is a chat (ADR 0011): Mark done of a chat does
   // not wait for an answer (closeWaits in packages/api/src/routes/watches.ts).
-  pure val runWatch: int -> int = Map(1 -> 1, 2 -> 2, 3 -> 3, 4 -> 4, 5 -> 1, 6 -> 2)
+  pure val runWatch: int -> int = Map(1 -> 1, 2 -> 2, 3 -> 3, 4 -> 4, 5 -> 1, 6 -> 2, 7 -> 2, 8 -> 2, 9 -> 3)
   pure val CHATS = Set(1)
   pure def isChat(watch: int): bool = CHATS.contains(watch)
 
@@ -37,6 +38,28 @@ module base {
   // overseer answers through the same api. The model keeps them apart.
   type Answerer = Nobody | ByUser | ByOverseer
 
+  type PrStatus = NoPr | PrOpen | PrMerged | PrClosed
+
+  // The pull request of a watch, as GitHub has it, and what the api stored of it.
+  type Pr = {
+    status: PrStatus,
+    // The clock when the watch got the PR: its identity, and prOpenedAt.
+    id: int,
+    // Behind main, and with a conflict on the merge of main.
+    behind: bool,
+    conflicts: bool,
+    mergedBy: Answerer,
+    // At the merge, a handoff run of this PR was done.
+    mergedAfterHandoff: bool,
+    // prMergedAt and mergeDoneAt of the watch.
+    mergedSeen: bool,
+    mergeDone: bool,
+    // The number of times that the merge ended the watch.
+    mergeEnds: int,
+    // A dev run ended done with this PR, and the runner did not queue its handoff yet.
+    handoffDue: bool,
+  }
+
   type Run = {
     status: RunStatus,
     kind: RunKind,
@@ -47,6 +70,12 @@ module base {
     asked: bool,
     // The process whose turn the api knows: the last change to running. 0 for none.
     turnBy: int,
+    // The clock of the last write of the run (updatedAt).
+    updatedAt: int,
+    // A merge run: the commit of main that it merges. A handoff or merge run: the PR of its watch when
+    // it was queued.
+    baseSha: int,
+    forPr: int,
   }
 
   type Question = {
@@ -94,6 +123,9 @@ module base {
     questions: int -> Question,
     wakeups: Set[Wakeup],
     procs: int -> Proc,
+    prs: int -> Pr,
+    // The commit of main, as a counter.
+    mainSha: int,
     // The runner that holds the runner lease (POST /runner/lease), 0 for none.
     leaseHolder: int,
     // A turn stopped at a Claude usage limit, and the reset did not come yet.
@@ -102,9 +134,14 @@ module base {
     clock: int,
   }
 
-  pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false, turnBy: 0 }
+  pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false, turnBy: 0, updatedAt: 0, baseSha: 0, forPr: 0 }
   pure val noQuestion: Question = {
     runId: 0, status: NoQuestion, needsUser: false, deferred: false, answeredBy: Nobody, askedAt: 0, answeredAt: 0,
+  }
+
+  pure val noPr: Pr = {
+    status: NoPr, id: 0, behind: false, conflicts: false, mergedBy: Nobody, mergedAfterHandoff: false,
+    mergedSeen: false, mergeDone: false, mergeEnds: 0, handoffDue: false,
   }
 
   pure val emptyWorld: World = {
@@ -113,6 +150,8 @@ module base {
     questions: QUESTIONS.mapBy(_ => noQuestion),
     wakeups: Set(),
     procs: PROCS.mapBy(_ => { up: false, linked: false, turns: Set(), delivered: Set() }),
+    prs: WATCHES.mapBy(_ => noPr),
+    mainSha: 1,
     leaseHolder: 0,
     usagePause: false,
     clock: 0,
@@ -148,7 +187,8 @@ module base {
 
   // --- Writes -----------------------------------------------------------------------------
 
-  pure def setRun(w: World, r: int, f: Run => Run): World = { ...w, runs: w.runs.setBy(r, f) }
+  // Each write of a run sets its updatedAt.
+  pure def setRun(w: World, r: int, f: Run => Run): World = { ...w, runs: w.runs.setBy(r, x => { ...f(x), updatedAt: w.clock }) }
   pure def setQuestion(w: World, q: int, f: Question => Question): World = { ...w, questions: w.questions.setBy(q, f) }
   pure def tick(w: World): World = { ...w, clock: w.clock + 1 }
 
