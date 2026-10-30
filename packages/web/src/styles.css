@@ -1649,7 +1649,7 @@ button.secondary:disabled {
   border-radius: var(--radius);
 }
 
-.process-node {
+.process-node-button {
   cursor: pointer;
 }
 
@@ -1659,12 +1659,11 @@ button.secondary:disabled {
   stroke-width: 1.5;
 }
 
-.process-node:hover rect,
-.process-node:focus-visible rect {
+.process-node-button:hover rect {
   stroke: var(--accent);
 }
 
-.process-node:focus {
+.process-node-button:focus {
   outline: none;
 }
 
@@ -1687,6 +1686,22 @@ button.secondary:disabled {
   stroke-width: 2.5;
 }
 
+/* The focus ring: thicker and in the text color, so it differs from the selected node, also on a selected node. */
+.process-node-button:focus-visible rect {
+  stroke: var(--text);
+  stroke-width: 3.5;
+  stroke-dasharray: 6 3;
+}
+
+/* A click between the chips goes to the button under them. */
+.process-node-chips {
+  pointer-events: none;
+}
+
+.process-chips a {
+  pointer-events: auto;
+}
+
 .process-node-name {
   fill: var(--text);
   font-size: 15px;
@@ -1695,6 +1710,11 @@ button.secondary:disabled {
 
 .process-node-unmapped .process-node-name {
   fill: var(--danger);
+}
+
+.process-node-api {
+  fill: var(--muted);
+  font-size: 12px;
 }
 
 .process-node-count {
@@ -1778,6 +1798,11 @@ button.secondary:disabled {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+}
+
+.process-state-api {
+  color: var(--muted);
+  font-weight: 400;
 }
 
 .process-detail-unmapped {

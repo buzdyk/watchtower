@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useClient } from "../client.tsx";
 import { ItemChip, ProcessDiagram, type Selection } from "../components/ProcessDiagram.tsx";
-import { liveItems, MACHINES, movesFrom, type Machine, type ProcessData, type ProcessItem } from "../processMap.ts";
+import { apiNames, isLiveOnly, liveItems, MACHINES, movesFrom, type Machine, type ProcessData, type ProcessItem } from "../processMap.ts";
 import { topicsOf } from "../topics.ts";
 import { useLive } from "../useLive.ts";
 
@@ -28,6 +28,12 @@ export function ProcessPage() {
       <p className="process-intro">
         The status machines of the Quint specs in <code>specs/quint</code>, with the live runs, issues and sightings in
         their states. A live state that the spec does not have shows in red.
+      </p>
+      <p className="process-intro">
+        Live: the newest run of each watch that is not done, each issue that is not closed, each closed issue with a watch
+        that is not done or with an open sighting, the newest sighting of each of these issues, and each open sighting. A
+        state marked “live only” shows only these. The other entities in it, for example the issues that closed with
+        their watch, do not show.
       </p>
       {state.loading && (
         <p className="state" role="status">
@@ -63,6 +69,18 @@ export function ProcessPage() {
           );
         })}
     </section>
+  );
+}
+
+// The spec name of a state, then its names in the api and the live-only mark, for example "IssueDone · Done · live
+// only".
+function StateName({ machine, state }: { machine: Machine; state: string }) {
+  const sub = [...apiNames(machine, state), ...(isLiveOnly(machine, state) ? ["live only"] : [])];
+  return (
+    <>
+      {state}
+      {sub.length > 0 && <span className="process-state-api"> · {sub.join(" · ")}</span>}
+    </>
   );
 }
 
@@ -102,7 +120,7 @@ function NextMoves({ machine, state }: { machine: Machine; state: string | null 
 }
 
 function ItemList({ items }: { items: ProcessItem[] }) {
-  if (items.length === 0) return <p className="state">Nothing in this state.</p>;
+  if (items.length === 0) return <p className="state">No live entity in this state.</p>;
   return (
     <ul className="process-items">
       {items.map((item) => (
@@ -122,7 +140,7 @@ function StateDetail({ machine, state, items }: { machine: Machine; state: strin
   return (
     <section className={`process-detail${state === null ? " process-detail-unmapped" : ""}`} aria-label={`${machine.title} ${name}`}>
       <h3>
-        {machine.title}: {name}
+        {machine.title}: {state === null ? name : <StateName machine={machine} state={state} />}
       </h3>
       <ItemList items={items} />
       <h4>Next</h4>
@@ -143,7 +161,7 @@ function StateList({ machine, items }: { machine: Machine; items: ProcessItem[] 
         return (
           <li key={state} className="process-group">
             <h3>
-              {state} <span className="process-node-count">{list.length}</span>
+              <StateName machine={machine} state={state} /> <span className="process-node-count">{list.length}</span>
             </h3>
             {list.length > 0 && <ItemList items={list} />}
             <NextMoves machine={machine} state={state} />

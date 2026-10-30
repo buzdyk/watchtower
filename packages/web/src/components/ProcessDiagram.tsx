@@ -1,6 +1,6 @@
 import { useId, type KeyboardEvent } from "react";
 import { Link } from "react-router";
-import type { Machine, MachineId, ProcessItem } from "../processMap.ts";
+import { apiNames, isLiveOnly, type Machine, type MachineId, type ProcessItem } from "../processMap.ts";
 
 // The cell of each state in a grid: [column, row]. A state of the spec that is not here goes to a row below the
 // grid, so the diagram still shows each state of the spec.
@@ -18,16 +18,20 @@ const LAYOUT: Record<MachineId, Record<string, [number, number]>> = {
   },
   sighting: { NoSighting: [0, 1], SightingOpen: [1, 1], Watched: [2, 0], Dismissed: [2, 2] },
 };
+// The arrows whose curve bends to the other side, so that their label does not overlap the label of an arrow
+// next to them.
+const FLIP: Record<MachineId, readonly string[]> = { run: [], issue: ["NoIssue>InScoping"], sighting: [] };
 // The cell of the live entities whose state is not in the spec: a cell with no state.
 const UNMAPPED_CELL: Record<MachineId, [number, number]> = { run: [0, 2], issue: [2, 0], sighting: [0, 2] };
 
 const COL = 235;
 const ROW = 200;
 const NODE_W = 165;
-const NODE_H = 120;
+const NODE_H = 130;
 const INITIAL_W = 110;
 const INITIAL_H = 40;
-const HEAD = 34;
+// The head of a node: the name of the spec state, then the names of the api and the count.
+const HEAD = 46;
 const PAD = 8;
 // The chips that a node shows. A node with more shows the count of the others.
 const MAX_CHIPS = 6;
@@ -97,46 +101,60 @@ export function ProcessDiagram({
     onSelect({ machine: machine.id, state });
   };
 
+  // The button is the box and the head of the node. The chips are not in it: a link in a button is not a link.
   const node = (state: string | null, box: Box, list: ProcessItem[]) => {
     const initial = state === machine.initial;
     const name = state ?? "Not in the spec";
+    const sub = state === null ? "" : [apiNames(machine, state).join(", "), isLiveOnly(machine, state) && "live only"].filter(Boolean).join(" · ");
     const shown = list.slice(0, MAX_CHIPS);
     const classes = ["process-node", initial && "process-node-initial", state === null && "process-node-unmapped", isSelected(state) && "process-node-selected"];
     return (
-      <g
-        key={name}
-        className={classes.filter(Boolean).join(" ")}
-        role="button"
-        tabIndex={0}
-        aria-pressed={isSelected(state)}
-        aria-label={`${machine.title} ${name}: ${list.length}`}
-        onClick={() => onSelect({ machine: machine.id, state })}
-        onKeyDown={keyDown(state)}
-      >
-        <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={initial ? box.h / 2 : 10} />
-        {initial ? (
-          <text x={box.x + box.w / 2} y={box.y + box.h / 2} className="process-node-name" textAnchor="middle" dominantBaseline="central">
-            {name}
-          </text>
-        ) : (
-          <>
-            <text x={box.x + 12} y={box.y + HEAD / 2 + 2} className="process-node-name" dominantBaseline="central">
+      <g key={name} className={classes.filter(Boolean).join(" ")}>
+        <g
+          className="process-node-button"
+          role="button"
+          tabIndex={0}
+          aria-pressed={isSelected(state)}
+          aria-label={`${machine.title} ${name}: ${list.length}`}
+          onClick={() => onSelect({ machine: machine.id, state })}
+          onKeyDown={keyDown(state)}
+        >
+          <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={initial ? box.h / 2 : 10} />
+          {initial ? (
+            <text x={box.x + box.w / 2} y={box.y + box.h / 2} className="process-node-name" textAnchor="middle" dominantBaseline="central">
               {name}
             </text>
-            <text x={box.x + box.w - 12} y={box.y + HEAD / 2 + 2} className="process-node-count" textAnchor="end" dominantBaseline="central">
-              {list.length}
-            </text>
-            <foreignObject x={box.x + PAD} y={box.y + HEAD} width={box.w - 2 * PAD} height={box.h - HEAD - PAD}>
-              <ul className="process-chips">
-                {shown.map((item) => (
-                  <li key={item.id}>
-                    <ItemChip item={item} />
-                  </li>
-                ))}
-                {list.length > shown.length && <li className="process-more">+{list.length - shown.length} more</li>}
-              </ul>
-            </foreignObject>
-          </>
+          ) : (
+            <>
+              <text x={box.x + 12} y={box.y + 16} className="process-node-name" dominantBaseline="central">
+                {name}
+              </text>
+              <text x={box.x + 12} y={box.y + 34} className="process-node-api" dominantBaseline="central">
+                {sub}
+              </text>
+              <text x={box.x + box.w - 12} y={box.y + 34} className="process-node-count" textAnchor="end" dominantBaseline="central">
+                {list.length}
+              </text>
+            </>
+          )}
+        </g>
+        {!initial && (
+          <foreignObject
+            className="process-node-chips"
+            x={box.x + PAD}
+            y={box.y + HEAD}
+            width={box.w - 2 * PAD}
+            height={box.h - HEAD - PAD}
+          >
+            <ul className="process-chips" aria-label={`${machine.title} ${name} entities`}>
+              {shown.map((item) => (
+                <li key={item.id}>
+                  <ItemChip item={item} />
+                </li>
+              ))}
+              {list.length > shown.length && <li className="process-more">+{list.length - shown.length} more</li>}
+            </ul>
+          </foreignObject>
         )}
       </g>
     );
@@ -165,11 +183,11 @@ export function ProcessDiagram({
         const dx = p2.x - p0.x;
         const dy = p2.y - p0.y;
         const len = Math.hypot(dx, dy) || 1;
-        const bend = 22;
+        const bend = FLIP[machine.id].includes(`${from}>${to}`) ? -22 : 22;
         const c = { x: (p0.x + p2.x) / 2 + (dy / len) * bend, y: (p0.y + p2.y) / 2 - (dx / len) * bend };
         // The label goes on the outer side of the curve, so the labels of a pair of arrows do not overlap.
-        const nx = dy / len;
-        const ny = -dx / len;
+        const nx = (Math.sign(bend) * dy) / len;
+        const ny = (Math.sign(bend) * -dx) / len;
         const mid = { x: 0.25 * p0.x + 0.5 * c.x + 0.25 * p2.x + nx * 4, y: 0.25 * p0.y + 0.5 * c.y + 0.25 * p2.y + ny * 4 };
         const anchor = nx > 0.5 ? "start" : nx < -0.5 ? "end" : "middle";
         const baseline = anchor !== "middle" ? "central" : ny > 0 ? "hanging" : "text-after-edge";
@@ -198,12 +216,7 @@ export function ProcessDiagram({
 // The key of a live entity, with a link to its page. An entity whose state is not in the spec shows its api state.
 export function ItemChip({ item }: { item: ProcessItem }) {
   return (
-    <Link
-      className={`process-chip${item.state === null ? " process-chip-unmapped" : ""}`}
-      to={item.to}
-      title={item.title}
-      onClick={(e) => e.stopPropagation()}
-    >
+    <Link className={`process-chip${item.state === null ? " process-chip-unmapped" : ""}`} to={item.to} title={item.title}>
       {item.label}
       {item.state === null && <span className="process-chip-state">: {item.apiState}</span>}
       {item.note && <span className="visually-hidden">, {item.note}</span>}

@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { inProgressWatch, issue, run, sighting } from "../test/fixtures.ts";
@@ -8,6 +8,8 @@ const page = () => screen.getByRole("region", { name: "Process" });
 const machine = (name: string) => within(page()).getByRole("region", { name: new RegExp(`^${name} \\w+\\.qnt$`) });
 const diagram = (name: string) => within(machine(name)).getByRole("group", { name: `${name} states` });
 const node = (name: string, state: string) => within(diagram(name)).getByRole("button", { name: new RegExp(`^${name} ${state}: `) });
+// The chips of a node: a list next to its button, not in it.
+const chips = (name: string, state: string) => within(diagram(name)).getByRole("list", { name: `${name} ${state} entities` });
 const phoneList = (name: string) => within(machine(name)).getByRole("list", { name: `${name} by state` });
 
 const client = () =>
@@ -25,9 +27,11 @@ const client = () =>
   });
 
 describe("process page", () => {
-  it("has a nav link Process after Events", () => {
+  it("has a nav link Process between Events and Ops", () => {
     renderApp(fakeClient(), "/");
     const side = screen.getByRole("navigation", { name: "Main" });
+    const links = within(side).getAllByRole("link").map((l) => l.textContent);
+    expect(links.slice(links.indexOf("Events"))).toEqual(["Events", "Process", "Ops"]);
     expect(within(side).getByRole("link", { name: "Process" })).toHaveAttribute("href", "/process");
   });
 
@@ -48,21 +52,25 @@ describe("process page", () => {
       "Run Done: 0",
       "Run Failed: 0",
     ]);
-    expect(within(node("Run", "Waiting")).getByRole("link", { name: /WT-12/ })).toHaveAttribute("href", "/watches/w1");
-    expect(within(node("Issue", "InProgress")).getByRole("link", { name: "WT-13" })).toHaveAttribute("href", "/issues/WT-13");
-    expect(within(node("Sighting", "Watched")).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(chips("Run", "Waiting")).getByRole("link", { name: /WT-12/ })).toHaveAttribute("href", "/watches/w1");
+    expect(within(chips("Issue", "InProgress")).getByRole("link", { name: "WT-13" })).toHaveAttribute("href", "/issues/WT-13");
+    expect(within(chips("Sighting", "Watched")).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/watches/w1");
+    // A link is not in a button: the children of a button are not links for a screen reader.
+    for (const button of within(diagram("Run")).getAllByRole("button")) expect(within(button).queryByRole("link")).toBeNull();
+    // Each state shows its names in the api, and the states that show only the live entities say so.
+    expect(node("Issue", "InScoping")).toHaveTextContent("InScopingScoping1");
+    expect(node("Issue", "IssueDone")).toHaveTextContent("IssueDoneDone · live only0");
+    expect(node("Sighting", "SightingOpen")).toHaveTextContent("SightingOpenopen0");
     // The arrows carry the names of the actions of the spec.
     expect(within(diagram("Run")).getByText("claim")).toBeInTheDocument();
   });
 
   it("shows a live state that the spec does not have in red", async () => {
     renderApp(client(), "/process");
-    const unmapped = await within(await within(page()).findByRole("group", { name: "Issue states" })).findByRole("button", {
+    await within(await within(page()).findByRole("group", { name: "Issue states" })).findByRole("button", {
       name: "Issue Not in the spec: 1",
     });
-    expect(unmapped).toHaveClass("process-node-unmapped");
-    const chip = within(unmapped).getByRole("link", { name: "WT-14: Triage" });
-    expect(chip).toHaveClass("process-chip-unmapped");
+    expect(within(chips("Issue", "Not in the spec")).getByRole("link", { name: "WT-14: Triage" })).toHaveAttribute("href", "/issues/WT-14");
     // The run machine has no such entity, so it has no such node.
     expect(within(diagram("Run")).queryByRole("button", { name: /Not in the spec/ })).not.toBeInTheDocument();
   });
@@ -91,7 +99,8 @@ describe("process page", () => {
     await within(page()).findByRole("region", { name: /^Issue issue/ });
     await user.click(node("Issue", "IssueDone"));
     const detail = within(machine("Issue")).getByRole("region", { name: "Issue IssueDone" });
-    expect(within(detail).getByText("Nothing in this state.")).toBeInTheDocument();
+    expect(within(detail).getByRole("heading", { level: 3 })).toHaveTextContent("Issue: IssueDone · Done · live only");
+    expect(within(detail).getByText("No live entity in this state.")).toBeInTheDocument();
     expect(within(within(detail).getByRole("list", { name: "Next from IssueDone" })).getByText(/each other state/)).toBeInTheDocument();
   });
 
@@ -100,16 +109,51 @@ describe("process page", () => {
     await within(page()).findByRole("region", { name: /^Issue issue/ });
     const groups = within(phoneList("Issue")).getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
     expect(groups).toEqual([
-      "Backlog 0",
-      "InScoping 1",
-      "Todo 0",
-      "InProgress 1",
-      "InReview 0",
-      "IssueDone 0",
-      "IssueCanceled 0",
+      "Backlog · Backlog 0",
+      "InScoping · Scoping 1",
+      "Todo · Todo 0",
+      "InProgress · In Progress 1",
+      "InReview · In Review 0",
+      "IssueDone · Done · live only 0",
+      "IssueCanceled · Canceled · live only 0",
       "Not in the spec 1",
     ]);
     expect(within(phoneList("Run")).getByRole("link", { name: /WT-12/ })).toHaveAttribute("href", "/watches/w1");
+  });
+
+  it("defines live, for the states that show only the live entities", async () => {
+    renderApp(client(), "/process");
+    await within(page()).findByRole("region", { name: /^Run base/ });
+    expect(page()).toHaveTextContent("Live: the newest run of each watch that is not done");
+    expect(page()).toHaveTextContent("A state marked “live only” shows only these.");
+  });
+
+  it("opens the page of a chip on Enter, and does not select the state", async () => {
+    const user = userEvent.setup();
+    renderApp(client(), "/process");
+    await within(page()).findByRole("region", { name: /^Run base/ });
+    const link = within(chips("Run", "Waiting")).getByRole("link", { name: /WT-12/ });
+    act(() => link.focus());
+    await user.keyboard("{Enter}");
+    // The watch page: the nav marks no Process link, and the Process page is gone.
+    expect(screen.queryByRole("region", { name: "Process" })).not.toBeInTheDocument();
+    const side = screen.getByRole("navigation", { name: "Main" });
+    expect(within(side).getByRole("link", { name: "Process" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("selects a state with the keyboard: Tab to it, Enter opens the panel, Space closes it", async () => {
+    const user = userEvent.setup();
+    renderApp(client(), "/process");
+    await within(page()).findByRole("region", { name: /^Run base/ });
+    act(() => screen.getByRole("heading", { level: 1, name: "Process" }).focus());
+    // The first stop after the title is the first state of the run diagram.
+    await user.tab();
+    expect(node("Run", "NoRun")).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(within(machine("Run")).getByRole("region", { name: "Run NoRun" })).toBeInTheDocument();
+    expect(node("Run", "NoRun")).toHaveAttribute("aria-pressed", "true");
+    await user.keyboard(" ");
+    expect(within(machine("Run")).queryByRole("region", { name: "Run NoRun" })).not.toBeInTheDocument();
   });
 
   it("shows the error of a failed load", async () => {
