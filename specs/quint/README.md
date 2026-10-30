@@ -40,6 +40,7 @@ sudo apt-get update && sudo apt-get install -y openjdk-17-jre-headless
 | `pr.qnt` | `pr` | Segment 3: the PR stage. The handoff after a dev run, the merge runs when main moves, the merge by the user or the overseer, and the merge that ends a watch once. |
 | `implementation.qnt` | `implementation` | Segment 4: the dev run. The start of the run, the order of the dev runs (hold or stack), the push gate, `open_pr`, the hand back, and the chat turn that fixes a failed dev run. |
 | `extractions.qnt` | `extractions` | Segment 5: the extractions. The record by the agent, the Jev hint and its action with auto, the decision by the user or the overseer, the filing to Linear and the watch of Scope and Dev, Fix here, the unfiled block of Mark done, and the merge that files the leftovers. |
+| `issue.qnt` | `issue` | Segment 6: the issue lifecycle. The Linear status and its copy in the api, the sighting, Jev's hint and the decision, the watch of an issue, the link of a chat, the draft and its publish to Todo, and the user message that Mark done of a chat gives back. |
 
 Add each new spec to `SPECS` in `check.sh`.
 
