@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, type DoneIssue, type DoneRow } from "@watchtower/contract";
@@ -273,7 +271,7 @@ describe("start popup", () => {
     await act(async () => vi.advanceTimersByTime(29_000));
     expect(v.getByRole("button", { name: "Starting…" })).toBeDisabled();
     await act(async () => vi.advanceTimersByTime(1_000));
-    const message = "Could not start the watch: the API did not answer in 30 s. The API can still have started the watch: look in Watches before you start it again.";
+    const message = "Could not start the watch: the API did not answer in 30 s. The API can still have started the watch: look in Chats before you start it again.";
     expect(start(v)).toBeEnabled();
     expect(within(v.getByRole("form", { name: "Start a watch" })).getByRole("alert")).toHaveTextContent(message);
     expect(promptBox(v)).toHaveValue("Look into the logs");
@@ -282,6 +280,19 @@ describe("start popup", () => {
     await openForm(user, v);
     expect(start(v)).toBeEnabled();
     expect(within(v.getByRole("form", { name: "Start a watch" })).getByRole("alert")).toHaveTextContent(message);
+  });
+
+  it("points to Watches, not Chats, when the start of a watch with an issue key gets no answer", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ createWatch: () => Promise.reject(new ApiTimeoutError(30_000)) }), "/watches/dev");
+    await openForm(user, v);
+    await user.click(advanced(v));
+    await user.type(keyField(v), "WT-12");
+    await user.type(promptBox(v), "Look into the logs");
+    await user.click(start(v));
+    expect(await within(v.getByRole("form", { name: "Start a watch" })).findByRole("alert")).toHaveTextContent(
+      "The API can still have started the watch: look in Watches before you start it again.",
+    );
   });
 
   it("shares the prompt between the mobile menu and the side menu", async ({ signal }) => {

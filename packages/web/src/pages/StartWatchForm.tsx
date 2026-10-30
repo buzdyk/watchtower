@@ -51,6 +51,8 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
       return;
     }
     setErrors({});
+    // A chat is in Chats, apart from Watches in the nav.
+    const place = parsed.data.issue ? "Watches" : "Chats";
     onSendingChange(true);
     try {
       const started = await client.watches.create(
@@ -64,7 +66,7 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
       const found = err instanceof ApiRequestError && err.status === 400 ? fieldErrors(err.body?.issues ?? []) : {};
       if (found.prompt || found.issue) setErrors(found);
       else if (err instanceof ApiTimeoutError)
-        onErrorChange(`${err.message}. The API can still have started the watch: look in Watches before you start it again.`);
+        onErrorChange(`${err.message}. The API can still have started the watch: look in ${place} before you start it again.`);
       else onErrorChange(err instanceof Error ? err.message : String(err));
     } finally {
       onSendingChange(false);
