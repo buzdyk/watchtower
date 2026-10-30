@@ -47,7 +47,8 @@ Add each new spec to `SPECS` in `check.sh`.
 ## Conventions
 
 - A segment imports the base with `import base.* from "./base"`, and has one state variable,
-  `var w: World`. Its `init` is `w' = emptyWorld`.
+  `var w: World`. Its `init` is `w' = emptyWorld`, or `emptyWorld` with the start values that the
+  segment needs, for example the issues of `implementation.qnt` in Todo.
 - The base holds the shared state: `World` and the entity types. A segment that needs a new field
   adds it to `World` and gives it a start value in `emptyWorld`. A segment writes a record with
   `{ ...x, field: value }`, so a new field does not break the other segments.
