@@ -8,6 +8,7 @@ cd "$(dirname "$0")"
 # Each spec as <file>:<main module>. A new segment adds its line.
 SPECS=(
   base.qnt:base_machine
+  ask_resume.qnt:ask_resume
 )
 
 mode=${1:-test}
