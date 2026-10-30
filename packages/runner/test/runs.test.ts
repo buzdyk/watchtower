@@ -1631,6 +1631,9 @@ describe("handoff runs that the runner queues", () => {
       }),
     );
   const queued = (fake: ReturnType<typeof setup>["fake"]) => fake.runs.create.mock.calls.filter(([i]) => i.kind === "handoff");
+  // A merge run after the dev run: the claim gives it, and the watch lists it with the status of its end.
+  const mergeRun = (over: Partial<Run> = {}) => run({ id: "run2", kind: "merge", ...over });
+  const mergeEnded = (over: Partial<Run> = {}) => mergeRun({ status: "done", createdAt: later, updatedAt: later, ...over });
 
   it("queue a handoff run on the watch after an implementation run ends done with a PR, which runs in the worktree and on the branch of the issue", async () => {
     const lines: string[] = [];
@@ -1702,9 +1705,9 @@ describe("handoff runs that the runner queues", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
     expect(queued(fake)).toHaveLength(1);
 
-    afterDev(fake, [run({ id: "run2", kind: "merge", status: "done", createdAt: later, updatedAt: later })]);
+    afterDev(fake, [mergeEnded()]);
     linear.getIssue.mockResolvedValue(issue({ status: "In Review" }));
-    fake.runs.claim.mockResolvedValueOnce(run({ id: "run2", kind: "merge" }));
+    fake.runs.claim.mockResolvedValueOnce(mergeRun());
     fake.runs.create.mockResolvedValueOnce(run({ id: "run9", kind: "handoff", status: "queued" }));
     await runner.claim();
     await runner.idle();
@@ -1716,56 +1719,65 @@ describe("handoff runs that the runner queues", () => {
   });
 
   it("queue no handoff run after a merge run that ends done when the PR has a handoff run", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "merge" })], found: issue({ status: "In Review" }) });
-    afterDev(fake, [run({ id: "run0", kind: "handoff", status: "done", createdAt: later, updatedAt: later })]);
+    const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }) });
+    afterDev(fake, [
+      run({ id: "run2", kind: "handoff", status: "done", createdAt: later, updatedAt: later }),
+      mergeEnded({ id: "run3" }),
+    ]);
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done" }]);
     expect(queued(fake)).toEqual([]);
   });
 
   it("queue no handoff run after a merge run that ends done when a handoff run of the PR failed", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "merge" })], found: issue({ status: "In Review" }) });
-    afterDev(fake, [run({ id: "run0", kind: "handoff", status: "failed", createdAt: later, updatedAt: later })]);
+    const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Review" }) });
+    afterDev(fake, [
+      run({ id: "run2", kind: "handoff", status: "failed", createdAt: later, updatedAt: later }),
+      mergeEnded({ id: "run3" }),
+    ]);
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done" }]);
     expect(queued(fake)).toEqual([]);
   });
 
   it("queue no handoff run after a merge run that ends done when the dev run of the PR failed", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "merge" })], found: issue({ status: "In Progress" }) });
+    const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Progress" }) });
     // A later dev run on the same PR failed.
-    afterDev(fake, [run({ id: "run0", kind: "implementation", status: "failed", prUrl, createdAt: later, updatedAt: later })]);
+    afterDev(fake, [
+      run({ id: "run2", kind: "implementation", status: "failed", prUrl, createdAt: later, updatedAt: later }),
+      mergeEnded({ id: "run3" }),
+    ]);
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done" }]);
     expect(queued(fake)).toEqual([]);
   });
 
   it("queue no handoff run after a merge run that ends done when the last dev run ended done with another PR", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "merge" })], found: issue({ status: "In Review" }) });
+    const { fake, runner, runUpdates } = setup({ queue: [mergeRun()], found: issue({ status: "In Review" }) });
     // The user linked the PR of the watch after the dev run, which opened pull/8.
     fake.watches.get.mockImplementation(async (id: string) =>
       watchWithRuns({
         id,
         prUrl,
         prOpenedAt: at,
-        runs: [run({ kind: "implementation", status: "done", prUrl: "https://github.com/buzdyk/watchtower/pull/8" })],
+        runs: [run({ kind: "implementation", status: "done", prUrl: "https://github.com/buzdyk/watchtower/pull/8" }), mergeEnded()],
       }),
     );
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run2", { status: "done" }]);
     expect(queued(fake)).toEqual([]);
   });
 
   it("queue no handoff run after a merge run that ends done when the last dev run ended done with no PR", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [run({ id: "run3", kind: "merge" })], found: issue({ status: "In Progress" }) });
+    const { fake, runner, runUpdates } = setup({ queue: [mergeRun({ id: "run3" })], found: issue({ status: "In Progress" }) });
     // A later dev run handed back with no open_pr, and the user then moved the issue out of Scoping.
     afterDev(fake, [
       run({ id: "run2", kind: "implementation", status: "done", prUrl: null, createdAt: later, updatedAt: later }),
-      run({ id: "run3", kind: "merge", status: "done", createdAt: later, updatedAt: later }),
+      mergeEnded({ id: "run3" }),
     ]);
     await runner.claim();
     await runner.idle();
@@ -1774,40 +1786,45 @@ describe("handoff runs that the runner queues", () => {
   });
 
   it("queue no handoff run after a merge run that ends done when the issue is in Scoping", async () => {
-    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "merge" })], found: issue({ status: "Scoping" }) });
-    afterDev(fake);
+    const { fake, runner, runUpdates } = setup({ queue: [mergeRun()], found: issue({ status: "Scoping" }) });
+    afterDev(fake, [mergeEnded()]);
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run2", { status: "done" }]);
     expect(queued(fake)).toEqual([]);
   });
 
   it("queue no handoff run after a merge run that ends done with handoffAfterDev manual, or after its PR merged", async () => {
     for (const [handoffAfterDev, prMergedAt] of [["manual", null], ["auto", later]] as const) {
-      const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "merge" })], found: issue({ status: "In Review" }), handoffAfterDev });
+      const { fake, runner, runUpdates } = setup({ queue: [mergeRun()], found: issue({ status: "In Review" }), handoffAfterDev });
       fake.watches.get.mockResolvedValue(
-        watchWithRuns({ prUrl, prOpenedAt: at, prMergedAt, runs: [run({ kind: "implementation", status: "done", prUrl })] }),
+        watchWithRuns({
+          prUrl,
+          prOpenedAt: at,
+          prMergedAt,
+          runs: [run({ kind: "implementation", status: "done", prUrl }), mergeEnded()],
+        }),
       );
       await runner.claim();
       await runner.idle();
-      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+      expect(runUpdates().at(-1)).toEqual(["run2", { status: "done" }]);
       expect(queued(fake)).toEqual([]);
     }
   });
 
   it("queue no handoff run after a merge run that fails", async () => {
     const { fake, runner, runUpdates } = setup({
-      queue: [run({ kind: "merge" })],
+      queue: [mergeRun()],
       found: issue({ status: "In Review" }),
       script: async function* () {
         yield init("sdk-1");
         yield result({ subtype: "error_during_execution", is_error: true });
       },
     });
-    afterDev(fake);
+    afterDev(fake, [mergeEnded({ status: "failed" })]);
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)?.[1]).toMatchObject({ status: "failed" });
+    expect(runUpdates().at(-1)).toEqual(["run2", expect.objectContaining({ status: "failed" })]);
     expect(queued(fake)).toEqual([]);
   });
 
