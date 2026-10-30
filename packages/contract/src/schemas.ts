@@ -562,6 +562,10 @@ export const SCOPED_STATUS = "Todo";
 // The Linear statuses in which a dev run can start: the issue has passed scoping, or an earlier dev run started on it.
 export const DEV_STATUSES: readonly string[] = [SCOPED_STATUS, "In Progress"];
 
+// The Linear statuses of an issue that waits for work. A new issue in one of them becomes a sighting (ADR 0003),
+// and Dev on the sighting starts a dev run on it, also from Backlog or Scoping.
+export const WAITING_STATUSES: readonly string[] = ["Backlog", "Scoping", SCOPED_STATUS];
+
 // The body of POST /watches/:id/issue: the Linear issue of a watch that started without one.
 export const LinkWatch = z.object({ issue: IssueKey });
 
@@ -1227,7 +1231,7 @@ export const Sighting = z.object({
 });
 
 // Scope starts a watch on the issue with a scoping run, and dev with a dev run. A dev run needs the issue in
-// SCOPED_STATUS. Dismiss takes the sighting out of the inbox and starts nothing.
+// WAITING_STATUSES. Dismiss takes the sighting out of the inbox and starts nothing.
 export const SightingAction = z.enum(["dismiss", "scope", "dev"]);
 
 // The message of a decision is optional. A blank message is stored as null.
