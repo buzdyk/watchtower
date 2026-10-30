@@ -1,11 +1,28 @@
 import { useState } from "react";
 import { useClient } from "../client.tsx";
 import { ItemChip, ProcessDiagram, type Selection } from "../components/ProcessDiagram.tsx";
-import { apiNames, isLiveOnly, liveItems, MACHINES, movesFrom, type Machine, type ProcessData, type ProcessItem } from "../processMap.ts";
+import {
+  apiGap,
+  apiNames,
+  isLiveOnly,
+  liveItems,
+  MACHINES,
+  movesFrom,
+  notesOf,
+  type Machine,
+  type MachineId,
+  type ProcessData,
+  type ProcessItem,
+} from "../processMap.ts";
 import { topicsOf } from "../topics.ts";
 import { useLive } from "../useLive.ts";
 
-// The status machines of the Quint specs, with the live runs, issues and sightings in their states (WT-43). The
+// What a machine shows, when the page needs to say more than its states.
+const ABOUT: Partial<Record<MachineId, string>> = {
+  pr: "The PR of each watch that is not done, with the kind and the status of the newest run of the watch. The api state of a PR comes from the watch: open when it has a PR and no merge, merged when the runner saw the merge. The api does not store a PR that closed with no merge: PrClosed shows no live watch, and the watch of a closed PR shows in PrOpen.",
+};
+
+// The status machines of the Quint specs, with the live runs, issues, sightings and PRs in their states (WT-43). The
 // desktop shows a diagram of each machine, and a click on a state lists its entities and the moves from it. The
 // phone shows a list of each machine, by state.
 export function ProcessPage() {
@@ -26,13 +43,13 @@ export function ProcessPage() {
         Process
       </h1>
       <p className="process-intro">
-        The status machines of the Quint specs in <code>specs/quint</code>, with the live runs, issues and sightings in
-        their states. A live state that the spec does not have shows in red.
+        The status machines of the Quint specs in <code>specs/quint</code>, with the live runs, issues, sightings and PRs
+        in their states. A live state that the spec does not have shows in red.
       </p>
       <p className="process-intro">
         Live: the newest run of each watch that is not done, each issue that is not closed, each closed issue with a watch
-        that is not done or with an open sighting, the newest sighting of each of these issues, and each open sighting. A
-        state marked “live only” shows only these. The other entities in it, for example the issues that closed with
+        that is not done or with an open sighting, the newest sighting of each of these issues, each open sighting, and the
+        PR of each watch that is not done. A state marked “live only” shows only these. The other entities in it, for example the issues that closed with
         their watch, do not show.
       </p>
       {state.loading && (
@@ -54,6 +71,7 @@ export function ProcessPage() {
               <h2 id={`process-${machine.id}`}>
                 {machine.title} <span className="process-spec">{machine.spec}</span>
               </h2>
+              {ABOUT[machine.id] && <p className="process-about">{ABOUT[machine.id]}</p>}
               <div className="process-diagram">
                 <ProcessDiagram
                   machine={machine}
@@ -75,7 +93,11 @@ export function ProcessPage() {
 // The spec name of a state, then its names in the api and the live-only mark, for example "IssueDone · Done · live
 // only".
 function StateName({ machine, state }: { machine: Machine; state: string }) {
-  const sub = [...apiNames(machine, state), ...(isLiveOnly(machine, state) ? ["live only"] : [])];
+  const sub = [
+    ...apiNames(machine, state),
+    ...(apiGap(machine, state) !== null ? ["not in the api"] : []),
+    ...(isLiveOnly(machine, state) ? ["live only"] : []),
+  ];
   return (
     <>
       {state}
@@ -119,6 +141,30 @@ function NextMoves({ machine, state }: { machine: Machine; state: string | null 
   );
 }
 
+// What the api does not store of a state.
+function ApiGap({ machine, state }: { machine: Machine; state: string | null }) {
+  const gap = state === null ? null : apiGap(machine, state);
+  return gap && <p className="process-gap">{gap}</p>;
+}
+
+// The steps that keep the state: the steps of the spec that do not change it.
+function StateNotes({ machine, state }: { machine: Machine; state: string | null }) {
+  const notes = state === null ? [] : notesOf(machine, state);
+  if (state === null || notes.length === 0) return null;
+  return (
+    <>
+      <h4>Keeps the state</h4>
+      <ul className="process-next" aria-label={`Steps that keep ${state}`}>
+        {notes.map((n) => (
+          <li key={n.name}>
+            <code>{n.name}</code>: {n.what}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 function ItemList({ items }: { items: ProcessItem[] }) {
   if (items.length === 0) return <p className="state">No live entity in this state.</p>;
   return (
@@ -143,8 +189,10 @@ function StateDetail({ machine, state, items }: { machine: Machine; state: strin
         {machine.title}: {state === null ? name : <StateName machine={machine} state={state} />}
       </h3>
       <ItemList items={items} />
+      <ApiGap machine={machine} state={state} />
       <h4>Next</h4>
       <NextMoves machine={machine} state={state} />
+      <StateNotes machine={machine} state={state} />
     </section>
   );
 }
@@ -164,7 +212,9 @@ function StateList({ machine, items }: { machine: Machine; items: ProcessItem[] 
               <StateName machine={machine} state={state} /> <span className="process-node-count">{list.length}</span>
             </h3>
             {list.length > 0 && <ItemList items={list} />}
+            <ApiGap machine={machine} state={state} />
             <NextMoves machine={machine} state={state} />
+            <StateNotes machine={machine} state={state} />
           </li>
         );
       })}

@@ -1,7 +1,25 @@
-import { CLOSED_STATUSES, RunStatus, SightingStatus, WAITING_STATUSES } from "@watchtower/contract";
+import { CLOSED_STATUSES, RunKind, RunStatus, SightingStatus, WAITING_STATUSES } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { inProgressWatch, issue, run, sighting } from "./test/fixtures.ts";
-import { apiNames, ISSUE_STATES, LIVE_ONLY, liveItems, MACHINES, movesFrom, RUN_STATES, SIGHTING_STATES, specState, type Machine, type MachineId } from "./processMap.ts";
+import {
+  API_GAPS,
+  apiGap,
+  apiNames,
+  ISSUE_STATES,
+  kindName,
+  LIVE_ONLY,
+  liveItems,
+  MACHINES,
+  movesFrom,
+  notesOf,
+  PR_STATES,
+  prState,
+  RUN_STATES,
+  SIGHTING_STATES,
+  specState,
+  type Machine,
+  type MachineId,
+} from "./processMap.ts";
 
 const machine = (id: MachineId): Machine => {
   const m = MACHINES.find((x) => x.id === id);
@@ -10,17 +28,32 @@ const machine = (id: MachineId): Machine => {
 };
 
 describe("the process map", () => {
-  it("has the run, issue and sighting machines of the specs", () => {
+  it("has the run, issue, sighting and PR machines of the specs", () => {
     expect(MACHINES.map((m) => [m.id, m.spec])).toEqual([
       ["run", "base.qnt"],
       ["issue", "issue.qnt"],
       ["sighting", "issue.qnt"],
+      ["pr", "pr.qnt"],
     ]);
     for (const m of MACHINES) {
       expect(m.states).toContain(m.initial);
-      // Each move goes between two states of its machine.
+      // Each move goes between two states of its machine, and each note is on a state of its machine.
       for (const move of m.moves) expect([m.states.includes(move.from), m.states.includes(move.to)]).toEqual([true, true]);
+      for (const note of m.notes) expect(m.states).toContain(note.state);
     }
+  });
+
+  it("gives the PR stage steps that do not change the PR as notes of a state, not as moves", () => {
+    const pr = machine("pr");
+    expect(notesOf(pr, "PrOpen").map((n) => n.name)).toEqual(["queueHandoff", "startHandoff", "mainMoves", "queueMerge", "endRun"]);
+    expect(notesOf(pr, "PrMerged").map((n) => n.name)).toEqual(["checkMerged"]);
+    expect(pr.moves.map((m) => `${m.name}: ${m.from}>${m.to}`)).toEqual([
+      "devDone: NoPr>PrOpen",
+      "mergePr: PrOpen>PrMerged",
+      "closePr: PrOpen>PrClosed",
+      "devDone: PrMerged>PrOpen",
+      "devDone: PrClosed>PrOpen",
+    ]);
   });
 
   it("lists the next moves of a state", () => {
@@ -38,6 +71,7 @@ describe("the process map", () => {
     ["run", RUN_STATES],
     ["issue", ISSUE_STATES],
     ["sighting", SIGHTING_STATES],
+    ["pr", PR_STATES],
   ] as const)("maps the %s states of the api to states of the spec", (id, states) => {
     const m = machine(id);
     for (const state of Object.values(states)) {
@@ -63,6 +97,33 @@ describe("the process map", () => {
     // A closed status that the spec does not have, a status of another workflow, and a name of the spec.
     expect(CLOSED_STATUSES).toContain("Duplicate");
     for (const s of ["Duplicate", "Released", "Triage", "InScoping", "toString", ""]) expect(specState(m, s)).toBeNull();
+  });
+});
+
+describe("the PR of a watch", () => {
+  const url = "https://github.com/buzdyk/watchtower/pull/7";
+  it("is open with a PR URL and no merge, merged when the runner saw the merge, and none with no PR", () => {
+    expect(prState({ prUrl: null, prMergedAt: null })).toBeNull();
+    expect(prState({ prUrl: url, prMergedAt: null })).toBe("open");
+    expect(prState({ prUrl: url, prMergedAt: "2026-10-21T00:00:00.000Z" })).toBe("merged");
+    expect(["open", "merged"].map((s) => specState(machine("pr"), s))).toEqual(["PrOpen", "PrMerged"]);
+  });
+
+  it("says that the api does not store a closed PR, and that each other state is in the api", () => {
+    const pr = machine("pr");
+    expect(apiGap(pr, "PrClosed")).toMatch(/does not store a PR that closed with no merge/);
+    expect(apiNames(pr, "PrClosed")).toEqual([]);
+    for (const s of ["PrOpen", "PrMerged"]) expect(apiGap(pr, s)).toBeNull();
+    // A gap names a state of the spec that no api state maps to.
+    for (const [id, gaps] of Object.entries(API_GAPS))
+      for (const s of Object.keys(gaps)) expect([machine(id as MachineId).states.includes(s), apiNames(machine(id as MachineId), s)]).toEqual([true, []]);
+  });
+});
+
+describe("the kind of a run", () => {
+  it("names each run kind of the contract, with dev for an implementation run", () => {
+    expect(RunKind.options.map((kind) => kindName({ kind }))).toEqual(["scoping", "dev", "review", "handoff", "merge", "chat", "ops"]);
+    expect(kindName({ kind: null })).toBe("run");
   });
 });
 
@@ -92,8 +153,47 @@ describe("the live items", () => {
       sightings: [],
     });
     expect(items.run).toEqual([
-      { id: "r2", label: "Chat", to: "/watches/w2", title: "Look at the logs", apiState: "done", state: "Done", note: null },
-      { id: "r1", label: "WT-12", to: "/watches/w1", title: "Sync the issues", apiState: "waiting", state: "Waiting", note: "1 open question" },
+      { id: "r2", label: "Chat", detail: "chat", to: "/watches/w2", title: "Look at the logs", apiState: "done", state: "Done", note: null },
+      { id: "r1", label: "WT-12", detail: "scoping", to: "/watches/w1", title: "Sync the issues", apiState: "waiting", state: "Waiting", note: "1 open question" },
+    ]);
+  });
+
+  it("gives each run its kind, and an ops run with no issue the label Ops", () => {
+    const items = liveItems(MACHINES, {
+      watches: [
+        inProgressWatch({ id: "w1", issue: "WT-12", latestRun: run({ id: "r1", kind: "handoff" }) }),
+        inProgressWatch({ id: "w2", issue: "WT-13", latestRun: run({ id: "r2", kind: "implementation" }) }),
+        inProgressWatch({ id: "w3", issue: null, latestRun: run({ id: "r3", kind: "ops", issue: null }) }),
+        inProgressWatch({ id: "w4", issue: "WT-14", latestRun: run({ id: "r4", kind: null }) }),
+      ],
+      issues: [],
+      sightings: [],
+    });
+    expect(items.run.map((i) => `${i.label} · ${i.detail}`)).toEqual(["Ops · ops", "WT-12 · handoff", "WT-13 · dev", "WT-14 · run"]);
+  });
+
+  it("puts the PR of each open watch with a PR in its state, with the kind and the status of the newest run", () => {
+    const url = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
+    const items = liveItems(MACHINES, {
+      watches: [
+        inProgressWatch({ id: "w1", issue: "WT-12", prUrl: url(1), latestRun: run({ id: "r1", kind: "handoff", status: "running" }) }),
+        inProgressWatch({
+          id: "w2",
+          issue: "WT-13",
+          prUrl: url(2),
+          prMergedAt: "2026-10-21T00:00:00.000Z",
+          latestRun: run({ id: "r2", kind: "merge", status: "done" }),
+        }),
+        inProgressWatch({ id: "w3", issue: "WT-14", prUrl: null, latestRun: run({ id: "r3", kind: "implementation" }) }),
+        inProgressWatch({ id: "w4", issue: "WT-15", prUrl: url(4), latestRun: null }),
+      ],
+      issues: [],
+      sightings: [],
+    });
+    expect(items.pr.map((i) => [i.label, i.detail, i.apiState, i.state, i.to])).toEqual([
+      ["WT-12", "handoff running", "open", "PrOpen", "/watches/w1"],
+      ["WT-13", "merge done", "merged", "PrMerged", "/watches/w2"],
+      ["WT-15", "no run", "open", "PrOpen", "/watches/w4"],
     ]);
   });
 
