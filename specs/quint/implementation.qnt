@@ -48,7 +48,8 @@ module implementation {
 
   var w: World
 
-  action init = w' = emptyWorld
+  // Each issue is in Todo in Linear, and the issue store does not have it yet.
+  action init = w' = { ...emptyWorld, issues: ISSUES.mapBy(_ => { ...noIssue, linear: Todo }) }
 
   // The watches with an issue. Watch 1 is a chat.
   pure val DEV_WATCHES = Set(2, 3, 4)
@@ -68,7 +69,7 @@ module implementation {
   pure def activeOfIssue(x: World, i: int): Set[int] = issueRuns(i).filter(r => isActive(x.runs.get(r).status))
 
   def at(r: int): Run = w.runs.get(r)
-  def issue(i: int): IssueStatus = w.issues.get(i)
+  def issue(i: int): IssueStatus = w.issues.get(i).linear
   def isDev(r: int): bool = at(r).kind == Implementation and at(r).status != NoRun
   // A turn of the agent of a dev run that did not hand back. A hand back stops the turn.
   def inDevTurn(r: int): bool = at(r).inTurn and at(r).kind == Implementation and not(at(r).turnHandedBack)
@@ -97,7 +98,7 @@ module implementation {
 
   // --- Writes ------------------------------------------------------------------------------------
 
-  pure def setIssue(x: World, i: int, s: IssueStatus): World = { ...x, issues: x.issues.set(i, s) }
+  pure def setIssue(x: World, i: int, s: IssueStatus): World = { ...x, issues: x.issues.setBy(i, y => { ...y, linear: s }) }
 
   // --- The api -----------------------------------------------------------------------------------
 
@@ -109,7 +110,7 @@ module implementation {
     activeOfIssue(w, issueOf.get(watch)).size() == 0,
   }
   // requireDevStatus reads the issue store, not Linear.
-  def canStartDev(watch: int): bool = canInsert(watch) and DEV_STATUSES.contains(w.issueCopy.get(issueOf.get(watch)))
+  def canStartDev(watch: int): bool = canInsert(watch) and DEV_STATUSES.contains(w.issues.get(issueOf.get(watch)).cache)
 
   pure def queue(x: World, r: int, kind: RunKind): World =
     setRun(x, r, _ => { ...noRun, status: Queued, kind: kind, createdAt: x.clock })
@@ -181,7 +182,7 @@ module implementation {
     else if (x.heldBy != Set() and w.lastSync <= x.updatedAt) x.heldBy
     // Only the Dev link of an extraction (segment 5) queues a dev run on an issue that the copy does not
     // have. In this segment, the branch is not reachable.
-    else if (w.issueCopy.get(runIssue(r)) == Unsynced) x.heldBy
+    else if (w.issues.get(runIssue(r)).cache == NoIssue) x.heldBy
     else copyOrder(r)._2
   }
   action holdCheck(r: int): bool = all {
@@ -192,14 +193,14 @@ module implementation {
   }
 
   action sync: bool = all {
-    w' = { ...w, issueCopy: w.issues, blockerCopy: BLOCKERS.mapBy(b => w.blockers.get(b).open), lastSync: w.clock }.tick(),
+    w' = { ...w, issues: ISSUES.mapBy(i => { ...w.issues.get(i), cache: w.issues.get(i).linear }), blockerCopy: BLOCKERS.mapBy(b => w.blockers.get(b).open), lastSync: w.clock }.tick(),
   }
 
   // --- Linear and GitHub -------------------------------------------------------------------------
 
   // The user moves the issue in Linear.
   action moveIssue(i: int, s: IssueStatus): bool = all {
-    s != Unsynced,
+    s != NoIssue,
     w' = setIssue(w, i, s).tick(),
   }
 
@@ -304,7 +305,7 @@ module implementation {
     nondet ok = Bool.oneOf()
     nondet err = Bool.oneOf()
     nondet s = Set(Done, Failed).oneOf()
-    nondet st = Set(Backlog, InScoping, Todo, InProgress, InReview, Closed).oneOf()
+    nondet st = Set(Backlog, InScoping, Todo, InProgress, InReview, IssueDone, IssueCanceled).oneOf()
     nondet v = Set({ open: true, branch: true }, { open: true, branch: false }, { open: false, branch: true }, { open: false, branch: false }).oneOf()
     nondet branch = Set(MAIN, 1, 2).oneOf()
     any {

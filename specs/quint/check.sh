@@ -13,6 +13,7 @@ SPECS=(
   pr.qnt:pr
   implementation.qnt:implementation
   extractions.qnt:extractions
+  issue.qnt:issue
 )
 
 mode=${1:-test}

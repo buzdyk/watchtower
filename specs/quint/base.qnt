@@ -3,9 +3,10 @@
 // Models: watches, runs, questions and wakeups, with the run statuses of the contract
 // (packages/contract/src/schemas.ts: RunStatus, RunKind, QuestionStatus, WakeupReason).
 // Also the runner and supervisor processes, the runner lease, the pull request of each watch, the
-// commit of main, and the dev-run fields and the blockers (segment 4).
-// Leaves out: text, messages, extractions, drafts, asks. A later segment adds
-// the fields that it needs to World, and emptyWorld gives them a start value.
+// commit of main, the dev-run fields and the blockers (segment 4), the extractions (segment 5), and the
+// issues, sightings, drafts and waiting messages (segment 6).
+// Leaves out: text and asks. A segment adds the fields that it needs to World, in a block with its
+// name, and emptyWorld gives them a start value.
 // Maps to the code: a world is the store of the api (packages/api/src/db/schema.ts). An id set is
 // small and fixed: an entity that does not exist yet has the status NoRun or NoQuestion.
 module base {
@@ -107,6 +108,10 @@ module base {
     // Checks: the claim took the run while it was held, and the run started while Linear held it.
     claimedHeld: bool,
     startedHeld: bool,
+    // --- Segment 6 (issues and sightings) ---
+    // createdAt and session above are also of segment 6.
+    // A chat-reply turn on a waiting run: the run waits again after the turn (keepWaiting in runner.ts).
+    keepWaiting: bool,
   }
 
   type Question = {
@@ -148,6 +153,46 @@ module base {
     delivered: Set[int],
   }
 
+  // --- Segment 6 (issues and sightings) ---
+  // The issue ids, the Linear statuses (ADR 0003), and the sighting of an issue (packages/api/src/db/schema.ts:
+  // issues, sightings, sighting_hints, drafts). NoIssue: Linear has no such issue yet, or the store has no row.
+  pure val ISSUES = Set(1, 2)
+  type IssueStatus = NoIssue | Backlog | InScoping | Todo | InProgress | InReview | IssueDone | IssueCanceled
+  type SightingStatus = NoSighting | SightingOpen | Watched | Dismissed
+  type Hint = NoHint | HintDev | HintScoping
+  type SightingAction = NoSightingAction | Scope | Dev | Dismiss
+
+  type Issue = {
+    // The status in Linear, and the status in the issue store of the api (the sync copies it).
+    linear: IssueStatus,
+    cache: IssueStatus,
+    // The current sighting of the issue. A delete of an open sighting gives NoSighting.
+    sighting: SightingStatus,
+    // Jev's hint for the current version of the issue.
+    hint: Hint,
+    decision: SightingAction,
+    decidedBy: Answerer,
+    // The hint at the decision.
+    decidedHint: Hint,
+    // The watches that the current sighting started.
+    starts: int,
+    // The draft of the issue as the root (ADR 0008): the run that holds it, 0 for none.
+    draftRun: int,
+    // The draft has the spec of the root (a doc of the root).
+    spec: bool,
+    // The run of the scoping-complete wakeup that waits for the runner, 0 for none.
+    publishing: int,
+    // completedAt of the draft.
+    published: bool,
+    // The publish moved the issue to Todo while a question of the issue was open.
+    movedWithOpen: bool,
+  }
+
+  pure val noIssue: Issue = {
+    linear: NoIssue, cache: NoIssue, sighting: NoSighting, hint: NoHint, decision: NoSightingAction, decidedBy: Nobody,
+    decidedHint: NoHint, starts: 0, draftRun: 0, spec: false, publishing: 0, published: false, movedWithOpen: false,
+  }
+
   type World = {
     watchDone: int -> bool,
     runs: int -> Run,
@@ -164,9 +209,6 @@ module base {
     // A counter that orders the events, for the witnesses.
     clock: int,
     // --- Segment 4 (implementation) ---
-    // The Linear status of each issue, and its copy in the issue store of the api.
-    issues: int -> IssueStatus,
-    issueCopy: int -> IssueStatus,
     // The blockers in Linear and on origin, and in the copy: open or not.
     blockers: int -> Blocker,
     blockerCopy: int -> bool,
@@ -184,6 +226,17 @@ module base {
     // WATCHTOWER_EXTRACTION_AUTO=1: the api does the action of the Jev hint.
     extractionAuto: bool,
     // --- End of segment 5 ---
+    // --- Segment 6 (issues and sightings) ---
+    // The issues: the Linear status, the copy in the issue store of the api, and the sighting. Segment 4
+    // reads the status and the copy.
+    issues: int -> Issue,
+    // A watch that started, and the issue of the watch, 0 for none.
+    watchStarted: int -> bool,
+    watchIssue: int -> int,
+    // A user message of the watch has no chat-reply wakeup that waits or that the agent read.
+    msgWaits: int -> bool,
+    // The runs whose claim started a turn while Linear had their issue Done or Canceled.
+    startsOnClosed: Set[int],
   }
 
   pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false, turnBy: 0, updatedAt: 0, baseSha: 0, forPr: 0,
@@ -191,6 +244,8 @@ module base {
     createdAt: 0, heldBy: Set(), base: 0, session: false, dirty: false, ahead: false, prUrl: false, prInto: 0,
     handedBack: false, pushed: Set(), chatBefore: NoRun, turnPr: NoCall, turnHandedBack: false,
     claimedHeld: false, startedHeld: false,
+    // --- Segment 6 (issues and sightings) ---
+    keepWaiting: false,
   }
   pure val noQuestion: Question = {
     runId: 0, status: NoQuestion, needsUser: false, deferred: false, answeredBy: Nobody, askedAt: 0, answeredAt: 0,
@@ -214,8 +269,6 @@ module base {
     usagePause: false,
     clock: 0,
     // --- Segment 4 (implementation) ---
-    issues: ISSUES.mapBy(_ => Todo),
-    issueCopy: ISSUES.mapBy(_ => Unsynced),
     blockers: BLOCKERS.mapBy(_ => { open: true, branch: false }),
     blockerCopy: BLOCKERS.mapBy(_ => true),
     lastSync: 0,
@@ -226,14 +279,17 @@ module base {
     fixTurns: Set(),
     extractionAuto: false,
     // --- End of segment 5 ---
+    // --- Segment 6 (issues and sightings) ---
+    issues: ISSUES.mapBy(_ => noIssue),
+    watchStarted: WATCHES.mapBy(_ => false),
+    watchIssue: WATCHES.mapBy(_ => 0),
+    msgWaits: WATCHES.mapBy(_ => false),
+    startsOnClosed: Set(),
   }
 
   // --- Segment 4 (implementation) ---
-  // The issues of the dev runs, and the blockers of the issues: other issues in Linear.
-  pure val ISSUES = Set(1, 2)
+  // The blockers of the issues: other issues in Linear. The issues and their status are of segment 6.
   pure val BLOCKERS = Set(1, 2, 3)
-  // The Linear status of an issue. Unsynced: the issue store of the api does not have the issue.
-  type IssueStatus = Unsynced | Backlog | InScoping | Todo | InProgress | InReview | Closed
   // The result of the last open_pr call of a turn (tools.pr() in packages/runner/src/tools.ts).
   type PrCall = NoCall | PrOk | PrError
   // A blocker ("blocked by" in Linear): open in Linear, and origin has the branch of its last dev run.
