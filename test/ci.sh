@@ -99,4 +99,9 @@ check "the prose-lint step fails when git diff fails" \
 check "the prose-lint step cannot fail the job" 'grep -qx "        continue-on-error: true" <<<"$prose_step"'
 check "the prose-lint step keeps its exit code in the log: no || true" '! grep -q "|| *true" <<<"$prose_step"'
 
+# setup-node before pnpm/action-setup: the VM of the self-hosted runner has no node, and the
+# install script of pnpm/action-setup calls node.
+check "node is set up before pnpm/action-setup" \
+  'node=$(grep -n "^      - uses: actions/setup-node@" .github/workflows/ci.yml | head -n 1 | cut -d: -f1); pnpm=$(grep -n "^      - uses: pnpm/action-setup@" .github/workflows/ci.yml | cut -d: -f1); [ -n "$node" ] && [ -n "$pnpm" ] && [ "$node" -lt "$pnpm" ]'
+
 [ "$fails" = 0 ] || { echo "$fails failed"; exit 1; }
