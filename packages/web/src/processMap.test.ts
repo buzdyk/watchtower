@@ -1,7 +1,7 @@
 import { CLOSED_STATUSES, RunStatus, SightingStatus, WAITING_STATUSES } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { inProgressWatch, issue, run, sighting } from "./test/fixtures.ts";
-import { ISSUE_STATES, liveItems, MACHINES, movesFrom, RUN_STATES, SIGHTING_STATES, specState, type Machine, type MachineId } from "./processMap.ts";
+import { apiNames, ISSUE_STATES, LIVE_ONLY, liveItems, MACHINES, movesFrom, RUN_STATES, SIGHTING_STATES, specState, type Machine, type MachineId } from "./processMap.ts";
 
 const machine = (id: MachineId): Machine => {
   const m = MACHINES.find((x) => x.id === id);
@@ -63,6 +63,20 @@ describe("the process map", () => {
     // A closed status that the spec does not have, a status of another workflow, and a name of the spec.
     expect(CLOSED_STATUSES).toContain("Duplicate");
     for (const s of ["Duplicate", "Released", "Triage", "InScoping", "toString", ""]) expect(specState(m, s)).toBeNull();
+  });
+});
+
+describe("the names of a state", () => {
+  it("gives the names of the api for a state of the spec, from the map", () => {
+    expect(apiNames(machine("issue"), "IssueDone")).toEqual(["Done"]);
+    expect(apiNames(machine("issue"), "InScoping")).toEqual(["Scoping"]);
+    expect(apiNames(machine("sighting"), "SightingOpen")).toEqual(["open"]);
+    expect(apiNames(machine("run"), "Interrupted")).toEqual(["interrupted"]);
+    expect(apiNames(machine("run"), "NoRun")).toEqual([]);
+  });
+
+  it("marks only states of the spec as live only", () => {
+    for (const [id, states] of Object.entries(LIVE_ONLY)) for (const s of states) expect(machine(id as MachineId).states).toContain(s);
   });
 });
 

@@ -56,6 +56,22 @@ export function specState(machine: Machine, apiState: string): string | null {
   return state !== undefined && machine.states.includes(state) && state !== machine.initial ? state : null;
 }
 
+// The names of the api for a state of the spec, for example ["Done"] for IssueDone. Empty for a state that no api
+// state maps to, for example the initial state.
+export const apiNames = (machine: Machine, state: string): string[] =>
+  Object.entries(STATES[machine.id])
+    .filter(([, spec]) => spec === state)
+    .map(([api]) => api);
+
+// The states that show only the live entities in them, not all the entities of the store: an entity stays in them
+// after its watch or its issue is over. See liveItems.
+export const LIVE_ONLY: Record<MachineId, readonly string[]> = {
+  run: ["Done", "Failed"],
+  issue: ["IssueDone", "IssueCanceled"],
+  sighting: ["Watched", "Dismissed"],
+};
+export const isLiveOnly = (machine: Machine, state: string): boolean => LIVE_ONLY[machine.id].includes(state);
+
 // The moves that can happen next from a state.
 export const movesFrom = (machine: Machine, state: string): Move[] => machine.moves.filter((m) => m.from === state);
 
