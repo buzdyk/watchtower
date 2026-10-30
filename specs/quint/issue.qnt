@@ -35,7 +35,8 @@
 //   saveSpec      save_draft of the root (PUT /drafts/:root/docs/:ref, requireOpenDraft).
 //   endTurn       run(): a turn that asked waits. A run that holds an open draft that is not out of date
 //                 waits for the publish, and autoPublish() calls Scoping complete when no message or answer
-//                 waits for a turn. Else the run ends done or failed.
+//                 waits for a turn. A turn with an error fails that run, and its draft stays open. Else the
+//                 run ends done or failed.
 //   complete      Scoping complete, POST /drafts/:root/complete: a spec of the root, no publish that waits,
 //                 not out of date (outdated: the issue is closed in the store, or a dev run on the issue
 //                 started after the run of the draft), and no open question of the issue.
@@ -181,9 +182,8 @@ module issue {
         ISSUE_WATCHES.contains(watch),
         not(w.watchStarted.get(watch)),
         free(watch, r),
-        // The decision counts as a start of this sighting, also when startWatch finds it not open.
         val z = startWatch(y, watch, r, i, if (a == Dev) Implementation else Scoping)
-        S1::w' = setIssue(z, i, x => { ...x, sighting: Watched, starts: iss(i).starts + 1 }).tick(),
+        S1::w' = z.tick(),
       },
     }
   }
@@ -352,9 +352,10 @@ module issue {
     val i = issueOf(r)
     all {
       x.inTurn,
-      if (x.asked or x.keepWaiting or drafting(r)) s == Waiting else Set(Done, Failed).contains(s),
+      // An error fails the turn before the check of the draft (turn() in runner.ts), but not after a question.
+      if (x.asked or x.keepWaiting) s == Waiting else if (drafting(r)) Set(Waiting, Failed).contains(s) else Set(Done, Failed).contains(s),
       val y = setRun(w, r, z => { ...z, status: s, inTurn: false, asked: false, keepWaiting: false })
-      val auto = not(x.asked) and not(x.keepWaiting) and drafting(r) and turnWakeups(r).size() == 0 and canComplete(i)
+      val auto = s == Waiting and not(x.asked) and not(x.keepWaiting) and drafting(r) and turnWakeups(r).size() == 0 and canComplete(i)
       S1::w' = (if (auto) setIssue(y, i, z => { ...z, publishing: r }) else y).tick(),
     }
   }
@@ -463,6 +464,8 @@ module issue {
     }
   })
 
+  // A run of an open draft waits with no question, and a run of an out-of-date draft waits for the overseer, so
+  // waitingHasReason of segment 1 is not in inv.
   val inv = and {
     baseRules(w),
     S1::openQuestionHasActiveRun,
@@ -561,7 +564,7 @@ module issue {
       .then(moveIssue(1, Backlog)).then(sync(1))
       .expect(and { inv, iss(1).sighting == SightingOpen, iss(1).hint == NoHint })
 
-  // A watch on an issue keeps the second watch, the decision and the link out. After Mark done, a new watch can start,
+  // A watch on an issue keeps the second watch and the link out. After Mark done, a new watch can start,
   // and the reopen of the first watch is refused.
   run oneOpenWatchTest =
     init
@@ -582,6 +585,16 @@ module issue {
       .then(claim(2)).then(endTurn(2, Waiting)).then(endWaiting(2)).then(markDone(2))
       .expect(and { inv, not(canDecide(ByUser, 1, Scope)), iss(1).starts == 1 })
 
+  // A turn with an error fails a run that holds a draft, and the draft stays open. Scoping complete still
+  // publishes, and the publish ends the failed run done.
+  run failedDraftPublishesTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1))
+      .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2)).then(saveSpec(2)).then(endTurn(2, Failed))
+      .expect(and { w.runs.get(2).status == Failed, draftOpen(1), canComplete(1) })
+      .then(complete(1)).then(publish(1))
+      .expect(and { inv, w.runs.get(2).status == Done, iss(1).published })
+
   // A link takes no closed issue.
   run linkClosedTest =
     init
@@ -589,8 +602,8 @@ module issue {
       .then(startChat(1))
       .expect(not(canLink(1, 1)))
 
-  // A scoping run that finds no work closes nothing: it has no spec, so it waits. The overseer closes the issue
-  // in Linear and ends the run. The watch is then done.
+  // A scoping run with no spec waits for the publish of its draft, and Scoping complete is refused. The overseer
+  // closes the issue in Linear and ends the run. The watch is then done.
   run noSpecWaitsTest =
     init
       .then(createIssue(1, InScoping)).then(sync(1))
