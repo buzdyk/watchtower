@@ -228,6 +228,7 @@ function implementationPrompt(issue: LinearIssue): string {
     "4. Make the change. Add tests for it. Do not build work outside the spec: call record_extraction for each piece of it.",
     "5. Run the tests. Fix what fails.",
     "6. Commit on the current branch with a clear message. Do not push. Do not change the branch.",
+    "   You have no GitHub token, so do not run git fetch. The runner fetches origin before each of your turns: origin/main is up to date at the start of the turn.",
     "7. Call open_pr with a title and a short body: what changed, and how you tested it.",
     `   ${OPEN_FINDING_LINE}`,
   ].join("\n");

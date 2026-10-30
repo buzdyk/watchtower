@@ -1084,6 +1084,9 @@ export function createRunner({
         ({ prompt, afterTurn } = await withChangedIssues(r.issue!, r.id, prompt));
       }
       const cwd = r.worktree ?? worktrees.root;
+      // The agent has no GitHub token (ADR 0012), so the runner fetches origin before each resume of an implementation
+      // run. The first turn gets fresh refs from the fetch of ensureWorktree.
+      if (r.kind === "implementation" && r.worktree) await fetchBeforeTurn(r.id, cwd);
       // The prompt has each wakeup, so a failed ack does not fail the turn: a later poll acks the wakeup and
       // starts no turn. The acks come before the answer logs, so that a resume that runs again does not log
       // an answer again.
@@ -2159,6 +2162,15 @@ export function createRunner({
 
   function fetchOrigin(cwd: string): Promise<void> {
     return inFetchQueue(() => github.fetch({ cwd }));
+  }
+
+  // A fetch that fails does not stop the turn: the agent works on the refs that it has.
+  async function fetchBeforeTurn(runId: string, cwd: string): Promise<void> {
+    try {
+      await fetchOrigin(cwd);
+    } catch (err) {
+      log(`run ${runId}: git fetch origin failed: ${masked(message(err), env)}. The turn starts on the refs that it has.`);
+    }
   }
 
   // make worktree fetches origin outside the queue of the fetches, so the runner fetches in the root through the

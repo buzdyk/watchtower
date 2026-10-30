@@ -1346,6 +1346,68 @@ describe("implementation runs", () => {
     expect(calls[0]!.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
   });
 
+  // The agent has no GitHub token (ADR 0012), so the runner fetches origin before each resume of an implementation run.
+  it("fetch origin in the worktree before the turn of a resumed implementation run", async () => {
+    const { fake, runner, github, calls, stored } = setup({
+      queue: [],
+      script: async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Merge origin/main, then go on." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w1", reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/wt" }]]);
+    // The fetch ends before the turn starts: the ack of the wakeup is at the start of the turn.
+    expect(github.fetch.mock.invocationCallOrder[0]).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("start the turn of a resumed implementation run when the fetch of origin fails, and log the error", async () => {
+    const log = vi.fn();
+    const { fake, runner, github, calls, stored } = setup({
+      log,
+      queue: [],
+      script: async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    github.fetch.mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(log).toHaveBeenCalledWith(
+      "run run1: git fetch origin failed: git fetch failed: fatal: unable to access. The turn starts on the refs that it has.",
+    );
+  });
+
+  it.each([
+    ["a chat", { kind: "chat" as const, issue: null, worktree: null }],
+    ["a scoping run", { kind: "scoping" as const, worktree: null }],
+  ])("not fetch origin before the turn of %s", async (_name, over) => {
+    const { fake, runner, github, calls, stored } = setup({
+      queue: [],
+      script: async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "done", ...over }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Go on." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(github.fetch).not.toHaveBeenCalled();
+  });
+
   it("leave a failed run failed, with its earlier error, after a chat turn that opens no PR", async () => {
     const { fake, runner, runUpdates, stored } = setup({
       queue: [],
