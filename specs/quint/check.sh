@@ -12,6 +12,7 @@ SPECS=(
   runner.qnt:runner
   pr.qnt:pr
   implementation.qnt:implementation
+  extractions.qnt:extractions
 )
 
 mode=${1:-test}
