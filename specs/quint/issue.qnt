@@ -1,0 +1,677 @@
+// Segment 6: the issue lifecycle and the sightings.
+//
+// Models: the Linear status of each issue (ADR 0003) and its copy in the issue store of the api. The sighting
+// of a new issue, Jev's hint, and the decision of the user or the overseer: scope, dev or dismiss. A watch
+// that starts with an issue, a chat that links an issue (ADR 0011, ADR 0019), and the runs that the user
+// starts in a watch. The draft of a scoping run (ADR 0008), Scoping complete, and the publish that moves the
+// issue to Todo. The questions and answers of segment 1. A user message to a watch, and Mark done of a chat
+// that gives the message back. The user moves an issue in Linear at any time, also while a run runs.
+// Leaves out: the text of an issue, its children and its blockers, the issues of the first sync (all issues
+// are sightable), a move of an issue to another team, the problems of a doc, a drift in Linear, the publish
+// steps one by one, a child draft, the runner processes (segment 2) and the PR (segment 3). An issue
+// moves to In Review or Done through moveIssue: in the code GitHub and the user move it.
+// Maps to the code:
+//   moveIssue     a person, the overseer or GitHub changes the status in Linear. The overseer closes an issue
+//                 this way (save_issue of the Linear MCP).
+//   sync          createSync() in packages/runner/src/sync.ts, then PUT /issues and sight()
+//                 (packages/api/src/routes/issues.ts, sightings.ts). An issue that waits for work (WAITING)
+//                 with no sighting and no watch gets an open sighting. An issue that does not wait for work
+//                 loses its open sighting. A new version of the issue has no hint.
+//   hint          createHints() in packages/runner/src/hints.ts, POST /sightings/:id/hints: only an open
+//                 sighting, one hint for each version of the issue.
+//   decide        POST /sightings/:id/decision: only an open sighting. Dismiss changes only the sighting. Dev
+//                 needs SCOPED_STATUS (Todo) in the store. Scope and dev call startWatch().
+//   createWatch   POST /watches (watches.ts): a dev run needs DEV_STATUSES (Todo or In Progress) in the store
+//                 (requireDevStatus). startWatch(): requireNoOpenWatch, and the open sighting becomes watched.
+//                 A scoping run has no check of the status.
+//   startChat     POST /watches with no issue: a chat.
+//   linkIssue     POST /watches/:id/issue (linkIssue): the issue is in the store and not closed, the watch is
+//                 not done, and no other watch on the issue is open. The open sighting becomes watched.
+//   startRun      POST /watches/:id/runs (startRun, insertRun and requireChatFits in runs.ts): a chat takes
+//                 only chat runs, also after the link. A dev run needs DEV_STATUSES in the store.
+//   claim         claim() and work() in packages/runner/src/runner.ts. A dev run reads the live status: not in
+//                 DEV_STATUSES fails the run, else the runner moves the issue to In Progress. A scoping run
+//                 opens the draft (POST /drafts/:root) and has no check of the status.
+//   saveSpec      save_draft of the root (PUT /drafts/:root/docs/:ref, requireOpenDraft).
+//   endTurn       run(): a turn that asked waits. A run that holds an open draft that is not out of date
+//                 waits for the publish, and autoPublish() calls Scoping complete when no message or answer
+//                 waits for a turn. Else the run ends done or failed.
+//   complete      Scoping complete, POST /drafts/:root/complete: a spec of the root, no publish that waits,
+//                 not out of date (outdated: the issue is closed in the store, or a dev run on the issue
+//                 started after the run of the draft), and no open question of the issue.
+//   publish       poll() and publish() in runner.ts, publishDraft() in packages/runner/src/publish.ts: no turn
+//                 of the run at the same time (exclusive). Another run took the draft, or an open question,
+//                 stops it. Else step 4 moves the issue to Todo from Backlog or Scoping, and step 5 ends the
+//                 run done and sets completedAt.
+//   endWaiting    the overseer ends a waiting run with no open question (PATCH /runs/:id), for example a
+//                 scoping run that closed its issue with no spec.
+//   sendMessage   POST /watches/:id/messages, addUserMessage() in packages/api/src/routes/messages.ts: a
+//                 chat-reply wakeup for the latest run when it has a session. Else the message waits, and
+//                 the session of the latest run wakes it (wakeForWaitingMessages).
+//   resumeChat    resume() in runner.ts with a chat-reply wakeup, and ackChat its ack at the start of the turn.
+//   markDone      markDone() and doneBlocker() in watches.ts: outside a chat, a message that waits blocks.
+//                 In a chat, closeWaits() acks each chat-reply and answer wakeup with delivered false, and
+//                 the message waits again.
+//   reopen        POST /watches/:id/reopen: requireNoOpenWatch.
+//   overseer      decides a sighting only with a hint, and as the hint says. It answers only a question that
+//                 does not need a person (segment 1).
+module issue {
+  import base.* from "./base"
+  import ask_resume as S1 from "./ask_resume"
+
+  val w = S1::w
+
+  action init = S1::w' = emptyWorld
+
+  // The watches with an issue. Watch 1 is the chat.
+  pure val ISSUE_WATCHES = Set(2, 3, 4)
+  // The statuses of an issue that waits for work (WAITING in sightings.ts).
+  pure val WAITING = Set(Backlog, InScoping, Todo)
+  // DEV_STATUSES and SCOPED_STATUS in packages/contract/src/schemas.ts.
+  pure val DEV_STATUSES = Set(Todo, InProgress)
+  pure def isClosed(s: IssueStatus): bool = s == IssueDone or s == IssueCanceled
+  pure val STATUSES = Set(Backlog, InScoping, Todo, InProgress, InReview, IssueDone, IssueCanceled)
+
+  // --- Reads -------------------------------------------------------------------------------------
+
+  def iss(i: int): Issue = w.issues.get(i)
+  def issueOf(r: int): int = w.watchIssue.get(runWatch.get(r))
+  def isOpen(watch: int): bool = w.watchStarted.get(watch) and not(w.watchDone.get(watch))
+  def watchesOf(i: int): Set[int] = WATCHES.filter(watch => w.watchStarted.get(watch) and w.watchIssue.get(watch) == i)
+  def openWatchesOf(i: int): Set[int] = watchesOf(i).filter(watch => not(w.watchDone.get(watch)))
+  def free(watch: int, r: int): bool = runWatch.get(r) == watch and w.runs.get(r).status == NoRun
+
+  // The open questions of the issue, from any run (questions.issue).
+  def openQuestionsOf(i: int): Set[int] =
+    QUESTIONS.filter(q => w.questions.get(q).status == Open and issueOf(w.questions.get(q).runId) == i)
+
+  // The latest run of the watch, 0 for none.
+  def latestRun(watch: int): int =
+    runsOf(watch).fold(0, (a, r) => if (runExists(w, r) and (a == 0 or w.runs.get(r).createdAt > w.runs.get(a).createdAt)) r else a)
+
+  // The wakeups of r that wait for a turn.
+  def turnWakeups(r: int): Set[Wakeup] =
+    pending(w).filter(k => k.runId == r and k.given == 0 and (k.reason == ChatReply or k.reason == QuestionAnswered))
+  def chatBatch(r: int): Set[Wakeup] = pending(w).filter(k => k.runId == r and k.reason == ChatReply and k.given == 0)
+
+  // messageWaits() in messages.ts.
+  def messageWaits(watch: int): bool =
+    w.msgWaits.get(watch) or pending(w).exists(k => k.reason == ChatReply and runWatch.get(k.runId) == watch)
+
+  // outdated() in drafts.ts.
+  def outdated(i: int): bool = or {
+    isClosed(iss(i).cache),
+    RUNS.exists(r => and {
+      issueOf(r) == i,
+      runExists(w, r),
+      w.runs.get(r).kind == Implementation,
+      w.runs.get(r).createdAt > w.runs.get(iss(i).draftRun).createdAt,
+    }),
+  }
+  def draftOpen(i: int): bool = iss(i).draftRun != 0 and not(iss(i).published)
+
+  // --- Writes ------------------------------------------------------------------------------------
+
+  pure def setIssue(x: World, i: int, f: Issue => Issue): World = { ...x, issues: x.issues.setBy(i, f) }
+
+  pure def queue(x: World, r: int, kind: RunKind): World =
+    setRun(x, r, _ => { ...noRun, status: Queued, kind: kind, createdAt: x.clock })
+
+  // A watch and its first run. The open sighting of the issue becomes watched.
+  pure def startWatch(x: World, watch: int, r: int, i: int, kind: RunKind): World = {
+    val y = { ...x, watchStarted: x.watchStarted.set(watch, true), watchIssue: x.watchIssue.set(watch, i) }
+    val z = if (i != 0 and x.issues.get(i).sighting == SightingOpen) setIssue(y, i, s => { ...s, sighting: Watched, starts: s.starts + 1 }) else y
+    queue(z, r, kind)
+  }
+
+  // --- Linear and the sync ------------------------------------------------------------------------
+
+  // A person creates the issue, or moves it to another status at any time.
+  action createIssue(i: int, s: IssueStatus): bool = all {
+    iss(i).linear == NoIssue,
+    WAITING.contains(s),
+    S1::w' = setIssue(w, i, x => { ...x, linear: s }).tick(),
+  }
+
+  action moveIssue(i: int, s: IssueStatus): bool = all {
+    iss(i).linear != NoIssue,
+    iss(i).linear != s,
+    STATUSES.contains(s),
+    S1::w' = setIssue(w, i, x => { ...x, linear: s }).tick(),
+  }
+
+  // The sync writes the issue when Linear has a newer version, then sight().
+  def sightNew(i: int): bool = WAITING.contains(iss(i).linear) and iss(i).sighting == NoSighting and watchesOf(i).size() == 0
+  action sync(i: int): bool = {
+    val x = iss(i)
+    all {
+      x.linear != NoIssue,
+      x.linear != x.cache,
+      val y = { ...x, cache: x.linear, hint: NoHint }
+      val z = if (not(WAITING.contains(x.linear)) and x.sighting == SightingOpen) { ...y, sighting: NoSighting }
+        else if (sightNew(i)) { ...y, sighting: SightingOpen, decision: NoSightingAction, decidedBy: Nobody, decidedHint: NoHint, starts: 0 }
+        else y
+      S1::w' = setIssue(w, i, _ => z).tick(),
+    }
+  }
+
+  action hint(i: int, h: Hint): bool = all {
+    iss(i).sighting == SightingOpen,
+    iss(i).hint == NoHint,
+    h != NoHint,
+    S1::w' = setIssue(w, i, x => { ...x, hint: h }).tick(),
+  }
+
+  // --- The user and the overseer ------------------------------------------------------------------
+
+  // The checks of POST /sightings/:id/decision, of startWatch, and the overseer's rule.
+  def canDecide(d: Answerer, i: int, a: SightingAction): bool = and {
+    iss(i).sighting == SightingOpen,
+    a != NoSightingAction,
+    a == Dev implies iss(i).cache == Todo,
+    a != Dismiss implies openWatchesOf(i).size() == 0,
+    d == ByUser or (iss(i).hint == HintDev and a == Dev) or (iss(i).hint == HintScoping and a == Scope),
+  }
+  action decide(d: Answerer, i: int, a: SightingAction, watch: int, r: int): bool = {
+    val y = setIssue(w, i, x => { ...x, decision: a, decidedBy: d, decidedHint: x.hint })
+    all {
+      canDecide(d, i, a),
+      if (a == Dismiss) S1::w' = setIssue(y, i, x => { ...x, sighting: Dismissed }).tick()
+      else all {
+        ISSUE_WATCHES.contains(watch),
+        not(w.watchStarted.get(watch)),
+        free(watch, r),
+        // The decision counts as a start of this sighting, also when startWatch finds it not open.
+        val z = startWatch(y, watch, r, i, if (a == Dev) Implementation else Scoping)
+        S1::w' = setIssue(z, i, x => { ...x, sighting: Watched, starts: iss(i).starts + 1 }).tick(),
+      },
+    }
+  }
+
+  // POST /watches with an issue, for example Start dev run on the issue page.
+  def canCreateWatch(i: int, kind: RunKind): bool = and {
+    Set(Scoping, Implementation).contains(kind),
+    kind == Implementation implies DEV_STATUSES.contains(iss(i).cache),
+    openWatchesOf(i).size() == 0,
+  }
+  action createWatch(i: int, kind: RunKind, watch: int, r: int): bool = all {
+    canCreateWatch(i, kind),
+    ISSUE_WATCHES.contains(watch),
+    not(w.watchStarted.get(watch)),
+    free(watch, r),
+    S1::w' = startWatch(w, watch, r, i, kind).tick(),
+  }
+
+  action startChat(r: int): bool = all {
+    not(w.watchStarted.get(1)),
+    free(1, r),
+    S1::w' = startWatch(w, 1, r, 0, Chat).tick(),
+  }
+
+  def canLink(watch: int, i: int): bool = and {
+    isOpen(watch),
+    w.watchIssue.get(watch) == 0,
+    iss(i).cache != NoIssue,
+    not(isClosed(iss(i).cache)),
+    openWatchesOf(i).size() == 0,
+  }
+  action linkIssue(watch: int, i: int): bool = all {
+    canLink(watch, i),
+    val y = { ...w, watchIssue: w.watchIssue.set(watch, i) }
+    S1::w' = (if (iss(i).sighting == SightingOpen) setIssue(y, i, x => { ...x, sighting: Watched, starts: x.starts + 1 }) else y).tick(),
+  }
+
+  def canStartRun(watch: int, kind: RunKind): bool = and {
+    isOpen(watch),
+    isChat(watch) iff kind == Chat,
+    Set(Scoping, Implementation, Chat).contains(kind),
+    kind == Implementation implies (w.watchIssue.get(watch) != 0 and DEV_STATUSES.contains(iss(w.watchIssue.get(watch)).cache)),
+    activeRuns(w, watch).size() == 0,
+  }
+  action startRun(watch: int, r: int, kind: RunKind): bool = all {
+    canStartRun(watch, kind),
+    free(watch, r),
+    S1::w' = queue(w, r, kind).tick(),
+  }
+
+  // Scoping complete: the click of the user or the overseer, or autoPublish.
+  def canComplete(i: int): bool = and {
+    draftOpen(i),
+    iss(i).publishing == 0,
+    not(outdated(i)),
+    iss(i).spec,
+    openQuestionsOf(i).size() == 0,
+  }
+  action complete(i: int): bool = all {
+    canComplete(i),
+    S1::w' = setIssue(w, i, x => { ...x, publishing: x.draftRun }).tick(),
+  }
+
+  def canMarkDone(watch: int): bool = and {
+    isOpen(watch),
+    not(doneBlocked(w, watch)),
+    not(isChat(watch)) implies not(messageWaits(watch)),
+  }
+  action markDone(watch: int): bool = {
+    val back = w.wakeups.filter(k => and {
+      not(k.acked), runWatch.get(k.runId) == watch, k.reason == ChatReply or k.reason == QuestionAnswered,
+    })
+    val gaveBack = back.exists(k => k.reason == ChatReply)
+    all {
+      canMarkDone(watch),
+      if (isChat(watch))
+        S1::w' = { ...w, watchDone: w.watchDone.set(watch, true),
+          wakeups: w.wakeups.map(k => if (back.contains(k)) { ...k, acked: true, delivered: false } else k),
+          msgWaits: w.msgWaits.set(watch, w.msgWaits.get(watch) or gaveBack) }.tick()
+      else S1::w' = { ...w, watchDone: w.watchDone.set(watch, true) }.tick(),
+    }
+  }
+
+  def canReopen(watch: int): bool = and {
+    w.watchStarted.get(watch),
+    w.watchDone.get(watch),
+    w.watchIssue.get(watch) != 0 implies openWatchesOf(w.watchIssue.get(watch)).size() == 0,
+  }
+  action reopen(watch: int): bool = all {
+    canReopen(watch),
+    S1::w' = { ...w, watchDone: w.watchDone.set(watch, false) }.tick(),
+  }
+
+  // A user message. The latest run with a session gets a chat-reply wakeup, also for the messages that waited.
+  action sendMessage(watch: int): bool = {
+    val r = latestRun(watch)
+    all {
+      isOpen(watch),
+      if (r != 0 and w.runs.get(r).session)
+        S1::w' = { ...w, msgWaits: w.msgWaits.set(watch, false),
+          wakeups: w.wakeups.union(Set({ id: w.clock, reason: ChatReply, runId: r, ref: 0, acked: false, delivered: true, given: 0 })) }.tick()
+      else S1::w' = { ...w, msgWaits: w.msgWaits.set(watch, true) }.tick(),
+    }
+  }
+
+  // --- The runner and the agent -------------------------------------------------------------------
+
+  // The claim. A dev run reads the live status of its issue. The session of the run wakes the messages
+  // that wait, when the run is the latest of its watch.
+  def devRefused(r: int): bool = w.runs.get(r).kind == Implementation and not(DEV_STATUSES.contains(iss(issueOf(r)).linear))
+  action claim(r: int): bool = {
+    val x = w.runs.get(r)
+    val i = issueOf(r)
+    val watch = runWatch.get(r)
+    all {
+      x.status == Queued,
+      if (devRefused(r)) S1::w' = setRun(w, r, y => { ...y, status: Failed }).tick()
+      else {
+        val y1 = setRun(w, r, y => { ...y, status: Running, inTurn: true, asked: false, session: true, keepWaiting: false })
+        val y2 = if (x.kind == Implementation and iss(i).linear != InProgress) setIssue(y1, i, s => { ...s, linear: InProgress }) else y1
+        val y3 = if (x.kind == Scoping and i != 0) setIssue(y2, i, s => { ...s, draftRun: r, published: false }) else y2
+        val y4 = if (i != 0 and isClosed(iss(i).linear)) { ...y3, startsOnClosed: y3.startsOnClosed.union(Set(r)) } else y3
+        val y5 = if (w.msgWaits.get(watch) and latestRun(watch) == r)
+          { ...y4, msgWaits: y4.msgWaits.set(watch, false),
+            wakeups: y4.wakeups.union(Set({ id: w.clock, reason: ChatReply, runId: r, ref: 0, acked: false, delivered: true, given: 0 })) }
+          else y4
+        S1::w' = y5.tick()
+      },
+    }
+  }
+
+  action ask(r: int, q: int, needsUser: bool): bool = S1::ask(r, q, needsUser)
+  action answer(d: Answerer, q: int): bool = S1::answer(d, q)
+  // resume() with the answers (segment 1). The turn of an answer is not a chat turn.
+  action resume(r: int): bool = {
+    val b = S1::batch(r)
+    all {
+      S1::canResume(r),
+      S1::w' = { ...w, wakeups: w.wakeups.map(k => if (b.contains(k)) { ...k, given: k.given + 1 } else k) }
+        .setRun(r, x => { ...x, status: Running, inTurn: true, asked: false, keepWaiting: false })
+        .tick(),
+    }
+  }
+  action ackStart(r: int): bool = S1::ackStart(r)
+  action endWaiting(r: int): bool = S1::endWaiting(r)
+
+  action saveSpec(r: int): bool = {
+    val i = issueOf(r)
+    all {
+      w.runs.get(r).inTurn,
+      i != 0,
+      iss(i).draftRun == r,
+      draftOpen(i),
+      S1::w' = setIssue(w, i, x => { ...x, spec: true }).tick(),
+    }
+  }
+
+  // The end of a turn. A turn that asked, and a chat turn on a waiting run, wait again. Else the run that holds
+  // an open draft waits for the publish, and autoPublish runs.
+  def drafting(r: int): bool = {
+    val i = issueOf(r)
+    w.runs.get(r).kind == Scoping and i != 0 and iss(i).draftRun == r and draftOpen(i) and not(outdated(i))
+  }
+  action endTurn(r: int, s: RunStatus): bool = {
+    val x = w.runs.get(r)
+    val i = issueOf(r)
+    all {
+      x.inTurn,
+      if (x.asked or x.keepWaiting or drafting(r)) s == Waiting else Set(Done, Failed).contains(s),
+      val y = setRun(w, r, z => { ...z, status: s, inTurn: false, asked: false, keepWaiting: false })
+      val auto = not(x.asked) and not(x.keepWaiting) and drafting(r) and turnWakeups(r).size() == 0 and canComplete(i)
+      S1::w' = (if (auto) setIssue(y, i, z => { ...z, publishing: r }) else y).tick(),
+    }
+  }
+
+  action resumeChat(r: int): bool = {
+    val b = chatBatch(r)
+    val watch = runWatch.get(r)
+    all {
+      b.size() > 0,
+      Set(Waiting, Done, Failed).contains(w.runs.get(r).status),
+      not(w.watchDone.get(watch)),
+      activeRuns(w, watch).exclude(Set(r)).size() == 0,
+      S1::w' = { ...w, wakeups: w.wakeups.map(k => if (b.contains(k)) { ...k, given: k.given + 1 } else k) }
+        .setRun(r, z => { ...z, status: Running, inTurn: true, asked: false, keepWaiting: z.status == Waiting })
+        .tick(),
+    }
+  }
+
+  action ackChat(r: int): bool = {
+    val given = pending(w).filter(k => k.runId == r and k.reason == ChatReply and k.given > 0)
+    all {
+      given.size() > 0,
+      S1::w' = { ...w, wakeups: w.wakeups.map(k => if (given.contains(k)) { ...k, acked: true } else k) }.tick(),
+    }
+  }
+
+  // The publish by the runner, with no turn of the run at the same time.
+  def publishStops(i: int): bool = iss(i).draftRun != iss(i).publishing or openQuestionsOf(i).size() > 0
+  action publish(i: int): bool = {
+    val x = iss(i)
+    val r = x.publishing
+    all {
+      r != 0,
+      not(w.runs.get(r).inTurn),
+      if (publishStops(i)) S1::w' = setIssue(w, i, z => { ...z, publishing: 0 }).tick()
+      else {
+        val moves = Set(Backlog, InScoping).contains(x.linear)
+        val y = setIssue(w, i, z => { ...z, publishing: 0, published: true,
+          linear: if (moves) Todo else z.linear,
+          movedWithOpen: z.movedWithOpen or (moves and openQuestionsOf(i).size() > 0) })
+        S1::w' = setRun(y, r, z => { ...z, status: Done }).tick()
+      },
+    }
+  }
+
+  action step = {
+    nondet i = ISSUES.oneOf()
+    nondet s = STATUSES.oneOf()
+    nondet h = Set(HintDev, HintScoping).oneOf()
+    nondet d = Set(ByUser, ByOverseer).oneOf()
+    nondet a = Set(Scope, Dev, Dismiss).oneOf()
+    nondet watch = WATCHES.oneOf()
+    nondet r = RUNS.oneOf()
+    nondet q = QUESTIONS.oneOf()
+    nondet kind = Set(Scoping, Implementation, Chat).oneOf()
+    nondet rs = Set(Waiting, Done, Failed).oneOf()
+    nondet needsUser = Bool.oneOf()
+    any {
+      createIssue(i, s), moveIssue(i, s), sync(i), hint(i, h),
+      decide(d, i, a, watch, r), createWatch(i, kind, watch, r), startChat(r), linkIssue(watch, i),
+      startRun(watch, r, kind), complete(i), markDone(watch), reopen(watch), sendMessage(watch),
+      claim(r), ask(r, q, needsUser), answer(d, q), resume(r), ackStart(r), endWaiting(r),
+      saveSpec(r), endTurn(r, rs), resumeChat(r), ackChat(r), publish(i),
+    }
+  }
+
+  // --- Rules that must always hold ----------------------------------------------------------------
+
+  // An issue has at most one watch that is not done.
+  val oneOpenWatchPerIssue = ISSUES.forall(i => openWatchesOf(i).size() <= 1)
+
+  // A sighting starts at most one watch.
+  val oneStartPerSighting = ISSUES.forall(i => iss(i).starts <= 1)
+
+  // An open sighting is for an issue that waits for work in the store, and that has no watch.
+  val openSightingWaits = ISSUES.forall(i => iss(i).sighting == SightingOpen implies (WAITING.contains(iss(i).cache) and watchesOf(i).size() == 0))
+
+  // The publish moves an issue out of Scoping only with no open question (ADR 0003).
+  val noMoveWithOpen = ISSUES.forall(i => not(iss(i).movedWithOpen))
+
+  // No dev run starts a turn on an issue that is Done or Canceled in Linear.
+  val noDevOnClosed = w.startsOnClosed.forall(r => w.runs.get(r).kind != Implementation)
+
+  // The overseer decides a sighting only as Jev's hint says.
+  val overseerFollowsHint = ISSUES.forall(i => iss(i).decidedBy == ByOverseer implies or {
+    iss(i).decision == Dev and iss(i).decidedHint == HintDev,
+    iss(i).decision == Scope and iss(i).decidedHint == HintScoping,
+  })
+
+  // A watch with an issue that is done has no message that waits for its agent.
+  val doneWatchHasNoMessage = ISSUE_WATCHES.forall(watch => w.watchDone.get(watch) implies not(messageWaits(watch)))
+
+  // A message that Mark done of a chat gave back waits again, until a later message wakes it.
+  val givenBackWaits = WATCHES.forall(watch => w.wakeups.forall(k => and {
+    k.reason == ChatReply, runWatch.get(k.runId) == watch, k.acked, not(k.delivered),
+    not(w.wakeups.exists(j => j.reason == ChatReply and runWatch.get(j.runId) == watch and j.id > k.id)),
+  } implies w.msgWaits.get(watch)))
+
+  // Each answer has one wakeup. Only Mark done of a chat drops an answer: the chat can open again after it, so
+  // the rule of segment 1 does not ask for a done chat.
+  val noLostAnswer = QUESTIONS.forall(q => {
+    val question = w.questions.get(q)
+    question.status == Answered implies and {
+      S1::answerWakeups(q).size() == 1,
+      S1::answerWakeups(q).forall(k => (k.acked and not(k.delivered)) implies isChat(runWatch.get(k.runId))),
+    }
+  })
+
+  val inv = and {
+    baseRules(w),
+    S1::openQuestionHasActiveRun,
+    noLostAnswer,
+    S1::answerGivenOnce,
+    S1::deliveredMeansGiven,
+    S1::overseerAnswersOnlyClear,
+    oneOpenWatchPerIssue,
+    oneStartPerSighting,
+    openSightingWaits,
+    noMoveWithOpen,
+    noDevOnClosed,
+    overseerFollowsHint,
+    doneWatchHasNoMessage,
+    givenBackWaits,
+  }
+
+  // A gap: a scoping run started a turn on an issue that is Done or Canceled in Linear.
+  val scopingOnClosed = w.startsOnClosed.exists(r => w.runs.get(r).kind == Scoping)
+
+  // --- Witnesses ---------------------------------------------------------------------------------
+
+  // A new issue in Scoping becomes a sighting. Jev hints scoping, and the overseer scopes. The run asks, the
+  // user answers, the run saves the spec, and the publish at the end of the turn moves the issue to Todo.
+  run scopeToTodoTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1))
+      .expect(iss(1).sighting == SightingOpen)
+      .then(hint(1, HintScoping))
+      .expect(not(canDecide(ByOverseer, 1, Dev)))
+      .then(decide(ByOverseer, 1, Scope, 2, 2))
+      .expect(and { iss(1).sighting == Watched, w.runs.get(2).status == Queued })
+      .then(claim(2)).then(ask(2, 1, false)).then(endTurn(2, Waiting))
+      .then(answer(ByUser, 1)).then(resume(2)).then(ackStart(2))
+      .then(saveSpec(2)).then(endTurn(2, Waiting))
+      .expect(iss(1).publishing == 2)
+      .then(publish(1))
+      .expect(and { inv, iss(1).linear == Todo, iss(1).published, w.runs.get(2).status == Done })
+      .then(sync(1)).then(markDone(2))
+      .expect(and { inv, iss(1).cache == Todo, iss(1).sighting == Watched })
+
+  // A new issue in Todo goes straight to dev. The claim moves it to In Progress.
+  run straightToDevTest =
+    init
+      .then(createIssue(1, Todo)).then(sync(1)).then(hint(1, HintDev))
+      .then(decide(ByOverseer, 1, Dev, 2, 2)).then(claim(2))
+      .expect(and { inv, w.runs.get(2).status == Running, w.runs.get(2).kind == Implementation, iss(1).linear == InProgress })
+
+  // A dev decision needs Todo in the store.
+  run devNeedsTodoTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1))
+      .expect(and { not(canDecide(ByUser, 1, Dev)), canDecide(ByUser, 1, Scope) })
+      .then(moveIssue(1, Todo))
+      // The store has the old status until the sync.
+      .expect(not(canDecide(ByUser, 1, Dev)))
+      .then(sync(1))
+      .expect(canDecide(ByUser, 1, Dev))
+
+  // The user cancels the issue after the sync of Todo. The dev decision passes on the store, and the claim
+  // reads Linear and fails the run with no turn.
+  run devOnCanceledFailsTest =
+    init
+      .then(createIssue(1, Todo)).then(sync(1)).then(moveIssue(1, IssueCanceled))
+      .then(decide(ByUser, 1, Dev, 2, 2)).then(claim(2))
+      .expect(and { inv, w.runs.get(2).status == Failed, w.startsOnClosed == Set() })
+
+  // A chat links an issue. The chat takes only chat runs, also after the link, so the dev run starts in a new
+  // watch after Mark done of the chat.
+  run chatLinksDevTest =
+    init
+      .then(createIssue(1, Todo)).then(sync(1))
+      .then(startChat(1)).then(claim(1)).then(endTurn(1, Done))
+      .then(linkIssue(1, 1))
+      .expect(and { iss(1).sighting == Watched, w.watchIssue.get(1) == 1 })
+      .expect(and { not(canStartRun(1, Implementation)), not(canCreateWatch(1, Implementation)) })
+      .then(markDone(1))
+      .expect(canCreateWatch(1, Implementation))
+      .then(createWatch(1, Implementation, 2, 2)).then(claim(2))
+      .expect(and { inv, w.runs.get(2).status == Running, iss(1).starts == 1, iss(1).linear == InProgress })
+
+  // A dismiss changes only the sighting. A dismissed issue gets no new sighting.
+  run dismissTest =
+    init
+      .then(createIssue(1, Backlog)).then(sync(1))
+      .then(decide(ByUser, 1, Dismiss, 0, 0))
+      .then(moveIssue(1, InScoping)).then(sync(1))
+      .expect(and { inv, iss(1).sighting == Dismissed, iss(1).linear == InScoping, watchesOf(1).size() == 0 })
+
+  // An issue that leaves the waiting statuses loses its open sighting. Back in Backlog, it gets a new one.
+  run sightingGoesTest =
+    init
+      .then(createIssue(1, Backlog)).then(sync(1)).then(hint(1, HintScoping))
+      .then(moveIssue(1, InProgress)).then(sync(1))
+      .expect(iss(1).sighting == NoSighting)
+      .then(moveIssue(1, Backlog)).then(sync(1))
+      .expect(and { inv, iss(1).sighting == SightingOpen, iss(1).hint == NoHint })
+
+  // A watch on an issue keeps the second watch, the decision and the link out. After Mark done, a new watch can start,
+  // and the reopen of the first watch is refused.
+  run oneOpenWatchTest =
+    init
+      .then(createIssue(1, Backlog)).then(sync(1))
+      .then(createWatch(1, Scoping, 2, 2))
+      .expect(and { iss(1).sighting == Watched, not(canCreateWatch(1, Scoping)) })
+      .then(startChat(1))
+      .expect(not(canLink(1, 1)))
+      .then(claim(2)).then(endTurn(2, Waiting)).then(endWaiting(2)).then(markDone(2))
+      .then(createWatch(1, Scoping, 3, 3))
+      .expect(and { inv, not(canReopen(2)), openWatchesOf(1) == Set(3) })
+
+  // A sighting starts one watch. After the watch is done, the sighting takes no second decision.
+  run oneStartTest =
+    init
+      .then(createIssue(1, Backlog)).then(sync(1))
+      .then(decide(ByUser, 1, Scope, 2, 2))
+      .then(claim(2)).then(endTurn(2, Waiting)).then(endWaiting(2)).then(markDone(2))
+      .expect(and { inv, not(canDecide(ByUser, 1, Scope)), iss(1).starts == 1 })
+
+  // A link takes no closed issue.
+  run linkClosedTest =
+    init
+      .then(createIssue(1, Backlog)).then(moveIssue(1, IssueDone)).then(sync(1))
+      .then(startChat(1))
+      .expect(not(canLink(1, 1)))
+
+  // A scoping run that finds no work closes nothing: it has no spec, so it waits. The overseer closes the issue
+  // in Linear and ends the run. The watch is then done.
+  run noSpecWaitsTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1))
+      .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2)).then(endTurn(2, Waiting))
+      .expect(and { w.runs.get(2).status == Waiting, not(canComplete(1)), iss(1).publishing == 0, not(canMarkDone(2)) })
+      .then(moveIssue(1, IssueCanceled)).then(endWaiting(2)).then(markDone(2))
+      .expect(and { inv, w.watchDone.get(2), iss(1).linear == IssueCanceled })
+
+  // A closed issue in the store makes the draft out of date: the next turn ends the run done.
+  run outdatedDraftTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1))
+      .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2)).then(saveSpec(2)).then(ask(2, 1, false)).then(endTurn(2, Waiting))
+      .then(moveIssue(1, IssueCanceled)).then(sync(1))
+      .expect(not(canComplete(1)))
+      .then(answer(ByUser, 1)).then(resume(2)).then(ackStart(2)).then(endTurn(2, Done))
+      .expect(and { inv, w.runs.get(2).status == Done, not(iss(1).published) })
+
+  // An open question stops Scoping complete.
+  run completeNeedsNoQuestionTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1))
+      .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2)).then(saveSpec(2)).then(ask(2, 1, false)).then(endTurn(2, Waiting))
+      .expect(and { not(canComplete(1)), iss(1).publishing == 0 })
+
+  // A user message after Scoping complete resumes the run before the publish, and the turn asks. The publish
+  // then stops on the open question, and the issue stays in Scoping.
+  run questionAfterCompleteTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1))
+      .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2)).then(saveSpec(2))
+      .then(sendMessage(2)).then(endTurn(2, Waiting))
+      // A message waits for a turn, so autoPublish does not publish. The user clicks Scoping complete.
+      .expect(iss(1).publishing == 0)
+      .then(complete(1)).then(resumeChat(2)).then(ackChat(2)).then(ask(2, 1, false)).then(endTurn(2, Waiting))
+      .then(publish(1))
+      .expect(and { inv, iss(1).linear == InScoping, not(iss(1).published), iss(1).publishing == 0 })
+      .then(answer(ByUser, 1)).then(resume(2)).then(ackStart(2)).then(endTurn(2, Waiting)).then(publish(1))
+      .expect(and { inv, iss(1).linear == Todo, iss(1).published })
+
+  // Mark done of a chat gives a message back that no agent read. The message waits again, and goes to the run
+  // with the next message after the reopen.
+  run chatGiveBackTest =
+    init
+      .then(startChat(1)).then(claim(1)).then(endTurn(1, Done))
+      .then(sendMessage(1))
+      .expect(messageWaits(1))
+      .then(markDone(1))
+      .expect(and { inv, w.msgWaits.get(1), w.wakeups.forall(k => k.acked and not(k.delivered)) })
+      .then(reopen(1)).then(sendMessage(1)).then(resumeChat(1)).then(ackChat(1))
+      .expect(and { inv, not(messageWaits(1)) })
+
+  // Outside a chat, a message that waits keeps the watch open until its turn.
+  run messageBlocksDoneTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1))
+      .then(decide(ByUser, 1, Scope, 2, 2))
+      // The run has no session yet: the message waits for it.
+      .then(sendMessage(2))
+      .expect(and { w.msgWaits.get(2), pending(w).size() == 0 })
+      .then(claim(2))
+      .expect(and { not(w.msgWaits.get(2)), pending(w).size() == 1 })
+      .then(endTurn(2, Waiting)).then(endWaiting(2))
+      .expect(not(canMarkDone(2)))
+      .then(resumeChat(2)).then(ackChat(2)).then(endTurn(2, Waiting)).then(endWaiting(2))
+      .expect(and { inv, canMarkDone(2) })
+
+  // Gap (WT-592): the user cancels the issue in Linear, and the sync did not run yet. The scope decision passes
+  // on the store, and the claim of the scoping run reads Linear but has no check of the status: the agent
+  // gets a turn on a canceled issue. POST /watches with a scoping run has no check of a closed issue at all.
+  run scopingOnClosedTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1)).then(moveIssue(1, IssueCanceled))
+      .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2))
+      .expect(and { inv, scopingOnClosed, w.runs.get(2).inTurn })
+
+  // Gap (WT-592): the store has the issue as Done, and POST /watches starts a scoping run on it.
+  run scopingOnClosedStoreTest =
+    init
+      .then(createIssue(1, InScoping)).then(moveIssue(1, IssueDone)).then(sync(1))
+      .expect(canCreateWatch(1, Scoping))
+      .then(createWatch(1, Scoping, 2, 2)).then(claim(2))
+      .expect(and { inv, scopingOnClosed })
+}
