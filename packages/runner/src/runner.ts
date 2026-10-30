@@ -1029,9 +1029,9 @@ export function createRunner({
         return "done";
       }
       // A done watch never lets the run run again. The runner gives a chat message back, and drops an
-      // answer. The api refuses done while an answer waits for its run, so only an answer that is
-      // older than that check gets here. A chat message also goes back when a later run of the watch exists:
-      // that run reads it.
+      // answer. The api refuses done while an answer waits for its run, and Mark done of a chat acks the
+      // answer, so only an answer that is older than that check gets here. A chat message also goes back
+      // when a later run of the watch exists: that run reads it.
       const watch = await client.watches.get(r.watchId);
       const reply = wakeup.reason === "chat-reply";
       const later = reply && (watch.runs.at(-1)?.id ?? r.id) !== r.id;

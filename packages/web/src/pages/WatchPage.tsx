@@ -861,9 +861,9 @@ const list = (items: string[]) =>
   items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
 // The user ends the watch after a confirm. The button is disabled while a run is active, a question is open, a
-// message waits for the agent or an extraction is unfiled, and until the extractions load. One line next to the
-// button tells why, with links to the open question and the Extractions tab. A done watch shows Resume, which
-// opens the watch again. The header tells when the watch was done.
+// message or an answer waits for the agent (not in a chat) or an extraction is unfiled, and until the extractions
+// load. One line next to the button tells why, with links to the open question and the Extractions tab. A done
+// watch shows Resume, which opens the watch again. The header tells when the watch was done.
 function MarkDone({
   watch,
   openQuestion,
@@ -902,6 +902,10 @@ function MarkDone({
   }
 
   const running = watch.runs.some(isActive);
+  // A person leads a chat (ADR 0011), so it can end with a message or an answer that no agent read.
+  const chat = isChat(watch);
+  const messageWaits = watch.messageWaits && !chat;
+  const answerWaits = watch.answerWaits && !chat;
   // The latest run did not start, so a new run reads the message that waits. Null when the page cannot
   // start a run of that kind.
   const latest = watch.runs.at(-1);
@@ -912,8 +916,8 @@ function MarkDone({
   const reasons = [
     running && "run",
     openQuestion && "question",
-    watch.messageWaits && "message",
-    watch.answerWaits && "answer",
+    messageWaits && "message",
+    answerWaits && "answer",
     extractions === null && "load",
     (toFile > 0 || filing > 0) && "extractions",
   ].filter((r): r is string => Boolean(r));
@@ -922,13 +926,13 @@ function MarkDone({
   const waits = [
     running && "a run to end",
     openQuestion && "an answer to the open question",
-    watch.messageWaits && (watch.latestRunUnstarted ? "a new run to read the message" : "the reply to the message"),
-    watch.answerWaits && "the run to read the answer",
+    messageWaits && (watch.latestRunUnstarted ? "a new run to read the message" : "the reply to the message"),
+    answerWaits && "the run to read the answer",
     extractions === null && "the extractions to load",
     toFile > 0 && `${plural(toFile, "unfiled extraction", "unfiled extractions")} to be filed or dropped`,
     filing > 0 && `the runner to file ${plural(filing, "extraction", "extractions")}`,
   ].filter((w): w is string => Boolean(w));
-  const cannotStart = watch.messageWaits && watch.latestRunUnstarted && !running && !again && Boolean(latest?.kind);
+  const cannotStart = messageWaits && watch.latestRunUnstarted && !running && !again && Boolean(latest?.kind);
   const disabled = sending || blocked;
   // The reasons change when a run ends or an extraction is filed. The error of the last Mark done is
   // then old, so it goes away.

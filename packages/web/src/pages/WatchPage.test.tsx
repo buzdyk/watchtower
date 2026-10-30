@@ -4261,6 +4261,23 @@ describe("the watch page of a chat", () => {
     expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "chat", prompt: "/adr Chats" });
   });
 
+  it("enables Mark done while a message or an answer waits, and keeps Run again", async () => {
+    const user = userEvent.setup();
+    const failed = run({ issue: null, kind: "chat", prompt: "Scope the asks", status: "failed" });
+    const client = fakeClient({
+      getWatch: async () => ({ ...chatWatch(null, failed), messageWaits: true, answerWaits: true, latestRunUnstarted: true }),
+    });
+    renderApp(client, "/watches/w1");
+    await openActions();
+    expect(await actions().findByRole("button", { name: "Run again" })).toBeInTheDocument();
+    const markDone = actions().getByRole("button", { name: "Mark done" });
+    expect(markDone).toBeEnabled();
+    expect(actions().queryByText(/^Mark done waits for/)).not.toBeInTheDocument();
+    await user.click(markDone);
+    await user.click(actions().getByRole("button", { name: "Confirm" }));
+    expect(client.watches.done).toHaveBeenCalledWith("w1");
+  });
+
   it("keeps the heading Watch for a watch without an issue and with no chat run", async () => {
     renderApp(fakeClient({ getWatch: async () => chatWatch(null, run({ issue: null, kind: "scoping", status: "done" })) }), "/watches/w1");
     expect(await screen.findByRole("heading", { level: 1, name: "Watch" })).toBeInTheDocument();

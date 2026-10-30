@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { issueInput, scopingWatchWithoutIssue, setup } from "./helpers.ts";
+import { issueInput, questionInput, scopingWatchWithoutIssue, setup } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -122,5 +122,72 @@ describe("chats", () => {
     await client.runs.update((await client.watches.get(legacy.watch.id)).runs.at(-1)!.id, { status: "done" });
     await client.watches.done(legacy.watch.id);
     expect((await client.watches.reopen(legacy.watch.id)).doneAt).toBeNull();
+  });
+
+  it("marks a chat done while a message waits, and the message waits again after Resume", async () => {
+    const { client } = await setup();
+    const { watch, run } = await client.watches.create({ prompt: "Scope the asks" });
+    await client.runs.update(run.id, { status: "failed", error: "claim failed" });
+    await client.watches.addMessage(watch.id, { text: "Any blind spots?" });
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
+    expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
+    await client.watches.reopen(watch.id);
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
+  });
+
+  it("marks a chat done while a chat-reply wakeup waits, and closes the wakeup", async () => {
+    const { client } = await setup();
+    const { watch, run } = await client.watches.create({ prompt: "Scope the asks" });
+    await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1" });
+    const message = await client.watches.addMessage(watch.id, { text: "One more thing." });
+    expect(await client.wakeups.pending()).toMatchObject([{ reason: "chat-reply", runId: run.id, refId: message.id }]);
+    expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
+    expect(await client.wakeups.pending()).toEqual([]);
+
+    // After Resume, the next message gives both messages to the agent.
+    await client.watches.reopen(watch.id);
+    expect((await client.watches.get(watch.id)).messageWaits).toBe(true);
+    const next = await client.watches.addMessage(watch.id, { text: "And this." });
+    expect((await client.wakeups.pending()).map((w) => w.refId)).toEqual([message.id, next.id]);
+  });
+
+  it("marks a chat done while an answer waits, and closes the wakeup", async () => {
+    const { client } = await setup();
+    const { watch, run } = await client.watches.create({ prompt: "Scope the asks" });
+    await client.runs.update(run.id, { status: "running", sdkSessionId: "sdk-1" });
+    const question = await client.questions.create(questionInput(run.id));
+    await client.questions.answer(question.id, { optionKey: "a", text: null });
+    await client.runs.update(run.id, { status: "done" });
+    expect((await client.watches.get(watch.id)).answerWaits).toBe(true);
+    expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
+    expect(await client.wakeups.pending()).toEqual([]);
+  });
+
+  it("blocks Mark done of a chat on an active run and an open question", async () => {
+    const { client } = await setup();
+    const { watch, run } = await client.watches.create({ prompt: "Scope the asks" });
+    await client.runs.update(run.id, { status: "running", sdkSessionId: "sdk-1" });
+    await client.watches.addMessage(watch.id, { text: "Wait." });
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({ status: 409 });
+    await client.questions.create(questionInput(run.id));
+    await client.runs.update(run.id, { status: "done" });
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({
+      status: 409,
+      body: { error: "a run of the watch has an open question" },
+    });
+    // A refused Mark done closes no wakeup.
+    expect((await client.wakeups.pending()).map((w) => w.reason)).toEqual(["chat-reply"]);
+  });
+
+  it("ends a chat on the merge of its PR while a message waits, and closes the wakeup", async () => {
+    const { client } = await setup();
+    const { watch, run } = await client.watches.create({ prompt: "Scope the asks" });
+    await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1" });
+    const pr = "https://github.com/buzdyk/watchtower/pull/7";
+    await client.watches.setPr(watch.id, { prUrl: pr });
+    await client.watches.addMessage(watch.id, { text: "One more thing." });
+    const merged = await client.watches.merged(watch.id, { prUrl: pr, mergedAt: "2026-10-28T09:00:00.000Z" });
+    expect(merged).toMatchObject({ blocked: null, watch: { doneAt: expect.any(String) } });
+    expect(await client.wakeups.pending()).toEqual([]);
   });
 });
