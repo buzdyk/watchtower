@@ -73,9 +73,9 @@ directory with the name `none`.
    `sudo apt-get update && sudo apt-get install -y make git python3 jq`. `pnpm test` runs
    `test/make.sh`, which calls `make` and `python3`, and `test/prose-lint.sh`, which calls `jq`.
    The shell tests call `git`.
-4. Login: the LaunchAgent runs only after the user logs in. Turn on automatic login for the user
-   (System Settings > Users & Groups). FileVault turns automatic login off. Without automatic
-   login, the profile and the runner start only at the next login.
+4. Boot: a LaunchDaemon starts the profile at boot, as the user that ran the script. No login
+   is needed: the Mac mini runs headless. The script writes the LaunchDaemon with `sudo`, so it
+   asks for the password of the user.
 5. Switch: set the repo variable `CI_RUNNER=self-hosted` (Settings > Secrets and variables >
    Actions > Variables). Keep workflows of fork PRs off: in Settings > Actions > General, under
    "Fork pull request workflows in private repositories", do not select "Run workflows from fork
@@ -92,7 +92,7 @@ The resources are variables at the start of the script.
 
 To remove the runner, get a removal token: on Settings > Actions > Runners, open the runner and
 select Remove. Run `scripts/ci-runner/remove <removal-token>`. It starts the profile when it
-does not run, stops the service, removes the registration and the LaunchAgent, and deletes the
+does not run, stops the service, removes the registration and the LaunchDaemon, and deletes the
 profile `ci` with its container data. When no profile exists, the script cannot remove the
 registration: a line that starts with `you` tells you to remove the runner on the page by hand.
 
@@ -102,11 +102,12 @@ The script does these steps. Use them as a reference, or when the script fails.
 
 1. Start the profile with no mounts:
    `colima start --profile ci --arch aarch64 --cpu 4 --memory 8 --disk 100 --mount none`.
-2. Write `~/Library/LaunchAgents/com.buzdyk.watchtower.colima-ci.plist`. At login
-   (`RunAtLoad`), it runs the `colima start` command of step 1, with the same flags: when the VM
-   is lost, the profile comes back with these resources and no mounts. Its `PATH` has the dir of
-   `colima`.
-   Load it: `launchctl bootstrap gui/$(id -u) <plist>`.
+2. Write `/Library/LaunchDaemons/com.buzdyk.watchtower.colima-ci.plist` (owner `root:wheel`,
+   mode 644). At boot (`RunAtLoad`), it runs the `colima start` command of step 1, with the same
+   flags, as the user (`UserName`, and `HOME` in `EnvironmentVariables`): when the VM is lost,
+   the profile comes back with these resources and no mounts. Its `PATH` has the dir of
+   `colima`. `AbandonProcessGroup` keeps the VM running after `colima start` exits.
+   Load it: `sudo launchctl bootstrap system <plist>`.
 3. In the VM (`colima ssh --profile ci`), make the dir of the runner:
    `sudo install -d -o $USER /opt/actions-runner`. Download the runner for `linux-arm64` to it.
    Check its SHA-256 with the value on the release page. Run `sudo ./bin/installdependencies.sh`.
