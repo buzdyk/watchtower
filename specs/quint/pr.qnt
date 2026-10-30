@@ -4,6 +4,7 @@
 // (handoff_after_dev: auto), the merge runs that the runner queues when main moves (merge_main:
 // conflicts), the merge of the PR by the user or the overseer, a PR that closes, the merged-PR check that
 // ends the watch once, and a reopen.
+// main moves at most 3 times, so that the state stays small.
 // Leaves out: the questions and the processes (segments 1 and 2): one runner, and a turn is a claim and an
 // end. The issue status, and a hand back. Stacked PRs. Extractions (segment 5), so Mark done has only the
 // checks of the base.
@@ -103,7 +104,7 @@ module pr {
     pr(watch).handoffDue,
     free(watch, r),
     val y = setPr(w, watch, p => { ...p, handoffDue: false })
-    w' = (if (not(handoffSkipped(watch)) and quiet(watch)) queue(y, r, Handoff) else y).tick(),
+    w' = (if (not(handoffSkipped(watch)) and quiet(watch)) queue(setPr(y, watch, p => { ...p, autoHandoffs: p.autoHandoffs + 1 }), r, Handoff) else y).tick(),
   }
 
   // The user, or the overseer when the PR has no handoff run, starts the handoff.
@@ -198,12 +199,8 @@ module pr {
 
   // --- Rules that must always hold ----------------------------------------------------------------
 
-  // At most one handoff run of a PR that is not failed.
-  val oneHandoffPerPr = PR_WATCHES.forall(watch =>
-    runsOf(watch).filter(r => {
-      val x = w.runs.get(r)
-      x.kind == Handoff and x.status != NoRun and x.status != Failed and x.forPr == pr(watch).id
-    }).size() <= 1)
+  // The runner queues at most one handoff run of a PR. The user can start more from the watch page.
+  val oneHandoffPerPr = PR_WATCHES.forall(watch => pr(watch).autoHandoffs <= 1)
 
   // At most MAX_MERGES merge runs active, and one merge run of a watch for each commit of main.
   val mergeRunsBounded = activeMerges <= MAX_MERGES
@@ -280,6 +277,15 @@ module pr {
       .expect(and { pr(2).mergedSeen, not(w.watchDone.get(2)) })
       .then(endRun(6, Done)).then(checkMerged(2))
       .expect(and { inv, w.watchDone.get(2) })
+
+  // The user can start a second handoff of a PR. The overseer does not, and the runner queued only one.
+  run secondHandoffTest =
+    init
+      .then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false))
+      .then(queueHandoff(2, 6)).then(claim(6)).then(endRun(6, Done))
+      .expect(not(canStartHandoff(ByOverseer, 2)))
+      .then(startHandoff(ByUser, 2, 7))
+      .expect(and { inv, pr(2).autoHandoffs == 1 })
 
   // The user reopens the watch after the merge, and it stays open.
   run reopenTest =

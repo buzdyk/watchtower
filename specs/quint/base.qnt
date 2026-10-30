@@ -58,6 +58,8 @@ module base {
     mergeEnds: int,
     // A dev run ended done with this PR, and the runner did not queue its handoff yet.
     handoffDue: bool,
+    // The handoff runs of this PR that the runner queued.
+    autoHandoffs: int,
   }
 
   type Run = {
@@ -141,7 +143,7 @@ module base {
 
   pure val noPr: Pr = {
     status: NoPr, id: 0, behind: false, conflicts: false, mergedBy: Nobody, mergedAfterHandoff: false,
-    mergedSeen: false, mergeDone: false, mergeEnds: 0, handoffDue: false,
+    mergedSeen: false, mergeDone: false, mergeEnds: 0, handoffDue: false, autoHandoffs: 0,
   }
 
   pure val emptyWorld: World = {
