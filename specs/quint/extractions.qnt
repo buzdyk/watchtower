@@ -207,12 +207,16 @@ module extractions {
   action devDone(r: int): bool = all { not(w.fixTurns.contains(r)), S3::devDone(r, false, false) }
   action endRun(r: int, s: RunStatus): bool = all { not(w.fixTurns.contains(r)), S3::endRun(r, s) }
 
+  // The oldest Fix here message of r. A turn takes one chat-reply wakeup (resume() in runner.ts).
+  def oldestFix(r: int): int = fixWakeups(r).fold(-1, (a, k) => if (a == -1 or k.id < a) k.id else a)
+
   action resumeFix(r: int): bool = all {
     canResumeFix(r),
     val y = setRun(w, r, x => { ...x, status: Running, inTurn: true })
+    val first = oldestFix(r)
     S3::w' = {
       ...y,
-      wakeups: y.wakeups.map(k => if (fixWakeups(r).contains(k)) { ...k, acked: true, delivered: true, given: k.given + 1 } else k),
+      wakeups: y.wakeups.map(k => if (k.id == first and not(k.acked)) { ...k, acked: true, delivered: true, given: k.given + 1 } else k),
       fixTurns: y.fixTurns.union(Set(r)),
     }.tick(),
   }
@@ -425,7 +429,7 @@ module extractions {
         w.runs.get(3).status == Queued, w.runs.get(3).kind == Implementation, canMarkDone(2),
       })
 
-  // A merge files the leftover extractions and ends the watch. A dropped one stays dropped.
+  // A merge files the leftover extractions and ends the watch.
   run leftoverTest =
     recorded(false).then(record(2, 2, false)).then(devDone(2))
       .then(mergePr).then(checkMerged)
@@ -506,7 +510,16 @@ module extractions {
       .then(claim(6)).then(endRun(6, Failed))
       .expect(canDecide(ByUser, 1, FixAction))
       .then(mergePr).then(checkMerged)
-      .expect(and { inv, not(canDecide(ByUser, 1, FixAction)), not(canDecide(ByOverseer, 1, FixAction)) })
+      .expect(and { inv, not(canDecide(ByUser, 1, FixAction)), not(canDecide(ByOverseer, 1, FixAction)), not(fixHereOk(1)) })
+
+  // Two Fix here messages get two turns. While the second message waits, Mark done is refused.
+  run twoFixTwoTurnsTest =
+    recorded(false).then(record(2, 2, false)).then(devDone(2))
+      .then(decide(ByUser, 1, FixAction)).then(decide(ByUser, 2, FixAction))
+      .then(resumeFix(2)).then(agentFixed(1, 2)).then(endFixTurn(2, Done))
+      .expect(and { messageWaits(2), not(canMarkDone(2)) })
+      .then(resumeFix(2)).then(agentFixed(2, 2)).then(endFixTurn(2, Done))
+      .expect(and { inv, not(messageWaits(2)), ext(1).status == Fixed, ext(2).status == Fixed, canMarkDone(2) })
 
   // An unfiled extraction blocks Mark done, also while it is filing. A filing extraction takes no other decision
   // and no hint. The link lets Mark done pass.
