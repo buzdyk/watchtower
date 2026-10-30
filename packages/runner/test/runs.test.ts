@@ -1724,6 +1724,34 @@ describe("handoff runs that the runner queues", () => {
     expect(queued(fake)).toEqual([]);
   });
 
+  it("queue no handoff run after a merge run that ends done when a handoff run of the PR failed", async () => {
+    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "merge" })], found: issue({ status: "In Review" }) });
+    afterDev(fake, [run({ id: "run0", kind: "handoff", status: "failed", createdAt: later, updatedAt: later })]);
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(queued(fake)).toEqual([]);
+  });
+
+  it("queue no handoff run after a merge run that ends done when the dev run of the PR failed", async () => {
+    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "merge" })], found: issue({ status: "In Progress" }) });
+    // A later dev run on the same PR failed.
+    afterDev(fake, [run({ id: "run0", kind: "implementation", status: "failed", prUrl, createdAt: later, updatedAt: later })]);
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(queued(fake)).toEqual([]);
+  });
+
+  it("queue no handoff run after a merge run that ends done when the issue is in Scoping", async () => {
+    const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "merge" })], found: issue({ status: "Scoping" }) });
+    afterDev(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(queued(fake)).toEqual([]);
+  });
+
   it("queue no handoff run after a merge run that ends done with handoffAfterDev manual, or after its PR merged", async () => {
     for (const [handoffAfterDev, prMergedAt] of [["manual", null], ["auto", later]] as const) {
       const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "merge" })], found: issue({ status: "In Review" }), handoffAfterDev });
