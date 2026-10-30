@@ -1743,6 +1743,19 @@ describe("handoff runs that the runner queues", () => {
     expect(queued(fake)).toEqual([]);
   });
 
+  it("queue no handoff run after a merge run that ends done when the last dev run ended done with no PR", async () => {
+    const { fake, runner, runUpdates } = setup({ queue: [run({ id: "run3", kind: "merge" })], found: issue({ status: "In Progress" }) });
+    // A later dev run handed back with no open_pr, and the user then moved the issue out of Scoping.
+    afterDev(fake, [
+      run({ id: "run2", kind: "implementation", status: "done", prUrl: null, createdAt: later, updatedAt: later }),
+      run({ id: "run3", kind: "merge", status: "done", createdAt: later, updatedAt: later }),
+    ]);
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done" }]);
+    expect(queued(fake)).toEqual([]);
+  });
+
   it("queue no handoff run after a merge run that ends done when the issue is in Scoping", async () => {
     const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "merge" })], found: issue({ status: "Scoping" }) });
     afterDev(fake);
