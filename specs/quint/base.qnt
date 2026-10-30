@@ -106,8 +106,9 @@ module base {
   pure def pendingAnswers(w: World, r: int): Set[Wakeup] =
     pending(w).filter(k => k.runId == r and k.reason == QuestionAnswered)
 
-  // The checks of Mark done (doneBlocker in packages/api/src/routes/watches.ts): no active run, no
-  // open question, and, except in a chat, no answer that waits for its run.
+  // The checks of Mark done (doneBlocker in packages/api/src/routes/watches.ts) that the model has: no
+  // active run, no open question, and, except in a chat, no answer that waits for its run. The model
+  // leaves out the checks of findings, messages and unfiled extractions.
   pure def doneBlocked(w: World, watch: int): bool = or {
     activeRuns(w, watch).size() > 0,
     runsOf(watch).exists(r => hasOpenQuestion(w, r)),
