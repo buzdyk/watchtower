@@ -94,7 +94,8 @@ module runner {
   // No status change: the runs stay running with no heartbeat. The turns and the delivered set end.
   action crash(p: int): bool = all {
     proc(p).up,
-    val y = RUNS.fold(w, (x, r) => if (x.runs.get(r).turnBy == p) setRun(x, r, z => { ...z, inTurn: false, turnBy: 0 }) else x)
+    // No write to the api, so not setRun: updatedAt stays.
+    val y = RUNS.fold(w, (x, r) => if (x.runs.get(r).turnBy == p) { ...x, runs: x.runs.setBy(r, z => { ...z, inTurn: false, turnBy: 0 }) } else x)
     S1::w' = setProc(y, p, _ => { up: false, linked: false, turns: Set(), delivered: Set() }).tick(),
   }
 
