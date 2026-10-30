@@ -2,9 +2,9 @@
 //
 // Models: watches, runs, questions and wakeups, with the run statuses of the contract
 // (packages/contract/src/schemas.ts: RunStatus, RunKind, QuestionStatus, WakeupReason).
-// Also the runner and supervisor processes, the runner lease, the pull request of each watch and the
-// commit of main.
-// Leaves out: text, messages, Linear, GitHub, extractions, drafts, asks. A later segment adds
+// Also the runner and supervisor processes, the runner lease, the pull request of each watch, the
+// commit of main, and the dev-run fields and the blockers (segment 4).
+// Leaves out: text, messages, extractions, drafts, asks. A later segment adds
 // the fields that it needs to World, and emptyWorld gives them a start value.
 // Maps to the code: a world is the store of the api (packages/api/src/db/schema.ts). An id set is
 // small and fixed: an entity that does not exist yet has the status NoRun or NoQuestion.
@@ -80,6 +80,33 @@ module base {
     // it was queued.
     baseSha: int,
     forPr: int,
+    // --- Segment 4 (implementation) ---
+    // The clock at the create of the run. The latest run of a watch gets the chat messages.
+    createdAt: int,
+    // The blockers that hold a queued dev run (Run.heldBy). Empty: the claim can take it.
+    heldBy: Set[int],
+    // The branch that the worktree of a dev run starts off (Run.base): 0 for main, else a blocker.
+    base: int,
+    // The agent has an Agent SDK session (sdkSessionId): a chat message can resume the run.
+    session: bool,
+    // The worktree has changes that are not committed, and the branch has commits ahead of its base.
+    dirty: bool,
+    ahead: bool,
+    // The run has a PR (Run.prUrl), and the branch that the PR goes into: 0 for main, else a blocker.
+    prUrl: bool,
+    prInto: int,
+    // hand_back moved the issue to Scoping in a turn of the run.
+    handedBack: bool,
+    // The branches on origin that the run pushed: 0 for main, else the issue of the branch.
+    pushed: Set[int],
+    // The status of the run before a chat turn (chatBefore), NoRun for none.
+    chatBefore: RunStatus,
+    // tools.pr() and tools.handedBack() of the current turn.
+    turnPr: PrCall,
+    turnHandedBack: bool,
+    // Checks: the claim took the run while it was held, and the run started while Linear held it.
+    claimedHeld: bool,
+    startedHeld: bool,
   }
 
   type Question = {
@@ -136,9 +163,25 @@ module base {
     usagePause: bool,
     // A counter that orders the events, for the witnesses.
     clock: int,
+    // --- Segment 4 (implementation) ---
+    // The Linear status of each issue, and its copy in the issue store of the api.
+    issues: int -> IssueStatus,
+    issueCopy: int -> IssueStatus,
+    // The blockers in Linear and on origin, and in the copy: open or not.
+    blockers: int -> Blocker,
+    blockerCopy: int -> bool,
+    // The clock of the last sync of the copy (lastSyncAt).
+    lastSync: int,
+    // The base of the newest dev run of the issue that made its branch, -1 when no run made it.
+    issueBranch: int -> int,
   }
 
-  pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false, turnBy: 0, updatedAt: 0, baseSha: 0, forPr: 0 }
+  pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false, turnBy: 0, updatedAt: 0, baseSha: 0, forPr: 0,
+    // --- Segment 4 (implementation) ---
+    createdAt: 0, heldBy: Set(), base: 0, session: false, dirty: false, ahead: false, prUrl: false, prInto: 0,
+    handedBack: false, pushed: Set(), chatBefore: NoRun, turnPr: NoCall, turnHandedBack: false,
+    claimedHeld: false, startedHeld: false,
+  }
   pure val noQuestion: Question = {
     runId: 0, status: NoQuestion, needsUser: false, deferred: false, answeredBy: Nobody, askedAt: 0, answeredAt: 0,
   }
@@ -160,7 +203,25 @@ module base {
     leaseHolder: 0,
     usagePause: false,
     clock: 0,
+    // --- Segment 4 (implementation) ---
+    issues: ISSUES.mapBy(_ => Todo),
+    issueCopy: ISSUES.mapBy(_ => Unsynced),
+    blockers: BLOCKERS.mapBy(_ => { open: true, branch: false }),
+    blockerCopy: BLOCKERS.mapBy(_ => true),
+    lastSync: 0,
+    issueBranch: ISSUES.mapBy(_ => -1),
   }
+
+  // --- Segment 4 (implementation) ---
+  // The issues of the dev runs, and the blockers of the issues: other issues in Linear.
+  pure val ISSUES = Set(1, 2)
+  pure val BLOCKERS = Set(1, 2, 3)
+  // The Linear status of an issue. Unsynced: the issue store of the api does not have the issue.
+  type IssueStatus = Unsynced | Backlog | InScoping | Todo | InProgress | InReview | Closed
+  // The result of the last open_pr call of a turn (tools.pr() in packages/runner/src/tools.ts).
+  type PrCall = NoCall | PrOk | PrError
+  // A blocker ("blocked by" in Linear): open in Linear, and origin has the branch of its last dev run.
+  type Blocker = { open: bool, branch: bool }
 
   // --- Reads ------------------------------------------------------------------------------
 

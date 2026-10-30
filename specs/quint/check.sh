@@ -11,6 +11,7 @@ SPECS=(
   ask_resume.qnt:ask_resume
   runner.qnt:runner
   pr.qnt:pr
+  implementation.qnt:implementation
 )
 
 mode=${1:-test}
