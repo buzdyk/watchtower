@@ -120,7 +120,7 @@ module ask_resume {
     val question = w.questions.get(q)
     all {
       canAnswer(d, q),
-      w' = { ...w, wakeups: w.wakeups.union(Set({ reason: QuestionAnswered, runId: question.runId, ref: q, acked: false, delivered: true, given: 0 })) }
+      w' = { ...w, wakeups: w.wakeups.union(Set({ id: w.clock, reason: QuestionAnswered, runId: question.runId, ref: q, acked: false, delivered: true, given: 0 })) }
         .setQuestion(q, x => { ...x, status: Answered, answeredBy: d, answeredAt: w.clock })
         .tick(),
     }

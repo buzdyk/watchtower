@@ -9,6 +9,7 @@ cd "$(dirname "$0")"
 SPECS=(
   base.qnt:base_machine
   ask_resume.qnt:ask_resume
+  runner.qnt:runner
 )
 
 mode=${1:-test}
