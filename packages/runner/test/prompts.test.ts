@@ -40,9 +40,9 @@ describe("record_extraction in the prompts", () => {
     );
   });
 
-  it("tells the implementation that it has no GitHub token and that the runner fetches origin before each turn", () => {
+  it("tells the implementation that it has no GitHub token, that the runner fetches origin before each turn, and that the fetch can fail", () => {
     expect(issuePrompt("implementation", issue())).toMatch(
-      /^ {3}You have no GitHub token, so do not run git fetch\. The runner fetches origin before each of your turns: origin\/main is up to date at the start of the turn\.$/m,
+      /^ {3}You have no GitHub token, so git fetch fails: do not run it\. The runner fetches origin before each of your turns\. When that fetch fails, the refs of origin stay as they are\.$/m,
     );
   });
 
