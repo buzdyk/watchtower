@@ -56,8 +56,10 @@ module base {
     mergeDone: bool,
     // The number of times that the merge ended the watch.
     mergeEnds: int,
-    // A dev run ended done with this PR, and the runner did not queue its handoff yet.
+    // A dev run or a merge run ended done with this PR, and the runner did not queue its handoff yet.
     handoffDue: bool,
+    // A merge run made the handoff due.
+    dueByMerge: bool,
     // The handoff runs of this PR that the runner queued.
     autoHandoffs: int,
   }
@@ -143,7 +145,8 @@ module base {
 
   pure val noPr: Pr = {
     status: NoPr, id: 0, behind: false, conflicts: false, mergedBy: Nobody, mergedAfterHandoff: false,
-    mergedSeen: false, mergeDone: false, mergeEnds: 0, handoffDue: false, autoHandoffs: 0,
+    mergedSeen: false, mergeDone: false, mergeEnds: 0, handoffDue: false, dueByMerge: false,
+    autoHandoffs: 0,
   }
 
   pure val emptyWorld: World = {
