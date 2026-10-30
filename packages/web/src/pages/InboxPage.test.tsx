@@ -537,12 +537,20 @@ describe("routing", () => {
     expect(client.sightings.decide).toHaveBeenCalledWith("si1", { action: "dev", message: "Keep it small." });
   });
 
-  it.each(["Backlog", "Scoping", null])("offers Dev for an issue in %s, primary with a dev hint", async (issueStatus) => {
-    renderApp(fakeClient({ sightings: async () => [sighting({ issueStatus, hint: sightingHint() })] }), "/inbox/routing");
+  it("offers Dev for an issue in Backlog, primary with a dev hint", async () => {
+    renderApp(fakeClient({ sightings: async () => [sighting({ issueStatus: "Backlog", hint: sightingHint() })] }), "/inbox/routing");
 
     const card = await screen.findByRole("article", { name: "WT-30 New issue" });
     expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Dismiss", "Scope", "Dev"]);
     expect(within(card).getByRole("button", { name: "Dev" })).toHaveClass("primary");
+  });
+
+  it.each(["Scoping", null])("offers no Dev for an issue in %s, also with a dev hint", async (issueStatus) => {
+    renderApp(fakeClient({ sightings: async () => [sighting({ issueStatus, hint: sightingHint() })] }), "/inbox/routing");
+
+    const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Dismiss", "Scope"]);
+    expect(within(card).getByRole("button", { name: "Scope" })).toHaveClass("primary");
   });
 
   it.each([

@@ -163,10 +163,10 @@ describe("claim", () => {
     expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Progress");
   });
 
-  it.each(["Backlog", "Scoping"])("works an implementation run on an issue in %s, from Dev on its sighting", async (status) => {
+  it("works an implementation run on an issue in Backlog and moves it to In Progress", async () => {
     const { runner, linear, calls, worktrees } = setup({
       queue: [run({ kind: "implementation" })],
-      found: issue({ status }),
+      found: issue({ status: "Backlog" }),
     });
     await runner.claim();
     await runner.idle();
@@ -175,7 +175,7 @@ describe("claim", () => {
     expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "In Progress");
   });
 
-  it.each(["Canceled", "Done", "In Review"])(
+  it.each(["Canceled", "Scoping", "Done", "In Review"])(
     "fails an implementation run on an issue in %s, with no worktree and no status change",
     async (status) => {
       const { fake, runner, calls, linear, worktrees, runUpdates } = setup({
@@ -189,7 +189,7 @@ describe("claim", () => {
       expect(fake.runs.heartbeat).not.toHaveBeenCalled();
       expect(calls).toEqual([]);
       expect(runUpdates()).toEqual([
-        ["run1", { status: "failed", error: `WT-12 has status ${status}. A dev run needs Backlog, Scoping, Todo, In Progress.` }],
+        ["run1", { status: "failed", error: `WT-12 has status ${status}. A dev run needs Backlog, Todo, In Progress.` }],
       ]);
     },
   );
@@ -203,7 +203,7 @@ describe("claim", () => {
     await runner.idle();
     expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
-      ["run1", { status: "failed", error: "WT-12 has status unknown. A dev run needs Backlog, Scoping, Todo, In Progress." }],
+      ["run1", { status: "failed", error: "WT-12 has status unknown. A dev run needs Backlog, Todo, In Progress." }],
     ]);
   });
 
