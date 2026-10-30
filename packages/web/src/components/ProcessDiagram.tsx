@@ -1,0 +1,212 @@
+import { useId, type KeyboardEvent } from "react";
+import { Link } from "react-router";
+import type { Machine, MachineId, ProcessItem } from "../processMap.ts";
+
+// The cell of each state in a grid: [column, row]. A state of the spec that is not here goes to a row below the
+// grid, so the diagram still shows each state of the spec.
+const LAYOUT: Record<MachineId, Record<string, [number, number]>> = {
+  run: { NoRun: [0, 1], Queued: [1, 1], Running: [2, 1], Waiting: [2, 0], Interrupted: [2, 2], Done: [3, 0], Failed: [3, 2] },
+  issue: {
+    NoIssue: [0, 1],
+    Backlog: [0, 0],
+    InScoping: [0, 2],
+    Todo: [1, 1],
+    InProgress: [2, 1],
+    InReview: [3, 1],
+    IssueDone: [3, 0],
+    IssueCanceled: [3, 2],
+  },
+  sighting: { NoSighting: [0, 1], SightingOpen: [1, 1], Watched: [2, 0], Dismissed: [2, 2] },
+};
+// The cell of the live entities whose state is not in the spec: a cell with no state.
+const UNMAPPED_CELL: Record<MachineId, [number, number]> = { run: [0, 2], issue: [2, 0], sighting: [0, 2] };
+
+const COL = 235;
+const ROW = 200;
+const NODE_W = 165;
+const NODE_H = 120;
+const INITIAL_W = 110;
+const INITIAL_H = 40;
+const HEAD = 34;
+const PAD = 8;
+// The chips that a node shows. A node with more shows the count of the others.
+const MAX_CHIPS = 6;
+
+type Box = { x: number; y: number; w: number; h: number };
+type Point = { x: number; y: number };
+
+// The key of the selected node: a state of the spec, or null for the entities that are not in the spec.
+export type Selection = { machine: MachineId; state: string | null };
+
+// The point where the line from the center of the box to p leaves the box.
+function edgePoint(box: Box, p: Point): Point {
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+  const dx = p.x - cx;
+  const dy = p.y - cy;
+  if (dx === 0 && dy === 0) return { x: cx, y: cy };
+  const scale = Math.min(dx === 0 ? Infinity : box.w / 2 / Math.abs(dx), dy === 0 ? Infinity : box.h / 2 / Math.abs(dy));
+  return { x: cx + dx * scale, y: cy + dy * scale };
+}
+
+const center = (b: Box): Point => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+
+// The state machine of the spec as an SVG, with the live entities in each state. A click on a state selects it.
+export function ProcessDiagram({
+  machine,
+  items,
+  selected,
+  onSelect,
+}: {
+  machine: Machine;
+  items: ProcessItem[];
+  selected: Selection | null;
+  onSelect: (selection: Selection) => void;
+}) {
+  const markerId = `${useId()}-arrow`;
+  const layout = LAYOUT[machine.id];
+  const cells = Object.values(layout);
+  const rows = Math.max(...cells.map(([, r]) => r), UNMAPPED_CELL[machine.id][1]) + 1;
+  const extra = machine.states.filter((s) => !layout[s]);
+  const cellOf = (state: string): [number, number] => layout[state] ?? [extra.indexOf(state), rows];
+  const boxOf = (state: string): Box => {
+    const [c, r] = cellOf(state);
+    const initial = state === machine.initial;
+    const w = initial ? INITIAL_W : NODE_W;
+    const h = initial ? INITIAL_H : NODE_H;
+    return { x: c * COL + (NODE_W - w) / 2, y: r * ROW + (NODE_H - h) / 2, w, h };
+  };
+  const unmapped = items.filter((i) => i.state === null);
+  const cols = Math.max(...cells.map(([c]) => c), extra.length - 1) + 1;
+  const width = (cols - 1) * COL + NODE_W;
+  const height = (rows + (extra.length > 0 ? 1 : 0) - 1) * ROW + NODE_H;
+
+  // The moves with the same from and to are one arrow, with each name on it.
+  const edges = new Map<string, { from: string; to: string; names: string[] }>();
+  for (const m of machine.moves) {
+    const key = `${m.from}>${m.to}`;
+    const edge = edges.get(key) ?? { from: m.from, to: m.to, names: [] };
+    if (!edge.names.includes(m.name)) edge.names.push(m.name);
+    edges.set(key, edge);
+  }
+
+  const isSelected = (state: string | null) => selected?.machine === machine.id && selected.state === state;
+  const keyDown = (state: string | null) => (e: KeyboardEvent) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    onSelect({ machine: machine.id, state });
+  };
+
+  const node = (state: string | null, box: Box, list: ProcessItem[]) => {
+    const initial = state === machine.initial;
+    const name = state ?? "Not in the spec";
+    const shown = list.slice(0, MAX_CHIPS);
+    const classes = ["process-node", initial && "process-node-initial", state === null && "process-node-unmapped", isSelected(state) && "process-node-selected"];
+    return (
+      <g
+        key={name}
+        className={classes.filter(Boolean).join(" ")}
+        role="button"
+        tabIndex={0}
+        aria-pressed={isSelected(state)}
+        aria-label={`${machine.title} ${name}: ${list.length}`}
+        onClick={() => onSelect({ machine: machine.id, state })}
+        onKeyDown={keyDown(state)}
+      >
+        <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={initial ? box.h / 2 : 10} />
+        {initial ? (
+          <text x={box.x + box.w / 2} y={box.y + box.h / 2} className="process-node-name" textAnchor="middle" dominantBaseline="central">
+            {name}
+          </text>
+        ) : (
+          <>
+            <text x={box.x + 12} y={box.y + HEAD / 2 + 2} className="process-node-name" dominantBaseline="central">
+              {name}
+            </text>
+            <text x={box.x + box.w - 12} y={box.y + HEAD / 2 + 2} className="process-node-count" textAnchor="end" dominantBaseline="central">
+              {list.length}
+            </text>
+            <foreignObject x={box.x + PAD} y={box.y + HEAD} width={box.w - 2 * PAD} height={box.h - HEAD - PAD}>
+              <ul className="process-chips">
+                {shown.map((item) => (
+                  <li key={item.id}>
+                    <ItemChip item={item} />
+                  </li>
+                ))}
+                {list.length > shown.length && <li className="process-more">+{list.length - shown.length} more</li>}
+              </ul>
+            </foreignObject>
+          </>
+        )}
+      </g>
+    );
+  };
+
+  return (
+    // The natural width in px, so that each machine has the same scale. A narrow page scales it down.
+    <svg
+      className="process-svg"
+      viewBox={`-10 -10 ${width + 20} ${height + 20}`}
+      width={width + 20}
+      role="group"
+      aria-label={`${machine.title} states`}
+    >
+      <defs>
+        <marker id={markerId} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" className="process-arrowhead" />
+        </marker>
+      </defs>
+      {[...edges.values()].map(({ from, to, names }) => {
+        const a = boxOf(from);
+        const b = boxOf(to);
+        const p0 = edgePoint(a, center(b));
+        const p2 = edgePoint(b, center(a));
+        // The curve bends to the left of its direction, so the arrows of a pair of states in both directions part.
+        const dx = p2.x - p0.x;
+        const dy = p2.y - p0.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const bend = 22;
+        const c = { x: (p0.x + p2.x) / 2 + (dy / len) * bend, y: (p0.y + p2.y) / 2 - (dx / len) * bend };
+        // The label goes on the outer side of the curve, so the labels of a pair of arrows do not overlap.
+        const nx = dy / len;
+        const ny = -dx / len;
+        const mid = { x: 0.25 * p0.x + 0.5 * c.x + 0.25 * p2.x + nx * 4, y: 0.25 * p0.y + 0.5 * c.y + 0.25 * p2.y + ny * 4 };
+        const anchor = nx > 0.5 ? "start" : nx < -0.5 ? "end" : "middle";
+        const baseline = anchor !== "middle" ? "central" : ny > 0 ? "hanging" : "text-after-edge";
+        return (
+          <g key={`${from}>${to}`} className="process-edge">
+            <path d={`M${p0.x},${p0.y} Q${c.x},${c.y} ${p2.x},${p2.y}`} markerEnd={`url(#${markerId})`} />
+            <text x={mid.x} y={mid.y} textAnchor={anchor} dominantBaseline={baseline} className="process-edge-label">
+              {names.join(", ")}
+            </text>
+          </g>
+        );
+      })}
+      {machine.states.map((state) =>
+        node(
+          state,
+          boxOf(state),
+          items.filter((i) => i.state === state),
+        ),
+      )}
+      {unmapped.length > 0 &&
+        node(null, { x: UNMAPPED_CELL[machine.id][0] * COL, y: UNMAPPED_CELL[machine.id][1] * ROW, w: NODE_W, h: NODE_H }, unmapped)}
+    </svg>
+  );
+}
+
+// The key of a live entity, with a link to its page. An entity whose state is not in the spec shows its api state.
+export function ItemChip({ item }: { item: ProcessItem }) {
+  return (
+    <Link
+      className={`process-chip${item.state === null ? " process-chip-unmapped" : ""}`}
+      to={item.to}
+      title={item.title}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {item.label}
+      {item.state === null && <span className="process-chip-state">: {item.apiState}</span>}
+      {item.note && <span className="visually-hidden">, {item.note}</span>}
+    </Link>
+  );
+}

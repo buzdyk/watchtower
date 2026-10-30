@@ -29,6 +29,7 @@ describe("layout", () => {
       "Chats",
       "Done",
       "Events",
+      "Process",
       "Ops",
     ]);
     expect(within(side).getByText("Inbox").closest("a")).toBeNull();
@@ -55,6 +56,7 @@ describe("layout", () => {
     ["/inbox/extractions", "Extractions"],
     ["/inbox/asks", "Asks"],
     ["/events", "Events"],
+    ["/process", "Process"],
     ["/watches", "Scoping"],
     ["/watches/scoping", "Scoping"],
     ["/watches/dev", "Dev"],

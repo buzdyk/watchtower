@@ -118,6 +118,11 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
             </NavLink>
           </li>
           <li>
+            <NavLink to="/process" onClick={onNavigate}>
+              Process
+            </NavLink>
+          </li>
+          <li>
             <NavLink to="/ops" onClick={onNavigate}>
               <span className="nav-icon-label">
                 <Wrench size={14} aria-hidden="true" />
