@@ -126,7 +126,7 @@ export type RunnerDeps = {
   maxMergeRuns?: number;
   // When the runner queues a merge run: merge_main of watchtower.yaml (MergeMain in config.ts).
   mergeMain?: MergeMain;
-  // Whether the runner queues a handoff run when an implementation run ends done with a PR: handoff_after_dev
+  // Whether the runner queues a handoff run when an implementation or merge run ends done with a PR: handoff_after_dev
   // of watchtower.yaml (HandoffAfterDev in config.ts).
   handoffAfterDev?: HandoffAfterDev;
   // The time in milliseconds, as Date.now gives it.
@@ -1264,27 +1264,46 @@ export function createRunner({
         return false;
       },
     );
-    if (stored && outcome === "done" && r.kind === "implementation" && !handedBack && handoffAfterDev === "auto") {
+    // The end of a merge run also queues the handoff: a merge run queued after the dev run makes its queue get
+    // 409 (WT-590).
+    const handoffDue = (r.kind === "implementation" && !handedBack) || r.kind === "merge";
+    if (stored && outcome === "done" && handoffDue && handoffAfterDev === "auto") {
       await queueHandoff(r, prUrl);
     }
     return outcome;
   }
 
-  // Queues one handoff run for each PR of the watch. A handoff run active at or after prOpenedAt (its
-  // updatedAt) is for that PR, in each status but failed. prOpenedAt is the open time on GitHub, so a handoff run
-  // that failed before the watch took the PR can be later than it: a failed handoff run does not count. An
-  // update of an earlier handoff run, or a link of an issue, moves updatedAt: the user then starts the handoff
-  // run. A merged PR gets none. A failed queue logs one line, and the dev run stays done. turnPrUrl: the PR that
-  // open_pr gave in the turn, also when the write to the run failed.
+  // Queues one handoff run for each PR of the watch. A handoff run with an updatedAt at or after prOpenedAt is for
+  // that PR. A merged PR gets none. A failed queue logs one line, and the run stays done. turnPrUrl: the PR that
+  // open_pr gave in the turn, also when the write to the run failed. After a merge run, the PR is the PR of the watch.
   async function queueHandoff(r: Working, turnPrUrl: string | undefined): Promise<void> {
     try {
       const watch = await client.watches.get(r.watchId);
-      const prUrl = turnPrUrl ?? watch.runs.find((x) => x.id === r.id)?.prUrl;
+      const afterMerge = r.kind === "merge";
+      const prUrl = afterMerge ? watch.prUrl : (turnPrUrl ?? watch.runs.find((x) => x.id === r.id)?.prUrl);
       if (!prUrl || !watch.prUrl || !watch.prOpenedAt || watch.prMergedAt || !samePr(prUrl, watch.prUrl)) return;
       const opened = Date.parse(watch.prOpenedAt);
-      if (watch.runs.some((x) => x.kind === "handoff" && x.status !== "failed" && Date.parse(x.updatedAt) >= opened)) return;
-      // A hand back in an earlier turn of the run left the issue in Scoping: the run did not finish the issue.
+      // prOpenedAt is the open time on GitHub, so a handoff run that failed before the watch took the PR can be
+      // later than it: after a dev run, a failed handoff run does not count. After a merge run, it counts, so a
+      // failed handoff gets no second queue: the user or the overseer starts it. An update of an earlier handoff
+      // run, or a link of an issue, moves updatedAt: the user then starts the handoff run.
+      const counts = (x: Run) => x.kind === "handoff" && (afterMerge || x.status !== "failed") && Date.parse(x.updatedAt) >= opened;
+      if (watch.runs.some(counts)) return;
+      // After a merge run, only when the last dev run ended done with the PR. The run data stores no hand back: only the
+      // Scoping check below finds a dev run that handed back.
+      const dev = watch.runs.findLast((x) => x.kind === "implementation");
+      if (afterMerge && (dev?.status !== "done" || !dev.prUrl || !samePr(dev.prUrl, watch.prUrl))) return;
+      // An issue in Scoping is not finished: a hand back left it there.
       if (r.issue && (await linear.getIssue(r.issue)).status === "Scoping") return;
+      // After a merge run, only when the PR is open on GitHub: the api stores no close, and the user can close the
+      // PR during the merge run. When GitHub does not answer, no handoff.
+      if (afterMerge) {
+        const pr = await github.prState({ cwd: worktrees.root, url: watch.prUrl }).catch((err) => {
+          log(`queue a handoff after run ${r.id}: the state of ${watch.prUrl}: ${message(err)}`);
+          return null;
+        });
+        if (pr?.state !== "OPEN") return;
+      }
       const queued = await client.runs.create({ watchId: r.watchId, kind: "handoff" });
       log(`run ${queued.id}: queued a handoff of ${watch.prUrl} after run ${r.id}`);
     } catch (err) {
