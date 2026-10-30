@@ -12,7 +12,8 @@
 #   groups         the groups of the VM user.
 #   active/<unit>  the systemd units that run.
 #   github/<name>  the registrations on GitHub. They stay when the VM goes.
-# The stub launchctl keeps the loaded LaunchAgents in $STATE/loaded/<label>.
+# The stub launchctl keeps the loaded LaunchDaemons in $STATE/loaded/<label>.
+# The stub sudo writes "sudo <command>" to $STATE/calls and runs the command, but not chown.
 set -u
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -94,6 +95,11 @@ bootstrap) l=${3##*/}; touch "$s/loaded/${l%.plist}" ;;
 bootout) [ -e "$s/loaded/${2##*/}" ] && rm "$s/loaded/${2##*/}" ;;
 esac
 EOF
+cat >"$tmp/bin/sudo" <<'EOF'
+#!/bin/bash
+echo "sudo $*" >>"$STATE/calls"
+[ "$1" = chown ] || exec "$@"
+EOF
 # The stub curl of the VM: "curl -fsSL -o <file> <url>" copies $tmp/runner.tar.gz to <file>.
 mkdir -p "$tmp/vmbin" "$tmp/tarball/bin"
 cat >"$tmp/vmbin/curl" <<'EOF'
@@ -105,13 +111,14 @@ printf '#!/bin/sh\n' >"$tmp/tarball/bin/installdependencies.sh"
 chmod +x "$tmp/vmbin/curl" "$tmp/tarball/config.sh" "$tmp/tarball/bin/installdependencies.sh"
 tar czf "$tmp/runner.tar.gz" -C "$tmp/tarball" .
 tarball_sha=$(sha256sum "$tmp/runner.tar.gz" | cut -d" " -f1)
-chmod +x "$tmp/bin/colima" "$tmp/bin/launchctl"
-cp "$tmp/bin/launchctl" "$tmp/nocolima/"
+chmod +x "$tmp/bin/colima" "$tmp/bin/launchctl" "$tmp/bin/sudo"
+cp "$tmp/bin/launchctl" "$tmp/bin/sudo" "$tmp/nocolima/"
 
-export STATE="$tmp/state" HOME="$tmp/home" RUNNER_NAME=mini
-mkdir -p "$STATE" "$HOME"
 label=com.buzdyk.watchtower.colima-ci
-plist="$HOME/Library/LaunchAgents/$label.plist"
+export STATE="$tmp/state" HOME="$tmp/home" RUNNER_NAME=mini DAEMON_PLIST="$tmp/home/LaunchDaemons/$label.plist"
+mkdir -p "$STATE" "$HOME"
+plist=$DAEMON_PLIST
+old_agent="$HOME/Library/LaunchAgents/$label.plist"
 token_page='https://github.com/buzdyk/watchtower/settings/actions/runners/new?arch=arm64&os=linux'
 sha=670adb2f268fe21dcbb58b3db0e0aa9d5b3bddfe2c651481336e561ff86de945
 
@@ -132,7 +139,7 @@ in_order() {
     last=$n
   done
 }
-reset() { rm -rf "$STATE" "$HOME" && mkdir -p "$STATE" "$HOME"; }
+reset() { rm -rf "$STATE" "$HOME" && mkdir -p "$STATE" "$HOME/LaunchDaemons"; }
 
 # docs/ci.md runs the scripts as commands, not with bash: each one must be executable in git.
 check "setup and remove: executable in git" \
@@ -156,11 +163,15 @@ reset
 run setup tok
 check "setup: exits 0" '[ $rc -eq 0 ]'
 check "setup with no profile: starts it with the resources and no mounts" \
-  'grep -qx "colima start --profile ci --arch aarch64 --cpu 4 --memory 8 --disk 100 --mount none" "$STATE/calls"'
-check "setup, LaunchAgent: the plist runs colima start --profile ci with the resources and no mounts at login" \
+  'grep -qx "colima start --profile ci --activate=false --arch aarch64 --cpu 4 --memory 8 --disk 100 --mount none" "$STATE/calls"'
+check "setup, LaunchDaemon: the plist runs colima start --profile ci with the resources and no mounts at boot, as the user" \
   'grep -q "<string>$label</string>" "$plist" && tr -d " \n" <"$plist" | grep -qF "<key>RunAtLoad</key><true/>" &&
-   tr -d " \n" <"$plist" | grep -qF "<string>$tmp/bin/colima</string><string>start</string><string>--profile</string><string>ci</string><string>--arch</string><string>aarch64</string><string>--cpu</string><string>4</string><string>--memory</string><string>8</string><string>--disk</string><string>100</string><string>--mount</string><string>none</string></array>"'
-check "setup, LaunchAgent: loaded" "called \"launchctl bootstrap gui/$(id -u) $plist\""
+   tr -d " \n" <"$plist" | grep -qF "<key>UserName</key><string>$(id -un)</string>" &&
+   tr -d " \n" <"$plist" | grep -qF "<key>HOME</key><string>$HOME</string>" &&
+   tr -d " \n" <"$plist" | grep -qF "<key>AbandonProcessGroup</key><true/>" &&
+   tr -d " \n" <"$plist" | grep -qF "<string>$tmp/bin/colima</string><string>start</string><string>--profile</string><string>ci</string><string>--activate=false</string><string>--arch</string><string>aarch64</string><string>--cpu</string><string>4</string><string>--memory</string><string>8</string><string>--disk</string><string>100</string><string>--mount</string><string>none</string></array>"'
+check "setup, LaunchDaemon: written and loaded with sudo, owned by root" \
+  "in_order \"sudo tee $plist\" \"sudo chown root:wheel $plist\" \"sudo launchctl bootstrap system $plist\""
 check "setup, runner: downloads the pinned linux-arm64 runner and checks its SHA-256" \
   'called "actions-runner-linux-arm64-2.338.2.tar.gz $sha" && called "sha256sum -c"'
 check "setup, runner: registers with the labels and the name" \
@@ -184,8 +195,13 @@ check "setup, second run: the cleanup timer stays" '! called "systemctl enable"'
 
 echo old >"$plist"
 run setup
-check "setup, LaunchAgent: a different plist is replaced with the same content and loaded" \
+check "setup, LaunchDaemon: a different plist is replaced with the same content and loaded" \
   '[ $rc -eq 0 ] && cmp -s "$plist" "$tmp/plist.first" && called "launchctl bootstrap"'
+
+mkdir -p "$(dirname "$old_agent")" && echo old >"$old_agent"
+run setup
+check "setup, the LaunchAgent of an earlier setup: deletes it" \
+  "[ \$rc -eq 0 ] && [ ! -e \"\$old_agent\" ] && called \"launchctl bootout gui/$(id -u)/$label\""
 
 rm "$STATE/active/actions.runner.svc"
 run setup
@@ -194,8 +210,8 @@ check "setup, runner registered and the service stopped: starts it, with no toke
 
 rm "$STATE/loaded/$label"
 run setup
-check "setup, LaunchAgent: the plist is the same and the agent is not loaded: loads it" \
-  "[ \$rc -eq 0 ] && called \"launchctl bootstrap gui/$(id -u) $plist\""
+check "setup, LaunchDaemon: the plist is the same and the daemon is not loaded: loads it" \
+  "[ \$rc -eq 0 ] && called \"sudo launchctl bootstrap system $plist\""
 
 unit="$STATE/vm/etc/systemd/system/docker-prune.service"
 echo old >"$unit"
@@ -218,9 +234,9 @@ run remove
 check "remove with no token: fails and changes nothing" \
   '[ $rc -ne 0 ] && [[ $out == *"settings/actions/runners"* ]] && ! called "colima delete"'
 run remove rtok
-check "remove: stops and uninstalls the service, removes the runner, the LaunchAgent and the profile" \
+check "remove: stops and uninstalls the service, removes the runner, the LaunchDaemon and the profile" \
   "[ \$rc -eq 0 ] && in_order 'sudo ./svc.sh stop' 'sudo ./svc.sh uninstall' './config.sh remove --token rtok' \
-    'launchctl bootout gui/$(id -u)/$label' 'colima delete --profile ci --force --data'"
+    'sudo launchctl bootout system/$label' 'colima delete --profile ci --force --data'"
 check "remove: the plist is gone" '[ ! -e "$plist" ]'
 
 # A profile that exists and does not run.
@@ -229,7 +245,7 @@ run setup tok
 rm -f "$STATE/running"
 run setup
 check "setup with no token and the profile stopped: starts it and does not register again" \
-  '[ $rc -eq 0 ] && called "colima start --profile ci" && ! called "--arch" && ! called "config.sh --unattended"'
+  '[ $rc -eq 0 ] && called "colima start --profile ci --activate=false" && ! called "--arch" && ! called "config.sh --unattended"'
 rm -f "$STATE/running"
 run remove rtok
 check "remove with the profile stopped: starts it, removes the runner, then deletes the profile" \
@@ -251,7 +267,7 @@ check "remove, colima ssh fails: exits non-zero and does not delete the profile"
 reset
 touch "$STATE/running" "$STATE/sshfail"
 run setup tok
-check "setup with a token, colima ssh fails: says that colima ssh fails and does not load the LaunchAgent" \
+check "setup with a token, colima ssh fails: says that colima ssh fails and does not load the LaunchDaemon" \
   '[ $rc -ne 0 ] && [[ $out == *"colima ssh --profile ci fails"* ]] && ! called "launchctl bootstrap"'
 
 # colima ssh -- true passes, and each other colima ssh fails.

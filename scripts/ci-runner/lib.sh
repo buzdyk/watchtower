@@ -4,7 +4,10 @@
 PROFILE=${PROFILE:-ci}
 REPO_URL=${REPO_URL:-https://github.com/buzdyk/watchtower}
 RUNNER_DIR=${RUNNER_DIR:-/opt/actions-runner}
-AGENT_LABEL=${AGENT_LABEL:-com.buzdyk.watchtower.colima-$PROFILE}
+DAEMON_LABEL=${DAEMON_LABEL:-com.buzdyk.watchtower.colima-$PROFILE}
+DAEMON_PLIST=${DAEMON_PLIST:-/Library/LaunchDaemons/$DAEMON_LABEL.plist}
+# The LaunchAgent of earlier versions of setup: setup and remove delete it.
+OLD_AGENT_PLIST=$HOME/Library/LaunchAgents/$DAEMON_LABEL.plist
 
 say() { printf '%-3s %s\n' "$1" "$2"; }
 die() { echo "error: $*" >&2; exit 1; }
@@ -29,7 +32,9 @@ profile_state() {
 }
 
 # vm runs a command in the VM. colima ssh quotes each argument for the shell of the VM.
-vm() { colima ssh --profile "$PROFILE" -- "$@"; }
+# colima ssh changes to the current dir of the Mac in the VM, and fails when that dir is not in
+# the VM. The VM has no mounts, so run it from /.
+vm() { (cd / && colima ssh --profile "$PROFILE" -- "$@"); }
 
 # need_vm stops the script when colima ssh fails.
 need_vm() { vm true || die "colima ssh --profile $PROFILE fails"; }

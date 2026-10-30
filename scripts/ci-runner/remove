@@ -6,7 +6,8 @@
 # Run it on macOS, not in the devcontainer. The steps, in order:
 #   1. In the VM: stop and uninstall the runner service, then config.sh remove. When the profile
 #      exists and does not run, the script starts it first.
-#   2. Unload and delete the LaunchAgent $AGENT_LABEL.
+#   2. Unload and delete the LaunchDaemon $DAEMON_LABEL (with sudo), and the LaunchAgent of an
+#      earlier setup.
 #   3. colima delete --profile $PROFILE --force --data. The VM, its disk and the container data go.
 # Each step prints a line that starts with "ok" (no change), "do" (a change) or "you" (a step
 # to do by hand). When no profile exists, the script cannot remove the registration: it tells
@@ -32,7 +33,7 @@ if [ "$state" = absent ]; then
 else
   if [ "$state" = stopped ]; then
     say do "start the profile $PROFILE"
-    colima start --profile "$PROFILE"
+    colima start --profile "$PROFILE" --activate=false
   fi
   need_vm
   if vm_has "$RUNNER_DIR/.service"; then
@@ -46,11 +47,12 @@ else
   fi
 fi
 
-# 2. The LaunchAgent.
-plist="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
-say do "unload and delete the LaunchAgent $AGENT_LABEL"
-launchctl bootout "gui/$(id -u)/$AGENT_LABEL" >/dev/null 2>&1 || true
-rm -f "$plist"
+# 2. The LaunchDaemon, and the LaunchAgent of an earlier setup.
+say do "unload and delete the LaunchDaemon $DAEMON_LABEL"
+sudo launchctl bootout "system/$DAEMON_LABEL" >/dev/null 2>&1 || true
+sudo rm -f "$DAEMON_PLIST"
+launchctl bootout "gui/$(id -u)/$DAEMON_LABEL" >/dev/null 2>&1 || true
+rm -f "$OLD_AGENT_PLIST"
 
 # 3. The profile. --force: the token is the confirmation. --data: the container data go too.
 if [ "$state" = absent ]; then
