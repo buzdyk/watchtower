@@ -1286,7 +1286,7 @@ export function createRunner({
       // run, or a link of an issue, moves updatedAt: the user then starts the handoff run.
       const counts = (x: Run) => x.kind === "handoff" && (afterMerge || x.status !== "failed") && Date.parse(x.updatedAt) >= opened;
       if (watch.runs.some(counts)) return;
-      // After a merge run, only when the dev run of the PR ended done. The run data stores no hand back: only the
+      // After a merge run, only when the last dev run ended done with the PR. The run data stores no hand back: only the
       // Scoping check below finds a dev run that handed back.
       const dev = watch.runs.findLast((x) => x.kind === "implementation");
       if (afterMerge && (dev?.status !== "done" || !dev.prUrl || !samePr(dev.prUrl, watch.prUrl))) return;

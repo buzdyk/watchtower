@@ -9,7 +9,7 @@ export const MERGE_MAIN = ["never", "conflicts", "always"] as const;
 export type MergeMain = (typeof MERGE_MAIN)[number];
 
 // Whether the runner queues a handoff run on the watch when an implementation run ends done with a PR, or when a
-// merge run ends done and the PR has none.
+// merge run ends done, the PR has none and its last dev run ended done with it.
 // auto: the runner queues it. manual: the user starts it from the watch page.
 export const HANDOFF_AFTER_DEV = ["auto", "manual"] as const;
 export type HandoffAfterDev = (typeof HANDOFF_AFTER_DEV)[number];
