@@ -296,24 +296,15 @@ describe("sightings", () => {
     expect(watch.runs).toMatchObject([{ kind: "implementation", prompt: "Keep it small.", status: "queued" }]);
   });
 
-  it("returns 409 on dev for an issue that is not in Todo, and starts no watch", async () => {
-    const { client, call } = await synced();
-    await client.issues.upsert([
-      issueInput({ key: "WT-2", status: "Scoping", updatedAt: after() }),
-      issueInput({ key: "WT-3", status: "Backlog", updatedAt: after() }),
-    ]);
-    const byIssue = new Map((await client.sightings.list()).map((s) => [s.issue, s.id]));
+  it.each(["Backlog", "Scoping"])("starts a watch with a dev run on dev, for an issue in %s", async (status) => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", status, updatedAt: after() })]);
+    const [sighting] = await client.sightings.list();
 
-    for (const [issue, status] of [
-      ["WT-2", "Scoping"],
-      ["WT-3", "Backlog"],
-    ] as const) {
-      const res = await call("POST", `/sightings/${byIssue.get(issue)}/decision`, { action: "dev" });
-      expect(res.status).toBe(409);
-      expect(res.body).toEqual({ error: `issue ${issue} is ${status}: a dev run needs Todo` });
-    }
-    expect(await client.watches.list()).toEqual([]);
-    expect((await client.sightings.list()).map((s) => s.status)).toEqual(["open", "open"]);
+    const decided = await client.sightings.decide(sighting!.id, { action: "dev" });
+    expect(decided).toMatchObject({ status: "watched" });
+    const watch = await client.watches.get(decided.watchId!);
+    expect(watch.runs).toMatchObject([{ kind: "implementation", status: "queued" }]);
   });
 
   it("returns 400 on the old actions reply, scoping and implementation", async () => {

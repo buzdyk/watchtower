@@ -2,7 +2,6 @@ import { useEffect, useId, useRef, useState } from "react";
 import {
   ApiRequestError,
   DEV_CUTOFF,
-  SCOPED_STATUS,
   type Sighting,
   type SightingAction,
   type SightingHint,
@@ -52,7 +51,7 @@ export const hintText = ({ answer, pDev }: SightingHint) => {
 };
 
 // A new issue that waits for a decision. Scope starts a watch on the issue with a scoping run, and dev with a
-// dev run. Dev shows only for an issue in SCOPED_STATUS. The message is optional: it is the first user message of
+// dev run, also on an issue in Backlog or Scoping. The message is optional: it is the first user message of
 // the run, or the reason for a dismiss. The action that the Jev hint names is the primary one.
 export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft }: Props) {
   const client = useClient();
@@ -73,9 +72,7 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
   // The sighting left the open list while the card held a message. No decision was sent.
   const left = !open && unsent === null;
   const closed = unsent !== null || left;
-  const devable = sighting.issueStatus === SCOPED_STATUS;
-  const primary: SightingAction = devable && sighting.hint?.answer === "dev" ? "dev" : "scope";
-  const actions = ACTIONS.filter(({ action }) => action !== "dev" || devable);
+  const primary: SightingAction = sighting.hint?.answer === "dev" ? "dev" : "scope";
   const description = withoutWhat(sighting.issueDescription?.trim() ?? "").trim();
   const long = isLong(description);
 
@@ -185,7 +182,7 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
               Close
             </button>
           ) : (
-            actions.map(({ action, label, busy }) => (
+            ACTIONS.map(({ action, label, busy }) => (
               <button
                 key={action}
                 type="button"

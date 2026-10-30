@@ -6,18 +6,15 @@ import {
   DecideSighting,
   hintAnswer,
   PendingHint,
-  SCOPED_STATUS,
   Sighting,
   SightingHint,
+  WAITING_STATUSES,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issues, sightingHints, sightings, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { blockersOf } from "./blockers.ts";
 import { startWatch } from "./watches.ts";
-
-// The Linear statuses of an issue that waits for work.
-const WAITING = ["Backlog", "Scoping", "Todo"];
 
 const ListQuery = Sighting.pick({ status: true }).partial();
 
@@ -58,7 +55,7 @@ async function requireSighting(store: Store, id: string): Promise<Sighting> {
 // has no sighting and no watch. An issue that does not wait for work leaves the inbox: its open
 // sighting goes. A decided sighting stays.
 export async function sight(store: Store, issue: { key: string; status: string; sightable: boolean }) {
-  if (!WAITING.includes(issue.status)) {
+  if (!WAITING_STATUSES.includes(issue.status)) {
     await store.delete(sightings).where(and(eq(sightings.issue, issue.key), eq(sightings.status, "open")));
     return;
   }
@@ -118,7 +115,7 @@ export function sightingRoutes(db: Api) {
       return c.json(row satisfies SightingHint, 201);
     })
     // A dismiss changes only the sighting, not Linear. Scope starts a watch on the issue with a scoping run,
-    // and dev with a dev run, with the message as its prompt. A dev run needs the issue in SCOPED_STATUS.
+    // and dev with a dev run, with the message as its prompt. A dev run needs the issue in WAITING_STATUSES.
     .post("/:id/decision", async (c) => {
       const input = await readBody(c, DecideSighting);
       const id = c.req.param("id");
@@ -131,9 +128,9 @@ export function sightingRoutes(db: Api) {
             .set({ status: "dismissed", message: input.message, decidedAt: now() })
             .where(eq(sightings.id, id));
         } else {
-          if (input.action === "dev" && sighting.issueStatus !== SCOPED_STATUS) {
+          if (input.action === "dev" && !WAITING_STATUSES.includes(sighting.issueStatus ?? "")) {
             throw conflict(
-              `issue ${sighting.issue} is ${sighting.issueStatus ?? "not synced"}: a dev run needs ${SCOPED_STATUS}`,
+              `issue ${sighting.issue} is ${sighting.issueStatus ?? "not synced"}: a dev run needs ${WAITING_STATUSES.join(", ")}`,
             );
           }
           const kind = input.action === "dev" ? "implementation" : "scoping";
