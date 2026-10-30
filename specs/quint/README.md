@@ -36,6 +36,7 @@ sudo apt-get update && sudo apt-get install -y openjdk-17-jre-headless
 |---|---|---|
 | `base.qnt` | `base_machine` | The shared state and the rules of every segment (module `base`), and the run status machine alone. |
 | `ask_resume.qnt` | `ask_resume` | Segment 1: a question, its answer by the user or the overseer, the wakeup and the resume. |
+| `runner.qnt` | `runner` | Segment 2: two runners and the supervisor that start, stop, crash and lose the api, the lease, the heartbeat check, the interrupt limit and the usage-limit pause. `partitionStep` adds the lost link. |
 
 Add each new spec to `SPECS` in `check.sh`.
 
@@ -60,6 +61,12 @@ Add each new spec to `SPECS` in `check.sh`.
 - A witness is a `run` test whose name ends in `Test`: a fixed sequence of actions, then `expect` of
   the state that it must reach, and of `inv`. A test can also show that a check stops an action:
   `expect(not(canResume(2)))`.
+- A segment that builds on another segment imports it with a name, for example
+  `import ask_resume as S1 from "./ask_resume"`, and writes `S1::w'`. It reuses the actions and the
+  rules of that segment.
+- A gap that the model finds in the code is a test that `expect`s the broken rule, for example
+  `expect(not(answerGivenOnce))`, and the rule stays out of `inv`. The fix of the code changes the
+  model, and the test then fails.
 - A spec that raises an open question gets a comment on the Linear issue of the question. The spec
   does not settle it alone.
 
