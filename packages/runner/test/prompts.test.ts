@@ -40,6 +40,12 @@ describe("record_extraction in the prompts", () => {
     );
   });
 
+  it("tells the implementation that it has no GitHub token, that the runner fetches origin before each turn, and that the fetch can fail", () => {
+    expect(issuePrompt("implementation", issue())).toMatch(
+      /^ {3}You have no GitHub token, so git fetch fails: do not run it\. The runner fetches origin before each of your turns\. When that fetch fails, the refs of origin stay as they are\.$/m,
+    );
+  });
+
   it("tells a chat to record work with no ticket, and to create a Linear issue only when the person asks", () => {
     const append = systemAppend(true, false, undefined, true);
     expect(append).toMatch(/^When you find work that has no ticket, call record_extraction for each piece\./m);
