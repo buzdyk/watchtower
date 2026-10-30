@@ -1,4 +1,7 @@
 packages:
   - packages/*
+  - specs/quint
 allowBuilds:
   esbuild: true
+  # A dependency of Quint (specs/quint). Its install script is not needed.
+  protobufjs: false

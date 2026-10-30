@@ -1,0 +1,73 @@
+# Quint specs
+
+Models of the Watch Tower process in [Quint](https://quint-lang.org) (WT-34). The simulator and the
+witness tests find stuck states, lost answers and double turns in the model. The model follows the
+code: when the code changes, the spec changes in the same PR.
+
+## Run
+
+```sh
+pnpm --filter @watchtower/specs typecheck  # quint typecheck of each spec
+pnpm --filter @watchtower/specs test       # typecheck, witness tests, and the simulator on each spec
+pnpm --filter @watchtower/specs verify     # the model checker (Apalache) on each spec: needs Java
+```
+
+`pnpm test` and `pnpm typecheck` at the root also run them. `SAMPLES` (default 2000) and `STEPS` (default
+30) set the number and the length of the random traces of `test`. For a deep run:
+
+```sh
+SAMPLES=50000 STEPS=60 pnpm --filter @watchtower/specs test
+```
+
+The package is in the pnpm workspace, so `pnpm install` gets Quint with the lockfile, and the root
+checks run the specs. The first `quint run` downloads the Rust evaluator to `~/.quint`, so it needs
+network access once.
+
+`verify` needs Java 17 or later, and the devcontainer has no Java. Install it, then run `verify`. The
+first `quint verify` downloads Apalache.
+
+```sh
+sudo apt-get update && sudo apt-get install -y openjdk-17-jre-headless
+```
+
+## Specs
+
+| File | Main module | What |
+|---|---|---|
+| `base.qnt` | `base_machine` | The shared state and the rules of every segment (module `base`), and the run status machine alone. |
+
+Add each new spec to `SPECS` in `check.sh`.
+
+## Conventions
+
+- A segment imports the base with `import base.* from "./base"`, and has one state variable,
+  `var w: World`. Its `init` is `w' = emptyWorld`.
+- The base holds the shared state: `World` and the entity types. A segment that needs a new field
+  adds it to `World` and gives it a start value in `emptyWorld`. A segment writes a record with
+  `{ ...x, field: value }`, so a new field does not break the other segments.
+- An id set is small and fixed (`WATCHES`, `RUNS`, `QUESTIONS`). An entity that does not exist yet
+  has the status `NoRun` or `NoQuestion`.
+- The state is abstract: no text, and no ids beyond what the rules need.
+- Each spec has a header comment: what it models, what it leaves out, and the code that each action
+  maps to.
+- An action gets its choices as parameters, and `step` picks them with `nondet`. A test then picks
+  them by hand.
+- The check of an action that a test reads is a `def` (for example `canResume`): `expect` takes a
+  predicate, not an action.
+- The rules that must always hold are `val`s, and `val inv` combines them with the `baseRules` of
+  the base. `quint run --invariant inv` checks them.
+- A witness is a `run` test whose name ends in `Test`: a fixed sequence of actions, then `expect` of
+  the state that it must reach, and of `inv`. A test can also show that a check stops an action:
+  `expect(not(canResume(2)))`.
+- A spec that raises an open question gets a comment on the Linear issue of the question. The spec
+  does not settle it alone.
+
+## Actors
+
+- The agent of a run: asks questions and ends its turn.
+- The runner: claims runs, resumes them on wakeups, and acks the wakeups.
+- The user: answers each question, and marks watches done.
+- The overseer: a long-running Claude session that the user starts over SSH and steers. It answers
+  questions and decides extractions for the user. It defers an item that needs a person, for
+  example a human action or a tech decision that the user owns. It uses the same api as the user,
+  so the store records "user" for its answers.

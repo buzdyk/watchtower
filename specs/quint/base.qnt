@@ -1,0 +1,226 @@
+// The shared state of the Watch Tower process, and the pure rules over it.
+//
+// Models: watches, runs, questions and wakeups, with the run statuses of the contract
+// (packages/contract/src/schemas.ts: RunStatus, RunKind, QuestionStatus, WakeupReason).
+// Leaves out: text, messages, Linear, GitHub, extractions, drafts, asks. A later segment adds
+// the fields that it needs to World, and emptyWorld gives them a start value.
+// Maps to the code: a world is the store of the api (packages/api/src/db/schema.ts). An id set is
+// small and fixed: an entity that does not exist yet has the status NoRun or NoQuestion.
+module base {
+  // --- Ids --------------------------------------------------------------------------------
+
+  pure val WATCHES = 1.to(4)
+  pure val RUNS = 1.to(6)
+  pure val QUESTIONS = 1.to(3)
+
+  // Each run belongs to one fixed watch. Watch 1 is a chat (ADR 0011): Mark done of a chat does
+  // not wait for an answer (closeWaits in packages/api/src/routes/watches.ts).
+  pure val runWatch: int -> int = Map(1 -> 1, 2 -> 2, 3 -> 3, 4 -> 4, 5 -> 1, 6 -> 2)
+  pure val CHATS = Set(1)
+  pure def isChat(watch: int): bool = CHATS.contains(watch)
+
+  // --- Types ------------------------------------------------------------------------------
+
+  type RunStatus = NoRun | Queued | Running | Waiting | Interrupted | Done | Failed
+  type RunKind = Scoping | Implementation | Review | Handoff | Merge | Chat | Ops
+  type QuestionStatus = NoQuestion | Open | Answered
+  type WakeupReason = QuestionAnswered | ChatReply | RunnerRestarted
+
+  // Who answered a question. The code stores "user" for both a person and the overseer: the
+  // overseer answers through the same api. The model keeps them apart.
+  type Answerer = Nobody | ByUser | ByOverseer
+
+  type Run = {
+    status: RunStatus,
+    kind: RunKind,
+    // A turn of the agent is in progress. Running without a turn is a run with no heartbeat:
+    // the heartbeat check interrupts it.
+    inTurn: bool,
+    // The agent asked a question in this turn (tools.asked() in packages/runner/src/runner.ts).
+    asked: bool,
+  }
+
+  type Question = {
+    runId: int,
+    status: QuestionStatus,
+    // Only a person can answer it: a human action or a tech decision that the user owns. The code
+    // has no such field. The overseer judges it from the text.
+    needsUser: bool,
+    // The overseer left it for the user.
+    deferred: bool,
+    answeredBy: Answerer,
+    askedAt: int,
+    answeredAt: int,
+  }
+
+  type Wakeup = {
+    reason: WakeupReason,
+    runId: int,
+    // The question of a QuestionAnswered wakeup, else 0.
+    ref: int,
+    acked: bool,
+    // False when the ack gave the wakeup back, or dropped it, with no turn.
+    delivered: bool,
+    // The number of turns that gave it to the agent.
+    given: int,
+  }
+
+  type World = {
+    watchDone: int -> bool,
+    runs: int -> Run,
+    questions: int -> Question,
+    wakeups: Set[Wakeup],
+    // A counter that orders the events, for the witnesses.
+    clock: int,
+  }
+
+  pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false }
+  pure val noQuestion: Question = {
+    runId: 0, status: NoQuestion, needsUser: false, deferred: false, answeredBy: Nobody, askedAt: 0, answeredAt: 0,
+  }
+
+  pure val emptyWorld: World = {
+    watchDone: WATCHES.mapBy(_ => false),
+    runs: RUNS.mapBy(_ => noRun),
+    questions: QUESTIONS.mapBy(_ => noQuestion),
+    wakeups: Set(),
+    clock: 0,
+  }
+
+  // --- Reads ------------------------------------------------------------------------------
+
+  // A waiting run is active: the answer resumes it. An interrupted run is active: its wakeup
+  // resumes it (activeRunStatuses in packages/api/src/db/schema.ts).
+  pure def isActive(s: RunStatus): bool = Set(Queued, Running, Waiting, Interrupted).contains(s)
+  pure def isEnded(s: RunStatus): bool = s == Done or s == Failed
+  pure def runExists(w: World, r: int): bool = w.runs.get(r).status != NoRun
+
+  pure def runsOf(watch: int): Set[int] = RUNS.filter(r => runWatch.get(r) == watch)
+  pure def activeRuns(w: World, watch: int): Set[int] = runsOf(watch).filter(r => isActive(w.runs.get(r).status))
+
+  pure def openQuestions(w: World, r: int): Set[int] =
+    QUESTIONS.filter(q => w.questions.get(q).runId == r and w.questions.get(q).status == Open)
+  pure def hasOpenQuestion(w: World, r: int): bool = openQuestions(w, r).size() > 0
+
+  pure def pending(w: World): Set[Wakeup] = w.wakeups.filter(k => not(k.acked))
+  pure def pendingAnswers(w: World, r: int): Set[Wakeup] =
+    pending(w).filter(k => k.runId == r and k.reason == QuestionAnswered)
+
+  // The checks of Mark done (doneBlocker in packages/api/src/routes/watches.ts) that the model has: no
+  // active run, no open question, and, except in a chat, no answer that waits for its run. The model
+  // leaves out the checks of findings, messages and unfiled extractions.
+  pure def doneBlocked(w: World, watch: int): bool = or {
+    activeRuns(w, watch).size() > 0,
+    runsOf(watch).exists(r => hasOpenQuestion(w, r)),
+    not(isChat(watch)) and runsOf(watch).exists(r => pendingAnswers(w, r).size() > 0),
+  }
+
+  // --- Writes -----------------------------------------------------------------------------
+
+  pure def setRun(w: World, r: int, f: Run => Run): World = { ...w, runs: w.runs.setBy(r, f) }
+  pure def setQuestion(w: World, q: int, f: Question => Question): World = { ...w, questions: w.questions.setBy(q, f) }
+  pure def tick(w: World): World = { ...w, clock: w.clock + 1 }
+
+  // --- Rules that every segment checks -------------------------------------------------------
+
+  // Every question and every wakeup refers to a run that exists.
+  pure def refsExist(w: World): bool = and {
+    QUESTIONS.forall(q => w.questions.get(q).status != NoQuestion implies runExists(w, w.questions.get(q).runId)),
+    w.wakeups.forall(k => runExists(w, k.runId)),
+  }
+
+  // At most one active run in a watch (runs_active_watch_unique).
+  pure def oneActivePerWatch(w: World): bool = WATCHES.forall(watch => activeRuns(w, watch).size() <= 1)
+
+  // Only a running run has a turn in progress.
+  pure def turnOnlyWhenRunning(w: World): bool = RUNS.forall(r => w.runs.get(r).inTurn implies w.runs.get(r).status == Running)
+
+  // A done watch has no active run.
+  pure def doneWatchIsIdle(w: World): bool = WATCHES.forall(watch => w.watchDone.get(watch) implies activeRuns(w, watch).size() == 0)
+
+  pure def baseRules(w: World): bool = and {
+    refsExist(w),
+    oneActivePerWatch(w),
+    turnOnlyWhenRunning(w),
+    doneWatchIsIdle(w),
+  }
+}
+
+// The run status machine alone, with no questions: the moves that the api allows. It checks the
+// base rules, and shows that the model reaches each status.
+module base_machine {
+  import base.* from "./base"
+
+  var w: World
+
+  action init = w' = emptyWorld
+
+  // POST /watches/:id/runs: a queued run, only with no other active run and in a watch that is not done.
+  action createRun(r: int): bool = {
+    val watch = runWatch.get(r)
+    all {
+      w.runs.get(r).status == NoRun,
+      not(w.watchDone.get(watch)),
+      activeRuns(w, watch).size() == 0,
+      nondet kind = Set(Scoping, Implementation, Review, Handoff, Merge, Chat, Ops).oneOf()
+      w' = setRun(w, r, _ => { ...noRun, status: Queued, kind: kind }).tick(),
+    }
+  }
+
+  action claim(r: int): bool = all {
+    w.runs.get(r).status == Queued,
+    w' = setRun(w, r, x => { ...x, status: Running, inTurn: true }).tick(),
+  }
+
+  action endTurn(r: int, s: RunStatus): bool = all {
+    w.runs.get(r).inTurn,
+    Set(Waiting, Done, Failed).contains(s),
+    w' = setRun(w, r, x => { ...x, status: s, inTurn: false }).tick(),
+  }
+
+  // POST /runs/:id/interrupt: only a running run.
+  action interrupt(r: int): bool = all {
+    w.runs.get(r).status == Running,
+    w' = setRun(w, r, x => { ...x, status: Interrupted, inTurn: false }).tick(),
+  }
+
+  // A change to running of a run that is not running: no other active run, and the watch is not done.
+  action resume(r: int): bool = {
+    val watch = runWatch.get(r)
+    val s = w.runs.get(r).status
+    all {
+      Set(Waiting, Interrupted, Done, Failed).contains(s),
+      not(w.watchDone.get(watch)),
+      activeRuns(w, watch).exclude(Set(r)).size() == 0,
+      w' = setRun(w, r, x => { ...x, status: Running, inTurn: true }).tick(),
+    }
+  }
+
+  action markDone(watch: int): bool = all {
+    not(w.watchDone.get(watch)),
+    not(doneBlocked(w, watch)),
+    w' = { ...w, watchDone: w.watchDone.set(watch, true) }.tick(),
+  }
+
+  action step = {
+    nondet r = RUNS.oneOf()
+    nondet watch = WATCHES.oneOf()
+    nondet s = Set(Waiting, Done, Failed).oneOf()
+    any { createRun(r), claim(r), endTurn(r, s), interrupt(r), resume(r), markDone(watch) }
+  }
+
+  val inv = baseRules(w)
+
+  // Witness: one run in each status at once.
+  val eachStatus = Set(Queued, Running, Waiting, Interrupted, Done, Failed).forall(s => RUNS.exists(r => w.runs.get(r).status == s))
+
+  run eachStatusTest =
+    init
+      .then(createRun(5)).then(claim(5)).then(endTurn(5, Done))
+      .then(createRun(6)).then(claim(6)).then(endTurn(6, Failed))
+      .then(createRun(1))
+      .then(createRun(2)).then(claim(2))
+      .then(createRun(3)).then(claim(3)).then(endTurn(3, Waiting))
+      .then(createRun(4)).then(claim(4)).then(interrupt(4))
+      .expect(eachStatus and inv)
+}
