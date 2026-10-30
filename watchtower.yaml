@@ -11,6 +11,6 @@ merge_main: conflicts
 # Whether the runner queues a handoff run (/handoff-pr) on the watch when an implementation run ends done
 # with a PR. A handoff run that the user starts ("Hand off") runs in each mode.
 #   auto:   the runner queues the handoff run, once for each PR of the watch. A merge run that ends done
-#           queues the handoff run of a PR that has none.
+#           queues the handoff run of a PR that has none, when its dev run ended done.
 #   manual: the runner queues no handoff run.
 handoff_after_dev: auto
