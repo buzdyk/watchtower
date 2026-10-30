@@ -5,11 +5,10 @@ import { masked, SECRETS, sessionEnv } from "../src/run-env.ts";
 const env = Object.fromEntries([...SECRETS.map((k) => [k, `${k}-value`]), ["PATH", "/bin"], ["WATCHTOWER_API_URL", "http://api"]]);
 
 describe("sessionEnv", () => {
-  it("gives a chat GH_TOKEN and LINEAR_TOKEN, and no other secret (ADR 0011, ADR 0012)", () => {
+  it("gives a chat LINEAR_TOKEN, and no other secret (ADR 0011, ADR 0019)", () => {
     const out = sessionEnv(env, "chat");
-    expect(out.GH_TOKEN).toBe("GH_TOKEN-value");
     expect(out.LINEAR_TOKEN).toBe("LINEAR_TOKEN-value");
-    for (const key of SECRETS.filter((k) => k !== "GH_TOKEN" && k !== "LINEAR_TOKEN")) expect(out).not.toHaveProperty(key);
+    for (const key of SECRETS.filter((k) => k !== "LINEAR_TOKEN")) expect(out).not.toHaveProperty(key);
     expect(out).toMatchObject({ PATH: "/bin", WATCHTOWER_RUN: "1" });
     expect(out).not.toHaveProperty("WATCHTOWER_API_URL");
   });

@@ -3,7 +3,7 @@ import { issueInput, questionInput, scopingWatchWithoutIssue, setup } from "./he
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
-// A chat is a watch with a chat run (ADR 0011). One chat at a time is open.
+// A chat is a watch with a chat run (ADR 0011). More than one chat can be open (ADR 0019).
 describe("chats", () => {
   it("starts a chat for a watch without an issue, with no kind or with kind chat", async () => {
     const { call, client } = await setup();
@@ -36,20 +36,11 @@ describe("chats", () => {
     expect(await client.watches.list()).toEqual([]);
   });
 
-  it("returns 409 that names the open chat for a second chat, and starts it once the first is done", async () => {
+  it("starts a second chat while the first is open", async () => {
     const { client } = await setup();
-    const open = await client.watches.create({ prompt: "Write an ADR" });
-    expect(await errorOf(client.watches.create({ prompt: "Another" }))).toMatchObject({
-      status: 409,
-      body: { error: `chat ${open.watch.id} is not done: mark it done first` },
-    });
-    expect(await client.watches.list()).toHaveLength(1);
-    // A watch with an issue starts as before.
-    expect((await client.watches.create({ issue: "WT-1" })).run.kind).toBe("scoping");
-
-    await client.runs.update(open.run.id, { status: "done" });
-    await client.watches.done(open.watch.id);
+    await client.watches.create({ prompt: "Write an ADR" });
     expect((await client.watches.create({ prompt: "Another" })).run.kind).toBe("chat");
+    expect(await client.watches.list()).toHaveLength(2);
   });
 
   it("queues a chat run in a chat with no active run, on both routes", async () => {
@@ -106,32 +97,12 @@ describe("chats", () => {
     expect(await client.runs.create({ watchId: watch.id, kind: "chat" })).toMatchObject({ kind: "chat", issue: "WT-7" });
   });
 
-  it("keeps a chat with a link the open chat", async () => {
-    const { client } = await setup();
-    await client.issues.upsert([issueInput({ key: "WT-7" })]);
-    const { watch } = await client.watches.create({ prompt: "Find the issue" });
-    expect(await client.watches.link(watch.id, { issue: "WT-7" })).toMatchObject({ id: watch.id, issue: "WT-7" });
-    expect(await errorOf(client.watches.create({ prompt: "Another" }))).toMatchObject({
-      status: 409,
-      body: { error: `chat ${watch.id} is not done: mark it done first` },
-    });
-  });
-
-  it("returns 409 that names the open chat on reopen of a done chat, and reopens once that chat is done", async () => {
+  it("reopens a done chat while another chat is open", async () => {
     const { client } = await setup();
     const first = await client.watches.create({ prompt: "Write an ADR" });
     await client.runs.update(first.run.id, { status: "done" });
     await client.watches.done(first.watch.id);
-    const second = await client.watches.create({ prompt: "Commit" });
-
-    expect(await errorOf(client.watches.reopen(first.watch.id))).toMatchObject({
-      status: 409,
-      body: { error: `chat ${second.watch.id} is not done: mark it done first` },
-    });
-    await client.runs.update(second.run.id, { status: "done" });
-    await client.watches.done(second.watch.id);
-    expect((await client.watches.reopen(first.watch.id)).doneAt).toBeNull();
-    // An open chat stays as it is on reopen.
+    await client.watches.create({ prompt: "Commit" });
     expect((await client.watches.reopen(first.watch.id)).doneAt).toBeNull();
   });
 

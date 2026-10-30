@@ -10,6 +10,8 @@ import { Count } from "./Count.tsx";
 import { FailedMark } from "./FailedMark.tsx";
 import { StartWatchDialog } from "./StartWatchDialog.tsx";
 
+const WATCH_STAGES = (Object.keys(STAGES) as Stage[]).filter((stage) => stage !== "chats");
+
 export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const sightings = useOpenSightings();
   const questions = useOpenQuestions();
@@ -82,14 +84,11 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
         </ul>
       </li>
       <li>
-        <div className="nav-title-row">
-          <span className="nav-title" id={`${id}-watches`}>
-            Watches
-          </span>
-          <StartWatchDialog onNavigate={onNavigate} />
-        </div>
+        <span className="nav-title" id={`${id}-watches`}>
+          Watches
+        </span>
         <ul className="nav-links nav-sub" aria-labelledby={`${id}-watches`}>
-          {(Object.keys(STAGES) as Stage[]).map((stage) => (
+          {WATCH_STAGES.map((stage) => (
             <li key={stage}>
               <NavLink to={`/watches/${stage}`} onClick={onNavigate}>
                 {STAGES[stage].title}
@@ -97,6 +96,13 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
             </li>
           ))}
         </ul>
+      </li>
+      {/* A chat is not a watch on an issue, so it has its own item, with the start button (ADR 0019). */}
+      <li className="nav-link-row">
+        <NavLink to="/watches/chats" onClick={onNavigate}>
+          {STAGES.chats.title}
+        </NavLink>
+        <StartWatchDialog onNavigate={onNavigate} />
       </li>
       {/* The pages for a look back and the ops page, not for work on an issue: they go last, in a quieter color. */}
       <li className="nav-minor">

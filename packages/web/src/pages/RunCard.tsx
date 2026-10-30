@@ -2,6 +2,7 @@ import { Heart, HeartCrack, HeartPulse } from "lucide-react";
 import type { Run } from "@watchtower/contract";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate, formatDuration, formatRelative } from "../time.ts";
+import { CLOCK_MS, useNow } from "../useLive.ts";
 
 // The runner sends a heartbeat each 30 s while the agent of a run works. After four missed heartbeats,
 // a running run is unhealthy. A waiting run has no agent at work, so it gets no heartbeats: its icon
@@ -54,16 +55,59 @@ export function RunHeartbeat({ run }: { run: Run }) {
   return <Heartbeat at={run.lastHeartbeatAt} waiting={run.status === "waiting"} />;
 }
 
+function healthy(at: string, now = Date.now()): boolean {
+  return now - new Date(at).getTime() <= HEARTBEAT_LIMIT_MS;
+}
+
 function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
-  const healthy = Date.now() - new Date(at).getTime() <= HEARTBEAT_LIMIT_MS;
-  const state = waiting ? "waiting" : healthy ? "healthy" : "unhealthy";
-  const label = `${waiting ? "Waiting for an answer" : healthy ? "Healthy" : "Unhealthy"}, last heartbeat ${formatRelative(at)}`;
-  const Icon = waiting ? Heart : healthy ? HeartPulse : HeartCrack;
+  const isHealthy = healthy(at);
+  const state = waiting ? "waiting" : isHealthy ? "healthy" : "unhealthy";
+  const label = `${waiting ? "Waiting for an answer" : isHealthy ? "Healthy" : "Unhealthy"}, last heartbeat ${formatRelative(at)}`;
+  const Icon = waiting ? Heart : isHealthy ? HeartPulse : HeartCrack;
   return (
     <span role="img" aria-label={label} title={`${label} (${formatDate(at)})`} className={`heartbeat heartbeat-${state}`}>
       <Icon size={16} aria-hidden="true" />
     </span>
   );
+}
+
+// The card is outside the message log, so a screen reader does not announce each new heartbeat age.
+export function AgentWorking({ run }: { run: Run | undefined }) {
+  const clock = useNow(CLOCK_MS);
+  if (!run || (run.status !== "queued" && run.status !== "running" && run.status !== "interrupted")) return null;
+  // The clock can stop in a hidden tab or a sleep, so the age uses the later time.
+  const now = Math.max(clock, Date.now());
+  const agent = run.sdkSessionId ? (
+    <span title={run.sdkSessionId}>
+      Agent <code>{run.sdkSessionId.slice(0, 8)}</code>
+    </span>
+  ) : (
+    <span>Agent</span>
+  );
+  return (
+    <aside className="card message message-working" aria-label="Agent at work">
+      <p className="card-meta">
+        {agent}
+        <span className={`badge badge-${run.status}`}>{run.status}</span>
+        {run.status === "running" && run.lastHeartbeatAt !== null && (
+          <span className="working-heartbeat">
+            <RunHeartbeat run={run} />
+            <time dateTime={run.lastHeartbeatAt} title={formatDate(run.lastHeartbeatAt)}>
+              {formatRelative(run.lastHeartbeatAt, now)}
+            </time>
+          </span>
+        )}
+      </p>
+      <p className="message-text">{workingText(run, now)}</p>
+    </aside>
+  );
+}
+
+function workingText(run: Run, now: number): string {
+  if (run.status === "queued") return "Queued. No runner has claimed the run yet.";
+  if (run.status === "interrupted") return "Interrupted. The runner resumes the run.";
+  if (run.lastHeartbeatAt === null) return "Starting. No heartbeat yet.";
+  return healthy(run.lastHeartbeatAt, now) ? "The agent is at work." : "No heartbeat for more than 2 minutes.";
 }
 
 // Runs from the claim (or the creation while queued) to now, or to the last update once finished.

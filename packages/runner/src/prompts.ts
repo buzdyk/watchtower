@@ -19,12 +19,11 @@ const CHAT_EXTRACTION_LINES = [
   EXTRACTION_LINES[2]!,
 ];
 
-// The lines of a chat: a person leads it in the primary checkout of the runner (ADR 0011).
+// The lines of a chat: a person leads it in the primary checkout of the runner, which it only reads (ADR 0019).
 const CHAT_LINES = [
   "This is a chat in the primary checkout of the runner, on main. A person leads it from Watch Tower.",
-  "Commit on main and push main to origin only when the person asks. AGENTS.md still applies: a feature goes to its own worktree and lands on main through a reviewed PR.",
-  "Do not merge a PR from a chat.",
-  "gh and git use the GitHub login of the devcontainer. The linear server of .mcp.json uses LINEAR_TOKEN of the devcontainer.",
+  "The chat is read-only: it has Read, Glob and Grep, and no tool that writes files or runs commands. Do not try to change the checkout. When the person asks for a change, describe the change or call record_extraction.",
+  "The linear server of .mcp.json uses LINEAR_TOKEN of the devcontainer.",
 ];
 
 // Only a watch without an issue has suggest_issues, and only with the Linear tools. The cards replace the list in prose.

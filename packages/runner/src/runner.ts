@@ -273,15 +273,13 @@ const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
 // The lines at the end of the output of make prune that the log keeps.
 const PRUNE_LOG_LINES = 10;
-// A chat has the default Claude Code tools without subagents (ADR 0011).
-const CHAT_DISALLOWED = ["Agent"];
+// A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list also holds when a setting allows a write tool.
+const CHAT_TOOLS = BASE_TOOLS;
+const CHAT_DISALLOWED = ["Agent", "Bash", "Edit", "Write", "NotebookEdit"];
 // A chat loads the setup of a normal Claude Code session (ADR 0011).
 const CHAT_SETTINGS: NonNullable<Options["settingSources"]> = ["user", "project", "local"];
 
-// The notes of a chat run when the GitHub login of the devcontainer is missing or the linear server of the chat
-// does not work. Each run gets each note at most once.
-export const GH_LOGIN_NOTE =
-  "gh and git have no GitHub login in this chat: the runner env has no GH_TOKEN. Set GH_TOKEN in .devcontainer/.env, then rebuild the container.";
+// The notes of a chat run when the linear server of the chat does not work. Each run gets each note at most once.
 // The linear server of a chat is the server of .mcp.json. It sends LINEAR_TOKEN in a header (ADR 0011).
 const LINEAR_TOKEN_FIX =
   "The server sends LINEAR_TOKEN of the devcontainer in a header. When the token is missing or not valid, set a Linear API key as LINEAR_TOKEN in .devcontainer/.env, then rebuild the container.";
@@ -1385,7 +1383,6 @@ export function createRunner({
         await onStart?.();
         throw new TurnError(pr.error);
       }
-      if (chatRun && !env.GH_TOKEN) await noteOnce(r.id, r.watchId, GH_LOGIN_NOTE);
       // A handoff run and a merge run write to their worktree as an implementation run does.
       const implementing = r.kind === "implementation" || onPr;
       const writeTools = r.kind === "handoff" ? HANDOFF_TOOLS : IMPLEMENTATION_TOOLS;
@@ -1398,7 +1395,7 @@ export function createRunner({
             // the MCP servers of .mcp.json. The runner adds only its own server.
             settingSources: CHAT_SETTINGS,
             mcpServers: { [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }) },
-            tools: { type: "preset", preset: "claude_code" },
+            tools: CHAT_TOOLS,
             disallowedTools: CHAT_DISALLOWED,
             allowedTools: tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
             // No terminal is there to answer a permission prompt.
