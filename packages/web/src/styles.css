@@ -1629,6 +1629,17 @@ button.secondary:disabled {
   font-size: 1.125rem;
 }
 
+.process-about {
+  margin: 0 0 var(--space-3);
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.process-gap {
+  margin: var(--space-2) 0 0;
+  font-size: 0.875rem;
+}
+
 .process-spec {
   color: var(--muted);
   font-size: 0.875rem;
@@ -1779,6 +1790,37 @@ button.secondary:disabled {
   font-weight: 400;
 }
 
+.process-chip-detail {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* The steps that keep a state: a box next to the state, with a dashed line to it. */
+.process-notes rect {
+  fill: var(--surface);
+  stroke: var(--border);
+  stroke-dasharray: 3 3;
+}
+
+.process-notes-link {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+}
+
+.process-notes-head {
+  fill: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.process-notes-name {
+  fill: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
 .process-more {
   color: var(--muted);
   line-height: 1.8;
@@ -1859,6 +1901,11 @@ button.secondary:disabled {
 .process-group h3 {
   margin: 0 0 var(--space-2);
   font-size: 0.9375rem;
+}
+
+.process-group h4 {
+  margin: var(--space-3) 0 0;
+  font-size: 0.875rem;
 }
 
 .process-group-unmapped {

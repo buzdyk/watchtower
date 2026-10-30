@@ -16,6 +16,7 @@ SPECS=(
   issue.qnt:issue
   process_map.qnt:run_map
   process_map.qnt:issue_map
+  process_map.qnt:pr_map
 )
 
 mode=${1:-test}

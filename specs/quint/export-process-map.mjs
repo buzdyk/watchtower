@@ -1,5 +1,5 @@
 // Writes the process map of process_map.qnt to the JSON of the web app (WT-43). With --check, it writes
-// nothing, and fails when the JSON is not the export of the spec, or when a move names a witness that
+// nothing, and fails when the JSON is not the export of the spec, or when a move or a note names a witness that
 // process_map.qnt does not have.
 //
 // quint run of process_export gives one state, as ITF. A value of a sum type is { tag, value } in ITF: the
@@ -14,7 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const SPEC = join(here, "process_map.qnt");
 const OUT = join(here, "../../packages/web/src/processMap.json");
 // The order of the machines in the JSON, and their ids in the web app.
-const MACHINES = ["runs", "issue", "sighting"];
+const MACHINES = ["runs", "issue", "sighting", "pr"];
 
 const check = process.argv.includes("--check");
 
@@ -46,6 +46,7 @@ const machine = (id, m) => ({
   states: m.states.map(tag),
   moves: m.moves.map((x) => ({ name: x.name, from: tag(x.from), to: tag(x.to), what: x.what, test: x.test })),
   anyMoves: m.anyMoves.map((x) => ({ name: x.name, what: x.what, test: x.test })),
+  notes: m.notes.map((x) => ({ name: x.name, state: tag(x.state), what: x.what, test: x.test })),
 });
 
 const map = {
@@ -54,10 +55,10 @@ const map = {
   machines: MACHINES.map((id) => machine(id, state[id])),
 };
 
-// Each move names its witness: a run of process_map.qnt.
+// Each move and each note names its witness: a run of process_map.qnt.
 const source = readFileSync(SPEC, "utf8");
 const missing = map.machines
-  .flatMap((m) => [...m.moves, ...m.anyMoves])
+  .flatMap((m) => [...m.moves, ...m.anyMoves, ...m.notes])
   .map((x) => x.test)
   .filter((test) => !new RegExp(`^\\s*run ${test} =`, "m").test(source));
 if (missing.length > 0) {

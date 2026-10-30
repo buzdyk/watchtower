@@ -41,7 +41,7 @@ sudo apt-get update && sudo apt-get install -y openjdk-17-jre-headless
 | `implementation.qnt` | `implementation` | Segment 4: the dev run. The start of the run, the order of the dev runs (hold or stack), the push gate, `open_pr`, the hand back, and the chat turn that fixes a failed dev run. |
 | `extractions.qnt` | `extractions` | Segment 5: the extractions. The record by the agent, the Jev hint and its action with auto, the decision by the user or the overseer, the filing to Linear and the watch of Scope and Dev, Fix here, the unfiled block of Mark done, and the merge that files the leftovers. |
 | `issue.qnt` | `issue` | Segment 6: the issue lifecycle. The Linear status and its copy in the api, the sighting, Jev's hint and the decision, the watch of an issue, the link of a chat, the draft and its publish to Todo, and the user message that Mark done of a chat gives back. |
-| `process_map.qnt` | `run_map`, `issue_map` | The process map of the Process tab of the web app (WT-43): the states and the moves of the run, issue and sighting machines as pure values (module `process_map`), and a witness for each move in its segment. `export-process-map.mjs` writes them to `packages/web/src/processMap.json`. |
+| `process_map.qnt` | `run_map`, `issue_map`, `pr_map` | The process map of the Process tab of the web app (WT-43): the states, the moves and the notes of the run, issue, sighting and PR machines as pure values (module `process_map`), and a witness for each move and each note in its segment. `export-process-map.mjs` writes them to `packages/web/src/processMap.json`. |
 
 Add each new spec to `SPECS` in `check.sh`.
 
@@ -55,8 +55,20 @@ pnpm --filter @watchtower/specs export   # writes packages/web/src/processMap.js
 ```
 
 `pnpm --filter @watchtower/specs test` fails when the JSON is not the export of the spec, and when a move
-names a witness that `process_map.qnt` does not have. Each witness runs the move in its segment, so a move
-that a segment drops breaks the check.
+or a note names a witness that `process_map.qnt` does not have. Each witness runs the move in its segment, so a
+move that a segment drops breaks the check.
+
+A note is a step of a segment that does not change the state, for example `queueHandoff` on `PrOpen`. The
+machine lists it on its state, and the page shows it next to the state, not as an arrow. Its witness runs the
+step in that state and expects the same state after it. `pr_map` also has `notesListed` in its `inv`: each step that changes a watch and
+keeps the PR status of the watch is a note of that status. `NOT_NOTED` lists the steps that are not notes:
+`claim`, `markDone` and `reopen`.
+
+Each machine has a module with the witnesses: `run_map` (`base_machine`), `issue_map` (`issue`) and `pr_map`
+(`pr`). The module gives each action of the segment step its name (`act`), and keeps the states before the
+step (`last`). Its `inv` has `movesListed`: each change of a state is a move that the machine lists for the
+action of the step. So a move that a segment adds also breaks the check. A new action of a segment adds its
+line to the module of its machine.
 
 ## Conventions
 

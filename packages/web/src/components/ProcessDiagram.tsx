@@ -1,6 +1,6 @@
 import { useId, type KeyboardEvent } from "react";
 import { Link } from "react-router";
-import { apiNames, isLiveOnly, type Machine, type MachineId, type ProcessItem } from "../processMap.ts";
+import { apiGap, apiNames, isLiveOnly, notesOf, type Machine, type MachineId, type ProcessItem } from "../processMap.ts";
 
 // The cell of each state in a grid: [column, row]. A state of the spec that is not here goes to a row below the
 // grid, so the diagram still shows each state of the spec.
@@ -17,16 +17,31 @@ const LAYOUT: Record<MachineId, Record<string, [number, number]>> = {
     IssueCanceled: [3, 2],
   },
   sighting: { NoSighting: [0, 1], SightingOpen: [1, 1], Watched: [2, 0], Dismissed: [2, 2] },
+  pr: { NoPr: [0, 1], PrOpen: [1, 1], PrMerged: [2, 0], PrClosed: [2, 2] },
+};
+// The cell of the notes of each state: the steps that keep the state. Notes of a state that is not here go to a
+// row below the grid.
+const NOTE_LAYOUT: Record<MachineId, Record<string, [number, number]>> = {
+  run: {},
+  issue: {},
+  sighting: {},
+  pr: { NoPr: [0, 0], PrOpen: [1, 2], PrMerged: [1, 0], PrClosed: [2, 1] },
 };
 // The arrows whose curve bends to the other side, so that their label does not overlap the label of an arrow
 // next to them.
-const FLIP: Record<MachineId, readonly string[]> = { run: [], issue: ["NoIssue>InScoping"], sighting: [] };
+const FLIP: Record<MachineId, readonly string[]> = { run: [], issue: ["NoIssue>InScoping"], sighting: [], pr: [] };
 // The cell of the live entities whose state is not in the spec: a cell with no state.
-const UNMAPPED_CELL: Record<MachineId, [number, number]> = { run: [0, 2], issue: [2, 0], sighting: [0, 2] };
+const UNMAPPED_CELL: Record<MachineId, [number, number]> = { run: [0, 2], issue: [2, 0], sighting: [0, 2], pr: [0, 2] };
 
-const COL = 235;
 const ROW = 200;
-const NODE_W = 165;
+// The width of a column and of a node. The chips of a PR also give the kind and the status of a run, so its nodes
+// are wider.
+const WIDTH: Record<MachineId, { col: number; node: number }> = {
+  run: { col: 235, node: 165 },
+  issue: { col: 235, node: 165 },
+  sighting: { col: 235, node: 165 },
+  pr: { col: 300, node: 220 },
+};
 const NODE_H = 130;
 const INITIAL_W = 110;
 const INITIAL_H = 40;
@@ -35,6 +50,8 @@ const HEAD = 46;
 const PAD = 8;
 // The chips that a node shows. A node with more shows the count of the others.
 const MAX_CHIPS = 6;
+// The lines of a box of notes: the head, then one line for each step.
+const NOTE_LINE = 18;
 
 type Box = { x: number; y: number; w: number; h: number };
 type Point = { x: number; y: number };
@@ -69,10 +86,22 @@ export function ProcessDiagram({
 }) {
   const markerId = `${useId()}-arrow`;
   const layout = LAYOUT[machine.id];
+  const { col: COL, node: NODE_W } = WIDTH[machine.id];
+  const noteLayout = NOTE_LAYOUT[machine.id];
   const cells = Object.values(layout);
-  const rows = Math.max(...cells.map(([, r]) => r), UNMAPPED_CELL[machine.id][1]) + 1;
+  const rows = Math.max(...cells.map(([, r]) => r), ...Object.values(noteLayout).map(([, r]) => r), UNMAPPED_CELL[machine.id][1]) + 1;
   const extra = machine.states.filter((s) => !layout[s]);
   const cellOf = (state: string): [number, number] => layout[state] ?? [extra.indexOf(state), rows];
+  const noted = machine.states.filter((s) => notesOf(machine, s).length > 0);
+  const extraNotes = noted.filter((s) => !noteLayout[s]);
+  const noteRow = rows + (extra.length > 0 ? 1 : 0);
+  const noteCellOf = (state: string): [number, number] => noteLayout[state] ?? [extraNotes.indexOf(state), noteRow];
+  // The box of the notes of a state: it fits its lines, in the middle of its cell.
+  const noteBoxOf = (state: string): Box => {
+    const [c, r] = noteCellOf(state);
+    const h = PAD * 2 + NOTE_LINE * (notesOf(machine, state).length + 1);
+    return { x: c * COL, y: r * ROW + Math.max(0, (NODE_H - h) / 2), w: NODE_W, h };
+  };
   const boxOf = (state: string): Box => {
     const [c, r] = cellOf(state);
     const initial = state === machine.initial;
@@ -81,9 +110,12 @@ export function ProcessDiagram({
     return { x: c * COL + (NODE_W - w) / 2, y: r * ROW + (NODE_H - h) / 2, w, h };
   };
   const unmapped = items.filter((i) => i.state === null);
-  const cols = Math.max(...cells.map(([c]) => c), extra.length - 1) + 1;
+  const noteCells = noted.map(noteCellOf);
+  const cols = Math.max(...cells.map(([c]) => c), ...noteCells.map(([c]) => c), extra.length - 1, extraNotes.length - 1) + 1;
   const width = (cols - 1) * COL + NODE_W;
-  const height = (rows + (extra.length > 0 ? 1 : 0) - 1) * ROW + NODE_H;
+  // A box of notes with more lines than a node is taller than its cell.
+  const notesBottom = Math.max(0, ...noted.map((s) => noteBoxOf(s)).map((b) => b.y + b.h));
+  const height = Math.max((noteRow + (extraNotes.length > 0 ? 1 : 0) - 1) * ROW + NODE_H, notesBottom);
 
   // The moves with the same from and to are one arrow, with each name on it.
   const edges = new Map<string, { from: string; to: string; names: string[] }>();
@@ -105,7 +137,9 @@ export function ProcessDiagram({
   const node = (state: string | null, box: Box, list: ProcessItem[]) => {
     const initial = state === machine.initial;
     const name = state ?? "Not in the spec";
-    const sub = state === null ? "" : [apiNames(machine, state).join(", "), isLiveOnly(machine, state) && "live only"].filter(Boolean).join(" · ");
+    const gap = state !== null && apiGap(machine, state) !== null;
+    const sub =
+      state === null ? "" : [apiNames(machine, state).join(", "), gap && "not in the api", isLiveOnly(machine, state) && "live only"].filter(Boolean).join(" · ");
     const shown = list.slice(0, MAX_CHIPS);
     const classes = ["process-node", initial && "process-node-initial", state === null && "process-node-unmapped", isSelected(state) && "process-node-selected"];
     return (
@@ -160,6 +194,38 @@ export function ProcessDiagram({
     );
   };
 
+  // The steps that keep a state, in a box next to it. The panel of the state gives the sentence of each step.
+  const notesBox = (state: string) => {
+    const notes = notesOf(machine, state);
+    const box = noteBoxOf(state);
+    const p0 = edgePoint(box, center(boxOf(state)));
+    const p2 = edgePoint(boxOf(state), center(box));
+    return (
+      <g key={`notes-${state}`} className="process-notes">
+        <path d={`M${p0.x},${p0.y} L${p2.x},${p2.y}`} className="process-notes-link" />
+        <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={6} />
+        {/* The head is not in the list: a list has only items. The name of the list says what the head says. */}
+        <text x={box.x + 12} y={box.y + PAD + NOTE_LINE / 2} className="process-notes-head" dominantBaseline="central" aria-hidden="true">
+          Keeps {state}
+        </text>
+        <g role="list" aria-label={`${machine.title} ${state}: steps that keep the state`}>
+          {notes.map((n, k) => (
+            <text
+              key={n.name}
+              role="listitem"
+              x={box.x + 12}
+              y={box.y + PAD + NOTE_LINE * (k + 1.5)}
+              className="process-notes-name"
+              dominantBaseline="central"
+            >
+              {n.name}
+            </text>
+          ))}
+        </g>
+      </g>
+    );
+  };
+
   return (
     // The natural width in px, so that each machine has the same scale. A narrow page scales it down.
     <svg
@@ -200,6 +266,7 @@ export function ProcessDiagram({
           </g>
         );
       })}
+      {noted.map(notesBox)}
       {machine.states.map((state) =>
         node(
           state,
@@ -218,6 +285,12 @@ export function ItemChip({ item }: { item: ProcessItem }) {
   return (
     <Link className={`process-chip${item.state === null ? " process-chip-unmapped" : ""}`} to={item.to} title={item.title}>
       {item.label}
+      {item.detail && (
+        <>
+          {" "}
+          <span className="process-chip-detail">· {item.detail}</span>
+        </>
+      )}
       {item.state === null && <span className="process-chip-state">: {item.apiState}</span>}
       {item.note && <span className="visually-hidden">, {item.note}</span>}
     </Link>
