@@ -63,11 +63,16 @@ export type OpsPort = ReturnType<typeof createOps>;
 // The env of a command has no WATCHTOWER_RUN: with it, make up starts no runner and make runner fails. The
 // state of make (MAKE_STATE) goes too, as in the start of the runner by the Makefile. WORKTREE_RUNNER
 // stays: the Makefile gives it to a supervisor in a worktree, so that make up there starts a runner again.
-const NOT_IN_COMMAND_ENV = ["WATCHTOWER_RUN", ...MAKE_STATE.filter((key) => key !== "WORKTREE_RUNNER")];
+const NOT_IN_COMMAND_ENV = ["WATCHTOWER_RUN", "INIT_CWD", ...MAKE_STATE.filter((key) => key !== "WORKTREE_RUNNER")];
+// The state of the pnpm script that started the supervisor goes too. With npm_lifecycle_event=start and
+// PNPM_SCRIPT_SRC_DIR of the runner package, the pnpm start of make runner skips that package as a
+// recursion: "None of the selected packages has a start script", and no runner starts.
+const PNPM_SCRIPT_STATE = /^(npm|pnpm)_/i;
 
 export function commandEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out = { ...env };
   for (const key of NOT_IN_COMMAND_ENV) delete out[key];
+  for (const key of Object.keys(out)) if (PNPM_SCRIPT_STATE.test(key)) delete out[key];
   return out;
 }
 

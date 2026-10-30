@@ -60,6 +60,13 @@ describe("commandEnv", () => {
     const env = commandEnv({ PATH: "/usr/bin", WORKTREE_RUNNER: "1", WATCHTOWER_RUN: "1", ...Object.fromEntries(make.map((key) => [key, "1"])) });
     expect(env).toEqual({ PATH: "/usr/bin", WORKTREE_RUNNER: "1" });
   });
+
+  // The supervisor starts through pnpm start. Its make runner must not read as a recursion of that script.
+  it("drops the state of the pnpm script that started the supervisor", () => {
+    const pnpm = ["npm_lifecycle_event", "npm_lifecycle_script", "npm_package_json", "npm_package_name", "npm_command", "npm_execpath", "npm_config_user_agent", "pnpm_config_verify_deps_before_run", "PNPM_SCRIPT_SRC_DIR", "INIT_CWD"];
+    const env = commandEnv({ PATH: "/usr/bin", NPMRC: "keep", ...Object.fromEntries(pnpm.map((key) => [key, "1"])) });
+    expect(env).toEqual({ PATH: "/usr/bin", NPMRC: "keep" });
+  });
 });
 
 describe("op_check", () => {
