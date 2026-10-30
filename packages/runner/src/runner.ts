@@ -273,7 +273,7 @@ const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
 // The lines at the end of the output of make prune that the log keeps.
 const PRUNE_LOG_LINES = 10;
-// A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list also holds when a setting allows a write tool.
+// A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list is a second guard on the tools list.
 const CHAT_TOOLS = BASE_TOOLS;
 const CHAT_DISALLOWED = ["Agent", "Bash", "Edit", "Write", "NotebookEdit"];
 // A chat loads the setup of a normal Claude Code session (ADR 0011).
