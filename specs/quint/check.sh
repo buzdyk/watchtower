@@ -14,6 +14,8 @@ SPECS=(
   implementation.qnt:implementation
   extractions.qnt:extractions
   issue.qnt:issue
+  process_map.qnt:run_map
+  process_map.qnt:issue_map
 )
 
 mode=${1:-test}
@@ -40,3 +42,9 @@ for spec in "${SPECS[@]}"; do
     *) echo "usage: check.sh [typecheck|test|verify]" >&2; exit 2 ;;
   esac
 done
+
+# The JSON of the Process tab of the web app must be the export of process_map.qnt.
+if [[ $mode == test ]]; then
+  echo "== process map export"
+  node export-process-map.mjs --check
+fi

@@ -5,7 +5,8 @@
   "scripts": {
     "typecheck": "bash check.sh typecheck",
     "test": "bash check.sh test",
-    "verify": "bash check.sh verify"
+    "verify": "bash check.sh verify",
+    "export": "node export-process-map.mjs"
   },
   "devDependencies": {
     "@informalsystems/quint": "0.33.1"

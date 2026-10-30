@@ -1613,3 +1613,268 @@ button.secondary:disabled {
   color: var(--muted);
   font-size: 0.875rem;
 }
+
+/* The Process tab: a diagram of each status machine of the specs on a wide screen, a list by state on a phone. */
+.process-intro {
+  margin: 0 0 var(--space-4);
+  color: var(--muted);
+}
+
+.process-machine {
+  margin-top: var(--space-5);
+}
+
+.process-machine h2 {
+  margin: 0 0 var(--space-3);
+  font-size: 1.125rem;
+}
+
+.process-spec {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.process-diagram {
+  display: none;
+}
+
+.process-svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  padding: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.process-node-button {
+  cursor: pointer;
+}
+
+.process-node rect {
+  fill: var(--bg);
+  stroke: var(--border);
+  stroke-width: 1.5;
+}
+
+.process-node-button:hover rect {
+  stroke: var(--accent);
+}
+
+.process-node-button:focus {
+  outline: none;
+}
+
+.process-node-selected rect {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+
+.process-node-initial rect {
+  stroke-dasharray: 4 3;
+}
+
+.process-node-unmapped rect {
+  fill: var(--danger-soft);
+  stroke: var(--danger);
+}
+
+.process-node-unmapped.process-node-selected rect {
+  stroke-width: 2.5;
+}
+
+/* The focus ring: thicker and in the text color, so it differs from the selected node, also on a selected node. */
+.process-node-button:focus-visible rect {
+  stroke: var(--text);
+  stroke-width: 3.5;
+  stroke-dasharray: 6 3;
+}
+
+/* A click between the chips goes to the button under them. */
+.process-node-chips {
+  pointer-events: none;
+}
+
+.process-chips a {
+  pointer-events: auto;
+}
+
+.process-node-name {
+  fill: var(--text);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.process-node-unmapped .process-node-name {
+  fill: var(--danger);
+}
+
+.process-node-api {
+  fill: var(--muted);
+  font-size: 12px;
+}
+
+.process-node-count {
+  fill: var(--muted);
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.process-edge path {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+}
+
+.process-arrowhead {
+  fill: var(--muted);
+}
+
+.process-edge-label {
+  fill: var(--muted);
+  font-size: 12px;
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 4px;
+}
+
+.process-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.process-chip {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  font-weight: 600;
+  line-height: 1.8;
+  color: var(--accent);
+  text-decoration: none;
+  white-space: nowrap;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+.process-chip:hover {
+  border-color: var(--accent);
+}
+
+.process-chip-unmapped {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+
+.process-chip-state {
+  font-weight: 400;
+}
+
+.process-more {
+  color: var(--muted);
+  line-height: 1.8;
+}
+
+.process-any,
+.process-next {
+  padding-left: var(--space-5);
+  margin: var(--space-2) 0 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.process-detail {
+  padding: var(--space-4) var(--space-5);
+  margin-top: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.process-state-api {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.process-detail-unmapped {
+  border-color: var(--danger);
+}
+
+.process-detail h3 {
+  margin: 0 0 var(--space-3);
+  font-size: 1rem;
+}
+
+.process-detail h4 {
+  margin: var(--space-4) 0 0;
+  font-size: 0.875rem;
+}
+
+.process-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.process-items li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+
+.process-item-title {
+  min-width: 0;
+}
+
+.process-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.process-group {
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.process-group h3 {
+  margin: 0 0 var(--space-2);
+  font-size: 0.9375rem;
+}
+
+.process-group-unmapped {
+  border-color: var(--danger);
+}
+
+.process-group-unmapped h3 {
+  color: var(--danger);
+}
+
+@media (min-width: 768px) {
+  .process-diagram {
+    display: block;
+  }
+
+  .process-list {
+    display: none;
+  }
+}

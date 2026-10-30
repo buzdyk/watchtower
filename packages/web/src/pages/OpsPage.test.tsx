@@ -32,10 +32,10 @@ afterEach(() => {
 });
 
 describe("ops page", () => {
-  it("has a nav link Ops after Events", async () => {
+  it("has a nav link Ops after Events and Process", async () => {
     renderApp(fakeClient(), "/");
     const links = within(side()).getAllByRole("link").map((l) => l.textContent);
-    expect(links.slice(links.indexOf("Events"))).toEqual(["Events", "Ops"]);
+    expect(links.slice(links.indexOf("Events"))).toEqual(["Events", "Process", "Ops"]);
     expect(within(side()).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/ops");
   });
 
