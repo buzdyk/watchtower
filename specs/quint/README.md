@@ -60,7 +60,9 @@ move that a segment drops breaks the check.
 
 A note is a step of a segment that does not change the state, for example `queueHandoff` on `PrOpen`. The
 machine lists it on its state, and the page shows it next to the state, not as an arrow. Its witness runs the
-step in that state and expects the same state after it.
+step in that state and expects the same state after it. `pr_map` also has `notesListed` in its `inv`: each step that changes a watch and
+keeps the PR status of the watch is a note of that status. `NOT_NOTED` lists the steps that are not notes:
+`claim`, `markDone` and `reopen`.
 
 Each machine has a module with the witnesses: `run_map` (`base_machine`), `issue_map` (`issue`) and `pr_map`
 (`pr`). The module gives each action of the segment step its name (`act`), and keeps the states before the
