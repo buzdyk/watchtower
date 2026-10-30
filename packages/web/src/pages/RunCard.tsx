@@ -85,7 +85,7 @@ export function AgentWorking({ run }: { run: Run | undefined }) {
     <span>Agent</span>
   );
   return (
-    <aside className="card message message-working" aria-label="Agent at work">
+    <aside className="card message message-working" aria-label="Agent status">
       <p className="card-meta">
         {agent}
         <span className={`badge badge-${run.status}`}>{run.status}</span>
