@@ -567,7 +567,6 @@ describe("the disks of the runner", () => {
     expect(disk.check).not.toHaveBeenCalled();
   });
 
-  // The post of the replies is not in the runner yet: the wakeup stays pending.
   it("resumes no run and acks nothing on a send-replies wakeup", async () => {
     const { fake, runner, calls, disk } = setup(roomy);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wk1", reason: "send-replies", refId: "rr1" })]);

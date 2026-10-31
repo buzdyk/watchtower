@@ -1878,7 +1878,7 @@ export function createRunner({
         exclusive(wakeup.runId, () => publish(wakeup)).catch((err) => log(`publish ${wakeup.refId}: ${err}`));
         continue;
       }
-      // The post of the replies to GitHub is not in this runner yet. The wakeup stays pending, and resumes no run.
+      // WT-617 posts the replies. This runner does not: the wakeup stays pending, and resumes no run.
       if (wakeup.reason === "send-replies") continue;
       if (wakeup.reason === "file-extraction") {
         if (filing.has(wakeup.id)) continue;
