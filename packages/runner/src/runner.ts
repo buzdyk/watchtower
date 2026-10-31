@@ -157,6 +157,9 @@ export const LEASE_RENEW_MS = 10_000;
 // A claim needs a renew that is newer than this age. A take that the API answered after this age can be
 // near its end, and another runner can hold the lease then.
 const LEASE_CLAIM_AGE_MS = LEASE_TTL_MS - LEASE_TIMEOUT_MS;
+// The clock of the abort deadline and of the claim age. setTimeout runs on a monotonic clock, so a jump of the
+// wall clock (Date.now) does not move the deadline.
+const monotonic = () => performance.now();
 
 export type StartInput = {
   // The kind of the run. A run without a kind gets it from the Linear status of its issue.
@@ -227,7 +230,7 @@ type TurnEnd = {
 
 const STOPPED = "The runner stopped before the turn ended.";
 // The error of a turn that the runner aborted when it had no held renew of the lease for LEASE_TTL_MS (WT-589).
-export const LEASE_LAPSED = "The runner lost the api for the time of the runner lease and aborted the turn.";
+export const LEASE_LAPSED = `The runner aborted the turn: no renew of the runner lease held for ${LEASE_TTL_MS / 1000} s.`;
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
 // The missed heartbeats after which a running run that no runner process runs is interrupted.
 const STALE_BEATS = 3;
@@ -375,6 +378,9 @@ export function createRunner({
   // True from the abort deadline of the lease until the next held renew: the runner aborted its turns. A turn
   // that begins then is aborted at once, also a first turn, and the runner claims no run.
   let leaseLapsed = false;
+  // True after a take gave lost: another runner took the lease. The runner claims and resumes no run, and serve
+  // ends after the work of the tick.
+  let leaseLost = false;
   // Issue key (or watch ID, in a watch without an issue) to the work on its run. One run for each at a time.
   const working = new Map<string, Promise<void>>();
   // Wakeup ID to the filing of its extraction. One filing for each wakeup at a time.
@@ -648,7 +654,7 @@ export function createRunner({
       claimStop = null;
       await reportClaim();
     }
-    while (working.size < maxRuns && !leaseLapsed) {
+    while (working.size < maxRuns && !leaseLapsed && !leaseLost) {
       let r: Run | null;
       try {
         r = await client.runs.claim({ runner: lease.runner });
@@ -1030,9 +1036,9 @@ export function createRunner({
         prompt = [prompt, answersPrompt(await batchQuestions(r.id, answered))].join("\n\n");
       }
     }
-    // After the abort deadline of the lease, the runner starts no turn, as the claim does: the wakeup stays
-    // pending for a poll after the next held renew. A poll that began before the deadline gets here.
-    if (leaseLapsed) return "waiting";
+    // After the abort deadline of the lease, or after a renew in the work of the tick gave lost, the runner starts
+    // no turn, as the claim does: the wakeup stays pending. A poll that began before the deadline gets here.
+    if (leaseLapsed || leaseLost) return "waiting";
     // The run runs again for the turn, so the page shows the agent at work. The change to running is the
     // lock of the turn: the runner sends it also for a run that it read as running, and starts the turn only
     // when the change succeeds. It carries the first wakeup of the batch and this runner, and sets chatBefore
@@ -2629,8 +2635,12 @@ export function createRunner({
   // The ID of the holder of the last wait that the runner logged, and the last error of a take. Each logs once.
   let leaseWaitLog = "";
   let leaseErrorLog = "";
-  // The time of the request of the last take that the API answered with held.
+  // The time of the request of the last take that the API answered with held, on the monotonic clock: a change of
+  // the wall clock does not move the abort deadline or the claim age.
   let leaseHeldAt = -Infinity;
+  // The take in flight. One take at a time: a renew during the work of a tick and the take of the next tick
+  // share it.
+  let taking: Promise<"held" | "waiting" | "lost" | "failed"> | undefined;
   // The timer of the abort deadline: LEASE_TTL_MS after leaseHeldAt. The API sets the end of the lease with
   // the time that it got the take, which is not before the request, so the abort comes before another runner
   // can take the lease. It stays after the end of serve, as stop() can wait for a first turn, and the end of
@@ -2651,7 +2661,7 @@ export function createRunner({
 
   function armLeaseDeadline(asked: number): void {
     clearTimeout(leaseDeadline);
-    leaseDeadline = setTimeout(lapseLease, Math.max(0, asked + LEASE_TTL_MS - now()));
+    leaseDeadline = setTimeout(lapseLease, Math.max(0, asked + LEASE_TTL_MS - monotonic()));
   }
 
   // Takes or renews the lease. held: this runner works on this tick. waiting: another runner holds the lease
@@ -2660,7 +2670,7 @@ export function createRunner({
   // deadline: LEASE_TTL_MS after the request of the last held renew. After lost, the stop interrupts them.
   async function takeLease(): Promise<"held" | "waiting" | "lost" | "failed"> {
     let result;
-    const asked = now();
+    const asked = monotonic();
     try {
       result = await client.runner.lease(lease, { timeoutMs: LEASE_TIMEOUT_MS });
     } catch (err) {
@@ -2685,6 +2695,7 @@ export function createRunner({
     }
     if (leaseHeld) {
       log(`lease: the runner with pid ${holder.pid} took the runner lease. This runner stops.`);
+      leaseLost = true;
       return "lost";
     }
     if (holder.runner !== leaseWaitLog) {
@@ -2694,10 +2705,39 @@ export function createRunner({
     return "waiting";
   }
 
+  // takeLease(), or the take in flight.
+  function renewLease(): Promise<"held" | "waiting" | "lost" | "failed"> {
+    taking ??= takeLease().finally(() => (taking = undefined));
+    return taking;
+  }
+
+  // Runs the work of a tick, and renews the lease each LEASE_RENEW_MS until the work ends. A poll or a claim can
+  // take longer than LEASE_TTL_MS, for example a slow git fetch, Linear or api call. Without these renews the
+  // abort deadline passes while the api answers, and each turn gets an interrupt that counts toward
+  // INTERRUPT_LIMIT. The renews stop after a lost, and the work ends before serve sees the lost.
+  async function renewDuring(work: () => Promise<void>, signal: AbortSignal): Promise<void> {
+    const ended = new AbortController();
+    const until = AbortSignal.any([ended.signal, signal]);
+    const renewing = (async () => {
+      while (!leaseLost && !until.aborted) {
+        await sleep(LEASE_RENEW_MS, until);
+        if (!until.aborted) await renewLease();
+      }
+    })();
+    try {
+      await work();
+    } finally {
+      ended.abort();
+      // A take in flight ends before serve goes on, so that no take comes after the release of stop.
+      await renewing;
+    }
+  }
+
   // Each tick takes or renews the lease first, and works only when this runner holds it. A tick after
-  // LEASE_RENEW_MS at most, so that the lease of this runner stays. The work of a tick runs on a wake, or when
-  // pollMs passed since the last work. A wake during a tick starts the next tick at once, so a change that comes
-  // after the reads of the tick is not lost. It ends on the signal, or when another runner took the lease: then
+  // LEASE_RENEW_MS at most, and a renew each LEASE_RENEW_MS during the work of a tick (renewDuring), so that the
+  // lease of this runner stays. The work of a tick runs on a wake, or when pollMs passed since the last work. A
+  // wake during a tick starts the next tick at once, so a change that comes after the reads of the tick is not
+  // lost. It ends on the signal, or when another runner took the lease: then
   // the stream ends too, and the caller stops this runner as on SIGTERM.
   async function serve(signal: AbortSignal): Promise<ServeEnd> {
     const waker = createWaker();
@@ -2725,14 +2765,15 @@ export function createRunner({
           } else if (event.topic === "runner_report" && !leaseHeld) waker.wake();
         }, streamSignal).catch((err) => log(`events: ${err}`))
       : Promise.resolve();
+    const endLost = async (): Promise<ServeEnd> => {
+      lost.abort();
+      await streaming;
+      streamed = false;
+      return "lost";
+    };
     while (!signal.aborted) {
-      const held = await takeLease();
-      if (held === "lost") {
-        lost.abort();
-        await streaming;
-        streamed = false;
-        return "lost";
-      }
+      const held = await renewLease();
+      if (held === "lost") return endLost();
       if (held === "held" && !signal.aborted && (changed || now() - workedAt >= pollMs)) {
         changed = false;
         syncIssues();
@@ -2740,11 +2781,16 @@ export function createRunner({
         void updateCheckout();
         void queueMerges();
         void checkMergedPrs();
-        await poll().catch((err) => log(`poll: ${err}`));
-        // A poll can take longer than the lease. Then another runner can hold the lease, and this runner
-        // does not claim. The next tick renews the lease or stops this runner.
-        if (!signal.aborted && now() - leaseHeldAt < LEASE_CLAIM_AGE_MS) await claim().catch((err) => log(`claim: ${err}`));
+        await renewDuring(async () => {
+          await poll().catch((err) => log(`poll: ${err}`));
+          // The renews of the poll can fail, and then another runner can hold the lease: this runner does not
+          // claim. The next tick renews the lease or stops this runner.
+          if (!signal.aborted && !leaseLost && monotonic() - leaseHeldAt < LEASE_CLAIM_AGE_MS) {
+            await claim().catch((err) => log(`claim: ${err}`));
+          }
+        }, signal);
         workedAt = now();
+        if (leaseLost) return endLost();
       }
       const due = held === "held" ? Math.max(0, workedAt + pollMs - now()) : pollMs;
       await waker.wait(Math.min(LEASE_RENEW_MS, due), signal);
