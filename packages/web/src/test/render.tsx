@@ -72,6 +72,10 @@ export function fakeClient(overrides: {
   getExtraction?: WebClient["extractions"]["get"];
   // The asks of a watch.
   asks?: () => Promise<Ask[]>;
+  // The reply rounds of a watch, newest first.
+  replyRounds?: WebClient["watches"]["replyRounds"];
+  updateReply?: WebClient["replies"]["update"];
+  sendReplyRound?: WebClient["replyRounds"]["send"];
   // The asks of all the watches. The list with a status gives the ones with that status.
   allAsks?: () => Promise<Ask[]>;
   doneAsk?: WebClient["asks"]["done"];
@@ -166,6 +170,15 @@ export function fakeClient(overrides: {
         overrides.addMessage ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
       activity: vi.fn<WebClient["watches"]["activity"]>(overrides.activity ?? (() => Promise.resolve([]))),
+      replyRounds: vi.fn<WebClient["watches"]["replyRounds"]>(overrides.replyRounds ?? (() => Promise.resolve([]))),
+    },
+    replies: {
+      update: vi.fn<WebClient["replies"]["update"]>(overrides.updateReply ?? (() => Promise.reject(new Error("not stubbed")))),
+    },
+    replyRounds: {
+      send: vi.fn<WebClient["replyRounds"]["send"]>(
+        overrides.sendReplyRound ?? (() => Promise.reject(new Error("not stubbed"))),
+      ),
     },
     extractions: {
       list: vi.fn<WebClient["extractions"]["list"]>(

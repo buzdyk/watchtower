@@ -8,6 +8,8 @@ import {
   Issue,
   Message,
   Question,
+  Reply,
+  ReplyRound,
   Run,
   ScopingDraft,
   Sighting,
@@ -268,6 +270,41 @@ export function activity(overrides: Partial<Activity> = {}): Activity {
     agent: null,
     at: "2026-10-20T10:00:05.000Z",
     createdAt: "2026-10-20T10:00:05.000Z",
+    ...overrides,
+  });
+}
+
+export function reply(overrides: Partial<Reply> = {}): Reply {
+  return Reply.parse({
+    id: "rp1",
+    roundId: "rr1",
+    threadId: "PRRT_1",
+    pr: 9,
+    path: "src/a.ts",
+    label: "B1",
+    triage: "fix",
+    body: "Fixed in abc1234.",
+    resolve: true,
+    dropped: false,
+    postedAt: null,
+    ...overrides,
+  });
+}
+
+// A draft round of the answer run r1 on PR 9, with one reply.
+export function replyRound(overrides: Partial<ReplyRound> = {}): ReplyRound {
+  return ReplyRound.parse({
+    id: "rr1",
+    watchId: "w1",
+    runId: "r1",
+    repo: "buzdyk/watchtower",
+    pr: 9,
+    headSha: "a".repeat(40),
+    pushSha: "b".repeat(40),
+    status: "draft",
+    error: null,
+    replies: [reply()],
+    createdAt: "2026-10-20T10:10:00.000Z",
     ...overrides,
   });
 }

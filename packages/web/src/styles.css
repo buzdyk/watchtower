@@ -1941,3 +1941,36 @@ button.secondary:disabled {
     display: none;
   }
 }
+
+/* Replies of an answer run, under its run card */
+
+.replies {
+  margin-top: var(--space-3);
+  padding-left: var(--space-4);
+  border-left: 2px solid var(--border);
+}
+
+.replies h3 {
+  margin: 0 0 var(--space-2);
+}
+
+.badge-draft {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.badge-sending {
+  color: var(--warn-text);
+  background: var(--warn-soft);
+}
+
+.badge-sent {
+  color: var(--ok-text);
+  background: var(--ok-soft);
+}
+
+.reply-dropped .message-markdown,
+.reply-dropped > p:not(.card-meta) {
+  color: var(--muted);
+  text-decoration: line-through;
+}
