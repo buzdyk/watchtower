@@ -5,6 +5,8 @@
 [ADR 0019](0019-chats-are-read-only.md) takes `GH_TOKEN` from a chat. Only a handoff run and an answer run
 ([ADR 0021](0021-answer-runs-draft-the-replies-of-a-review-round.md)) get it.
 
+[ADR 0021](0021-answer-runs-draft-the-replies-of-a-review-round.md) adds a rule to the queue of a merge run: the runner queues none in a watch whose newest reply round is in `draft`, `sending` or `failed`.
+
 Status: accepted
 Date: 2026-10-26
 
