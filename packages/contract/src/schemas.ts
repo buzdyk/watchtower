@@ -774,24 +774,25 @@ export const UpdateRun = z
     // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
     // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
     wakeupId: Id,
-    // The runner process that sends the change: the runner of its lease. Only with wakeupId. A second runner
-    // that read the same wakeup is not a retry: it gets 409 RUN_IS_RUNNING.
+    // The process that sends the change: the runner of its lease, or the ID of the supervisor. A change to
+    // running with it makes the turn of the run the turn of this process. A second runner that read the same
+    // wakeup is not a retry: it gets 409 RUN_IS_RUNNING. A change to waiting, done or failed with it gets 409
+    // RUN_TURN_OF_OTHER_RUNNER when the turn of the run is of another process, or when the run is interrupted.
+    // That change keeps the runner of the turn. Without it: no check.
     runner: z.uuid(),
   })
   .partial()
   .refine((input) => input.wakeupId === undefined || input.status === "running", {
     message: "wakeupId needs status running",
     path: ["wakeupId"],
-  })
-  .refine((input) => input.runner === undefined || input.wakeupId !== undefined, {
-    message: "runner needs wakeupId",
-    path: ["runner"],
   });
 
 // The runner stopped before the turn of a running run ended. reason: why, for the error of the run.
 // resumeAt: the turn ended at a Claude usage limit. The wakeup is usage-limit, due at resumeAt. It is not
-// counted in the INTERRUPT_LIMIT count, and it does not reset that count.
-export const InterruptRun = z.object({ reason: z.string().trim().min(1), resumeAt: Timestamp.optional() });
+// counted in the INTERRUPT_LIMIT count, and it does not reset that count. runner: the process of the turn
+// that ends, as in UpdateRun. 409 RUN_TURN_OF_OTHER_RUNNER when the turn of the run is of another process.
+// The heartbeat check sends none: it interrupts a turn of another process.
+export const InterruptRun = z.object({ reason: z.string().trim().min(1), resumeAt: Timestamp.optional(), runner: z.uuid().optional() });
 
 // The most runner-restarted wakeups in a row for one run. The next interrupt without resumeAt fails the run.
 // A usage-limit wakeup is not counted.
@@ -805,6 +806,10 @@ export const RUN_IS_RUNNING = "the run is running";
 export const RUN_IS_NOT_RUNNING = "the run is not running";
 // The error of the 409 of a change to running whose wakeupId is not a pending wakeup of the run.
 export const WAKEUP_NOT_PENDING = "the wakeup is not pending";
+// The error of the 409 of an interrupt or a change to waiting, done or failed whose runner is not the runner
+// of the turn of the run, and of such a change of an interrupted run. The turn of the caller ended, for example
+// when it lost the api, and another runner resumed the run.
+export const RUN_TURN_OF_OTHER_RUNNER = "the turn of the run is of another runner";
 
 // --- Issues ----------------------------------------------------------------
 
@@ -1023,8 +1028,9 @@ export const RunnerState = z.object({ report: RunnerReport.nullable(), lease: Ru
 // --- Ops ---------------------------------------------------------------------
 
 // The query of POST /runs/claim and GET /wakeups. kind=ops: only ops runs and their wakeups, for the
-// supervisor. Without kind: no ops run and no wakeup of an ops run, for the runner.
-export const ClaimQuery = z.object({ kind: z.literal("ops").optional() });
+// supervisor. Without kind: no ops run and no wakeup of an ops run, for the runner. runner: the process that
+// claims, as in UpdateRun. The claimed run gets its turn. GET /wakeups does not read it.
+export const ClaimQuery = z.object({ kind: z.literal("ops").optional(), runner: z.uuid().optional() });
 
 // The body of POST /ops: only the action. Strict: any other field gives 400.
 export const StartOps = z.object({ action: OpsAction }).strict();

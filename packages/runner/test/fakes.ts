@@ -66,6 +66,10 @@ const now = "2026-10-23T10:00:00.000Z";
 export const PR_OPENED_AT = "2026-10-22T09:00:00.000Z";
 // The commit of origin/main in the fake GitHub.
 export const MAIN_SHA = "a".repeat(40);
+// The runner lease of a runner in the tests. The runner sends its ID in the claim, the change to running, the
+// end and the interrupt of a turn.
+export const RUNNER_ID = "00000000-0000-4000-8000-0000000000a1";
+export const TEST_LEASE = { runner: RUNNER_ID, pid: 4242 };
 
 export function question(over: Partial<Question> = {}): Question {
   return {

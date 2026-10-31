@@ -26,6 +26,14 @@ The runner of make runs detached from the terminal, so a closed terminal does no
 
 `STOP_HOOK`, when it is on the command line of make, is a shell file that the stop sources after the scan. `test/make.sh` uses it.
 
+## The runner lease
+
+One runner works at a time: the runner that holds the runner lease (`POST /runner/lease`). The holder renews the lease each 10 s at most, also during the work of a tick, so that a slow poll or claim does not let the lease end. The api sets the end of the lease to the time of the renew plus `LEASE_TTL_MS` (60 s). A runner that does not hold the lease waits, and takes it when the holder releases it or when it ends. A runner that sees that another runner took its lease stops, and exits 1.
+
+A runner that does not reach the api cannot renew. The turns of its runs go on until the abort deadline: `LEASE_TTL_MS` after the request of the last renew that held the lease. The runner counts the deadline on the monotonic clock, so a change of the system clock does not move it. The api gets each request after the runner sends it, so the deadline comes before the end of the lease on the api. At the deadline, the runner aborts each turn in progress, as a stop does, and claims and resumes nothing until a renew holds the lease again. A claim in progress at the deadline starts no next claim, and a poll in progress resumes no run: the wakeup stays pending. A turn that begins in that time is aborted at once. `.data/runner.log` says when the runner aborts its turns and when a renew holds the lease again. Thus no second runner takes the lease, finds the runs stale, and resumes them while their agents still run (WT-589).
+
+The claim, the change to running, the end of a turn and its interrupt carry the runner of the lease (`runner`). The put back of a run after a stop before its turn also carries it. The supervisor sends its own ID in the same calls. The api keeps the runner of the turn of each run: the claim and a change to running set it, a change to `queued` clears it, and the end of a turn keeps it. An interrupt, or a change to `waiting`, `done` or `failed`, that carries another runner gets 409 `the turn of the run is of another runner`, and the run does not change. Such a change of an interrupted run also gets this 409 when it carries a runner: the heartbeat check interrupted the turn, and the `runner-restarted` wakeup stays pending. Thus a late end of a turn that a runner aborted does not write over the turn of the runner that resumed the run, or over the end of that turn. The runner logs the 409. The heartbeat check, the user and the other callers send no runner, and the api does not check them.
+
 ## Env
 
 The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN`. The compose project name and the API port come from `.env`, also when the shell sets them, so a worktree stack does not take over the primary one. The token of the shell wins over the token of `.env`, as it does for compose.
