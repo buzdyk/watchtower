@@ -241,24 +241,28 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
 }
 
 // The issues that the publish of the draft gave a spec, for the dev runs after the publish: the children in
-// blockedBy order, so that a blocker comes before the issues that it blocks. With no such child, the root alone.
-// A cancel is not a published issue. A cycle of blockedBy keeps the order of the docs for the issues in it.
-export function publishedIssues(draft: ScopingDraft): string[] {
+// blocked-by order, so that a blocker comes before the issues that it blocks. The order takes the blockedBy of the
+// docs and the blockers in Linear, by key: Linear can have a relation that the draft does not have. With no such
+// child, the root alone. A cancel is not a published issue. A cycle keeps the order of the docs for the issues in it.
+export function publishedIssues(draft: ScopingDraft, blockers: ReadonlyMap<string, readonly string[]> = new Map()): string[] {
   const docs = draft.docs.filter((d) => d.action !== "cancel");
   const keyOf = (d: DraftDoc) => d.linearKey ?? d.ref;
   const children = docs.filter((d) => keyOf(d) !== draft.root);
   if (children.length === 0) return docs.some((d) => keyOf(d) === draft.root) ? [draft.root] : [];
-  const refs = new Set(children.map((d) => d.ref));
-  const out: DraftDoc[] = [];
+  const keyOfRef = new Map(draft.docs.map((d) => [d.ref, keyOf(d)]));
+  const keys = new Set(children.map(keyOf));
+  const blockersOf = (d: DraftDoc) =>
+    [...d.blockedBy.map((ref) => keyOfRef.get(ref) ?? ref), ...(blockers.get(keyOf(d)) ?? [])].filter((k) => keys.has(k));
+  const out: string[] = [];
   let left = children;
   while (left.length) {
-    const placed = new Set(out.map((d) => d.ref));
-    const ready = left.filter((d) => d.blockedBy.every((b) => !refs.has(b) || placed.has(b)));
+    const placed = new Set(out);
+    const ready = left.filter((d) => blockersOf(d).every((k) => placed.has(k)));
     const next = ready.length ? ready : left;
-    out.push(...next);
+    out.push(...next.map(keyOf));
     left = left.filter((d) => !next.includes(d));
   }
-  return out.map(keyOf);
+  return out;
 }
 
 // The first message of the agent after a publish found changes in Linear: the issues as Linear has

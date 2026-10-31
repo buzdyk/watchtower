@@ -63,7 +63,7 @@ import {
   withUserMessage,
 } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./run-env.ts";
-import { branchFilesOf, createOrder } from "./order.ts";
+import { ACTIVE, branchFilesOf, createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
 import { createSync } from "./sync.ts";
 import { activityLog } from "./tool-activity.ts";
@@ -311,7 +311,6 @@ export function linearNote(status: string | null): string | null {
 }
 // Each Linear note: a run gets at most one Linear note, also when the status changes between turns.
 const LINEAR_NOTES = [...LINEAR_FIXES.keys()].map((status) => linearNote(status)!);
-const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
 const DEV_RUN_STATUSES = [...new Set([...SIGHTING_DEV_STATUSES, ...DEV_STATUSES])];
 const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",
@@ -420,10 +419,10 @@ export function createRunner({
   const issueSync = createSync({ client, linear });
   // stop() aborts it, so that the sync does not wait for Linear.
   const syncStop = new AbortController();
-  let syncing: Promise<void> | undefined;
+  let syncing: Promise<boolean> | undefined;
   let lastSyncAt = -Infinity;
   // A forced sync came during a sync in flight: one more sync starts after it. end resolves done after that sync.
-  let resync: { done: Promise<void>; end: () => void } | undefined;
+  let resync: { done: Promise<boolean>; end: (ok: boolean) => void } | undefined;
   const hints = jev
     ? createHints({ client, jev, branchFiles: branchFilesOf(createBranchFiles({ base: `origin/${prBase}`, log }), order, prBase), log })
     : undefined;
@@ -589,8 +588,8 @@ export function createRunner({
       }
       const { base, heldBy } = await order.of(r, { atClaim: true });
       if (heldBy.length) {
-        // Linear has two or more open blockers with a branch. The run waits in the queue again, and the claim
-        // skips it until a check of the queue frees it.
+        // Linear has an open blocker with an active dev run and no branch on origin, or two or more open blockers
+        // with a branch. The run waits in the queue again, and the claim skips it until a check of the queue frees it.
         await client.runs.update(r.id, { status: "queued", heldBy });
         holdLine(r.id, `waits for ${heldBy.join(", ")}`);
         return;
@@ -675,8 +674,9 @@ export function createRunner({
     }
   }
 
-  // Holds each queued dev run with two or more open blockers that have a branch, and frees each held run that
-  // has fewer. The claim skips a held run, so the claim after this check gets a free run. A check that fails
+  // Holds each queued dev run with an open blocker that has an active dev run and no branch on origin, or with two
+  // or more open blockers that have a branch. Frees each held run that has neither. The claim skips a held run, so
+  // the claim after this check gets a free run. A check that fails
   // leaves the run as it is, and the next poll checks it again. The check skips a queued run that the runner cannot
   // read: it cannot read its hold. A newer runner holds it, or the claim of this runner fails it.
   async function holdQueued(): Promise<void> {
@@ -1180,7 +1180,8 @@ export function createRunner({
   }
 
   // On success the run is done. A failed step or a drift is stored on the draft, and the run stays waiting.
-  // When that report fails, the wakeup stays pending, and the next poll goes on from the step.
+  // When that report fails, the wakeup stays pending, and the next poll goes on from the step. When the API
+  // completed the draft but the response of the ack did not come, the publish is done: the API acked the wakeup.
   async function publish(wakeup: Wakeup): Promise<Outcome> {
     let draft: ScopingDraft;
     try {
@@ -1193,11 +1194,20 @@ export function createRunner({
       }
       const error = brief(masked(err.message, env), "The publish failed with no error text.");
       log(`publish ${wakeup.refId}: ${err.step}${err.ref ? ` ${err.ref}` : ""}: ${error}`);
+      const read = await client.drafts.get(wakeup.refId);
+      if (err.step === "complete" && read.completedAt !== null) {
+        log(`publish ${wakeup.refId}: the API completed the draft, so the publish is done`);
+        return published(wakeup, read);
+      }
       const failure = { step: err.step, ref: err.ref, error, changed: err.changed };
-      const { runId } = await client.drafts.get(wakeup.refId);
-      await client.drafts.failPublish(wakeup.refId, { runId, wakeupId: wakeup.id, failure });
+      await client.drafts.failPublish(wakeup.refId, { runId: read.runId, wakeupId: wakeup.id, failure });
       return "waiting";
     }
+    return published(wakeup, draft);
+  }
+
+  // The end of a publish that completed the draft.
+  async function published(wakeup: Wakeup, draft: ScopingDraft): Promise<Outcome> {
     // The store gets the moved issues at once, so the watch page shows Start dev run. A direct upsert of
     // the root would move the sync cursor past the issues that changed in Linear after the last sync.
     const synced = syncIssues(true);
@@ -1206,18 +1216,30 @@ export function createRunner({
   }
 
   // Queues a dev run for each issue that the publish gave a spec and that Linear has in Todo (dev_after_scoping:
-  // auto), in the order of publishedIssues. The root goes in the watch of the scoping run. A child goes in its
-  // open watch, else in a new watch. The API gates a dev run on its issue store, so the queue waits for a sync
-  // that reads the moved issues. A failed queue logs one line, and the publish stays done. A retry of the
-  // publish queues no second run: the API gives 409 for an issue with an active run.
-  async function queueDevRuns(wakeup: Wakeup, draft: ScopingDraft, synced: Promise<void>): Promise<void> {
+  // auto), in the order of publishedIssues with the Linear blockers of the children. The root goes in the watch of
+  // the scoping run. A child goes in its open watch, else in a new watch. The API gates a dev run on its issue
+  // store, so the queue waits for a sync that reads the moved issues. When that sync fails, the queue stops. A
+  // failed queue logs one line, and the publish stays done. The publish queues once: a click on a completed draft
+  // gets 409, and a publish whose ack response did not come goes on from the draft that the API completed.
+  async function queueDevRuns(wakeup: Wakeup, draft: ScopingDraft, synced: Promise<boolean>): Promise<void> {
     const root = wakeup.refId;
-    const keys = publishedIssues(draft);
-    if (keys.length === 0) return;
+    const issues = publishedIssues(draft);
+    if (issues.length === 0) return;
+    let keys: string[];
     let statuses: Map<string, string>;
     try {
-      await synced;
+      if (!(await synced)) {
+        log(`queue no dev run after the publish of ${root}: the sync failed. Start the dev runs by hand.`);
+        return;
+      }
       statuses = new Map((await readEpic(linear, root)).map((i) => [i.key, i.status]));
+      // A Linear relation that the draft does not have also orders the queue, so that a blocker gets its run first.
+      // Only an issue in Todo gets a run, so only its blockers can change the order of the runs.
+      const todo = issues.length > 1 ? issues.filter((k) => statuses.get(k) === SCOPED_STATUS) : [];
+      const blockers = new Map(
+        await Promise.all(todo.map(async (k) => [k, (await linear.blockers(k)).map((b) => b.key)] as const)),
+      );
+      keys = publishedIssues(draft, blockers);
     } catch (err) {
       log(`queue the dev runs after the publish of ${root}: ${message(err)}`);
       return;
@@ -2003,25 +2025,30 @@ export function createRunner({
   // not stop the wakeups and the runs. At most one sync at a time. force skips the wait of syncMs, for a
   // change in Linear that the store must get at once. A forced call during a sync in flight starts one more
   // sync after it, as the sync in flight can have read Linear before the change. The promise of a forced call
-  // ends after a sync that started after the call, also when that sync fails.
-  function syncIssues(force = false): Promise<void> {
-    if (syncStop.signal.aborted) return Promise.resolve();
+  // ends after a sync that started after the call. It gives false when that sync failed or the runner stopped.
+  // The promise of a call that starts no sync gives true.
+  function syncIssues(force = false): Promise<boolean> {
+    if (syncStop.signal.aborted) return Promise.resolve(false);
     if (syncing) {
       if (!force) return syncing;
       if (!resync) {
-        let end = () => {};
-        const done = new Promise<void>((resolve) => (end = resolve));
+        let end = (_ok: boolean) => {};
+        const done = new Promise<boolean>((resolve) => (end = resolve));
         resync = { done, end };
       }
       return resync.done;
     }
-    if (!force && Date.now() - lastSyncAt < syncMs) return Promise.resolve();
+    if (!force && Date.now() - lastSyncAt < syncMs) return Promise.resolve(true);
     lastSyncAt = Date.now();
     const current = issueSync
       .sync(syncStop.signal)
-      .catch((err) => {
-        if (!syncStop.signal.aborted) log(`sync: ${err}`);
-      })
+      .then(
+        () => true,
+        (err) => {
+          if (!syncStop.signal.aborted) log(`sync: ${err}`);
+          return false;
+        },
+      )
       .finally(() => {
         syncing = undefined;
         const next = resync;

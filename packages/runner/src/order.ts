@@ -43,7 +43,8 @@ export function lastDevBranch(runs: Run[]): string | null {
 const lastDevRun = (runs: Run[]) => runs.find((r) => (r.kind ?? "implementation") === "implementation" && r.branch);
 
 // The statuses of an active run, as the API has them.
-const ACTIVE = new Set<unknown>(["queued", "running", "waiting", "interrupted"]);
+export const ACTIVE: readonly Run["status"][] = ["queued", "running", "waiting", "interrupted"];
+const isActive = (status: unknown) => (ACTIVE as readonly unknown[]).includes(status);
 
 // The order from the open blockers of the team of the issue, each with the branch of its last dev run and whether
 // it has an active dev run, and the branches that origin has. A branch that origin does not have is no base. A
@@ -126,10 +127,10 @@ export function createOrder({
     const listed = await client.runs.listReadable({ issue });
     const dev = (kind: unknown) => (kind ?? "implementation") === "implementation";
     const active =
-      listed.runs.some((r) => dev(r.kind) && ACTIVE.has(r.status)) ||
+      listed.runs.some((r) => dev(r.kind) && isActive(r.status)) ||
       listed.unreadable.some((err) => {
         const raw = (err.raw ?? {}) as { kind?: unknown; status?: unknown };
-        return dev(raw.kind) && ACTIVE.has(raw.status);
+        return dev(raw.kind) && isActive(raw.status);
       });
     return { branch: lastOf(listed)?.branch ?? null, active };
   }
