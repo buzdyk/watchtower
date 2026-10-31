@@ -94,7 +94,7 @@ Once each minute, the runner checks each open watch with an open PR and no activ
 
 - A PR that GitHub gives as closed gets no check. The stored verdict stays.
 - A verdict that is the same as the stored verdict writes nothing.
-- On `merge`, the runner stores the verdict first. Then it merges the PR with a merge commit, with its own `GH_TOKEN`, only at the head that it read (`--match-head-commit`). The merged-PR check then ends the watch ([ADR 0016](adrs/0016-the-merge-of-a-pr-files-the-leftover-extractions.md)).
+- On `merge`, the runner stores the verdict first. Then it reads the watch again: when a run of the watch is active, or the watch has another PR, it merges nothing. Else it merges the PR with a merge commit, with its own `GH_TOKEN`, only at the head that it read (`--match-head-commit`). The merged-PR check then ends the watch ([ADR 0016](adrs/0016-the-merge-of-a-pr-files-the-leftover-extractions.md)).
 - When the head moved after the read, GitHub refuses the merge. The runner logs it and reads the PR again on the next check.
 - When the merge fails for another reason, the runner logs the error, and the verdict becomes `hold` with the error as its reason. Until the head moves or the runner restarts, the hold stays the verdict at that head: the runner does not try the same merge again, and a `wait` does not replace the hold. When the write of the hold fails, the next check writes it.
 - A failed read from GitHub or the API logs one line and keeps the stored verdict. A check that the token cannot read (403) is a failed read: it never counts as no checks.

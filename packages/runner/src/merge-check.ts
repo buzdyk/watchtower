@@ -68,13 +68,15 @@ export function createMergeCheck({
       // The user set a new PR during the check: the API wrote nothing, and the check merges nothing.
       if (!stored.prUrl || !samePr(stored.prUrl, prUrl)) return `merge verdict ${name}: no write: the PR of the watch is not ${prUrl}`;
       log(`merge verdict ${name}: ${verdict.decision} at ${pr.headSha.slice(0, 7)}${verdict.reasons.length ? `: ${verdict.reasons.join("; ")}` : ""}`);
-    } else if (verdict.decision === "merge") {
-      // No write, so no answer of the API: the check reads the watch again before the merge.
-      const current = await client.watches.get(w.id);
-      if (!current.prUrl || !samePr(current.prUrl, prUrl)) return `merge verdict ${name}: no merge: the PR of the watch is not ${prUrl}`;
     }
     // With auto_merge never, the rule gives no merge. The check of the config also stops a merge.
     if (verdict.decision !== "merge" || autoMerge !== "rules") return null;
+    // The pass reads the list of the watches once, and the user can start a run or set a new PR during the pass. So
+    // the check reads the watch again directly before the merge.
+    const current = await client.watches.get(w.id);
+    if (!current.prUrl || !samePr(current.prUrl, prUrl)) return `merge verdict ${name}: no merge: the PR of the watch is not ${prUrl}`;
+    const active = current.runs.find((r) => ACTIVE.includes(r.status));
+    if (active) return `merge verdict ${name}: no merge: the ${active.kind} run ${active.id} is ${active.status}`;
     try {
       await github.mergePr({ cwd: root, url: prUrl, headSha: pr.headSha });
     } catch (err) {

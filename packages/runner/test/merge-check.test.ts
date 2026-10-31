@@ -2,7 +2,7 @@ import type { InProgressWatch, Review } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { HeadMovedError } from "../src/github.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
-import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, HEAD_SHA, review, run, type Script } from "./fakes.ts";
+import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, HEAD_SHA, review, run, type Script, watchWithRuns } from "./fakes.ts";
 
 const idle: Script = async function* () {};
 const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
@@ -53,6 +53,8 @@ function setup(rows: InProgressWatch[], { autoMerge = "rules" }: { autoMerge?: R
     log: (line) => lines.push(line),
   });
   fake.inProgress.list.mockResolvedValue(rows);
+  // The watch that the check reads again before a merge: the same PR, and no active run.
+  fake.watches.get.mockImplementation(async (id) => watchWithRuns({ id, prUrl, runs: [run({ watchId: id, kind: "handoff", status: "done" })] }));
   fake.reviews.list.mockResolvedValue([closedRound()]);
   const later = () => (now += 60_000);
   return { fake, github, runner, lines, later };
@@ -109,6 +111,26 @@ describe("the merge check", () => {
     later();
     await runner.checkMergeVerdicts();
     expect(github.mergePr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, headSha: HEAD_SHA });
+  });
+
+  it("merges nothing when a run of the watch starts during the check", async () => {
+    const { fake, github, runner, lines, later } = setup([watchRow()]);
+    // The list gives the watch with a done run. When the check reads the watch again, the user started an implementation run.
+    const started = run({ id: "run2", kind: "implementation", status: "running" });
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, runs: [run({ kind: "handoff", status: "done" }), started] }));
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: HEAD_SHA });
+    expect(fake.watches.get).toHaveBeenCalledWith("w1");
+    expect(github.mergePr).not.toHaveBeenCalled();
+    expect(lines).toEqual(["merge verdict WT-12: merge at ccccccc", "merge verdict WT-12: no merge: the implementation run run2 is running"]);
+    // The stored verdict is the merge: the check writes nothing, and the run still stops the merge.
+    fake.inProgress.list.mockResolvedValue([watchRow({ mergeVerdict: { decision: "merge", reasons: [], headSha: HEAD_SHA, at } })]);
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl, runs: [{ ...started, status: "queued" }] }));
+    later();
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledTimes(1);
+    expect(github.mergePr).not.toHaveBeenCalled();
+    expect(lines.at(-1)).toBe("merge verdict WT-12: no merge: the implementation run run2 is queued");
   });
 
   it("logs a moved head, and reads the PR again on the next check", async () => {
