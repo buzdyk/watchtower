@@ -444,6 +444,8 @@ a {
   margin: var(--space-2) 0 0;
   padding-left: var(--space-5);
   font-size: 0.875rem;
+  /* A reason can hold a long path or a full sha, with no space in it. */
+  overflow-wrap: anywhere;
 }
 
 /* The supervisor line of the Ops page has space under it, before the cards. */
