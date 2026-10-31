@@ -2666,6 +2666,7 @@ describe("answer runs", () => {
           error:
             "greg/wt-12-store-the-runs and origin/greg/wt-12-store-the-runs diverged: 1 local commits are not on origin, and " +
             "origin has 2 commits that the branch does not have. Merge or rebase the branch in /repo/.worktrees/wt-12, then start the run again.",
+          runner: RUNNER_ID,
         },
       ],
     ]);
@@ -2693,7 +2694,7 @@ describe("answer runs", () => {
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR." }]]);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR.", runner: RUNNER_ID }]]);
   });
 
   it("fail when the open PR of the branch is not the PR of the watch, and start no agent", async () => {
@@ -2711,6 +2712,7 @@ describe("answer runs", () => {
         {
           status: "failed",
           error: `The open PR of greg/wt-12-store-the-runs changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11.`,
+          runner: RUNNER_ID,
         },
       ],
     ]);
@@ -2727,7 +2729,7 @@ describe("answer runs", () => {
     expect(s.calls).toHaveLength(0);
     expect(s.runUpdates().at(-1)).toEqual([
       "run1",
-      { status: "failed", error: expect.stringContaining(`changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11`) },
+      { status: "failed", error: expect.stringContaining(`changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11`), runner: RUNNER_ID },
     ]);
   });
 
@@ -2736,7 +2738,7 @@ describe("answer runs", () => {
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "An answer run needs a watch with an issue." }]]);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "An answer run needs a watch with an issue.", runner: RUNNER_ID }]]);
   });
 
   it("give the session GH_TOKEN, as a handoff run", async () => {
@@ -2818,7 +2820,7 @@ describe("answer runs", () => {
     });
     expect(github.pushHead).not.toHaveBeenCalled();
     expect(github.push).not.toHaveBeenCalled();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
@@ -2838,7 +2840,7 @@ describe("answer runs", () => {
     await runner.claim();
     await runner.idle();
     expect(res?.isError).toBe(true);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The last save_replies call failed: the watch is done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The last save_replies call failed: the watch is done", runner: RUNNER_ID }]);
   });
 
   it("end done when a later save_replies call saves the round after a call that failed", async () => {
@@ -2857,7 +2859,7 @@ describe("answer runs", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.runs.saveReplyRound).toHaveBeenCalledTimes(2);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("end done with no round when the agent ends with no save_replies call, and keep the status of the issue", async () => {
@@ -2866,7 +2868,7 @@ describe("answer runs", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.runs.saveReplyRound).not.toHaveBeenCalled();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(linear.setStatus).not.toHaveBeenCalled();
     // An answer run queues no handoff run.
     expect(fake.runs.create).not.toHaveBeenCalled();
@@ -2890,7 +2892,7 @@ describe("answer runs", () => {
     await runner.poll();
     await runner.idle();
     expect(fake.runs.saveReplyRound).toHaveBeenCalledTimes(1);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("leave a failed answer run failed, with the new error and a chat note, after a chat turn whose save_replies call fails", async () => {
@@ -2912,7 +2914,7 @@ describe("answer runs", () => {
     await runner.poll();
     await runner.idle();
     const error = "The last save_replies call failed: the watch is done";
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID }]);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: `The agent could not reply: ${error}.` }, { timeoutMs: POST_TIMEOUT_MS });
   });
 
@@ -2931,7 +2933,7 @@ describe("answer runs", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID }]);
   });
 
   it("resume an answer run on the PR of the watch, checked again, with save_replies", async () => {
@@ -2946,7 +2948,7 @@ describe("answer runs", () => {
     expect(options.resume).toBe("sdk-1");
     expect(options.allowedTools).toContain("mcp__watchtower__save_replies");
     expect(options.skills).toEqual(["answer-pr", "grill-pr"]);
-    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 });
 
