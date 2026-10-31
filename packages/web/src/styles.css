@@ -908,9 +908,18 @@ button.primary:disabled {
   color: var(--text);
 }
 
-/* The answer keeps its full width up to 40% of the line, so a short answer is not cut. The question shrinks. */
+/* A closed row with an answer. The question and the answer share the free width of the line: 3 parts go to the
+   question and 2 parts go to the answer. A text that is shorter than its part keeps its full width, and the
+   other text gets the rest. Thus a short answer is not cut, and on a narrow line each text keeps a part. */
+.box-line > .box-line-text:has(+ .box-line-answer) {
+  flex: 3 1 0;
+  max-width: max-content;
+}
+
 .box-line > .box-line-answer {
-  max-width: 40%;
+  flex: 2 1 0;
+  min-width: 0;
+  max-width: max-content;
   overflow: hidden;
   text-overflow: ellipsis;
 }
