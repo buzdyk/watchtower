@@ -247,6 +247,20 @@ describe("send-replies", () => {
     await runner.stop();
   });
 
+  it("fails the round and reads no PR head when the run of the round has no worktree", async () => {
+    const { fake, github, runner, poll } = setup();
+    fake.runs.get.mockResolvedValue(run({ kind: "answer", status: "done", worktree: null, branch: BRANCH }));
+    await poll();
+    expect(github.prHead).not.toHaveBeenCalled();
+    expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
+      wakeupId: "wk1",
+      status: "failed",
+      error: "The run of the round has no worktree.",
+      posted: [],
+    });
+    await runner.stop();
+  });
+
   it("does not post a reply two times when the end of the send fails and the next poll tries again", async () => {
     const { fake, github, runner, logs, poll } = setup();
     fake.replyRounds.finish.mockRejectedValueOnce(new Error("fetch failed"));
