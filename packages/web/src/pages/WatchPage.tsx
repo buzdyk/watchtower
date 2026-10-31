@@ -356,7 +356,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           The hold loads the disks only after the watch loads, and not on a done watch. */}
       <div role="status">{state.data && !state.data.watch.doneAt && <DiskHold />}</div>
       {/* The verdict of the merge rule on the PR shows on each tab, as the PR does. */}
-      {state.data && <MergeVerdict watch={state.data.watch} />}
+      {state.data && <MergeVerdict watch={state.data.watch} running={state.data.watch.runs.some(isActive)} />}
       <div className="tabs" role="tablist" aria-label="Watch" onKeyDown={onKeyDown}>
         {tabs.map((t) => (
           <button

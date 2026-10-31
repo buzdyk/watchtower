@@ -4388,8 +4388,10 @@ describe("the merge verdict on the watch page", () => {
       "/watches/w1",
     );
     const section = await screen.findByRole("region", { name: "Merge verdict" });
-    expect(within(section).getByText("hold")).toHaveClass("badge", "badge-failed");
-    expect(section).toHaveTextContent(`Merge verdict hold at ccccccc, ${formatDate(at)}`);
+    expect(within(section).getByText("hold")).toBeInTheDocument();
+    expect(section).toHaveTextContent(`Merge verdict hold at ccccccc, since ${formatDate(at)}`);
+    // The decision line is a live region: the verdict changes over the change stream.
+    expect(within(section).getByRole("status")).toHaveTextContent(`Merge verdict hold at ccccccc, since ${formatDate(at)}`);
     expect(section).toHaveTextContent("The runner does not merge the PR. A person merges it, or a change to the PR removes the reasons.");
     expect(within(section).getAllByRole("listitem").map((li) => li.textContent)).toEqual(reasons);
     await openRuns();
@@ -4401,12 +4403,22 @@ describe("the merge verdict on the watch page", () => {
     const client = fakeClient({ getWatch: async () => current });
     renderApp(client, "/watches/w1");
     const section = await screen.findByRole("region", { name: "Merge verdict" });
-    expect(within(section).getByText("wait")).toHaveClass("badge-waiting");
+    expect(within(section).getByText("wait")).toBeInTheDocument();
     expect(within(section).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["checks pending: test"]);
     current = { ...current, mergeVerdict: verdictOf("merge", []) };
     await act(async () => changes.ready());
-    await waitFor(() => expect(within(screen.getByRole("region", { name: "Merge verdict" })).getByText("merge")).toHaveClass("badge-done"));
+    await waitFor(() => expect(within(screen.getByRole("region", { name: "Merge verdict" })).getByRole("status")).toHaveTextContent("Merge verdict merge at ccccccc"));
     expect(within(screen.getByRole("region", { name: "Merge verdict" })).queryByRole("list")).not.toBeInTheDocument();
+  });
+
+  it("says that the check waits for the end of an active run", async () => {
+    renderApp(
+      fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "running" })), prUrl: pr, mergeVerdict: verdictOf("merge", []) }) }),
+      "/watches/w1",
+    );
+    const section = await screen.findByRole("region", { name: "Merge verdict" });
+    expect(section).toHaveTextContent("A run is active. The runner checks the PR again when the run ends.");
+    expect(section).not.toHaveTextContent("The runner merges the PR.");
   });
 
   it("shows no verdict for a watch with no verdict, a merged PR or a done watch", async () => {

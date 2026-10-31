@@ -535,7 +535,8 @@ export const Watch = z.object({
   // this time, so a watch that the user reopens stays open. A new PR sets it back to null.
   mergeDoneAt: Timestamp.nullable(),
   // The last verdict of the merge rule on the open PR of the watch (ADR 0021), and the PR head that it read.
-  // The merge check of the runner writes it. Null until the first check. A new PR sets it back to null.
+  // The merge check of the runner writes it, only when the verdict changes. at: when the verdict last changed, not
+  // the time of the last check. Null until the first check. A new PR sets it back to null.
   mergeVerdict: z
     .object({ decision: MergeDecision, reasons: z.array(z.string()), headSha: Sha, at: Timestamp })
     .nullable(),
