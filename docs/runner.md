@@ -76,7 +76,7 @@ A run can have a kind or a field that is newer than the contract of the runner. 
 
 The supervisor does the same for the ops runs. It skips the wakeups of an ops run that it cannot read, and goes on to the next wakeup or the claim. At each tick it reads again each skipped run that has a pending wakeup. When the run reads, its wakeups go on.
 
-The check of the queue skips a queued run that the runner cannot read: the runner cannot read its hold. The order of a dev run reads the other runs of the issue and of its blockers. An unreadable run counts there as a dev run when its raw kind is `implementation` or missing and its raw branch is a string. The order then uses its raw branch and base.
+The check of the queue skips a queued run that the runner cannot read: the runner cannot read its hold. The order of a dev run reads the other runs of the issue and of its blockers. An unreadable run counts there as a dev run when its raw kind is `implementation` or missing and its raw branch is a string. The order then uses its raw branch and base. An unreadable run also counts as an active dev run of a blocker when its raw kind is `implementation` or missing and its raw status is `queued`, `running`, `waiting` or `interrupted`.
 
 ## The usage-limit pause
 
@@ -90,14 +90,16 @@ When an implementation run ends done with a PR, the runner queues a handoff run 
 
 ## Dev runs after scoping
 
-With `dev_after_scoping: auto`, a publish that ends a scoping run done queues a dev run for each published issue ([ADR 0020](adrs/0020-the-publish-queues-the-dev-runs.md)). A published issue is an issue of a doc of the draft that is not a cancel. The runner first waits for a sync, because the API starts a dev run only on an issue that its copy has in Todo or In Progress. The runner then reads the status of each issue from Linear, and queues a dev run only for an issue in Todo.
+With `dev_after_scoping: auto`, a publish that ends a scoping run done queues a dev run for each published issue ([ADR 0020](adrs/0020-the-publish-queues-the-dev-runs.md)). A published issue is an issue of a doc of the draft that is not a cancel. The runner first waits for a sync, because the API starts a dev run only on an issue that its copy has in Todo or In Progress. When the sync fails, the runner queues no dev run and logs one line: start the dev runs by hand. The runner then reads the status of each issue from Linear, and queues a dev run only for an issue in Todo.
 
 - A single issue gets the dev run in the watch of the scoping run.
-- An epic with published children gets a dev run for each child, in the order of blocked-by: a blocker comes first. The root gets none. A child with an open watch gets the dev run in that watch. Else the runner starts a new watch on the child.
+- An epic with published children gets a dev run for each child, in the order of blocked-by in the draft and in Linear: a blocker comes first. The root gets none. A child with an open watch gets the dev run in that watch. Else the runner starts a new watch on the child.
 
 A queue that fails, for example with 409 for an issue that has an active run, logs one line. The publish stays done.
 
-The children of an epic are queued together. A queued dev run is held while an open blocker has an active dev run and no branch on origin. When the branch comes on origin, the check of the queue frees the run, and the claim stacks it on that branch. When the dev run of the blocker ends with no branch, the run is freed and starts off `origin/main`.
+The publish queues the dev runs once. A click on a published draft gets 409. When the API completed the draft but the runner did not get the response, the runner reads the draft. It then syncs and queues the dev runs, as after a publish with no error.
+
+With either setting, a queued dev run is held while an open blocker in its team has an active dev run and no branch on origin. Thus the children of an epic that are queued together wait for their blockers. When the branch comes on origin, the check of the queue frees the run, and the claim stacks it on that branch. When the dev run of the blocker ends with no branch, the run is freed and starts off `origin/main`.
 
 ## watchtower.yaml
 

@@ -22,15 +22,17 @@ values are `auto` and `manual`. The default is `manual`.
   This applies to the publish of a click and to the publish with no click. A published issue is an issue of a
   doc of the draft that is not a cancel.
   - A single issue gets the dev run in the watch of the scoping run.
-  - An epic with published children gets a dev run for each child, in the order of blocked-by. The root gets
-    none. A child gets the dev run in its open watch, or else in a new watch.
+  - An epic with published children gets a dev run for each child, in the order of blocked-by in the draft and
+    in Linear. The root gets none. A child gets the dev run in its open watch, or else in a new watch.
   - An issue that the publish kept In Progress or later gets no dev run.
-  - The runner waits for a sync before the queue, because the API checks its copy of the issue status.
-  - A queue that fails logs one line, and the publish stays done. A retry of the publish gets 409 for an issue
-    with an active run, so it queues no second run.
+  - The runner waits for a sync before the queue, because the API checks its copy of the issue status. When the
+    sync fails, the runner queues no dev run and logs one line. The user then starts the dev runs.
+  - A queue that fails logs one line, and the publish stays done.
+  - The publish queues the dev runs once. A click on a published draft gets 409. When the API completed the
+    draft but the runner did not get the response, the runner reads the draft and queues the dev runs.
 
-The hold of 0018 has one more case. A queued dev run is held while an open blocker in its team has an active
-dev run and no branch on `origin`. `Run.heldBy` names that blocker. An active run is queued, running, waiting or
+The hold of 0018 has one more case, with either value of `dev_after_scoping`. A queued dev run is held while
+an open blocker in its team has an active dev run and no branch on `origin`. `Run.heldBy` names that blocker. An active run is queued, running, waiting or
 interrupted. Thus a dev run waits for the branch of its blocker:
 
 - The branch of the blocker comes on `origin`: the check of the queue frees the run, and the claim stacks it on
