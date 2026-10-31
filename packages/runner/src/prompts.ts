@@ -58,6 +58,7 @@ function handoffLines(pr: number): string[] {
     "After the answer, start a new subagent for that step. Give it the report of the earlier subagent and the answers.",
     "This run has no hand_back, and the issue stays In Review. Put a gap in the spec in a question with ask_question or in record_extraction.",
     "When an item takes its recommendation without a question, call record_decision for it.",
+    "This run is the author and the reviewer of a review round of the PR. You and each subagent write the round with open_review, post_finding, answer_finding, resolve_finding and close_review, as /handoff-pr says. Different agents hold the two seats.",
   ];
 }
 
