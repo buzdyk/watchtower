@@ -134,7 +134,7 @@ describe("send-replies", () => {
     expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
       wakeupId: "wk1",
       status: "failed",
-      error: `The PR is ${told}. The replies are not sent.`,
+      error: `The PR is ${told}. The replies that are not posted are not sent.`,
       posted: [],
     });
     await runner.stop();
