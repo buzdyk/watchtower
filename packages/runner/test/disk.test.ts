@@ -567,6 +567,18 @@ describe("the disks of the runner", () => {
     expect(disk.check).not.toHaveBeenCalled();
   });
 
+  it("resumes no run and acks nothing on a send-replies wakeup", async () => {
+    const { fake, runner, calls, disk } = setup(roomy);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wk1", reason: "send-replies", refId: "rr1" })]);
+    await runner.poll();
+    await runner.idle();
+    await runner.stop();
+    expect(calls).toHaveLength(0);
+    expect(fake.runs.get).not.toHaveBeenCalled();
+    expect(fake.wakeups.ack).not.toHaveBeenCalled();
+    expect(disk.check).not.toHaveBeenCalled();
+  });
+
   it("resumes the run on the next poll when the disk has space again, and logs the end of the hold once", async () => {
     let disks = full;
     const { fake, runner, calls, logs } = setup(async () => disks);

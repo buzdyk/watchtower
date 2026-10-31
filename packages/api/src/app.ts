@@ -16,6 +16,7 @@ import { inProgressRoutes } from "./routes/in-progress.ts";
 import { issueRoutes } from "./routes/issues.ts";
 import { opsRoutes, supervisorRoutes } from "./routes/ops.ts";
 import { questionRoutes } from "./routes/questions.ts";
+import { replyRoundRoutes, replyRoutes } from "./routes/reply-rounds.ts";
 import { reviewRoutes } from "./routes/reviews.ts";
 import { runRoutes } from "./routes/runs.ts";
 import { runnerRoutes } from "./routes/runner.ts";
@@ -57,6 +58,8 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/questions", questionRoutes(db));
   app.route("/reviews", reviewRoutes(db));
   app.route("/findings", findingRoutes(db));
+  app.route("/reply-rounds", replyRoundRoutes(db));
+  app.route("/replies", replyRoutes(db));
   app.route("/wakeups", wakeupRoutes(db));
   app.route("/watches", watchRoutes(db, { activityRetentionDays }));
   app.route("/runs", runRoutes(db, { activityRetentionDays }));

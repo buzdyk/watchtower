@@ -228,6 +228,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),
       // Oldest first.
       asks: (watchId: string) => call("GET", `/watches/${id(watchId)}/asks`, z.array(s.Ask)),
+      // Newest first.
+      replyRounds: (watchId: string) =>
+        call("GET", `/watches/${id(watchId)}/reply-rounds`, z.array(s.ReplyRound)),
     },
     asks: {
       // The asks of all the watches. Newest first.
@@ -339,6 +342,26 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // The runs that are the newest run of their worktree, of watches that are not in progress, whose last
       // report has a running service. Newest report first.
       stacks: () => call("GET", "/runs/stacks", z.array(s.Run)),
+      // The draft replies of an answer run, as a draft round of the watch of the run. The round of the watch
+      // in draft or failed becomes superseded. 409 for an ops run, and for a run older than the run of a round
+      // of the watch.
+      saveReplyRound: (runId: string, input: s.CreateReplyRound) =>
+        call("POST", `/runs/${id(runId)}/reply-rounds`, s.ReplyRound, input),
+    },
+    replies: {
+      // The user edits a reply. 409 when the reply is posted, or its round is not in draft or failed.
+      update: (replyId: string, input: s.UpdateReply) => call("PATCH", `/replies/${id(replyId)}`, s.Reply, input),
+    },
+    replyRounds: {
+      // The user sends a round in draft or failed: it is sending, with a send-replies wakeup. 409 in another
+      // status. 400 when each reply that is not posted is dropped.
+      send: (roundId: string) => call("POST", `/reply-rounds/${id(roundId)}/send`, s.ReplyRound),
+      // The runner ends the send of a round in sending: sent or failed, and the replies that it posted. It acks
+      // wakeupId, the send-replies wakeup of the send. 409 when the round is not sending, or when no pending
+      // send-replies wakeup of the round has the ID. 400 when posted names a dropped reply or a reply of another
+      // round. 400 for a sent round with a reply that is not posted or dropped, and a failed round with no error.
+      finish: (roundId: string, input: s.FinishReplyRound) =>
+        call("PATCH", `/reply-rounds/${id(roundId)}`, s.ReplyRound, input),
     },
     issues: {
       // Writes the issues that are new or have a newer updatedAt, and returns the rows it wrote. fetchStartedAt:
@@ -464,8 +487,16 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     },
     wakeups: {
       // Also the wakeups that are not due yet, each with its dueAt. Without kind: no wakeup of an ops run (the
-      // runner). kind ops: only the wakeups of ops runs (the supervisor).
-      pending: (params: s.ClaimQuery = {}) => call("GET", `/wakeups${query(params)}`, z.array(s.Wakeup)),
+      // runner). kind ops: only the wakeups of ops runs (the supervisor). Read one wakeup at a time: a wakeup that
+      // does not parse, such as a reason of a newer api, is not in the list, and the other wakeups are.
+      pending: async (params: s.ClaimQuery = {}): Promise<s.Wakeup[]> => {
+        const rows = z.array(z.unknown()).parse(await request("GET", `/wakeups${query(params)}`));
+        return rows.flatMap((row) => {
+          const w = s.Wakeup.safeParse(row);
+          return w.success ? [w.data] : [];
+        });
+      },
+      // 409 for a send-replies wakeup: replyRounds.finish acks it.
       ack: (wakeupId: string, input?: s.AckWakeup, options?: RequestOptions) =>
         call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup, input, options),
     },

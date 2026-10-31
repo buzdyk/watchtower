@@ -7,6 +7,7 @@ import {
   ClaimQuery,
   CreateActivity,
   CreateAgentMessage,
+  CreateReplyRound,
   CreateRun,
   INTERRUPT_LIMIT,
   InterruptRun,
@@ -18,6 +19,7 @@ import {
   WAKEUP_NOT_PENDING,
   type Activity,
   type Message,
+  type ReplyRound,
   type RunStack,
   type StartKind,
   type Watch,
@@ -27,6 +29,7 @@ import { activeRunStatuses, fields, type Row, runStacks, runs, wakeups, watches 
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate, watchHasActiveRun } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
+import { addReplyRound } from "./reply-rounds.ts";
 import { addWakeup } from "./wakeups.ts";
 import { doneBlocker, isChat, isOps, requireDevStatus, requireNotDone, requireWatch } from "./watches.ts";
 
@@ -144,8 +147,8 @@ async function requireNoActiveRun(store: Reader, run: { watchId: string; issue: 
   if (await taken(runs.watchId, run.watchId)) throw watchHasActiveRun();
 }
 
-// The runner-restarted wakeups of the run since its last other wakeup. A file-extraction wakeup and a
-// scoping-complete wakeup start no agent turn, so they do not count. A usage-limit wakeup is not a stop of the
+// The runner-restarted wakeups of the run since its last other wakeup. A file-extraction, a scoping-complete
+// and a send-replies wakeup start no agent turn, so they do not count. A usage-limit wakeup is not a stop of the
 // runner: it does not count, and it does not start the count again. A waiting run runs again only on an
 // answer or a chat message, and each of them makes a wakeup, so a wait also starts the count again.
 async function interruptsInARow(store: Reader, runId: string): Promise<number> {
@@ -153,7 +156,7 @@ async function interruptsInARow(store: Reader, runId: string): Promise<number> {
     .select({ reason: wakeups.reason })
     .from(wakeups)
     .where(
-      and(eq(wakeups.runId, runId), notInArray(wakeups.reason, ["file-extraction", "scoping-complete", "usage-limit"])),
+      and(eq(wakeups.runId, runId), notInArray(wakeups.reason, ["file-extraction", "scoping-complete", "send-replies", "usage-limit"])),
     )
     .orderBy(desc(wakeups.createdAt), desc(wakeups.seq));
   const other = reasons.findIndex((w) => w.reason !== "runner-restarted");
@@ -447,6 +450,12 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         return insertMessage(tx, { watchId: run.watchId, author: "agent", runId: run.id, text, subagent });
       });
       return c.json(row satisfies Message, 201);
+    })
+    // The draft replies of an answer run.
+    .post("/:id/reply-rounds", async (c) => {
+      const input = await readBody(c, CreateReplyRound);
+      const round = await db.write(async (tx) => addReplyRound(tx, await requireRun(tx, c.req.param("id")), input));
+      return c.json(round satisfies ReplyRound, 201);
     })
     // The runner records what the agent of the run does. A run in each status takes it: the runner can
     // send the last activity of a turn after the run ended.

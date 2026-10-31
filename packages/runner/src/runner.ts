@@ -278,7 +278,7 @@ function failedTurn(replied: boolean): string {
 
 const SERVER = "watchtower";
 // The wakeups that start no agent turn.
-const NO_TURN = new Set<string>(["scoping-complete", "file-extraction"]);
+const NO_TURN = new Set<string>(["scoping-complete", "file-extraction", "send-replies"]);
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
 const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 // A handoff run starts subagents and runs the skills of /handoff-pr (ADR 0009).
@@ -1983,6 +1983,8 @@ export function createRunner({
         exclusive(wakeup.runId, () => publish(wakeup)).catch((err) => log(`publish ${wakeup.refId}: ${err}`));
         continue;
       }
+      // The wakeup stays pending and resumes no run: this runner does not post the replies yet (WT-617).
+      if (wakeup.reason === "send-replies") continue;
       if (wakeup.reason === "file-extraction") {
         if (filing.has(wakeup.id)) continue;
         const task = fileExtraction(wakeup)
