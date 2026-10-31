@@ -134,7 +134,7 @@ describe("send-replies", () => {
     expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
       wakeupId: "wk1",
       status: "failed",
-      error: `The PR is ${told}. The replies that are not posted are not sent.`,
+      error: `The PR is ${told}. The send posts and resolves nothing more.`,
       posted: [],
     });
     await runner.stop();
@@ -318,6 +318,19 @@ describe("send-replies", () => {
       error: "The run of the round has no worktree.",
       posted: [],
     });
+    await runner.stop();
+  });
+
+  it("ends the round sent when the end of a full send fails and the PR merges before the next pass", async () => {
+    const { fake, github, runner, poll } = setup();
+    fake.replyRounds.finish.mockRejectedValueOnce(new Error("fetch failed"));
+    await poll();
+    expect(github.resolveThread).toHaveBeenCalledTimes(1);
+    // Each reply went out and each resolve went: the check of the next pass fails, but no work is left.
+    github.prHead.mockResolvedValue({ head: PUSH_SHA, state: "MERGED" });
+    await poll();
+    expect(github.resolveThread).toHaveBeenCalledTimes(1);
+    expect(fake.replyRounds.finish).toHaveBeenLastCalledWith("rr1", { wakeupId: "wk1", status: "sent", posted: ["reply1", "reply2"] });
     await runner.stop();
   });
 
