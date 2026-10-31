@@ -1748,8 +1748,12 @@ export function createRunner({
       return { outcome: "done", error: null };
     }
     // The chat turn did not fix the failed run: it opened no PR and did not hand back. A failed open_pr
-    // call gives its own error below. A chat turn does not fix a failed handoff, merge or answer run.
-    const fixed = r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null);
+    // call gives its own error below. A chat turn does not fix a failed handoff or merge run. It fixes a failed
+    // answer run when its last save_replies call saved the round.
+    const saved = tools.replies();
+    const fixed =
+      (r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null)) ||
+      (r.kind === "answer" && saved !== null && "roundId" in saved);
     // The new error goes to the log and to the chat, so the user sees that the turn failed.
     if (failed && (r.kind === "implementation" || onPr) && !fixed) {
       if (error) {
@@ -1764,7 +1768,6 @@ export function createRunner({
     if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, chat);
     // An answer run whose last save_replies call failed has no round of its last replies. A later call that saves
     // clears the error.
-    const saved = tools.replies();
     if (!error && r.kind === "answer" && saved && "error" in saved) error = `The last save_replies call failed: ${saved.error}`;
     if (error && !tools.handedBack()) return { outcome: "failed", error };
     // The run that holds the draft waits for the publish, and the publish ends the run done. A clean draft

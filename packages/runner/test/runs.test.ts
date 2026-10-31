@@ -2860,6 +2860,45 @@ describe("answer runs", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
+  it("end a failed answer run done after a chat turn whose save_replies call saves the round", async () => {
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_replies", { headSha, replies: [reply] });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "answer", status: "failed", error: "The last save_replies call failed: busy", branch: "greg/wt-12", worktree: "/wt" }),
+    );
+    withPr(fake);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Save the replies again." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.saveReplyRound).toHaveBeenCalledTimes(1);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
+  it("leave a failed answer run failed, with its earlier error, after a chat turn with no save_replies call", async () => {
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    const error = "The last save_replies call failed: busy";
+    fake.runs.get.mockResolvedValue(stored({ kind: "answer", status: "failed", error, branch: "greg/wt-12", worktree: "/wt" }));
+    withPr(fake);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why did it fail?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error }]);
+  });
+
   it("resume an answer run on the PR of the watch, checked again, with save_replies", async () => {
     const s = setup({ queue: [], script: async function* () { yield result(); } });
     s.fake.runs.get.mockResolvedValue(s.stored({ kind: "answer", branch: "greg/wt-12", worktree: "/wt" }));
