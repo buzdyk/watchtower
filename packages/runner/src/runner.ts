@@ -168,7 +168,8 @@ export type StartInput = {
   // A scoping run has no worktree and no branch.
   branch: string | null;
   worktree: string | null;
-  // The open PR of the branch that a handoff or merge run works on. The start checked that it is the PR of the watch.
+  // The open PR of the branch that a handoff, merge or answer run works on. The start checked that it is the PR of
+  // the watch.
   prUrl?: string;
   // The commit of origin/<base> that a merge run merges.
   baseSha?: string;
@@ -182,8 +183,8 @@ export type StartInput = {
   onInit?: () => Promise<void>;
 };
 
-// A run as the runner works on it. A handoff or merge run that the runner just started has the PR that the
-// start checked. A resumed run has none: the turn checks the PR of the watch again.
+// A run as the runner works on it. A handoff, merge or answer run that the runner just started has the PR that
+// the start checked. A resumed run has none: the turn checks the PR of the watch again.
 type Working = Run & { checkedPr?: string };
 
 // The options of a turn of the agent. Names, not places, so that a new option cannot move another.
@@ -1504,7 +1505,7 @@ export function createRunner({
 
     let sdkSessionId = r.sdkSessionId;
     let error: string | null = null;
-    // True when the agent did not start: the handoff or merge run has no PR to work on.
+    // True when the agent did not start: the run on a PR has no PR to work on.
     let notStarted = false;
     // True when the chat has text of the agent from this turn. Text of a subagent does not count.
     let replied = false;
@@ -1747,7 +1748,7 @@ export function createRunner({
       return { outcome: "done", error: null };
     }
     // The chat turn did not fix the failed run: it opened no PR and did not hand back. A failed open_pr
-    // call gives its own error below. A chat turn does not fix a failed handoff or merge run.
+    // call gives its own error below. A chat turn does not fix a failed handoff, merge or answer run.
     const fixed = r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null);
     // The new error goes to the log and to the chat, so the user sees that the turn failed.
     if (failed && (r.kind === "implementation" || onPr) && !fixed) {
@@ -1902,9 +1903,9 @@ export function createRunner({
     return `The base of ${url} is ${base}, not ${prBase}. A merge of ${prBase} would add its commits to the diff.`;
   }
 
-  // The PR that a handoff or merge run works on in this turn: the PR that the start checked, or on a resume
-  // the PR of the watch, checked again. Else the reason that the run fails. On a resume, a merge run also
-  // needs the base prBase: the user can retarget the PR while the run waits.
+  // The PR that a handoff, merge or answer run works on in this turn: the PR that the start checked, or on a
+  // resume the PR of the watch, checked again. Else the reason that the run fails. On a resume, a merge run
+  // also needs the base prBase: the user can retarget the PR while the run waits.
   async function runPr(r: Working, cwd: string): Promise<{ url: string } | { error: string }> {
     if (r.checkedPr) return { url: r.checkedPr };
     if (!r.branch) return { error: `A ${r.kind} run has no branch.` };
