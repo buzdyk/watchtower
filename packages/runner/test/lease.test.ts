@@ -322,6 +322,40 @@ describe("the runner lease", () => {
     await a.runner.stop();
   });
 
+  // The renews during the poll fail. The poll ends after LEASE_CLAIM_AGE_MS (50 s) and before LEASE_TTL_MS,
+  // so the abort deadline did not pass, but the last held renew is too old for a claim.
+  it("does not claim when the last held renew is older than the claim age at the end of the poll", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A, done, { pollMs: 30_000 });
+    const take = fake.runner.lease.getMockImplementation()!;
+    let apiDown = false;
+    fake.runner.lease.mockImplementation(async (input, options) => {
+      if (apiDown) throw new ApiTimeoutError(10_000);
+      return take(input, options);
+    });
+    fake.wakeups.pending.mockImplementationOnce(() => {
+      apiDown = true;
+      return new Promise((resolve) =>
+        setTimeout(() => {
+          apiDown = false;
+          resolve([]);
+        }, 55_000),
+      );
+    });
+    const stop = new AbortController();
+    const serving = a.runner.serve(stop.signal);
+    // At 56 s the poll ended, and the abort deadline at 60 s did not pass.
+    await vi.advanceTimersByTimeAsync(56_000);
+    expect(fake.wakeups.pending).toHaveBeenCalledTimes(1);
+    expect(a.logs.filter((l) => l.includes("no held renew"))).toEqual([]);
+    expect(fake.runs.claim).not.toHaveBeenCalled();
+    stop.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await serving).toBe("stopped");
+    await a.runner.stop();
+  });
+
   it("ends the change stream, not the stop signal, when another runner took the lease", async () => {
     const { fake, client, lease } = fakeClient();
     fake.runs.claim.mockResolvedValueOnce(run());
