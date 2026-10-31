@@ -1,6 +1,6 @@
 import { type Client, type InProgressWatch, mergeVerdict, type MergeVerdict, type Review, samePr } from "@watchtower/contract";
 import type { AutoMerge } from "./config.ts";
-import { type GitHubPort, HeadMovedError } from "./github.ts";
+import { type GitHubPort, HeadMovedError, type PrMergeInput } from "./github.ts";
 import { ACTIVE } from "./order.ts";
 
 // The merge check (ADR 0021): for each open watch with an open PR and no active run, the runner gathers the input of
@@ -26,9 +26,10 @@ export function createMergeCheck({
 }) {
   // The last line of each watch: a failed read or write. The same line logs once.
   const lines = new Map<string, string>();
-  // The head of each watch whose merge failed for a reason other than a moved head. The hold with the error
-  // stays until the head moves: the check does not try the same merge each minute. A restart tries it once more.
-  const failedMerges = new Map<string, string>();
+  // The head of each watch whose merge failed for a reason other than a moved head, and the reason of its hold. At
+  // that head the hold is the verdict: the check does not try the same merge each minute, and a wait does not
+  // replace the hold. A failed write of the hold is written on the next check. A new head or a restart clears it.
+  const failedMerges = new Map<string, { headSha: string; reason: string }>();
 
   // One pass over the open watches. A failure for one watch logs, and the next pass tries again.
   async function check(): Promise<void> {
@@ -57,11 +58,9 @@ export function createMergeCheck({
     const pr = await github.prMergeInput({ cwd: root, url: prUrl });
     // The merge of this check, or of a person: the merged-PR check ends the watch.
     if (pr.state === "MERGED") return null;
-    const round = await newestRound(prUrl);
-    const { checks, files, ...facts } = pr;
-    const verdict = mergeVerdict({ pr: facts, checks, round, files, openQuestions: w.openQuestions, config: { autoMerge, holdPaths } });
-    if (verdict.decision === "merge" && failedMerges.get(w.id) === pr.headSha) return null;
-    failedMerges.delete(w.id);
+    if (failedMerges.get(w.id)?.headSha !== pr.headSha) failedMerges.delete(w.id);
+    const failed = failedMerges.get(w.id);
+    const verdict = failed ? { decision: "hold" as const, reasons: [failed.reason] } : await ruleVerdict(w, prUrl, pr);
     // The verdict is stored before the merge: a merge always has its verdict on the watch.
     if (!sameVerdict(w.mergeVerdict, verdict, pr.headSha)) {
       const stored = await client.watches.mergeVerdict(w.id, { prUrl, ...verdict, headSha: pr.headSha });
@@ -80,13 +79,22 @@ export function createMergeCheck({
     } catch (err) {
       // A push after the read: the next check reads the new head.
       if (err instanceof HeadMovedError) return `merge verdict ${name}: no merge: ${err.message}`;
-      failedMerges.set(w.id, pr.headSha);
+      // The error is logged before the write of the hold: a failed write does not lose it.
       const reason = `the merge failed: ${err instanceof Error ? err.message : String(err)}`;
+      failedMerges.set(w.id, { headSha: pr.headSha, reason });
+      log(`merge verdict ${name}: no merge at ${pr.headSha.slice(0, 7)}: ${reason}`);
       await client.watches.mergeVerdict(w.id, { prUrl, decision: "hold", reasons: [reason], headSha: pr.headSha });
       return `merge verdict ${name}: hold at ${pr.headSha.slice(0, 7)}: ${reason}`;
     }
     log(`merge verdict ${name}: merged ${prUrl} at ${pr.headSha.slice(0, 7)}`);
     return null;
+  }
+
+  // The verdict of the merge rule on the PR.
+  async function ruleVerdict(w: InProgressWatch, prUrl: string, pr: PrMergeInput): Promise<MergeVerdict> {
+    const round = await newestRound(prUrl);
+    const { checks, files, ...facts } = pr;
+    return mergeVerdict({ pr: facts, checks, round, files, openQuestions: w.openQuestions, config: { autoMerge, holdPaths } });
   }
 
   // The newest review round of the PR. The rounds name the repo as owner/name and the PR by its number.

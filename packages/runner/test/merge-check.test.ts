@@ -155,6 +155,41 @@ describe("the merge check", () => {
     expect(github.mergePr).toHaveBeenLastCalledWith({ cwd: "/repo", url: prUrl, headSha: moved });
   });
 
+  it("logs the merge error and writes the hold on the next check when the write of the hold fails", async () => {
+    const { fake, github, runner, lines, later } = setup([watchRow()]);
+    const error = "gh pr merge failed: Pull request is not mergeable: the base branch policy prohibits the merge.";
+    github.mergePr.mockRejectedValueOnce(new Error(error));
+    fake.watches.mergeVerdict.mockImplementationOnce(fake.watches.mergeVerdict.getMockImplementation()!).mockRejectedValueOnce(new Error("HTTP 500"));
+    await runner.checkMergeVerdicts();
+    expect(lines).toContain(`merge verdict WT-12: no merge at ccccccc: the merge failed: ${error}`);
+    expect(lines.at(-1)).toBe("merge verdict WT-12: Error: HTTP 500");
+    // The stored verdict is the merge at the same head. The next check writes the hold, and does not merge again.
+    fake.inProgress.list.mockResolvedValue([watchRow({ mergeVerdict: { decision: "merge", reasons: [], headSha: HEAD_SHA, at } })]);
+    later();
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [`the merge failed: ${error}`], headSha: HEAD_SHA });
+    expect(github.mergePr).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the hold of a failed merge when the rule gives a wait at the same head", async () => {
+    const { fake, github, runner, later } = setup([watchRow()]);
+    github.mergePr.mockRejectedValueOnce(new Error("gh pr merge failed: the base branch policy prohibits the merge."));
+    await runner.checkMergeVerdicts();
+    const reasons = ["the merge failed: gh pr merge failed: the base branch policy prohibits the merge."];
+    fake.inProgress.list.mockResolvedValue([watchRow({ mergeVerdict: { decision: "hold", reasons, headSha: HEAD_SHA, at } })]);
+    const input = await github.prMergeInput({ cwd: "/repo", url: prUrl });
+    // GitHub computes mergeable again at the same head: the rule gives a wait.
+    github.prMergeInput.mockResolvedValue({ ...input, mergeable: null });
+    later();
+    await runner.checkMergeVerdicts();
+    github.prMergeInput.mockResolvedValue(input);
+    later();
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledTimes(2);
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons, headSha: HEAD_SHA });
+    expect(github.mergePr).toHaveBeenCalledTimes(1);
+  });
+
   it("stores a wait and a hold, and merges neither", async () => {
     const { fake, github, runner, later } = setup([watchRow()]);
     fake.reviews.list.mockResolvedValue([]);
