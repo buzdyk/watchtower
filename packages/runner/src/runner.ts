@@ -676,9 +676,9 @@ export function createRunner({
 
   // Holds each queued dev run with an open blocker that has an active dev run and no branch on origin, or with two
   // or more open blockers that have a branch. Frees each held run that has neither. The claim skips a held run, so
-  // the claim after this check gets a free run. A check that fails
-  // leaves the run as it is, and the next poll checks it again. The check skips a queued run that the runner cannot
-  // read: it cannot read its hold. A newer runner holds it, or the claim of this runner fails it.
+  // the claim after this check gets a free run. A check that fails leaves the run as it is, and the next poll checks
+  // it again. The check skips a queued run that the runner cannot read: it cannot read its hold. A newer runner
+  // holds it, or the claim of this runner fails it.
   async function holdQueued(): Promise<void> {
     let queued: Run[];
     try {
@@ -1217,10 +1217,9 @@ export function createRunner({
 
   // Queues a dev run for each issue that the publish gave a spec and that Linear has in Todo (dev_after_scoping:
   // auto), in the order of publishedIssues with the Linear blockers of the children. The root goes in the watch of
-  // the scoping run. A child goes in its open watch, else in a new watch. The API gates a dev run on its issue
-  // store, so the queue waits for a sync that reads the moved issues. When that sync fails, the queue stops. A
-  // failed queue logs one line, and the publish stays done. The publish queues once: a click on a completed draft
-  // gets 409, and a publish whose ack response did not come goes on from the draft that the API completed.
+  // the scoping run, a child in its open watch, else in a new watch. The queue waits for a sync of the moved issues,
+  // as the API gates a dev run on its issue store. A failed sync, a stop during the sync or a failed queue logs one
+  // line, and the publish stays done. The publish queues once: a click on a completed draft gets 409.
   async function queueDevRuns(wakeup: Wakeup, draft: ScopingDraft, synced: Promise<boolean>): Promise<void> {
     const root = wakeup.refId;
     const issues = publishedIssues(draft);
@@ -1229,7 +1228,8 @@ export function createRunner({
     let statuses: Map<string, string>;
     try {
       if (!(await synced)) {
-        log(`queue no dev run after the publish of ${root}: the sync failed. Start the dev runs by hand.`);
+        const why = syncStop.signal.aborted ? "the runner stopped during the sync" : "the sync failed";
+        log(`queue no dev run after the publish of ${root}: ${why}. Start the dev runs by hand.`);
         return;
       }
       statuses = new Map((await readEpic(linear, root)).map((i) => [i.key, i.status]));
@@ -2021,12 +2021,11 @@ export function createRunner({
     log(`${where}: ${unreadableLine(err, runId)}. The runner skips the run: a newer runner can read it.`);
   }
 
-  // Starts a sync of the Linear issues in the background, so that a slow or failed Linear call does
-  // not stop the wakeups and the runs. At most one sync at a time. force skips the wait of syncMs, for a
-  // change in Linear that the store must get at once. A forced call during a sync in flight starts one more
-  // sync after it, as the sync in flight can have read Linear before the change. The promise of a forced call
-  // ends after a sync that started after the call. It gives false when that sync failed or the runner stopped.
-  // The promise of a call that starts no sync gives true.
+  // Starts a sync of the Linear issues in the background, so that a slow or failed Linear call does not stop the
+  // wakeups and the runs. At most one sync at a time. force skips the wait of syncMs, for a change in Linear that the
+  // store must get at once. A forced call during a sync in flight starts one more sync after it, as the sync in
+  // flight can have read Linear before the change. The promise of a forced call ends after a sync that started after
+  // the call. It gives false when that sync failed or the runner stopped (syncStop), else true.
   function syncIssues(force = false): Promise<boolean> {
     if (syncStop.signal.aborted) return Promise.resolve(false);
     if (syncing) {

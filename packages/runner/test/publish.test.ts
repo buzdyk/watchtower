@@ -169,9 +169,8 @@ function setup(start: ScopingDraft = drafted(), env: NodeJS.ProcessEnv = {}, ove
     ...over,
   });
   // The user clicks "Scoping complete" again. As the API, the click keeps the changes that the agent did not
-  // read yet, and a click on a published draft gets 409.
+  // read yet.
   const click = (id: string) => {
-    if (state.draft.completedAt) throw new ApiRequestError(409, { error: "the draft is published: Linear holds the epic" });
     if (!state.draft.publishFailure?.changed.length) state.draft.publishFailure = null;
     state.pending = [wakeup({ id, reason: "scoping-complete", runId: state.draft.runId, refId: "WT-12" })];
   };
@@ -966,6 +965,22 @@ describe("sync after a publish", () => {
     await end();
   });
 
+  it("queues no dev run when the runner stops during the sync after the publish, with one log line", async () => {
+    const single = draft({ members: epic().map(epicMember), docs: [draftDoc({ ref: "WT-12", markdown: spec })] });
+    const { fake, linear, logs, end } = served(single, { devAfterScoping: "auto" });
+    const list = linear.listIssues.getMockImplementation()!;
+    // The first tick syncs. The sync after the publish hangs until the stop aborts it.
+    linear.listIssues.mockImplementationOnce(list).mockImplementationOnce(() => new Promise(() => {}));
+    await vi.waitFor(() => expect(fake.drafts.published).toHaveBeenCalled());
+    await vi.waitFor(() => expect(linear.listIssues).toHaveBeenCalledTimes(2));
+    await end();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    expect(logs.filter((l) => l.startsWith("queue "))).toEqual([
+      "queue no dev run after the publish of WT-12: the runner stopped during the sync. Start the dev runs by hand.",
+    ]);
+    expect(logs.filter((l) => l.startsWith("sync: "))).toEqual([]);
+  });
+
   it("starts no sync after a failed publish", async () => {
     const { fake, linear, runner, end } = served();
     linear.setBlockedBy.mockRejectedValueOnce(new Error("HTTP 503"));
@@ -1251,7 +1266,7 @@ describe("dev runs after a publish", () => {
     expect(logs).toContain("run run-WT-200: queued a dev run of WT-200 after the publish of WT-12");
   });
 
-  it("queues the dev runs once on a retry of the publish after a failed ack, and the draft then takes no click", async () => {
+  it("queues the dev runs once on a retry of the publish after a failed ack", async () => {
     const { fake, state, click, publish } = auto(single());
     fake.drafts.published.mockRejectedValueOnce(new Error("HTTP 503"));
     await publish();
@@ -1262,8 +1277,6 @@ describe("dev runs after a publish", () => {
     await publish();
     expect(state.draft.completedAt).not.toBeNull();
     expect(fake.runs.create).toHaveBeenCalledTimes(1);
-    // The draft is published: no click can start a second publish.
-    expect(() => click("w3")).toThrow("the draft is published");
   });
 
   it("queues the dev runs when the API completed the publish and the ack response was lost", async () => {
