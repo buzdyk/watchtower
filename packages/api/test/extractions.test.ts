@@ -542,16 +542,15 @@ describe("fix here", () => {
   const userMessages = async (client: Client, watchId: string) =>
     (await client.watches.messages(watchId)).filter((m) => m.author === "user");
 
-  it("tells an answer run to commit the fix, save the round again and not push (ADR 0021)", async () => {
+  it("refuses Fix here when the latest run of the watch is an answer run, which does not push (ADR 0021)", async () => {
     const { call, client, db, run, e } = await inWorktree();
     await db.update(runs).set({ kind: "answer" }).where(eq(runs.id, run.id));
-    expect((await call("POST", `/extractions/${e.id}/fix-here`)).status).toBe(200);
-    const [message] = await userMessages(client, run.watchId);
-    expect(message!.text).toBe(fixHereMessage(e, "answer"));
-    expect(message!.text).toContain("do not push");
-    expect(message!.text).toContain("save_replies");
-    expect(message!.text).not.toContain("Commit the fix and push it");
-    expect(message!.text).not.toContain("pushed commit");
+    const { status, body } = await call("POST", `/extractions/${e.id}/fix-here`);
+    expect(status).toBe(409);
+    expect(JSON.stringify(body)).toContain("answer run");
+    expect(JSON.stringify(body)).toContain("handoff run");
+    expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled" });
+    expect(await userMessages(client, run.watchId)).toEqual([]);
   });
 
   it("writes one user message to the watch and makes the extraction fixing", async () => {

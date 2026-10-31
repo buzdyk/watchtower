@@ -71,11 +71,13 @@ module extractions {
 
   def ext(e: int): Extraction = w.extractions.get(e)
 
-  // startRun in runner.ts stores the worktree of an implementation, handoff, merge or answer run at its start.
+  // startRun in runner.ts stores the worktree of an implementation, handoff or merge run at its start. An
+  // answer run also has a worktree, but it does not push (ADR 0021), so Fix here does not count it
+  // (fixHereBlock in packages/api/src/routes/extractions.ts).
   pure def worktreeIn(x: World, r: int): bool =
     if (r == 0) false
     else and {
-      Set(Implementation, Handoff, Merge, Answer).contains(x.runs.get(r).kind),
+      Set(Implementation, Handoff, Merge).contains(x.runs.get(r).kind),
       not(Set(NoRun, Queued).contains(x.runs.get(r).status)),
     }
   def latest(watch: int): int = w.latestRun.get(watch)

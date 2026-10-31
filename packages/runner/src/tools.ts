@@ -184,7 +184,7 @@ export function createToolset({
     // run is a run of its watch.
     tool(
       FIX_EXTRACTION,
-      "Mark an extraction fixed after the user asked you to fix it here: the extraction ID and the full sha of the commit of the fix. Push the commit first, except in an answer run.",
+      "Mark an extraction fixed after the user asked you to fix it here: the extraction ID and the full sha of the pushed commit of the fix.",
       { extractionId: Id, ...fixedShape },
       ({ extractionId, ...args }) =>
         call(FixedExtraction, { ...args, runId }, async (input) => {

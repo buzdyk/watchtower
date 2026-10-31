@@ -17,7 +17,6 @@ import {
   LinkExtraction,
   PendingExtractionHint,
   RecordExtraction,
-  type RunKind,
   Timestamp,
   type FileThen,
   type StartedWatch,
@@ -199,12 +198,14 @@ async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: Extr
 
 // Why Fix here is not available on the extraction, or null. A done watch has no unfiled extraction. After the
 // merge of the PR, a fix goes to a merged branch (ADR 0016). Fix here starts no run, so the latest run of the
-// watch needs a worktree.
+// watch needs a worktree. An answer run has a worktree but does not push (ADR 0021), and Fix here pushes.
 async function fixHereBlock(tx: Reader, extraction: Extraction): Promise<string | null> {
   const watch = await requireWatch(tx, extraction.watchId);
   if (watch.doneAt) return "the watch is done";
   if (watch.prMergedAt) return "the PR of the watch merged";
-  if (!(await latestRun(tx, extraction.watchId))?.worktree) return "the latest run of the watch has no worktree";
+  const latest = await latestRun(tx, extraction.watchId);
+  if (latest?.kind === "answer") return "the latest run of the watch is an answer run, which does not push: file the extraction, or fix it in a handoff run";
+  if (!latest?.worktree) return "the latest run of the watch has no worktree";
   return null;
 }
 
@@ -215,8 +216,7 @@ async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionD
     .set({ status: "fixing", error: null, decidedBy })
     .where(eq(extractions.id, extraction.id))
     .returning(fields(extractions));
-  const latest = await latestRun(tx, extraction.watchId);
-  const message = await addUserMessage(tx, extraction.watchId, fixHereMessage(row!, latest?.kind ?? null));
+  const message = await addUserMessage(tx, extraction.watchId, fixHereMessage(row!));
   await tx.update(extractions).set({ fixMessageId: message.id }).where(eq(extractions.id, extraction.id));
 }
 
@@ -277,17 +277,13 @@ async function dismissFiled(store: Store, extraction: Extraction, issue: string)
     .onConflictDoNothing({ target: sightings.issue });
 }
 
-// The user message of Fix here. The agent of the latest run reads it in its worktree. An answer run does not
-// push (ADR 0021): the fix commit goes to the PR when the user sends the reply round, so the agent saves the
-// round again and its pushSha is the fix commit.
-export function fixHereMessage(extraction: Pick<Extraction, "id" | "title" | "body">, kind: RunKind | null = null): string {
+// The user message of Fix here. The agent of the latest run reads it in its worktree.
+export function fixHereMessage(extraction: Pick<Extraction, "id" | "title" | "body">): string {
   return [
     `Fix the extraction "${extraction.title}" here (extraction ID: ${extraction.id}).`,
     ...(extraction.body.trim() ? ["", extraction.body.trim()] : []),
     "",
-    kind === "answer"
-      ? "Fix it on this branch, in this PR. Commit the fix, and do not push it: an answer run does not push. If this run saved a reply round, call save_replies again with its replies, so that the round sends the fix commit. Then call fix_extraction with the extraction ID and the full sha of the commit. The commit goes to the PR when the user sends the round from the watch."
-      : "Fix it on this branch, in this PR. Commit the fix and push it. Then call fix_extraction with the extraction ID and the full sha of the pushed commit.",
+    "Fix it on this branch, in this PR. Commit the fix and push it. Then call fix_extraction with the extraction ID and the full sha of the pushed commit.",
   ].join("\n");
 }
 
