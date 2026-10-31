@@ -107,8 +107,8 @@ module pr {
     }
   }
 
-  // A handoff or merge run ends, or a dev run fails. A merge run that ends done brings the PR up to main, and
-  // the runner then queues the handoff of the PR (WT-590).
+  // A handoff, merge or answer run ends, or a dev run fails. A merge run that ends done brings the PR up to
+  // main, and the runner then queues the handoff of the PR (WT-590).
   action endRun(r: int, s: RunStatus): bool = {
     val x = w.runs.get(r)
     val watch = runWatch.get(r)
@@ -329,6 +329,13 @@ module pr {
       .expect(not(canStartHandoff(ByOverseer, 2)))
       .then(startHandoff(ByUser, 2, 7))
       .expect(and { inv, pr(2).autoHandoffs == 1 })
+
+  // An answer run that ends done does not count as a handoff: the overseer can still start the handoff.
+  run answerIsNoHandoffTest =
+    init
+      .then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false))
+      .then(startAnswer(2, 6)).then(claim(6)).then(endRun(6, Done))
+      .expect(and { inv, canStartHandoff(ByOverseer, 2), not(handoffDoneFor(2)) })
 
   // The user reopens the watch after the merge, and it stays open.
   run reopenTest =

@@ -77,8 +77,8 @@ module base {
     turnBy: int,
     // The clock of the last write of the run (updatedAt).
     updatedAt: int,
-    // A merge run: the commit of main that it merges. A handoff or merge run: the PR of its watch when
-    // it was queued.
+    // A merge run: the commit of main that it merges. A handoff, merge or answer run: the PR of its watch
+    // when it was queued.
     baseSha: int,
     forPr: int,
     // --- Segment 4 (implementation) ---
