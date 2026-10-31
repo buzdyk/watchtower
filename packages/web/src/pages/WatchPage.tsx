@@ -24,6 +24,7 @@ import { BoxToggle, boxKey, useBoxOpen, useChatBoxes, type Box } from "../compon
 import { DiskHold } from "../components/DiskHold.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
+import { MergeVerdict } from "../components/MergeVerdict.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
@@ -354,6 +355,8 @@ function WatchChat({ watchId }: { watchId: string }) {
       {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
           The hold loads the disks only after the watch loads, and not on a done watch. */}
       <div role="status">{state.data && !state.data.watch.doneAt && <DiskHold />}</div>
+      {/* The verdict of the merge rule on the PR shows on each tab, as the PR does. */}
+      {state.data && <MergeVerdict watch={state.data.watch} />}
       <div className="tabs" role="tablist" aria-label="Watch" onKeyDown={onKeyDown}>
         {tabs.map((t) => (
           <button

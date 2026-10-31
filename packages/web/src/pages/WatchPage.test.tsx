@@ -2512,6 +2512,7 @@ describe("watch header", () => {
       prUrl: pr,
       prMergedAt: merged as string | null,
       mergeDoneAt: null as string | null,
+      mergeVerdict: null,
       doneAt: null as string | null,
     };
     const client = fakeClient({
@@ -4372,5 +4373,51 @@ describe("the watch page of a chat", () => {
   it("keeps the heading Watch for a watch without an issue and with no chat run", async () => {
     renderApp(fakeClient({ getWatch: async () => chatWatch(null, run({ issue: null, kind: "scoping", status: "done" })) }), "/watches/w1");
     expect(await screen.findByRole("heading", { level: 1, name: "Watch" })).toBeInTheDocument();
+  });
+});
+
+describe("the merge verdict on the watch page", () => {
+  const pr = "https://github.com/buzdyk/watchtower/pull/9";
+  const at = "2026-10-31T10:00:00.000Z";
+  const reasons = ["the PR touches hold paths: watchtower.yaml", "checks failed: test (failure)"];
+  const verdictOf = (decision: "merge" | "wait" | "hold", why: string[]) => ({ decision, reasons: why, headSha: "c".repeat(40), at });
+
+  it("shows a hold with each of its reasons, on each tab", async () => {
+    renderApp(
+      fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done" })), prUrl: pr, mergeVerdict: verdictOf("hold", reasons) }) }),
+      "/watches/w1",
+    );
+    const section = await screen.findByRole("region", { name: "Merge verdict" });
+    expect(within(section).getByText("hold")).toHaveClass("badge", "badge-failed");
+    expect(section).toHaveTextContent(`Merge verdict hold at ccccccc, ${formatDate(at)}`);
+    expect(section).toHaveTextContent("The runner does not merge the PR. A person merges it, or a change to the PR removes the reasons.");
+    expect(within(section).getAllByRole("listitem").map((li) => li.textContent)).toEqual(reasons);
+    await openRuns();
+    expect(screen.getByRole("region", { name: "Merge verdict" })).toBeVisible();
+  });
+
+  it("shows a wait with its reason and a merge with no reasons", async () => {
+    let current = { ...withRuns(run({ kind: "handoff", status: "done" })), prUrl: pr, mergeVerdict: verdictOf("wait", ["checks pending: test"]) };
+    const client = fakeClient({ getWatch: async () => current });
+    renderApp(client, "/watches/w1");
+    const section = await screen.findByRole("region", { name: "Merge verdict" });
+    expect(within(section).getByText("wait")).toHaveClass("badge-waiting");
+    expect(within(section).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["checks pending: test"]);
+    current = { ...current, mergeVerdict: verdictOf("merge", []) };
+    await act(async () => changes.ready());
+    await waitFor(() => expect(within(screen.getByRole("region", { name: "Merge verdict" })).getByText("merge")).toHaveClass("badge-done"));
+    expect(within(screen.getByRole("region", { name: "Merge verdict" })).queryByRole("list")).not.toBeInTheDocument();
+  });
+
+  it("shows no verdict for a watch with no verdict, a merged PR or a done watch", async () => {
+    for (const over of [{ mergeVerdict: null }, { prMergedAt: at }, { doneAt: at }]) {
+      renderApp(
+        fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done" })), prUrl: pr, mergeVerdict: verdictOf("hold", reasons), ...over }) }),
+        "/watches/w1",
+      );
+      await screen.findByRole("heading", { level: 1 });
+      expect(screen.queryByRole("region", { name: "Merge verdict" })).not.toBeInTheDocument();
+      cleanup();
+    }
   });
 });
