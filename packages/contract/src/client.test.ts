@@ -423,3 +423,22 @@ describe("reply rounds", () => {
     await expect(client(200, [{ ...round, status: "lost" }]).api.watches.replyRounds("w1")).rejects.toThrow();
   });
 });
+
+describe("wakeups.pending", () => {
+  const wakeup = {
+    id: "wk1",
+    runId: "run1",
+    reason: "question-answered",
+    refId: "q1",
+    then: null,
+    dueAt: null,
+    createdAt: "2026-10-26T10:00:00.000Z",
+  };
+
+  it("skips a wakeup with a reason that it does not know, and keeps the other wakeups", async () => {
+    const wk3 = { ...wakeup, id: "wk3", reason: "chat-reply", refId: "m1" };
+    const { fetch, api } = client(200, [wakeup, { ...wakeup, id: "wk2", reason: "a-newer-reason" }, wk3]);
+    expect(await api.wakeups.pending({ kind: "ops" })).toEqual([wakeup, wk3]);
+    expect(fetch.mock.calls[0]![0]).toBe("http://api/wakeups?kind=ops");
+  });
+});

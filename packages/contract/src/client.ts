@@ -484,8 +484,15 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     },
     wakeups: {
       // Also the wakeups that are not due yet, each with its dueAt. Without kind: no wakeup of an ops run (the
-      // runner). kind ops: only the wakeups of ops runs (the supervisor).
-      pending: (params: s.ClaimQuery = {}) => call("GET", `/wakeups${query(params)}`, z.array(s.Wakeup)),
+      // runner). kind ops: only the wakeups of ops runs (the supervisor). Read one wakeup at a time: a wakeup that
+      // does not parse, such as a reason of a newer api, is not in the list, and the other wakeups are.
+      pending: async (params: s.ClaimQuery = {}): Promise<s.Wakeup[]> => {
+        const rows = z.array(z.unknown()).parse(await request("GET", `/wakeups${query(params)}`));
+        return rows.flatMap((row) => {
+          const w = s.Wakeup.safeParse(row);
+          return w.success ? [w.data] : [];
+        });
+      },
       // 409 for a send-replies wakeup: replyRounds.finish acks it.
       ack: (wakeupId: string, input?: s.AckWakeup) => call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup, input),
     },
