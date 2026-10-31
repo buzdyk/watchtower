@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, type Client, Run, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING, UnreadableRunError, WAKEUP_NOT_PENDING } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
 import { RESTART_PROMPT, USAGE_LIMIT_PROMPT } from "../src/prompts.ts";
-import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps } from "../src/runner.ts";
+import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps, STOP_ACK_TIMEOUT_MS } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
 import {
   assistant,
@@ -2043,7 +2043,7 @@ describe("answers to more than one question", () => {
     expect(pending.map((w) => w.id)).toEqual(["w-q1"]);
     fake.wakeups.ack.mockImplementation(ack);
     await runner.stop();
-    expect(fake.wakeups.ack).toHaveBeenLastCalledWith("w-q1", undefined, { timeoutMs: expect.any(Number) });
+    expect(fake.wakeups.ack).toHaveBeenLastCalledWith("w-q1", undefined, { timeoutMs: STOP_ACK_TIMEOUT_MS });
     expect(pending).toEqual([]);
   });
 
@@ -2060,6 +2060,46 @@ describe("answers to more than one question", () => {
       "ack question-answered q1: Error: api is down. A later poll acks it.",
       "ack question-answered q1: Error: api is down",
     ]);
+  });
+
+  it("acks a delivered answer once and logs it once when stop runs twice", async () => {
+    const { calls, pending, answer, poll, fake, runner, logs } = api({}, asked(1));
+    fake.wakeups.ack.mockRejectedValue(new Error("api is down"));
+    answer("q1");
+    await poll();
+    expect(calls).toHaveLength(1);
+    // A SIGTERM runs stop() from the signal handler and from serveUntilStop.
+    await runner.stop();
+    await runner.stop();
+    // A poll after the stop leaves the ack to the stop.
+    await runner.poll();
+    expect(fake.wakeups.ack).toHaveBeenCalledTimes(2);
+    expect(pending.map((w) => w.id)).toEqual(["w-q1"]);
+    expect(logs).toEqual([
+      "ack question-answered q1: Error: api is down. A later poll acks it.",
+      "ack question-answered q1: Error: api is down",
+    ]);
+  });
+
+  it("acks after the turns end an answer whose ack fails while the stop cuts its turn", async () => {
+    const { pending, answer, fake, runner } = api({}, asked(1));
+    const ack = fake.wakeups.ack.getMockImplementation()!;
+    const gate = deferred();
+    fake.wakeups.ack.mockImplementationOnce(async () => {
+      await gate.promise;
+      throw new Error("api is down");
+    });
+    answer("q1");
+    await runner.poll();
+    await vi.waitFor(() => expect(fake.wakeups.ack).toHaveBeenCalledTimes(1));
+    fake.wakeups.ack.mockImplementation(ack);
+    // The stop starts while the ack of the turn waits: delivered is empty at the first acks of the stop.
+    const stopped = runner.stop();
+    gate.resolve();
+    await stopped;
+    expect(fake.wakeups.ack).toHaveBeenCalledTimes(2);
+    expect(fake.wakeups.ack).toHaveBeenLastCalledWith("w-q1", undefined, { timeoutMs: STOP_ACK_TIMEOUT_MS });
+    expect(pending).toEqual([]);
   });
 
   it("gives the turn of a later answer no answer of an earlier turn whose ack fails again, and logs that answer once", async () => {

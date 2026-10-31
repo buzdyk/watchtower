@@ -141,6 +141,9 @@ export type ServeEnd = "stopped" | "lost";
 
 // The longest wait for an answer to a take of the lease. A take that times out skips the tick.
 const LEASE_TIMEOUT_MS = 10_000;
+// The longest wait for the ack of a delivered wakeup at the stop. It is half of STOP_TIMEOUT of make runner,
+// so that the release of the lease after the acks gets time before the SIGKILL.
+export const STOP_ACK_TIMEOUT_MS = 5_000;
 // The longest time between two renews of the lease that this runner holds. It is well below LEASE_TTL_MS,
 // so that the lease stays when some renews in a row fail or time out.
 export const LEASE_RENEW_MS = 10_000;
@@ -378,9 +381,11 @@ export function createRunner({
   let streamed = false;
   // IDs of the answer wakeups whose run has an open question. The runner logged them.
   const answersWait = new Set<string>();
-  // The wakeups whose turn started, and whose ack failed, by ID. The prompt of the turn has them, so a poll
+  // The wakeups whose turn started, and whose ack failed, by ID. The prompt of the turn has them, so a poll before a stop
   // acks them and starts no turn. stop() acks them before the exit, so that the next runner gives no turn to them.
   const delivered = new Map<string, Wakeup>();
+  // The acks of delivered at the first stop(). A later stop() awaits them.
+  let stopAcks: Promise<void> | undefined;
   // From the ID of the first wakeup of a turn to the run that resume read before the change to running. A lost
   // response leaves the run running, so a retry reads the run as running: the entry gives it the read of the
   // first try. A success or a 409 of the change clears the entry, and so does a poll that does not list it.
@@ -1835,8 +1840,7 @@ export function createRunner({
     return true;
   }
 
-  // A wakeup whose turn started and whose ack failed: the ack only, with no turn. stop() gives a timeout, so
-  // that an api that does not answer does not hold the exit.
+  // A wakeup whose turn started and whose ack failed: the ack only, with no turn. A timeoutMs ends the wait for an api that does not answer.
   async function ackDelivered(wakeup: Wakeup, options?: { timeoutMs: number }): Promise<void> {
     try {
       await (options ? client.wakeups.ack(wakeup.id, undefined, options) : client.wakeups.ack(wakeup.id));
@@ -1889,7 +1893,8 @@ export function createRunner({
         continue;
       }
       if (delivered.has(wakeup.id)) {
-        await ackDelivered(wakeup);
+        // After a stop, the acks of the stop are the only acks of the delivered wakeups.
+        if (!turnsStopped) await ackDelivered(wakeup);
         continue;
       }
       if (held || active.has(wakeup.runId)) continue;
@@ -2616,16 +2621,23 @@ export function createRunner({
     hintStop.abort();
     diskStopped = true;
     disk?.stop?.();
-    // The acks of the delivered wakeups go with the interrupts of the turns. A turn that a stop cuts can add a
-    // wakeup to delivered, so the wakeups that came after the first acks get theirs after idle(). A failed ack
-    // logs and does not hold the exit. A crash still loses the set: the next runner gives such a wakeup a turn.
+    // A SIGTERM runs stop() two times, so the acks start at the first stop only. A failed ack stays in
+    // delivered, and a second start acks it and logs it again.
+    stopAcks ??= ackAtStop();
+    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, diskChecking, stopAcks]);
+    await Promise.all([reporting, diskReporting]);
+  }
+
+  // The acks of the delivered wakeups go with the interrupts of the turns. A turn that a stop cuts can add a
+  // wakeup to delivered, so the wakeups that came after the first acks get theirs after idle(). A failed ack
+  // logs and does not hold the exit. A crash still loses the set: the next runner gives such a wakeup a turn.
+  async function ackAtStop(): Promise<void> {
     const acked = new Set(delivered.keys());
     const ackAll = (wakeups: Wakeup[]) =>
-      Promise.all(wakeups.map((w) => ackDelivered(w, { timeoutMs: LEASE_TIMEOUT_MS })));
+      Promise.all(wakeups.map((w) => ackDelivered(w, { timeoutMs: STOP_ACK_TIMEOUT_MS })));
     const acks = ackAll([...delivered.values()]);
-    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, diskChecking]);
+    await idle();
     await Promise.all([acks, ackAll([...delivered.values()].filter((w) => !acked.has(w.id)))]);
-    await Promise.all([reporting, diskReporting]);
   }
 
   return { startRun, poll, claim, serve, idle, stop, release, updateCheckout, queueMerges, checkMergedPrs };
