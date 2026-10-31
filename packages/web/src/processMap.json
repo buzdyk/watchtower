@@ -318,6 +318,12 @@
           "test": "prStartHandoffNoteTest"
         },
         {
+          "name": "startAnswer",
+          "state": "PrOpen",
+          "what": "The user starts an answer run: it drafts the replies to the review threads, and pushes nothing.",
+          "test": "prStartAnswerNoteTest"
+        },
+        {
           "name": "mainMoves",
           "state": "PrOpen",
           "what": "main moves: the PR is behind main, maybe with a conflict.",

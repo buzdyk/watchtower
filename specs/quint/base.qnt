@@ -31,7 +31,7 @@ module base {
   // --- Types ------------------------------------------------------------------------------
 
   type RunStatus = NoRun | Queued | Running | Waiting | Interrupted | Done | Failed
-  type RunKind = Scoping | Implementation | Review | Handoff | Merge | Chat | Ops
+  type RunKind = Scoping | Implementation | Review | Handoff | Merge | Answer | Chat | Ops
   type QuestionStatus = NoQuestion | Open | Answered
   type WakeupReason = QuestionAnswered | ChatReply | RunnerRestarted | UsageLimit
 
@@ -439,7 +439,7 @@ module base_machine {
       w.runs.get(r).status == NoRun,
       not(w.watchDone.get(watch)),
       activeRuns(w, watch).size() == 0,
-      nondet kind = Set(Scoping, Implementation, Review, Handoff, Merge, Chat, Ops).oneOf()
+      nondet kind = Set(Scoping, Implementation, Review, Handoff, Merge, Answer, Chat, Ops).oneOf()
       w' = setRun(w, r, _ => { ...noRun, status: Queued, kind: kind }).tick(),
     }
   }

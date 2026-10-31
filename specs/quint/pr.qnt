@@ -17,6 +17,8 @@
 //                   the create (another run is active) logs a line, and the next merge run that ends done tries
 //                   again.
 //   startHandoff    "Start handoff" on the watch page, or POST /watches/:id/runs {"kind":"handoff"}.
+//   startAnswer     "Answer review" on the watch page, or POST /runs {"kind":"answer"} (ADR 0021). The run
+//                   pushes nothing and does not change the PR.
 //   queueMerge      checkMerges() and queueMerge(): a watch with no active run, whose PR is behind main
 //                   and has a conflict, and no merge run of the watch for this commit of main. At most
 //                   MAX_MERGES merge runs active.
@@ -148,6 +150,14 @@ module pr {
     w' = queue(w, r, Handoff).tick(),
   }
 
+  // The user starts an answer run on the open PR. It does not count as a handoff.
+  action startAnswer(watch: int, r: int): bool = all {
+    pr(watch).status == PrOpen,
+    quiet(watch),
+    free(watch, r),
+    w' = queue(w, r, Answer).tick(),
+  }
+
   def canQueueMerge(watch: int): bool = and {
     pr(watch).status == PrOpen,
     pr(watch).behind,
@@ -221,8 +231,8 @@ module pr {
     nondet conflicted = PR_WATCHES.powerset().oneOf()
     any {
       startDev(watch, r), claim(r), devDone(r, behind, conflicts), endRun(r, s),
-      queueHandoff(watch, r), startHandoff(d, watch, r), queueMerge(watch, r), mainMoves(conflicted),
-      mergePr(d, watch), closePr(watch), checkMerged(watch), markDone(watch), reopen(watch),
+      queueHandoff(watch, r), startHandoff(d, watch, r), startAnswer(watch, r), queueMerge(watch, r),
+      mainMoves(conflicted), mergePr(d, watch), closePr(watch), checkMerged(watch), markDone(watch), reopen(watch),
     }
   }
 
