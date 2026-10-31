@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiTimeoutError, type Client, type InProgressWatch, LEASE_TTL_MS } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, type Client, type InProgressWatch, LEASE_TTL_MS, RUN_TURN_OF_OTHER_RUNNER } from "@watchtower/contract";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import { createRunner, LEASE_LAPSED, LEASE_RENEW_MS, serveUntilStop } from "../src/runner.ts";
 import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, result, run, settled, type Script, wakeup } from "./fakes.ts";
@@ -625,6 +625,39 @@ describe("the runner lease", () => {
       expect(fake.runs.claim).toHaveBeenCalledWith({ runner: A.runner });
       // The dev run of run() opens no PR, so its turn ends failed.
       expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "The agent ended without a PR.", runner: A.runner });
+      await a.runner.stop();
+    });
+  });
+  // Another runner resumed the run since the turn of this runner began. The api refuses the late interrupt or
+  // end with 409: the runner logs it, and its stop and idle end (WT-589).
+  describe("the 409 of a turn of another runner", () => {
+    const refused = () => new ApiRequestError(409, { error: RUN_TURN_OF_OTHER_RUNNER });
+
+    it("logs a refused interrupt at the stop", async () => {
+      const { fake, client } = fakeClient();
+      fake.runs.claim.mockResolvedValueOnce(run());
+      fake.runs.interrupt.mockRejectedValue(refused());
+      const a = runnerOn(client, A, untilAborted);
+      await a.runner.claim();
+      await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" }));
+      await a.runner.stop();
+      expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", "The runner stopped before the turn ended.", { runner: A.runner });
+      expect(a.logs).toContain(`interrupt run run1: ApiRequestError: ${RUN_TURN_OF_OTHER_RUNNER}`);
+    });
+
+    it("logs a refused end of a turn", async () => {
+      const { fake, client } = fakeClient();
+      fake.runs.claim.mockResolvedValueOnce(run());
+      const update = fake.runs.update.getMockImplementation()!;
+      fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+        if ((input as { status?: string }).status === "failed") throw refused();
+        return update(id, input);
+      });
+      const a = runnerOn(client, A);
+      await a.runner.claim();
+      await a.runner.idle();
+      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "The agent ended without a PR.", runner: A.runner });
+      expect(a.logs).toContain(`end run run1: ApiRequestError: ${RUN_TURN_OF_OTHER_RUNNER}`);
       await a.runner.stop();
     });
   });

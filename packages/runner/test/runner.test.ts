@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
-import { ApiRequestError, type Client, Run, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING, UnreadableRunError, WAKEUP_NOT_PENDING } from "@watchtower/contract";
+import { ApiRequestError, type Client, Run, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError, WAKEUP_NOT_PENDING } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
 import { RESTART_PROMPT, USAGE_LIMIT_PROMPT } from "../src/prompts.ts";
 import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps, STOP_ACK_TIMEOUT_MS } from "../src/runner.ts";
@@ -2814,6 +2814,11 @@ describe("restarts", () => {
         if (retry) return (current = { ...current, ...beat });
         throw new ApiRequestError(409, { error: RUN_IS_RUNNING });
       }
+      // As the api: an end of a turn with a runner on an interrupted run gets 409 (WT-589).
+      const end = change.status === "waiting" || change.status === "done" || change.status === "failed";
+      if (end && runner !== undefined && current.status === "interrupted") {
+        throw new ApiRequestError(409, { error: RUN_TURN_OF_OTHER_RUNNER });
+      }
       if (change.status === "waiting" && current.status === "waiting") return current;
       if (change.status === "waiting" && current.status !== "running") {
         throw new ApiRequestError(409, { error: RUN_IS_NOT_RUNNING });
@@ -2958,7 +2963,7 @@ describe("restarts", () => {
       gate.resolve();
       await a.runner.idle();
       expect(current().status).toBe("interrupted");
-      expect(a.logs).toContain(`end run run1: ApiRequestError: ${RUN_IS_NOT_RUNNING}`);
+      expect(a.logs).toContain(`end run run1: ApiRequestError: ${RUN_TURN_OF_OTHER_RUNNER}`);
 
       await b.runner.poll();
       await b.runner.idle();

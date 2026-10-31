@@ -7,6 +7,7 @@ import {
   createClient,
   type Question,
   RUN_IS_NOT_RUNNING,
+  RUN_TURN_OF_OTHER_RUNNER,
   type Run,
   UnreadableRunError,
   type Wakeup,
@@ -183,6 +184,39 @@ describe("the supervisor", () => {
     expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["make up"]);
     // The supervisor does not end the watch of an ops run: the api ends it with the run (WT-556).
     expect(s.fake.watches.done).not.toHaveBeenCalled();
+  });
+
+  // Another supervisor process resumed the run since this turn began: the api refuses the end with 409. The run
+  // of the turn logs it, and the tick does not throw (WT-589).
+  it("logs a refused end of a turn of another supervisor process", async () => {
+    // The turn ends with no op_finish, so the supervisor fails the run.
+    const s = await setup([
+      async function* () {
+        yield init("sdk-ops");
+        yield result();
+      },
+    ]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    s.fake.runs.update.mockImplementation(async (id: string, input: unknown) => {
+      if ((input as Partial<Run>).status === "failed") throw new ApiRequestError(409, { error: RUN_TURN_OF_OTHER_RUNNER });
+      return run({ id });
+    });
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", runner: SUPERVISOR_ID }));
+    expect(s.log).toHaveBeenCalledWith(`ops run ops1: ApiRequestError: ${RUN_TURN_OF_OTHER_RUNNER}`);
+    await tickAndWait(s.supervisor);
+  });
+
+  // The api gives only ops runs to a claim with kind ops. A claimed run of another kind fails with the ID of the
+  // supervisor, as the end of a turn does.
+  it("fails a claimed run that is not an ops run, with the ID of the supervisor", async () => {
+    const s = await setup([]);
+    s.fake.runs.claim.mockResolvedValueOnce(run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" }));
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(0);
+    expect(s.fake.runs.update.mock.calls).toEqual([
+      ["dev1", { status: "failed", error: "The supervisor runs only ops runs with an action.", runner: SUPERVISOR_ID }],
+    ]);
   });
 
   for (const action of ["runner", "up"] as const) {
@@ -784,6 +818,8 @@ describe("the supervisor", () => {
     expect(s.calls).toHaveLength(1);
     expect(s.fake.questions.create).toHaveBeenCalledTimes(1);
     expect(current.status).toBe("waiting");
+    // The change to waiting carries the ID of the supervisor, as the change to running before it does.
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", { status: "waiting", runner: SUPERVISOR_ID });
     expect(pending).toEqual([]);
   });
 
