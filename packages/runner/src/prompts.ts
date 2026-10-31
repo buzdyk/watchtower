@@ -319,8 +319,8 @@ function chosenOption(q: Question): string {
   return option ? `${option.key} (${option.label})` : "none";
 }
 
-// The review-answered prompt: the wakeup comes on the first answer of the last finding. A finding with the status
-// answered waits for a verdict of the reviewer.
+// The review-answered prompt: the wakeup comes when each finding has an answer. A finding with the status answered
+// waits for a verdict of the reviewer.
 function reviewPrompt(r: Review): string {
   const waits = r.findings.filter((f) => f.status === "answered").map((f) => f.label);
   return [
