@@ -126,8 +126,8 @@ describe("ops", () => {
     const { run: opsRun } = await client.ops.start({ action: "pull" });
     await client.runs.update(opsRun.id, { status: "done" });
     await db.update(watches).set({ doneAt: null }).where(eq(watches.id, opsRun.watchId));
-    for (const kind of ["scoping", "chat", "handoff"]) {
-      const notFit = { status: 400, body: { error: `an ops watch takes no other run, not a ${kind} run` } };
+    for (const [kind, run] of [["scoping", "a scoping run"], ["chat", "a chat run"], ["handoff", "a handoff run"], ["answer", "an answer run"]]) {
+      const notFit = { status: 400, body: { error: `an ops watch takes no other run, not ${run}` } };
       expect(await call("POST", "/runs", { watchId: opsRun.watchId, kind, prompt: "go" }), kind).toMatchObject(notFit);
       expect(await call("POST", `/watches/${opsRun.watchId}/runs`, { kind, prompt: "go" }), kind).toMatchObject(notFit);
     }

@@ -1067,7 +1067,7 @@ describe("the status gate of a dev run", () => {
     const { watch, run } = await client.watches.create({ prompt: "Look", kind: "chat" });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.link(watch.id, { issue: "WT-1" });
-    const chatOnly = { status: 400, body: { error: "a chat takes only chat runs, not a implementation run" } };
+    const chatOnly = { status: 400, body: { error: "a chat takes only chat runs, not an implementation run" } };
     expect(await call("POST", "/runs", { watchId: watch.id, kind: "implementation" })).toMatchObject(chatOnly);
     expect(await call("POST", `/watches/${watch.id}/runs`, { kind: "implementation", prompt: "" })).toMatchObject(chatOnly);
   });

@@ -141,6 +141,13 @@ describe("runs", () => {
     }
   });
 
+  it("returns 400 for an answer run in a chat, with the article of the kind", async () => {
+    const { call, client } = await setup();
+    const { watch } = await client.watches.create({ prompt: "Look into the logs" });
+    const res = await call("POST", "/runs", { watchId: watch.id, kind: "answer" });
+    expect(res).toMatchObject({ status: 400, body: { error: "a chat takes only chat runs, not an answer run" } });
+  });
+
   it("refuses an answer run while a run of the watch is queued, running, waiting or interrupted", async () => {
     const { client } = await setup();
     await syncTodo(client);
