@@ -4,15 +4,18 @@ import type { Review } from "./schemas.ts";
 // does no I/O. The runner gathers the input.
 
 // null: the check is pending.
-export type CheckConclusion = "success" | "neutral" | "skipped" | "failure" | "cancelled" | "timed_out" | "action_required" | null;
+export type CheckConclusion = "success" | "neutral" | "skipped" | "failure" | "cancelled" | "timed_out" | "action_required" | "stale" | null;
 
+// The gatherer parses untyped gh JSON. The rule fails closed: a value that is not known-good holds or waits.
 export type MergeInput = {
-  // mergeable null: GitHub still computes it.
+  // mergeable null: GitHub still computes it. The merge call passes sha: pr.headSha, so a push after the
+  // verdict fails the merge.
   pr: { base: string; draft: boolean; state: "OPEN" | "CLOSED" | "MERGED"; headSha: string; mergeable: boolean | null };
+  // The checks of pr.headSha only, the newest run of each name.
   checks: Array<{ name: string; conclusion: CheckConclusion }>;
   // The newest round of the PR.
   round: Review | null;
-  // The paths that the PR touches.
+  // Each path that the PR touches, from all pages. A rename gives the old path (previous_filename) and the new.
   files: string[];
   // The open questions of the watch.
   openQuestions: number;
@@ -51,8 +54,10 @@ export function mergeVerdict({ pr, checks, round, files, openQuestions, config }
   const holds: string[] = [];
   const waits: string[] = [];
 
-  if (pr.state !== "OPEN") holds.push(`the PR is ${pr.state.toLowerCase()}`);
-  if (pr.draft) holds.push("the PR is a draft");
+  if (pr.state === "CLOSED" || pr.state === "MERGED") holds.push(`the PR is ${pr.state.toLowerCase()}`);
+  else if (pr.state !== "OPEN") holds.push(`the PR state is ${String(pr.state)}, not OPEN`);
+  if (pr.draft === true) holds.push("the PR is a draft");
+  else if (pr.draft !== false) holds.push(`the PR draft flag is ${String(pr.draft)}, not false`);
   if (pr.base !== "main") holds.push(`the base is ${pr.base}, not main`);
 
   const globs = config.holdPaths.map(globRegex);
@@ -66,7 +71,8 @@ export function mergeVerdict({ pr, checks, round, files, openQuestions, config }
   if (pending.length > 0) waits.push(`checks pending: ${pending.map((check) => check.name).join(", ")}`);
 
   if (pr.mergeable === false) holds.push("the PR has conflicts");
-  if (pr.mergeable === null) waits.push("GitHub still computes whether the PR is mergeable");
+  else if (pr.mergeable === null) waits.push("GitHub still computes whether the PR is mergeable");
+  else if (pr.mergeable !== true) holds.push(`the PR mergeable value is ${String(pr.mergeable)}, not true`);
 
   if (round === null) waits.push("the PR has no review round");
   else if (round.coversSha === null) waits.push("the review round is not closed");
@@ -78,7 +84,8 @@ export function mergeVerdict({ pr, checks, round, files, openQuestions, config }
     if (nonBlocking.length > 0) holds.push(`non-blocking findings open: ${nonBlocking.map((f) => f.label).join(", ")}`);
   }
 
-  if (openQuestions > 0) waits.push(`the watch has ${openQuestions} open question${openQuestions === 1 ? "" : "s"}`);
+  if (!Number.isInteger(openQuestions) || openQuestions < 0) waits.push(`the open questions of the watch are not known: ${String(openQuestions)}`);
+  else if (openQuestions > 0) waits.push(`the watch has ${openQuestions} open question${openQuestions === 1 ? "" : "s"}`);
 
   if (holds.length === 0 && waits.length === 0 && config.autoMerge === "never") holds.push("auto_merge is never");
 

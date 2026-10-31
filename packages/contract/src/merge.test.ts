@@ -69,6 +69,7 @@ describe("mergeVerdict", () => {
     for (const conclusion of ["cancelled", "action_required"] as const) {
       expect(mergeVerdict(input({ checks: [{ name: "test", conclusion }] })).decision).toBe("hold");
     }
+    expect(mergeVerdict(input({ checks: [{ name: "test", conclusion: "stale" }] }))).toEqual({ decision: "hold", reasons: ["checks failed: test (stale)"] });
   });
 
   it("waits on a pending check", () => {
@@ -121,6 +122,18 @@ describe("mergeVerdict", () => {
     expect(mergeVerdict(input())).toEqual({ decision: "merge", reasons: [] });
   });
 
+  // The gatherer parses untyped gh JSON: a value that is not known-good does not merge.
+  it("fails closed on a value that is not known-good", () => {
+    const cast = <T>(value: unknown) => value as T;
+    expect(mergeVerdict(input({ pr: { mergeable: cast("CONFLICTING") } }))).toEqual({ decision: "hold", reasons: ["the PR mergeable value is CONFLICTING, not true"] });
+    expect(mergeVerdict(input({ pr: { mergeable: cast("UNKNOWN") } })).decision).not.toBe("merge");
+    expect(mergeVerdict(input({ pr: { draft: cast(undefined) } }))).toEqual({ decision: "hold", reasons: ["the PR draft flag is undefined, not false"] });
+    expect(mergeVerdict(input({ openQuestions: cast(undefined) }))).toEqual({ decision: "wait", reasons: ["the open questions of the watch are not known: undefined"] });
+    expect(mergeVerdict(input({ openQuestions: Number.NaN }))).toEqual({ decision: "wait", reasons: ["the open questions of the watch are not known: NaN"] });
+    expect(mergeVerdict(input({ openQuestions: -1 })).decision).toBe("wait");
+    expect(mergeVerdict(input({ pr: { state: cast("open") } }))).toEqual({ decision: "hold", reasons: ["the PR state is open, not OPEN"] });
+  });
+
   it("lists each reason, and a hold reason wins over a wait reason", () => {
     expect(mergeVerdict(input({ pr: { draft: true, mergeable: null }, checks: [{ name: "test", conclusion: null }], openQuestions: 1 }))).toEqual({
       decision: "hold",
@@ -151,5 +164,6 @@ describe("globRegex", () => {
     expect(globRegex("src/*.ts").test("src/a/b.ts")).toBe(false);
     expect(globRegex("src/?.ts").test("src/a.ts")).toBe(true);
     expect(globRegex("watchtower.yaml").test("watchtowerxyaml")).toBe(false);
+    expect(globRegex("watchtower.yaml").test("watchtower.yaml.orig")).toBe(false);
   });
 });

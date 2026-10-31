@@ -57,6 +57,9 @@ describe("config", () => {
     expect(() => parseConfig("merge_hold_paths:\n  - 3\n")).toThrow("merge_hold_paths must be a list of globs.");
     expect(() => parseConfig("merge_hold_paths:\n  - ''\n")).toThrow("merge_hold_paths must be a list of globs.");
     expect(() => parseConfig("auto_merg: rules\n")).toThrow("unknown setting auto_merg.");
+    for (const glob of ["/docs/**", "./docs/**", "docs/", "docs/{a,b}/**", "docs/[ab].md", "!docs/**", "docs/}"]) {
+      expect(() => parseConfig(`merge_hold_paths:\n  - "${glob}"\n`)).toThrow(`merge_hold_paths glob ${glob} is not supported.`);
+    }
     expect(() => parseConfig("merge_mian: never\n")).toThrow("unknown setting merge_mian.");
     expect(() => parseConfig("- never\n")).toThrow("must be a map of settings.");
   });
@@ -78,6 +81,10 @@ describe("config", () => {
     ]);
   });
 
+  it("says none for an empty merge_hold_paths in the start log", () => {
+    expect(configLog({ ...parseConfig("merge_hold_paths: []\n"), read: true }, "/r/watchtower.yaml")).toContain("merge_hold_paths: none (/r/watchtower.yaml)");
+  });
+
   it("says that a setting has the default when the file does not set it", () => {
     expect(configLog({ ...parseConfig("merge_main: always\n", "/r/watchtower.yaml"), read: true }, "/r/watchtower.yaml")).toEqual([
       "merge_main: always (/r/watchtower.yaml)",
@@ -97,5 +104,6 @@ describe("config", () => {
     expect(MERGE_MAIN).toContain(config.mergeMain);
     expect(HANDOFF_AFTER_DEV).toContain(config.handoffAfterDev);
     expect(AUTO_MERGE).toContain(config.autoMerge);
+    expect(config.mergeHoldPaths).toEqual(DEFAULT_CONFIG.mergeHoldPaths);
   });
 });

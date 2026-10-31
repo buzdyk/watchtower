@@ -15,13 +15,15 @@ export const HANDOFF_AFTER_DEV = ["auto", "manual"] as const;
 export type HandoffAfterDev = (typeof HANDOFF_AFTER_DEV)[number];
 
 // Whether the runner merges a PR that passes the merge rule (mergeVerdict in the contract, ADR 0020).
-// never: the runner merges no PR. rules: the runner merges a PR when the rule gives merge.
+// never: the runner merges no PR. rules: the runner merges a PR when the rule gives merge. WT-613 builds the
+// merge: until then, the runner merges no PR with either value.
 export const AUTO_MERGE = ["never", "rules"] as const;
 export type AutoMerge = (typeof AUTO_MERGE)[number];
 
 export type Config = { mergeMain: MergeMain; handoffAfterDev: HandoffAfterDev; autoMerge: AutoMerge; mergeHoldPaths: string[] };
 
-// The globs of the paths that hold a PR from a merge by the runner: a person merges it.
+// The globs of the paths that hold a PR from a merge by the runner: a person merges it. They are paths of the
+// watchtower repo: a runner with another target repo sets merge_hold_paths.
 export const DEFAULT_MERGE_HOLD_PATHS: readonly string[] = ["docs/adrs/**", ".github/**", ".devcontainer/**", "watchtower.yaml", "packages/api/drizzle/**"];
 
 export const DEFAULT_CONFIG: Config = {
@@ -63,7 +65,7 @@ export function configLog({ config, read, set }: LoadedConfig, path = CONFIG_PAT
     `merge_main: ${config.mergeMain} (${source("merge_main")})`,
     `handoff_after_dev: ${config.handoffAfterDev} (${source("handoff_after_dev")})`,
     `auto_merge: ${config.autoMerge} (${source("auto_merge")})`,
-    `merge_hold_paths: ${config.mergeHoldPaths.join(", ")} (${source("merge_hold_paths")})`,
+    `merge_hold_paths: ${config.mergeHoldPaths.length > 0 ? config.mergeHoldPaths.join(", ") : "none"} (${source("merge_hold_paths")})`,
   ];
 }
 
@@ -82,6 +84,11 @@ export function parseConfig(text: string, path = "watchtower.yaml"): { config: C
     if (key === "merge_hold_paths") {
       if (!Array.isArray(value) || !value.every((glob) => typeof glob === "string" && glob.length > 0)) {
         throw new Error(`${path}: merge_hold_paths must be a list of globs.`);
+      }
+      // globRegex knows only **, * and ?, over a path relative to the repo root.
+      const bad = value.find((glob: string) => /^\.?\/|\/$|[{}[\]!]/.test(glob));
+      if (bad !== undefined) {
+        throw new Error(`${path}: merge_hold_paths glob ${bad} is not supported. Use **, * and ? in a path from the repo root.`);
       }
       config.mergeHoldPaths = value;
       set.push(key);
