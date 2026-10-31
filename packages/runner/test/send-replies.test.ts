@@ -215,7 +215,7 @@ describe("send-replies", () => {
     await runner.stop();
   });
 
-  it("ends the round sent and logs the error when a failed resolve leaves no reply to send", async () => {
+  it("fails the round when a failed resolve leaves no reply to post, and the next send resolves the thread", async () => {
     const round = replyRound();
     round.replies = [round.replies[0]!];
     const { fake, github, runner, logs, poll } = setup(round);
@@ -223,12 +223,42 @@ describe("send-replies", () => {
     await poll();
     expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
       wakeupId: "wk1",
-      status: "sent",
+      status: "failed",
+      error: "gh api failed: Resource not accessible",
       posted: ["reply1"],
     });
-    expect(logs).toContain(
-      "send the replies of round rr1: gh api failed: Resource not accessible. Each reply went out, so the round is sent.",
-    );
+    expect(logs).toEqual([]);
+    // The API keeps the posted reply, and the user sends the failed round again.
+    const again = replyRound();
+    again.replies = [{ ...again.replies[0]!, postedAt: again.createdAt }];
+    fake.watches.replyRounds.mockResolvedValue([again]);
+    github.prHead.mockResolvedValue({ head: PUSH_SHA, state: "OPEN" });
+    fake.wakeups.pending.mockResolvedValueOnce([{ ...send, id: "wk2" }]);
+    await runner.poll();
+    await runner.idle();
+    expect(github.replyToThread.mock.calls.map(([c]) => c.threadId)).toEqual(["PRRT_1"]);
+    expect(github.resolveThread.mock.calls).toEqual([
+      [{ cwd: WORKTREE, threadId: "PRRT_1" }],
+      [{ cwd: WORKTREE, threadId: "PRRT_1" }],
+    ]);
+    expect(fake.replyRounds.finish).toHaveBeenLastCalledWith("rr1", { wakeupId: "wk2", status: "sent", posted: [] });
+    await runner.stop();
+  });
+
+  it("fails the round when a check fails on a send whose only work left is a resolve", async () => {
+    const round = replyRound();
+    round.replies = [{ ...round.replies[0]!, postedAt: round.createdAt }];
+    const { fake, github, runner, poll } = setup(round);
+    github.prHead.mockResolvedValue({ head: PUSH_SHA, state: "OPEN" });
+    github.head.mockResolvedValue("e".repeat(40));
+    await poll();
+    expect(github.resolveThread).not.toHaveBeenCalled();
+    expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
+      wakeupId: "wk1",
+      status: "failed",
+      error: "The worktree moved since the drafts were saved.",
+      posted: [],
+    });
     await runner.stop();
   });
 

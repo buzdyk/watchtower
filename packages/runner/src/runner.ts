@@ -968,15 +968,23 @@ export function createRunner({
   // the pinned head or the push sha, and the worktree HEAD must be the push sha. The runner pushes the push sha, posts
   // each reply that is not posted, and resolves each thread with resolve. The API gets each post before the next. A
   // failed check or push posts nothing. A failed post, resolve or record of a post stops the send and fails the
-  // round, and the posted replies stay posted. With no reply left, the round is sent.
+  // round, and the posted replies stay posted. A failed resolve fails the round also when no reply is left to post, so
+  // a new Send resolves the thread again. When each reply is posted and each resolve went, the round is sent.
   async function sendReplies(wakeup: Wakeup): Promise<Outcome> {
     const r = await client.runs.get(wakeup.runId);
     const round = (await client.watches.replyRounds(r.watchId)).find((x) => x.id === wakeup.refId);
     if (!round) throw new Error(`the watch ${r.watchId} has no reply round ${wakeup.refId}`);
     const posted = sentReplies.get(wakeup.id) ?? new Set<string>();
     sentReplies.set(wakeup.id, posted);
+    // The replies whose resolve went in this pass. A send resolves the thread of a posted reply again, so a posted
+    // reply with resolve is work left until its resolve goes.
+    const resolved = new Set<string>();
     const finish = async (failure: string | null): Promise<Outcome> => {
-      const left = round.replies.some((reply) => !reply.dropped && reply.postedAt === null && !posted.has(reply.id));
+      const left = round.replies.some(
+        (reply) =>
+          !reply.dropped &&
+          ((reply.postedAt === null && !posted.has(reply.id)) || (reply.resolve && !resolved.has(reply.id))),
+      );
       if (failure !== null && !left) {
         log(`send the replies of round ${round.id}: ${masked(failure, env)}. Each reply went out, so the round is sent.`);
       }
@@ -1039,7 +1047,10 @@ export function createRunner({
           await github.replyToThread({ cwd, threadId: reply.threadId, body: reply.body });
           unrecorded = await record(reply);
         }
-        if (reply.resolve) await github.resolveThread({ cwd, threadId: reply.threadId });
+        if (reply.resolve) {
+          await github.resolveThread({ cwd, threadId: reply.threadId });
+          resolved.add(reply.id);
+        }
         if (!sent && reply.body === "") unrecorded = await record(reply);
       } catch (err) {
         return finish(unrecorded ?? message(err));
