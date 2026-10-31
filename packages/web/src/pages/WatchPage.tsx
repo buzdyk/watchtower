@@ -173,7 +173,16 @@ function WatchChat({ watchId }: { watchId: string }) {
   const open = asks.data ? openCount(asks.data) : 0;
   const tabs: { key: Tab; label: ReactNode }[] = [
     { key: "chat", label: "Messages" },
-    { key: "runs", label: "Runs" },
+    {
+      key: "runs",
+      label: (
+        <>
+          Runs
+          {/* With no rounds, the runs look the same as runs with no reply round. */}
+          {!rounds.data && rounds.error && <FailedMark />}
+        </>
+      ),
+    },
     {
       key: "extractions",
       label: (
@@ -408,6 +417,11 @@ function WatchChat({ watchId }: { watchId: string }) {
         )}
       </div>
       <div id={`${id}-runs`} role="tabpanel" aria-labelledby={`${id}-runs-tab`} hidden={tab !== "runs"}>
+        {!rounds.data && rounds.error && (
+          <p className="state state-error" role="alert">
+            Could not load the replies: {rounds.error.message}
+          </p>
+        )}
         {state.data && (
           <RunList
             runs={state.data.watch.runs}

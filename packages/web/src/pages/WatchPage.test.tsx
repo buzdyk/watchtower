@@ -2618,6 +2618,19 @@ describe("watch header", () => {
     const names = within(list).getAllByRole("article").map((a) => a.getAttribute("aria-label"));
     expect(names).toEqual(["WT-12 handoff", "WT-12 implementation", "WT-12 scoping"]);
   });
+
+  it("tells in the Runs tab that the reply rounds could not load, so the runs do not look as runs with no round", async () => {
+    const runs = [run({ id: "r1", kind: "answer", status: "done" })];
+    const replyRounds = async () => {
+      throw new Error("HTTP 500");
+    };
+    renderApp(fakeClient({ getWatch: async () => withRuns(...runs), replyRounds }), "/watches/w1");
+    await screen.findByRole("log", { name: "Messages" });
+    await userEvent.click(await screen.findByRole("tab", { name: "Runs could not load" }));
+    const panel = within(screen.getByRole("tabpanel", { name: /^Runs/ }));
+    expect(await panel.findByRole("alert")).toHaveTextContent("Could not load the replies: HTTP 500");
+    expect(panel.getByRole("article", { name: "WT-12 answer" })).toBeInTheDocument();
+  });
 });
 
 // The bodies of every rule whose selector ends at the class, also in a media query.
