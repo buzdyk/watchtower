@@ -364,6 +364,11 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // round. 400 for a sent round with a reply that is not posted or dropped, and a failed round with no error.
       finish: (roundId: string, input: s.FinishReplyRound) =>
         call("PATCH", `/reply-rounds/${id(roundId)}`, s.ReplyRound, input),
+      // The runner tells that it posted a reply of a round in sending. The API sets its postedAt, and keeps the
+      // postedAt of a posted reply. 409 when the round is not sending, or when no pending send-replies wakeup of
+      // the round has the ID. 400 for a dropped reply or a reply of another round.
+      posted: (roundId: string, input: s.PostedReply) =>
+        call("POST", `/reply-rounds/${id(roundId)}/posted`, s.Reply, input),
     },
     issues: {
       // Writes the issues that are new or have a newer updatedAt, and returns the rows it wrote. fetchStartedAt:

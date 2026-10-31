@@ -428,6 +428,10 @@ export const FinishReplyRound = z
   })
   .refine((f) => f.status !== "failed" || f.error !== undefined, { message: "a failed round needs an error", path: ["error"] });
 
+// The runner tells that it posted replyId, a reply of a round in sending, in the send of wakeupId. The API sets
+// the postedAt of the reply, so a runner that stops before the end of the send does not post the reply again.
+export const PostedReply = z.object({ wakeupId: Id, replyId: Id });
+
 // --- Wakeups -----------------------------------------------------------------
 
 // The one resume signal (ADR 0004): an answered question, a review round where every
@@ -1587,6 +1591,7 @@ export type CreateReply = z.input<typeof CreateReply>;
 export type CreateReplyRound = z.input<typeof CreateReplyRound>;
 export type UpdateReply = z.input<typeof UpdateReply>;
 export type FinishReplyRound = z.input<typeof FinishReplyRound>;
+export type PostedReply = z.input<typeof PostedReply>;
 export type Wakeup = z.infer<typeof Wakeup>;
 export type AckWakeup = z.input<typeof AckWakeup>;
 export type WakeupReason = z.infer<typeof WakeupReason>;

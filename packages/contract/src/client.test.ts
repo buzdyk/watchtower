@@ -419,6 +419,13 @@ describe("reply rounds", () => {
     expect(call(fetch)).toEqual({ url: "http://api/reply-rounds/rr1", method: "PATCH", body: input });
   });
 
+  it("tells that a reply of a round is posted", async () => {
+    const { fetch, api } = client(200, { ...reply, postedAt: "2026-10-31T10:05:00.000Z" });
+    const input = { wakeupId: "wk1", replyId: "rp1" };
+    expect(await api.replyRounds.posted("rr1", input)).toMatchObject({ id: "rp1", postedAt: "2026-10-31T10:05:00.000Z" });
+    expect(call(fetch)).toEqual({ url: "http://api/reply-rounds/rr1/posted", method: "POST", body: input });
+  });
+
   it("fails loudly on a round with a status that the contract does not know", async () => {
     await expect(client(200, [{ ...round, status: "lost" }]).api.watches.replyRounds("w1")).rejects.toThrow();
   });
