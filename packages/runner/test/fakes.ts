@@ -42,7 +42,7 @@ import type {
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
-import { CreateActivity, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { CreateActivity, CreateReplyRound, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { vi } from "vitest";
 import type {
   CreateIssueInput,
@@ -434,6 +434,20 @@ export function fakeClient() {
         runId,
         createdAt: now,
       })),
+      // The rule of the API: the body of the round must parse. The round is a draft of the watch w1.
+      saveReplyRound: vi.fn(async (runId: string, input: CreateReplyRound) => {
+        const { replies, ...round } = CreateReplyRound.parse(input);
+        return {
+          ...round,
+          id: "round1",
+          watchId: "w1",
+          runId,
+          status: "draft" as const,
+          error: null,
+          createdAt: now,
+          replies: replies.map((r, i) => ({ ...r, id: `reply${i + 1}`, roundId: "round1", dropped: false, postedAt: null })),
+        };
+      }),
     },
     inProgress: {
       list: vi.fn(async (): Promise<InProgressWatch[]> => []),

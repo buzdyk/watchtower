@@ -2585,6 +2585,183 @@ describe("handoff runs", () => {
 
 const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
 
+describe("answer runs", () => {
+  const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+  const answerRun = (over: Partial<Run> = {}) => run({ kind: "answer", ...over });
+  const inReview = issue({ status: "In Review" });
+  const withPr = (fake: ReturnType<typeof setup>["fake"]) => fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+  const gateInput = (tool_name: string, tool_input: unknown, agent_id?: string) =>
+    ({ hook_event_name: "PreToolUse", tool_name, tool_input, agent_id }) as never;
+  const signal = { signal: new AbortController().signal };
+  const headSha = "b".repeat(40);
+  const reply = {
+    threadId: "PRRT_1",
+    pr: 9,
+    path: "packages/runner/src/gate.ts",
+    label: "B1",
+    triage: "fix",
+    body: "B1 — Fixed in c0ffee1.",
+    resolve: true,
+  };
+
+  it("run /answer-pr on the PR of the watch in the worktree of the issue, after a fetch of origin", async () => {
+    const { fake, runner, calls, worktrees, github, runUpdates } = setup({ queue: [answerRun()], found: inReview });
+    withPr(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
+    expect(calls[0]!.prompt).toBe("/answer-pr 9");
+    expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
+    expect(runUpdates()[0]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }]);
+  });
+
+  it("give a watch with no PR the open PR of the branch, and work on it", async () => {
+    const { fake, runner, calls } = setup({ queue: [answerRun()], found: inReview });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT });
+    expect(calls[0]!.prompt).toBe("/answer-pr 9");
+  });
+
+  it("put the message of the user after /answer-pr", async () => {
+    const { fake, runner, calls } = setup({ queue: [answerRun({ prompt: "Skip the nits." })], found: inReview });
+    withPr(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).toMatch(/^\/answer-pr 9\n[\s\S]*Skip the nits\.$/);
+  });
+
+  it("fail when the branch has no open PR, and start no agent", async () => {
+    const { runner, calls, github, runUpdates } = setup({ queue: [answerRun()], found: inReview });
+    github.findOpenPr.mockResolvedValueOnce(null);
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR." }]]);
+  });
+
+  it("fail in a watch without an issue", async () => {
+    const { runner, calls, runUpdates } = setup({ queue: [answerRun({ issue: null, prompt: "Answer it" })] });
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "An answer run needs a watch with an issue." }]]);
+  });
+
+  it("give the session GH_TOKEN, as a handoff run", async () => {
+    const env = { GH_TOKEN: "gh-secret-123", LINEAR_TOKEN: "lin-secret", PATH: "/bin" };
+    const { fake, runner, calls } = setup({ queue: [answerRun()], found: inReview, env });
+    withPr(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.options.env).toMatchObject({ GH_TOKEN: "gh-secret-123", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
+    expect(calls[0]!.options.env).not.toHaveProperty("LINEAR_TOKEN");
+  });
+
+  it("get Agent, Skill, only the skills of /answer-pr, save_replies, and none of push_branch, update_pr, open_pr or hand_back", async () => {
+    const { fake, runner, calls } = setup({ queue: [answerRun()], found: inReview });
+    withPr(fake);
+    await runner.claim();
+    await runner.idle();
+    const { options } = calls[0]!;
+    expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent", "Skill"]);
+    expect(options.skills).toEqual(["answer-pr", "grill-pr"]);
+    expect(options.agents).toBeUndefined();
+    expect(options.allowedTools).toEqual(
+      expect.arrayContaining(["Agent", "Skill", "mcp__watchtower__save_replies", "mcp__watchtower__ask_question", "mcp__watchtower__record_extraction"]),
+    );
+    for (const name of ["push_branch", "update_pr", "upload_proof", "save_proof_document", "open_pr", "hand_back"]) {
+      expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
+    }
+    expect(options.hooks!.PostToolUse!.map((m) => m.matcher)).not.toContain("mcp__watchtower__hand_back");
+    const append = (options.systemPrompt as { append: string }).append;
+    expect(append).toContain("answer run on PR #9");
+    expect(append).toContain("§6 of /answer-pr ends at save_replies");
+    expect(append).toContain("QUESTIONS — PR #9 <step>");
+  });
+
+  it("get a gate that denies the pushes and the posts, and save_replies and ask_question to a subagent", async () => {
+    const { fake, runner, calls } = setup({ queue: [answerRun()], found: inReview });
+    withPr(fake);
+    await runner.claim();
+    await runner.idle();
+    const gate = calls[0]!.options.hooks!.PreToolUse![0]!.hooks[0]!;
+    const reason = async (input: never) =>
+      ((await gate(input, "t1", signal)) as { hookSpecificOutput?: { permissionDecisionReason?: string } })
+        .hookSpecificOutput?.permissionDecisionReason;
+    const fromWatch = "The user sends the replies from the watch.";
+    expect(await reason(gateInput("Bash", { command: "git push" }))).toContain(fromWatch);
+    expect(await reason(gateInput("Bash", { command: "gh pr comment 9 -b done" }, "sub-1"))).toContain(fromWatch);
+    expect(await reason(gateInput("Bash", { command: "gh pr review 9 --comment -b done" }))).toContain(fromWatch);
+    expect(await reason(gateInput("Bash", { command: "gh api -X POST repos/o/r/pulls/9/comments/1/replies -f body=x" }))).toContain(fromWatch);
+    expect(await reason(gateInput("Bash", { command: "gh api graphql -f query='mutation { x }'" }, "sub-1"))).toContain(fromWatch);
+    expect(await reason(gateInput("mcp__watchtower__save_replies", {}, "sub-1"))).toContain("only the main agent");
+    expect(await reason(gateInput("mcp__watchtower__ask_question", {}, "sub-1"))).toContain("QUESTIONS — PR #9");
+    expect(await reason(gateInput("mcp__watchtower__save_replies", {}))).toBeUndefined();
+    expect(await reason(gateInput("Bash", { command: "git commit -m fix" }))).toBeUndefined();
+  });
+
+  it("save the replies as a draft round with the repo, the PR and the HEAD of the worktree, and end done", async () => {
+    let res: unknown;
+    const { fake, runner, linear, github, runUpdates } = setup({
+      queue: [answerRun()],
+      found: inReview,
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        res = await call("save_replies", { headSha, replies: [reply] });
+        yield result();
+      },
+    });
+    withPr(fake);
+    github.head.mockImplementation(async ({ ref }) => (ref === "HEAD" ? "c".repeat(40) : MAIN_SHA));
+    await runner.claim();
+    await runner.idle();
+    expect(res).toMatchObject({ content: [{ text: JSON.stringify({ roundId: "round1" }) }] });
+    expect(github.head).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", ref: "HEAD" });
+    expect(fake.runs.saveReplyRound).toHaveBeenCalledWith("run1", {
+      repo: "buzdyk/watchtower",
+      pr: 9,
+      headSha,
+      pushSha: "c".repeat(40),
+      replies: [reply],
+    });
+    expect(github.pushHead).not.toHaveBeenCalled();
+    expect(github.push).not.toHaveBeenCalled();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(linear.setStatus).not.toHaveBeenCalled();
+  });
+
+  it("end done with no round when the agent ends with no save_replies call, and keep the status of the issue", async () => {
+    const { fake, runner, linear, runUpdates } = setup({ queue: [answerRun()], found: inReview });
+    withPr(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.saveReplyRound).not.toHaveBeenCalled();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(linear.setStatus).not.toHaveBeenCalled();
+    // An answer run queues no handoff run.
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("resume an answer run on the PR of the watch, checked again, with save_replies", async () => {
+    const s = setup({ queue: [], script: async function* () { yield result(); } });
+    s.fake.runs.get.mockResolvedValue(s.stored({ kind: "answer", branch: "greg/wt-12", worktree: "/wt" }));
+    withPr(s.fake);
+    s.fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await s.runner.poll();
+    await s.runner.idle();
+    expect(s.github.findOpenPr).toHaveBeenCalledWith({ cwd: "/wt", branch: "greg/wt-12" });
+    const { options } = s.calls[0]!;
+    expect(options.resume).toBe("sdk-1");
+    expect(options.allowedTools).toContain("mcp__watchtower__save_replies");
+    expect(options.skills).toEqual(["answer-pr", "grill-pr"]);
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+});
+
 describe("merge runs", () => {
   const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
   const mergeRun = (over: Partial<Run> = {}) => run({ kind: "merge", ...over });

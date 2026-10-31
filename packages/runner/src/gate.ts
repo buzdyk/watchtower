@@ -1,10 +1,12 @@
 import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { SAVE_REPLIES } from "./answer-tools.ts";
 import { HAND_BACK } from "./issue-tools.ts";
 import { ASK_QUESTION } from "./tools.ts";
 
 // The push gate. Only the runner's tools push: open_pr, and push_branch in a handoff or a merge run. Nothing merges a PR.
+// An answer run pushes and posts nothing: the user sends its replies from the watch (ADR 0021).
 // The gate also keeps the Linear tools read-only. Writes to Linear go through the watchtower tools.
 // It is a seat belt, not a sandbox: Bash can still write outside the worktree
 // by other means, for example with a script, a redirect or a git alias.
@@ -16,8 +18,10 @@ export type GateContext = {
   realpath?: (path: string) => string;
   // A handoff run on the PR with this number. Its deny reasons name the runner tools of a handoff run.
   // A merge run (merge: true) has the same rules, and only push_branch of these tools (ADR 0013).
-  handoff?: { pr: number; merge?: boolean };
-  // True for a tool call of a subagent. A subagent does not ask the user and does not hand back.
+  // An answer run (answer: true) has the same rules, and no tool that pushes or posts (ADR 0021).
+  handoff?: { pr: number; merge?: boolean; answer?: boolean };
+  // True for a tool call of a subagent. A subagent does not ask the user, does not hand back and does not save
+  // the replies.
   subagent?: boolean;
 };
 
@@ -46,7 +50,10 @@ const GH_API_SHORT_WITH_VALUE = new Set(["f", "F", "H", "X", "p", "q", "t"]);
 export const LINEAR_SERVER = "linear";
 const LINEAR_PREFIX = `mcp__${LINEAR_SERVER}__`;
 export const WATCHTOWER_SERVER = "watchtower";
-const MAIN_AGENT_TOOLS = new Set([ASK_QUESTION, HAND_BACK].map((name) => `mcp__${WATCHTOWER_SERVER}__${name}`));
+const MAIN_AGENT_TOOLS = new Set([ASK_QUESTION, HAND_BACK, SAVE_REPLIES].map((name) => `mcp__${WATCHTOWER_SERVER}__${name}`));
+// The end of each deny reason of a push or a post in an answer run.
+const ANSWER_SENDS =
+  "An answer run does not push and does not post. Commit the fixes on the current branch, and call save_replies with the draft replies. The user sends the replies from the watch.";
 // A prefix rule and not a list, so a write tool that Linear adds later stays blocked.
 const LINEAR_READS = /^(get|list|search)_/;
 
@@ -104,9 +111,14 @@ function realpathOfNearest(path: string): string {
 }
 
 // Only the main agent asks the user (ADR 0009). A subagent gets no ask_question and no hand_back: it
-// stops with its questions, and the main agent asks them.
+// stops with its questions, and the main agent asks them. Only the main agent saves the replies of an answer run.
 function checkSubagent(toolName: string, ctx: GateContext): GateDecision {
   const name = toolName.slice(`mcp__${WATCHTOWER_SERVER}__`.length);
+  if (name === SAVE_REPLIES) {
+    return deny(
+      `${SAVE_REPLIES} is blocked in a subagent: only the main agent saves the replies. Put your draft replies in your report. The main agent saves them.`,
+    );
+  }
   const title = ctx.handoff ? `QUESTIONS — PR #${ctx.handoff.pr} <step>` : "QUESTIONS";
   return deny(
     `${name} is blocked in a subagent: only the main agent asks the user. Stop, and report the questions under the title "${title}". The main agent asks them.`,
@@ -115,7 +127,7 @@ function checkSubagent(toolName: string, ctx: GateContext): GateDecision {
 
 function checkLinear(name: string, ctx: GateContext): GateDecision {
   if (isLinearRead(name)) return ALLOW;
-  if (ctx.handoff && !ctx.handoff.merge) {
+  if (ctx.handoff && !ctx.handoff.merge && !ctx.handoff.answer) {
     return deny(
       `Linear ${name} is blocked: Linear is read-only in a run. Call upload_proof to attach a file to the issue, save_proof_document to write the proof document, comment to comment, and record_extraction to file work.`,
     );
@@ -167,6 +179,7 @@ function checkGit(args: string[], ctx: GateContext): string | null {
     i += GIT_OPTIONS_WITH_VALUE.has(args[i]!) ? 2 : 1;
   }
   if (args[i] === "push") {
+    if (ctx.handoff?.answer) return `git push is blocked. ${ANSWER_SENDS}`;
     if (ctx.handoff) {
       return "git push is blocked. Commit on the current branch, then call push_branch. The runner pushes HEAD to the PR branch, with no force.";
     }
@@ -180,6 +193,10 @@ function checkGit(args: string[], ctx: GateContext): string | null {
 function checkGh(all: string[], ctx: GateContext): string | null {
   const { words, args } = ghCommand(all);
   const [group = "", action = ""] = words;
+  if (ctx.handoff?.answer && !isGhRead(group, action, args)) {
+    const what = group === "api" ? `gh api with method ${apiMethod(apiArgs(args))}` : `gh ${[group, action].filter(Boolean).join(" ")}`;
+    return `${what} is blocked. A run uses gh only to read: ${GH_READ_LIST}. ${ANSWER_SENDS}`;
+  }
   if (group === "pr" && GH_PR_WRITES.has(action)) {
     if (!ctx.handoff) return `gh pr ${action} is blocked. Call open_pr to open the draft PR. Nothing merges from a run.`;
     if (ctx.handoff.merge && (action === "edit" || action === "ready")) {
@@ -190,7 +207,7 @@ function checkGh(all: string[], ctx: GateContext): string | null {
     return `gh pr ${action} is blocked. The run works on the open PR #${ctx.handoff.pr}. Nothing merges, closes or opens a PR from a run.`;
   }
   if (group === "api") {
-    const method = apiMethod(args.slice(args.indexOf("api") + 1));
+    const method = apiMethod(apiArgs(args));
     if (method === "GET") return null;
     if (ctx.handoff && !ctx.handoff.merge) {
       return `gh api with method ${method} is blocked. Only GET calls are allowed. Call update_pr to set the PR body or to mark the PR ready.`;
@@ -202,6 +219,17 @@ function checkGh(all: string[], ctx: GateContext): string | null {
   if (!ctx.handoff) return `${blocked} Call open_pr to open the draft PR.`;
   if (ctx.handoff.merge) return `${blocked} Commit, then call push_branch. Nothing posts to GitHub from a merge run.`;
   return `${blocked} Call push_branch to push, and update_pr to set the PR body or to mark the PR ready. Nothing posts a comment or a review to GitHub from a run.`;
+}
+
+// True when the gh command only reads: a command of GH_READS, or gh api with GET. gh with no command reads.
+function isGhRead(group: string, action: string, args: string[]): boolean {
+  if (group === "api") return apiMethod(apiArgs(args)) === "GET";
+  return !group || Boolean(GH_READS[group]?.has(action));
+}
+
+// The arguments of gh api after the word api.
+function apiArgs(args: string[]): string[] {
+  return args.slice(args.indexOf("api") + 1);
 }
 
 // The words of a gh command with no flags, and the arguments after the global flags. A flag such as -R

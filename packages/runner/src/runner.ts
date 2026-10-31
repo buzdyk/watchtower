@@ -49,6 +49,7 @@ import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import type { ExecResult } from "./ops.ts";
 import { changedIssues, changedSection, epicMember, PublishError, publishDraft, publishedIssues, readEpic } from "./publish.ts";
 import {
+  answerPrompt,
   answersPrompt,
   chatPrompt,
   chatReplyPrompt,
@@ -284,6 +285,8 @@ const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 // A handoff run starts subagents and runs the skills of /handoff-pr (ADR 0009).
 const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
+// An answer run has the tools of a handoff run, and only the skills of /answer-pr (ADR 0021).
+const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
 // The lines at the end of the output of make prune that the log keeps.
 const PRUNE_LOG_LINES = 10;
 // A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list is a second guard on the tools list.
@@ -547,6 +550,7 @@ export function createRunner({
         if (r.kind === "implementation") throw new Error("An implementation run needs a watch with an issue.");
         if (r.kind === "handoff") throw new Error("A handoff run needs a watch with an issue.");
         if (r.kind === "merge") throw new Error("A merge run needs a watch with an issue.");
+        if (r.kind === "answer") throw new Error("An answer run needs a watch with an issue.");
         const prompt = chatPrompt(r.prompt);
         await updateCheckout(true);
         await startRun(r, { kind: "scoping", prompt, cwd: worktrees.root, branch: null, worktree: null }, stopBeats);
@@ -561,6 +565,17 @@ export function createRunner({
         await fetchOrigin(cwd);
         const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);
         await startRun(r, { kind: "handoff", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl }, stopBeats);
+        return;
+      }
+      if (r.kind === "answer") {
+        // The run answers the review threads of the PR of the watch, in the worktree of the issue, as a handoff
+        // run does (ADR 0021). The runner fetches origin for it, so that /answer-pr pins the head of the PR.
+        // The issue keeps its status.
+        const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch });
+        const { url: prUrl } = await watchPr(r.watchId, cwd, issue.branch);
+        await fetchOrigin(cwd);
+        const prompt = withUserMessage(answerPrompt(prNumber(prUrl)), r.prompt);
+        await startRun(r, { kind: "answer", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl }, stopBeats);
         return;
       }
       if (r.kind === "merge") {
@@ -846,11 +861,11 @@ export function createRunner({
     }
   }
 
-  // The issue tools need an implementation, a handoff or a merge run with a branch and a worktree. The PR of
+  // The issue tools need an implementation, a handoff, a merge or an answer run with a branch and a worktree. The PR of
   // a dev run goes into the base of the run: the branch of its blocker for a stacked run, else prBase. When
   // origin does not have that branch at open_pr, the PR goes into prBase.
   function workFor(r: Run): Parameters<typeof toolset>[0]["work"] {
-    if (r.kind !== "implementation" && r.kind !== "handoff" && r.kind !== "merge") return undefined;
+    if (r.kind !== "implementation" && r.kind !== "handoff" && r.kind !== "merge" && r.kind !== "answer") return undefined;
     if (!r.branch || !r.worktree) return undefined;
     return {
       run: { id: r.id, watchId: r.watchId, branch: r.branch, worktree: r.worktree },
@@ -1425,8 +1440,9 @@ export function createRunner({
     const failed = chatBefore?.status === "failed" ? { error: chatBefore.error } : undefined;
     // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
     const chatRun = r.kind === "chat";
-    // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013).
-    const onPr = r.kind === "handoff" || r.kind === "merge";
+    // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013). An answer run works on
+    // its PR with save_replies, and pushes nothing (ADR 0021).
+    const onPr = r.kind === "handoff" || r.kind === "merge" || r.kind === "answer";
     // stop() aborts the controllers, and its flag aborts a resume turn that begins later. A first turn after
     // stop() runs, and stop() waits for it. runPr gives a first turn the PR of its start at once.
     const abortController = new AbortController();
@@ -1434,7 +1450,10 @@ export function createRunner({
     if (turnsStopped && before) abortController.abort();
     // runPr catches its errors.
     const pr = onPr ? await runPr(r, cwd) : undefined;
-    const handoff = pr && "url" in pr ? { prUrl: pr.url, pr: prNumber(pr.url), merge: r.kind === "merge" } : undefined;
+    const handoff =
+      pr && "url" in pr
+        ? { prUrl: pr.url, pr: prNumber(pr.url), merge: r.kind === "merge", answer: r.kind === "answer" }
+        : undefined;
     const stopAfterQuestion: HookCallback = async () =>
       tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : {};
     const stopAfterHandBack: HookCallback = async () =>
@@ -1459,7 +1478,9 @@ export function createRunner({
       readsLinear: withLinear || chatRun,
       linear,
       work: workFor(r),
-      ...(handoff ? { handoff: { prUrl: handoff.prUrl, secrets: secretValues(env), merge: handoff.merge } } : {}),
+      ...(handoff
+        ? { handoff: { prUrl: handoff.prUrl, secrets: secretValues(env), merge: handoff.merge, answer: handoff.answer } }
+        : {}),
       mask: (text) => masked(text, env),
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
@@ -1500,9 +1521,9 @@ export function createRunner({
         await onStart?.();
         throw new TurnError(pr.error);
       }
-      // A handoff run and a merge run write to their worktree as an implementation run does.
+      // A handoff, a merge and an answer run write to their worktree as an implementation run does.
       const implementing = r.kind === "implementation" || onPr;
-      const writeTools = r.kind === "handoff" ? HANDOFF_TOOLS : IMPLEMENTATION_TOOLS;
+      const writeTools = r.kind === "handoff" || r.kind === "answer" ? HANDOFF_TOOLS : IMPLEMENTATION_TOOLS;
       const options: Options = chatRun
         ? {
             cwd,
@@ -1561,19 +1582,30 @@ export function createRunner({
             // agent. It is meant for each subagent too: the first live run checks it (ADR 0009). No agents
             // option: its skills field preloads the skills into each subagent, and does not limit them.
             ...(r.kind === "handoff" ? { skills: HANDOFF_SKILLS } : {}),
+            ...(r.kind === "answer" ? { skills: ANSWER_SKILLS } : {}),
             // A scoping agent reads the repo and writes only to Watch Tower.
             ...(scoping ? { tools: BASE_TOOLS } : {}),
             systemPrompt: {
               type: "preset",
               preset: "claude_code",
-              append: systemAppend(withLinear, r.issue !== null, handoff && { pr: handoff.pr, merge: handoff.merge }),
+              append: systemAppend(
+                withLinear,
+                r.issue !== null,
+                handoff && { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer },
+              ),
             },
             hooks: {
               ...activity.hooks,
               // The gate also runs for each tool call of a subagent.
               // The record keeps each tool call that the gate denies.
               PreToolUse: [
-                { hooks: [activity.gate(pushGate(cwd, handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge } } : {}))] },
+                {
+                  hooks: [
+                    activity.gate(
+                      pushGate(cwd, handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer } } : {}),
+                    ),
+                  ],
+                },
               ],
               // Only a toolset with hand_back gets its hook. A handoff run has no hand_back.
               PostToolUse: [

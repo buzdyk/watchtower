@@ -18,6 +18,7 @@ import {
 } from "@watchtower/contract";
 import type { z } from "zod";
 import { decisionComment } from "./activity.ts";
+import { createAnswerTools } from "./answer-tools.ts";
 import { createHandoffTools, PUSH_BRANCH } from "./handoff-tools.ts";
 import { createIssueTools, type IssueToolContext } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
@@ -39,8 +40,9 @@ export type ToolContext = {
   // Only an implementation or a handoff run with a branch and a worktree gets the issue tools.
   work?: Omit<IssueToolContext, "client" | "issue">;
   // A handoff run gets the handoff tools for the PR, and no open_pr and no hand_back. A merge run
-  // (merge: true) gets only push_branch of them (ADR 0013).
-  handoff?: { prUrl: string; secrets?: Record<string, string>; merge?: boolean };
+  // (merge: true) gets only push_branch of them (ADR 0013). An answer run (answer: true) gets none of them, and
+  // save_replies (ADR 0021).
+  handoff?: { prUrl: string; secrets?: Record<string, string>; merge?: boolean; answer?: boolean };
   // Only a scoping run on an issue gets the draft tools. The issue is the root of the draft.
   scoping?: Omit<ScopingToolContext, "client" | "runId" | "root">;
   // Applied to each string of each tool input before the tool runs.
@@ -262,9 +264,11 @@ export function createToolset({
 
   const issueTools = work && issue ? createIssueTools({ ...work, client, issue }, run, { inReview: Boolean(handoff) }) : null;
   if (issueTools) tools.push(...issueTools.tools);
-  if (handoff && work && issue) {
+  if (handoff?.answer && work && issue) {
+    tools.push(...createAnswerTools({ client, runId, worktree: work.run.worktree, prUrl: handoff.prUrl, github: work.github }, run));
+  } else if (handoff && work && issue) {
     const { run: r, linear: l, github } = work;
-    const { merge, ...pr } = handoff;
+    const { merge, answer: _answer, ...pr } = handoff;
     const context = { issue, branch: r.branch, worktree: r.worktree, ...pr, linear: l, github };
     const handoffTools = createHandoffTools(context, run);
     tools.push(...(merge ? handoffTools.filter((t) => t.name === PUSH_BRANCH) : handoffTools));
