@@ -31,6 +31,8 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
   finding.
 - The rule waits on a pending check, on GitHub when it computes `mergeable`, on a PR with no
   review round, on a round that is not closed, and on an open question of the watch.
+- The rule holds on a value of the PR or of `auto_merge` that is not known, and waits on a
+  count of open questions that is not known.
 - The runner process merges a PR when the rule gives `merge`. It uses its own GitHub token.
 - Agents never merge. No runner tool merges, and no run gets a merge tool.
 - `watchtower.yaml` sets the rule:
