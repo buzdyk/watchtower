@@ -1,9 +1,9 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApiRequestError, type ReplyRound, type ReplyRoundStatus, type Run } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { reply, replyRound, run, watch } from "../test/fixtures.ts";
-import { fakeClient, renderApp } from "../test/render.tsx";
+import { changes, fakeClient, renderApp } from "../test/render.tsx";
 
 const answerRun = (over: Partial<Run> = {}) => run({ kind: "answer", status: "done", ...over });
 const withRuns = (...runs: Run[]) => ({
@@ -22,7 +22,7 @@ async function show(round: ReplyRound, more: Parameters<typeof fakeClient>[0] = 
   renderApp(client, "/watches/w1");
   await userEvent.click(await screen.findByRole("tab", { name: "Runs" }));
   const panel = await screen.findByRole("region", { name: /^Replies/ });
-  return { client, panel: within(panel) };
+  return { client, region: panel, panel: within(panel) };
 }
 
 describe("replies panel", () => {
@@ -53,6 +53,55 @@ describe("replies panel", () => {
     expect(client.replyRounds.send).toHaveBeenCalledWith("rr1");
     expect(await panel.findByText("sending")).toBeInTheDocument();
     expect(panel.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
+  });
+
+  it("Send is disabled while a reply has an unsaved edit", async () => {
+    const user = userEvent.setup();
+    const { client, panel } = await show(replyRound(), { sendReplyRound: async () => replyRound({ status: "sending" }) });
+    await user.click(panel.getByRole("button", { name: "Edit" }));
+    await user.type(panel.getByRole("textbox", { name: "Reply text" }), " More.");
+    expect(panel.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(panel.getByText("Save or cancel each edit before Send.")).toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: "Cancel" }));
+    expect(panel.getByRole("button", { name: "Send" })).toBeEnabled();
+    expect(client.replies.update).not.toHaveBeenCalled();
+  });
+
+  it("closes an open edit when the round goes to sending", async () => {
+    const user = userEvent.setup();
+    let round = replyRound();
+    const { panel } = await show(round, { replyRounds: async () => [round] });
+    await user.click(panel.getByRole("button", { name: "Edit" }));
+    expect(panel.getByRole("textbox", { name: "Reply text" })).toBeInTheDocument();
+    // A send from another tab: the round is in sending on the next load.
+    round = replyRound({ status: "sending" });
+    await act(async () => changes.change("reply_rounds"));
+    expect(await panel.findByText("sending")).toBeInTheDocument();
+    expect(panel.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+  });
+
+  it("gives the focus back to the Edit button of the card after Save and after Cancel", async () => {
+    const user = userEvent.setup();
+    const { panel } = await show(replyRound(), { updateReply: async (id, input) => reply({ id, ...input }) });
+    await user.click(panel.getByRole("button", { name: "Edit" }));
+    await user.click(panel.getByRole("button", { name: "Cancel" }));
+    expect(panel.getByRole("button", { name: "Edit" })).toHaveFocus();
+    await user.click(panel.getByRole("button", { name: "Edit" }));
+    await user.type(panel.getByRole("textbox", { name: "Reply text" }), " More.");
+    await user.click(panel.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(panel.getByRole("button", { name: "Edit" })).toHaveFocus());
+  });
+
+  it("moves the focus to the title of the panel after a send, and tells the status and the error in a status", async () => {
+    const user = userEvent.setup();
+    const { region, panel } = await show(replyRound(), {
+      sendReplyRound: async () => replyRound({ status: "failed", error: "gh api failed: HTTP 502" }),
+    });
+    expect(panel.getByRole("status")).toHaveTextContent("The round is draft.");
+    await user.click(panel.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(region.querySelector("h3")).toHaveFocus());
+    expect(panel.getByRole("status")).toHaveTextContent("The round is failed.gh api failed: HTTP 502");
   });
 
   it("drops a reply and undoes the drop; Send is disabled when each reply is dropped", async () => {

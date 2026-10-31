@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError, type Reply, type ReplyRound, type ReplyRoundStatus } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { Markdown } from "../components/Markdown.tsx";
@@ -19,17 +19,41 @@ type Props = {
 export function RepliesPanel({ round, running, onChange }: Props) {
   const client = useClient();
   const id = useId();
+  const title = useRef<HTMLHeadingElement>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The replies with an open edit. Send posts the saved text, so an open edit disables Send.
+  const [editing, setEditing] = useState<ReadonlySet<string>>(new Set());
+  const [focusTitle, setFocusTitle] = useState(false);
   const open = OPEN.includes(round.status);
+  const editable = (reply: Reply) => open && reply.postedAt === null;
   const left = round.replies.some((r) => !r.dropped && r.postedAt === null);
+  const unsaved = round.replies.some((r) => editable(r) && editing.has(r.id));
+  // A round that is not open closes each edit: the api refuses a change to its replies.
+  useEffect(() => {
+    if (!open) setEditing(new Set());
+  }, [open]);
+  // After a send, the Send button goes, so the focus goes to the title of the panel.
+  useEffect(() => {
+    if (!focusTitle) return;
+    title.current?.focus();
+    setFocusTitle(false);
+  }, [focusTitle]);
   const changeReply = (reply: Reply) =>
     onChange({ ...round, replies: round.replies.map((r) => (r.id === reply.id ? reply : r)) });
+  const setReplyEditing = (replyId: string, value: boolean) =>
+    setEditing((ids) => {
+      const next = new Set(ids);
+      if (value) next.add(replyId);
+      else next.delete(replyId);
+      return next;
+    });
   const send = async () => {
     setSending(true);
     setError(null);
     try {
       onChange(await client.replyRounds.send(round.id));
+      setFocusTitle(true);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -38,28 +62,40 @@ export function RepliesPanel({ round, running, onChange }: Props) {
   };
   return (
     <section className="replies" aria-labelledby={`${id}-title`}>
-      <h3 id={`${id}-title`} className="card-meta">
+      <h3 id={`${id}-title`} ref={title} tabIndex={-1} className="card-meta">
         <span>Replies</span>
         <span className={`badge badge-${round.status}`}>{round.status}</span>
         <code title={round.headSha}>{round.headSha.slice(0, 7)}</code>
       </h3>
-      {round.error && <p className="run-error">{round.error}</p>}
+      <div role="status">
+        <span className="visually-hidden">The round is {round.status}.</span>
+        {round.error && <p className="run-error">{round.error}</p>}
+      </div>
       <ul className="stack" aria-label="Replies">
         {round.replies.map((reply) => (
           <li key={reply.id}>
-            <ReplyCard reply={reply} pr={round.pr} editable={open && reply.postedAt === null} disabled={sending} onChange={changeReply} />
+            <ReplyCard
+              reply={reply}
+              pr={round.pr}
+              editable={editable(reply)}
+              editing={editable(reply) && editing.has(reply.id)}
+              disabled={sending}
+              onEditing={(value) => setReplyEditing(reply.id, value)}
+              onChange={changeReply}
+            />
           </li>
         ))}
       </ul>
       {open && (
         <div className="actions">
-          <button type="button" className="primary" disabled={sending || running || !left} onClick={send}>
+          <button type="button" className="primary" disabled={sending || running || !left || unsaved} onClick={send}>
             Send
           </button>
         </div>
       )}
       {open && running && <p className="card-meta">A run of the watch is active. Send after it ends.</p>}
       {open && !left && <p className="card-meta">No reply to send: each reply is dropped or posted.</p>}
+      {open && unsaved && <p className="card-meta">Save or cancel each edit before Send.</p>}
       {error && (
         <p className="state-error" role="alert">
           Could not send the replies: {error}
@@ -74,15 +110,29 @@ type CardProps = {
   // The PR of the round. A reply on a thread of another PR shows its PR number.
   pr: number;
   editable: boolean;
+  // True while the reply has an open edit. The panel keeps it, so Send knows of each open edit.
+  editing: boolean;
   disabled: boolean;
+  onEditing: (editing: boolean) => void;
   onChange: (reply: Reply) => void;
 };
 
-function ReplyCard({ reply, pr, editable, disabled, onChange }: CardProps) {
+function ReplyCard({ reply, pr, editable, editing, disabled, onEditing, onChange }: CardProps) {
   const client = useClient();
   const id = useId();
-  const [editing, setEditing] = useState(false);
+  const editButton = useRef<HTMLButtonElement>(null);
   const [body, setBody] = useState(reply.body);
+  // After Save or Cancel, the Edit button gets the focus back.
+  const [focusEdit, setFocusEdit] = useState(false);
+  useEffect(() => {
+    if (!focusEdit || editing) return;
+    editButton.current?.focus();
+    setFocusEdit(false);
+  }, [focusEdit, editing]);
+  const close = () => {
+    onEditing(false);
+    setFocusEdit(true);
+  };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const update = async (input: { body?: string; dropped?: boolean }): Promise<boolean> => {
@@ -100,7 +150,7 @@ function ReplyCard({ reply, pr, editable, disabled, onChange }: CardProps) {
   };
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (await update({ body })) setEditing(false);
+    if (await update({ body })) close();
   };
   const busy = disabled || saving;
   const name = [reply.label, reply.path].filter(Boolean).join(" ") || reply.threadId;
@@ -131,7 +181,7 @@ function ReplyCard({ reply, pr, editable, disabled, onChange }: CardProps) {
               onClick={() => {
                 setBody(reply.body);
                 setError(null);
-                setEditing(false);
+                close();
               }}
             >
               Cancel
@@ -151,12 +201,13 @@ function ReplyCard({ reply, pr, editable, disabled, onChange }: CardProps) {
               </button>
               {!reply.dropped && (
                 <button
+                  ref={editButton}
                   type="button"
                   className="secondary"
                   disabled={busy}
                   onClick={() => {
                     setBody(reply.body);
-                    setEditing(true);
+                    onEditing(true);
                   }}
                 >
                   Edit
