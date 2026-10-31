@@ -368,4 +368,36 @@ describe("verdicts and close", () => {
       expect.objectContaining({ reason: "review-answered", runId: reviewer.id, refId: review.id }),
     ]);
   });
+
+  // The answers of the other run woke the reviewer already. The new finding and its answer are of the reviewer run,
+  // so that run has them: a second wakeup has nothing new, and it blocks Mark done until the runner acks it.
+  it("does not wake the reviewer again when the reviewer run answers its own new finding after another run's answers woke it", async () => {
+    const { call, review, reviewer, author } = await withReview();
+    const answered = async () => (await call("GET", "/wakeups")).body.filter((w: { reason: string }) => w.reason === "review-answered");
+    const b1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
+    await call("POST", `/findings/${b1.id}/answers`, answerInput(author.id));
+    expect(await answered()).toHaveLength(1);
+
+    const n2 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N2"))).body;
+    await call("POST", `/findings/${n2.id}/answers`, answerInput(reviewer.id));
+    expect(await answered()).toHaveLength(1);
+  });
+
+  // The times of the store are in milliseconds. The wait puts the new answer in a later millisecond than the first
+  // wakeup, as the time of a later request is.
+  it("wakes the reviewer again when another run answers a new finding after the first wakeup", async () => {
+    const { call, review, reviewer, author } = await withReview();
+    const answered = async () => (await call("GET", "/wakeups")).body.filter((w: { reason: string }) => w.reason === "review-answered");
+    const b1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
+    await call("POST", `/findings/${b1.id}/answers`, answerInput(author.id));
+    expect(await answered()).toHaveLength(1);
+
+    const n2 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N2"))).body;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await call("POST", `/findings/${n2.id}/answers`, answerInput(author.id));
+    expect(await answered()).toEqual([
+      expect.objectContaining({ runId: reviewer.id, refId: review.id }),
+      expect.objectContaining({ runId: reviewer.id, refId: review.id }),
+    ]);
+  });
 });
