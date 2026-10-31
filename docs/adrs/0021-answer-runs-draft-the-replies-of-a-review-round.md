@@ -42,7 +42,8 @@ reads, edits and sends a round from the watch.
   runner tool `save_replies`: the pinned head sha of §1 and one draft reply for each thread. The
   runner adds the repo and the number of the PR, and the HEAD of the worktree as the push sha.
   The api stores the replies as a reply round in `draft`. A run that ends with no `save_replies`
-  call ends done with no round.
+  call ends done with no round. A run whose last `save_replies` call failed ends failed with that
+  error.
 - Only the main agent calls `save_replies` and `ask_question`. The gate denies them to a
   subagent.
 - A thread triaged File becomes an extraction on the watch, through `record_extraction`. Its
