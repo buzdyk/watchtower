@@ -89,6 +89,25 @@ describe("interrupt", () => {
     expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
   });
 
+  it("does not count a send-replies wakeup of the run as a reset", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    const reply = { threadId: "PRRT_B1", pr: 7, triage: "fix" as const, body: "Fixed." };
+    for (let i = 0; i < 3; i++) {
+      await interruptAndResume(client, run.id);
+      // The run saves its draft replies, and the user sends them.
+      const round = await client.runs.saveReplyRound(run.id, {
+        repo: "buzdyk/rental-ledger",
+        pr: 7,
+        headSha: "abc1234",
+        pushSha: "def5678def5678def5678def5678def5678def56",
+        replies: [reply],
+      });
+      await client.replyRounds.send(round.id);
+    }
+    expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
+  });
+
   it("adds a usage-limit wakeup due at resumeAt with resumeAt, and pending gives its dueAt", async () => {
     const { call, client } = await setup();
     const run = await agentRun(client);

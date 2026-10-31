@@ -1,18 +1,35 @@
 import { describe, expect, it, vi } from "vitest";
-import type { CreateReplyRound } from "@watchtower/contract";
+import type { Client, CreateReplyRound, FinishReplyRound, ReplyRound } from "@watchtower/contract";
 import { agentRun, setup } from "./helpers.ts";
+
+const PUSH_SHA = "def5678def5678def5678def5678def5678def56";
 
 const roundInput = (replies: CreateReplyRound["replies"] = [reply("B1"), reply("N1")]): CreateReplyRound => ({
   repo: "buzdyk/rental-ledger",
   pr: 7,
   headSha: "abc1234",
-  pushSha: "def5678",
+  pushSha: PUSH_SHA,
   replies,
 });
 
 function reply(label: string, more: Partial<CreateReplyRound["replies"][number]> = {}) {
   return { threadId: `PRRT_${label}`, pr: 7, path: "src/a.ts", label, triage: "fix" as const, body: `Fixed ${label}.`, ...more };
 }
+
+// The pending send-replies wakeup of the round.
+async function sendWakeup(client: Client, roundId: string) {
+  const wakeup = (await client.wakeups.pending()).find((w) => w.reason === "send-replies" && w.refId === roundId);
+  if (!wakeup) throw new Error(`no pending send-replies wakeup for ${roundId}`);
+  return wakeup;
+}
+
+// The runner ends the send of the round with its pending send-replies wakeup.
+async function finish(client: Client, roundId: string, input: Omit<FinishReplyRound, "wakeupId">) {
+  return client.replyRounds.finish(roundId, { ...input, wakeupId: (await sendWakeup(client, roundId)).id });
+}
+
+// The IDs of all the replies of the round.
+const allOf = (round: ReplyRound) => round.replies.map((r) => r.id);
 
 // An answer run with a draft round on its watch.
 async function withRound(replies?: CreateReplyRound["replies"]) {
@@ -31,7 +48,7 @@ describe("reply rounds", () => {
       repo: "buzdyk/rental-ledger",
       pr: 7,
       headSha: "abc1234",
-      pushSha: "def5678",
+      pushSha: PUSH_SHA,
       status: "draft",
       error: null,
     });
@@ -46,14 +63,14 @@ describe("reply rounds", () => {
     expect((await call("GET", "/watches/missing/reply-rounds")).status).toBe(404);
     expect((await call("PATCH", "/replies/missing", { dropped: true })).status).toBe(404);
     expect((await call("POST", "/reply-rounds/missing/send")).status).toBe(404);
-    expect((await call("PATCH", "/reply-rounds/missing", { status: "sent" })).status).toBe(404);
+    expect((await call("PATCH", "/reply-rounds/missing", { status: "sent", wakeupId: "w1" })).status).toBe(404);
   });
 
   it.each(["draft", "failed"] as const)("supersedes the %s round of the watch with a new draft, newest first", async (status) => {
     const { client, run, round } = await withRound();
     if (status === "failed") {
       await client.replyRounds.send(round.id);
-      await client.replyRounds.finish(round.id, { status: "failed", error: "GitHub said 502" });
+      await finish(client, round.id, { status: "failed", error: "GitHub said 502" });
     }
     const next = await client.runs.saveReplyRound(run.id, roundInput([reply("B2")]));
     expect(next.status).toBe("draft");
@@ -64,11 +81,64 @@ describe("reply rounds", () => {
     ]);
   });
 
-  it("keeps a sending or sent round when a new round comes", async () => {
+  it.each(["sending", "sent"] as const)("keeps a %s round when a new round comes", async (status) => {
     const { client, run, round } = await withRound();
     await client.replyRounds.send(round.id);
+    if (status === "sent") await finish(client, round.id, { status: "sent", posted: allOf(round) });
     await client.runs.saveReplyRound(run.id, roundInput());
-    expect((await client.watches.replyRounds(run.watchId))[1]!.status).toBe("sending");
+    expect((await client.watches.replyRounds(run.watchId))[1]!.status).toBe(status);
+  });
+
+  it("supersedes a round that fails behind a newer round, and keeps its error and postedAt", async () => {
+    const { call, client, run, round } = await withRound();
+    const [b1] = round.replies;
+    await client.replyRounds.send(round.id);
+    const next = await client.runs.saveReplyRound(run.id, roundInput([reply("B2")]));
+    const failed = await finish(client, round.id, { status: "failed", error: "GitHub said 502", posted: [b1!.id] });
+    expect(failed).toMatchObject({ status: "superseded", error: "GitHub said 502" });
+    expect(failed.replies[0]!.postedAt).not.toBeNull();
+    const list = await client.watches.replyRounds(run.watchId);
+    expect(list.map((r) => [r.id, r.status])).toEqual([
+      [next.id, "draft"],
+      [round.id, "superseded"],
+    ]);
+    expect((await call("POST", `/reply-rounds/${round.id}/send`)).status).toBe(409);
+  });
+
+  it("returns 409 for a round of a run that is older than the run of a round of the watch", async () => {
+    const { call, client } = await setup();
+    const first = await agentRun(client);
+    await client.runs.update(first.id, { status: "done" });
+    const second = await client.watches.startRun(first.watchId, { kind: "scoping", prompt: "Scope more." });
+    const round = await client.runs.saveReplyRound(second.id, roundInput());
+    expect((await call("POST", `/runs/${first.id}/reply-rounds`, roundInput())).status).toBe(409);
+    expect((await client.watches.replyRounds(first.watchId)).map((r) => [r.id, r.status])).toEqual([[round.id, "draft"]]);
+  });
+
+  it("returns 409 for a round of an ops run", async () => {
+    const { call } = await setup();
+    const ops = await call("POST", "/ops", { action: "pull" });
+    expect((await call("POST", `/runs/${ops.body.id}/reply-rounds`, roundInput())).status).toBe(409);
+  });
+
+  it.each([
+    ["two replies to one thread", roundInput([reply("B1"), reply("B2", { threadId: "PRRT_B1" })])],
+    ["a thread that is not a review thread", roundInput([reply("B1", { threadId: "T_B1" })])],
+    ["an empty path", roundInput([reply("B1", { path: "" })])],
+    ["an empty label", roundInput([reply("B1", { label: "" })])],
+    ["a blank body that does not resolve", roundInput([reply("B1", { body: "   " })])],
+    ["a short pushSha", { ...roundInput(), pushSha: "def5678" }],
+  ])("returns 400 for a round with %s", async (_, input) => {
+    const { call, run } = await withRound();
+    expect((await call("POST", `/runs/${run.id}/reply-rounds`, input)).status).toBe(400);
+  });
+
+  it("trims the body of a reply, and stores a blank body that resolves as empty", async () => {
+    const { client, run } = await withRound();
+    const round = await client.runs.saveReplyRound(run.id, roundInput([reply("B1", { body: "  Fixed.  " }), reply("N1", { body: "   ", resolve: true })]));
+    expect(round.replies.map((r) => r.body)).toEqual(["Fixed.", ""]);
+    expect((await client.replies.update(round.replies[0]!.id, { body: " Fixed in abc1234. " })).body).toBe("Fixed in abc1234.");
+    expect((await client.replies.update(round.replies[1]!.id, { body: "   " })).body).toBe("");
   });
 
   it("returns 400 for a reply with an empty body that does not resolve, and takes it with resolve", async () => {
@@ -86,7 +156,7 @@ describe("reply rounds", () => {
     const { client, round } = await withRound();
     if (status === "failed") {
       await client.replyRounds.send(round.id);
-      await client.replyRounds.finish(round.id, { status: "failed", error: "GitHub said 502" });
+      await finish(client, round.id, { status: "failed", error: "GitHub said 502" });
     }
     const [first] = round.replies;
     expect(await client.replies.update(first!.id, { body: "Fixed in abc1234." })).toEqual({ ...first, body: "Fixed in abc1234." });
@@ -98,16 +168,21 @@ describe("reply rounds", () => {
     expect((await call("PATCH", `/replies/${round.replies[0]!.id}`, { body: " " })).status).toBe(400);
   });
 
+  it("returns 400 for a change of a reply with no body and no dropped", async () => {
+    const { call, round } = await withRound();
+    expect((await call("PATCH", `/replies/${round.replies[0]!.id}`, {})).status).toBe(400);
+  });
+
   it("returns 409 for a change to a reply of a sending, sent or superseded round, or to a posted reply", async () => {
     const { call, client, run, round } = await withRound();
     const [b1, n1] = round.replies;
     await client.replyRounds.send(round.id);
     expect((await call("PATCH", `/replies/${b1!.id}`, { body: "Other." })).status).toBe(409);
-    await client.replyRounds.finish(round.id, { status: "failed", error: "GitHub said 502", posted: [b1!.id] });
+    await finish(client, round.id, { status: "failed", error: "GitHub said 502", posted: [b1!.id] });
     expect((await call("PATCH", `/replies/${b1!.id}`, { body: "Other." })).status).toBe(409);
     expect((await call("PATCH", `/replies/${n1!.id}`, { body: "Other." })).status).toBe(200);
     await client.replyRounds.send(round.id);
-    await client.replyRounds.finish(round.id, { status: "sent", posted: [n1!.id] });
+    await finish(client, round.id, { status: "sent", posted: [n1!.id] });
     expect((await call("PATCH", `/replies/${n1!.id}`, { body: "Again." })).status).toBe(409);
 
     const next = await client.runs.saveReplyRound(run.id, roundInput());
@@ -119,8 +194,7 @@ describe("reply rounds", () => {
     const { client, run, round } = await withRound();
     if (status === "failed") {
       await client.replyRounds.send(round.id);
-      await client.replyRounds.finish(round.id, { status: "failed", error: "GitHub said 502" });
-      for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+      await finish(client, round.id, { status: "failed", error: "GitHub said 502" });
     }
     const sent = await client.replyRounds.send(round.id);
     expect(sent).toMatchObject({ id: round.id, status: "sending", error: null });
@@ -132,9 +206,9 @@ describe("reply rounds", () => {
     const { call, client, run, round } = await withRound();
     if (status === "superseded") await client.runs.saveReplyRound(run.id, roundInput());
     else await client.replyRounds.send(round.id);
-    if (status === "sent") await client.replyRounds.finish(round.id, { status: "sent" });
+    if (status === "sent") await finish(client, round.id, { status: "sent", posted: allOf(round) });
     expect((await call("POST", `/reply-rounds/${round.id}/send`)).status).toBe(409);
-    expect((await client.wakeups.pending()).filter((w) => w.reason === "send-replies")).toHaveLength(status === "superseded" ? 0 : 1);
+    expect((await client.wakeups.pending()).filter((w) => w.reason === "send-replies")).toHaveLength(status === "sending" ? 1 : 0);
   });
 
   it("returns 400 for a send where each reply that is not posted is dropped", async () => {
@@ -142,7 +216,7 @@ describe("reply rounds", () => {
     const [b1, n1] = round.replies;
     await client.replies.update(n1!.id, { dropped: true });
     await client.replyRounds.send(round.id);
-    await client.replyRounds.finish(round.id, { status: "failed", error: "GitHub said 502", posted: [b1!.id] });
+    await finish(client, round.id, { status: "failed", error: "GitHub said 502", posted: [b1!.id] });
     const res = await call("POST", `/reply-rounds/${round.id}/send`);
     expect(res).toEqual({ status: 400, body: { error: "No reply to send." } });
     expect((await client.watches.replyRounds(round.watchId))[0]!.status).toBe("failed");
@@ -152,7 +226,7 @@ describe("reply rounds", () => {
     const { client, round } = await withRound();
     const [b1, n1] = round.replies;
     await client.replyRounds.send(round.id);
-    const failed = await client.replyRounds.finish(round.id, { status: "failed", error: "GitHub said 502", posted: [b1!.id] });
+    const failed = await finish(client, round.id, { status: "failed", error: "GitHub said 502", posted: [b1!.id] });
     expect(failed).toMatchObject({ status: "failed", error: "GitHub said 502" });
     expect(failed.replies.map((r) => r.id)).toEqual([b1!.id, n1!.id]);
     expect(failed.replies[0]!.postedAt).not.toBeNull();
@@ -160,7 +234,7 @@ describe("reply rounds", () => {
 
     // A send clears the error. A second post of a reply keeps its first postedAt.
     expect((await client.replyRounds.send(round.id)).error).toBeNull();
-    const sent = await client.replyRounds.finish(round.id, { status: "sent", posted: [b1!.id, n1!.id] });
+    const sent = await finish(client, round.id, { status: "sent", posted: [b1!.id, n1!.id] });
     expect(sent.status).toBe("sent");
     expect(sent.replies[0]!.postedAt).toBe(failed.replies[0]!.postedAt);
     expect(sent.replies[1]!.postedAt).not.toBeNull();
@@ -168,11 +242,76 @@ describe("reply rounds", () => {
 
   it("returns 409 for the end of a send of a round that is not sending, and 400 for a reply of another round", async () => {
     const { call, client, run, round } = await withRound();
-    expect((await call("PATCH", `/reply-rounds/${round.id}`, { status: "sent" })).status).toBe(409);
+    expect((await call("PATCH", `/reply-rounds/${round.id}`, { status: "sent", wakeupId: "w1" })).status).toBe(409);
     const other = await client.runs.saveReplyRound(run.id, roundInput());
     await client.replyRounds.send(other.id);
-    expect((await call("PATCH", `/reply-rounds/${other.id}`, { status: "sent", posted: [round.replies[0]!.id] })).status).toBe(400);
+    const wakeupId = (await sendWakeup(client, other.id)).id;
+    const res = await call("PATCH", `/reply-rounds/${other.id}`, { status: "sent", wakeupId, posted: [round.replies[0]!.id] });
+    expect(res.status).toBe(400);
     expect((await client.watches.replyRounds(run.watchId))[0]!.status).toBe("sending");
+  });
+
+  it("acks the send-replies wakeup at the end of a send, and returns 409 for a wakeup that is acked", async () => {
+    const { call, client, round } = await withRound();
+    await client.replyRounds.send(round.id);
+    const first = await sendWakeup(client, round.id);
+    await client.replyRounds.finish(round.id, { status: "failed", error: "GitHub said 502", wakeupId: first.id });
+    await client.replyRounds.send(round.id);
+    const pending = (await client.wakeups.pending()).filter((w) => w.reason === "send-replies");
+    expect(pending).toEqual([expect.objectContaining({ refId: round.id })]);
+    expect(pending[0]!.id).not.toBe(first.id);
+    const res = await call("PATCH", `/reply-rounds/${round.id}`, { status: "sent", wakeupId: first.id, posted: allOf(round) });
+    expect(res.status).toBe(409);
+    expect((await client.watches.replyRounds(round.watchId))[0]!.status).toBe("sending");
+  });
+
+  it("returns 409 for the end of a send with the wakeup of another round", async () => {
+    const { call, client, run, round } = await withRound();
+    await client.replyRounds.send(round.id);
+    const other = await client.runs.saveReplyRound(run.id, roundInput());
+    await client.replyRounds.send(other.id);
+    const wakeupId = (await sendWakeup(client, other.id)).id;
+    expect((await call("PATCH", `/reply-rounds/${round.id}`, { status: "sent", wakeupId, posted: allOf(round) })).status).toBe(409);
+  });
+
+  it("returns 400 for a sent round with a reply that is not dropped and not posted, and keeps it sending", async () => {
+    const { call, client, round } = await withRound();
+    const [b1, n1] = round.replies;
+    await client.replyRounds.send(round.id);
+    const wakeupId = (await sendWakeup(client, round.id)).id;
+    const res = await call("PATCH", `/reply-rounds/${round.id}`, { status: "sent", wakeupId, posted: [b1!.id] });
+    expect(res.status).toBe(400);
+    const [kept] = await client.watches.replyRounds(round.watchId);
+    expect(kept).toMatchObject({ status: "sending" });
+    expect(kept!.replies.map((r) => r.postedAt)).toEqual([null, null]);
+    expect((await sendWakeup(client, round.id)).id).toBe(wakeupId);
+    // A dropped reply needs no post.
+    await finish(client, round.id, { status: "failed", error: "GitHub said 502" });
+    await client.replies.update(n1!.id, { dropped: true });
+    await client.replyRounds.send(round.id);
+    expect((await finish(client, round.id, { status: "sent", posted: [b1!.id] })).status).toBe("sent");
+  });
+
+  it("returns 400 for a failed round with no error, and keeps it sending", async () => {
+    const { call, client, round } = await withRound();
+    await client.replyRounds.send(round.id);
+    const wakeupId = (await sendWakeup(client, round.id)).id;
+    expect((await call("PATCH", `/reply-rounds/${round.id}`, { status: "failed", wakeupId })).status).toBe(400);
+    expect((await call("PATCH", `/reply-rounds/${round.id}`, { status: "failed", wakeupId, error: " " })).status).toBe(400);
+    expect((await client.watches.replyRounds(round.watchId))[0]!.status).toBe("sending");
+  });
+
+  it("returns 400 for a posted reply that is dropped, and keeps its postedAt null", async () => {
+    const { call, client, round } = await withRound();
+    const [, n1] = round.replies;
+    await client.replies.update(n1!.id, { dropped: true });
+    await client.replyRounds.send(round.id);
+    const wakeupId = (await sendWakeup(client, round.id)).id;
+    const res = await call("PATCH", `/reply-rounds/${round.id}`, { status: "failed", error: "GitHub said 502", wakeupId, posted: [n1!.id] });
+    expect(res.status).toBe(400);
+    const [kept] = await client.watches.replyRounds(round.watchId);
+    expect(kept).toMatchObject({ status: "sending" });
+    expect(kept!.replies[1]!.postedAt).toBeNull();
   });
 
   it("sends a change of reply_rounds and replies for each change of a round", async () => {
@@ -185,6 +324,9 @@ describe("reply rounds", () => {
     await client.replies.update(round.replies[0]!.id, { dropped: true });
     await vi.waitFor(() => expect(topics).toContain("replies"));
     await client.replyRounds.send(round.id);
+    await vi.waitFor(() => expect(topics).toContain("reply_rounds"));
+    topics.clear();
+    await finish(client, round.id, { status: "sent", posted: [round.replies[1]!.id] });
     await vi.waitFor(() => expect(topics).toContain("reply_rounds"));
   });
 });

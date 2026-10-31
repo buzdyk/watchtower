@@ -13,6 +13,8 @@ export const IssueKey = z.string().regex(/^[A-Z]+-\d+$/, "Linear issue key, for 
 // The key of a blocker. The blocker can be in a team that Watch Tower does not store, and the key of
 // such a team can have a digit, for example AB2-3. Only an IssueKey has an issue page.
 export const BlockerKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "Linear issue key, for example AB2-3");
+// A full git commit hash.
+export const Sha = z.string().regex(/^[0-9a-f]{40}$/, "a full git commit hash");
 // The largest value of an integer column of the store (a Postgres integer has 32 bits).
 export const INT4_MAX = 2_147_483_647;
 
@@ -312,19 +314,20 @@ export const CreateReview = z.object({
 
 // The draft replies of an answer run: one for each GitHub review thread that the run worked. The user reads,
 // edits and sends them from the web app. A new round of the watch supersedes its round in draft or failed.
-// sending: a send-replies wakeup waits for the runner, or the runner posts the replies.
+// sending: a send-replies wakeup waits for the runner, or the runner posts the replies. A send that fails
+// behind a newer round of the watch makes the round superseded, not failed.
 export const ReplyRoundStatus = z.enum(["draft", "sending", "sent", "failed", "superseded"]);
 
 export const Reply = z.object({
   id: Id,
   roundId: Id,
   // The node ID of the GitHub review thread (PRRT_…).
-  threadId: z.string().min(1),
+  threadId: z.string().regex(/^PRRT_/, "the node ID of a GitHub review thread, PRRT_…"),
   // The PR of the thread: this PR, its base PR or another open PR.
   pr: Review.shape.pr,
-  path: z.string().nullable(),
+  path: z.string().min(1).nullable(),
   // The label of the reviewer, for example "B1".
-  label: z.string().nullable(),
+  label: z.string().min(1).nullable(),
   triage: Triage,
   // "" only when resolve is true: a bundled nit.
   body: z.string(),
@@ -342,7 +345,7 @@ export const ReplyRound = z.object({
   // The pinned PR head at the pull of the round.
   headSha: Review.shape.headSha,
   // The HEAD of the worktree when the run saved the drafts.
-  pushSha: Review.shape.headSha,
+  pushSha: Sha,
   status: ReplyRoundStatus,
   error: z.string().nullable(),
   replies: z.array(Reply),
@@ -353,32 +356,42 @@ export const CreateReply = z
   .object({
     threadId: Reply.shape.threadId,
     pr: Reply.shape.pr,
-    path: z.string().nullable().default(null),
-    label: z.string().nullable().default(null),
+    path: Reply.shape.path.default(null),
+    label: Reply.shape.label.default(null),
     triage: Triage,
-    body: z.string(),
+    body: z.string().trim(),
     resolve: z.boolean().default(false),
   })
-  .refine((r) => r.body.trim() !== "" || r.resolve, { message: "a reply needs a body, or resolve", path: ["body"] });
+  .refine((r) => r.body !== "" || r.resolve, { message: "a reply needs a body, or resolve", path: ["body"] });
 
 export const CreateReplyRound = z.object({
   repo: ReplyRound.shape.repo,
   pr: ReplyRound.shape.pr,
   headSha: ReplyRound.shape.headSha,
   pushSha: ReplyRound.shape.pushSha,
-  replies: z.array(CreateReply).min(1),
+  // One reply for each thread.
+  replies: z
+    .array(CreateReply)
+    .min(1)
+    .refine((replies) => new Set(replies.map((r) => r.threadId)).size === replies.length, "one reply for each thread"),
 });
 
 // The user edits a reply of a round in draft or failed that is not posted.
-export const UpdateReply = z.object({ body: z.string().optional(), dropped: z.boolean().optional() });
+export const UpdateReply = z
+  .object({ body: z.string().trim().optional(), dropped: z.boolean().optional() })
+  .refine((r) => r.body !== undefined || r.dropped !== undefined, "a change needs body or dropped");
 
-// The runner ends the send of a round in sending. posted: the replies that it posted. A failed round keeps its
-// replies, so a later send posts only the replies that are not posted.
-export const FinishReplyRound = z.object({
-  status: z.enum(["sent", "failed"]),
-  error: z.string().trim().min(1).optional(),
-  posted: z.array(Id).default([]),
-});
+// The runner ends the send of a round in sending, and acks wakeupId, the send-replies wakeup of the send.
+// posted: the replies that it posted. A sent round has each reply posted or dropped. A failed round needs an
+// error and keeps its replies, so a later send posts only the replies that are not posted.
+export const FinishReplyRound = z
+  .object({
+    wakeupId: Id,
+    status: z.enum(["sent", "failed"]),
+    error: z.string().trim().min(1).optional(),
+    posted: z.array(Id).default([]),
+  })
+  .refine((f) => f.status !== "failed" || f.error !== undefined, { message: "a failed round needs an error", path: ["error"] });
 
 // --- Wakeups -----------------------------------------------------------------
 
@@ -500,8 +513,6 @@ export const OpsAction = z.enum(["runner", "pull", "up"]);
 export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "chat", "ops"]);
 // The kinds that the web app, the CLI and the runner start. Not ops: only POST /ops makes an ops run.
 export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "chat"]);
-// A full git commit hash.
-export const Sha = z.string().regex(/^[0-9a-f]{40}$/, "a full git commit hash");
 
 // waiting: the agent asked a question and waits for the answer.
 // interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted

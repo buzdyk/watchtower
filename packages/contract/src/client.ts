@@ -340,7 +340,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // report has a running service. Newest report first.
       stacks: () => call("GET", "/runs/stacks", z.array(s.Run)),
       // The draft replies of an answer run, as a draft round of the watch of the run. The round of the watch
-      // in draft or failed becomes superseded.
+      // in draft or failed becomes superseded. 409 for an ops run, and for a run older than the run of a round
+      // of the watch.
       saveReplyRound: (runId: string, input: s.CreateReplyRound) =>
         call("POST", `/runs/${id(runId)}/reply-rounds`, s.ReplyRound, input),
     },
@@ -352,8 +353,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // The user sends a round in draft or failed: it is sending, with a send-replies wakeup. 409 in another
       // status. 400 when each reply that is not posted is dropped.
       send: (roundId: string) => call("POST", `/reply-rounds/${id(roundId)}/send`, s.ReplyRound),
-      // The runner ends the send of a round in sending: sent or failed, and the replies that it posted.
-      // 409 when the round is not sending.
+      // The runner ends the send of a round in sending: sent or failed, and the replies that it posted. It acks
+      // wakeupId, the send-replies wakeup of the send. 409 when the round is not sending, or the wakeup is acked.
       finish: (roundId: string, input: s.FinishReplyRound) =>
         call("PATCH", `/reply-rounds/${id(roundId)}`, s.ReplyRound, input),
     },

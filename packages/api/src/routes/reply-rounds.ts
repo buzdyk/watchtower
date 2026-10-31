@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   CreateReplyRound,
@@ -10,7 +10,7 @@ import {
   UpdateReply,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { fields, replies, replyRounds, type Row } from "../db/schema.ts";
+import { fields, replies, replyRounds, type Row, runs, wakeups } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody } from "../http.ts";
 import { addWakeup } from "./wakeups.ts";
 
@@ -54,12 +54,30 @@ export async function listReplyRounds(store: Reader, watchId: string): Promise<R
   return withReplies(store, rows);
 }
 
+// The ID of the newest of the run and the runs with a round of the watch of the run.
+async function newestRoundRun(store: Reader, run: { id: string; watchId: string }): Promise<string | undefined> {
+  const withRound = store.select({ runId: replyRounds.runId }).from(replyRounds).where(eq(replyRounds.watchId, run.watchId));
+  const row = await first(
+    store
+      .select({ id: runs.id })
+      .from(runs)
+      .where(or(eq(runs.id, run.id), inArray(runs.id, withRound)))
+      .orderBy(desc(runs.createdAt), desc(runs.seq))
+      .limit(1),
+  );
+  return row?.id;
+}
+
 // A draft round of the watch of the run. The round of the watch in draft or failed becomes superseded.
+// 409 for an ops run, and for a run that is older than the run of a round of the watch: an old run does not
+// supersede the replies of a newer run.
 export async function addReplyRound(
   tx: Store,
-  run: { id: string; watchId: string },
+  run: { id: string; watchId: string; kind: string | null },
   { replies: input, ...round }: ReturnType<typeof CreateReplyRound.parse>,
 ): Promise<ReplyRound> {
+  if (run.kind === "ops") throw conflict("an ops run has no reply rounds");
+  if ((await newestRoundRun(tx, run)) !== run.id) throw conflict("a newer run of the watch has a reply round");
   await tx
     .update(replyRounds)
     .set({ status: "superseded" })
@@ -90,7 +108,7 @@ export function replyRoutes(db: Api) {
       if (!reply) throw notFound("reply");
       if (!OPEN.includes(reply.roundStatus)) throw conflict(`the round of the reply is ${reply.roundStatus}`);
       if (reply.postedAt !== null) throw conflict("the reply is posted");
-      if (input.body !== undefined && input.body.trim() === "" && !reply.resolve) {
+      if (input.body === "" && !reply.resolve) {
         throw new HttpError(400, { error: "a reply needs a body, or resolve" });
       }
       const [row] = await tx.update(replies).set(input).where(eq(replies.id, reply.id)).returning(fields(replies));
@@ -121,28 +139,55 @@ export function replyRoundRoutes(db: Api) {
       });
       return c.json(round satisfies ReplyRound);
     })
-    // The runner ends the send of the round. A failed round keeps its replies.
+    // The runner ends the send of the round, and acks its send-replies wakeup. A failed round keeps its
+    // replies. A failed round behind a newer round of the watch is superseded: the user sends the newer round.
     .patch("/:id", async (c) => {
       const input = await readBody(c, FinishReplyRound);
       const round = await db.write(async (tx) => {
         const round = await requireRound(tx, c.req.param("id"));
         if (round.status !== "sending") throw conflict(`the reply round is ${round.status}`);
-        if (input.posted.length > 0) {
-          const own = await tx
-            .select({ id: replies.id })
-            .from(replies)
-            .where(and(eq(replies.roundId, round.id), inArray(replies.id, input.posted)));
-          if (own.length !== new Set(input.posted).size) {
-            throw new HttpError(400, { error: "posted names a reply that is not in the round" });
-          }
+        const own = await tx
+          .select({ id: replies.id, dropped: replies.dropped, postedAt: replies.postedAt })
+          .from(replies)
+          .where(eq(replies.roundId, round.id));
+        const posted = new Set(input.posted);
+        const named = own.filter((r) => posted.has(r.id));
+        if (named.length !== posted.size) throw new HttpError(400, { error: "posted names a reply that is not in the round" });
+        if (named.some((r) => r.dropped)) throw new HttpError(400, { error: "posted names a dropped reply" });
+        if (input.status === "sent" && own.some((r) => !r.dropped && r.postedAt === null && !posted.has(r.id))) {
+          throw new HttpError(400, { error: "a sent round needs each reply that is not dropped posted" });
+        }
+        const [acked] = await tx
+          .update(wakeups)
+          .set({ ackedAt: now() })
+          .where(
+            and(
+              eq(wakeups.id, input.wakeupId),
+              eq(wakeups.reason, "send-replies"),
+              eq(wakeups.refId, round.id),
+              isNull(wakeups.ackedAt),
+            ),
+          )
+          .returning({ id: wakeups.id });
+        if (!acked) throw conflict("the send of the wakeup already ended");
+        if (posted.size > 0) {
           await tx
             .update(replies)
             .set({ postedAt: now() })
-            .where(and(eq(replies.roundId, round.id), inArray(replies.id, input.posted), isNull(replies.postedAt)));
+            .where(and(eq(replies.roundId, round.id), inArray(replies.id, [...posted]), isNull(replies.postedAt)));
         }
+        const newest = await first(
+          tx
+            .select({ id: replyRounds.id })
+            .from(replyRounds)
+            .where(eq(replyRounds.watchId, round.watchId))
+            .orderBy(desc(replyRounds.createdAt), desc(replyRounds.seq))
+            .limit(1),
+        );
+        const failed = newest?.id === round.id ? "failed" : "superseded";
         await tx
           .update(replyRounds)
-          .set({ status: input.status, error: input.status === "failed" ? (input.error ?? null) : null })
+          .set(input.status === "sent" ? { status: "sent", error: null } : { status: failed, error: input.error! })
           .where(eq(replyRounds.id, round.id));
         return getRound(tx, round.id);
       });

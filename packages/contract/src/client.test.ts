@@ -376,7 +376,7 @@ describe("reply rounds", () => {
     repo: "buzdyk/rental-ledger",
     pr: 7,
     headSha: "abc1234",
-    pushSha: "def5678",
+    pushSha: "def5678def5678def5678def5678def5678def56",
     status: "draft",
     error: null,
     replies: [reply],
@@ -414,7 +414,7 @@ describe("reply rounds", () => {
 
   it("ends the send of a round", async () => {
     const { fetch, api } = client(200, { ...round, status: "failed", error: "GitHub said 502" });
-    const input = { status: "failed" as const, error: "GitHub said 502", posted: ["rp1"] };
+    const input = { wakeupId: "wk1", status: "failed" as const, error: "GitHub said 502", posted: ["rp1"] };
     expect(await api.replyRounds.finish("rr1", input)).toMatchObject({ status: "failed", error: "GitHub said 502" });
     expect(call(fetch)).toEqual({ url: "http://api/reply-rounds/rr1", method: "PATCH", body: input });
   });
