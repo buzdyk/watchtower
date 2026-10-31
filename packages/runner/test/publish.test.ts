@@ -1358,4 +1358,14 @@ describe("publishedIssues", () => {
     const docs = [doc("WT-13", { blockedBy: ["WT-14"] }), doc("WT-14", { blockedBy: ["WT-13"] }), doc("WT-15")];
     expect(publishedIssues(draft({ docs }))).toEqual(["WT-15", "WT-13", "WT-14"]);
   });
+
+  it("puts an issue that a cycle blocks after the cycle, and starts the cycle with its first doc", () => {
+    // The first doc is blocked by the third. The second and the third block each other.
+    const docs = [
+      doc("WT-16", { blockedBy: ["WT-14"] }),
+      doc("WT-13", { blockedBy: ["WT-14"] }),
+      doc("WT-14", { blockedBy: ["WT-13"] }),
+    ];
+    expect(publishedIssues(draft({ docs }))).toEqual(["WT-13", "WT-14", "WT-16"]);
+  });
 });

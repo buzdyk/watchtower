@@ -243,7 +243,8 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
 // The issues that the publish of the draft gave a spec, for the dev runs after the publish: the children in
 // blocked-by order, so that a blocker comes before the issues that it blocks. The order takes the blockedBy of the
 // docs and the blockers in Linear, by key: Linear can have a relation that the draft does not have. With no such
-// child, the root alone. A cancel is not a published issue. A cycle keeps the order of the docs for the issues in it.
+// child, the root alone. A cancel is not a published issue. In a cycle, the doc of the cycle that comes first in the
+// docs goes first. An issue that the cycle blocks still comes after its blocker.
 export function publishedIssues(draft: ScopingDraft, blockers: ReadonlyMap<string, readonly string[]> = new Map()): string[] {
   const docs = draft.docs.filter((d) => d.action !== "cancel");
   const keyOf = (d: DraftDoc) => d.linearKey ?? d.ref;
@@ -258,11 +259,26 @@ export function publishedIssues(draft: ScopingDraft, blockers: ReadonlyMap<strin
   while (left.length) {
     const placed = new Set(out);
     const ready = left.filter((d) => blockersOf(d).every((k) => placed.has(k)));
-    const next = ready.length ? ready : left;
+    const next = ready.length ? ready : [inCycle(left, placed)];
     out.push(...next.map(keyOf));
     left = left.filter((d) => !next.includes(d));
   }
   return out;
+
+  // When no doc is ready, each doc that is left has a blocker that is left. A walk along those blockers comes back
+  // to a doc that it passed: that part of the walk is a cycle. Gives the doc of the cycle that comes first in the
+  // docs.
+  function inCycle(left: DraftDoc[], placed: ReadonlySet<string>): DraftDoc {
+    const byKey = new Map(left.map((d) => [keyOf(d), d]));
+    const walk: DraftDoc[] = [];
+    let at = left[0]!;
+    while (!walk.includes(at)) {
+      walk.push(at);
+      at = byKey.get(blockersOf(at).find((k) => !placed.has(k))!)!;
+    }
+    const cycle = walk.slice(walk.indexOf(at));
+    return left.find((d) => cycle.includes(d))!;
+  }
 }
 
 // The first message of the agent after a publish found changes in Linear: the issues as Linear has
