@@ -32,8 +32,8 @@ export function RunCard({ run }: RunCardProps) {
   );
 }
 
-// The blockers that hold a queued dev run. The runner claims the run when fewer than two of them are open
-// with a branch. Null for a run that is not held.
+// The blockers that hold a queued dev run. The runner claims the run when no open blocker has an active dev run
+// and no branch on origin, and fewer than two open blockers have a branch. Null for a run that is not held.
 export function HeldBy({ run }: { run: Run }) {
   if (run.status !== "queued" || run.heldBy.length === 0) return null;
   return (

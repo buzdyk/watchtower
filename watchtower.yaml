@@ -14,3 +14,30 @@ merge_main: conflicts
 #           queues the handoff run of a PR that has none, when its dev run ended done.
 #   manual: the runner queues no handoff run.
 handoff_after_dev: auto
+
+# Whether the runner queues the dev runs when the publish of a scoping run ends it done (ADR 0020).
+#   auto:   a dev run for each published issue in Todo: the root of a single issue, or each child of an epic in
+#           blocked-by order. A queued dev run waits while an open blocker has an active dev run and no branch
+#           on origin.
+#   manual: the runner queues no dev run. The user starts each one.
+dev_after_scoping: manual
+
+# Whether the runner merges a PR that passes the merge rule (ADR 0021). Agents never merge.
+#   never: the runner merges no PR. A person merges each PR.
+#   rules: the runner merges a PR when the merge rule gives merge.
+# WT-613 builds the merge. Until then, the runner merges no PR with either value.
+auto_merge: never
+
+# The globs of the paths that hold a PR from a merge by the runner. A PR that touches one of them waits for a
+# person to merge it. A glob is a path from the root of WATCHTOWER_REPO, with **, * and ? only. ** matches
+# each path under a directory. This list replaces the default list. The paths below are paths of the
+# watchtower repo: for another WATCHTOWER_REPO, change them.
+merge_hold_paths:
+  - docs/adrs/**
+  - .github/**
+  - .devcontainer/**
+  - watchtower.yaml
+  - packages/api/drizzle/**
+  - packages/contract/src/merge.ts
+  - packages/runner/src/gate.ts
+  - packages/runner/src/config.ts

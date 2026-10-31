@@ -14,13 +14,55 @@ export type MergeMain = (typeof MERGE_MAIN)[number];
 export const HANDOFF_AFTER_DEV = ["auto", "manual"] as const;
 export type HandoffAfterDev = (typeof HANDOFF_AFTER_DEV)[number];
 
-export type Config = { mergeMain: MergeMain; handoffAfterDev: HandoffAfterDev };
+// Whether the runner queues a dev run for each published issue in Todo when the publish of a scoping run ends it
+// done. auto: the runner queues them. manual: the user starts each dev run.
+export const DEV_AFTER_SCOPING = ["auto", "manual"] as const;
+export type DevAfterScoping = (typeof DEV_AFTER_SCOPING)[number];
 
-export const DEFAULT_CONFIG: Config = { mergeMain: "conflicts", handoffAfterDev: "auto" };
+// Whether the runner merges a PR that passes the merge rule (mergeVerdict in the contract, ADR 0021).
+// never: the runner merges no PR. rules: the runner merges a PR when the rule gives merge. WT-613 builds the
+// merge: until then, the runner merges no PR with either value.
+export const AUTO_MERGE = ["never", "rules"] as const;
+export type AutoMerge = (typeof AUTO_MERGE)[number];
 
-// The values of each setting of watchtower.yaml.
-const SETTINGS = { merge_main: MERGE_MAIN, handoff_after_dev: HANDOFF_AFTER_DEV } as const;
-export type Setting = keyof typeof SETTINGS;
+export type Config = {
+  mergeMain: MergeMain;
+  handoffAfterDev: HandoffAfterDev;
+  devAfterScoping: DevAfterScoping;
+  autoMerge: AutoMerge;
+  mergeHoldPaths: string[];
+};
+
+// The globs of the paths that hold a PR from a merge by the runner: a person merges it. They include the merge
+// rule, the push gate and this config: a change to them goes to a person. They are paths of the watchtower repo: a
+// runner with another target repo sets merge_hold_paths.
+export const DEFAULT_MERGE_HOLD_PATHS: readonly string[] = [
+  "docs/adrs/**",
+  ".github/**",
+  ".devcontainer/**",
+  "watchtower.yaml",
+  "packages/api/drizzle/**",
+  "packages/contract/src/merge.ts",
+  "packages/runner/src/gate.ts",
+  "packages/runner/src/config.ts",
+];
+
+export const DEFAULT_CONFIG: Config = {
+  mergeMain: "conflicts",
+  handoffAfterDev: "auto",
+  devAfterScoping: "manual",
+  autoMerge: "never",
+  mergeHoldPaths: [...DEFAULT_MERGE_HOLD_PATHS],
+};
+
+// The values of each setting of watchtower.yaml that takes one of a list of values.
+const SETTINGS = {
+  merge_main: MERGE_MAIN,
+  handoff_after_dev: HANDOFF_AFTER_DEV,
+  dev_after_scoping: DEV_AFTER_SCOPING,
+  auto_merge: AUTO_MERGE,
+} as const;
+export type Setting = keyof typeof SETTINGS | "merge_hold_paths";
 
 // The config and the settings that the file sets. read is false when the file does not exist.
 export type LoadedConfig = { config: Config; read: boolean; set: Setting[] };
@@ -49,6 +91,9 @@ export function configLog({ config, read, set }: LoadedConfig, path = CONFIG_PAT
   return [
     `merge_main: ${config.mergeMain} (${source("merge_main")})`,
     `handoff_after_dev: ${config.handoffAfterDev} (${source("handoff_after_dev")})`,
+    `dev_after_scoping: ${config.devAfterScoping} (${source("dev_after_scoping")})`,
+    `auto_merge: ${config.autoMerge} (${source("auto_merge")})`,
+    `merge_hold_paths: ${config.mergeHoldPaths.length > 0 ? config.mergeHoldPaths.join(", ") : "none"} (${source("merge_hold_paths")})`,
   ];
 }
 
@@ -61,14 +106,29 @@ export function parseConfig(text: string, path = "watchtower.yaml"): { config: C
     throw new Error(`${path}: ${(err as Error).message}`);
   }
   if (typeof doc !== "object" || Array.isArray(doc)) throw new Error(`${path} must be a map of settings.`);
-  const config = { ...DEFAULT_CONFIG };
+  const config = { ...DEFAULT_CONFIG, mergeHoldPaths: [...DEFAULT_CONFIG.mergeHoldPaths] };
   const set: Setting[] = [];
   for (const [key, value] of Object.entries(doc as Record<string, unknown>)) {
+    if (key === "merge_hold_paths") {
+      if (!Array.isArray(value) || !value.every((glob) => typeof glob === "string" && glob.length > 0)) {
+        throw new Error(`${path}: merge_hold_paths must be a list of globs.`);
+      }
+      // globRegex knows only **, * and ?, over a path relative to the repo root.
+      const bad = value.find((glob: string) => /^\.?\/|\/$|^\s|\s$|[{}[\]!\\]/.test(glob));
+      if (bad !== undefined) {
+        throw new Error(`${path}: merge_hold_paths glob ${bad} is not supported. Use **, * and ? in a path from the repo root.`);
+      }
+      config.mergeHoldPaths = value;
+      set.push(key);
+      continue;
+    }
     if (!Object.hasOwn(SETTINGS, key)) throw new Error(`${path}: unknown setting ${key}.`);
     const values: readonly string[] = SETTINGS[key as keyof typeof SETTINGS];
     if (!values.includes(value as string)) throw new Error(`${path}: ${key} must be one of ${values.join(", ")}.`);
     if (key === "merge_main") config.mergeMain = value as MergeMain;
-    else config.handoffAfterDev = value as HandoffAfterDev;
+    else if (key === "handoff_after_dev") config.handoffAfterDev = value as HandoffAfterDev;
+    else if (key === "dev_after_scoping") config.devAfterScoping = value as DevAfterScoping;
+    else config.autoMerge = value as AutoMerge;
     set.push(key as Setting);
   }
   return { config, set };

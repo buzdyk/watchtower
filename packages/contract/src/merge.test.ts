@@ -1,0 +1,187 @@
+import { describe, expect, it } from "vitest";
+import { globRegex, type MergeInput, mergeVerdict } from "./merge.ts";
+import type { Review } from "./schemas.ts";
+
+const HEAD = "a".repeat(40);
+const ID = "00000000-0000-4000-8000-000000000000";
+const AT = "2026-10-31T00:00:00.000Z";
+const HOLD_PATHS = [
+  "docs/adrs/**",
+  ".github/**",
+  ".devcontainer/**",
+  "watchtower.yaml",
+  "packages/api/drizzle/**",
+  "packages/contract/src/merge.ts",
+  "packages/runner/src/gate.ts",
+  "packages/runner/src/config.ts",
+];
+
+type Finding = Review["findings"][number];
+
+function finding(label: string, severity: Finding["severity"], status: Finding["status"]): Finding {
+  return { id: ID, reviewId: ID, label, severity, path: "a.ts", line: 1, endLine: null, side: "RIGHT", scenario: "s", fix: "f", pinningTest: null, status, answers: [], verdicts: [], createdAt: AT };
+}
+
+function round(over: Partial<Review> = {}): Review {
+  return { id: ID, repo: "o/r", pr: 1, headSha: HEAD, reviewerRunId: ID, coversSha: HEAD, findings: [], createdAt: AT, ...over };
+}
+
+// An input that passes each row: only autoMerge decides.
+function input(over: Partial<Omit<MergeInput, "pr">> & { pr?: Partial<MergeInput["pr"]> } = {}): MergeInput {
+  const { pr, ...rest } = over;
+  return {
+    checks: [{ name: "test", conclusion: "success" }],
+    round: round(),
+    files: ["packages/runner/src/runner.ts"],
+    openQuestions: 0,
+    config: { autoMerge: "rules", holdPaths: HOLD_PATHS },
+    ...rest,
+    pr: { base: "main", draft: false, state: "OPEN", headSha: HEAD, mergeable: true, ...pr },
+  };
+}
+
+describe("mergeVerdict", () => {
+  it("holds a PR that is not open", () => {
+    expect(mergeVerdict(input({ pr: { state: "CLOSED" } }))).toEqual({ decision: "hold", reasons: ["the PR is closed"] });
+    expect(mergeVerdict(input({ pr: { state: "MERGED" } }))).toEqual({ decision: "hold", reasons: ["the PR is merged"] });
+  });
+
+  it("holds a draft", () => {
+    expect(mergeVerdict(input({ pr: { draft: true } }))).toEqual({ decision: "hold", reasons: ["the PR is a draft"] });
+  });
+
+  it("holds a PR whose base is not main", () => {
+    expect(mergeVerdict(input({ pr: { base: "release" } }))).toEqual({ decision: "hold", reasons: ["the base is release, not main"] });
+  });
+
+  it("holds a PR that touches a hold path, and names the files", () => {
+    const files = ["docs/adrs/0020-x.md", "src/a.ts", ".github/workflows/ci.yml", "watchtower.yaml", "packages/api/drizzle/0001.sql"];
+    expect(mergeVerdict(input({ files }))).toEqual({
+      decision: "hold",
+      reasons: ["the PR touches hold paths: docs/adrs/0020-x.md, .github/workflows/ci.yml, watchtower.yaml, packages/api/drizzle/0001.sql"],
+    });
+    expect(mergeVerdict(input({ files: ["docs/watchtower.yaml", "docs/adrs.md"] })).decision).toBe("merge");
+  });
+
+  it("holds a PR that touches no files, and a PR whose files are not known", () => {
+    expect(mergeVerdict(input({ files: [] }))).toEqual({ decision: "hold", reasons: ["the PR touches no files"] });
+    expect(mergeVerdict(input({ files: null as unknown as string[] }))).toEqual({ decision: "hold", reasons: ["the files of the PR are not known: null"] });
+    expect(mergeVerdict(input({ files: "a.ts" as unknown as string[] }))).toEqual({ decision: "hold", reasons: ["the files of the PR are not known: a.ts"] });
+    expect(mergeVerdict(input({ files: [3] as unknown as string[] }))).toEqual({ decision: "hold", reasons: ["the files of the PR are not known: 3"] });
+  });
+
+  it("holds a PR with no checks", () => {
+    expect(mergeVerdict(input({ checks: [] }))).toEqual({ decision: "hold", reasons: ["the PR has no checks"] });
+  });
+
+  it("holds a PR with a failed check, and names the checks", () => {
+    const checks: MergeInput["checks"] = [
+      { name: "lint", conclusion: "neutral" },
+      { name: "e2e", conclusion: "skipped" },
+      { name: "test", conclusion: "failure" },
+      { name: "build", conclusion: "timed_out" },
+    ];
+    expect(mergeVerdict(input({ checks }))).toEqual({ decision: "hold", reasons: ["checks failed: test (failure), build (timed_out)"] });
+    for (const conclusion of ["cancelled", "action_required"] as const) {
+      expect(mergeVerdict(input({ checks: [{ name: "test", conclusion }] })).decision).toBe("hold");
+    }
+    expect(mergeVerdict(input({ checks: [{ name: "test", conclusion: "stale" }] }))).toEqual({ decision: "hold", reasons: ["checks failed: test (stale)"] });
+  });
+
+  it("waits on a pending check", () => {
+    const checks: MergeInput["checks"] = [{ name: "lint", conclusion: "success" }, { name: "test", conclusion: null }];
+    expect(mergeVerdict(input({ checks }))).toEqual({ decision: "wait", reasons: ["checks pending: test"] });
+  });
+
+  it("holds a PR with conflicts", () => {
+    expect(mergeVerdict(input({ pr: { mergeable: false } }))).toEqual({ decision: "hold", reasons: ["the PR has conflicts"] });
+  });
+
+  it("waits while GitHub computes mergeable", () => {
+    expect(mergeVerdict(input({ pr: { mergeable: null } }))).toEqual({ decision: "wait", reasons: ["GitHub still computes whether the PR is mergeable"] });
+  });
+
+  it("waits with no round, or a round that is not closed", () => {
+    expect(mergeVerdict(input({ round: null }))).toEqual({ decision: "wait", reasons: ["the PR has no review round"] });
+    expect(mergeVerdict(input({ round: round({ coversSha: null }) }))).toEqual({ decision: "wait", reasons: ["the review round is not closed"] });
+  });
+
+  it("holds after a push after the review", () => {
+    const covers = "b".repeat(40);
+    expect(mergeVerdict(input({ round: round({ coversSha: covers }) }))).toEqual({
+      decision: "hold",
+      reasons: [`a push after the review: the round covers ${covers}, the head is ${HEAD}`],
+    });
+  });
+
+  it("holds on a blocking finding that is not accepted", () => {
+    const findings = [finding("B1", "blocking", "open"), finding("B2", "blocking", "answered"), finding("B3", "blocking", "accepted")];
+    expect(mergeVerdict(input({ round: round({ findings }) }))).toEqual({ decision: "hold", reasons: ["blocking findings not accepted: B1, B2"] });
+  });
+
+  it("holds on an open non-blocking finding, and passes an answered one", () => {
+    const findings = [finding("N1", "non-blocking", "open"), finding("N2", "non-blocking", "answered"), finding("N3", "non-blocking", "accepted")];
+    expect(mergeVerdict(input({ round: round({ findings }) }))).toEqual({ decision: "hold", reasons: ["non-blocking findings open: N1"] });
+    expect(mergeVerdict(input({ round: round({ findings: findings.slice(1) }) })).decision).toBe("merge");
+  });
+
+  it("waits on an open question of the watch", () => {
+    expect(mergeVerdict(input({ openQuestions: 1 }))).toEqual({ decision: "wait", reasons: ["the watch has 1 open question"] });
+    expect(mergeVerdict(input({ openQuestions: 2 })).reasons).toEqual(["the watch has 2 open questions"]);
+  });
+
+  it("holds a PR that passes each row when autoMerge is never", () => {
+    expect(mergeVerdict(input({ config: { autoMerge: "never", holdPaths: HOLD_PATHS } }))).toEqual({ decision: "hold", reasons: ["auto_merge is never"] });
+  });
+
+  it("merges a PR that passes each row when autoMerge is rules", () => {
+    expect(mergeVerdict(input())).toEqual({ decision: "merge", reasons: [] });
+  });
+
+  // The gatherer parses untyped gh JSON: a value that is not known-good does not merge.
+  it("fails closed on a value that is not known-good", () => {
+    const cast = <T>(value: unknown) => value as T;
+    expect(mergeVerdict(input({ pr: { mergeable: cast("CONFLICTING") } }))).toEqual({ decision: "hold", reasons: ["the PR mergeable value is CONFLICTING, not true"] });
+    expect(mergeVerdict(input({ pr: { mergeable: cast("UNKNOWN") } })).decision).not.toBe("merge");
+    expect(mergeVerdict(input({ pr: { draft: cast(undefined) } }))).toEqual({ decision: "hold", reasons: ["the PR draft flag is undefined, not false"] });
+    expect(mergeVerdict(input({ openQuestions: cast(undefined) }))).toEqual({ decision: "wait", reasons: ["the open questions of the watch are not known: undefined"] });
+    expect(mergeVerdict(input({ openQuestions: Number.NaN }))).toEqual({ decision: "wait", reasons: ["the open questions of the watch are not known: NaN"] });
+    expect(mergeVerdict(input({ openQuestions: -1 })).decision).toBe("wait");
+    expect(mergeVerdict(input({ pr: { state: cast("open") } }))).toEqual({ decision: "hold", reasons: ["the PR state is open, not OPEN"] });
+    expect(mergeVerdict(input({ config: { autoMerge: cast("always"), holdPaths: HOLD_PATHS } }))).toEqual({ decision: "hold", reasons: ["auto_merge is always, not rules"] });
+    expect(mergeVerdict(input({ config: { autoMerge: cast(undefined), holdPaths: HOLD_PATHS } })).decision).toBe("hold");
+  });
+
+  it("lists each reason, and a hold reason wins over a wait reason", () => {
+    expect(mergeVerdict(input({ pr: { draft: true, mergeable: null }, checks: [{ name: "test", conclusion: null }], openQuestions: 1 }))).toEqual({
+      decision: "hold",
+      reasons: ["the PR is a draft", "checks pending: test", "GitHub still computes whether the PR is mergeable", "the watch has 1 open question"],
+    });
+    expect(mergeVerdict(input({ round: null, openQuestions: 1 }))).toEqual({
+      decision: "wait",
+      reasons: ["the PR has no review round", "the watch has 1 open question"],
+    });
+  });
+
+  it("does not add auto_merge is never to a wait", () => {
+    expect(mergeVerdict(input({ round: null, config: { autoMerge: "never", holdPaths: HOLD_PATHS } }))).toEqual({
+      decision: "wait",
+      reasons: ["the PR has no review round"],
+    });
+  });
+});
+
+describe("globRegex", () => {
+  it("matches ** across segments and * inside one", () => {
+    expect(globRegex("docs/adrs/**").test("docs/adrs/a/b.md")).toBe(true);
+    expect(globRegex("docs/adrs/**").test("docs/adrsx/a.md")).toBe(false);
+    expect(globRegex("**/*.sql").test("a/b/c.sql")).toBe(true);
+    expect(globRegex("**/*.sql").test("c.sql")).toBe(true);
+    expect(globRegex("a/**/b").test("a/b")).toBe(true);
+    expect(globRegex("a/**/b").test("a/x/y/b")).toBe(true);
+    expect(globRegex("src/*.ts").test("src/a/b.ts")).toBe(false);
+    expect(globRegex("src/?.ts").test("src/a.ts")).toBe(true);
+    expect(globRegex("watchtower.yaml").test("watchtowerxyaml")).toBe(false);
+    expect(globRegex("watchtower.yaml").test("watchtower.yaml.orig")).toBe(false);
+  });
+});

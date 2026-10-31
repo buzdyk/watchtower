@@ -100,6 +100,7 @@ async function serve(): Promise<void> {
     maxRuns,
     mergeMain: config.mergeMain,
     handoffAfterDev: config.handoffAfterDev,
+    devAfterScoping: config.devAfterScoping,
     jev: jevFromEnv(process.env),
     changes: sseChanges(api),
     pollMs: FALLBACK_POLL_MS,

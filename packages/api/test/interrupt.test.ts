@@ -9,11 +9,12 @@ const EARLIER = "push_branch failed: the gate found a secret.";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
-// Interrupts the running run, then resumes it as the runner does: the ack and the status update.
+// Interrupts the running run, then resumes it as the runner does: the ack and the status update. A send-replies
+// wakeup stays pending: the end of the send acks it.
 async function interruptAndResume(client: Client, runId: string) {
   const run = await client.runs.interrupt(runId, REASON);
   expect(run.status).toBe("interrupted");
-  const pending = (await client.wakeups.pending()).filter((w) => w.runId === runId);
+  const pending = (await client.wakeups.pending()).filter((w) => w.runId === runId && w.reason !== "send-replies");
   for (const w of pending) await client.wakeups.ack(w.id);
   await client.runs.update(runId, { status: "running", error: null });
 }
@@ -85,6 +86,25 @@ describe("interrupt", () => {
       // The user clicks Scoping complete, and the publish stops.
       await client.drafts.complete("WT-1");
       for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);
+    }
+    expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
+  });
+
+  it("does not count a send-replies wakeup of the run as a reset", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    const reply = { threadId: "PRRT_B1", pr: 7, triage: "fix" as const, body: "Fixed." };
+    for (let i = 0; i < 3; i++) {
+      await interruptAndResume(client, run.id);
+      // The run saves its draft replies, and the user sends them.
+      const round = await client.runs.saveReplyRound(run.id, {
+        repo: "buzdyk/rental-ledger",
+        pr: 7,
+        headSha: "abc1234",
+        pushSha: "def5678def5678def5678def5678def5678def56",
+        replies: [reply],
+      });
+      await client.replyRounds.send(round.id);
     }
     expect((await client.runs.interrupt(run.id, REASON)).status).toBe("failed");
   });
