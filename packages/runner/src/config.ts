@@ -86,7 +86,7 @@ export function parseConfig(text: string, path = "watchtower.yaml"): { config: C
         throw new Error(`${path}: merge_hold_paths must be a list of globs.`);
       }
       // globRegex knows only **, * and ?, over a path relative to the repo root.
-      const bad = value.find((glob: string) => /^\.?\/|\/$|[{}[\]!]/.test(glob));
+      const bad = value.find((glob: string) => /^\.?\/|\/$|^\s|\s$|[{}[\]!\\]/.test(glob));
       if (bad !== undefined) {
         throw new Error(`${path}: merge_hold_paths glob ${bad} is not supported. Use **, * and ? in a path from the repo root.`);
       }

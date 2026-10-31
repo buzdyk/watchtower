@@ -132,6 +132,8 @@ describe("mergeVerdict", () => {
     expect(mergeVerdict(input({ openQuestions: Number.NaN }))).toEqual({ decision: "wait", reasons: ["the open questions of the watch are not known: NaN"] });
     expect(mergeVerdict(input({ openQuestions: -1 })).decision).toBe("wait");
     expect(mergeVerdict(input({ pr: { state: cast("open") } }))).toEqual({ decision: "hold", reasons: ["the PR state is open, not OPEN"] });
+    expect(mergeVerdict(input({ config: { autoMerge: cast("always"), holdPaths: HOLD_PATHS } }))).toEqual({ decision: "hold", reasons: ["auto_merge is always, not rules"] });
+    expect(mergeVerdict(input({ config: { autoMerge: cast(undefined), holdPaths: HOLD_PATHS } })).decision).toBe("hold");
   });
 
   it("lists each reason, and a hold reason wins over a wait reason", () => {

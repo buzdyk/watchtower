@@ -87,7 +87,10 @@ export function mergeVerdict({ pr, checks, round, files, openQuestions, config }
   if (!Number.isInteger(openQuestions) || openQuestions < 0) waits.push(`the open questions of the watch are not known: ${String(openQuestions)}`);
   else if (openQuestions > 0) waits.push(`the watch has ${openQuestions} open question${openQuestions === 1 ? "" : "s"}`);
 
-  if (holds.length === 0 && waits.length === 0 && config.autoMerge === "never") holds.push("auto_merge is never");
+  if (holds.length === 0 && waits.length === 0) {
+    if (config.autoMerge === "never") holds.push("auto_merge is never");
+    else if (config.autoMerge !== "rules") holds.push(`auto_merge is ${String(config.autoMerge)}, not rules`);
+  }
 
   const reasons = [...holds, ...waits];
   if (holds.length > 0) return { decision: "hold", reasons };
