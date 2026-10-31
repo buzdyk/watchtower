@@ -229,6 +229,26 @@ describe("reply rounds", () => {
     expect((await client.watches.replyRounds(round.watchId))[0]!.status).toBe("failed");
   });
 
+  it("sends a failed round whose only work left is the resolve of a posted reply", async () => {
+    const { client, round } = await withRound([reply("B1", { resolve: true })]);
+    const [b1] = round.replies;
+    await client.replyRounds.send(round.id);
+    await finish(client, round.id, { status: "failed", error: "gh api failed: HTTP 502", posted: [b1!.id] });
+    const again = await client.replyRounds.send(round.id);
+    expect(again).toMatchObject({ status: "sending", error: null });
+    expect(again.replies[0]!.postedAt).not.toBeNull();
+    expect((await client.wakeups.pending()).filter((w) => w.reason === "send-replies")).toHaveLength(1);
+  });
+
+  it("returns 400 for a send of a failed round whose only reply is posted and has no resolve", async () => {
+    const { call, client, round } = await withRound([reply("B1")]);
+    await client.replyRounds.send(round.id);
+    await finish(client, round.id, { status: "failed", error: "GitHub said 502", posted: allOf(round) });
+    const res = await call("POST", `/reply-rounds/${round.id}/send`);
+    expect(res).toEqual({ status: 400, body: { error: "No reply to send." } });
+    expect((await client.watches.replyRounds(round.watchId))[0]!.status).toBe("failed");
+  });
+
   it("keeps the replies of a failed round, and sets postedAt on the posted ones only", async () => {
     const { client, round } = await withRound();
     const [b1, n1] = round.replies;

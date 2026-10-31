@@ -126,14 +126,23 @@ export function replyRoundRoutes(db: Api) {
       const round = await db.write(async (tx) => {
         const round = await requireRound(tx, c.req.param("id"));
         if (!OPEN.includes(round.status)) throw conflict(`the reply round is ${round.status}`);
-        const unsent = await first(
+        // The work left: a reply that is not posted, or a resolve. A send resolves the thread of a posted reply
+        // again, so a failed round whose resolve failed after the last post can go again. Only a failed round has
+        // posted replies.
+        const left = await first(
           tx
             .select({ id: replies.id })
             .from(replies)
-            .where(and(eq(replies.roundId, round.id), eq(replies.dropped, false), isNull(replies.postedAt)))
+            .where(
+              and(
+                eq(replies.roundId, round.id),
+                eq(replies.dropped, false),
+                or(isNull(replies.postedAt), eq(replies.resolve, true)),
+              ),
+            )
             .limit(1),
         );
-        if (!unsent) throw new HttpError(400, { error: "No reply to send." });
+        if (!left) throw new HttpError(400, { error: "No reply to send." });
         await tx.update(replyRounds).set({ status: "sending", error: null }).where(eq(replyRounds.id, round.id));
         await addWakeup(tx, { reason: "send-replies", runId: round.runId, refId: round.id });
         return getRound(tx, round.id);
