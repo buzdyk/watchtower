@@ -797,6 +797,55 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
   });
 
+  // The default run waits for the answer to a question.
+  for (const [reason, refId] of [
+    ["review-answered", "r1"],
+    ["review-disputed", "f1"],
+  ] as const) {
+    it(`tells the agent in a ${reason} turn that its question is open, and the run waits again after the turn`, async () => {
+      const { fake, runner, calls } = setup(async function* () {
+        yield result();
+      });
+      openQuestion(fake);
+      fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason, refId })]);
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.prompt).toMatch(/\n\nYour question to the user is still open\. Do not ask it again\. Its answer comes in a later turn\.$/);
+      expect(fake.runs.update.mock.calls).toEqual([
+        ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "waiting", error: null } }],
+        ["run1", { status: "waiting" }],
+      ]);
+    });
+  }
+
+  it("leaves a waiting run with no open question waiting after a review turn", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "review-answered", refId: "r1" })]);
+    await runner.poll();
+    await runner.idle();
+    // A scoping run on an issue waits for the publish of its draft, not for an answer.
+    expect(calls[0]!.prompt).not.toContain("Your question to the user is still open.");
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+  });
+
+  it("ends a done run done after a review turn, with no line of an open question and no chatBefore", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "done" }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "review-answered", refId: "r1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls[0]!.prompt).not.toContain("Your question to the user is still open.");
+    expect(fake.runs.update.mock.calls).toEqual([
+      ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
+      ["run1", { status: "done" }],
+    ]);
+  });
+
   it("never runs one run twice at once", async () => {
     const gate = deferred();
     const { fake, runner, calls } = setup(async function* () {

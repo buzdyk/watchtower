@@ -530,7 +530,8 @@ export const Run = z.object({
   error: z.string().nullable(),
   // The status and the error of the run before a chat turn on it. The change to running of the chat turn sets
   // it, so a stop, a crash or a usage limit in that turn keeps it. A restart or usage-limit turn sends it again
-  // and ends as the chat turn would have ended. Null for the other turns.
+  // and ends as the chat turn would have ended. A review turn on a waiting run sets the waiting status, so its
+  // restart or usage-limit turn also leaves the run waiting. Null for the other turns.
   chatBefore: ChatBefore.nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.
   sdkSessionId: z.string().nullable(),

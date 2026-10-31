@@ -264,15 +264,20 @@ export const USAGE_LIMIT_PROMPT =
 // The run waits for the answer to a question of the agent.
 const QUESTION_OPEN = "Your question to the user is still open. Do not ask it again. Its answer comes in a later turn.";
 
-// A review-answered, review-disputed, runner-restarted or usage-limit wakeup. questionOpen: the restart turn is on
-// a run that waits for the answer to a question.
+// A review-answered, review-disputed, runner-restarted or usage-limit wakeup. questionOpen: the turn is on a run
+// that waits for the answer to a question. The line comes after the first line of a restart prompt, and at the
+// end of a review prompt.
 export async function resumePrompt(client: Client, wakeup: Wakeup, questionOpen = false): Promise<string> {
+  const open = questionOpen ? [QUESTION_OPEN] : [];
   if (wakeup.reason === "runner-restarted" || wakeup.reason === "usage-limit") {
     const first = wakeup.reason === "usage-limit" ? USAGE_LIMIT_PROMPT : RESTART_PROMPT;
-    return [first, ...(questionOpen ? [QUESTION_OPEN] : [])].join("\n");
+    return [first, ...open].join("\n");
   }
-  if (wakeup.reason === "review-disputed") return disputePrompt(await client.findings.get(wakeup.refId));
-  return reviewPrompt(await client.reviews.get(wakeup.refId));
+  const text =
+    wakeup.reason === "review-disputed"
+      ? disputePrompt(await client.findings.get(wakeup.refId))
+      : reviewPrompt(await client.reviews.get(wakeup.refId));
+  return [text, ...open].join("\n\n");
 }
 
 // The system prompt line of a chat run that has an issue.

@@ -449,4 +449,17 @@ describe("review prompt", () => {
       /^The findings of review r1 .* have answers\. No finding waits for your verdict\. Continue the work\.$/m,
     );
   });
+
+  it("ends a review prompt with the line of the open question when the run waits for an answer", async () => {
+    const { fake, client } = fakeClient();
+    const open = "Your question to the user is still open. Do not ask it again. Its answer comes in a later turn.";
+    for (const reason of ["review-answered", "review-disputed"] as const) {
+      const refId = reason === "review-answered" ? "r1" : "f1";
+      const without = await resumePrompt(client, wakeup({ reason, refId }));
+      expect(without).not.toContain(open);
+      expect(await resumePrompt(client, wakeup({ reason, refId }), true)).toBe([without, "", open].join("\n"));
+    }
+    expect(fake.reviews.get).toHaveBeenCalledTimes(2);
+    expect(fake.findings.get).toHaveBeenCalledTimes(2);
+  });
 });
