@@ -1,6 +1,6 @@
 // Segment 4: the implementation run. A dev run takes a Todo issue to a PR, or hands it back to Scoping.
 //
-// Models: the start of a dev run by the user or the overseer, the order of the dev runs (ADR 0018), the
+// Models: the start of a dev run by the user or the overseer, the order of the dev runs (ADR 0018, ADR 0020), the
 // claim, the live status check, the hold and the stack, the hold check of the queue, the sync of the issue
 // store, the agent turn (edit, commit, git push, open_pr, hand_back), the end of the turn, and a chat turn on
 // a done or failed dev run. A Fix here of an extraction is a user message to the latest run of the watch: the
@@ -30,6 +30,8 @@
 //   holdCheck    holdQueued() with order.check(): the copy of the blockers in the api. A held run stays held
 //                while the last sync is not newer than the hold (updatedAt), or the copy does not have the
 //                issue.
+//   blockerDev   a dev run of a blocker is queued, or ends: the runs of the blocker in the api (blockerRuns in
+//                order.ts).
 //   sync         the sync of the issue store (packages/runner/src/sync.ts): the copy takes Linear.
 //   edit, commit the agent changes files in its worktree and commits on its branch.
 //   gitPush      git push from Bash: the push gate (checkGit in packages/runner/src/gate.ts) blocks it.
@@ -79,13 +81,17 @@ module implementation {
 
   // The order of a dev run (orderOf and pickOrder in order.ts): its base and the blockers that hold it. open
   // gives the blockers that the read takes as open: Linear at the claim, the copy in the check of the queue.
-  // An earlier dev run of the issue made its branch: the run takes its base, and is never held.
+  // An earlier dev run of the issue made its branch: the run takes its base, and is never held. An open blocker
+  // with an active dev run and no branch on origin holds the run (ADR 0020). The api gives its runs to both reads.
   pure def orderOf(x: World, r: int, open: int -> bool): (int, Set[int]) = {
     val i = runIssue(r)
     if (x.issueBranch.get(i) >= 0) (onOrigin(x, x.issueBranch.get(i)), Set())
     else {
-      val based = blockedBy.get(i).filter(b => not(OTHER_TEAM.contains(b)) and open.get(b) and x.blockers.get(b).branch)
-      if (based.size() == 0) (MAIN, Set())
+      val team = blockedBy.get(i).filter(b => not(OTHER_TEAM.contains(b)) and open.get(b))
+      val based = team.filter(b => x.blockers.get(b).branch)
+      val coming = team.filter(b => x.blockerActive.get(b) and not(x.blockers.get(b).branch))
+      if (coming.size() > 0) (MAIN, if (based.size() > 1) coming.union(based) else coming)
+      else if (based.size() == 0) (MAIN, Set())
       else if (based.size() == 1) (based.fold(MAIN, (_a, b) => b), Set())
       else (MAIN, based)
     }
@@ -169,7 +175,13 @@ module implementation {
       else if (order._2 != Set()) w' = setRun(w, r, x => { ...x, status: Queued, heldBy: order._2 }).tick()
       else if (not(ok)) w' = setRun(w, r, x => { ...x, status: Failed }).tick()
       else {
-        val y = setRun(w, r, x => { ...x, inTurn: true, session: true, base: order._1, startedHeld: order._2 != Set() })
+        // An issue with a branch keeps its base, so only an issue with no branch can wait for a blocker.
+        val coming = w.issueBranch.get(i) < 0 and blockedBy.get(i).exists(b => and {
+          not(OTHER_TEAM.contains(b)), w.blockers.get(b).open, w.blockerActive.get(b), not(w.blockers.get(b).branch),
+        })
+        val y = setRun(w, r, x => {
+          ...x, inTurn: true, session: true, base: order._1, startedHeld: order._2 != Set(), startedOnComing: coming,
+        })
         w' = setIssue({ ...y, issueBranch: y.issueBranch.set(i, order._1) }, i, InProgress).tick()
       },
     }
@@ -208,6 +220,12 @@ module implementation {
   action changeBlocker(b: int, v: Blocker): bool = all {
     w.blockers.get(b) != v,
     w' = { ...w, blockers: w.blockers.set(b, v) }.tick(),
+  }
+
+  // A dev run of a blocker becomes active, or ends. The model leaves out its watch and its issue.
+  action blockerDev(b: int, a: bool): bool = all {
+    w.blockerActive.get(b) != a,
+    w' = { ...w, blockerActive: w.blockerActive.set(b, a) }.tick(),
   }
 
   // --- The agent ---------------------------------------------------------------------------------
@@ -311,7 +329,7 @@ module implementation {
     any {
       startDev(watch, r), startOther(watch, r), claim(r), endOther(r, s), markDone(watch),
       begin(r, ok), holdCheck(r),
-      sync, moveIssue(i, st), changeBlocker(b, v),
+      sync, moveIssue(i, st), changeBlocker(b, v), blockerDev(b, ok),
       edit(r), commit(r), gitPush(r, branch), openPr(r), handBack(r), endTurn(r, err), userMessage(r),
     }
   }
@@ -336,6 +354,9 @@ module implementation {
     not(at(r).startedHeld),
   })
 
+  // No dev run starts while an open blocker in its team has an active dev run and no branch on origin (ADR 0020).
+  val notStartedOnComing = RUNS.forall(r => not(at(r).startedOnComing))
+
   // A stacked dev run starts off the branch of a blocker of its issue in its team.
   val stackedOnBlocker = RUNS.forall(r => (isDev(r) and at(r).base != MAIN) implies
     (blockedBy.get(runIssue(r)).contains(at(r).base) and not(OTHER_TEAM.contains(at(r).base))))
@@ -350,6 +371,7 @@ module implementation {
     devPushesOwnBranch,
     doneHasPrOrHandBack,
     heldDoesNotStart,
+    notStartedOnComing,
     stackedOnBlocker,
     prIntoBase,
   }
@@ -441,6 +463,31 @@ module implementation {
       .expect(canClaim(3))
       .then(claim(3)).then(begin(3, true))
       .expect(and { inv, at(3).inTurn, at(3).base == 2, issue(2) == InProgress })
+
+  // An open blocker with an active dev run and no branch on origin holds the run (ADR 0020). Its branch comes on
+  // origin: after a sync, the check frees the run, and the claim stacks it on that branch.
+  run activeBlockerTest =
+    init.then(sync)
+      .then(blockerDev(1, true))
+      .then(startDev(2, 2)).then(claim(2)).then(begin(2, true))
+      .expect(and { at(2).status == Queued, at(2).heldBy == Set(1), not(canClaim(2)) })
+      .then(changeBlocker(1, { open: true, branch: true }))
+      .expect(checkedHold(2) == Set(1))
+      .then(sync).then(holdCheck(2))
+      .expect(canClaim(2))
+      .then(claim(2)).then(begin(2, true))
+      .expect(and { inv, at(2).inTurn, at(2).base == 1 })
+
+  // The dev run of the blocker ends with no branch on origin: the check frees the run, and it starts off main.
+  run activeBlockerEndsTest =
+    init.then(sync)
+      .then(startDev(2, 2)).then(blockerDev(1, true))
+      .then(holdCheck(2))
+      .expect(and { at(2).heldBy == Set(1), not(canClaim(2)) })
+      .then(blockerDev(1, false)).then(sync).then(holdCheck(2))
+      .expect(canClaim(2))
+      .then(claim(2)).then(begin(2, true))
+      .expect(and { inv, at(2).inTurn, at(2).base == MAIN })
 
   // The claim holds the run from Linear while the copy is older. The check of the queue does not free the run
   // before a sync that is newer than the hold.

@@ -477,7 +477,7 @@ describe("unfiledBlock", () => {
     for (const blocked of [
       "the watch has a queued, running, waiting or interrupted run",
       "a run of the watch has an open question",
-      "a review of the watch has a finding with no answer",
+      "a review of the watch has an open finding",
       "a message waits for the agent",
       "an answer waits for its run",
     ]) {

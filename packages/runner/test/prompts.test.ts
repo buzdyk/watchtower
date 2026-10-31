@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { answersPrompt, handoffPrompt, issuePrompt, mergePrompt, prNumber, systemAppend, chatPrompt } from "../src/prompts.ts";
-import { issue, question } from "./fakes.ts";
+import { answersPrompt, handoffPrompt, issuePrompt, mergePrompt, prNumber, resumePrompt, systemAppend, chatPrompt } from "../src/prompts.ts";
+import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
   it("tells each run to call record_extraction for work that has no ticket", () => {
@@ -356,5 +356,110 @@ describe("answer prompts", () => {
     expect(systemAppend()).toContain(
       "The run pauses after ask_question. It resumes when each of its questions has an answer, with all the answers in one message.",
     );
+  });
+});
+
+describe("review prompt", () => {
+  it("shows the status and the verdicts of each finding", async () => {
+    const { fake, client } = fakeClient();
+    const r = review();
+    const b1 = r.findings[0]!;
+    const later = (s: number) => new Date(Date.parse(b1.createdAt) + s * 1000).toISOString();
+    const disputed = {
+      ...b1,
+      status: "answered" as const,
+      answers: [...b1.answers, { ...b1.answers[0]!, id: "a2", body: "Guarded both.", fixedIn: null, pinningTest: null, createdAt: later(2) }],
+      verdicts: [{ ...verdictOf(b1.id, { verdict: "disputed", body: "The second path still crashes.", authorRunId: "run2" }), createdAt: later(1) }],
+    };
+    const n1 = {
+      ...b1,
+      id: "f2",
+      label: "N1",
+      severity: "non-blocking" as const,
+      status: "accepted" as const,
+      verdicts: [{ ...verdictOf("f2", { verdict: "accepted", body: "Holds.", authorRunId: "run2" }), createdAt: later(1) }],
+    };
+    fake.reviews.get.mockResolvedValueOnce({ ...r, findings: [disputed, n1] });
+    expect(await resumePrompt(client, wakeup({ reason: "review-answered", refId: r.id }))).toBe(
+      [
+        "The findings of review r1 on buzdyk/watchtower#7 at abc1234 have answers. These findings wait for your verdict: B1. Continue the work.",
+        "",
+        "B1 (blocking, answered) src/a.ts:3",
+        "Scenario: Null input crashes.",
+        "Fix: Guard it.",
+        "Answer (fix): Guarded. [fixed in def5678, pinning test test/a.test.ts]",
+        "Verdict (disputed): The second path still crashes.",
+        "Answer (fix): Guarded both.",
+        "",
+        "N1 (non-blocking, accepted) src/a.ts:3",
+        "Scenario: Null input crashes.",
+        "Fix: Guard it.",
+        "Answer (fix): Guarded. [fixed in def5678, pinning test test/a.test.ts]",
+        "Verdict (accepted): Holds.",
+      ].join("\n"),
+    );
+  });
+
+  it("the dispute prompt names the finding, says that it is open again, and shows the verdict", async () => {
+    const { fake, client } = fakeClient();
+    const b1 = review().findings[0]!;
+    const verdict = { ...verdictOf(b1.id, { verdict: "disputed", body: "The second path still crashes.", authorRunId: "run2" }), createdAt: new Date(Date.parse(b1.createdAt) + 1000).toISOString() };
+    fake.findings.get.mockResolvedValueOnce({ ...b1, status: "open", verdicts: [verdict] });
+    expect(await resumePrompt(client, wakeup({ reason: "review-disputed", refId: b1.id }))).toBe(
+      [
+        "The reviewer disputed your answer to finding B1 (f1) of review r1. The finding is open again and needs a new answer. Read the verdict, then answer the finding again with answer_finding and findingId f1. Continue the work.",
+        "",
+        "B1 (blocking, open) src/a.ts:3",
+        "Scenario: Null input crashes.",
+        "Fix: Guard it.",
+        "Answer (fix): Guarded. [fixed in def5678, pinning test test/a.test.ts]",
+        "Verdict (disputed): The second path still crashes.",
+      ].join("\n"),
+    );
+    expect(fake.findings.get).toHaveBeenCalledWith("f1");
+    expect(fake.reviews.get).not.toHaveBeenCalled();
+  });
+
+  it("says when no finding waits for a verdict", async () => {
+    const { fake, client } = fakeClient();
+    const r = review();
+    fake.reviews.get.mockResolvedValueOnce({ ...r, findings: r.findings.map((f) => ({ ...f, status: "accepted" as const })) });
+    expect(await resumePrompt(client, wakeup({ reason: "review-answered", refId: r.id }))).toMatch(
+      /^The findings of review r1 .* have answers\. No finding waits for your verdict\. Continue the work\.$/m,
+    );
+  });
+
+  it("names the findings with no answer: the reviewer added them after the wakeup", async () => {
+    const { fake, client } = fakeClient();
+    const r = review();
+    const b2 = { ...r.findings[0]!, id: "f2", label: "B2", status: "open" as const, answers: [] };
+    fake.reviews.get.mockResolvedValueOnce({ ...r, findings: [{ ...r.findings[0]!, status: "answered" as const }, b2] });
+    expect(await resumePrompt(client, wakeup({ reason: "review-answered", refId: r.id }))).toMatch(
+      /^These findings of review r1 on buzdyk\/watchtower#7 at abc1234 have no answer: B2\. These findings wait for your verdict: B1\. Continue the work\.$/m,
+    );
+  });
+
+  it("does not name a disputed finding as a finding with no answer: it is open, but it has an answer", async () => {
+    const { fake, client } = fakeClient();
+    const r = review();
+    const b1 = r.findings[0]!;
+    const verdict = verdictOf(b1.id, { verdict: "disputed", body: "The second path still crashes.", authorRunId: "run2" });
+    fake.reviews.get.mockResolvedValueOnce({ ...r, findings: [{ ...b1, status: "open" as const, verdicts: [verdict] }] });
+    expect(await resumePrompt(client, wakeup({ reason: "review-answered", refId: r.id }))).toMatch(
+      /^The findings of review r1 .* have answers\. No finding waits for your verdict\. Continue the work\.$/m,
+    );
+  });
+
+  it("ends a review prompt with the line of the open question when the run waits for an answer", async () => {
+    const { fake, client } = fakeClient();
+    const open = "Your question to the user is still open. Do not ask it again. Its answer comes in a later turn.";
+    for (const reason of ["review-answered", "review-disputed"] as const) {
+      const refId = reason === "review-answered" ? "r1" : "f1";
+      const without = await resumePrompt(client, wakeup({ reason, refId }));
+      expect(without).not.toContain(open);
+      expect(await resumePrompt(client, wakeup({ reason, refId }), true)).toBe([without, "", open].join("\n"));
+    }
+    expect(fake.reviews.get).toHaveBeenCalledTimes(2);
+    expect(fake.findings.get).toHaveBeenCalledTimes(2);
   });
 });

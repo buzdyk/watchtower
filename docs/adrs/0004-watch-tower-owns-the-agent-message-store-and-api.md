@@ -19,6 +19,8 @@ resume an agent run.
   - questions: create, list, get, answer;
   - review findings: open a round on a PR at a pinned head sha, add findings, get a round;
   - review answers: answer a finding as fix, answer or file, in a thread;
+  - review verdicts: the reviewer run accepts or disputes an answer, and closes the round at the
+    head it covers;
   - chat messages: the user and the agents write in the chat of a watch.
 - A run is the one record of an agent conversation, from the claim to its end and each resume
   after it. It holds the Agent SDK session ID.

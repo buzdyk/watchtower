@@ -18,7 +18,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const card = () => screen.getByRole("article", { name: "Which store holds agent messages?" });
+const card = (name = "Which store holds agent messages?") => screen.getByRole("article", { name });
 // The run cards are in the Runs tab.
 const openRuns = async () => userEvent.click(await screen.findByRole("tab", { name: "Runs" }));
 // The controls of the watch are in the Actions tab. The queries in the panel fail while another tab shows.
@@ -241,6 +241,39 @@ describe("watch chat", () => {
     expect(within(card()).queryByRole("button", { name: "Confirm answer" })).not.toBeInTheDocument();
     expect(within(card()).getByText("SQLite file", { selector: "dd" })).toBeVisible();
     expect(within(card()).getByText("Keep it local.")).toBeVisible();
+  });
+
+  it("shows a decision of the agent as auto-resolved with its reason, apart from an answer of the user", async () => {
+    chat(async () => [
+      question({
+        status: "answered",
+        recommendation: "sqlite",
+        answer: { optionKey: "sqlite", text: "The store is small.", answeredBy: "agent", answeredAt: "2026-10-20T10:05:00.000Z" },
+      }),
+      question({
+        id: "q2",
+        question: "Which port?",
+        status: "answered",
+        answer: { optionKey: "linear", text: "Keep it.", answeredBy: "user", answeredAt: "2026-10-20T10:06:00.000Z" },
+      }),
+    ]);
+    await screen.findByRole("log", { name: "Messages" });
+    const auto = card();
+    const user = card("Which port?");
+    expect(within(auto).getByText("auto-resolved")).toBeVisible();
+    expect(within(auto).queryByText("answered")).not.toBeInTheDocument();
+    expect(within(user).getByText("answered")).toBeVisible();
+    expect(within(user).queryByText("auto-resolved")).not.toBeInTheDocument();
+
+    await userEvent.click(within(auto).getByRole("button", { name: "Show" }));
+    expect(within(auto).getByText("auto-resolved")).toBeVisible();
+    expect(within(auto).getByText("Reason", { selector: "dt" })).toBeVisible();
+    expect(within(auto).getByText("The store is small.")).toBeVisible();
+    expect(within(auto).queryByText("Note", { selector: "dt" })).not.toBeInTheDocument();
+
+    await userEvent.click(within(user).getByRole("button", { name: "Show" }));
+    expect(within(user).getByText("Note", { selector: "dt" })).toBeVisible();
+    expect(within(user).queryByText("Reason", { selector: "dt" })).not.toBeInTheDocument();
   });
 
   it("shows the run and the empty state when the agent of the run has not started", async () => {

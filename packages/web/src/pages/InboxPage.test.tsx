@@ -165,6 +165,14 @@ describe("questions", () => {
     expect(client.questions.list).toHaveBeenCalledWith({ status: "open" });
   });
 
+  it("does not show an auto-resolved question: the agent decided it, and it does not wait for the user", async () => {
+    const decided = question({ id: "q3", question: "Which shell?", status: "answered", answer: { ...answer("agent"), text: "Bash is there." } });
+    renderApp(fakeClient({ runs: async () => runs, open: async () => [question()], answered: async () => [decided] }), "/inbox/questions");
+    expect(await card()).toBeInTheDocument();
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.queryByText("Which shell?")).not.toBeInTheDocument();
+  });
+
   it("shows a card with the issue key, the time, the question, the answer form and a link to the watch", async () => {
     renderApp(fakeClient({ runs: async () => runs, open: async () => [question()] }), "/inbox/questions");
     const open = await card();

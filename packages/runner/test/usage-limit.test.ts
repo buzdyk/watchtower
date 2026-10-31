@@ -450,6 +450,34 @@ describe("a usage limit", () => {
     expect(store.current.status).toBe("waiting");
   });
 
+  it("interrupts a review turn on a waiting run with no open question, and the turn after the reset leaves the run waiting", async () => {
+    let limit = true;
+    const { fake, runner, calls, store } = setup(async function* () {
+      yield init("sdk-1");
+      if (limit) {
+        yield rejected();
+        yield failed();
+      } else yield result();
+    });
+    // A scoping run on an issue waits for the publish of its draft. The published draft ends a turn done that
+    // does not keep the run waiting.
+    store.current = run({ kind: "scoping", status: "waiting", worktree: "/repo", sdkSessionId: "sdk-1" });
+    store.pending.push(wakeup({ id: "wr", reason: "review-answered", refId: "r1" }));
+    await runner.poll();
+    await runner.idle();
+    expect(store.current.status).toBe("interrupted");
+    expect(store.current.chatBefore).toEqual({ status: "waiting", error: null });
+
+    limit = false;
+    store.clock.now = RESET;
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.prompt).toBe(PROMPT);
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+    expect(store.current.status).toBe("waiting");
+  });
+
   describe("in a chat turn on a failed implementation run", () => {
     const EARLIER = "push_branch failed: the gate found a secret.";
     // The failed run, the chat message to it, and a resume turn that opens a PR when openPr is set.

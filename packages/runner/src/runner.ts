@@ -20,6 +20,7 @@ import {
   type Question,
   type ReportDisk,
   type Run,
+  type ScopingDraft,
   RunKind,
   RUN_IS_RUNNING,
   WAKEUP_NOT_PENDING,
@@ -33,7 +34,7 @@ import {
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, failure, toReport } from "./checkout.ts";
-import { DEFAULT_CONFIG, type HandoffAfterDev, type MergeMain } from "./config.ts";
+import { DEFAULT_CONFIG, type DevAfterScoping, type HandoffAfterDev, type MergeMain } from "./config.ts";
 import { contractReader } from "./contract-check.ts";
 import { DOCKER_DISK, type DiskPort, formatGib, lowDisks, PRUNE_COOLDOWN_MS } from "./disk.ts";
 import type { ChangeStream } from "./events.ts";
@@ -46,7 +47,7 @@ import { HAND_BACK } from "./issue-tools.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import type { ExecResult } from "./ops.ts";
-import { changedIssues, changedSection, epicMember, PublishError, publishDraft, readEpic } from "./publish.ts";
+import { changedIssues, changedSection, epicMember, PublishError, publishDraft, publishedIssues, readEpic } from "./publish.ts";
 import {
   answersPrompt,
   chatPrompt,
@@ -62,7 +63,7 @@ import {
   withUserMessage,
 } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./run-env.ts";
-import { branchFilesOf, createOrder } from "./order.ts";
+import { ACTIVE, branchFilesOf, createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
 import { createSync } from "./sync.ts";
 import { activityLog } from "./tool-activity.ts";
@@ -129,6 +130,9 @@ export type RunnerDeps = {
   // Whether the runner queues a handoff run when an implementation or merge run ends done with a PR: handoff_after_dev
   // of watchtower.yaml (HandoffAfterDev in config.ts).
   handoffAfterDev?: HandoffAfterDev;
+  // Whether the runner queues a dev run for each published issue in Todo when a publish ends a scoping run done:
+  // dev_after_scoping of watchtower.yaml (DevAfterScoping in config.ts).
+  devAfterScoping?: DevAfterScoping;
   // The time in milliseconds, as Date.now gives it.
   now?: () => number;
   log?: (message: string) => void;
@@ -185,13 +189,14 @@ type TurnOptions = {
   // The Agent SDK session that the turn resumes.
   resumeId?: string | null;
   onStart?: () => Promise<unknown>;
-  // True for a chat turn of a run that waits for an answer. The turn leaves the run waiting, also when it fails.
+  // True for a chat or review turn of a run that waits, and for its restart or usage-limit turn. The turn leaves
+  // the run waiting, also when it fails.
   keepWaiting?: boolean;
   // True for a turn on a chat message, and for a restart or usage-limit turn that completes a cut chat turn. A
   // chat turn on a run that handed back must not need a PR.
   chat?: boolean;
   // The status and the error of the run before the chat turn. Undefined when the run was not done, failed or
-  // waiting, and for a turn that is not a chat turn.
+  // waiting, and for a turn that is not a chat turn. A review turn on a waiting run has the waiting status.
   chatBefore?: ChatBefore;
   // Runs after the agent ends the turn without an error, before the run gets its status.
   afterTurn?: () => Promise<void>;
@@ -253,7 +258,8 @@ const USAGE_LIMIT_MIN_MS = 60_000;
 
 // The wakeups whose turn completes a turn that was cut: a stop of the runner, or a usage limit.
 const CUT = new Set<string>(["runner-restarted", "usage-limit"]);
-// The wakeups of an answer of the user.
+// The wakeups of an answer of the user. A review-disputed wakeup is not in the set: it is a verdict of the reviewer
+// run, so its block gets no "Your answer waits" note.
 const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
 
 // The block of an answer or chat-reply wakeup whose change to running got a 409. watchId and issue: the watch
@@ -315,7 +321,6 @@ export function linearNote(status: string | null): string | null {
 }
 // Each Linear note: a run gets at most one Linear note, also when the status changes between turns.
 const LINEAR_NOTES = [...LINEAR_FIXES.keys()].map((status) => linearNote(status)!);
-const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
 const DEV_RUN_STATUSES = [...new Set([...SIGHTING_DEV_STATUSES, ...DEV_STATUSES])];
 const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",
@@ -357,6 +362,7 @@ export function createRunner({
   maxMergeRuns = 2,
   mergeMain = DEFAULT_CONFIG.mergeMain,
   handoffAfterDev = DEFAULT_CONFIG.handoffAfterDev,
+  devAfterScoping = DEFAULT_CONFIG.devAfterScoping,
   now = Date.now,
   log = console.error,
   lease = { runner: randomUUID(), pid: process.pid },
@@ -430,10 +436,10 @@ export function createRunner({
   const issueSync = createSync({ client, linear });
   // stop() aborts it, so that the sync does not wait for Linear.
   const syncStop = new AbortController();
-  let syncing: Promise<void> | undefined;
+  let syncing: Promise<boolean> | undefined;
   let lastSyncAt = -Infinity;
-  // A forced sync came during a sync in flight: one more sync starts after it.
-  let resync = false;
+  // A forced sync came during a sync in flight: one more sync starts after it. end resolves done after that sync.
+  let resync: { done: Promise<boolean>; end: (ok: boolean) => void } | undefined;
   const hints = jev
     ? createHints({ client, jev, branchFiles: branchFilesOf(createBranchFiles({ base: `origin/${prBase}`, log }), order, prBase), log })
     : undefined;
@@ -599,8 +605,8 @@ export function createRunner({
       }
       const { base, heldBy } = await order.of(r, { atClaim: true });
       if (heldBy.length) {
-        // Linear has two or more open blockers with a branch. The run waits in the queue again, and the claim
-        // skips it until a check of the queue frees it.
+        // Linear has an open blocker with an active dev run and no branch on origin, or two or more open blockers
+        // with a branch. The run waits in the queue again, and the claim skips it until a check of the queue frees it.
         await client.runs.update(r.id, { status: "queued", heldBy });
         holdLine(r.id, `waits for ${heldBy.join(", ")}`);
         return;
@@ -685,10 +691,11 @@ export function createRunner({
     }
   }
 
-  // Holds each queued dev run with two or more open blockers that have a branch, and frees each held run that
-  // has fewer. The claim skips a held run, so the claim after this check gets a free run. A check that fails
-  // leaves the run as it is, and the next poll checks it again. The check skips a queued run that the runner cannot
-  // read: it cannot read its hold. A newer runner holds it, or the claim of this runner fails it.
+  // Holds each queued dev run with an open blocker that has an active dev run and no branch on origin, or with two
+  // or more open blockers that have a branch. Frees each held run that has neither. The claim skips a held run, so
+  // the claim after this check gets a free run. A check that fails leaves the run as it is, and the next poll checks
+  // it again. The check skips a queued run that the runner cannot read: it cannot read its hold. A newer runner
+  // holds it, or the claim of this runner fails it.
   async function holdQueued(): Promise<void> {
     let queued: Run[];
     try {
@@ -980,19 +987,29 @@ export function createRunner({
     // A scoping run on an issue waits for the publish of its draft, not for an answer: its turn
     // leaves it waiting anyway.
     const draftRun = r.kind === "scoping" && r.issue !== null;
-    const chatOrRestart = wakeup.reason === "chat-reply" || CUT.has(wakeup.reason);
-    const asked = chatOrRestart && (await client.questions.list({ runId: r.id, status: "open" })).length > 0;
+    // A review-answered or review-disputed turn on a waiting run also leaves the run waiting, as a chat turn does.
+    // A question-answered turn needs no check: the poll starts it only when the run has no open question.
+    const review = wakeup.reason === "review-answered" || wakeup.reason === "review-disputed";
+    const between = wakeup.reason === "chat-reply" || CUT.has(wakeup.reason) || review;
+    const asked = between && (await client.questions.list({ runId: r.id, status: "open" })).length > 0;
     // The status and the error of the run before the chat turn. The change to running of a chat turn keeps
     // them on the run, so a restart or usage-limit turn after a stop, a crash or a usage limit in that turn
-    // runs as the chat turn, and ends as the chat turn would have ended.
+    // runs as the chat turn, and ends as the chat turn would have ended. A review turn keeps only a waiting
+    // status, so its restart turn also leaves the run waiting.
     const before =
       wakeup.reason === "chat-reply" && (r.status === "done" || r.status === "failed" || r.status === "waiting")
         ? { status: r.status, error: r.error }
-        : CUT.has(wakeup.reason)
-          ? (r.chatBefore ?? undefined)
-          : undefined;
-    const chat = wakeup.reason === "chat-reply" || before !== undefined;
-    const keepWaiting = chatOrRestart && (before?.status === "waiting" || asked);
+        : review && r.status === "waiting"
+          ? { status: r.status, error: r.error }
+          : CUT.has(wakeup.reason)
+            ? (r.chatBefore ?? undefined)
+            : undefined;
+    // A review turn is not a chat turn. The restart turn of a review turn on a waiting run reads chatBefore, so it
+    // is a chat turn, with no effect: keepWaiting is true, and turn() returns at the keepWaiting branch before it
+    // reads chat. After a hand back, missingPr does not run, and the note of a chat turn that did not start
+    // needs a done or failed status.
+    const chat = wakeup.reason === "chat-reply" || (CUT.has(wakeup.reason) && before !== undefined);
+    const keepWaiting = between && (before?.status === "waiting" || asked);
     // A waiting run without an open question waits for an answer whose wakeup is not done yet, or for the
     // publish of its draft.
     const questionOpen = asked || (keepWaiting && !draftRun);
@@ -1190,14 +1207,12 @@ export function createRunner({
   }
 
   // On success the run is done. A failed step or a drift is stored on the draft, and the run stays waiting.
-  // When that report fails, the wakeup stays pending, and the next poll goes on from the step.
+  // When that report fails, the wakeup stays pending, and the next poll goes on from the step. When the API
+  // completed the draft but the response of the ack did not come, the publish is done: the API acked the wakeup.
   async function publish(wakeup: Wakeup): Promise<Outcome> {
+    let draft: ScopingDraft;
     try {
-      await publishDraft(client, linear, wakeup);
-      // The store gets the moved issues at once, so the watch page shows Start dev run. A direct upsert of
-      // the root would move the sync cursor past the issues that changed in Linear after the last sync.
-      syncIssues(true);
-      return "done";
+      draft = await publishDraft(client, linear, wakeup);
     } catch (err) {
       if (!(err instanceof PublishError)) {
         // The draft is gone: no publish can end the wakeup.
@@ -1206,10 +1221,77 @@ export function createRunner({
       }
       const error = brief(masked(err.message, env), "The publish failed with no error text.");
       log(`publish ${wakeup.refId}: ${err.step}${err.ref ? ` ${err.ref}` : ""}: ${error}`);
+      const read = await client.drafts.get(wakeup.refId);
+      if (err.step === "complete" && read.completedAt !== null) {
+        log(`publish ${wakeup.refId}: the API completed the draft, so the publish is done`);
+        return published(wakeup, read);
+      }
       const failure = { step: err.step, ref: err.ref, error, changed: err.changed };
-      const draft = await client.drafts.get(wakeup.refId);
-      await client.drafts.failPublish(wakeup.refId, { runId: draft.runId, wakeupId: wakeup.id, failure });
+      await client.drafts.failPublish(wakeup.refId, { runId: read.runId, wakeupId: wakeup.id, failure });
       return "waiting";
+    }
+    return published(wakeup, draft);
+  }
+
+  // The end of a publish that completed the draft.
+  async function published(wakeup: Wakeup, draft: ScopingDraft): Promise<Outcome> {
+    // The store gets the moved issues at once, so the watch page shows Start dev run. A direct upsert of
+    // the root would move the sync cursor past the issues that changed in Linear after the last sync.
+    const synced = syncIssues(true);
+    if (devAfterScoping === "auto") await queueDevRuns(wakeup, draft, synced);
+    return "done";
+  }
+
+  // Queues a dev run for each issue that the publish gave a spec and that Linear has in Todo (dev_after_scoping:
+  // auto), in the order of publishedIssues with the Linear blockers of the children. The root goes in the watch of
+  // the scoping run, a child in its open watch, else in a new watch. The queue waits for a sync of the moved issues,
+  // as the API gates a dev run on its issue store. A failed sync, a stop during the sync or a failed queue logs one
+  // line, and the publish stays done. The publish queues once: a click on a completed draft gets 409.
+  async function queueDevRuns(wakeup: Wakeup, draft: ScopingDraft, synced: Promise<boolean>): Promise<void> {
+    const root = wakeup.refId;
+    const issues = publishedIssues(draft);
+    if (issues.length === 0) return;
+    let keys: string[];
+    let statuses: Map<string, string>;
+    try {
+      if (!(await synced)) {
+        const why = syncStop.signal.aborted ? "the runner stopped during the sync" : "the sync failed";
+        log(`queue no dev run after the publish of ${root}: ${why}. Start the dev runs by hand.`);
+        return;
+      }
+      statuses = new Map((await readEpic(linear, root)).map((i) => [i.key, i.status]));
+      // A Linear relation that the draft does not have also orders the queue, so that a blocker gets its run first.
+      // Only an issue in Todo gets a run, so only its blockers can change the order of the runs.
+      const todo = issues.length > 1 ? issues.filter((k) => statuses.get(k) === SCOPED_STATUS) : [];
+      const blockers = new Map(
+        await Promise.all(todo.map(async (k) => [k, (await linear.blockers(k)).map((b) => b.key)] as const)),
+      );
+      keys = publishedIssues(draft, blockers);
+    } catch (err) {
+      log(`queue the dev runs after the publish of ${root}: ${message(err)}`);
+      return;
+    }
+    for (const key of keys) {
+      try {
+        const status = statuses.get(key);
+        if (status !== SCOPED_STATUS) {
+          log(`queue no dev run of ${key} after the publish of ${root}: it is ${status ?? "not in the epic"}`);
+          continue;
+        }
+        let queued: Run;
+        if (key === root) {
+          const { watchId } = await client.runs.get(wakeup.runId);
+          queued = await client.runs.create({ watchId, kind: "implementation" });
+        } else {
+          const open = (await client.watches.list({ issue: key })).find((w) => w.doneAt === null);
+          queued = open
+            ? await client.runs.create({ watchId: open.id, kind: "implementation" })
+            : (await client.watches.create({ issue: key, kind: "implementation" })).run;
+        }
+        log(`run ${queued.id}: queued a dev run of ${key} after the publish of ${root}`);
+      } catch (err) {
+        log(`queue a dev run of ${key} after the publish of ${root}: ${message(err)}`);
+      }
     }
   }
 
@@ -1605,7 +1687,7 @@ export function createRunner({
     // answer, or for the publish of its draft. A hand back ends the run.
     if (keepWaiting && !tools.handedBack()) {
       if (error) {
-        log(`chat turn of run ${r.id}: ${error}. The run waits again.`);
+        log(`turn of run ${r.id}: ${error}. The run waits again.`);
         // The user sees in the chat that the turn failed, and what the run waits for. A run can wait
         // with no question open: for the turn of an answer, or for the publish of the draft of a scoping run
         // on an issue. For example, the user answered while the run was interrupted, and the restart turn
@@ -1984,29 +2066,42 @@ export function createRunner({
     log(`${where}: ${unreadableLine(err, runId)}. The runner skips the run: a newer runner can read it.`);
   }
 
-  // Starts a sync of the Linear issues in the background, so that a slow or failed Linear call does
-  // not stop the wakeups and the runs. At most one sync at a time. force skips the wait of syncMs, for a
-  // change in Linear that the store must get at once. A forced call during a sync in flight starts one more
-  // sync after it, as the sync in flight can have read Linear before the change.
-  function syncIssues(force = false): void {
-    if (syncStop.signal.aborted) return;
+  // Starts a sync of the Linear issues in the background, so that a slow or failed Linear call does not stop the
+  // wakeups and the runs. At most one sync at a time. force skips the wait of syncMs, for a change in Linear that the
+  // store must get at once. A forced call during a sync in flight starts one more sync after it, as the sync in
+  // flight can have read Linear before the change. The promise of a forced call ends after a sync that started after
+  // the call. It gives false when that sync failed or the runner stopped (syncStop), else true.
+  function syncIssues(force = false): Promise<boolean> {
+    if (syncStop.signal.aborted) return Promise.resolve(false);
     if (syncing) {
-      if (force) resync = true;
-      return;
+      if (!force) return syncing;
+      if (!resync) {
+        let end = (_ok: boolean) => {};
+        const done = new Promise<boolean>((resolve) => (end = resolve));
+        resync = { done, end };
+      }
+      return resync.done;
     }
-    if (!force && Date.now() - lastSyncAt < syncMs) return;
+    if (!force && Date.now() - lastSyncAt < syncMs) return Promise.resolve(true);
     lastSyncAt = Date.now();
-    syncing = issueSync
+    const current = issueSync
       .sync(syncStop.signal)
-      .catch((err) => {
-        if (!syncStop.signal.aborted) log(`sync: ${err}`);
-      })
+      .then(
+        () => true,
+        (err) => {
+          if (!syncStop.signal.aborted) log(`sync: ${err}`);
+          return false;
+        },
+      )
       .finally(() => {
         syncing = undefined;
-        if (!resync) return;
-        resync = false;
-        syncIssues(true);
+        const next = resync;
+        if (!next) return;
+        resync = undefined;
+        void syncIssues(true).then(next.end);
       });
+    syncing = current;
+    return current;
   }
 
   // Asks Jev about the open sightings and the unfiled extractions in the background, as the sync does. At most

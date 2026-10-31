@@ -14,12 +14,21 @@ export type MergeMain = (typeof MERGE_MAIN)[number];
 export const HANDOFF_AFTER_DEV = ["auto", "manual"] as const;
 export type HandoffAfterDev = (typeof HANDOFF_AFTER_DEV)[number];
 
-export type Config = { mergeMain: MergeMain; handoffAfterDev: HandoffAfterDev };
+// Whether the runner queues a dev run for each published issue in Todo when the publish of a scoping run ends it
+// done. auto: the runner queues them. manual: the user starts each dev run.
+export const DEV_AFTER_SCOPING = ["auto", "manual"] as const;
+export type DevAfterScoping = (typeof DEV_AFTER_SCOPING)[number];
 
-export const DEFAULT_CONFIG: Config = { mergeMain: "conflicts", handoffAfterDev: "auto" };
+export type Config = { mergeMain: MergeMain; handoffAfterDev: HandoffAfterDev; devAfterScoping: DevAfterScoping };
+
+export const DEFAULT_CONFIG: Config = { mergeMain: "conflicts", handoffAfterDev: "auto", devAfterScoping: "manual" };
 
 // The values of each setting of watchtower.yaml.
-const SETTINGS = { merge_main: MERGE_MAIN, handoff_after_dev: HANDOFF_AFTER_DEV } as const;
+const SETTINGS = {
+  merge_main: MERGE_MAIN,
+  handoff_after_dev: HANDOFF_AFTER_DEV,
+  dev_after_scoping: DEV_AFTER_SCOPING,
+} as const;
 export type Setting = keyof typeof SETTINGS;
 
 // The config and the settings that the file sets. read is false when the file does not exist.
@@ -49,6 +58,7 @@ export function configLog({ config, read, set }: LoadedConfig, path = CONFIG_PAT
   return [
     `merge_main: ${config.mergeMain} (${source("merge_main")})`,
     `handoff_after_dev: ${config.handoffAfterDev} (${source("handoff_after_dev")})`,
+    `dev_after_scoping: ${config.devAfterScoping} (${source("dev_after_scoping")})`,
   ];
 }
 
@@ -68,7 +78,8 @@ export function parseConfig(text: string, path = "watchtower.yaml"): { config: C
     const values: readonly string[] = SETTINGS[key as keyof typeof SETTINGS];
     if (!values.includes(value as string)) throw new Error(`${path}: ${key} must be one of ${values.join(", ")}.`);
     if (key === "merge_main") config.mergeMain = value as MergeMain;
-    else config.handoffAfterDev = value as HandoffAfterDev;
+    else if (key === "handoff_after_dev") config.handoffAfterDev = value as HandoffAfterDev;
+    else config.devAfterScoping = value as DevAfterScoping;
     set.push(key as Setting);
   }
   return { config, set };

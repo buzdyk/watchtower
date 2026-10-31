@@ -10,6 +10,8 @@ import type {
   Extraction,
   ExtractionHint,
   FailPublish,
+  Finding,
+  FindingVerdict,
   FinishPublish,
   InProgressWatch,
   Issue,
@@ -36,6 +38,7 @@ import type {
   SightingHint,
   UpsertIssue,
   Wakeup,
+  Watch,
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
@@ -89,6 +92,12 @@ export function question(over: Partial<Question> = {}): Question {
   };
 }
 
+type VerdictInput = { verdict: FindingVerdict["verdict"]; body: string; authorRunId: string };
+
+export function verdictOf(findingId: string, input: VerdictInput): FindingVerdict {
+  return { id: `v-${findingId}`, findingId, ...input, createdAt: now };
+}
+
 export function review(): Review {
   return {
     id: "r1",
@@ -96,6 +105,7 @@ export function review(): Review {
     pr: 7,
     headSha: "abc1234",
     reviewerRunId: "run2",
+    coversSha: null,
     createdAt: now,
     findings: [
       {
@@ -125,6 +135,7 @@ export function review(): Review {
             createdAt: now,
           },
         ],
+        verdicts: [],
       },
     ],
   };
@@ -378,9 +389,27 @@ export function fakeClient() {
       create: vi.fn(async () => ({ ...review(), findings: [] })),
       get: vi.fn(async () => review()),
       addFinding: vi.fn(async () => review().findings[0]!),
+      // The real API closes only a round that meets the close rule: the blocking finding is accepted.
+      close: vi.fn(async (_id: string, input: { coversSha: string; authorRunId: string }): Promise<Review> => {
+        const r = review();
+        const findings = r.findings.map((f) => ({
+          ...f,
+          status: "accepted" as const,
+          verdicts: [verdictOf(f.id, { verdict: "accepted", body: "Holds.", authorRunId: input.authorRunId })],
+        }));
+        return { ...r, findings, coversSha: input.coversSha };
+      }),
     },
     findings: {
+      get: vi.fn(async (_id: string) => review().findings[0]!),
       answer: vi.fn(async () => review().findings[0]!),
+      // A disputed finding is open again, as in the API.
+      verdict: vi.fn(async (id: string, input: VerdictInput): Promise<Finding> => ({
+        ...review().findings[0]!,
+        id,
+        status: input.verdict === "accepted" ? "accepted" : "open",
+        verdicts: [verdictOf(id, input)],
+      })),
     },
     runs: {
       list: vi.fn(async (_params?: { issue?: string; status?: string }): Promise<Run[]> => []),
@@ -415,6 +444,12 @@ export function fakeClient() {
     },
     watches: {
       get: vi.fn(async (id: string): Promise<WatchWithRuns> => watchWithRuns({ id })),
+      list: vi.fn(async (_params?: { issue?: string; issues?: string[] }): Promise<Watch[]> => []),
+      // A new watch on the issue, with its first run queued.
+      create: vi.fn(async (input: { issue?: string | null; kind?: string }) => ({
+        watch: { id: `w-${input.issue}`, issue: input.issue ?? null, createdAt: now, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null },
+        run: run({ id: `run-${input.issue}`, watchId: `w-${input.issue}`, issue: input.issue ?? null, kind: "implementation", status: "queued" }),
+      })),
       // The rule of the API: a URL that is not a GitHub pull request URL fails, as the 400 of the route does.
       // With no openedAt, the fake writes the fixed time now.
       setPr: vi.fn(async (id: string, input: SetWatchPr) => ({

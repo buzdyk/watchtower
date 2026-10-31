@@ -98,8 +98,9 @@ export class PublishError extends Error {
 
 // Publishes the draft of a scoping-complete wakeup to Linear, with no model call. Each step
 // stores its result on the doc, so a retry skips the steps that are done. Throws a PublishError with the
-// step that failed. Nothing is written when an issue changed in Linear after the run read it.
-export async function publishDraft(client: Client, linear: LinearPort, wakeup: Wakeup): Promise<void> {
+// step that failed. Nothing is written when an issue changed in Linear after the run read it. Gives the draft with
+// the result of each step.
+export async function publishDraft(client: Client, linear: LinearPort, wakeup: Wakeup): Promise<ScopingDraft> {
   const root = wakeup.refId;
   let draft = await client.drafts.get(root);
   const { runId } = draft;
@@ -236,6 +237,48 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
     await client.runs.update(runId, { status: "done", error: null });
     await client.drafts.published(root, { runId, wakeupId: wakeup.id });
   });
+  return draft;
+}
+
+// The issues that the publish of the draft gave a spec, for the dev runs after the publish: the children in
+// blocked-by order, so that a blocker comes before the issues that it blocks. The order takes the blockedBy of the
+// docs and the blockers in Linear, by key: Linear can have a relation that the draft does not have. With no such
+// child, the root alone. A cancel is not a published issue. In a cycle, the doc of the cycle that comes first in the
+// docs goes first. An issue that the cycle blocks still comes after its blocker.
+export function publishedIssues(draft: ScopingDraft, blockers: ReadonlyMap<string, readonly string[]> = new Map()): string[] {
+  const docs = draft.docs.filter((d) => d.action !== "cancel");
+  const keyOf = (d: DraftDoc) => d.linearKey ?? d.ref;
+  const children = docs.filter((d) => keyOf(d) !== draft.root);
+  if (children.length === 0) return docs.some((d) => keyOf(d) === draft.root) ? [draft.root] : [];
+  const keyOfRef = new Map(draft.docs.map((d) => [d.ref, keyOf(d)]));
+  const keys = new Set(children.map(keyOf));
+  const blockersOf = (d: DraftDoc) =>
+    [...d.blockedBy.map((ref) => keyOfRef.get(ref) ?? ref), ...(blockers.get(keyOf(d)) ?? [])].filter((k) => keys.has(k));
+  const out: string[] = [];
+  let left = children;
+  while (left.length) {
+    const placed = new Set(out);
+    const ready = left.filter((d) => blockersOf(d).every((k) => placed.has(k)));
+    const next = ready.length ? ready : [inCycle(left, placed)];
+    out.push(...next.map(keyOf));
+    left = left.filter((d) => !next.includes(d));
+  }
+  return out;
+
+  // When no doc is ready, each doc that is left has a blocker that is left. A walk along those blockers comes back
+  // to a doc that it passed: that part of the walk is a cycle. Gives the doc of the cycle that comes first in the
+  // docs.
+  function inCycle(left: DraftDoc[], placed: ReadonlySet<string>): DraftDoc {
+    const byKey = new Map(left.map((d) => [keyOf(d), d]));
+    const walk: DraftDoc[] = [];
+    let at = left[0]!;
+    while (!walk.includes(at)) {
+      walk.push(at);
+      at = byKey.get(blockersOf(at).find((k) => !placed.has(k))!)!;
+    }
+    const cycle = walk.slice(walk.indexOf(at));
+    return left.find((d) => cycle.includes(d))!;
+  }
 }
 
 // The first message of the agent after a publish found changes in Linear: the issues as Linear has

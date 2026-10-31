@@ -1,4 +1,4 @@
-import type { Client, Finding, OpsAction, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
+import type { Client, Finding, FindingAnswer, OpsAction, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
 import { DISK_PATHS } from "./disk.ts";
 import type { LinearIssue } from "./linear.ts";
 
@@ -264,14 +264,20 @@ export const USAGE_LIMIT_PROMPT =
 // The run waits for the answer to a question of the agent.
 const QUESTION_OPEN = "Your question to the user is still open. Do not ask it again. Its answer comes in a later turn.";
 
-// A review-answered, runner-restarted or usage-limit wakeup. questionOpen: the restart turn is on a run that
-// waits for the answer to a question.
+// A review-answered, review-disputed, runner-restarted or usage-limit wakeup. questionOpen: the turn is on a run
+// that waits for the answer to a question. The line comes after the first line of a restart prompt, and at the
+// end of a review prompt.
 export async function resumePrompt(client: Client, wakeup: Wakeup, questionOpen = false): Promise<string> {
+  const open = questionOpen ? [QUESTION_OPEN] : [];
   if (wakeup.reason === "runner-restarted" || wakeup.reason === "usage-limit") {
     const first = wakeup.reason === "usage-limit" ? USAGE_LIMIT_PROMPT : RESTART_PROMPT;
-    return [first, ...(questionOpen ? [QUESTION_OPEN] : [])].join("\n");
+    return [first, ...open].join("\n");
   }
-  return reviewPrompt(await client.reviews.get(wakeup.refId));
+  const text =
+    wakeup.reason === "review-disputed"
+      ? disputePrompt(await client.findings.get(wakeup.refId))
+      : reviewPrompt(await client.reviews.get(wakeup.refId));
+  return [text, ...open].join("\n\n");
 }
 
 // The system prompt line of a chat run that has an issue.
@@ -319,29 +325,63 @@ function chosenOption(q: Question): string {
   return option ? `${option.key} (${option.label})` : "none";
 }
 
+// The review-answered prompt: the wakeup comes when each finding has an answer. The prompt reads the review when
+// the runner delivers the wakeup, so a finding that the reviewer added after that has no answer: the first line
+// names it. A disputed finding is also open, but it has an answer, so the first line does not name it. A finding
+// with the status answered waits for a verdict of the reviewer.
 function reviewPrompt(r: Review): string {
+  const open = r.findings.filter((f) => f.status === "open" && f.answers.length === 0).map((f) => f.label);
+  const waits = r.findings.filter((f) => f.status === "answered").map((f) => f.label);
+  const round = `review ${r.id} on ${r.repo}#${r.pr} at ${r.headSha}`;
   return [
-    `Every finding of review ${r.id} on ${r.repo}#${r.pr} at ${r.headSha} has an answer. Continue the work.`,
+    [
+      open.length ? `These findings of ${round} have no answer: ${open.join(", ")}.` : `The findings of ${round} have answers.`,
+      waits.length ? `These findings wait for your verdict: ${waits.join(", ")}.` : "No finding waits for your verdict.",
+      "Continue the work.",
+    ].join(" "),
     ...r.findings.map(findingText),
   ].join("\n\n");
 }
 
+// The review-disputed prompt: the reviewer disputed the last answer to the finding, so the finding is open again.
+// The thread of the finding ends with the verdict and its reason.
+function disputePrompt(f: Finding): string {
+  return [
+    [
+      `The reviewer disputed your answer to finding ${f.label} (${f.id}) of review ${f.reviewId}.`,
+      "The finding is open again and needs a new answer.",
+      `Read the verdict, then answer the finding again with answer_finding and findingId ${f.id}.`,
+      "Continue the work.",
+    ].join(" "),
+    findingText(f),
+  ].join("\n\n");
+}
+
+// The answers and the verdicts of the finding, oldest first. The sort is stable: at the same time, the answer
+// comes first.
 function findingText(f: Finding): string {
   const where = f.endLine ? `${f.path}:${f.line}-${f.endLine}` : `${f.path}:${f.line}`;
   const lines = [
-    `${f.label} (${f.severity}) ${where}`,
+    `${f.label} (${f.severity}, ${f.status}) ${where}`,
     `Scenario: ${f.scenario}`,
     `Fix: ${f.fix}`,
   ];
-  for (const a of f.answers) {
-    const refs = [
-      a.fixedIn && `fixed in ${a.fixedIn}`,
-      a.pinningTest && `pinning test ${a.pinningTest}`,
-      a.linkedIssue && `filed as ${a.linkedIssue}`,
-    ].filter(Boolean);
-    lines.push(`Answer (${a.triage}): ${a.body}${refs.length ? ` [${refs.join(", ")}]` : ""}`);
-  }
+  const entries = [
+    ...f.answers.map((a) => ({ at: a.createdAt, text: answerLine(a) })),
+    ...f.verdicts.map((v) => ({ at: v.createdAt, text: `Verdict (${v.verdict}): ${v.body}` })),
+  ];
+  entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  lines.push(...entries.map((e) => e.text));
   return lines.join("\n");
+}
+
+function answerLine(a: FindingAnswer): string {
+  const refs = [
+    a.fixedIn && `fixed in ${a.fixedIn}`,
+    a.pinningTest && `pinning test ${a.pinningTest}`,
+    a.linkedIssue && `filed as ${a.linkedIssue}`,
+  ].filter(Boolean);
+  return `Answer (${a.triage}): ${a.body}${refs.length ? ` [${refs.join(", ")}]` : ""}`;
 }
 
 // The system prompt of the ops agent (ADR 0017). It replaces the prompt of Claude Code: the agent has only the

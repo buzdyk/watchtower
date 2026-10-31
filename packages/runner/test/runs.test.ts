@@ -3580,7 +3580,7 @@ describe("watches that the merge of their PR ends", () => {
     for (const blocked of [
       "the watch has a queued, running, waiting or interrupted run",
       "a run of the watch has an open question",
-      "a review of the watch has a finding with no answer",
+      "a review of the watch has an open finding",
       "a message waits for the agent",
       "an answer waits for its run",
     ]) {
@@ -5794,6 +5794,7 @@ describe("chats", () => {
   it.each([
     ["question-answered", "done"],
     ["review-answered", "done"],
+    ["review-disputed", "done"],
     ["runner-restarted", "interrupted"],
   ] as const)("gives the issue line and the note on a %s resume", async (reason, status) => {
     const s = setup({ queue: [chat()], env, script: chatDone });

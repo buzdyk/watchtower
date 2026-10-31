@@ -58,6 +58,14 @@ describe("contract client", () => {
     expect((await client.findings.get(finding.id)).status).toBe("answered");
     expect(await client.reviews.list({ repo: "buzdyk/rental-ledger", pr: 12 })).toHaveLength(1);
     expect((await client.reviews.get(review.id)).findings[0]?.answers).toHaveLength(1);
+    const accepted = await client.findings.verdict(finding.id, { verdict: "accepted", body: "Filed.", authorRunId: run.id });
+    expect(accepted.status).toBe("accepted");
+    expect(accepted.verdicts.map((v) => v.verdict)).toEqual(["accepted"]);
+    const coversSha = "f".repeat(40);
+    const closed = await client.reviews.close(review.id, { coversSha, authorRunId: run.id });
+    expect(closed).toMatchObject({ id: review.id, coversSha });
+    expect(closed.findings.map((f) => f.status)).toEqual(["accepted"]);
+    expect((await client.reviews.get(review.id)).coversSha).toBe(coversSha);
 
     const wakeups = await client.wakeups.pending();
     expect(wakeups.map((w) => w.reason)).toEqual(["question-answered", "review-answered"]);
