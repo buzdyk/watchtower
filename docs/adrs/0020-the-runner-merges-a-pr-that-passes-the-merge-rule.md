@@ -24,7 +24,8 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
   that applies. It does no I/O and calls no model.
 - A hold reason wins over a wait reason. The rule gives `merge` only when no reason applies.
 - The rule holds a PR that is not open, a draft, a PR with a base other than `main`, and a PR
-  that touches a hold path. It holds a PR with no checks, a failed check or conflicts.
+  that touches a hold path. It holds a PR that touches no files, and a PR with files that are
+  not known. It holds a PR with no checks, a failed check or conflicts.
 - The rule holds a PR after a push after the review: the round covers a head that is not the
   PR head. It holds on a blocking finding that is not accepted, and on an open non-blocking
   finding.
@@ -36,8 +37,10 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
   - `auto_merge`: `never` or `rules`. The default is `never`. With `never`, the rule holds
     each PR that passes the other rows, with the reason "auto_merge is never".
   - `merge_hold_paths`: the globs of the paths that a person merges. The default is
-    `docs/adrs/**`, `.github/**`, `.devcontainer/**`, `watchtower.yaml` and
-    `packages/api/drizzle/**`.
+    `docs/adrs/**`, `.github/**`, `.devcontainer/**`, `watchtower.yaml`,
+    `packages/api/drizzle/**`, `packages/contract/src/merge.ts`, `packages/runner/src/gate.ts`
+    and `packages/runner/src/config.ts`. The file of the merge check of WT-613 joins the default
+    list when it exists.
 - A change to the rows of the rule needs a change to this ADR.
 
 Rejected: a merge tool for the agent of a handoff run. The decision then comes from a model,
@@ -48,8 +51,8 @@ test must cover each row.
 
 ## Consequences
 
-- A PR that changes a ground rule, the CI, the devcontainer, the config of the runner or a
-  migration still goes to a person.
+- A PR that changes a ground rule, the CI, the devcontainer, the config of the runner, a
+  migration, the merge rule or the push gate still goes to a person.
 - The default hold paths are paths of the watchtower repo. A runner with another target repo
   sets `merge_hold_paths`: a list in the file replaces the default list.
 - With the default `auto_merge: never`, a person merges each PR, as before this ADR.
