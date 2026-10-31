@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { createGitHub } from "../src/github.ts";
+import { mergeVerdict } from "@watchtower/contract";
+import { DEFAULT_MERGE_HOLD_PATHS } from "../src/config.ts";
+import { createGitHub, HeadMovedError } from "../src/github.ts";
 import type { ExecFn } from "../src/worktree.ts";
 
 const env = { GH_TOKEN: "gh-secret", PATH: "/bin" };
@@ -329,5 +331,226 @@ describe("createGitHub", () => {
     await expect(createGitHub({ env, exec }).push({ cwd: "/wt", branch: "b" })).rejects.toThrow(
       "git push failed: rejected: non-fast-forward",
     );
+  });
+});
+
+describe("prMergeInput", () => {
+  const url = "https://github.com/o/r/pull/9";
+  const head = "c".repeat(40);
+  const view = (over: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      state: "OPEN",
+      isDraft: false,
+      mergeable: "MERGEABLE",
+      headRefOid: head,
+      baseRefName: "main",
+      changedFiles: 1,
+      statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-10-31T09:00:00Z" }],
+      ...over,
+    });
+  const closedRound = { id: "r", repo: "o/r", pr: 9, headSha: head, reviewerRunId: "x", coversSha: head, findings: [], createdAt: "2026-10-31T00:00:00.000Z" };
+  const fileLines = (files: Array<[string, string | null]>) => files.map((f) => JSON.stringify(f)).join("\n") + "\n";
+
+  function setupInput({
+    pr = view(),
+    files = fileLines([["src/a.ts", null]]),
+    repo = "main\n",
+    now = () => 0,
+  }: { pr?: string | Error; files?: string | Error; repo?: string; now?: () => number } = {}) {
+    const exec = vi.fn<ExecFn>(async (file, args) => {
+      if (args[1] === "merge") throw Object.assign(new Error("exit 1"), { stderr: "Pull request is not mergeable: the base branch policy prohibits the merge." });
+      const out = args[1] === "view" ? pr : args[1] === "--paginate" ? files : repo;
+      if (out instanceof Error) throw out;
+      return { stdout: out, stderr: "" };
+    });
+    return { exec, github: createGitHub({ env, exec, now }) };
+  }
+
+  it("reads the default branch of a repo once each hour, and again after a failed merge", async () => {
+    let time = 0;
+    const { exec, github } = setupInput({ now: () => time });
+    const repoReads = () => exec.mock.calls.filter(([, args]) => args[0] === "api" && args[1] === "repos/o/r").length;
+    await github.prMergeInput({ cwd: "/repo", url });
+    time += 59 * 60_000;
+    expect((await github.prMergeInput({ cwd: "/repo", url })).defaultBranch).toBe("main");
+    expect(repoReads()).toBe(1);
+    time += 60_000;
+    await github.prMergeInput({ cwd: "/repo", url });
+    expect(repoReads()).toBe(2);
+    await expect(github.mergePr({ cwd: "/repo", url, headSha: head })).rejects.toThrow("gh pr merge failed");
+    await github.prMergeInput({ cwd: "/repo", url });
+    expect(repoReads()).toBe(3);
+  });
+
+  it("reads the PR with gh pr view, the files with REST on all the pages, and the default branch of the repo", async () => {
+    const { exec, github } = setupInput();
+    expect(await github.prMergeInput({ cwd: "/repo", url })).toEqual({
+      base: "main",
+      defaultBranch: "main",
+      draft: false,
+      state: "OPEN",
+      headSha: head,
+      mergeable: true,
+      checks: [{ name: "test", conclusion: "success" }],
+      files: ["src/a.ts"],
+    });
+    expect(exec.mock.calls.map(([file, args, options]) => [file, args, options])).toEqual([
+      ["gh", ["pr", "view", url, "--json", "state,isDraft,mergeable,headRefOid,baseRefName,statusCheckRollup,changedFiles"], { cwd: "/repo", env }],
+      ["gh", ["api", "--paginate", "repos/o/r/pulls/9/files?per_page=100", "--jq", ".[] | [.filename, .previous_filename]"], { cwd: "/repo", env }],
+      ["gh", ["api", "repos/o/r", "--jq", ".default_branch"], { cwd: "/repo", env }],
+    ]);
+  });
+
+  it("gives the old path of a rename, so a rename out of a hold path holds", async () => {
+    const { github } = setupInput({ files: fileLines([["docs/old-adrs/0001.md", "docs/adrs/0001.md"]]) });
+    const input = await github.prMergeInput({ cwd: "/repo", url });
+    expect(input.files).toEqual(["docs/old-adrs/0001.md", "docs/adrs/0001.md"]);
+    const { checks, files, ...pr } = input;
+    const round = { id: "r", repo: "o/r", pr: 9, headSha: head, reviewerRunId: "x", coversSha: head, findings: [], createdAt: "2026-10-31T00:00:00.000Z" };
+    expect(
+      mergeVerdict({ pr, checks, files, round, openQuestions: 0, config: { autoMerge: "rules", holdPaths: [...DEFAULT_MERGE_HOLD_PATHS] } }),
+    ).toEqual({ decision: "hold", reasons: ["the PR touches hold paths: docs/adrs/0001.md"] });
+  });
+
+  it("gives a hold path after the 100th file, from a later page", async () => {
+    const many: Array<[string, string | null]> = Array.from({ length: 150 }, (_, i) => [`src/f${i}.ts`, null]);
+    many[120] = ["watchtower.yaml", null];
+    // GitHub gives the files after the 100th only to gh api --paginate.
+    const exec = vi.fn<ExecFn>(async (_file, args) => {
+      if (args[1] === "view") return { stdout: view({ changedFiles: 150 }), stderr: "" };
+      if (args.some((arg) => arg.includes("/files"))) return { stdout: fileLines(args.includes("--paginate") ? many : many.slice(0, 100)), stderr: "" };
+      return { stdout: "main\n", stderr: "" };
+    });
+    const github = createGitHub({ env, exec });
+    const { checks, files, ...pr } = await github.prMergeInput({ cwd: "/repo", url });
+    expect(files).toHaveLength(150);
+    expect(files[120]).toBe("watchtower.yaml");
+    expect(mergeVerdict({ pr, checks, files, round: closedRound, openQuestions: 0, config: { autoMerge: "rules", holdPaths: [...DEFAULT_MERGE_HOLD_PATHS] } })).toEqual({
+      decision: "hold",
+      reasons: ["the PR touches hold paths: watchtower.yaml"],
+    });
+  });
+
+  it("fails when GitHub lists fewer files than the PR changes, as after 3000 files", async () => {
+    const { github } = setupInput({ pr: view({ changedFiles: 3001 }) });
+    await expect(github.prMergeInput({ cwd: "/repo", url })).rejects.toThrow(`gh api listed 1 files of ${url}, and the PR changes 3001`);
+  });
+
+  it("keeps the newest run of each check name, and maps the conclusions and the commit statuses", async () => {
+    const rollup = [
+      { __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE", startedAt: "2026-10-31T09:00:00Z" },
+      { __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-10-31T09:10:00Z" },
+      { __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-10-31T09:10:00Z" },
+      { __typename: "CheckRun", name: "lint", status: "IN_PROGRESS", conclusion: "", startedAt: "2026-10-31T09:20:00Z" },
+      { __typename: "CheckRun", name: "e2e", status: "COMPLETED", conclusion: "TIMED_OUT", startedAt: "2026-10-31T09:00:00Z" },
+      { __typename: "CheckRun", name: "old", status: "COMPLETED", conclusion: "STALE", startedAt: "2026-10-31T09:00:00Z" },
+      { __typename: "CheckRun", name: "boot", status: "COMPLETED", conclusion: "STARTUP_FAILURE", startedAt: "2026-10-31T09:00:00Z" },
+      { __typename: "StatusContext", context: "ci/legacy", state: "PENDING", startedAt: "2026-10-31T09:00:00Z" },
+      { __typename: "StatusContext", context: "ci/deploy", state: "ERROR", startedAt: "2026-10-31T09:00:00Z" },
+    ];
+    const { github } = setupInput({ pr: view({ statusCheckRollup: rollup }) });
+    expect((await github.prMergeInput({ cwd: "/repo", url })).checks).toEqual([
+      { name: "test", conclusion: "success" },
+      { name: "lint", conclusion: null },
+      { name: "e2e", conclusion: "timed_out" },
+      { name: "old", conclusion: "stale" },
+      { name: "boot", conclusion: "failure" },
+      { name: "ci/legacy", conclusion: null },
+      { name: "ci/deploy", conclusion: "failure" },
+    ]);
+  });
+
+  it("makes a check pending while a run of it is not complete, also when the queued run gives the zero time", async () => {
+    const rollup = [
+      { __typename: "CheckRun", name: "test", workflowName: "CI", status: "QUEUED", conclusion: "", startedAt: "0001-01-01T00:00:00Z" },
+      { __typename: "CheckRun", name: "test", workflowName: "CI", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-10-31T09:00:00Z" },
+    ];
+    const { github } = setupInput({ pr: view({ statusCheckRollup: rollup }) });
+    const { checks, files, ...pr } = await github.prMergeInput({ cwd: "/repo", url });
+    expect(checks).toEqual([{ name: "CI / test", conclusion: null }]);
+    expect(mergeVerdict({ pr, checks, files, round: closedRound, openQuestions: 0, config: { autoMerge: "rules", holdPaths: [] } })).toEqual({
+      decision: "wait",
+      reasons: ["checks pending: CI / test"],
+    });
+  });
+
+  it("keeps a job name of two workflows as two checks, so a failure in one workflow holds", async () => {
+    const rollup = [
+      { __typename: "CheckRun", name: "build", workflowName: "CI", status: "COMPLETED", conclusion: "FAILURE", startedAt: "2026-10-31T09:00:00Z" },
+      { __typename: "CheckRun", name: "build", workflowName: "Docs", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-10-31T09:10:00Z" },
+      { __typename: "StatusContext", context: "CI / build", state: "SUCCESS", startedAt: "2026-10-31T09:20:00Z" },
+    ];
+    const { github } = setupInput({ pr: view({ statusCheckRollup: rollup }) });
+    const { checks, files, ...pr } = await github.prMergeInput({ cwd: "/repo", url });
+    expect(checks).toEqual([
+      { name: "CI / build", conclusion: "failure" },
+      { name: "Docs / build", conclusion: "success" },
+      { name: "CI / build", conclusion: "success" },
+    ]);
+    expect(mergeVerdict({ pr, checks, files, round: closedRound, openQuestions: 0, config: { autoMerge: "rules", holdPaths: [] } }).decision).not.toBe("merge");
+  });
+
+  it("keeps a run that is not a pass when the times do not give one newest run", async () => {
+    const rollup = [
+      { __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-10-31T09:10:00Z" },
+      { __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" },
+      { __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-10-31T09:00:00Z" },
+      { __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "CANCELLED", startedAt: "2026-10-31T09:00:00Z" },
+    ];
+    const { github } = setupInput({ pr: view({ statusCheckRollup: rollup }) });
+    expect((await github.prMergeInput({ cwd: "/repo", url })).checks).toEqual([
+      { name: "test", conclusion: "failure" },
+      { name: "lint", conclusion: "cancelled" },
+    ]);
+  });
+
+  it("maps mergeable to true, false or null, and isDraft to draft", async () => {
+    for (const [mergeable, value] of [["MERGEABLE", true], ["CONFLICTING", false], ["UNKNOWN", null]] as const) {
+      const { github } = setupInput({ pr: view({ mergeable, isDraft: true }) });
+      expect(await github.prMergeInput({ cwd: "/repo", url })).toMatchObject({ mergeable: value, draft: true });
+    }
+  });
+
+  it("fails on a 403 of the checks, and never gives no checks", async () => {
+    const forbidden = Object.assign(new Error("exit 1"), { stderr: "GraphQL: Resource not accessible by personal access token (repository.pullRequest.commits.nodes.0.commit.statusCheckRollup)" });
+    await expect(setupInput({ pr: forbidden }).github.prMergeInput({ cwd: "/repo", url })).rejects.toThrow("gh pr failed: GraphQL: Resource not accessible");
+    await expect(setupInput({ pr: view({ statusCheckRollup: null }) }).github.prMergeInput({ cwd: "/repo", url })).rejects.toThrow(
+      `gh pr view gave the checks null for ${url}`,
+    );
+    const files = Object.assign(new Error("exit 1"), { stderr: "gh: Resource not accessible by integration (HTTP 403)" });
+    await expect(setupInput({ files }).github.prMergeInput({ cwd: "/repo", url })).rejects.toThrow("HTTP 403");
+  });
+
+  it("fails on a value of the PR that it does not know", async () => {
+    for (const over of [{ state: "DRAFT" }, { isDraft: null }, { mergeable: "MAYBE" }, { headRefOid: "abc" }, { baseRefName: "" }]) {
+      await expect(setupInput({ pr: view(over) }).github.prMergeInput({ cwd: "/repo", url })).rejects.toThrow("gh pr view gave the");
+    }
+    await expect(setupInput({ repo: "\n" }).github.prMergeInput({ cwd: "/repo", url })).rejects.toThrow("gh api gave no default branch for o/r");
+  });
+});
+
+describe("mergePr", () => {
+  const url = "https://github.com/o/r/pull/9";
+  const head = "c".repeat(40);
+
+  it("merges with a merge commit, only at the head that the rule read", async () => {
+    const exec = vi.fn<ExecFn>(async () => ({ stdout: "", stderr: "" }));
+    await createGitHub({ env, exec }).mergePr({ cwd: "/repo", url, headSha: head });
+    expect(exec).toHaveBeenCalledWith("gh", ["pr", "merge", url, "--merge", "--match-head-commit", head], { cwd: "/repo", env });
+  });
+
+  it("throws HeadMovedError when GitHub refuses a moved head, and a plain error for another failure", async () => {
+    const moved = vi.fn<ExecFn>(async () => {
+      throw Object.assign(new Error("exit 1"), { stderr: "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)" });
+    });
+    const err = await createGitHub({ env, exec: moved }).mergePr({ cwd: "/repo", url, headSha: head }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HeadMovedError);
+    expect((err as Error).message).toBe(`the head of ${url} is not ${head}: GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)`);
+    const refused = vi.fn<ExecFn>(async () => {
+      throw Object.assign(new Error("exit 1"), { stderr: "Pull request is not mergeable: the base branch policy prohibits the merge." });
+    });
+    const other = await createGitHub({ env, exec: refused }).mergePr({ cwd: "/repo", url, headSha: head }).catch((e: unknown) => e);
+    expect(other).not.toBeInstanceOf(HeadMovedError);
+    expect((other as Error).message).toBe("gh pr merge failed: Pull request is not mergeable: the base branch policy prohibits the merge.");
   });
 });

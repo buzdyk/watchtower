@@ -25,6 +25,7 @@ import { BoxToggle, boxKey, useBoxOpen, useChatBoxes, type Box } from "../compon
 import { DiskHold } from "../components/DiskHold.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
+import { MergeVerdict } from "../components/MergeVerdict.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
@@ -366,6 +367,8 @@ function WatchChat({ watchId }: { watchId: string }) {
       {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
           The hold loads the disks only after the watch loads, and not on a done watch. */}
       <div role="status">{state.data && !state.data.watch.doneAt && <DiskHold />}</div>
+      {/* The verdict of the merge rule on the PR shows on each tab, as the PR does. */}
+      {state.data && <MergeVerdict watch={state.data.watch} running={state.data.watch.runs.some(isActive)} />}
       <div className="tabs" role="tablist" aria-label="Watch" onKeyDown={onKeyDown}>
         {tabs.map((t) => (
           <button
@@ -932,7 +935,8 @@ function MarkDone({
     setError(null);
   }
 
-  const running = watch.runs.some(isActive);
+  // A run that waits only for the publish of its draft does not block: Mark done ends it.
+  const running = watch.runs.some((r) => isActive(r) && r.id !== watch.draftWaitRunId);
   // A person leads a chat (ADR 0011), so it can end with a message or an answer that no agent read.
   const chat = isChat(watch);
   const messageWaits = watch.messageWaits && !chat;

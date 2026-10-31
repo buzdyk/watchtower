@@ -1,0 +1,125 @@
+import { type Client, type InProgressWatch, mergeVerdict, type MergeVerdict, type Review, samePr } from "@watchtower/contract";
+import type { AutoMerge } from "./config.ts";
+import { type GitHubPort, HeadMovedError, type PrMergeInput } from "./github.ts";
+import { ACTIVE } from "./order.ts";
+
+// The merge check (ADR 0021): for each open watch with a PR that is not merged and no active run, the runner gathers
+// the input of the merge rule, stores the verdict on the watch and merges on merge. A closed PR gets a hold. Agents
+// never merge: only this check calls mergePr, with the token of the runner process. The merged-PR check then ends
+// the watch (ADR 0016).
+export function createMergeCheck({
+  client,
+  github,
+  root,
+  autoMerge,
+  holdPaths,
+  stopped,
+  log,
+}: {
+  client: Client;
+  github: GitHubPort;
+  // The checkout that gh runs in.
+  root: string;
+  autoMerge: AutoMerge;
+  holdPaths: string[];
+  stopped: () => boolean;
+  log: (message: string) => void;
+}) {
+  // The last line of each watch: a failed read or write. The same line logs once.
+  const lines = new Map<string, string>();
+  // The head of each watch whose merge failed for a reason other than a moved head, and the reason of its hold. At
+  // that head the hold is the verdict: the check does not try the same merge each minute, and a wait does not
+  // replace the hold. A failed write of the hold is written on the next check. A new head, a PR that is not open or
+  // a restart clears it.
+  const failedMerges = new Map<string, { headSha: string; reason: string }>();
+
+  // One pass over the open watches. A failure for one watch logs, and the next pass tries again.
+  async function check(): Promise<void> {
+    const watches = await client.inProgress.list();
+    const ids = new Set(watches.map((w) => w.id));
+    for (const map of [lines, failedMerges]) for (const id of map.keys()) if (!ids.has(id)) map.delete(id);
+    for (const w of watches) {
+      if (stopped()) return;
+      // A merged PR goes to the merged-PR check. A watch with an active run gets no check: the run can push.
+      if (!w.prUrl || w.prMergedAt || (w.latestRun && ACTIVE.includes(w.latestRun.status))) continue;
+      const name = w.issue ?? `watch ${w.id}`;
+      let line: string | null;
+      try {
+        line = await checkWatch(w, w.prUrl, name);
+      } catch (err) {
+        line = `merge verdict ${name}: ${err}`;
+      }
+      if (line && lines.get(w.id) !== line) log(line);
+      if (line) lines.set(w.id, line);
+      else lines.delete(w.id);
+    }
+  }
+
+  // The line to log when the check of the watch failed, else null. A failed read keeps the stored verdict.
+  async function checkWatch(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
+    const pr = await github.prMergeInput({ cwd: root, url: prUrl });
+    // The check covers a PR that is not merged. A merged PR, by this check or by a person: the merged-PR check ends
+    // the watch. The rule holds a closed PR, so its verdict is the hold one time, and then the same verdict.
+    if (pr.state === "MERGED") return null;
+    // The hold of a failed merge is for an open PR. A closed PR gets the hold of the rule, also at the same head.
+    if (pr.state !== "OPEN" || failedMerges.get(w.id)?.headSha !== pr.headSha) failedMerges.delete(w.id);
+    const failed = failedMerges.get(w.id);
+    const verdict = failed ? { decision: "hold" as const, reasons: [failed.reason] } : await ruleVerdict(w, prUrl, pr);
+    // The verdict is stored before the merge: a merge always has its verdict on the watch.
+    if (!sameVerdict(w.mergeVerdict, verdict, pr.headSha)) {
+      const stored = await client.watches.mergeVerdict(w.id, { prUrl, ...verdict, headSha: pr.headSha });
+      // The user set a new PR during the check: the API wrote nothing, and the check merges nothing.
+      if (!stored.prUrl || !samePr(stored.prUrl, prUrl)) return `merge verdict ${name}: no write: the PR of the watch is not ${prUrl}`;
+      log(`merge verdict ${name}: ${verdict.decision} at ${pr.headSha.slice(0, 7)}${verdict.reasons.length ? `: ${verdict.reasons.join("; ")}` : ""}`);
+    }
+    // With auto_merge never, the rule gives no merge. The check of the config also stops a merge.
+    if (verdict.decision !== "merge" || autoMerge !== "rules") return null;
+    // The pass reads the list of the watches once, and the user can start a run or set a new PR during the pass. So
+    // the check reads the watch again directly before the merge.
+    const current = await client.watches.get(w.id);
+    if (!current.prUrl || !samePr(current.prUrl, prUrl)) return `merge verdict ${name}: no merge: the PR of the watch is not ${prUrl}`;
+    const active = current.runs.find((r) => ACTIVE.includes(r.status));
+    if (active) return `merge verdict ${name}: no merge: the ${active.kind} run ${active.id} is ${active.status}`;
+    try {
+      await github.mergePr({ cwd: root, url: prUrl, headSha: pr.headSha });
+    } catch (err) {
+      // A push after the read: the next check reads the new head.
+      if (err instanceof HeadMovedError) return `merge verdict ${name}: no merge: ${err.message}`;
+      // The error is logged before the write of the hold: a failed write does not lose it.
+      const reason = `the merge failed: ${err instanceof Error ? err.message : String(err)}`;
+      failedMerges.set(w.id, { headSha: pr.headSha, reason });
+      log(`merge verdict ${name}: no merge at ${pr.headSha.slice(0, 7)}: ${reason}`);
+      await client.watches.mergeVerdict(w.id, { prUrl, decision: "hold", reasons: [reason], headSha: pr.headSha });
+      return `merge verdict ${name}: hold at ${pr.headSha.slice(0, 7)}: ${reason}`;
+    }
+    log(`merge verdict ${name}: merged ${prUrl} at ${pr.headSha.slice(0, 7)}`);
+    return null;
+  }
+
+  // The verdict of the merge rule on the PR.
+  async function ruleVerdict(w: InProgressWatch, prUrl: string, pr: PrMergeInput): Promise<MergeVerdict> {
+    const round = await newestRound(prUrl);
+    const { checks, files, ...facts } = pr;
+    return mergeVerdict({ pr: facts, checks, round, files, openQuestions: w.openQuestions, config: { autoMerge, holdPaths } });
+  }
+
+  // The newest review round of the PR. The rounds name the repo as owner/name and the PR by its number.
+  async function newestRound(prUrl: string): Promise<Review | null> {
+    const match = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)$/.exec(prUrl);
+    if (!match) throw new Error(`${prUrl} is not a GitHub pull request URL`);
+    const rounds = await client.reviews.list({ repo: match[1]!, pr: Number(match[2]) });
+    return rounds[0] ?? null;
+  }
+
+  return { check };
+}
+
+function sameVerdict(stored: InProgressWatch["mergeVerdict"], verdict: MergeVerdict, headSha: string): boolean {
+  return (
+    stored !== null &&
+    stored.decision === verdict.decision &&
+    stored.headSha === headSha &&
+    stored.reasons.length === verdict.reasons.length &&
+    stored.reasons.every((reason, i) => reason === verdict.reasons[i])
+  );
+}

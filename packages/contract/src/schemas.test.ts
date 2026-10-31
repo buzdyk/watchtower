@@ -444,6 +444,7 @@ describe("the watch rows", () => {
     prOpenedAt: null,
     prMergedAt: null,
     mergeDoneAt: null,
+    mergeVerdict: null,
   };
   const inProgress = {
     ...watch,

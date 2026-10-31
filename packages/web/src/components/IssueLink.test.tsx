@@ -88,7 +88,7 @@ describe("issue title next to the key", () => {
     const user = userEvent.setup();
     renderApp(
       fakeClient({
-        getWatch: async () => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run()] }),
+        getWatch: async () => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [run()] }),
         ofRun: async () => [question()],
         issues: async () => synced,
       }),
@@ -126,7 +126,7 @@ describe("issue title next to the key", () => {
     const user = userEvent.setup();
     renderApp(
       fakeClient({
-        getWatch: async () => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run()] }),
+        getWatch: async () => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [run()] }),
         extractions: async () => [extraction({ status: "filed", issue: "WT-200" })],
         issues: async () => [issue({ key: "WT-200", title: issueTitle }), ...synced],
       }),

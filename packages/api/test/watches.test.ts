@@ -250,6 +250,40 @@ describe("mark a watch done", () => {
     expect((await client.watches.get(watch.id)).doneAt).toBeNull();
   });
 
+  it("ends a scoping run that waits only for the publish of its draft, and leaves the draft unpublished", async () => {
+    const { client, watch, run } = await withRun();
+    await client.drafts.open("WT-1", { runId: run.id, members: [{ key: "WT-1", updatedAt: "2026-10-20T10:00:00.000Z" }] });
+    // The agent saved no spec, so the API refuses the publish, and the run waits.
+    await client.runs.update(run.id, { status: "waiting" });
+    expect((await client.watches.get(watch.id)).draftWaitRunId).toBe(run.id);
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-21T12:00:00.000Z"));
+    expect((await client.watches.done(watch.id)).doneAt).toBe("2026-10-21T12:00:00.000Z");
+    const got = await client.watches.get(watch.id);
+    expect(got.runs.map((r) => [r.status, r.updatedAt])).toEqual([["done", "2026-10-21T12:00:00.000Z"]]);
+    expect(got.draftWaitRunId).toBeNull();
+    expect((await client.drafts.get("WT-1")).completedAt).toBeNull();
+  });
+
+  it("returns 409 for a run that holds its draft while it waits for a wakeup or a question, or is not waiting", async () => {
+    const { client, watch, run } = await withRun();
+    await client.drafts.open("WT-1", { runId: run.id, members: [{ key: "WT-1", updatedAt: "2026-10-20T10:00:00.000Z" }] });
+    const blocked = { status: 409, body: { error: "the watch has a queued, running, waiting or interrupted run" } };
+    // A running run holds the draft.
+    expect((await client.watches.get(watch.id)).draftWaitRunId).toBeNull();
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject(blocked);
+    // The run waits for the answer to its question.
+    const question = await client.questions.create(questionInput(run.id));
+    await client.runs.update(run.id, { status: "waiting" });
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({ status: 409 });
+    // The answer waits for its run: the wakeup has no ack.
+    await client.questions.answer(question.id, { optionKey: "a", text: null });
+    expect((await client.watches.get(watch.id)).draftWaitRunId).toBeNull();
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject(blocked);
+    expect((await client.watches.get(watch.id)).runs.map((r) => r.status)).toEqual(["waiting"]);
+  });
+
   it("returns 409 while the watch has unfiled extractions, also one that the runner files", async () => {
     const { client, watch, run } = await withRun();
     const first = await client.extractions.record({ runId: run.id, title: "First", team: "WT" });
@@ -640,6 +674,85 @@ describe("mark a watch done on the merge of its PR", () => {
     const { watch: done } = await client.watches.merged(watch.id, { prUrl: renamed, mergedAt });
     expect(done).toMatchObject({ prUrl: pr, prMergedAt: mergedAt });
     expect(done.mergeDoneAt).not.toBeNull();
+  });
+});
+
+describe("store the merge verdict of a watch", () => {
+  const pr = "https://github.com/buzdyk/watchtower/pull/9";
+  const headSha = "c".repeat(40);
+  afterEach(() => vi.useRealTimers());
+
+  it("starts a watch with no merge verdict", async () => {
+    const { client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    expect(watch.mergeVerdict).toBeNull();
+  });
+
+  it("stores the verdict with the time of the call, and a new verdict replaces it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-31T10:00:00.000Z"));
+    const { client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    await client.watches.setPr(watch.id, { prUrl: pr });
+    const reasons = ["checks failed: test (failure)", "the PR touches hold paths: watchtower.yaml"];
+    const held = await client.watches.mergeVerdict(watch.id, { prUrl: pr, decision: "hold", reasons, headSha });
+    expect(held.mergeVerdict).toEqual({ decision: "hold", reasons, headSha, at: "2026-10-31T10:00:00.000Z" });
+    expect((await client.watches.get(watch.id)).mergeVerdict).toEqual(held.mergeVerdict);
+    vi.setSystemTime(new Date("2026-10-31T10:01:00.000Z"));
+    const merge = await client.watches.mergeVerdict(watch.id, { prUrl: pr, decision: "merge", reasons: [], headSha });
+    expect(merge.mergeVerdict).toEqual({ decision: "merge", reasons: [], headSha, at: "2026-10-31T10:01:00.000Z" });
+    expect((await client.inProgress.list()).find((w) => w.id === watch.id)?.mergeVerdict).toEqual(merge.mergeVerdict);
+  });
+
+  it("refuses a body that is not a verdict", async () => {
+    const { call, client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    await client.watches.setPr(watch.id, { prUrl: pr });
+    for (const body of [
+      { prUrl: pr, decision: "maybe", reasons: [], headSha },
+      { prUrl: pr, decision: "hold", reasons: [""], headSha },
+      { prUrl: pr, decision: "hold", reasons: ["x"], headSha: "abc1234" },
+      { prUrl: pr, decision: "hold", headSha },
+      { decision: "hold", reasons: ["x"], headSha },
+      { prUrl: "https://example.com/pull/9", decision: "hold", reasons: ["x"], headSha },
+    ]) {
+      expect((await call("PUT", `/watches/${watch.id}/merge-verdict`, body)).status).toBe(400);
+    }
+    expect((await client.watches.get(watch.id)).mergeVerdict).toBeNull();
+  });
+
+  it("returns 404 for an unknown watch", async () => {
+    const { client } = await setup();
+    expect(await errorOf(client.watches.mergeVerdict("missing", { prUrl: pr, decision: "wait", reasons: ["x"], headSha }))).toMatchObject({
+      status: 404,
+      body: { error: "watch not found" },
+    });
+  });
+
+  it("clears the verdict on a new PR, and keeps it on a new URL of the same PR", async () => {
+    const { client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    await client.watches.setPr(watch.id, { prUrl: pr });
+    await client.watches.mergeVerdict(watch.id, { prUrl: pr, decision: "wait", reasons: ["checks pending: test"], headSha });
+    const renamed = await client.watches.setPr(watch.id, { prUrl: "https://github.com/buzdyk/tower/pull/9" });
+    expect(renamed.mergeVerdict).toMatchObject({ decision: "wait" });
+    const other = await client.watches.setPr(watch.id, { prUrl: "https://github.com/buzdyk/watchtower/pull/11" });
+    expect(other.mergeVerdict).toBeNull();
+  });
+
+  it("writes no verdict of a PR that is not the PR of the watch, and returns the watch", async () => {
+    const { client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    const none = await client.watches.mergeVerdict(watch.id, { prUrl: pr, decision: "merge", reasons: [], headSha });
+    expect(none).toMatchObject({ prUrl: null, mergeVerdict: null });
+    // The user sets PR 11 while the check of PR 9 runs.
+    await client.watches.setPr(watch.id, { prUrl: "https://github.com/buzdyk/watchtower/pull/11" });
+    const other = await client.watches.mergeVerdict(watch.id, { prUrl: pr, decision: "merge", reasons: [], headSha });
+    expect(other).toMatchObject({ prUrl: "https://github.com/buzdyk/watchtower/pull/11", mergeVerdict: null });
+    expect((await client.watches.get(watch.id)).mergeVerdict).toBeNull();
+    // A new URL of the same PR writes.
+    const renamed = await client.watches.mergeVerdict(watch.id, { prUrl: "https://github.com/buzdyk/tower/pull/11", decision: "wait", reasons: ["x"], headSha });
+    expect(renamed.mergeVerdict).toMatchObject({ decision: "wait" });
   });
 });
 

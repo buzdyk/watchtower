@@ -53,7 +53,9 @@
 //                 chat-reply wakeup for the latest run when it has a session. Else the message waits, and
 //                 the session of the latest run wakes it (wakeForWaitingMessages).
 //   resumeChat    resume() in runner.ts with a chat-reply wakeup, and ackChat its ack at the start of the turn.
-//   markDone      markDone() and doneBlocker() in watches.ts: outside a chat, a message that waits blocks.
+//   markDone      markDone() and doneBlocker() in watches.ts: outside a chat, a message that waits blocks. A
+//                 waiting scoping run that holds its open draft, with no publish and no wakeup that waits
+//                 (draftWaitRun), does not block, and Mark done ends it done.
 //                 In a chat, closeWaits() acks each chat-reply and answer wakeup with delivered false, and
 //                 the message waits again.
 //   reopen        POST /watches/:id/reopen: requireNoOpenWatch.
@@ -250,9 +252,23 @@ module issue {
     S1::w' = setIssue(w, i, x => { ...x, publishing: x.draftRun }).tick(),
   }
 
+  // draftWaitRun() in watches.ts: the waiting scoping run of the watch that holds its open draft, with no publish
+  // and no wakeup that waits. Mark done ends it done.
+  def draftWaits(watch: int): Set[int] = runsOf(watch).filter(r => and {
+    w.runs.get(r).kind == Scoping,
+    w.runs.get(r).status == Waiting,
+    issueOf(r) != 0,
+    iss(issueOf(r)).draftRun == r,
+    draftOpen(issueOf(r)),
+    iss(issueOf(r)).publishing != r,
+    pending(w).forall(k => k.runId != r),
+  })
+  // The world with the runs of draftWaits done: the checks of Mark done skip them.
+  def endDraftWaits(watch: int): World = draftWaits(watch).fold(w, (x, r) => setRun(x, r, y => { ...y, status: Done }))
+
   def canMarkDone(watch: int): bool = and {
     isOpen(watch),
-    not(doneBlocked(w, watch)),
+    not(doneBlocked(endDraftWaits(watch), watch)),
     not(isChat(watch)) implies not(messageWaits(watch)),
   }
   action markDone(watch: int): bool = {
@@ -260,13 +276,14 @@ module issue {
       not(k.acked), runWatch.get(k.runId) == watch, k.reason == ChatReply or k.reason == QuestionAnswered,
     })
     val gaveBack = back.exists(k => k.reason == ChatReply)
+    val y = endDraftWaits(watch)
     all {
       canMarkDone(watch),
       if (isChat(watch))
-        S1::w' = { ...w, watchDone: w.watchDone.set(watch, true),
-          wakeups: w.wakeups.map(k => if (back.contains(k)) { ...k, acked: true, delivered: false } else k),
-          msgWaits: w.msgWaits.set(watch, w.msgWaits.get(watch) or gaveBack) }.tick()
-      else S1::w' = { ...w, watchDone: w.watchDone.set(watch, true) }.tick(),
+        S1::w' = { ...y, watchDone: y.watchDone.set(watch, true),
+          wakeups: y.wakeups.map(k => if (back.contains(k)) { ...k, acked: true, delivered: false } else k),
+          msgWaits: y.msgWaits.set(watch, y.msgWaits.get(watch) or gaveBack) }.tick()
+      else S1::w' = { ...y, watchDone: y.watchDone.set(watch, true) }.tick(),
     }
   }
 
@@ -636,6 +653,14 @@ module issue {
       .then(claim(2)).then(endTurn(2, Waiting)).then(endWaiting(2)).then(markDone(2))
       .expect(and { inv, not(canDecide(ByUser, 1, Scope)), iss(1).starts == 1 })
 
+  // A wakeup of the waiting run of the draft keeps the run active, and blocks Mark done.
+  run markDoneDraftWakeupTest =
+    init
+      .then(createIssue(1, Backlog)).then(sync(1))
+      .then(decide(ByUser, 1, Scope, 2, 2))
+      .then(claim(2)).then(endTurn(2, Waiting)).then(sendMessage(2))
+      .expect(and { draftWaits(2) == Set(), not(canMarkDone(2)) })
+
   // A turn with an error fails a run that holds a draft, and the draft stays open. Scoping complete still
   // publishes, and the publish ends the failed run done.
   run failedDraftPublishesTest =
@@ -653,13 +678,19 @@ module issue {
       .then(startChat(1))
       .expect(not(canLink(1, 1)))
 
-  // A scoping run with no spec waits for the publish of its draft, and Scoping complete is refused. The overseer
-  // closes the issue in Linear and ends the run. The watch is then done.
+  // A scoping run with no spec waits for the publish of its draft, and Scoping complete is refused. Mark done ends
+  // the run done, and the draft stays open. The overseer can also close the issue in Linear and end the run first.
   run noSpecWaitsTest =
     init
       .then(createIssue(1, InScoping)).then(sync(1))
       .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2)).then(endTurn(2, Waiting))
-      .expect(and { w.runs.get(2).status == Waiting, not(canComplete(1)), iss(1).publishing == 0, not(canMarkDone(2)) })
+      .expect(and { w.runs.get(2).status == Waiting, not(canComplete(1)), iss(1).publishing == 0, draftWaits(2) == Set(2) })
+      .then(markDone(2))
+      .expect(and { inv, w.runs.get(2).status == Done, w.watchDone.get(2), draftOpen(1) })
+  run noSpecEndWaitingTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1))
+      .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2)).then(endTurn(2, Waiting))
       .then(moveIssue(1, IssueCanceled)).then(endWaiting(2)).then(markDone(2))
       .expect(and { inv, w.watchDone.get(2), iss(1).linear == IssueCanceled })
 
