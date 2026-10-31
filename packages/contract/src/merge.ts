@@ -1,0 +1,89 @@
+import type { Review } from "./schemas.ts";
+
+// The merge rule (ADR 0020): one pure function that decides merge, wait or hold for a PR from structured data. It
+// does no I/O. The runner gathers the input.
+
+// null: the check is pending.
+export type CheckConclusion = "success" | "neutral" | "skipped" | "failure" | "cancelled" | "timed_out" | "action_required" | null;
+
+export type MergeInput = {
+  // mergeable null: GitHub still computes it.
+  pr: { base: string; draft: boolean; state: "OPEN" | "CLOSED" | "MERGED"; headSha: string; mergeable: boolean | null };
+  checks: Array<{ name: string; conclusion: CheckConclusion }>;
+  // The newest round of the PR.
+  round: Review | null;
+  // The paths that the PR touches.
+  files: string[];
+  // The open questions of the watch.
+  openQuestions: number;
+  // auto_merge and merge_hold_paths of watchtower.yaml.
+  config: { autoMerge: "never" | "rules"; holdPaths: string[] };
+};
+
+export type MergeDecision = "merge" | "wait" | "hold";
+export type MergeVerdict = { decision: MergeDecision; reasons: string[] };
+
+const PASSED: readonly CheckConclusion[] = ["success", "neutral", "skipped"];
+
+// A glob as a regex over a whole path. ** matches any number of path segments, * and ? match inside one segment.
+// A glob with no * and no ? matches only the same path. It does not use node:path: the index must load in a browser.
+export function globRegex(glob: string): RegExp {
+  let source = "";
+  for (let i = 0; i < glob.length; i++) {
+    const char = glob[i]!;
+    if (char === "*" && glob[i + 1] === "*") {
+      i++;
+      // "dir/**" matches each path under dir, "**/x" matches x in each dir, "a/**/b" matches a/b too.
+      if (glob[i + 1] === "/") {
+        i++;
+        source += "(?:.*/)?";
+      } else source += ".*";
+    } else if (char === "*") source += "[^/]*";
+    else if (char === "?") source += "[^/]";
+    else source += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${source}$`);
+}
+
+// The verdict lists each reason that applies. A hold reason wins over a wait reason. Only a PR with no reason
+// merges.
+export function mergeVerdict({ pr, checks, round, files, openQuestions, config }: MergeInput): MergeVerdict {
+  const holds: string[] = [];
+  const waits: string[] = [];
+
+  if (pr.state !== "OPEN") holds.push(`the PR is ${pr.state.toLowerCase()}`);
+  if (pr.draft) holds.push("the PR is a draft");
+  if (pr.base !== "main") holds.push(`the base is ${pr.base}, not main`);
+
+  const globs = config.holdPaths.map(globRegex);
+  const held = files.filter((file) => globs.some((glob) => glob.test(file)));
+  if (held.length > 0) holds.push(`the PR touches hold paths: ${held.join(", ")}`);
+
+  if (checks.length === 0) holds.push("the PR has no checks");
+  const failed = checks.filter((check) => check.conclusion !== null && !PASSED.includes(check.conclusion));
+  if (failed.length > 0) holds.push(`checks failed: ${failed.map((check) => `${check.name} (${check.conclusion})`).join(", ")}`);
+  const pending = checks.filter((check) => check.conclusion === null);
+  if (pending.length > 0) waits.push(`checks pending: ${pending.map((check) => check.name).join(", ")}`);
+
+  if (pr.mergeable === false) holds.push("the PR has conflicts");
+  if (pr.mergeable === null) waits.push("GitHub still computes whether the PR is mergeable");
+
+  if (round === null) waits.push("the PR has no review round");
+  else if (round.coversSha === null) waits.push("the review round is not closed");
+  else if (round.coversSha !== pr.headSha) holds.push(`a push after the review: the round covers ${round.coversSha}, the head is ${pr.headSha}`);
+  if (round !== null) {
+    const blocking = round.findings.filter((f) => f.severity === "blocking" && f.status !== "accepted");
+    if (blocking.length > 0) holds.push(`blocking findings not accepted: ${blocking.map((f) => f.label).join(", ")}`);
+    const nonBlocking = round.findings.filter((f) => f.severity === "non-blocking" && f.status === "open");
+    if (nonBlocking.length > 0) holds.push(`non-blocking findings open: ${nonBlocking.map((f) => f.label).join(", ")}`);
+  }
+
+  if (openQuestions > 0) waits.push(`the watch has ${openQuestions} open question${openQuestions === 1 ? "" : "s"}`);
+
+  if (holds.length === 0 && waits.length === 0 && config.autoMerge === "never") holds.push("auto_merge is never");
+
+  const reasons = [...holds, ...waits];
+  if (holds.length > 0) return { decision: "hold", reasons };
+  if (waits.length > 0) return { decision: "wait", reasons };
+  return { decision: "merge", reasons };
+}

@@ -14,13 +14,26 @@ export type MergeMain = (typeof MERGE_MAIN)[number];
 export const HANDOFF_AFTER_DEV = ["auto", "manual"] as const;
 export type HandoffAfterDev = (typeof HANDOFF_AFTER_DEV)[number];
 
-export type Config = { mergeMain: MergeMain; handoffAfterDev: HandoffAfterDev };
+// Whether the runner merges a PR that passes the merge rule (mergeVerdict in the contract, ADR 0020).
+// never: the runner merges no PR. rules: the runner merges a PR when the rule gives merge.
+export const AUTO_MERGE = ["never", "rules"] as const;
+export type AutoMerge = (typeof AUTO_MERGE)[number];
 
-export const DEFAULT_CONFIG: Config = { mergeMain: "conflicts", handoffAfterDev: "auto" };
+export type Config = { mergeMain: MergeMain; handoffAfterDev: HandoffAfterDev; autoMerge: AutoMerge; mergeHoldPaths: string[] };
 
-// The values of each setting of watchtower.yaml.
-const SETTINGS = { merge_main: MERGE_MAIN, handoff_after_dev: HANDOFF_AFTER_DEV } as const;
-export type Setting = keyof typeof SETTINGS;
+// The globs of the paths that hold a PR from a merge by the runner: a person merges it.
+export const DEFAULT_MERGE_HOLD_PATHS: readonly string[] = ["docs/adrs/**", ".github/**", ".devcontainer/**", "watchtower.yaml", "packages/api/drizzle/**"];
+
+export const DEFAULT_CONFIG: Config = {
+  mergeMain: "conflicts",
+  handoffAfterDev: "auto",
+  autoMerge: "never",
+  mergeHoldPaths: [...DEFAULT_MERGE_HOLD_PATHS],
+};
+
+// The values of each setting of watchtower.yaml that takes one of a list of values.
+const SETTINGS = { merge_main: MERGE_MAIN, handoff_after_dev: HANDOFF_AFTER_DEV, auto_merge: AUTO_MERGE } as const;
+export type Setting = keyof typeof SETTINGS | "merge_hold_paths";
 
 // The config and the settings that the file sets. read is false when the file does not exist.
 export type LoadedConfig = { config: Config; read: boolean; set: Setting[] };
@@ -49,6 +62,8 @@ export function configLog({ config, read, set }: LoadedConfig, path = CONFIG_PAT
   return [
     `merge_main: ${config.mergeMain} (${source("merge_main")})`,
     `handoff_after_dev: ${config.handoffAfterDev} (${source("handoff_after_dev")})`,
+    `auto_merge: ${config.autoMerge} (${source("auto_merge")})`,
+    `merge_hold_paths: ${config.mergeHoldPaths.join(", ")} (${source("merge_hold_paths")})`,
   ];
 }
 
@@ -61,14 +76,23 @@ export function parseConfig(text: string, path = "watchtower.yaml"): { config: C
     throw new Error(`${path}: ${(err as Error).message}`);
   }
   if (typeof doc !== "object" || Array.isArray(doc)) throw new Error(`${path} must be a map of settings.`);
-  const config = { ...DEFAULT_CONFIG };
+  const config = { ...DEFAULT_CONFIG, mergeHoldPaths: [...DEFAULT_CONFIG.mergeHoldPaths] };
   const set: Setting[] = [];
   for (const [key, value] of Object.entries(doc as Record<string, unknown>)) {
+    if (key === "merge_hold_paths") {
+      if (!Array.isArray(value) || !value.every((glob) => typeof glob === "string" && glob.length > 0)) {
+        throw new Error(`${path}: merge_hold_paths must be a list of globs.`);
+      }
+      config.mergeHoldPaths = value;
+      set.push(key);
+      continue;
+    }
     if (!Object.hasOwn(SETTINGS, key)) throw new Error(`${path}: unknown setting ${key}.`);
     const values: readonly string[] = SETTINGS[key as keyof typeof SETTINGS];
     if (!values.includes(value as string)) throw new Error(`${path}: ${key} must be one of ${values.join(", ")}.`);
     if (key === "merge_main") config.mergeMain = value as MergeMain;
-    else config.handoffAfterDev = value as HandoffAfterDev;
+    else if (key === "handoff_after_dev") config.handoffAfterDev = value as HandoffAfterDev;
+    else config.autoMerge = value as AutoMerge;
     set.push(key as Setting);
   }
   return { config, set };
