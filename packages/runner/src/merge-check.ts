@@ -29,7 +29,8 @@ export function createMergeCheck({
   const lines = new Map<string, string>();
   // The head of each watch whose merge failed for a reason other than a moved head, and the reason of its hold. At
   // that head the hold is the verdict: the check does not try the same merge each minute, and a wait does not
-  // replace the hold. A failed write of the hold is written on the next check. A new head or a restart clears it.
+  // replace the hold. A failed write of the hold is written on the next check. A new head, a PR that is not open or
+  // a restart clears it.
   const failedMerges = new Map<string, { headSha: string; reason: string }>();
 
   // One pass over the open watches. A failure for one watch logs, and the next pass tries again.
@@ -60,7 +61,8 @@ export function createMergeCheck({
     // The check covers a PR that is not merged. A merged PR, by this check or by a person: the merged-PR check ends
     // the watch. The rule holds a closed PR, so its verdict is the hold one time, and then the same verdict.
     if (pr.state === "MERGED") return null;
-    if (failedMerges.get(w.id)?.headSha !== pr.headSha) failedMerges.delete(w.id);
+    // The hold of a failed merge is for an open PR. A closed PR gets the hold of the rule, also at the same head.
+    if (pr.state !== "OPEN" || failedMerges.get(w.id)?.headSha !== pr.headSha) failedMerges.delete(w.id);
     const failed = failedMerges.get(w.id);
     const verdict = failed ? { decision: "hold" as const, reasons: [failed.reason] } : await ruleVerdict(w, prUrl, pr);
     // The verdict is stored before the merge: a merge always has its verdict on the watch.

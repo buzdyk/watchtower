@@ -277,6 +277,21 @@ describe("the merge check", () => {
     expect(github.mergePr).not.toHaveBeenCalled();
   });
 
+  it("stores a hold for a PR closed after a failed merge at the same head", async () => {
+    const { fake, github, runner, lines, later } = setup([watchRow()]);
+    github.mergePr.mockRejectedValueOnce(new Error("gh pr merge failed: the base branch policy prohibits the merge."));
+    await runner.checkMergeVerdicts();
+    const reasons = ["the merge failed: gh pr merge failed: the base branch policy prohibits the merge."];
+    fake.inProgress.list.mockResolvedValue([watchRow({ mergeVerdict: { decision: "hold", reasons, headSha: HEAD_SHA, at } })]);
+    // A person closes the PR with no push: the head stays the same.
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), state: "CLOSED" });
+    later();
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: ["the PR is closed"], headSha: HEAD_SHA });
+    expect(lines.at(-1)).toBe("merge verdict WT-12: hold at ccccccc: the PR is closed");
+    expect(github.mergePr).toHaveBeenCalledTimes(1);
+  });
+
   it("logs a failed read from GitHub or the API once, and keeps the stored verdict", async () => {
     const { fake, github, runner, lines, later } = setup([watchRow()]);
     const input = await github.prMergeInput({ cwd: "/repo", url: prUrl });
