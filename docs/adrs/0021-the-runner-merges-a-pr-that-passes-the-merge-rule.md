@@ -1,4 +1,4 @@
-# 0020. The runner merges a PR that passes the merge rule
+# 0021. The runner merges a PR that passes the merge rule
 
 Status: accepted
 Date: 2026-10-31
