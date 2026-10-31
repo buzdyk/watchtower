@@ -354,7 +354,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // status. 400 when each reply that is not posted is dropped.
       send: (roundId: string) => call("POST", `/reply-rounds/${id(roundId)}/send`, s.ReplyRound),
       // The runner ends the send of a round in sending: sent or failed, and the replies that it posted. It acks
-      // wakeupId, the send-replies wakeup of the send. 409 when the round is not sending, or the wakeup is acked.
+      // wakeupId, the send-replies wakeup of the send. 409 when the round is not sending, or when no pending
+      // send-replies wakeup of the round has the ID. 400 when posted names a dropped reply or a reply of another
+      // round. 400 for a sent round with a reply that is not posted or dropped, and a failed round with no error.
       finish: (roundId: string, input: s.FinishReplyRound) =>
         call("PATCH", `/reply-rounds/${id(roundId)}`, s.ReplyRound, input),
     },
@@ -484,6 +486,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Also the wakeups that are not due yet, each with its dueAt. Without kind: no wakeup of an ops run (the
       // runner). kind ops: only the wakeups of ops runs (the supervisor).
       pending: (params: s.ClaimQuery = {}) => call("GET", `/wakeups${query(params)}`, z.array(s.Wakeup)),
+      // 409 for a send-replies wakeup: replyRounds.finish acks it.
       ack: (wakeupId: string, input?: s.AckWakeup) => call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup, input),
     },
   };

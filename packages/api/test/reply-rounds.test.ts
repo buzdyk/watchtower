@@ -28,7 +28,6 @@ async function finish(client: Client, roundId: string, input: Omit<FinishReplyRo
   return client.replyRounds.finish(roundId, { ...input, wakeupId: (await sendWakeup(client, roundId)).id });
 }
 
-// The IDs of all the replies of the round.
 const allOf = (round: ReplyRound) => round.replies.map((r) => r.id);
 
 // An answer run with a draft round on its watch.
@@ -272,6 +271,18 @@ describe("reply rounds", () => {
     await client.replyRounds.send(other.id);
     const wakeupId = (await sendWakeup(client, other.id)).id;
     expect((await call("PATCH", `/reply-rounds/${round.id}`, { status: "sent", wakeupId, posted: allOf(round) })).status).toBe(409);
+    const rounds = await client.watches.replyRounds(run.watchId);
+    expect(rounds.find((r) => r.id === round.id)!.status).toBe("sending");
+    expect((await sendWakeup(client, other.id)).id).toBe(wakeupId);
+  });
+
+  it("returns 409 for the generic ack of a send-replies wakeup, and keeps it pending for the end of the send", async () => {
+    const { call, client, round } = await withRound();
+    await client.replyRounds.send(round.id);
+    const wakeupId = (await sendWakeup(client, round.id)).id;
+    expect((await call("POST", `/wakeups/${wakeupId}/ack`)).status).toBe(409);
+    expect((await sendWakeup(client, round.id)).id).toBe(wakeupId);
+    expect((await finish(client, round.id, { status: "sent", posted: allOf(round) })).status).toBe("sent");
   });
 
   it("returns 400 for a sent round with a reply that is not dropped and not posted, and keeps it sending", async () => {

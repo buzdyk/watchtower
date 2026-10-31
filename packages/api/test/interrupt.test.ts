@@ -9,11 +9,12 @@ const EARLIER = "push_branch failed: the gate found a secret.";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
-// Interrupts the running run, then resumes it as the runner does: the ack and the status update.
+// Interrupts the running run, then resumes it as the runner does: the ack and the status update. A send-replies
+// wakeup stays pending: the end of the send acks it.
 async function interruptAndResume(client: Client, runId: string) {
   const run = await client.runs.interrupt(runId, REASON);
   expect(run.status).toBe("interrupted");
-  const pending = (await client.wakeups.pending()).filter((w) => w.runId === runId);
+  const pending = (await client.wakeups.pending()).filter((w) => w.runId === runId && w.reason !== "send-replies");
   for (const w of pending) await client.wakeups.ack(w.id);
   await client.runs.update(runId, { status: "running", error: null });
 }
