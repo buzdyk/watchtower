@@ -13,8 +13,6 @@ export const IssueKey = z.string().regex(/^[A-Z]+-\d+$/, "Linear issue key, for 
 // The key of a blocker. The blocker can be in a team that Watch Tower does not store, and the key of
 // such a team can have a digit, for example AB2-3. Only an IssueKey has an issue page.
 export const BlockerKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "Linear issue key, for example AB2-3");
-// A full git commit hash.
-export const Sha = z.string().regex(/^[0-9a-f]{40}$/, "a full git commit hash");
 // The largest value of an integer column of the store (a Postgres integer has 32 bits).
 export const INT4_MAX = 2_147_483_647;
 
