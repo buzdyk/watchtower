@@ -164,7 +164,8 @@ describe("send-replies", () => {
     await poll();
     expect(github.pushHead).not.toHaveBeenCalled();
     expect(github.replyToThread.mock.calls.map(([c]) => c.threadId)).toEqual(["PRRT_2"]);
-    expect(github.resolveThread).not.toHaveBeenCalled();
+    // The resolve of the posted reply goes again: a resolve of a resolved thread changes nothing.
+    expect(github.resolveThread.mock.calls).toEqual([[{ cwd: WORKTREE, threadId: "PRRT_1" }]]);
     expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
       wakeupId: "wk1",
       status: "sent",
@@ -212,6 +213,28 @@ describe("send-replies", () => {
       error: "gh api failed: HTTP 502",
       posted: ["reply1"],
     });
+    await runner.stop();
+  });
+
+  it("resolves the thread of a posted reply on the next send when its resolve failed", async () => {
+    const { fake, github, runner, poll } = setup();
+    github.resolveThread.mockRejectedValueOnce(new Error("gh api failed: HTTP 502"));
+    await poll();
+    expect(fake.replyRounds.finish).toHaveBeenLastCalledWith("rr1", expect.objectContaining({ status: "failed", posted: ["reply1"] }));
+    // The API keeps the posted reply, and the user sends the failed round again.
+    const again = replyRound();
+    again.replies[0] = { ...again.replies[0]!, postedAt: again.createdAt };
+    fake.watches.replyRounds.mockResolvedValue([again]);
+    github.prHead.mockResolvedValue(PUSH_SHA);
+    fake.wakeups.pending.mockResolvedValueOnce([{ ...send, id: "wk2" }]);
+    await runner.poll();
+    await runner.idle();
+    expect(github.replyToThread.mock.calls.map(([c]) => c.threadId)).toEqual(["PRRT_1", "PRRT_2"]);
+    expect(github.resolveThread.mock.calls).toEqual([
+      [{ cwd: WORKTREE, threadId: "PRRT_1" }],
+      [{ cwd: WORKTREE, threadId: "PRRT_1" }],
+    ]);
+    expect(fake.replyRounds.finish).toHaveBeenLastCalledWith("rr1", { wakeupId: "wk2", status: "sent", posted: ["reply2"] });
     await runner.stop();
   });
 

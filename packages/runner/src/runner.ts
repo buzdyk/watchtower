@@ -962,14 +962,10 @@ export function createRunner({
     return true;
   }
 
-  // Sends the reply round of a send-replies wakeup, with no model call (ADR 0021): the last pass of
-  // /answer-pr §6. The PR head must be the pinned head of the round, or its push sha after an earlier push,
-  // and the worktree HEAD must be the push sha. The runner then pushes HEAD with no force, posts each reply that
-  // is not posted or dropped and has a body, and resolves the thread of each reply with resolve. A failed
-  // check or push posts nothing. A failed post or resolve stops the send: the round fails and keeps the
-  // replies that went out. When no reply is left to send, the round is sent, and the error is only logged.
-  // When the end of the send fails, the wakeup stays pending: the next poll tries again, and skips the replies
-  // that this runner posted.
+  // Sends the reply round of a send-replies wakeup, with no model call (ADR 0021). The PR head must be the pinned head
+  // or the push sha, and the worktree HEAD must be the push sha. The runner pushes the push sha, posts each reply that
+  // is not posted, and resolves each thread with resolve. A failed check or push posts nothing. A failed post or
+  // resolve fails the round, and the posted replies stay posted. With no reply left, the round is sent.
   async function sendReplies(wakeup: Wakeup): Promise<Outcome> {
     const r = await client.runs.get(wakeup.runId);
     const round = (await client.watches.replyRounds(r.watchId)).find((x) => x.id === wakeup.refId);
@@ -1014,14 +1010,18 @@ export function createRunner({
       return finish(message(err));
     }
     for (const reply of round.replies) {
-      if (reply.dropped || reply.postedAt !== null || posted.has(reply.id)) continue;
+      if (reply.dropped) continue;
+      // A posted reply does not go out again, but its resolve does: it can have failed after the post. A resolve of
+      // a resolved thread changes nothing.
+      const sent = reply.postedAt !== null || posted.has(reply.id);
+      if (sent && !reply.resolve) continue;
       try {
-        if (reply.body !== "") {
+        if (!sent && reply.body !== "") {
           await github.replyToThread({ cwd, threadId: reply.threadId, body: reply.body });
           posted.add(reply.id);
         }
         if (reply.resolve) await github.resolveThread({ cwd, threadId: reply.threadId });
-        posted.add(reply.id);
+        if (reply.postedAt === null) posted.add(reply.id);
       } catch (err) {
         return finish(message(err));
       }
