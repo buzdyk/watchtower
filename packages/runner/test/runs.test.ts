@@ -2684,6 +2684,41 @@ describe("answer runs", () => {
     expect(runUpdates()).toEqual([["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR." }]]);
   });
 
+  it("fail when the open PR of the branch is not the PR of the watch, and start no agent", async () => {
+    const { fake, runner, calls, github, runUpdates } = setup({ queue: [answerRun()], found: inReview });
+    withPr(fake);
+    github.findOpenPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main", createdAt: PR_OPENED_AT });
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.watches.setPr).not.toHaveBeenCalled();
+    expect(github.fastForward).not.toHaveBeenCalled();
+    expect(runUpdates()).toEqual([
+      [
+        "run1",
+        {
+          status: "failed",
+          error: `The open PR of greg/wt-12-store-the-runs changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11.`,
+        },
+      ],
+    ]);
+  });
+
+  it("fail a resume of an answer run whose branch has another open PR, and start no agent", async () => {
+    const s = setup({ queue: [], script: async function* () { yield result(); } });
+    s.fake.runs.get.mockResolvedValue(s.stored({ kind: "answer", branch: "greg/wt-12", worktree: "/wt" }));
+    withPr(s.fake);
+    s.fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    s.github.findOpenPr.mockResolvedValueOnce({ url: "https://github.com/buzdyk/watchtower/pull/11", base: "main", createdAt: PR_OPENED_AT });
+    await s.runner.poll();
+    await s.runner.idle();
+    expect(s.calls).toHaveLength(0);
+    expect(s.runUpdates().at(-1)).toEqual([
+      "run1",
+      { status: "failed", error: expect.stringContaining(`changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11`) },
+    ]);
+  });
+
   it("fail in a watch without an issue", async () => {
     const { runner, calls, runUpdates } = setup({ queue: [answerRun({ issue: null, prompt: "Answer it" })] });
     await runner.claim();
