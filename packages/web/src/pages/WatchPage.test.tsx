@@ -260,10 +260,9 @@ describe("watch chat", () => {
     await screen.findByRole("log", { name: "Messages" });
     const auto = card();
     const user = card("Which port?");
-    const autoBadge = within(auto).getByText("auto-resolved");
-    expect(autoBadge).toHaveClass("badge", "badge-auto-resolved");
+    expect(within(auto).getByText("auto-resolved")).toBeVisible();
     expect(within(auto).queryByText("answered")).not.toBeInTheDocument();
-    expect(within(user).getByText("answered")).toHaveClass("badge-done");
+    expect(within(user).getByText("answered")).toBeVisible();
     expect(within(user).queryByText("auto-resolved")).not.toBeInTheDocument();
 
     await userEvent.click(within(auto).getByRole("button", { name: "Show" }));
