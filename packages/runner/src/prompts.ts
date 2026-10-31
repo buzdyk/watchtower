@@ -322,10 +322,11 @@ function chosenOption(q: Question): string {
 
 // The review-answered prompt: the wakeup comes when each finding has an answer. The prompt reads the review when
 // the runner delivers the wakeup, so a finding that the reviewer added after that has no answer: the first line
-// names it. A finding with the status answered waits for a verdict of the reviewer.
+// names it. A disputed finding is also open, but it has an answer, so the first line does not name it. A finding
+// with the status answered waits for a verdict of the reviewer.
 function reviewPrompt(r: Review): string {
-  const labels = (status: Finding["status"]) => r.findings.filter((f) => f.status === status).map((f) => f.label);
-  const [open, waits] = [labels("open"), labels("answered")];
+  const open = r.findings.filter((f) => f.status === "open" && f.answers.length === 0).map((f) => f.label);
+  const waits = r.findings.filter((f) => f.status === "answered").map((f) => f.label);
   const round = `review ${r.id} on ${r.repo}#${r.pr} at ${r.headSha}`;
   return [
     [

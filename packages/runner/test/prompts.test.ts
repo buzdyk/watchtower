@@ -438,4 +438,15 @@ describe("review prompt", () => {
       /^These findings of review r1 on buzdyk\/watchtower#7 at abc1234 have no answer: B2\. These findings wait for your verdict: B1\. Continue the work\.$/m,
     );
   });
+
+  it("does not name a disputed finding as a finding with no answer: it is open, but it has an answer", async () => {
+    const { fake, client } = fakeClient();
+    const r = review();
+    const b1 = r.findings[0]!;
+    const verdict = verdictOf(b1.id, { verdict: "disputed", body: "The second path still crashes.", authorRunId: "run2" });
+    fake.reviews.get.mockResolvedValueOnce({ ...r, findings: [{ ...b1, status: "open" as const, verdicts: [verdict] }] });
+    expect(await resumePrompt(client, wakeup({ reason: "review-answered", refId: r.id }))).toMatch(
+      /^The findings of review r1 .* have answers\. No finding waits for your verdict\. Continue the work\.$/m,
+    );
+  });
 });
