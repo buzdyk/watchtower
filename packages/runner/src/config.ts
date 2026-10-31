@@ -19,7 +19,7 @@ export type HandoffAfterDev = (typeof HANDOFF_AFTER_DEV)[number];
 export const DEV_AFTER_SCOPING = ["auto", "manual"] as const;
 export type DevAfterScoping = (typeof DEV_AFTER_SCOPING)[number];
 
-// Whether the runner merges a PR that passes the merge rule (mergeVerdict in the contract, ADR 0020).
+// Whether the runner merges a PR that passes the merge rule (mergeVerdict in the contract, ADR 0021).
 // never: the runner merges no PR. rules: the runner merges a PR when the rule gives merge. WT-613 builds the
 // merge: until then, the runner merges no PR with either value.
 export const AUTO_MERGE = ["never", "rules"] as const;

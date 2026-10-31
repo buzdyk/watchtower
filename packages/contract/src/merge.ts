@@ -1,6 +1,6 @@
 import type { Review } from "./schemas.ts";
 
-// The merge rule (ADR 0020): one pure function that decides merge, wait or hold for a PR from structured data. It
+// The merge rule (ADR 0021): one pure function that decides merge, wait or hold for a PR from structured data. It
 // does no I/O. The runner gathers the input.
 
 // null: the check is pending.

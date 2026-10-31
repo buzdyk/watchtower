@@ -22,7 +22,7 @@ handoff_after_dev: auto
 #   manual: the runner queues no dev run. The user starts each one.
 dev_after_scoping: manual
 
-# Whether the runner merges a PR that passes the merge rule (ADR 0020). Agents never merge.
+# Whether the runner merges a PR that passes the merge rule (ADR 0021). Agents never merge.
 #   never: the runner merges no PR. A person merges each PR.
 #   rules: the runner merges a PR when the merge rule gives merge.
 # WT-613 builds the merge. Until then, the runner merges no PR with either value.
