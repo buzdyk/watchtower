@@ -9,8 +9,8 @@ export type CheckConclusion = "success" | "neutral" | "skipped" | "failure" | "c
 // The gatherer parses untyped gh JSON. The rule fails closed on the pr fields, files, openQuestions and
 // config.autoMerge: a value that is not known-good holds or waits. The api parses round with zod.
 export type MergeInput = {
-  // mergeable null: GitHub still computes it. The merge call passes sha: pr.headSha, so a push after the
-  // verdict fails the merge. defaultBranch: the default branch of the repo, the only base that merges.
+  // mergeable null: GitHub still computes it. The merge call passes --match-head-commit pr.headSha, so a push after
+  // the verdict fails the merge. defaultBranch: the default branch of the repo, the only base that merges.
   pr: {
     base: string;
     defaultBranch: string;
