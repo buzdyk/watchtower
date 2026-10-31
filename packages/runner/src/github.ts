@@ -34,8 +34,9 @@ export type GitHubPort = {
   // The open PR of the branch, its base branch (baseRefName) and the time that it opened (createdAt). Null when the
   // branch has no open PR.
   findOpenPr: (input: { cwd: string; branch: string }) => Promise<OpenPr | null>;
-  // Pushes HEAD to the branch on origin, with no force. Git rejects a push that is not a fast-forward.
-  pushHead: (input: { cwd: string; branch: string }) => Promise<void>;
+  // Pushes the sha, or HEAD when no sha is given, to the branch on origin, with no force. Git rejects a push that is
+  // not a fast-forward.
+  pushHead: (input: { cwd: string; branch: string; sha?: string }) => Promise<void>;
   // Sets the body of the PR.
   setPrBody: (input: { cwd: string; url: string; body: string }) => Promise<void>;
   // Marks a draft PR ready for review.
@@ -227,9 +228,9 @@ export function createGitHub({
       return { ...open, createdAt: openTime(open) };
     },
 
-    async pushHead({ cwd, branch }) {
+    async pushHead({ cwd, branch, sha = "HEAD" }) {
       // No password prompt, and a time limit, as in a fetch.
-      await run("git", ["push", "origin", `HEAD:refs/heads/${branch}`], cwd, {
+      await run("git", ["push", "origin", `${sha}:refs/heads/${branch}`], cwd, {
         env: { ...env, GIT_TERMINAL_PROMPT: "0" },
         timeout: PUSH_TIMEOUT_MS,
       });

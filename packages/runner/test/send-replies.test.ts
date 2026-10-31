@@ -54,12 +54,12 @@ function setup(round: ReplyRound = replyRound()) {
 }
 
 describe("send-replies", () => {
-  it("checks the heads, pushes HEAD, posts each reply, resolves the threads with resolve and ends the round sent", async () => {
+  it("checks the heads, pushes the push sha, posts each reply, resolves the threads with resolve and ends the round sent", async () => {
     const { fake, github, runner, calls, poll } = setup();
     await poll();
     expect(calls).toHaveLength(0);
     expect(github.prHead).toHaveBeenCalledWith({ cwd: WORKTREE, url: PR_URL });
-    expect(github.pushHead).toHaveBeenCalledWith({ cwd: WORKTREE, branch: BRANCH });
+    expect(github.pushHead).toHaveBeenCalledWith({ cwd: WORKTREE, branch: BRANCH, sha: PUSH_SHA });
     expect(github.replyToThread.mock.calls).toEqual([
       [{ cwd: WORKTREE, threadId: "PRRT_1", body: "Fixed in 1." }],
       [{ cwd: WORKTREE, threadId: "PRRT_2", body: "It is on purpose." }],
@@ -212,6 +212,15 @@ describe("send-replies", () => {
       error: "gh api failed: HTTP 502",
       posted: ["reply1"],
     });
+    await runner.stop();
+  });
+
+  it("pushes the checked push sha, not HEAD, when another run of the watch commits after the check", async () => {
+    const round = replyRound();
+    const { github, runner, poll } = setup(round);
+    github.head.mockResolvedValueOnce(round.pushSha).mockResolvedValue("e".repeat(40));
+    await poll();
+    expect(github.pushHead).toHaveBeenCalledExactlyOnceWith({ cwd: WORKTREE, branch: BRANCH, sha: round.pushSha });
     await runner.stop();
   });
 

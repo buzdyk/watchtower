@@ -1008,7 +1008,8 @@ export function createRunner({
       if ((await github.head({ cwd, ref: "HEAD" })) !== round.pushSha) {
         return finish("The worktree moved since the drafts were saved.");
       }
-      if (prHead !== round.pushSha) await queuedGithub.pushHead({ cwd, branch: r.branch });
+      // The checked sha, not HEAD: another run of the watch can commit in the worktree after the check.
+      if (prHead !== round.pushSha) await queuedGithub.pushHead({ cwd, branch: r.branch, sha: round.pushSha });
     } catch (err) {
       return finish(message(err));
     }
@@ -2126,7 +2127,8 @@ export function createRunner({
         continue;
       }
       if (wakeup.reason === "send-replies") {
-        // No agent turn in the worktree of the run while the runner pushes from it, and one send at a time.
+        // No agent turn of this run while the runner sends, and one send at a time. Another run of the watch can
+        // commit in the shared worktree, so the send pushes the checked sha, not HEAD.
         if (active.has(wakeup.runId)) continue;
         exclusive(wakeup.runId, () => sendReplies(wakeup)).catch((err) => log(`send the replies of round ${wakeup.refId}: ${err}`));
         continue;

@@ -280,7 +280,7 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
         createdAt: PR_OPENED_AT,
       }),
     ),
-    pushHead: vi.fn(async (_input: { cwd: string; branch: string }) => {}),
+    pushHead: vi.fn(async (_input: { cwd: string; branch: string; sha?: string }) => {}),
     setPrBody: vi.fn(async (_input: { cwd: string; url: string; body: string }) => {}),
     markPrReady: vi.fn(async (_input: { cwd: string; url: string }) => {}),
     prState: vi.fn(

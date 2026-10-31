@@ -187,6 +187,17 @@ describe("createGitHub", () => {
     });
   });
 
+  it("pushes the given sha to the branch, not HEAD", async () => {
+    const { exec, github } = setup(new Error("none"));
+    const sha = "b".repeat(40);
+    await github.pushHead({ cwd: "/wt", branch: "greg/wt-12", sha });
+    expect(exec).toHaveBeenCalledWith("git", ["push", "origin", `${sha}:refs/heads/greg/wt-12`], {
+      cwd: "/wt",
+      env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+      timeout: 120_000,
+    });
+  });
+
   it("sets the body of the PR and marks it ready with gh", async () => {
     const { exec, github } = setup(new Error("none"));
     const url = "https://github.com/o/r/pull/4";
