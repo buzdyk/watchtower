@@ -254,7 +254,7 @@
           "name": "mergePr",
           "from": "PrOpen",
           "to": "PrMerged",
-          "what": "The user merges the PR, or the overseer after a handoff run ends done.",
+          "what": "The user merges the PR, the overseer after a handoff run ends done, or the runner when the merge rule gives merge.",
           "test": "prMergeTest"
         },
         {

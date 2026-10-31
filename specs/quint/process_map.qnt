@@ -114,7 +114,7 @@ module process_map {
     states: [NoPr, PrOpen, PrMerged, PrClosed],
     moves: [
       { name: "devDone", from: NoPr, to: PrOpen, what: "The dev run ends done with a PR.", test: "prOpenTest" },
-      { name: "mergePr", from: PrOpen, to: PrMerged, what: "The user merges the PR, or the overseer after a handoff run ends done.", test: "prMergeTest" },
+      { name: "mergePr", from: PrOpen, to: PrMerged, what: "The user merges the PR, the overseer after a handoff run ends done, or the runner when the merge rule gives merge.", test: "prMergeTest" },
       { name: "closePr", from: PrOpen, to: PrClosed, what: "The PR closes with no merge. The watch stays open.", test: "prCloseTest" },
       { name: "devDone", from: PrMerged, to: PrOpen, what: "A new dev run ends done with a new PR, for example after a reopen.", test: "prNewAfterMergeTest" },
       { name: "devDone", from: PrClosed, to: PrOpen, what: "A new dev run ends done with a new PR.", test: "prNewAfterCloseTest" },
@@ -375,13 +375,14 @@ module pr_map {
     // Each status, not only the ones that P::step picks: the checks of the actions of the segment decide.
     nondet s = statesOf(RUN_MACHINE).oneOf()
     nondet d = Set(ByUser, ByOverseer).oneOf()
+    nondet m = Set(ByUser, ByOverseer, ByRunner).oneOf()
     nondet behind = Bool.oneOf()
     nondet conflicts = Bool.oneOf()
     nondet conflicted = P::PR_WATCHES.powerset().oneOf()
     any {
       startDev(watch, r), claim(r), devDone(r, behind, conflicts), endRun(r, s),
       queueHandoff(watch, r), startHandoff(d, watch, r), queueMerge(watch, r), mainMoves(conflicted),
-      mergePr(d, watch), closePr(watch), checkMerged(watch), markDone(watch), reopen(watch),
+      mergePr(m, watch), closePr(watch), checkMerged(watch), markDone(watch), reopen(watch),
     }
   }
 
