@@ -32,7 +32,9 @@
 //                   stop() acks each wakeup of the delivered set, with the interrupts of the turns.
 //   endTurn         run(): PATCH /runs/:id with the runner of the turn. Only the change to waiting
 //                   checks the status. The end of a turn that is not current gets 409
-//                   RUN_TURN_OF_OTHER_RUNNER: no change to the run.
+//                   RUN_TURN_OF_OTHER_RUNNER: no change to the run. The api keeps turnRunner at the
+//                   end of a turn and refuses an end of an interrupted run, so a late end after the
+//                   heartbeat check, or after the end of a turn of another runner, also gets 409.
 module runner {
   import base.* from "./base"
   import ask_resume as S1 from "./ask_resume"
@@ -452,8 +454,8 @@ module runner {
   }
 
   // Fix (WT-589): the api check without the abort. A turn of runner 1 is no longer current: runner 2 found
-  // its run stale and resumed it. The late end of that turn with done, and the stop of runner 1 when its
-  // link comes back, make no change: the run stays in the turn of runner 2.
+  // its run stale and resumed it. The late end of that turn with done makes no change: the run stays in the
+  // turn of runner 2.
   run lateWriteTest =
     init
       .then(takeLease(1))
@@ -464,4 +466,43 @@ module runner {
       .expect(and { proc(1).turns.contains(2), not(current(1, 2)), current(2, 2) })
       .then(endTurn(1, 2, Done)).then(stop(1))
       .expect(and { current(2, 2), w.runs.get(2).status == Running })
+
+  // Fix (WT-589): the runner check of the interrupt. Runner 2 resumed the run of a turn of runner 1. The stop
+  // of runner 1 when its link comes back interrupts that turn: the api refuses it, and the run stays in the
+  // turn of runner 2.
+  run lateInterruptTest =
+    init
+      .then(takeLease(1))
+      .then(createRun(2, Scoping)).then(claim(1, 2))
+      .then(unlink(1))
+      .then(start(2)).then(takeLeaseNoAbort(2)).then(heartbeatCheck(2, 2)).then(resumeRun(2, 2, true))
+      .then(relink(1))
+      .then(stop(1))
+      .expect(and { current(2, 2), w.runs.get(2).status == Running })
+
+  // Fix (WT-589): a late end after the heartbeat check. The heartbeat check of runner 2 interrupted the turn of
+  // runner 1, and no runner resumed the run yet. The late end of that turn makes no change: the run stays
+  // interrupted, and its runner-restarted wakeup stays pending.
+  run lateEndOfInterruptedTest =
+    init
+      .then(takeLease(1))
+      .then(createRun(2, Scoping)).then(claim(1, 2))
+      .then(unlink(1))
+      .then(start(2)).then(takeLeaseNoAbort(2)).then(heartbeatCheck(2, 2))
+      .then(relink(1))
+      .then(endTurn(1, 2, Done))
+      .expect(and { w.runs.get(2).status == Interrupted, latestCut(2).reason == RunnerRestarted, latestCut(2).id >= 0 })
+
+  // Fix (WT-589): a late end after the end of a turn of another runner. Runner 2 resumed the run, and its turn
+  // ended done. The late end of the turn of runner 1 with failed makes no change: the run stays done.
+  run lateEndAfterEndTest =
+    init
+      .then(takeLease(1))
+      .then(createRun(2, Scoping)).then(claim(1, 2))
+      .then(unlink(1))
+      .then(start(2)).then(takeLeaseNoAbort(2)).then(heartbeatCheck(2, 2)).then(resumeRun(2, 2, true))
+      .then(endTurn(2, 2, Done))
+      .then(relink(1))
+      .then(endTurn(1, 2, Failed))
+      .expect(w.runs.get(2).status == Done)
 }
