@@ -54,7 +54,7 @@ export type SupervisorDeps = {
   env?: NodeJS.ProcessEnv;
   pid?: number;
   // The ID of this supervisor process, new for each process. The claim, the change to running, the end and the
-  // interrupt of a turn carry it, so that a late end of a turn changes no turn of another process (WT-589).
+  // interrupt of a turn carry it, so that a late end of a turn changes no turn of another process.
   id?: string;
   heartbeatMs?: number;
   pollMs?: number;

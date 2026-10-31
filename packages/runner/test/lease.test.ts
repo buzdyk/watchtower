@@ -423,7 +423,7 @@ describe("the runner lease", () => {
       // The lease of the API ends only after the abort.
       expect(Date.parse(s.lease.holder!.expiresAt)).toBeGreaterThanOrEqual(Date.now());
 
-      // The API answers again, but the runner claims nothing until a renew holds the lease.
+      // The takes still fail, so the runner claims nothing until a renew holds the lease.
       const claims = s.fake.runs.claim.mock.calls.length;
       const polls = s.fake.wakeups.pending.mock.calls.length;
       await vi.advanceTimersByTimeAsync(60_000);

@@ -1356,7 +1356,7 @@ export function createRunner({
       // also holds in this runner, so it holds when the call fails.
       // When the call fails, the run stays running, and the heartbeat check of the next runner finds it.
       if (usageLimit) holdUsage(usageLimit.resumeAt, usageLimit.limit);
-      // The interrupt carries this runner: 409 when another runner resumed the run since then (WT-589).
+      // The interrupt carries this runner: 409 when another runner resumed the run.
       const more = { ...(usageLimit ? { resumeAt: new Date(usageLimit.resumeAt).toISOString() } : {}), runner: lease.runner };
       const stored = await client.runs.interrupt(r.id, error ?? STOPPED, more).catch((err) => {
         log(`interrupt run ${r.id}: ${err}`);
@@ -1364,7 +1364,7 @@ export function createRunner({
       });
       return stored?.status === "failed" ? "failed" : outcome;
     }
-    // The end carries this runner: 409 when another runner resumed the run since then (WT-589).
+    // The end carries this runner: 409 when another runner resumed the run.
     const update = outcome === "failed" ? { status: outcome, error, runner: lease.runner } : { status: outcome, runner: lease.runner };
     const stored = await client.runs.update(r.id, update).then(
       () => true,
@@ -2647,10 +2647,8 @@ export function createRunner({
   // stop() clears it.
   let leaseDeadline: ReturnType<typeof setTimeout> | undefined;
 
-  // The abort deadline passed with no held renew: the API can give the lease to another runner, and that runner
-  // can find the runs of this runner stale and resume them. The runner aborts each turn in progress, as stop()
-  // does, so that no second agent runs on the same session and worktree. The interrupt of an aborted turn
-  // carries this runner, so it changes nothing when another runner resumed the run. The next held renew ends it.
+  // The abort deadline passed with no held renew. The runner aborts each turn in progress, as stop() does, so
+  // that no second agent runs on the same session and worktree. The next held renew ends the lapse.
   function lapseLease(): void {
     leaseDeadline = undefined;
     if (leaseLapsed) return;

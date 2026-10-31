@@ -720,8 +720,8 @@ export const RUN_IS_NOT_RUNNING = "the run is not running";
 // The error of the 409 of a change to running whose wakeupId is not a pending wakeup of the run.
 export const WAKEUP_NOT_PENDING = "the wakeup is not pending";
 // The error of the 409 of an interrupt or a change to waiting, done or failed whose runner is not the runner
-// of the turn of the run. The turn of the caller ended, for example when it lost the api, and another runner
-// resumed the run (WT-589).
+// of the turn of the run, and of such a change of an interrupted run. The turn of the caller ended, for example
+// when it lost the api, and another runner resumed the run.
 export const RUN_TURN_OF_OTHER_RUNNER = "the turn of the run is of another runner";
 
 // --- Issues ----------------------------------------------------------------

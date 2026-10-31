@@ -251,7 +251,7 @@ module runner {
   }
 
   // The end of a turn of p. The PATCH of the end reaches the api only when p does. The end of a turn that
-  // is no longer the current one gets 409 RUN_TURN_OF_OTHER_RUNNER, so it makes no change to the run.
+  // is not the current one gets 409 RUN_TURN_OF_OTHER_RUNNER, so it makes no change to the run.
   action endTurn(p: int, r: int, s: RunStatus): bool = {
     val x = w.runs.get(r)
     val mineNow = current(p, r)
@@ -453,7 +453,7 @@ module runner {
     S1::w' = { ...w, leaseHolder: p }.tick(),
   }
 
-  // Fix (WT-589): the api check without the abort. A turn of runner 1 is no longer current: runner 2 found
+  // Fix (WT-589): the api check without the abort. A turn of runner 1 is not current: runner 2 found
   // its run stale and resumed it. The late end of that turn with done makes no change: the run stays in the
   // turn of runner 2.
   run lateWriteTest =
