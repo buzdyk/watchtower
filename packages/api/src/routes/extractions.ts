@@ -298,7 +298,7 @@ export async function listExtractions(store: Reader, watchId: string): Promise<E
 }
 
 // The text that Jev reads for an extraction: the issue of the watch, the dialog before the extraction and
-// the worktree of the latest run. An issue with no row in the store has the key only.
+// the worktree of the latest run, if it is not an answer run. An issue with no row in the store has the key only.
 async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watchId" | "title" | "body" | "team" | "createdAt">) {
   const watch = await first(
     store
@@ -324,6 +324,8 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
     )
     .orderBy(desc(messages.createdAt), desc(messages.seq))
     .limit(DIALOG_MESSAGES);
+  // Fix here refuses an answer run (fixHereBlock), so its worktree gives Jev no branch files.
+  const latest = await latestRun(store, row.watchId);
   return {
     extractionId: row.id,
     issue,
@@ -331,7 +333,7 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
     body: row.body,
     team: row.team,
     dialog: before.reverse(),
-    worktree: (await latestRun(store, row.watchId))?.worktree ?? null,
+    worktree: latest?.kind === "answer" ? null : (latest?.worktree ?? null),
   } satisfies PendingExtractionHint;
 }
 

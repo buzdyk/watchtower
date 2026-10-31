@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EXTRACTION_QUESTION } from "@watchtower/contract";
-import { extractionHints, watches } from "../src/db/schema.ts";
+import { extractionHints, runs, watches } from "../src/db/schema.ts";
 import { ISSUE_WAIT_MS } from "../src/routes/extractions.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
 
@@ -53,6 +53,13 @@ describe("extraction hints", () => {
     const run = await agentRun(client, null);
     await client.extractions.record({ runId: run.id, ...extraction });
     expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([{ issue: null, worktree: null }]);
+  });
+
+  it("gives no worktree when the latest run is an answer run, as Fix here refuses it", async () => {
+    const { client, db, run } = await recorded();
+    await client.runs.update(run.id, { worktree: "/wt/WT-1" });
+    await db.update(runs).set({ kind: "answer" }).where(eq(runs.id, run.id));
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([{ worktree: null }]);
   });
 
   it("lists no extraction while its watch names an issue that the store does not have, and lists it when the issue comes in", async () => {
