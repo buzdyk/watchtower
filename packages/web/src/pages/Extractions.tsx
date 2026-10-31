@@ -21,6 +21,7 @@ import {
   type ExtractionHint,
   type ExtractionStatus,
   type FileThen,
+  type Run,
 } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -32,6 +33,11 @@ import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { useLive } from "../useLive.ts";
 
 export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status === "unfiled").length;
+
+// True when Fix here can go to the latest run of a watch: the run has a worktree and is not an answer run.
+// An answer run does not push, so the api refuses Fix here with 409 (ADR 0021).
+export const fixesHere = (latest: Pick<Run, "kind" | "worktree"> | undefined) =>
+  Boolean(latest?.worktree) && latest?.kind !== "answer";
 
 // An extraction with the facts of its watch that the card needs.
 type WatchedExtraction = { extraction: Extraction; fixable: boolean; open: boolean };
@@ -152,8 +158,8 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
     const done = new Map(watches.map((w) => [w.id, w.doneAt !== null] as const));
     const merged = new Set(watches.filter((w) => w.prMergedAt).map((w) => w.id));
     // The runs are newest first, so the first run of a watch is its latest run.
-    const latest = new Map<string, string | null>();
-    for (const r of runs) if (!latest.has(r.watchId)) latest.set(r.watchId, r.worktree);
+    const latest = new Map<string, boolean>();
+    for (const r of runs) if (!latest.has(r.watchId)) latest.set(r.watchId, fixesHere(r));
     // load: a new object for each load. A change of one card keeps it.
     return { list: toWatched(page.items, done, latest, merged), next: page.next, load: {} };
   }, topicsOf("allExtractions", "watches", "runs"));
@@ -312,25 +318,26 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
   );
 }
 
-// done: true for a done watch. latest: the worktree of the latest run of each watch. merged: the watches whose PR
-// merged, with no Fix here (ADR 0016). The list keeps the order of the api, also on a change: a filed card stays
-// where it is until the next load.
+// done: true for a done watch. latest: true when Fix here can go to the latest run of the watch (fixesHere).
+// merged: the watches whose PR merged, with no Fix here (ADR 0016). The list keeps the order of the api, also on a
+// change: a filed card stays where it is until the next load.
 export function toWatched(
   extractions: Extraction[],
   done: Map<string, boolean>,
-  latest: Map<string, string | null>,
+  latest: Map<string, boolean>,
   merged: Set<string>,
 ): WatchedExtraction[] {
   return extractions.map((extraction) => {
     // A watch that is not in the list has not loaded: it gets no action that needs an open watch.
     const open = done.get(extraction.watchId) === false;
-    return { extraction, open, fixable: open && !merged.has(extraction.watchId) && Boolean(latest.get(extraction.watchId)) };
+    return { extraction, open, fixable: open && !merged.has(extraction.watchId) && latest.get(extraction.watchId) === true };
   });
 }
 
 type ListProps = {
   extractions: Extraction[];
-  // True when the latest run of the watch has a worktree: an unfiled extraction then also has "Fix here".
+  // True when Fix here can go to the latest run of the watch (fixesHere): an unfiled extraction then also has
+  // "Fix here".
   fixable: boolean;
   // True when the watch has loaded and is not done: a fixing extraction then has "Back to unfiled".
   open: boolean;

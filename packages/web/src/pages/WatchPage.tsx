@@ -37,7 +37,7 @@ import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { ActivityList } from "./Activity.tsx";
 import { DraftPanel, loadDraft } from "./Draft.tsx";
 import { AskList } from "./Asks.tsx";
-import { ExtractionList, unfiledCount } from "./Extractions.tsx";
+import { ExtractionList, fixesHere, unfiledCount } from "./Extractions.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { AgentWorking, RunCard } from "./RunCard.tsx";
 import { loadPickFacts, SuggestionList, type PickFacts } from "./Suggestions.tsx";
@@ -417,7 +417,7 @@ function WatchChat({ watchId }: { watchId: string }) {
         {extractions.data && (
           <ExtractionList
             extractions={extractions.data}
-            fixable={Boolean(!state.data?.watch.prMergedAt && state.data?.watch.runs.at(-1)?.worktree)}
+            fixable={Boolean(state.data && !state.data.watch.prMergedAt && fixesHere(state.data.watch.runs.at(-1)))}
             open={Boolean(state.data && !state.data.watch.doneAt)}
             onChange={changed}
           />

@@ -1288,6 +1288,17 @@ describe("watch extractions", () => {
       expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
     });
 
+    it("shows no Fix here when the latest run is an answer run, which does not push", async () => {
+      const user = userEvent.setup();
+      const answer = run({ ...inWorktree, id: "r2", kind: "answer" });
+      extractions(async () => [extraction()], { getWatch: async () => withRuns(started, answer) });
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+      // The watch with its runs has loaded.
+      await screen.findByRole("log", { name: "Messages", hidden: true });
+      expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
+    });
+
     it("shows no Fix here after the merge of the PR of the watch", async () => {
       const user = userEvent.setup();
       const merged = { ...withRuns(started, run({ ...inWorktree, id: "r2" })), prMergedAt: "2026-10-20T11:00:00.000Z" };
