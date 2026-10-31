@@ -1517,6 +1517,13 @@ function AnsweredQuestion({ question, focus, box }: { question: Question; focus:
   const { answer } = question;
   const option = question.options.find((o) => o.key === answer?.optionKey);
   const answerText = option?.label ?? answer?.text ?? "No answer recorded";
+  // A decision of the agent (record_decision) did not wait for the user. Its badge and its reason show it apart.
+  const auto = answer?.answeredBy === "agent";
+  const badge = auto ? (
+    <span className="badge badge-auto-resolved">auto-resolved</span>
+  ) : (
+    <span className="badge badge-done">answered</span>
+  );
   const ref = useRef<HTMLElement>(null);
   const bodyId = useId();
   const { open, toggle } = useBoxOpen(box, focus, { opensLater: true });
@@ -1530,13 +1537,12 @@ function AnsweredQuestion({ question, focus, box }: { question: Question; focus:
       <div className="box-head">
         {open ? (
           <p className="card-meta">
-            <span className="badge badge-done">answered</span>
+            {badge}
             {answer && <time dateTime={answer.answeredAt}>{formatDate(answer.answeredAt)}</time>}
-            {answer?.answeredBy === "agent" && <span>Decided by the agent</span>}
           </p>
         ) : (
           <p className="card-meta box-line">
-            <span className="badge badge-done">answered</span>
+            {badge}
             <span id={titleId} className="box-line-text">
               {question.question}
             </span>
@@ -1554,7 +1560,7 @@ function AnsweredQuestion({ question, focus, box }: { question: Question; focus:
           <dd>{answerText}</dd>
           {option && answer?.text && (
             <>
-              <dt>Note</dt>
+              <dt>{auto ? "Reason" : "Note"}</dt>
               <dd>{answer.text}</dd>
             </>
           )}

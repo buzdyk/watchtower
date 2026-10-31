@@ -1,4 +1,4 @@
-import { ApiRequestError } from "@watchtower/contract";
+import { ApiRequestError, Finding, Review } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { prTitle } from "../src/issue-tools.ts";
 import { createToolset } from "../src/tools.ts";
@@ -30,6 +30,8 @@ describe("watchtower tools", () => {
     expect(shape("ask_question")).not.toContain("issue");
     expect(shape("open_review")).not.toContain("reviewerRunId");
     expect(shape("answer_finding")).not.toContain("authorRunId");
+    expect(shape("resolve_finding")).toEqual(["findingId", "verdict", "body"]);
+    expect(shape("close_review")).toEqual(["reviewId", "coversSha"]);
   });
 
   it("record_extraction records an unfiled extraction with the runner's run ID", async () => {
@@ -238,6 +240,43 @@ describe("watchtower tools", () => {
       "f1",
       expect.objectContaining({ authorRunId: "run1", triage: "answer" }),
     );
+  });
+
+  it("resolve_finding and close_review send the runner's run ID as the author", async () => {
+    const { fake, call } = setup();
+    const resolved = await call("resolve_finding", { findingId: "f1", verdict: "accepted", body: "Holds.", authorRunId: "evil" });
+    expect(fake.findings.verdict).toHaveBeenCalledWith("f1", { verdict: "accepted", body: "Holds.", authorRunId: "run1" });
+    expect(JSON.parse(text(resolved))).toEqual({ findingId: "f1", status: "accepted" });
+
+    const sha = "a".repeat(40);
+    const closed = await call("close_review", { reviewId: "r1", coversSha: sha, authorRunId: "evil" });
+    expect(fake.reviews.close).toHaveBeenCalledWith("r1", { coversSha: sha, authorRunId: "run1" });
+    expect(JSON.parse(text(closed))).toEqual({ reviewId: "r1", coversSha: sha });
+  });
+
+  it("the fake verdict and close results parse, and the closed fake round meets the close rule", async () => {
+    const { fake } = setup();
+    const sha = "a".repeat(40);
+    const input = { verdict: "disputed" as const, body: "Not fixed.", authorRunId: "run2" };
+    const finding = Finding.parse(await fake.findings.verdict("f1", input));
+    expect(finding.status).toBe("open");
+    expect(finding.verdicts).toEqual([expect.objectContaining({ findingId: "f1", ...input })]);
+
+    const closed = Review.parse(await fake.reviews.close("r1", { coversSha: sha, authorRunId: "run2" }));
+    expect(closed.coversSha).toBe(sha);
+    for (const f of closed.findings) {
+      expect(f.status === "accepted" || (f.severity === "non-blocking" && f.status === "answered")).toBe(true);
+      if (f.status === "accepted") expect(f.verdicts.at(-1)?.verdict).toBe("accepted");
+    }
+    expect(closed.findings.some((f) => f.severity === "blocking")).toBe(true);
+  });
+
+  it("resolve_finding and close_review reject a bad verdict and a short sha before the API", async () => {
+    const { fake, call } = setup();
+    expect((await call("resolve_finding", { findingId: "f1", verdict: "maybe", body: "Hm." })).isError).toBe(true);
+    expect((await call("close_review", { reviewId: "r1", coversSha: "abc1234" })).isError).toBe(true);
+    expect(fake.findings.verdict).not.toHaveBeenCalled();
+    expect(fake.reviews.close).not.toHaveBeenCalled();
   });
 
   it("post_finding and get_review pass the review ID", async () => {
@@ -589,7 +628,7 @@ describe("scoping tools", () => {
       scoping: { turn: "t1" },
     });
     const names = toolset.tools.map((t) => t.name);
-    expect(names).toEqual(["ask_question", "record_decision", "suggest_issues", "record_extraction", "record_ask", "fix_extraction", "link_adr", "open_review", "post_finding", "get_review", "answer_finding"]);
+    expect(names).toEqual(["ask_question", "record_decision", "suggest_issues", "record_extraction", "record_ask", "fix_extraction", "link_adr", "open_review", "post_finding", "get_review", "answer_finding", "resolve_finding", "close_review"]);
   });
 
   it("give the draft tools and record_extraction only to a scoping toolset, and no write_spec", () => {
@@ -714,6 +753,7 @@ describe("secret masking", () => {
     ["record_extraction", { title: "Retry", body: has, team: "WT" }],
     ["post_finding", { reviewId: "r1", label: "B1", severity: "blocking", path: "src/a.ts", line: 3, scenario: has, fix: has }],
     ["answer_finding", { findingId: "f1", triage: "answer", body: has }],
+    ["resolve_finding", { findingId: "f1", verdict: "disputed", body: has }],
     ["open_pr", { title: "Store the runs", body: has }],
     ["comment", { body: has }],
     ["hand_back", { gap: has }],

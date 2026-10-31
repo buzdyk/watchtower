@@ -1,6 +1,6 @@
 {
-  "id": "1e604c93-a771-4992-a839-96f66834a239",
-  "prevId": "48307bea-bb00-4431-bcd3-d8a6f006a894",
+  "id": "8f217580-5df8-4111-bd73-889550ee7d8d",
+  "prevId": "c254f42d-a6e6-410f-a79f-2fca9265f8e4",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1045,6 +1045,115 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.finding_verdicts": {
+      "name": "finding_verdicts",
+      "schema": "",
+      "columns": {
+        "seq": {
+          "name": "seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "finding_verdicts_seq_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "finding_id": {
+          "name": "finding_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verdict": {
+          "name": "verdict",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "body": {
+          "name": "body",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "author_run_id": {
+          "name": "author_run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "finding_verdicts_finding_idx": {
+          "name": "finding_verdicts_finding_idx",
+          "columns": [
+            {
+              "expression": "finding_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "finding_verdicts_finding_id_findings_id_fk": {
+          "name": "finding_verdicts_finding_id_findings_id_fk",
+          "tableFrom": "finding_verdicts",
+          "tableTo": "findings",
+          "columnsFrom": [
+            "finding_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "finding_verdicts_author_run_id_runs_id_fk": {
+          "name": "finding_verdicts_author_run_id_runs_id_fk",
+          "tableFrom": "finding_verdicts",
+          "tableTo": "runs",
+          "columnsFrom": [
+            "author_run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.findings": {
       "name": "findings",
       "schema": "",
@@ -1131,6 +1240,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'open'"
         },
         "created_at": {
           "name": "created_at",
@@ -2014,6 +2130,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "covers_sha": {
+          "name": "covers_sha",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",

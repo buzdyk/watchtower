@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { CreateFinding, CreateReview, Review } from "@watchtower/contract";
+import { CloseReview, CreateFinding, CreateReview, type Finding, Review } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, findings, reviews, type Row as StoredRow } from "../db/schema.ts";
-import { conflict, notFound, now, readBody, validate } from "../http.ts";
-import { loadFindings, toFinding } from "./findings.ts";
+import { conflict, forbidden, notFound, now, readBody, validate } from "../http.ts";
+import { loadFindings, reopenReview, toFinding } from "./findings.ts";
 import { requireRun } from "./runs.ts";
 
 const ListQuery = Review.pick({ repo: true, pr: true }).partial();
@@ -16,6 +16,9 @@ async function withFindings(store: Reader, rows: Row[]): Promise<Review[]> {
   const all = await loadFindings(store, rows.map((r) => r.id));
   return rows.map((r) => ({ ...r, findings: all.filter((f) => f.reviewId === r.id) }));
 }
+
+// A blocking finding needs a verdict that accepts its answer. A non-blocking finding needs an answer.
+const closes = (f: Finding) => f.status === "accepted" || (f.severity === "non-blocking" && f.status === "answered");
 
 async function requireReview(store: Reader, id: string): Promise<Row> {
   const row = await first(store.select(fields(reviews)).from(reviews).where(eq(reviews.id, id)).limit(1));
@@ -59,6 +62,29 @@ export function reviewRoutes(db: Api) {
       const row = await requireReview(db, c.req.param("id"));
       return c.json({ ...row, findings: await loadFindings(db, [row.id]) } satisfies Review);
     })
+    // The reviewer run closes the round at the PR head that it covers. A second close replaces the head.
+    .post("/:id/close", async (c) => {
+      const input = await readBody(c, CloseReview);
+      const review = await db.write(async (tx) => {
+        const before = await requireReview(tx, c.req.param("id"));
+        await requireRun(tx, input.authorRunId);
+        if (before.reviewerRunId !== input.authorRunId) throw forbidden("only the reviewer run of the round closes it");
+        const all = await loadFindings(tx, [before.id]);
+        const left = all.filter((f) => !closes(f)).map((f) => f.label);
+        if (left.length > 0) {
+          throw conflict(
+            `the round does not close: ${left.join(", ")}. Each blocking finding must be accepted, and each non-blocking finding answered or accepted`,
+          );
+        }
+        const [row] = await tx
+          .update(reviews)
+          .set({ coversSha: input.coversSha })
+          .where(eq(reviews.id, before.id))
+          .returning(fields(reviews));
+        return { ...row!, findings: all } satisfies Review;
+      });
+      return c.json(review);
+    })
     .post("/:id/findings", async (c) => {
       const input = await readBody(c, CreateFinding);
       const finding = await db.write(async (tx) => {
@@ -75,8 +101,9 @@ export function reviewRoutes(db: Api) {
           .insert(findings)
           .values({ id: randomUUID(), reviewId: review.id, ...input, createdAt: now() })
           .returning(fields(findings));
+        await reopenReview(tx, review.id);
         return row!;
       });
-      return c.json(toFinding(finding, []), 201);
+      return c.json(toFinding(finding, [], []), 201);
     });
 }

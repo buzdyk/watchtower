@@ -14,14 +14,15 @@
 //                   supervisor works only on ops runs, and the runner never does (ofClaimer).
 //   startTurn       the change to running, then onStart of resume(): the agent gets the batch, and
 //                   the runner acks it. After a failed ack, the wakeup stays pending in the delivered
-//                   set of the process, which a crash or a stop loses.
+//                   set of the process, which a crash loses.
 //   ack             ackDelivered(): the ack of a later poll after a failed ack.
 //   heartbeatCheck  interruptStale(): a running run that no process of this runner runs, with no
 //                   heartbeat, is interrupted.
 //   interrupt       POST /runs/:id/interrupt (packages/api/src/routes/runs.ts): a runner-restarted
 //                   wakeup, or failed after INTERRUPT_LIMIT of them in a row. A usage-limit wakeup is
 //                   not counted.
-//   stop            the SIGTERM of make runner, and the stop after a lost lease (serveUntilStop).
+//   stop            the SIGTERM of make runner, and the stop after a lost lease (serveUntilStop):
+//                   stop() acks each wakeup of the delivered set, with the interrupts of the turns.
 //   endTurn         run(): PATCH /runs/:id. Only the change to waiting checks the status.
 module runner {
   import base.* from "./base"
@@ -99,10 +100,13 @@ module runner {
     S1::w' = setProc(y, p, _ => { up: false, linked: false, turns: Set(), delivered: Set() }).tick(),
   }
 
-  // The runner interrupts each run whose turn it runs, then exits and gives the lease back.
+  // The runner interrupts each run whose turn it runs, acks each wakeup of its delivered set, then exits
+  // and gives the lease back. p reaches the api, so the acks arrive. A stop while the api does not answer
+  // loses the acks, as a crash does: the model leaves it out.
   action stop(p: int): bool = all {
     reaches(p),
-    val y = proc(p).turns.fold(w, (x, r) => interruptRun(x, r, RunnerRestarted))
+    val acked = { ...w, wakeups: w.wakeups.map(k => if (proc(p).delivered.contains(k.id)) { ...k, acked: true } else k) }
+    val y = proc(p).turns.fold(acked, (x, r) => interruptRun(x, r, RunnerRestarted))
     val z = setProc(y, p, _ => { up: false, linked: false, turns: Set(), delivered: Set() })
     S1::w' = { ...z, leaseHolder: if (w.leaseHolder == p) 0 else w.leaseHolder }.tick(),
   }
@@ -372,8 +376,8 @@ module runner {
       .then(claim(SUPERVISOR, 4))
       .expect(and { inv, current(SUPERVISOR, 4) })
 
-  // Gap (WT-588): an answer goes to two turns. The ack of a restart turn fails, and the runner stops before a
-  // later poll acks it. The next runner has no delivered set, so its restart turn gets the answer again.
+  // Fix (WT-588): the ack of a restart turn fails, and the runner stops before a later poll acks it. The
+  // stop acks the answer of its delivered set, so the restart turn of the next runner does not get it again.
   run doubleAnswerTest =
     init
       .then(takeLease(1))
@@ -382,6 +386,19 @@ module runner {
       .then(start(1)).then(takeLease(1)).then(resumeRun(1, 2, false))
       .then(stop(1))
       .then(start(1)).then(takeLease(1)).then(resumeRun(1, 2, true))
+      .expect(and { inv, answerGivenOnce })
+
+  // Gap (WT-588): an answer goes to two turns. The path of doubleAnswerTest with a crash in place of the
+  // second stop. The crash loses the delivered set, so the restart turn of the next runner gets the answer again.
+  run crashDoubleAnswerTest =
+    init
+      .then(takeLease(1))
+      .then(createRun(2, Scoping)).then(claim(1, 2)).then(ask(2, 1, false))
+      .then(stop(1)).then(answer(ByUser, 1))
+      .then(start(1)).then(takeLease(1)).then(resumeRun(1, 2, false))
+      .then(crash(1))
+      // The lease of runner 1 has not ended, so the new process of runner 1 holds it.
+      .then(start(1)).then(heartbeatCheck(1, 2)).then(resumeRun(1, 2, true))
       .expect(and { inv, not(answerGivenOnce) })
 
   // Gap (WT-589): two turns of one run. A runner loses its link to the api in a turn. Its lease ends, a second

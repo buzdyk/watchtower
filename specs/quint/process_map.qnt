@@ -248,6 +248,7 @@ module issue_map {
   action resumeChat(r: int): bool = all { I::resumeChat(r), record("resumeChat") }
   action ackChat(r: int): bool = all { I::ackChat(r), record("ackChat") }
   action publish(i: int): bool = all { I::publish(i), record("publish") }
+  action queueDev(i: int, r: int, auto: bool): bool = all { I::queueDev(i, r, auto), record("queueDev") }
 
   action step = {
     nondet i = ISSUES.oneOf()
@@ -262,12 +263,13 @@ module issue_map {
     // Each status, also the ones that I::step does not pick: the checks of the actions of the segment decide.
     nondet rs = statesOf(RUN_MACHINE).oneOf()
     nondet needsUser = Bool.oneOf()
+    nondet auto = Bool.oneOf()
     any {
       createIssue(i, s), moveIssue(i, s), sync(i), hint(i, h),
       decide(d, i, a, watch, r), createWatch(i, kind, watch, r), startChat(r), linkIssue(watch, i),
       startRun(watch, r, kind), complete(i), markDone(watch), reopen(watch), sendMessage(watch),
       claim(r), ask(r, q, needsUser), answer(d, q), resume(r), ackStart(r), endWaiting(r),
-      saveSpec(r), endTurn(r, rs), resumeChat(r), ackChat(r), publish(i),
+      saveSpec(r), endTurn(r, rs), resumeChat(r), ackChat(r), publish(i), queueDev(i, r, auto),
     }
   }
 

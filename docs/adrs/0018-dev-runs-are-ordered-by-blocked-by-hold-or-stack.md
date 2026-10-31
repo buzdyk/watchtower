@@ -1,5 +1,7 @@
 # 0018. Dev runs are ordered by blocked-by: hold or stack
 
+[ADR 0020](0020-the-publish-queues-the-dev-runs.md) adds a hold: an open blocker with an active dev run and no branch on `origin` holds the run.
+
 Status: accepted
 Date: 2026-10-28
 

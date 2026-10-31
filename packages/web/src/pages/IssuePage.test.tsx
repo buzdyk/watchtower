@@ -313,6 +313,31 @@ describe("issue page tabs", () => {
     expect(client.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-86" });
   });
 
+  it("shows a decision of the agent as auto-resolved with its reason, apart from an answer of the user", async () => {
+    const auto = question({
+      ...answered,
+      id: "q4",
+      question: "Which store?",
+      answer: { optionKey: "sqlite", text: "The store is small.", answeredBy: "agent", answeredAt: "2026-10-21T11:00:00.000Z" },
+    });
+    const user = question({
+      ...answered,
+      answer: { optionKey: "sqlite", text: "Keep it local.", answeredBy: "user", answeredAt: "2026-10-21T10:00:00.000Z" },
+    });
+    renderApp(fakeClient({ answered: async () => [auto, user], runs }), "/issues/WT-86");
+    await openTab("Answers");
+    const autoCard = await screen.findByRole("article", { name: "Which store?" });
+    const userCard = screen.getByRole("article", { name: "Which port?" });
+    expect(within(autoCard).getByText("auto-resolved")).toBeVisible();
+    expect(within(autoCard).getByText("Reason", { selector: "dt" })).toBeVisible();
+    expect(within(autoCard).getByText("The store is small.")).toBeVisible();
+    expect(within(autoCard).queryByText("Note", { selector: "dt" })).not.toBeInTheDocument();
+    expect(within(userCard).getByText("Note", { selector: "dt" })).toBeVisible();
+    expect(within(userCard).getByText("Keep it local.")).toBeVisible();
+    expect(within(userCard).queryByText("auto-resolved")).not.toBeInTheDocument();
+    expect(within(userCard).queryByText("Reason", { selector: "dt" })).not.toBeInTheDocument();
+  });
+
   it("shows the empty state of each tab", async () => {
     renderApp(fakeClient(), "/issues/WT-86");
     expect(await screen.findByText("No watches on this issue.")).toBeVisible();

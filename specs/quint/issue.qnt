@@ -44,6 +44,9 @@
 //                 of the run at the same time (exclusive). Another run took the draft, or an open question,
 //                 stops it. Else step 4 moves the issue to Todo from Backlog or Scoping, and step 5 ends the
 //                 run done and sets completedAt.
+//   queueDev      queueDevRuns() in runner.ts after a publish that ends done, with dev_after_scoping auto
+//                 (ADR 0020): after a sync, a dev run in the watch of the scoping run for an issue in Todo. A
+//                 refused run (409) is dropped.
 //   endWaiting    the overseer ends a waiting run with no open question (PATCH /runs/:id), for example a
 //                 scoping run that closed its issue with no spec.
 //   sendMessage   POST /watches/:id/messages, addUserMessage() in packages/api/src/routes/messages.ts: a
@@ -393,11 +396,29 @@ module issue {
       if (publishStops(i)) S1::w' = setIssue(w, i, z => { ...z, publishing: 0 }).tick()
       else {
         val moves = Set(Backlog, InScoping).contains(x.linear)
-        val y = setIssue(w, i, z => { ...z, publishing: 0, published: true,
-          linear: if (moves) Todo else z.linear,
-          movedWithOpen: z.movedWithOpen or (moves and openQuestionsOf(i).size() > 0) })
+        val linear = if (moves) Todo else x.linear
+        val y = setIssue(w, i, z => { ...z, publishing: 0, published: true, linear: linear,
+          movedWithOpen: z.movedWithOpen or (moves and openQuestionsOf(i).size() > 0),
+          devWatch: if (linear == Todo) runWatch.get(r) else 0 })
         S1::w' = setRun(y, r, z => { ...z, status: Done }).tick()
       },
+    }
+  }
+
+  // The queue of the dev run after a publish that ended the scoping run done (queueDevRuns in runner.ts). With
+  // dev_after_scoping auto, a dev run in the watch of the scoping run, when Linear has the issue in Todo and the
+  // api takes the run: the copy has it in DEV_STATUSES, and the watch is open with no active run. Else, and with
+  // manual, no run. The code waits for a sync first. The model leaves out the children of an epic.
+  action queueDev(i: int, r: int, auto: bool): bool = {
+    val watch = iss(i).devWatch
+    val y = setIssue(w, i, z => { ...z, devWatch: 0 })
+    all {
+      watch != 0,
+      if (auto and iss(i).linear == Todo and canStartRun(watch, Implementation)) all {
+        free(watch, r),
+        S1::w' = queue(y, r, Implementation).tick(),
+      }
+      else S1::w' = y.tick(),
     }
   }
 
@@ -413,12 +434,13 @@ module issue {
     nondet kind = Set(Scoping, Implementation, Chat).oneOf()
     nondet rs = Set(Waiting, Done, Failed).oneOf()
     nondet needsUser = Bool.oneOf()
+    nondet auto = Bool.oneOf()
     any {
       createIssue(i, s), moveIssue(i, s), sync(i), hint(i, h),
       decide(d, i, a, watch, r), createWatch(i, kind, watch, r), startChat(r), linkIssue(watch, i),
       startRun(watch, r, kind), complete(i), markDone(watch), reopen(watch), sendMessage(watch),
       claim(r), ask(r, q, needsUser), answer(d, q), resume(r), ackStart(r), endWaiting(r),
-      saveSpec(r), endTurn(r, rs), resumeChat(r), ackChat(r), publish(i),
+      saveSpec(r), endTurn(r, rs), resumeChat(r), ackChat(r), publish(i), queueDev(i, r, auto),
     }
   }
 
@@ -506,6 +528,35 @@ module issue {
       .expect(and { inv, iss(1).linear == Todo, iss(1).published, w.runs.get(2).status == Done })
       .then(sync(1)).then(markDone(2))
       .expect(and { inv, iss(1).cache == Todo, iss(1).sighting == Watched })
+
+  // A scoping run on issue 1 in watch 2 ends done at the publish, with the issue in Todo.
+  run devPublished =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1)).then(decide(ByUser, 1, Scope, 2, 2))
+      .then(claim(2)).then(saveSpec(2)).then(endTurn(2, Waiting)).then(publish(1))
+      .expect(and { iss(1).linear == Todo, iss(1).devWatch == 2, w.runs.get(2).status == Done })
+
+  // With dev_after_scoping auto, the dev run goes in the watch of the scoping run after a sync.
+  run devAfterScopingTest =
+    devPublished.then(sync(1)).then(queueDev(1, 6, true))
+      .expect(and { inv, w.runs.get(6).status == Queued, w.runs.get(6).kind == Implementation, iss(1).devWatch == 0 })
+
+  // With manual, no run.
+  run devAfterScopingManualTest =
+    devPublished.then(sync(1)).then(queueDev(1, 6, false))
+      .expect(and { inv, w.runs.get(6).status == NoRun, iss(1).devWatch == 0 })
+
+  // The copy does not have the issue in DEV_STATUSES: the api refuses the run, and the queue drops it.
+  run devAfterScopingRefusedTest =
+    devPublished.then(queueDev(1, 6, true))
+      .expect(and { inv, w.runs.get(6).status == NoRun, iss(1).devWatch == 0 })
+
+  // The publish keeps an issue In Progress: no dev run after it.
+  run devAfterScopingKeptTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1)).then(decide(ByUser, 1, Scope, 2, 2))
+      .then(claim(2)).then(saveSpec(2)).then(moveIssue(1, InProgress)).then(endTurn(2, Waiting)).then(publish(1))
+      .expect(and { inv, iss(1).linear == InProgress, iss(1).published, iss(1).devWatch == 0 })
 
   // A new issue in Todo goes straight to dev. The claim moves it to In Progress.
   run straightToDevTest =

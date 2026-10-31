@@ -509,7 +509,7 @@ describe("mark a watch done on the merge of its PR", () => {
       .returning({ id: runs.id });
     const review = await client.reviews.create(reviewInput(reviewer!.id));
     const finding = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
-    expect(await blocked()).toBe("a review of the watch has a finding with no answer");
+    expect(await blocked()).toBe("a review of the watch has an open finding");
     await client.findings.answer(finding.id, { ...answerInput(run.id), triage: "answer" });
     expect(await blocked()).toBe("an answer waits for its run");
     for (const w of await client.wakeups.pending()) await client.wakeups.ack(w.id);

@@ -635,4 +635,32 @@ describe("migrations", { timeout: 60_000 }, () => {
       { id: "unfiled", decided_by: null },
     ]);
   });
+  it("give each finding with an answer the status answered, and the others open", async () => {
+    const db = emptyDb();
+    const before = migrationsUpTo("20261029063946_fix_message_withdrawn");
+    dirs.push(before);
+    await migrate(db, before, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ${at})`);
+    await db.execute(
+      sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES ('run1', 'w1', 'WT-1', 'review', '', 'running', ${at}, ${at})`,
+    );
+    await db.execute(
+      sql`INSERT INTO reviews (id, repo, pr, head_sha, reviewer_run_id, created_at) VALUES ('r1', 'o/r', 1, 'abc1234', 'run1', ${at})`,
+    );
+    for (const id of ["f1", "f2"]) {
+      await db.execute(
+        sql`INSERT INTO findings (id, review_id, label, severity, path, line, side, scenario, fix, created_at) VALUES (${id}, 'r1', ${id === "f1" ? "B1" : "B2"}, 'blocking', 'a.ts', 1, 'RIGHT', 'S', 'F', ${at})`,
+      );
+    }
+    await db.execute(
+      sql`INSERT INTO finding_answers (id, finding_id, triage, body, author_run_id, created_at) VALUES ('a1', 'f1', 'answer', 'B', 'run1', ${at})`,
+    );
+    await migrate(db, migrationsFolder, silent);
+    expect(await rows(db, sql`SELECT id, status FROM findings ORDER BY id`)).toEqual([
+      { id: "f1", status: "answered" },
+      { id: "f2", status: "open" },
+    ]);
+    expect(await rows(db, sql`SELECT id, covers_sha FROM reviews`)).toEqual([{ id: "r1", covers_sha: null }]);
+  });
 });

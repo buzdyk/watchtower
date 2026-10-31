@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError, type Client, Run, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING, UnreadableRunError, WAKEUP_NOT_PENDING } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
 import { RESTART_PROMPT, USAGE_LIMIT_PROMPT } from "../src/prompts.ts";
-import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps } from "../src/runner.ts";
+import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps, STOP_ACK_TIMEOUT_MS } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
 import {
   assistant,
@@ -778,8 +778,72 @@ describe("wakeups", () => {
     expect(fake.reviews.get).toHaveBeenCalledWith("r1");
     const prompt = calls[0]!.prompt;
     expect(prompt).toContain(`${review().repo}#7`);
-    expect(prompt).toContain("B1 (blocking) src/a.ts:3");
+    expect(prompt).toContain("B1 (blocking, answered) src/a.ts:3");
     expect(prompt).toContain("Answer (fix): Guarded. [fixed in def5678, pinning test test/a.test.ts]");
+  });
+
+  it("resumes the author run with the dispute prompt on a review-disputed wakeup, and acks it", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "review-disputed", refId: "f1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.findings.get).toHaveBeenCalledWith("f1");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.resume).toBe("sdk-1");
+    expect(calls[0]!.prompt).toMatch(/^The reviewer disputed your answer to finding B1 \(f1\) of review r1\./);
+    expect(calls[0]!.prompt).toContain("answer_finding and findingId f1");
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+  });
+
+  // The default run waits for the answer to a question.
+  for (const [reason, refId] of [
+    ["review-answered", "r1"],
+    ["review-disputed", "f1"],
+  ] as const) {
+    it(`tells the agent in a ${reason} turn that its question is open, and the run waits again after the turn`, async () => {
+      const { fake, runner, calls } = setup(async function* () {
+        yield result();
+      });
+      openQuestion(fake);
+      fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason, refId })]);
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.prompt).toMatch(/\n\nYour question to the user is still open\. Do not ask it again\. Its answer comes in a later turn\.$/);
+      expect(fake.runs.update.mock.calls).toEqual([
+        ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "waiting", error: null } }],
+        ["run1", { status: "waiting" }],
+      ]);
+    });
+  }
+
+  it("leaves a waiting run with no open question waiting after a review turn", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "review-answered", refId: "r1" })]);
+    await runner.poll();
+    await runner.idle();
+    // A scoping run on an issue waits for the publish of its draft, not for an answer.
+    expect(calls[0]!.prompt).not.toContain("Your question to the user is still open.");
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+  });
+
+  it("ends a done run done after a review turn, with no line of an open question and no chatBefore", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "done" }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "review-answered", refId: "r1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls[0]!.prompt).not.toContain("Your question to the user is still open.");
+    expect(fake.runs.update.mock.calls).toEqual([
+      ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
+      ["run1", { status: "done" }],
+    ]);
   });
 
   it("never runs one run twice at once", async () => {
@@ -2025,9 +2089,113 @@ describe("answers to more than one question", () => {
     expect(calls[0]!.prompt).toContain("Question: Question 2?");
     expect(run().status).toBe("done");
     expect(pending.map((w) => w.id)).toEqual(["w-q2"]);
-    expect(logs).toEqual(["ack question-answered q2: Error: api is down. A later poll acks it."]);
+    expect(logs).toEqual(["ack question-answered q2: Error: api is down. A later poll or the stop acks it."]);
     await poll();
     expect(calls).toHaveLength(1);
+    expect(pending).toEqual([]);
+  });
+
+  it("acks at the stop a delivered answer whose ack failed at the start of its turn, before the exit", async () => {
+    const { calls, pending, answer, poll, fake, runner } = api({}, asked(1));
+    const ack = fake.wakeups.ack.getMockImplementation()!;
+    fake.wakeups.ack.mockImplementationOnce(async () => {
+      throw new Error("api is down");
+    });
+    answer("q1");
+    await poll();
+    expect(calls).toHaveLength(1);
+    expect(pending.map((w) => w.id)).toEqual(["w-q1"]);
+    fake.wakeups.ack.mockImplementation(ack);
+    await runner.stop();
+    expect(fake.wakeups.ack).toHaveBeenLastCalledWith("w-q1", undefined, { timeoutMs: STOP_ACK_TIMEOUT_MS });
+    expect(pending).toEqual([]);
+  });
+
+  it("logs a delivered answer whose ack fails again at the stop, and exits", async () => {
+    const { calls, pending, answer, poll, fake, runner, logs } = api({}, asked(1));
+    fake.wakeups.ack.mockRejectedValue(new Error("api is down"));
+    answer("q1");
+    await poll();
+    expect(calls).toHaveLength(1);
+    await runner.stop();
+    expect(fake.wakeups.ack).toHaveBeenCalledTimes(2);
+    expect(pending.map((w) => w.id)).toEqual(["w-q1"]);
+    expect(logs).toEqual([
+      "ack question-answered q1: Error: api is down. A later poll or the stop acks it.",
+      "ack question-answered q1: Error: api is down",
+    ]);
+  });
+
+  it("acks a delivered answer once and logs it once when stop runs twice", async () => {
+    const { calls, pending, answer, poll, fake, runner, logs } = api({}, asked(1));
+    fake.wakeups.ack.mockRejectedValue(new Error("api is down"));
+    answer("q1");
+    await poll();
+    expect(calls).toHaveLength(1);
+    // A SIGTERM runs stop() from the signal handler and from serveUntilStop.
+    await runner.stop();
+    await runner.stop();
+    // A poll after the stop leaves the ack to the stop.
+    await runner.poll();
+    expect(fake.wakeups.ack).toHaveBeenCalledTimes(2);
+    expect(pending.map((w) => w.id)).toEqual(["w-q1"]);
+    expect(logs).toEqual([
+      "ack question-answered q1: Error: api is down. A later poll or the stop acks it.",
+      "ack question-answered q1: Error: api is down",
+    ]);
+  });
+
+  it.each([
+    ["fails", ["ack question-answered q1: Error: api is down"], ["w-q1"]],
+    ["ends", [], []],
+  ])(
+    "sends no second ack at the stop for a delivered answer whose ack of a poll is in flight, and the ack %s",
+    async (end, ackLogs, left) => {
+      const { calls, pending, answer, poll, fake, runner, logs } = api({}, asked(1));
+      const ack = fake.wakeups.ack.getMockImplementation()!;
+      fake.wakeups.ack.mockImplementationOnce(async () => {
+        throw new Error("api is down");
+      });
+      answer("q1");
+      await poll();
+      expect(calls).toHaveLength(1);
+      const gate = deferred();
+      fake.wakeups.ack.mockImplementationOnce(async (id: string, ...rest) => {
+        await gate.promise;
+        if (end === "fails") throw new Error("api is down");
+        return ack(id, ...rest);
+      });
+      fake.wakeups.ack.mockRejectedValue(new Error("a second ack"));
+      const polled = runner.poll();
+      await vi.waitFor(() => expect(fake.wakeups.ack).toHaveBeenCalledTimes(2));
+      // The stop starts while the ack of the poll waits.
+      const stopped = runner.stop();
+      gate.resolve();
+      await Promise.all([polled, stopped]);
+      expect(fake.wakeups.ack).toHaveBeenCalledTimes(2);
+      expect(pending.map((w) => w.id)).toEqual(left);
+      expect(logs).toEqual(["ack question-answered q1: Error: api is down. A later poll or the stop acks it.", ...ackLogs]);
+    },
+  );
+
+  it("acks after the turns end an answer whose ack fails while the stop cuts its turn", async () => {
+    const { pending, answer, fake, runner } = api({}, asked(1));
+    const ack = fake.wakeups.ack.getMockImplementation()!;
+    const gate = deferred();
+    fake.wakeups.ack.mockImplementationOnce(async () => {
+      await gate.promise;
+      throw new Error("api is down");
+    });
+    answer("q1");
+    await runner.poll();
+    await vi.waitFor(() => expect(fake.wakeups.ack).toHaveBeenCalledTimes(1));
+    fake.wakeups.ack.mockImplementation(ack);
+    // The stop starts while the ack of the turn waits: delivered is empty at the first acks of the stop.
+    const stopped = runner.stop();
+    gate.resolve();
+    await stopped;
+    expect(fake.wakeups.ack).toHaveBeenCalledTimes(2);
+    expect(fake.wakeups.ack).toHaveBeenLastCalledWith("w-q1", undefined, { timeoutMs: STOP_ACK_TIMEOUT_MS });
     expect(pending).toEqual([]);
   });
 

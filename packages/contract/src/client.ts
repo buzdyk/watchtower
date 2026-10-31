@@ -166,11 +166,14 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       get: (reviewId: string) => call("GET", `/reviews/${id(reviewId)}`, s.Review),
       addFinding: (reviewId: string, input: s.CreateFinding) =>
         call("POST", `/reviews/${id(reviewId)}/findings`, s.Finding, input),
+      close: (reviewId: string, input: s.CloseReview) => call("POST", `/reviews/${id(reviewId)}/close`, s.Review, input),
     },
     findings: {
       get: (findingId: string) => call("GET", `/findings/${id(findingId)}`, s.Finding),
       answer: (findingId: string, input: s.CreateFindingAnswer) =>
         call("POST", `/findings/${id(findingId)}/answers`, s.Finding, input),
+      verdict: (findingId: string, input: s.CreateFindingVerdict) =>
+        call("POST", `/findings/${id(findingId)}/verdicts`, s.Finding, input),
     },
     watches: {
       // Starts the watch and its first run. 409 when the issue has a watch that is not done or an active run,
@@ -183,8 +186,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("GET", `/watches${query({ ...params, issues: issues.join(",") || undefined })}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
       // The user ends the watch. 409 while a run of the watch is queued, running, waiting or interrupted, a
-      // question of one of its runs is open, a review of one of its runs has a finding with no answer, a message
-      // waits for the agent, an answer waits for its run, or an extraction is unfiled. A chat does not wait for
+      // question of one of its runs is open, a review of one of its runs has an open finding, a message waits
+      // for the agent, an answer waits for its run, or an extraction is unfiled. A chat does not wait for
       // a message or an answer: the api closes their wakeups.
       done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
       // The user opens a done watch again. An open watch stays as it is. 409 when another watch on the issue
@@ -494,7 +497,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         });
       },
       // 409 for a send-replies wakeup: replyRounds.finish acks it.
-      ack: (wakeupId: string, input?: s.AckWakeup) => call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup, input),
+      ack: (wakeupId: string, input?: s.AckWakeup, options?: RequestOptions) =>
+        call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup, input, options),
     },
   };
 }

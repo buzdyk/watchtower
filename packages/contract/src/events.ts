@@ -10,6 +10,7 @@ export const CHANGE_TOPICS = [
   "extraction_hints",
   "extractions",
   "finding_answers",
+  "finding_verdicts",
   "findings",
   "issue_blockers",
   "issue_sync",
