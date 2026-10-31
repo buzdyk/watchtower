@@ -17,6 +17,7 @@ import {
   LinkExtraction,
   PendingExtractionHint,
   RecordExtraction,
+  type RunKind,
   Timestamp,
   type FileThen,
   type StartedWatch,
@@ -214,7 +215,8 @@ async function fixHere(tx: Store, extraction: Extraction, decidedBy: ExtractionD
     .set({ status: "fixing", error: null, decidedBy })
     .where(eq(extractions.id, extraction.id))
     .returning(fields(extractions));
-  const message = await addUserMessage(tx, extraction.watchId, fixHereMessage(row!));
+  const latest = await latestRun(tx, extraction.watchId);
+  const message = await addUserMessage(tx, extraction.watchId, fixHereMessage(row!, latest?.kind ?? null));
   await tx.update(extractions).set({ fixMessageId: message.id }).where(eq(extractions.id, extraction.id));
 }
 
@@ -275,13 +277,17 @@ async function dismissFiled(store: Store, extraction: Extraction, issue: string)
     .onConflictDoNothing({ target: sightings.issue });
 }
 
-// The user message of Fix here. The agent of the latest run reads it in its worktree.
-export function fixHereMessage(extraction: Pick<Extraction, "id" | "title" | "body">): string {
+// The user message of Fix here. The agent of the latest run reads it in its worktree. An answer run does not
+// push (ADR 0021): the fix commit goes to the PR when the user sends the reply round, so the agent saves the
+// round again and its pushSha is the fix commit.
+export function fixHereMessage(extraction: Pick<Extraction, "id" | "title" | "body">, kind: RunKind | null = null): string {
   return [
     `Fix the extraction "${extraction.title}" here (extraction ID: ${extraction.id}).`,
     ...(extraction.body.trim() ? ["", extraction.body.trim()] : []),
     "",
-    "Fix it on this branch, in this PR. Commit the fix and push it. Then call fix_extraction with the extraction ID and the full sha of the pushed commit.",
+    kind === "answer"
+      ? "Fix it on this branch, in this PR. Commit the fix, and do not push it: an answer run does not push. If this run saved a reply round, call save_replies again with its replies, so that the round sends the fix commit. Then call fix_extraction with the extraction ID and the full sha of the commit. The commit goes to the PR when the user sends the round from the watch."
+      : "Fix it on this branch, in this PR. Commit the fix and push it. Then call fix_extraction with the extraction ID and the full sha of the pushed commit.",
   ].join("\n");
 }
 

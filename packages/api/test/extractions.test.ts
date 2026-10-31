@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { type Client, EXTRACTION_PAGE_MAX, EXTRACTION_QUESTION } from "@watchtower/contract";
-import { extractions, wakeups, watches } from "../src/db/schema.ts";
+import { extractions, runs, wakeups, watches } from "../src/db/schema.ts";
 import { fixHereMessage } from "../src/routes/extractions.ts";
 import { giveBackMessage } from "../src/routes/messages.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
@@ -541,6 +541,18 @@ describe("fix here", () => {
 
   const userMessages = async (client: Client, watchId: string) =>
     (await client.watches.messages(watchId)).filter((m) => m.author === "user");
+
+  it("tells an answer run to commit the fix, save the round again and not push (ADR 0021)", async () => {
+    const { call, client, db, run, e } = await inWorktree();
+    await db.update(runs).set({ kind: "answer" }).where(eq(runs.id, run.id));
+    expect((await call("POST", `/extractions/${e.id}/fix-here`)).status).toBe(200);
+    const [message] = await userMessages(client, run.watchId);
+    expect(message!.text).toBe(fixHereMessage(e, "answer"));
+    expect(message!.text).toContain("do not push");
+    expect(message!.text).toContain("save_replies");
+    expect(message!.text).not.toContain("Commit the fix and push it");
+    expect(message!.text).not.toContain("pushed commit");
+  });
 
   it("writes one user message to the watch and makes the extraction fixing", async () => {
     const { call, client, run, e } = await inWorktree();
