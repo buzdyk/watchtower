@@ -98,6 +98,7 @@ export function findingRoutes(db: Api) {
           .set({ status: input.verdict === "accepted" ? "accepted" : "open" })
           .where(eq(findings.id, before.id));
         await reopenReview(tx, before.reviewId);
+        if (input.verdict === "disputed") await wakeIfDisputed(tx, before, input.authorRunId);
         return requireFinding(tx, before.id);
       });
       return c.json(finding, 201);
@@ -122,4 +123,14 @@ async function wakeIfReviewAnswered(store: Store, reviewId: string) {
   const review = await first(store.select({ id: reviews.id, reviewerRunId: reviews.reviewerRunId }).from(reviews).where(eq(reviews.id, reviewId)).limit(1));
   if (!review) throw notFound("review");
   await addWakeup(store, { reason: "review-answered", runId: review.reviewerRunId, refId: review.id });
+}
+
+// Sends one wakeup to the author run on a disputed answer: the finding is open again and needs a new answer. The
+// verdict is on the answer that waits for a verdict, and that is the last answer: an earlier answer has a verdict
+// after it. So the author run of the last answer gets the wakeup. When the reviewer run is also the author run, no
+// wakeup goes: that run gives the verdict in its turn, so it has the verdict already.
+async function wakeIfDisputed(store: Store, finding: Finding, reviewerRunId: string) {
+  const author = finding.answers.at(-1)?.authorRunId;
+  if (!author || author === reviewerRunId) return;
+  await addWakeup(store, { reason: "review-disputed", runId: author, refId: finding.id });
 }

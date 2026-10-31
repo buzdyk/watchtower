@@ -225,6 +225,30 @@ describe("mark done with an open finding", () => {
     expect((await client.watches.get(author.watchId)).doneAt).toBeNull();
   });
 
+  // The author answers again before the runner gives it the dispute: the finding is not open, but the wakeup waits.
+  it("returns 409 while a review-disputed wakeup of a run of the watch has no ack", async () => {
+    const { client, db } = await setup();
+    const author = await client.runs.update((await agentRun(client, "WT-1")).id, { status: "done" });
+    const reviewer = await reviewRun(db, author);
+    const review = await client.reviews.create(reviewInput(reviewer));
+    const finding = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
+    await client.findings.answer(finding.id, { ...answerInput(author.id), triage: "answer" });
+    const answered = (await client.wakeups.pending()).filter((w) => w.reason === "review-answered");
+    await client.wakeups.ack(answered[0]!.id);
+    await client.findings.verdict(finding.id, { verdict: "disputed", body: "Not fixed.", authorRunId: reviewer });
+    await client.findings.answer(finding.id, { ...answerInput(author.id), triage: "answer" });
+    await client.runs.update(reviewer, { status: "done" });
+    expect(await errorOf(client.watches.done(author.watchId))).toMatchObject({
+      status: 409,
+      body: { error: "an answer waits for its run" },
+    });
+    expect((await client.watches.get(author.watchId)).answerWaits).toBe(true);
+    const disputed = (await client.wakeups.pending()).filter((w) => w.reason === "review-disputed");
+    expect(disputed).toHaveLength(1);
+    await client.wakeups.ack(disputed[0]!.id);
+    expect((await client.watches.done(author.watchId)).doneAt).not.toBeNull();
+  });
+
   it("does not block on a finding with no answer in a review of a run of another watch", async () => {
     const { client, db } = await setup();
     const author = await client.runs.update((await agentRun(client, "WT-1")).id, { status: "done" });

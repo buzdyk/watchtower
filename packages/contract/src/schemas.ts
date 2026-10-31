@@ -347,6 +347,8 @@ export const CloseReview = z.object({
 // The one resume signal (ADR 0004): an answered question, a review round where every
 // finding has an answer, or a user message in the chat of the watch (chat-reply). The runner reads
 // pending wakeups and resumes the run.
+// review-disputed: the reviewer disputed the answer to a finding, so the finding is open again. Its refId is the
+// finding ID, and its runId is the author run of the last answer to the finding.
 // A file-extraction wakeup resumes no run: the runner files the extraction to Linear.
 // runner-restarted: the runner stopped before the turn of the run ended. Its refId is the run ID.
 // usage-limit: the turn of the run ended at a Claude usage limit. Its refId is the run ID, and it is due at
@@ -356,6 +358,7 @@ export const CloseReview = z.object({
 export const WakeupReason = z.enum([
   "question-answered",
   "review-answered",
+  "review-disputed",
   "file-extraction",
   "chat-reply",
   "runner-restarted",
@@ -373,8 +376,8 @@ export const Wakeup = z.object({
   // file-extraction: the run that recorded the extraction.
   runId: Id,
   reason: WakeupReason,
-  // The answered question, the answered review, the extraction to file, the user message, the run or
-  // the root of the draft.
+  // The answered question, the answered review, the disputed finding, the extraction to file, the user message,
+  // the run or the root of the draft.
   refId: Id,
   // file-extraction: what starts after the filing (FileExtraction). Null for a plain File and for the
   // other reasons.
@@ -635,7 +638,8 @@ export const WatchWithRuns = Watch.extend({
   // except in a chat.
   messageWaits: z.boolean(),
   // True while an answer to a question or to the findings of a review waits for its run: the runner did not
-  // give it to the agent yet. Mark done waits for the run to read the answer, except in a chat.
+  // give it to the agent yet. A disputed verdict on an answer of the run also counts as an answer. Mark done waits
+  // for the run to read the answer, except in a chat.
   answerWaits: z.boolean(),
   // True when the latest run ended before its agent started: it has no Agent SDK session ID. No agent
   // reads a new message now. The next run reads it when its agent has a session.

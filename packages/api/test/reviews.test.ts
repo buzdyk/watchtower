@@ -295,9 +295,45 @@ describe("verdicts and close", () => {
   // One wakeup on the first answer of the last finding, none on the answer after a dispute.
   it("does not wake the reviewer again on the answer after a dispute", async () => {
     const { call, finding, reviewer, author } = await answered();
-    expect((await call("GET", "/wakeups")).body).toHaveLength(1);
+    const ofReviewer = async () => (await call("GET", "/wakeups")).body.filter((w: { runId: string }) => w.runId === reviewer.id);
+    expect(await ofReviewer()).toHaveLength(1);
     await call("POST", `/findings/${finding.id}/verdicts`, verdict("disputed", reviewer.id));
     await call("POST", `/findings/${finding.id}/answers`, answerInput(author.id));
-    expect((await call("GET", "/wakeups")).body).toHaveLength(1);
+    expect(await ofReviewer()).toHaveLength(1);
+  });
+
+  // The verdict is on the last answer, so its author run gets the wakeup, and the wakeup names the finding.
+  it("wakes the author run of the last answer on a dispute, and not on an accept", async () => {
+    const { call, finding, reviewer, author, db, review } = await answered();
+    const at = new Date().toISOString();
+    const [second] = await db
+      .insert(runs)
+      .values({ id: randomUUID(), watchId: author.watchId, issue: author.issue, kind: "implementation", status: "done", createdAt: at, updatedAt: at })
+      .returning({ id: runs.id });
+    if (!second) throw new Error("no second author run");
+    const disputes = async () => (await call("GET", "/wakeups")).body.filter((w: { reason: string }) => w.reason === "review-disputed");
+    await call("POST", `/findings/${finding.id}/verdicts`, verdict("disputed", reviewer.id));
+    expect(await disputes()).toEqual([expect.objectContaining({ runId: author.id, refId: finding.id })]);
+
+    await call("POST", `/findings/${finding.id}/answers`, answerInput(second.id));
+    await call("POST", `/findings/${finding.id}/verdicts`, verdict("disputed", reviewer.id));
+    const both = await disputes();
+    expect(both).toHaveLength(2);
+    expect(both[1]).toMatchObject({ runId: second.id, refId: finding.id });
+
+    const n1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;
+    await call("POST", `/findings/${n1.id}/answers`, answerInput(author.id));
+    await call("POST", `/findings/${n1.id}/verdicts`, verdict("accepted", reviewer.id));
+    expect(await disputes()).toHaveLength(2);
+  });
+
+  // The reviewer run gives the verdict in its turn, so it has the verdict already.
+  it("sends no dispute wakeup when the reviewer run is also the author run of the answer", async () => {
+    const { call, review, reviewer } = await withReview();
+    const finding = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
+    await call("POST", `/findings/${finding.id}/answers`, answerInput(reviewer.id));
+    await call("POST", `/findings/${finding.id}/verdicts`, verdict("disputed", reviewer.id));
+    const reasons = (await call("GET", "/wakeups")).body.map((w: { reason: string }) => w.reason);
+    expect(reasons).toEqual(["review-answered"]);
   });
 });

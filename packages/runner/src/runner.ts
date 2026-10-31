@@ -245,7 +245,8 @@ const USAGE_LIMIT_MIN_MS = 60_000;
 
 // The wakeups whose turn completes a turn that was cut: a stop of the runner, or a usage limit.
 const CUT = new Set<string>(["runner-restarted", "usage-limit"]);
-// The wakeups of an answer of the user.
+// The wakeups of an answer of the user. A review-disputed wakeup is not in the set: it is a verdict of the reviewer
+// run, so its block gets no "Your answer waits" note.
 const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
 
 // The block of an answer or chat-reply wakeup whose change to running got a 409. watchId and issue: the watch

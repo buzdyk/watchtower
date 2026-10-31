@@ -5787,6 +5787,7 @@ describe("chats", () => {
   it.each([
     ["question-answered", "done"],
     ["review-answered", "done"],
+    ["review-disputed", "done"],
     ["runner-restarted", "interrupted"],
   ] as const)("gives the issue line and the note on a %s resume", async (reason, status) => {
     const s = setup({ queue: [chat()], env, script: chatDone });

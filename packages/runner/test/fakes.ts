@@ -396,6 +396,7 @@ export function fakeClient() {
       }),
     },
     findings: {
+      get: vi.fn(async (_id: string) => review().findings[0]!),
       answer: vi.fn(async () => review().findings[0]!),
       // A disputed finding is open again, as in the API.
       verdict: vi.fn(async (id: string, input: VerdictInput): Promise<Finding> => ({

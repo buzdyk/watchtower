@@ -400,6 +400,26 @@ describe("review prompt", () => {
     );
   });
 
+  it("the dispute prompt names the finding, says that it is open again, and shows the verdict", async () => {
+    const { fake, client } = fakeClient();
+    const b1 = review().findings[0]!;
+    const verdict = { ...verdictOf(b1.id, { verdict: "disputed", body: "The second path still crashes.", authorRunId: "run2" }), createdAt: new Date(Date.parse(b1.createdAt) + 1000).toISOString() };
+    fake.findings.get.mockResolvedValueOnce({ ...b1, status: "open", verdicts: [verdict] });
+    expect(await resumePrompt(client, wakeup({ reason: "review-disputed", refId: b1.id }))).toBe(
+      [
+        "The reviewer disputed your answer to finding B1 (f1) of review r1. The finding is open again and needs a new answer. Read the verdict, then answer the finding again with answer_finding and findingId f1. Continue the work.",
+        "",
+        "B1 (blocking, open) src/a.ts:3",
+        "Scenario: Null input crashes.",
+        "Fix: Guard it.",
+        "Answer (fix): Guarded. [fixed in def5678, pinning test test/a.test.ts]",
+        "Verdict (disputed): The second path still crashes.",
+      ].join("\n"),
+    );
+    expect(fake.findings.get).toHaveBeenCalledWith("f1");
+    expect(fake.reviews.get).not.toHaveBeenCalled();
+  });
+
   it("says when no finding waits for a verdict", async () => {
     const { fake, client } = fakeClient();
     const r = review();

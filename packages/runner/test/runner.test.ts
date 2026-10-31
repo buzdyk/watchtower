@@ -782,6 +782,21 @@ describe("wakeups", () => {
     expect(prompt).toContain("Answer (fix): Guarded. [fixed in def5678, pinning test test/a.test.ts]");
   });
 
+  it("resumes the author run with the dispute prompt on a review-disputed wakeup, and acks it", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "review-disputed", refId: "f1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.findings.get).toHaveBeenCalledWith("f1");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.resume).toBe("sdk-1");
+    expect(calls[0]!.prompt).toMatch(/^The reviewer disputed your answer to finding B1 \(f1\) of review r1\./);
+    expect(calls[0]!.prompt).toContain("answer_finding and findingId f1");
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+  });
+
   it("never runs one run twice at once", async () => {
     const gate = deferred();
     const { fake, runner, calls } = setup(async function* () {

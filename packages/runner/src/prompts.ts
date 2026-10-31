@@ -264,13 +264,14 @@ export const USAGE_LIMIT_PROMPT =
 // The run waits for the answer to a question of the agent.
 const QUESTION_OPEN = "Your question to the user is still open. Do not ask it again. Its answer comes in a later turn.";
 
-// A review-answered, runner-restarted or usage-limit wakeup. questionOpen: the restart turn is on a run that
-// waits for the answer to a question.
+// A review-answered, review-disputed, runner-restarted or usage-limit wakeup. questionOpen: the restart turn is on
+// a run that waits for the answer to a question.
 export async function resumePrompt(client: Client, wakeup: Wakeup, questionOpen = false): Promise<string> {
   if (wakeup.reason === "runner-restarted" || wakeup.reason === "usage-limit") {
     const first = wakeup.reason === "usage-limit" ? USAGE_LIMIT_PROMPT : RESTART_PROMPT;
     return [first, ...(questionOpen ? [QUESTION_OPEN] : [])].join("\n");
   }
+  if (wakeup.reason === "review-disputed") return disputePrompt(await client.findings.get(wakeup.refId));
   return reviewPrompt(await client.reviews.get(wakeup.refId));
 }
 
@@ -330,6 +331,20 @@ function reviewPrompt(r: Review): string {
       "Continue the work.",
     ].join(" "),
     ...r.findings.map(findingText),
+  ].join("\n\n");
+}
+
+// The review-disputed prompt: the reviewer disputed the last answer to the finding, so the finding is open again.
+// The thread of the finding ends with the verdict and its reason.
+function disputePrompt(f: Finding): string {
+  return [
+    [
+      `The reviewer disputed your answer to finding ${f.label} (${f.id}) of review ${f.reviewId}.`,
+      "The finding is open again and needs a new answer.",
+      `Read the verdict, then answer the finding again with answer_finding and findingId ${f.id}.`,
+      "Continue the work.",
+    ].join(" "),
+    findingText(f),
   ].join("\n\n");
 }
 
