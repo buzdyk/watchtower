@@ -17,6 +17,9 @@ export function Decision({ question, headingLevel = 2, onUpdated, links }: Props
   const Heading = `h${headingLevel}` as const;
   const { answer } = question;
   const option = question.options.find((o) => o.key === answer?.optionKey);
+  // A decision of the agent (record_decision) did not wait for the user. As on the watch page, its badge and its
+  // reason show it apart.
+  const auto = answer?.answeredBy === "agent";
   return (
     <article className="card" aria-label={question.question}>
       <p className="card-meta">
@@ -25,7 +28,7 @@ export function Decision({ question, headingLevel = 2, onUpdated, links }: Props
         {answer && (
           <time dateTime={answer.answeredAt}>{formatDate(answer.answeredAt)}</time>
         )}
-        {answer?.answeredBy === "agent" && <span>Decided by the agent</span>}
+        {auto && <span className="badge badge-auto-resolved">auto-resolved</span>}
       </p>
       <Heading className="card-title">{question.question}</Heading>
       <dl className="facts">
@@ -33,7 +36,7 @@ export function Decision({ question, headingLevel = 2, onUpdated, links }: Props
         <dd>{option?.label ?? answer?.text ?? "No answer recorded"}</dd>
         {option && answer?.text && (
           <>
-            <dt>Note</dt>
+            <dt>{auto ? "Reason" : "Note"}</dt>
             <dd>{answer.text}</dd>
           </>
         )}
