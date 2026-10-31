@@ -944,6 +944,28 @@ describe("sync after a publish", () => {
     await end();
   });
 
+  it("queues no dev run when the sync that starts after a sync in flight fails, with one log line", async () => {
+    const single = draft({ members: epic().map(epicMember), docs: [draftDoc({ ref: "WT-12", markdown: spec })] });
+    const { fake, linear, logs, end } = served(single, { devAfterScoping: "auto" });
+    const hang = deferred();
+    const list = linear.listIssues.getMockImplementation()!;
+    linear.listIssues
+      .mockImplementationOnce(async (input) => {
+        await hang.promise;
+        return list(input);
+      })
+      .mockRejectedValueOnce(new Error("HTTP 503"));
+    await vi.waitFor(() => expect(fake.drafts.published).toHaveBeenCalled());
+    hang.resolve();
+    await vi.waitFor(() => expect(logs.filter((l) => l.startsWith("queue "))).toHaveLength(1));
+    expect(linear.listIssues).toHaveBeenCalledTimes(2);
+    expect(fake.runs.create).not.toHaveBeenCalled();
+    expect(logs.filter((l) => l.startsWith("queue "))).toEqual([
+      "queue no dev run after the publish of WT-12: the sync failed. Start the dev runs by hand.",
+    ]);
+    await end();
+  });
+
   it("starts no sync after a failed publish", async () => {
     const { fake, linear, runner, end } = served();
     linear.setBlockedBy.mockRejectedValueOnce(new Error("HTTP 503"));
@@ -1271,6 +1293,23 @@ describe("dev runs after a publish", () => {
     linear.blockers.mockImplementation(async (key) => (key === "WT-13" ? [{ key: "WT-14", status: "Todo", closedAt: null }] : []));
     await publish();
     expect(fake.watches.create.mock.calls.map(([input]) => input.issue)).toEqual(["WT-14", "WT-13"]);
+  });
+
+  it("queues no dev run when the read of the blockers in Linear fails, with one log line: the publish stays done", async () => {
+    const { fake, linear, state, logs, publish } = auto(
+      draft({
+        members: epic().map(epicMember),
+        docs: [draftDoc({ ref: "WT-12", markdown: spec }), draftDoc({ ref: "WT-13", markdown: spec }), draftDoc({ ref: "WT-14", markdown: spec })],
+      }),
+    );
+    linear.blockers.mockImplementation(async (key) => {
+      if (key === "WT-13") throw new Error("HTTP 503");
+      return [];
+    });
+    await publish();
+    expect(state.draft.completedAt).not.toBeNull();
+    expect(devRuns(fake)).toEqual([]);
+    expect(logs.filter((l) => l.startsWith("queue "))).toEqual(["queue the dev runs after the publish of WT-12: HTTP 503"]);
   });
 
   it("queues no dev run when the sync after the publish fails, with one log line", async () => {
