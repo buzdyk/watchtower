@@ -389,6 +389,8 @@ export function createRunner({
   const delivered = new Map<string, Wakeup>();
   // The acks of delivered at the first stop(). A later stop() awaits them.
   let stopAcks: Promise<void> | undefined;
+  // The ack in flight of each delivered wakeup, by ID. Only ackDelivered reads it.
+  const acking = new Map<string, Promise<void>>();
   // From the ID of the first wakeup of a turn to the run that resume read before the change to running. A lost
   // response leaves the run running, so a retry reads the run as running: the entry gives it the read of the
   // first try. A success or a 409 of the change clears the entry, and so does a poll that does not list it.
@@ -1844,7 +1846,20 @@ export function createRunner({
   }
 
   // A wakeup whose turn started and whose ack failed: the ack only, with no turn. A timeoutMs ends the wait for an api that does not answer.
-  async function ackDelivered(wakeup: Wakeup, options?: { timeoutMs: number }): Promise<void> {
+  // A stop can come while the ack of a poll is in flight. The ack of the stop then awaits that ack and sends
+  // no second ack: the api gets one ack at a time, and a failed ack logs once. After a failed ack of the poll,
+  // the stop does not send its ack, as with a failed ack of the stop. The stop then waits for the ack of the
+  // poll with no timeout, but the exit already waits for it: serveUntilStop awaits the poll before its stop().
+  function ackDelivered(wakeup: Wakeup, options?: { timeoutMs: number }): Promise<void> {
+    const inFlight = acking.get(wakeup.id);
+    if (inFlight) return inFlight;
+    // The callback of finally runs after the set, also when the ack fails at once.
+    const ack = sendAck(wakeup, options).finally(() => acking.delete(wakeup.id));
+    acking.set(wakeup.id, ack);
+    return ack;
+  }
+
+  async function sendAck(wakeup: Wakeup, options?: { timeoutMs: number }): Promise<void> {
     try {
       await (options ? client.wakeups.ack(wakeup.id, undefined, options) : client.wakeups.ack(wakeup.id));
       delivered.delete(wakeup.id);
