@@ -110,6 +110,8 @@ With either setting, a queued dev run is held while an open blocker in its team 
 | `merge_main` | when the runner queues merge runs: `never`, `conflicts` (only when the merge has conflicts) or `always` | `conflicts` |
 | `handoff_after_dev` | `auto`, or `manual`: the user starts the handoff run from the watch page | `auto` |
 | `dev_after_scoping` | `auto`: the publish of a scoping run queues the dev runs ([ADR 0020](adrs/0020-the-publish-queues-the-dev-runs.md)), or `manual`: the user starts each dev run | `manual` |
+| `auto_merge` | `never`, or `rules`: the runner merges a PR when the merge rule gives `merge` ([ADR 0021](adrs/0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)). WT-613 builds the merge. Until then, the runner merges no PR with either value. | `never` |
+| `merge_hold_paths` | the globs of the paths that hold a PR from a merge by the runner. A glob is a path from the root of `WATCHTOWER_REPO`, with `**`, `*` and `?` only. A list in the file replaces the default list. The defaults are paths of the watchtower repo: for another `WATCHTOWER_REPO`, set `merge_hold_paths`. | `docs/adrs/**`, `.github/**`, `.devcontainer/**`, `watchtower.yaml`, `packages/api/drizzle/**`, `packages/contract/src/merge.ts`, `packages/runner/src/gate.ts`, `packages/runner/src/config.ts` |
 
 With no file, each key has its default.
 

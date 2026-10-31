@@ -4,6 +4,8 @@
 
 [ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md) gives `push_branch` to the merge runs.
 
+[ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md) lets the runner process merge a PR that passes the merge rule, with its own token. A handoff run still does not merge.
+
 Status: accepted
 Date: 2026-10-25
 

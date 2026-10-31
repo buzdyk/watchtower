@@ -1,0 +1,68 @@
+# 0021. The runner merges a PR that passes the merge rule
+
+Status: accepted
+Date: 2026-10-31
+
+## Context
+
+A person merges each PR after review ([ADR 0009](0009-runner-handoff-runs.md),
+[ADR 0012](0012-handoff-runs-and-chats-get-the-github-token.md)). A review round records the
+findings on a PR, the answers, the verdicts of the reviewer and the head that the closed round
+covers. GitHub records the checks of the PR head and whether the PR has conflicts. With this
+data, a rule can decide whether a PR is ready to merge.
+
+No runner tool merges a PR. A handoff run gets `GH_TOKEN`
+([ADR 0012](0012-handoff-runs-and-chats-get-the-github-token.md)), and the push gate blocks
+`gh pr merge` and each `gh api` call other than `GET`. The gate of
+[ADR 0007](0007-runner-implementation-runs-commit-and-push.md) is not a sandbox.
+
+## Decision
+
+- The merge rule is one pure function, `mergeVerdict` in `packages/contract/src/merge.ts`. It
+  takes the PR, its checks, its newest review round, the paths that it touches, the open
+  questions of the watch and the config. It gives `merge`, `wait` or `hold`, and each reason
+  that applies. It does no I/O and calls no model.
+- A hold reason wins over a wait reason. The rule gives `merge` only when no reason applies.
+- The rule holds a PR that is not open, a draft, a PR with a base other than `main`, and a PR
+  that touches a hold path. It holds a PR that touches no files, and a PR with files that are
+  not known. It holds a PR with no checks, a failed check or conflicts.
+- The rule holds a PR after a push after the review: the round covers a head that is not the
+  PR head. It holds on a blocking finding that is not accepted, and on an open non-blocking
+  finding.
+- The rule waits on a pending check, on GitHub when it computes `mergeable`, on a PR with no
+  review round, on a round that is not closed, and on an open question of the watch.
+- The rule holds on a value of the PR or of `auto_merge` that is not known, and waits on a
+  count of open questions that is not known.
+- The runner process merges a PR when the rule gives `merge`. It uses its own GitHub token.
+- Agents never merge. No runner tool merges, and no run gets a merge tool.
+- `watchtower.yaml` sets the rule:
+  - `auto_merge`: `never` or `rules`. The default is `never`. With `never`, the rule holds
+    each PR that passes the other rows, with the reason "auto_merge is never".
+  - `merge_hold_paths`: the globs of the paths that a person merges. The default is
+    `docs/adrs/**`, `.github/**`, `.devcontainer/**`, `watchtower.yaml`,
+    `packages/api/drizzle/**`, `packages/contract/src/merge.ts`, `packages/runner/src/gate.ts`
+    and `packages/runner/src/config.ts`. The file of the merge check of WT-613 joins the default
+    list when it exists.
+- A change to the rows of the rule needs a change to this ADR.
+
+Rejected: a merge tool for the agent of a handoff run. The decision then comes from a model,
+and the agent can merge a PR that the rule holds.
+
+Rejected: a model call in the rule. The verdict must be the same for the same data, and a unit
+test must cover each row.
+
+## Consequences
+
+- A PR that changes a ground rule, the CI, the devcontainer, the config of the runner, a
+  migration, the merge rule or the push gate still goes to a person.
+- The default hold paths are paths of the watchtower repo. A runner with another target repo
+  sets `merge_hold_paths`: a list in the file replaces the default list.
+- With the default `auto_merge: never`, a person merges each PR, as before this ADR.
+- The runner gathers the input of the rule and merges. WT-613 builds this.
+- The merged-PR check of [ADR 0016](0016-the-merge-of-a-pr-files-the-leftover-extractions.md)
+  applies to a merge by the runner, as to a merge by a person.
+
+## Related
+
+- ADRs: [0007](0007-runner-implementation-runs-commit-and-push.md),
+  [0009](0009-runner-handoff-runs.md), [0012](0012-handoff-runs-and-chats-get-the-github-token.md).
