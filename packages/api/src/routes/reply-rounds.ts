@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import {
   CreateReplyRound,
   FinishReplyRound,
+  PostedReply,
   type Reply,
   type ReplyRound,
   type ReplyRoundStatus,
@@ -138,6 +139,46 @@ export function replyRoundRoutes(db: Api) {
         return getRound(tx, round.id);
       });
       return c.json(round satisfies ReplyRound);
+    })
+    // The runner tells that it posted a reply of the round, before the next post. The API sets the postedAt of the
+    // reply, so a runner that stops before the end of the send does not post the reply again. A posted reply keeps
+    // its postedAt.
+    .post("/:id/posted", async (c) => {
+      const input = await readBody(c, PostedReply);
+      const row = await db.write(async (tx) => {
+        const round = await requireRound(tx, c.req.param("id"));
+        if (round.status !== "sending") throw conflict(`the reply round is ${round.status}`);
+        const reply = await first(
+          tx
+            .select({ id: replies.id, dropped: replies.dropped })
+            .from(replies)
+            .where(and(eq(replies.id, input.replyId), eq(replies.roundId, round.id)))
+            .limit(1),
+        );
+        if (!reply) throw new HttpError(400, { error: "the reply is not in the round" });
+        if (reply.dropped) throw new HttpError(400, { error: "the reply is dropped" });
+        const wakeup = await first(
+          tx
+            .select({ id: wakeups.id })
+            .from(wakeups)
+            .where(
+              and(
+                eq(wakeups.id, input.wakeupId),
+                eq(wakeups.reason, "send-replies"),
+                eq(wakeups.refId, round.id),
+                isNull(wakeups.ackedAt),
+              ),
+            )
+            .limit(1),
+        );
+        if (!wakeup) throw conflict("the send of the wakeup already ended");
+        await tx
+          .update(replies)
+          .set({ postedAt: now() })
+          .where(and(eq(replies.id, reply.id), isNull(replies.postedAt)));
+        return first(tx.select(fields(replies)).from(replies).where(eq(replies.id, reply.id)).limit(1));
+      });
+      return c.json(row! satisfies Reply);
     })
     // The runner ends the send of the round, and acks its send-replies wakeup. A failed round keeps its
     // replies. A failed round behind a newer round of the watch is superseded: the user sends the newer round.
