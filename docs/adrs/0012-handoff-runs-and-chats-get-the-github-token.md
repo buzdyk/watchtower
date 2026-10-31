@@ -2,6 +2,8 @@
 
 [ADR 0019](0019-chats-are-read-only.md) takes `GH_TOKEN` from a chat. Only a handoff run gets it.
 
+[ADR 0021](0021-answer-runs-draft-the-replies-of-a-review-round.md) gives `GH_TOKEN` to the session of an answer run too.
+
 Status: accepted
 Date: 2026-10-25
 

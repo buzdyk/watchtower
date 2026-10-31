@@ -1,0 +1,69 @@
+# 0021. Answer runs draft the replies of a review round
+
+Status: accepted
+Date: 2026-10-31
+
+## Context
+
+`/answer-pr` works a review round on a PR. It pulls the open threads, triages each one as fix,
+answer or file, commits the fixes with their pinning tests, and re-grills the fix commits. §6 of
+the skill ends with drafts: the replies go out only after the user says to send them, and then
+in one pass. The user runs it by hand in a Claude Code session today.
+
+A handoff run ([ADR 0009](0009-runner-handoff-runs.md)) runs a skill on the PR of a watch, in the
+worktree of the issue. It gets `GH_TOKEN`
+([ADR 0012](0012-handoff-runs-and-chats-get-the-github-token.md)), so it can fetch and read the
+PR and its threads. It writes to GitHub only through runner tools. The push gate of
+[ADR 0007](0007-runner-implementation-runs-commit-and-push.md) denies `git push` and the gh
+writes, for the main agent and for each subagent.
+
+The api stores the draft replies of a round as a reply round of the watch (WT-615). The user
+reads, edits and sends a round from the watch.
+
+## Decision
+
+- A run has the kind `answer`. The user starts it from the watch page ("Answer review"), or with
+  `cli run <key> --kind answer`. The watch needs an issue, and the branch of the issue needs an
+  open PR. The open PR must be the PR of the watch. A watch with no PR takes the open PR of the
+  branch. The runner checks the PR again when the run resumes.
+- An answer run runs in the worktree of the issue, on the branch of the PR. The runner fetches
+  `origin` before the agent starts. The first message is `/answer-pr <PR number>`.
+- An answer run gets the tools of an implementation run, and also `Agent` and `Skill`. The session
+  lists only the skills `answer-pr` and `grill-pr`.
+- The session of an answer run gets `GH_TOKEN`, as the session of a handoff run.
+- An answer run has no `open_pr`, `hand_back`, `push_branch`, `update_pr`, `upload_proof` or
+  `save_proof_document`. The issue keeps its status.
+- An answer run does not push and does not post. The push gate denies `git push`, each gh command
+  that does not read, and each `gh api` call that is not a GET, so also a GraphQL mutation. The
+  deny reason says that the user sends the replies from the watch.
+- The agent commits the fixes on the branch of the worktree. It ends §6 of `/answer-pr` with the
+  runner tool `save_replies`: the pinned head sha of §1 and one draft reply for each thread. The
+  runner adds the repo and the number of the PR, and the HEAD of the worktree as the push sha.
+  The api stores the replies as a reply round in `draft`. A run that ends with no `save_replies`
+  call ends done with no round.
+- Only the main agent calls `save_replies` and `ask_question`. The gate denies them to a
+  subagent.
+- A thread triaged File becomes an extraction on the watch, through `record_extraction`. Its
+  reply names the title of the extraction.
+- The runner, not the agent, pushes the fix commits and posts the replies, when the user sends
+  the round from the watch. The runner keeps the GitHub token for that write.
+
+Rejected: let the agent post the replies after a question to the user. The question would pause
+the run until the user answers, and the token in the session would write to GitHub from `Bash`,
+where the gate is not a sandbox.
+
+## Consequences
+
+- The fix commits of an answer run stay local until the user sends the round. A new run in the
+  same worktree sees them.
+- The gate is not a sandbox: a command that the gate does not know, such as `curl` with the
+  token, can still write to GitHub (ADR 0012).
+- `/answer-pr` works in a run of the runner and in a session that a user starts. Only §6 differs:
+  in a run it ends at `save_replies`. `docs/agents/runner-tools.md` holds the binding.
+- A change to what an answer run can push or post needs a new ADR.
+
+## Related
+
+- ADRs: [0007](0007-runner-implementation-runs-commit-and-push.md),
+  [0009](0009-runner-handoff-runs.md), [0012](0012-handoff-runs-and-chats-get-the-github-token.md).
+- Skills: [`answer-pr`](../skills/answer-pr/SKILL.md).
