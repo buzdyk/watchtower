@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, notExists } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, notExists } from "drizzle-orm";
 import { Hono } from "hono";
 import { CreateFindingAnswer, CreateFindingVerdict, type Finding, type FindingAnswer, type FindingVerdict } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
@@ -74,7 +74,7 @@ export function findingRoutes(db: Api) {
         await tx.update(findings).set({ status: "answered" }).where(eq(findings.id, before.id));
         await reopenReview(tx, before.reviewId);
         // Only the first answer of the finding wakes the reviewer: a disputed finding is open, but has an answer.
-        if (before.answers.length === 0) await wakeIfReviewAnswered(tx, before.reviewId, input.authorRunId);
+        if (before.answers.length === 0) await wakeIfReviewAnswered(tx, before.reviewId);
         return requireFinding(tx, before.id);
       });
       return c.json(finding, 201);
@@ -106,9 +106,9 @@ export function findingRoutes(db: Api) {
 }
 
 // Sends one wakeup to the reviewer when no finding of the review is left without an answer. When the reviewer run
-// is also the author run of the answer, as in a handoff run, no wakeup goes: that run answers in its turn, so it
-// has the answers already.
-async function wakeIfReviewAnswered(store: Store, reviewId: string, authorRunId: string) {
+// wrote every answer of the review, as in a handoff run, no wakeup goes: that run answers in its turn, so it has the
+// answers already. An answer of another run wakes the reviewer, also when the reviewer run wrote the last answer.
+async function wakeIfReviewAnswered(store: Store, reviewId: string) {
   const open = await first(
     store
       .select({ id: findings.id })
@@ -124,7 +124,15 @@ async function wakeIfReviewAnswered(store: Store, reviewId: string, authorRunId:
   if (open) return;
   const review = await first(store.select({ id: reviews.id, reviewerRunId: reviews.reviewerRunId }).from(reviews).where(eq(reviews.id, reviewId)).limit(1));
   if (!review) throw notFound("review");
-  if (review.reviewerRunId === authorRunId) return;
+  const other = await first(
+    store
+      .select({ id: findingAnswers.id })
+      .from(findingAnswers)
+      .innerJoin(findings, eq(findings.id, findingAnswers.findingId))
+      .where(and(eq(findings.reviewId, reviewId), ne(findingAnswers.authorRunId, review.reviewerRunId)))
+      .limit(1),
+  );
+  if (!other) return;
   await addWakeup(store, { reason: "review-answered", runId: review.reviewerRunId, refId: review.id });
 }
 

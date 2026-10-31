@@ -57,6 +57,16 @@ describe("reviews", () => {
     expect((await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).status).toBe(409);
   });
 
+  // Only B and N findings go to a round: a prose item (P) or an extraction (E) of the lens stays in the report.
+  it("rejects a label that is not B or N", async () => {
+    const { call, review } = await withReview();
+    for (const label of ["P1", "E1"]) {
+      const bad = await call("POST", `/reviews/${review.id}/findings`, findingInput(label));
+      expect(bad.status).toBe(400);
+      expect(bad.body.issues[0].path).toBe("label");
+    }
+  });
+
   // The pr and the line are integer columns of 32 bits.
   it("rejects a pr and a line larger than an integer column", async () => {
     const { call, review, reviewer } = await withReview();
@@ -342,6 +352,18 @@ describe("verdicts and close", () => {
     const n1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;
     await call("POST", `/findings/${b1.id}/answers`, answerInput(reviewer.id));
     await call("POST", `/findings/${n1.id}/answers`, answerInput(author.id));
+    expect((await call("GET", "/wakeups")).body).toEqual([
+      expect.objectContaining({ reason: "review-answered", runId: reviewer.id, refId: review.id }),
+    ]);
+  });
+
+  // The reviewer run wrote the last answer, but not every answer: it has not seen the answer of the other run.
+  it("wakes the reviewer when the reviewer run answers the last finding after another run answered one", async () => {
+    const { call, review, reviewer, author } = await withReview();
+    const b1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
+    const n1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;
+    await call("POST", `/findings/${b1.id}/answers`, answerInput(author.id));
+    await call("POST", `/findings/${n1.id}/answers`, answerInput(reviewer.id));
     expect((await call("GET", "/wakeups")).body).toEqual([
       expect.objectContaining({ reason: "review-answered", runId: reviewer.id, refId: review.id }),
     ]);
