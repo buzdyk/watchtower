@@ -1761,6 +1761,10 @@ export function createRunner({
     }
     // An implementation run ends with a PR or a hand back. An earlier turn can have opened the PR.
     if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, chat);
+    // An answer run whose last save_replies call failed has no round of its last replies. A later call that saves
+    // clears the error.
+    const saved = tools.replies();
+    if (!error && r.kind === "answer" && saved && "error" in saved) error = `The last save_replies call failed: ${saved.error}`;
     if (error && !tools.handedBack()) return { outcome: "failed", error };
     // The run that holds the draft waits for the publish, and the publish ends the run done. A clean draft
     // publishes with no click. A draft that the API refuses waits for the user. A turn after the publish

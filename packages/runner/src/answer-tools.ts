@@ -28,21 +28,34 @@ export function prOf(url: string): { repo: string; pr: number } {
 // The model gives the pinned head and the replies. The runner adds the repo, the PR and the HEAD of the worktree.
 const { headSha, replies } = CreateReplyRound.shape;
 
-export function createAnswerTools(ctx: AnswerToolContext, run: Run): SdkMcpToolDefinition<any>[] {
+// The result of the last save_replies call of this turn: the round, or the error of the tool.
+export type SavedReplies = { roundId: string } | { error: string };
+
+export function createAnswerTools(
+  ctx: AnswerToolContext,
+  run: Run,
+): { tools: SdkMcpToolDefinition<any>[]; replies: () => SavedReplies | null } {
   const { client, runId, worktree, prUrl, github } = ctx;
-  return [
+  let saved: SavedReplies | null = null;
+  const tools = [
     tool(
       SAVE_REPLIES,
       "Save the draft replies of this round as a reply round of the watch: headSha is the pinned PR head of /answer-pr §1, and each reply is for one thread. The runner adds the HEAD of the worktree. A new call replaces the earlier draft round. The user sends the replies from the watch. Only the main agent can call it.",
       { headSha, replies },
-      (args) =>
-        run(async () => {
+      async (args) => {
+        let roundId: string | null = null;
+        const result = await run(async () => {
           const pushSha = await github.head({ cwd: worktree, ref: "HEAD" });
           if (!pushSha) throw new Error(`The worktree ${worktree} has no HEAD commit.`);
           const input = CreateReplyRound.parse({ ...prOf(prUrl), pushSha, ...args });
           const round = await client.runs.saveReplyRound(runId, input);
-          return { roundId: round.id };
-        }),
+          roundId = round.id;
+          return { roundId };
+        });
+        saved = roundId ? { roundId } : { error: result.content.map((c) => (c.type === "text" ? c.text : "")).join(" ").trim() };
+        return result;
+      },
     ),
   ];
+  return { tools, replies: () => saved };
 }

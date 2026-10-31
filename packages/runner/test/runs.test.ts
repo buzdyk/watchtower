@@ -2775,6 +2775,44 @@ describe("answer runs", () => {
     expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
+  it("fail the run when the last save_replies call failed", async () => {
+    let res: { isError?: boolean } | undefined;
+    const { fake, runner, runUpdates } = setup({
+      queue: [answerRun()],
+      found: inReview,
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        res = (await call("save_replies", { headSha, replies: [reply] })) as { isError?: boolean };
+        yield result();
+      },
+    });
+    withPr(fake);
+    fake.runs.saveReplyRound.mockRejectedValueOnce(new Error("the watch is done"));
+    await runner.claim();
+    await runner.idle();
+    expect(res?.isError).toBe(true);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The last save_replies call failed: the watch is done" }]);
+  });
+
+  it("end done when a later save_replies call saves the round after a call that failed", async () => {
+    const { fake, runner, runUpdates } = setup({
+      queue: [answerRun()],
+      found: inReview,
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_replies", { headSha, replies: [reply] });
+        await call("save_replies", { headSha, replies: [reply] });
+        yield result();
+      },
+    });
+    withPr(fake);
+    fake.runs.saveReplyRound.mockRejectedValueOnce(new Error("the watch is done"));
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.saveReplyRound).toHaveBeenCalledTimes(2);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+  });
+
   it("end done with no round when the agent ends with no save_replies call, and keep the status of the issue", async () => {
     const { fake, runner, linear, runUpdates } = setup({ queue: [answerRun()], found: inReview });
     withPr(fake);

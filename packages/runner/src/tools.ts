@@ -18,7 +18,7 @@ import {
 } from "@watchtower/contract";
 import type { z } from "zod";
 import { decisionComment } from "./activity.ts";
-import { createAnswerTools } from "./answer-tools.ts";
+import { createAnswerTools, type SavedReplies } from "./answer-tools.ts";
 import { createHandoffTools, PUSH_BRANCH } from "./handoff-tools.ts";
 import { createIssueTools, type IssueToolContext } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
@@ -58,6 +58,8 @@ export type Toolset = {
   // The result of the last open_pr call of this turn. An error after the push has `pushed`, and the PR that gh
   // gave before the error. Null when the turn did not call it.
   pr: () => { url: string } | { error: string; pushed?: true; opened?: string } | null;
+  // The result of the last save_replies call of this turn. Null when the turn did not call it.
+  replies: () => SavedReplies | null;
 };
 
 export const ASK_QUESTION = "ask_question";
@@ -264,8 +266,12 @@ export function createToolset({
 
   const issueTools = work && issue ? createIssueTools({ ...work, client, issue }, run, { inReview: Boolean(handoff) }) : null;
   if (issueTools) tools.push(...issueTools.tools);
-  if (handoff?.answer && work && issue) {
-    tools.push(...createAnswerTools({ client, runId, worktree: work.run.worktree, prUrl: handoff.prUrl, github: work.github }, run));
+  const answerTools =
+    handoff?.answer && work && issue
+      ? createAnswerTools({ client, runId, worktree: work.run.worktree, prUrl: handoff.prUrl, github: work.github }, run)
+      : null;
+  if (answerTools) {
+    tools.push(...answerTools.tools);
   } else if (handoff && work && issue) {
     const { run: r, linear: l, github } = work;
     const { merge, answer: _answer, ...pr } = handoff;
@@ -280,6 +286,7 @@ export function createToolset({
     asked: () => asked,
     handedBack: () => issueTools?.handedBack() ?? false,
     pr: () => issueTools?.pr() ?? null,
+    replies: () => answerTools?.replies() ?? null,
   };
 }
 
