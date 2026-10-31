@@ -326,13 +326,24 @@ describe("verdicts and close", () => {
     expect(await disputes()).toHaveLength(2);
   });
 
-  // The reviewer run gives the verdict in its turn, so it has the verdict already.
-  it("sends no dispute wakeup when the reviewer run is also the author run of the answer", async () => {
+  // A handoff run is the author and the reviewer of its round. It answers and gives the verdict in its turn, so a
+  // wakeup would only start a turn after the handoff ends.
+  it("sends no answered and no dispute wakeup when the reviewer run is also the author run of the answer", async () => {
     const { call, review, reviewer } = await withReview();
     const finding = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
     await call("POST", `/findings/${finding.id}/answers`, answerInput(reviewer.id));
     await call("POST", `/findings/${finding.id}/verdicts`, verdict("disputed", reviewer.id));
-    const reasons = (await call("GET", "/wakeups")).body.map((w: { reason: string }) => w.reason);
-    expect(reasons).toEqual(["review-answered"]);
+    expect((await call("GET", "/wakeups")).body).toEqual([]);
+  });
+
+  it("wakes the reviewer when another run answers the last finding after the reviewer answered one", async () => {
+    const { call, review, reviewer, author } = await withReview();
+    const b1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
+    const n1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;
+    await call("POST", `/findings/${b1.id}/answers`, answerInput(reviewer.id));
+    await call("POST", `/findings/${n1.id}/answers`, answerInput(author.id));
+    expect((await call("GET", "/wakeups")).body).toEqual([
+      expect.objectContaining({ reason: "review-answered", runId: reviewer.id, refId: review.id }),
+    ]);
   });
 });

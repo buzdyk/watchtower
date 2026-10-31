@@ -2339,6 +2339,13 @@ describe("handoff runs", () => {
         "mcp__watchtower__save_proof_document",
         "mcp__watchtower__ask_question",
         "mcp__watchtower__record_decision",
+        // The run writes its review round. Each subagent calls the same server as the same run.
+        "mcp__watchtower__open_review",
+        "mcp__watchtower__post_finding",
+        "mcp__watchtower__get_review",
+        "mcp__watchtower__answer_finding",
+        "mcp__watchtower__resolve_finding",
+        "mcp__watchtower__close_review",
       ]),
     );
     expect(options.allowedTools).not.toContain("mcp__watchtower__open_pr");
@@ -2349,6 +2356,7 @@ describe("handoff runs", () => {
     expect(append).toContain("QUESTIONS — PR #9 <step>");
     expect(append).toContain("call record_decision");
     expect(append).toContain("This run has no hand_back");
+    expect(append).toContain("This run is the author and the reviewer of a review round of the PR.");
   });
 
   it("get no hand_back hook, while an implementation run keeps it", async () => {

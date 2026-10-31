@@ -148,6 +148,14 @@ describe("handoff prompts", () => {
     expect(systemAppend(true, true, { pr: 42 })).not.toContain("send the answers back");
     expect(systemAppend(true, true)).not.toContain("push_branch");
   });
+
+  it("tell only a handoff run that it writes a review round, with the review and verdict tools", () => {
+    const line =
+      /^This run is the author and the reviewer of a review round of the PR\. You and each subagent write the round with open_review, post_finding, answer_finding, resolve_finding and close_review, as \/handoff-pr says\. Different agents hold the two seats\.$/m;
+    expect(systemAppend(true, true, { pr: 42 })).toMatch(line);
+    expect(systemAppend(true, true, { pr: 42, merge: true })).not.toMatch(line);
+    expect(systemAppend(true, true)).not.toMatch(line);
+  });
 });
 
 // A full disk stops the step. The agent asks with the output of df and does not reuse files.
