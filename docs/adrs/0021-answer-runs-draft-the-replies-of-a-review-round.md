@@ -55,7 +55,8 @@ reads, edits and sends a round from the watch.
   no agent turn. The runner checks that the PR is open, that the PR head is the pinned head or the
   push sha, and that the worktree HEAD is the push sha. Then it pushes the push sha with no force, posts each reply
   and resolves each thread whose reply has resolve. The runner keeps the GitHub token for that
-  write.
+  write. After each post, the runner tells the api, and the api records the reply as posted. Thus a
+  runner that stops before the end of a send does not post a reply two times.
 
 Rejected: let the agent post the replies after a question to the user. The question would pause
 the run until the user answers, and the token in the session would write to GitHub from `Bash`,
