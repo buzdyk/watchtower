@@ -8,7 +8,7 @@ const OPEN: readonly ReplyRoundStatus[] = ["draft", "failed"];
 
 type Props = {
   round: ReplyRound;
-  // True while a run of the watch is active: the runner sends no round then, so Send is disabled.
+  // True while a run of the watch is active: Send is disabled then.
   running: boolean;
   onChange: (round: ReplyRound) => void;
 };
