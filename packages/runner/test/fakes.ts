@@ -10,6 +10,8 @@ import type {
   Extraction,
   ExtractionHint,
   FailPublish,
+  Finding,
+  FindingVerdict,
   FinishPublish,
   InProgressWatch,
   Issue,
@@ -85,6 +87,12 @@ export function question(over: Partial<Question> = {}): Question {
   };
 }
 
+type VerdictInput = { verdict: FindingVerdict["verdict"]; body: string; authorRunId: string };
+
+export function verdictOf(findingId: string, input: VerdictInput): FindingVerdict {
+  return { id: `v-${findingId}`, findingId, ...input, createdAt: now };
+}
+
 export function review(): Review {
   return {
     id: "r1",
@@ -92,6 +100,7 @@ export function review(): Review {
     pr: 7,
     headSha: "abc1234",
     reviewerRunId: "run2",
+    coversSha: null,
     createdAt: now,
     findings: [
       {
@@ -121,6 +130,7 @@ export function review(): Review {
             createdAt: now,
           },
         ],
+        verdicts: [],
       },
     ],
   };
@@ -374,9 +384,27 @@ export function fakeClient() {
       create: vi.fn(async () => ({ ...review(), findings: [] })),
       get: vi.fn(async () => review()),
       addFinding: vi.fn(async () => review().findings[0]!),
+      // The real API closes only a round that meets the close rule: the blocking finding is accepted.
+      close: vi.fn(async (_id: string, input: { coversSha: string; authorRunId: string }): Promise<Review> => {
+        const r = review();
+        const findings = r.findings.map((f) => ({
+          ...f,
+          status: "accepted" as const,
+          verdicts: [verdictOf(f.id, { verdict: "accepted", body: "Holds.", authorRunId: input.authorRunId })],
+        }));
+        return { ...r, findings, coversSha: input.coversSha };
+      }),
     },
     findings: {
+      get: vi.fn(async (_id: string) => review().findings[0]!),
       answer: vi.fn(async () => review().findings[0]!),
+      // A disputed finding is open again, as in the API.
+      verdict: vi.fn(async (id: string, input: VerdictInput): Promise<Finding> => ({
+        ...review().findings[0]!,
+        id,
+        status: input.verdict === "accepted" ? "accepted" : "open",
+        verdicts: [verdictOf(id, input)],
+      })),
     },
     runs: {
       list: vi.fn(async (_params?: { issue?: string; status?: string }): Promise<Run[]> => []),

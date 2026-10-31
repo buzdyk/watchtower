@@ -74,6 +74,9 @@ export const ActivityAgent = z.object({
 // The maximum length of the summary of an activity. The runner cuts a longer summary.
 export const ACTIVITY_SUMMARY_MAX = 200;
 
+// A full git commit hash.
+export const Sha = z.string().regex(/^[0-9a-f]{40}$/, "a full git commit hash");
+
 // A SHA-256 hash in hex.
 const Sha256 = z.string().regex(/^[0-9a-f]{64}$/, "a SHA-256 hash in hex");
 
@@ -259,7 +262,26 @@ export const CreateFindingAnswer = z
     message: "a filed finding needs linkedIssue",
   });
 
-export const FindingStatus = z.enum(["open", "answered"]);
+// open: no answer yet, or the reviewer disputed the last answer. answered: an answer waits for a verdict.
+// accepted: the reviewer accepted the last answer.
+export const FindingStatus = z.enum(["open", "answered", "accepted"]);
+export const Verdict = z.enum(["accepted", "disputed"]);
+
+// Only the reviewer run of the round gives a verdict on an answered finding.
+export const FindingVerdict = z.object({
+  id: Id,
+  findingId: Id,
+  verdict: Verdict,
+  body: z.string(),
+  authorRunId: Id,
+  createdAt: Timestamp,
+});
+
+export const CreateFindingVerdict = z.object({
+  verdict: Verdict,
+  body: z.string().min(1),
+  authorRunId: Id,
+});
 
 export const Finding = z.object({
   id: Id,
@@ -275,7 +297,9 @@ export const Finding = z.object({
   fix: z.string(),
   pinningTest: z.string().nullable(),
   status: FindingStatus,
+  // The thread of the finding: its answers and the verdicts on them, each oldest first.
   answers: z.array(FindingAnswer),
+  verdicts: z.array(FindingVerdict),
   createdAt: Timestamp,
 });
 
@@ -297,6 +321,9 @@ export const Review = z.object({
   pr: z.number().int().positive().max(INT4_MAX),
   headSha: z.string().regex(/^[0-9a-f]{7,40}$/),
   reviewerRunId: Id,
+  // The PR head that the closed round covers. Null until the reviewer closes the round, and again after a
+  // new finding, a new answer or a verdict.
+  coversSha: Sha.nullable(),
   findings: z.array(Finding),
   createdAt: Timestamp,
 });
@@ -308,11 +335,20 @@ export const CreateReview = z.object({
   reviewerRunId: Id,
 });
 
+// The reviewer run closes the round at the PR head that it covers: each blocking finding is accepted, and each
+// non-blocking finding is answered or accepted.
+export const CloseReview = z.object({
+  coversSha: Sha,
+  authorRunId: Id,
+});
+
 // --- Wakeups -----------------------------------------------------------------
 
 // The one resume signal (ADR 0004): an answered question, a review round where every
 // finding has an answer, or a user message in the chat of the watch (chat-reply). The runner reads
 // pending wakeups and resumes the run.
+// review-disputed: the reviewer disputed the answer to a finding, so the finding is open again. Its refId is the
+// finding ID, and its runId is the author run of the last answer to the finding.
 // A file-extraction wakeup resumes no run: the runner files the extraction to Linear.
 // runner-restarted: the runner stopped before the turn of the run ended. Its refId is the run ID.
 // usage-limit: the turn of the run ended at a Claude usage limit. Its refId is the run ID, and it is due at
@@ -322,6 +358,7 @@ export const CreateReview = z.object({
 export const WakeupReason = z.enum([
   "question-answered",
   "review-answered",
+  "review-disputed",
   "file-extraction",
   "chat-reply",
   "runner-restarted",
@@ -339,8 +376,8 @@ export const Wakeup = z.object({
   // file-extraction: the run that recorded the extraction.
   runId: Id,
   reason: WakeupReason,
-  // The answered question, the answered review, the extraction to file, the user message, the run or
-  // the root of the draft.
+  // The answered question, the answered review, the disputed finding, the extraction to file, the user message,
+  // the run or the root of the draft.
   refId: Id,
   // file-extraction: what starts after the filing (FileExtraction). Null for a plain File and for the
   // other reasons.
@@ -425,8 +462,6 @@ export const OpsAction = z.enum(["runner", "pull", "up"]);
 export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "chat", "ops"]);
 // The kinds that the web app, the CLI and the runner start. Not ops: only POST /ops makes an ops run.
 export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "chat"]);
-// A full git commit hash.
-export const Sha = z.string().regex(/^[0-9a-f]{40}$/, "a full git commit hash");
 
 // waiting: the agent asked a question and waits for the answer.
 // interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted
@@ -495,7 +530,8 @@ export const Run = z.object({
   error: z.string().nullable(),
   // The status and the error of the run before a chat turn on it. The change to running of the chat turn sets
   // it, so a stop, a crash or a usage limit in that turn keeps it. A restart or usage-limit turn sends it again
-  // and ends as the chat turn would have ended. Null for the other turns.
+  // and ends as the chat turn would have ended. A review turn on a waiting run sets the waiting status, so its
+  // restart or usage-limit turn also leaves the run waiting. Null for the other turns.
   chatBefore: ChatBefore.nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.
   sdkSessionId: z.string().nullable(),
@@ -603,7 +639,8 @@ export const WatchWithRuns = Watch.extend({
   // except in a chat.
   messageWaits: z.boolean(),
   // True while an answer to a question or to the findings of a review waits for its run: the runner did not
-  // give it to the agent yet. Mark done waits for the run to read the answer, except in a chat.
+  // give it to the agent yet. A disputed verdict on an answer of the run also counts as an answer. Mark done waits
+  // for the run to read the answer, except in a chat.
   answerWaits: z.boolean(),
   // True when the latest run ended before its agent started: it has no Agent SDK session ID. No agent
   // reads a new message now. The next run reads it when its agent has a session.
@@ -1436,6 +1473,11 @@ export type Triage = z.infer<typeof Triage>;
 export type FindingAnswer = z.infer<typeof FindingAnswer>;
 export type CreateFindingAnswer = z.input<typeof CreateFindingAnswer>;
 export type Finding = z.infer<typeof Finding>;
+export type FindingStatus = z.infer<typeof FindingStatus>;
+export type Verdict = z.infer<typeof Verdict>;
+export type FindingVerdict = z.infer<typeof FindingVerdict>;
+export type CreateFindingVerdict = z.input<typeof CreateFindingVerdict>;
+export type CloseReview = z.input<typeof CloseReview>;
 export type CreateFinding = z.input<typeof CreateFinding>;
 export type Review = z.infer<typeof Review>;
 export type CreateReview = z.input<typeof CreateReview>;

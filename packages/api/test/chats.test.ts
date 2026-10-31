@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { issueInput, questionInput, scopingWatchWithoutIssue, setup } from "./helpers.ts";
+import { agentRun, answerInput, findingInput, issueInput, questionInput, reviewInput, scopingWatchWithoutIssue, setup } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -161,6 +161,22 @@ describe("chats", () => {
     expect((await client.watches.get(watch.id)).answerWaits).toBe(true);
     expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
     expect(await client.wakeups.pending()).toEqual([]);
+  });
+
+  // The reviewer run is in another watch, so the open finding blocks only that watch.
+  it("marks a chat done while a review-disputed wakeup waits, and closes the wakeup", async () => {
+    const { client } = await setup();
+    const { watch, run } = await client.watches.create({ prompt: "Scope the asks" });
+    await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1" });
+    const reviewer = await agentRun(client, "WT-2");
+    const review = await client.reviews.create(reviewInput(reviewer.id));
+    const finding = await client.reviews.addFinding(review.id, { ...findingInput("B1"), severity: "blocking" });
+    await client.findings.answer(finding.id, { ...answerInput(run.id), triage: "answer" });
+    await client.findings.verdict(finding.id, { verdict: "disputed", body: "Not fixed.", authorRunId: reviewer.id });
+    const ofChat = async () => (await client.wakeups.pending()).filter((w) => w.runId === run.id).map((w) => w.reason);
+    expect(await ofChat()).toEqual(["review-disputed"]);
+    expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
+    expect(await ofChat()).toEqual([]);
   });
 
   it("blocks Mark done of a chat on an active run and an open question", async () => {

@@ -185,13 +185,14 @@ type TurnOptions = {
   // The Agent SDK session that the turn resumes.
   resumeId?: string | null;
   onStart?: () => Promise<unknown>;
-  // True for a chat turn of a run that waits for an answer. The turn leaves the run waiting, also when it fails.
+  // True for a chat or review turn of a run that waits, and for its restart or usage-limit turn. The turn leaves
+  // the run waiting, also when it fails.
   keepWaiting?: boolean;
   // True for a turn on a chat message, and for a restart or usage-limit turn that completes a cut chat turn. A
   // chat turn on a run that handed back must not need a PR.
   chat?: boolean;
   // The status and the error of the run before the chat turn. Undefined when the run was not done, failed or
-  // waiting, and for a turn that is not a chat turn.
+  // waiting, and for a turn that is not a chat turn. A review turn on a waiting run has the waiting status.
   chatBefore?: ChatBefore;
   // Runs after the agent ends the turn without an error, before the run gets its status.
   afterTurn?: () => Promise<void>;
@@ -251,7 +252,8 @@ const USAGE_LIMIT_MIN_MS = 60_000;
 
 // The wakeups whose turn completes a turn that was cut: a stop of the runner, or a usage limit.
 const CUT = new Set<string>(["runner-restarted", "usage-limit"]);
-// The wakeups of an answer of the user.
+// The wakeups of an answer of the user. A review-disputed wakeup is not in the set: it is a verdict of the reviewer
+// run, so its block gets no "Your answer waits" note.
 const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
 
 // The block of an answer or chat-reply wakeup whose change to running got a 409. watchId and issue: the watch
@@ -975,19 +977,29 @@ export function createRunner({
     // A scoping run on an issue waits for the publish of its draft, not for an answer: its turn
     // leaves it waiting anyway.
     const draftRun = r.kind === "scoping" && r.issue !== null;
-    const chatOrRestart = wakeup.reason === "chat-reply" || CUT.has(wakeup.reason);
-    const asked = chatOrRestart && (await client.questions.list({ runId: r.id, status: "open" })).length > 0;
+    // A review-answered or review-disputed turn on a waiting run also leaves the run waiting, as a chat turn does.
+    // A question-answered turn needs no check: the poll starts it only when the run has no open question.
+    const review = wakeup.reason === "review-answered" || wakeup.reason === "review-disputed";
+    const between = wakeup.reason === "chat-reply" || CUT.has(wakeup.reason) || review;
+    const asked = between && (await client.questions.list({ runId: r.id, status: "open" })).length > 0;
     // The status and the error of the run before the chat turn. The change to running of a chat turn keeps
     // them on the run, so a restart or usage-limit turn after a stop, a crash or a usage limit in that turn
-    // runs as the chat turn, and ends as the chat turn would have ended.
+    // runs as the chat turn, and ends as the chat turn would have ended. A review turn keeps only a waiting
+    // status, so its restart turn also leaves the run waiting.
     const before =
       wakeup.reason === "chat-reply" && (r.status === "done" || r.status === "failed" || r.status === "waiting")
         ? { status: r.status, error: r.error }
-        : CUT.has(wakeup.reason)
-          ? (r.chatBefore ?? undefined)
-          : undefined;
-    const chat = wakeup.reason === "chat-reply" || before !== undefined;
-    const keepWaiting = chatOrRestart && (before?.status === "waiting" || asked);
+        : review && r.status === "waiting"
+          ? { status: r.status, error: r.error }
+          : CUT.has(wakeup.reason)
+            ? (r.chatBefore ?? undefined)
+            : undefined;
+    // A review turn is not a chat turn. The restart turn of a review turn on a waiting run reads chatBefore, so it
+    // is a chat turn, with no effect: keepWaiting is true, and turn() returns at the keepWaiting branch before it
+    // reads chat. After a hand back, missingPr does not run, and the note of a chat turn that did not start
+    // needs a done or failed status.
+    const chat = wakeup.reason === "chat-reply" || (CUT.has(wakeup.reason) && before !== undefined);
+    const keepWaiting = between && (before?.status === "waiting" || asked);
     // A waiting run without an open question waits for an answer whose wakeup is not done yet, or for the
     // publish of its draft.
     const questionOpen = asked || (keepWaiting && !draftRun);
@@ -1596,7 +1608,7 @@ export function createRunner({
     // answer, or for the publish of its draft. A hand back ends the run.
     if (keepWaiting && !tools.handedBack()) {
       if (error) {
-        log(`chat turn of run ${r.id}: ${error}. The run waits again.`);
+        log(`turn of run ${r.id}: ${error}. The run waits again.`);
         // The user sees in the chat that the turn failed, and what the run waits for. A run can wait
         // with no question open: for the turn of an answer, or for the publish of the draft of a scoping run
         // on an issue. For example, the user answered while the run was interrupted, and the restart turn
