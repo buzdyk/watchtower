@@ -27,7 +27,11 @@ async function show(round: ReplyRound, more: Parameters<typeof fakeClient>[0] = 
 
 describe("replies panel", () => {
   it("shows each reply with its thread, triage and text under the answer run", async () => {
-    const { panel } = await show(replyRound());
+    const { region, panel } = await show(replyRound(), {}, [answerRun(), run({ id: "r0", kind: "handoff", status: "done" })]);
+    // The panel is in the item of the answer run r1, not in the item of the run r0.
+    const item = region.closest("li")!;
+    expect(within(item).getByRole("article", { name: "WT-12 answer" })).toBeInTheDocument();
+    expect(within(item).queryByRole("article", { name: "WT-12 handoff" })).not.toBeInTheDocument();
     const card = panel.getByRole("article", { name: "Reply B1 src/a.ts" });
     expect(within(card).getByText("fix")).toBeInTheDocument();
     expect(within(card).getByText("Fixed in abc1234.")).toBeInTheDocument();
@@ -49,6 +53,11 @@ describe("replies panel", () => {
     await user.click(panel.getByRole("button", { name: "Save" }));
     expect(client.replies.update).toHaveBeenCalledWith("rp1", { body: "Fixed in def5678." });
     expect(await panel.findByText("Fixed in def5678.")).toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: "Drop" }));
+    expect(client.replies.update).toHaveBeenLastCalledWith("rp1", { dropped: true });
+    await user.click(await panel.findByRole("button", { name: "Undo drop" }));
+    expect(client.replies.update).toHaveBeenLastCalledWith("rp1", { dropped: false });
+    await waitFor(() => expect(panel.getByRole("button", { name: "Send" })).toBeEnabled());
     await user.click(panel.getByRole("button", { name: "Send" }));
     expect(client.replyRounds.send).toHaveBeenCalledWith("rr1");
     expect(await panel.findByText("sending")).toBeInTheDocument();
