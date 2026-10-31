@@ -843,7 +843,7 @@ describe("runs", () => {
       expect(await turnRunnerOf(db, run.id)).toBeNull();
     });
 
-    // The user, the put back after a stop before the turn, and the other callers send no runner.
+    // The user, the heartbeat check and the other callers send no runner.
     it("ends the turn on a change with no runner, whatever the runner of the turn", async () => {
       const { client } = await setup();
       const done = await claimedRun(client, "WT-1");
