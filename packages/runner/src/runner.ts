@@ -141,8 +141,11 @@ export type ServeEnd = "stopped" | "lost";
 
 // The longest wait for an answer to a take of the lease. A take that times out skips the tick.
 const LEASE_TIMEOUT_MS = 10_000;
-// The longest wait for the ack of a delivered wakeup at the stop. It is half of STOP_TIMEOUT of make runner,
-// so that the release of the lease after the acks gets time before the SIGKILL.
+// The longest wait for the ack of a delivered wakeup at the stop. It is half of STOP_TIMEOUT of make runner
+// (10 s), so that the release of the lease after the acks can get time before the SIGKILL. This is best effort:
+// the acks after the turns can wait STOP_ACK_TIMEOUT_MS again, and the release can wait LEASE_TIMEOUT_MS.
+// A SIGKILL before an ack ends is a crash: the next runner can give that wakeup a turn. A SIGKILL before the
+// release leaves the lease until it expires.
 export const STOP_ACK_TIMEOUT_MS = 5_000;
 // The longest time between two renews of the lease that this runner holds. It is well below LEASE_TTL_MS,
 // so that the lease stays when some renews in a row fail or time out.
