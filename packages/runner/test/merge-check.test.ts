@@ -239,6 +239,15 @@ describe("the merge check", () => {
     expect(github.mergePr).not.toHaveBeenCalled();
   });
 
+  it("writes nothing for a PR that GitHub says closed: the check covers an open PR only", async () => {
+    const { fake, github, runner, lines } = setup([watchRow()]);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), state: "CLOSED" });
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).not.toHaveBeenCalled();
+    expect(github.mergePr).not.toHaveBeenCalled();
+    expect(lines).toEqual([]);
+  });
+
   it("logs a failed read from GitHub or the API once, and keeps the stored verdict", async () => {
     const { fake, github, runner, lines, later } = setup([watchRow()]);
     const input = await github.prMergeInput({ cwd: "/repo", url: prUrl });

@@ -56,8 +56,9 @@ export function createMergeCheck({
   // The line to log when the check of the watch failed, else null. A failed read keeps the stored verdict.
   async function checkWatch(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
     const pr = await github.prMergeInput({ cwd: root, url: prUrl });
-    // The merge of this check, or of a person: the merged-PR check ends the watch.
-    if (pr.state === "MERGED") return null;
+    // The check covers an open PR only. A merged PR, by this check or by a person: the merged-PR check ends the watch.
+    // A closed PR keeps its stored verdict.
+    if (pr.state !== "OPEN") return null;
     if (failedMerges.get(w.id)?.headSha !== pr.headSha) failedMerges.delete(w.id);
     const failed = failedMerges.get(w.id);
     const verdict = failed ? { decision: "hold" as const, reasons: [failed.reason] } : await ruleVerdict(w, prUrl, pr);
