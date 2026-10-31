@@ -11,7 +11,7 @@
 // The PR stage is segment 3, imported as S3: the extractions are on watch SOURCE.
 // Leaves out: the questions and the processes (segments 1 and 2): one runner, and a turn is a claim and an end.
 // The text, the team and the body of an extraction. Chats, so the closeWaits of a chat does not drop a Fix here
-// message. The handoff, merge and answer runs, and main that moves. A run whose start fails before it gets its
+// message. The handoff and merge runs, and main that moves. A run whose start fails before it gets its
 // worktree: the model gives a worktree, and an Agent SDK session, to each implementation, handoff or merge run
 // after its claim. The message that waits for a run with no session. The window in which a turn has the lock of a Fix here
 // wakeup and has no ack yet (withdrawFixMessage). The retry of a link or a fix with the same issue or sha, and a
@@ -36,6 +36,8 @@
 //                   lookup that finds the issue links it. Else the error, and the ack of the wakeup.
 //   userStartsWatch the user starts a watch on the new Linear issue before the link (startWatch in
 //                   packages/api/src/routes/watches.ts).
+//   startAnswer     "Answer review" on the watch page (ADR 0021): an answer run is the latest run of the watch. Fix
+//                   here does not count its worktree (fixHereBlock).
 //   resumeFix       the runner resumes the latest run with the chat-reply wakeup of the Fix here message.
 //   agentFixed      POST /extractions/:id/fixed (fix_extraction in packages/runner/src/tools.ts): a run of the
 //                   watch, and the extraction is fixing.
@@ -203,6 +205,14 @@ module extractions {
     S3::w' = queueLatest(w, r, Implementation).tick(),
   }
 
+  // The user starts an answer run on the open PR (S3::startAnswer). It is the latest run of the watch.
+  action startAnswer(r: int): bool = all {
+    S3::pr(SOURCE).status == PrOpen,
+    S3::free(SOURCE, r),
+    S3::quiet(SOURCE),
+    S3::w' = queueLatest(w, r, Answer).tick(),
+  }
+
   action claim(r: int): bool = S3::claim(r)
 
   // The first turn of the dev run ends done with the PR. A turn of a Fix here message ends in endFixTurn.
@@ -335,7 +345,7 @@ module extractions {
 
   // Each action picks only its own choices: the simulator then tries fewer choices in a state with few actions.
   action step = any {
-    { nondet r = RUNS.oneOf() any { startDev(r), claim(r), devDone(r), resumeFix(r) } },
+    { nondet r = RUNS.oneOf() any { startDev(r), startAnswer(r), claim(r), devDone(r), resumeFix(r) } },
     { nondet r = RUNS.oneOf() nondet s = Set(Done, Failed).oneOf() any { endRun(r, s), endFixTurn(r, s) } },
     { nondet e = EXTRACTIONS.oneOf() nondet r = runsOf(SOURCE).oneOf() nondet small = Bool.oneOf() record(e, r, small) },
     { nondet e = EXTRACTIONS.oneOf() nondet r = runsOf(SOURCE).oneOf() agentFixed(e, r) },
@@ -513,6 +523,18 @@ module extractions {
       .expect(canDecide(ByUser, 1, FixAction))
       .then(mergePr).then(checkMerged)
       .expect(and { inv, not(canDecide(ByUser, 1, FixAction)), not(canDecide(ByOverseer, 1, FixAction)), not(fixHereOk(1)) })
+
+  // Fix here is not available while the latest run is an answer run that started: it has a worktree, but it does
+  // not push. The overseer does not pick Fix here for a small fix, and defers it.
+  run answerNoFixTest =
+    recorded(true).then(devDone(2))
+      .expect(canDecide(ByUser, 1, FixAction))
+      .then(startAnswer(6)).then(claim(6)).then(hint(1, NoAction))
+      .expect(and {
+        inv, not(canDecide(ByUser, 1, FixAction)), not(canDecide(ByOverseer, 1, FixAction)), overseerChoice(1) == NoAction,
+      })
+      .then(endRun(6, Done))
+      .expect(and { inv, not(canDecide(ByUser, 1, FixAction)), not(fixHereOk(1)) })
 
   // Two Fix here messages get two turns. While the second message waits, Mark done is refused.
   run twoFixTwoTurnsTest =
