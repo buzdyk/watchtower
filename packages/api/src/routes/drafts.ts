@@ -48,11 +48,12 @@ async function publishing(store: Reader, root: string): Promise<boolean> {
   return row !== undefined;
 }
 
-const RUN_NOUN: Partial<Record<RunKind, string>> = { implementation: "dev", handoff: "handoff", merge: "merge" };
+// The noun of each later run kind, with its article.
+const RUN_NOUN: Partial<Record<RunKind, string>> = { implementation: "a dev", handoff: "a handoff", merge: "a merge", answer: "an answer" };
 
 // Why the draft cannot publish any more, or null. The work of the issue went on without the publish: the
-// issue is closed, or a dev, handoff or merge run on the root started after the scoping run of the draft.
-// The seq gives the order of the runs.
+// issue is closed, or a dev, handoff, merge or answer run on the root started after the scoping run of the
+// draft. The seq gives the order of the runs.
 async function outdated(store: Reader, row: DraftRow): Promise<string | null> {
   if (row.completedAt) return null;
   const issue = await first(store.select().from(issues).where(eq(issues.key, row.root)).limit(1));
@@ -62,11 +63,11 @@ async function outdated(store: Reader, row: DraftRow): Promise<string | null> {
     store
       .select({ kind: runs.kind })
       .from(runs)
-      .where(and(eq(runs.issue, row.root), inArray(runs.kind, ["implementation", "handoff", "merge"]), gt(runs.seq, draftRun)))
+      .where(and(eq(runs.issue, row.root), inArray(runs.kind, ["implementation", "handoff", "merge", "answer"]), gt(runs.seq, draftRun)))
       .orderBy(asc(runs.seq))
       .limit(1),
   );
-  return later?.kind ? `a ${RUN_NOUN[later.kind]} run on ${row.root} started after the scoping run` : null;
+  return later?.kind ? `${RUN_NOUN[later.kind]} run on ${row.root} started after the scoping run` : null;
 }
 
 async function toDraft(store: Reader, row: DraftRow): Promise<ScopingDraft> {

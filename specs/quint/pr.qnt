@@ -17,6 +17,8 @@
 //                   the create (another run is active) logs a line, and the next merge run that ends done tries
 //                   again.
 //   startHandoff    "Start handoff" on the watch page, or POST /watches/:id/runs {"kind":"handoff"}.
+//   startAnswer     "Answer review" on the watch page, or POST /runs {"kind":"answer"} (ADR 0021). The run
+//                   pushes nothing and does not change the PR.
 //   queueMerge      checkMerges() and queueMerge(): a watch with no active run, whose PR is behind main
 //                   and has a conflict, and no merge run of the watch for this commit of main. At most
 //                   MAX_MERGES merge runs active.
@@ -105,8 +107,8 @@ module pr {
     }
   }
 
-  // A handoff or merge run ends, or a dev run fails. A merge run that ends done brings the PR up to main, and
-  // the runner then queues the handoff of the PR (WT-590).
+  // A handoff, merge or answer run ends, or a dev run fails. A merge run that ends done brings the PR up to
+  // main, and the runner then queues the handoff of the PR (WT-590).
   action endRun(r: int, s: RunStatus): bool = {
     val x = w.runs.get(r)
     val watch = runWatch.get(r)
@@ -146,6 +148,14 @@ module pr {
     canStartHandoff(d, watch),
     free(watch, r),
     w' = queue(w, r, Handoff).tick(),
+  }
+
+  // The user starts an answer run on the open PR. It does not count as a handoff.
+  action startAnswer(watch: int, r: int): bool = all {
+    pr(watch).status == PrOpen,
+    quiet(watch),
+    free(watch, r),
+    w' = queue(w, r, Answer).tick(),
   }
 
   def canQueueMerge(watch: int): bool = and {
@@ -221,8 +231,8 @@ module pr {
     nondet conflicted = PR_WATCHES.powerset().oneOf()
     any {
       startDev(watch, r), claim(r), devDone(r, behind, conflicts), endRun(r, s),
-      queueHandoff(watch, r), startHandoff(d, watch, r), queueMerge(watch, r), mainMoves(conflicted),
-      mergePr(d, watch), closePr(watch), checkMerged(watch), markDone(watch), reopen(watch),
+      queueHandoff(watch, r), startHandoff(d, watch, r), startAnswer(watch, r), queueMerge(watch, r),
+      mainMoves(conflicted), mergePr(d, watch), closePr(watch), checkMerged(watch), markDone(watch), reopen(watch),
     }
   }
 
@@ -319,6 +329,13 @@ module pr {
       .expect(not(canStartHandoff(ByOverseer, 2)))
       .then(startHandoff(ByUser, 2, 7))
       .expect(and { inv, pr(2).autoHandoffs == 1 })
+
+  // An answer run that ends done does not count as a handoff: the overseer can still start the handoff.
+  run answerIsNoHandoffTest =
+    init
+      .then(startDev(2, 2)).then(claim(2)).then(devDone(2, false, false))
+      .then(startAnswer(2, 6)).then(claim(6)).then(endRun(6, Done))
+      .expect(and { inv, canStartHandoff(ByOverseer, 2), not(handoffDoneFor(2)) })
 
   // The user reopens the watch after the merge, and it stays open.
   run reopenTest =

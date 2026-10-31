@@ -112,6 +112,7 @@ export const KIND_NAMES: Record<RunKind, string> = {
   review: "review",
   handoff: "handoff",
   merge: "merge",
+  answer: "answer",
   chat: "chat",
   ops: "ops",
 };

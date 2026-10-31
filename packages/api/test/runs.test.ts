@@ -123,6 +123,56 @@ describe("runs", () => {
     expect(body).toMatchObject({ error: "a merge run needs a watch with an issue" });
   });
 
+  it("queues an answer run in a watch with an issue", async () => {
+    const { client } = await setup();
+    await syncTodo(client);
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
+    await client.runs.update(run.id, { status: "done" });
+    const answer = await client.runs.create({ watchId: watch.id, kind: "answer" });
+    expect(answer).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "answer", status: "queued", prUrl: null });
+    expect((await client.watches.get(watch.id)).runs.at(-1)?.kind).toBe("answer");
+  });
+
+  it("returns 400 for an answer run in a watch without an issue", async () => {
+    const { call, client, db } = await setup();
+    const { watch, run } = await scopingWatchWithoutIssue(client, db);
+    await client.runs.update(run.id, { status: "done" });
+    for (const [path, body] of [
+      ["/runs", { watchId: watch.id, kind: "answer" }],
+      [`/watches/${watch.id}/runs`, { kind: "answer" }],
+    ] as const) {
+      const res = await call("POST", path, body);
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject({ error: "an answer run needs a watch with an issue" });
+      expect(res.body.issues.map((i: { path: string }) => i.path)).toEqual(["kind"]);
+    }
+  });
+
+  it("returns 400 for an answer run in a chat, with the article of the kind", async () => {
+    const { call, client } = await setup();
+    const { watch } = await client.watches.create({ prompt: "Look into the logs" });
+    const res = await call("POST", "/runs", { watchId: watch.id, kind: "answer" });
+    expect(res).toMatchObject({ status: 400, body: { error: "a chat takes only chat runs, not an answer run" } });
+  });
+
+  it("refuses an answer run while a run of the watch is queued, running, waiting or interrupted", async () => {
+    const { client } = await setup();
+    await syncTodo(client);
+    const { watch, run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
+    const second = () => errorOf(client.runs.create({ watchId: watch.id, kind: "answer" }));
+    const viaWatch = () => errorOf(client.watches.startRun(watch.id, { kind: "answer" }));
+    expect(await second()).toMatchObject({ status: 409 });
+    await client.runs.claim();
+    expect(await second()).toMatchObject({ status: 409 });
+    expect(await viaWatch()).toMatchObject({ status: 409 });
+    await client.questions.create(questionInput(run.id));
+    await client.runs.update(run.id, { status: "waiting" });
+    expect(await second()).toMatchObject({ status: 409 });
+    await client.runs.update(run.id, { status: "running" });
+    expect((await client.runs.interrupt(run.id, "The runner stopped.")).status).toBe("interrupted");
+    expect(await second()).toMatchObject({ status: 409 });
+  });
+
   it("refuses a handoff run while a run of the watch is queued, running, waiting or interrupted", async () => {
     const { client } = await setup();
     await syncTodo(client);

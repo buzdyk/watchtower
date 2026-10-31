@@ -8,6 +8,7 @@ import type {
   CreateSightingHint,
   DraftDoc,
   Extraction,
+  ReplyRound,
   ExtractionHint,
   FailPublish,
   Finding,
@@ -42,7 +43,7 @@ import type {
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
-import { CreateActivity, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { CreateActivity, CreateReplyRound, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { vi } from "vitest";
 import type {
   CreateIssueInput,
@@ -259,6 +260,8 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     fetch: vi.fn(async (_input: { cwd: string }) => {}),
     remoteBranches: vi.fn(async (_input: { cwd: string }): Promise<string[]> => []),
     head: vi.fn(async (_input: { cwd: string; ref: string }): Promise<string | null> => MAIN_SHA),
+    // HEAD is at origin/<branch>.
+    fastForward: vi.fn(async (_input: { cwd: string; branch: string }) => ({ ahead: 0, behind: 0 })),
     behind: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => 0),
     conflicts: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => false),
     openDraftPr: vi.fn(
@@ -438,6 +441,20 @@ export function fakeClient() {
         runId,
         createdAt: now,
       })),
+      // The rule of the API: the body of the round must parse. The round is a draft of the watch w1.
+      saveReplyRound: vi.fn(async (runId: string, input: CreateReplyRound) => {
+        const { replies, ...round } = CreateReplyRound.parse(input);
+        return {
+          ...round,
+          id: "round1",
+          watchId: "w1",
+          runId,
+          status: "draft" as const,
+          error: null,
+          createdAt: now,
+          replies: replies.map((r, i) => ({ ...r, id: `reply${i + 1}`, roundId: "round1", dropped: false, postedAt: null })),
+        };
+      }),
     },
     inProgress: {
       list: vi.fn(async (): Promise<InProgressWatch[]> => []),
@@ -482,6 +499,8 @@ export function fakeClient() {
       done: vi.fn(async (id: string) => ({ id, issue: "WT-12", createdAt: now, doneAt: now, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null })),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
       extractions: vi.fn(async (_watchId: string): Promise<Extraction[]> => []),
+      // Newest first.
+      replyRounds: vi.fn(async (_watchId: string): Promise<ReplyRound[]> => []),
       suggest: vi.fn(
         async (watchId: string, input: { runId: string; items: Suggestion["items"] }): Promise<Suggestion> => ({
           id: "s1",

@@ -17,7 +17,7 @@ import { createWorktrees, repoRoot } from "./worktree.ts";
 const usage = `Usage:
   cli serve [--max-runs 8]
   cli supervise
-  cli run [WT-12] [--kind scoping|implementation|handoff|merge|chat] [--prompt "text"]
+  cli run [WT-12] [--kind scoping|implementation|handoff|merge|answer|chat] [--prompt "text"]
   A run without an issue starts a chat.`;
 
 const api = {

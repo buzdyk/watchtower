@@ -17,7 +17,7 @@ type WatchRow = { kind: "watch"; watch: DoneWatch };
 
 
 // The sections of the watches that are not done. A watch with an issue is in the section of the kind
-// of its newest run. A merge run works on the PR, so it is a handoff. A chat, with or without an issue,
+// of its newest run. A merge or an answer run works on the PR, so it is a handoff. A chat, with or without an issue,
 // and a watch without an issue are in Chats.
 export const STAGES = {
   scoping: { title: "Scoping", empty: "No watches in scoping." },
@@ -34,7 +34,7 @@ function stageOf(watch: InProgressWatch): Stage {
   const run = watch.latestRun;
   const kind = run?.kind ?? (run?.branch ? "implementation" : "scoping");
   if (kind === "implementation") return "dev";
-  if (kind === "handoff" || kind === "merge") return "handoff";
+  if (kind === "handoff" || kind === "merge" || kind === "answer") return "handoff";
   return "scoping";
 }
 

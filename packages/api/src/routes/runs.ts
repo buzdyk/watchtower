@@ -201,13 +201,16 @@ const badKind = (error: string) => new HttpError(400, { error, issues: [{ path: 
 const hasRun = async (store: Store, watchId: string) =>
   Boolean(await first(store.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watchId)).limit(1)));
 
+// "an answer run", "a merge run": the kind with its article, for the messages of a 400.
+const aRun = (kind: StartKind) => `${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind} run`;
+
 // Throws 400 on kind when the run does not fit the watch: a chat takes only chat runs, and a chat run goes
 // only in a chat, or as the first run of a watch without an issue (ADR 0011). An ops watch takes no other run
 // (ADR 0017).
 export async function requireChatFits(store: Store, watch: Watch, kind: StartKind) {
-  if (await isOps(store, watch.id)) throw badKind(`an ops watch takes no other run, not a ${kind} run`);
+  if (await isOps(store, watch.id)) throw badKind(`an ops watch takes no other run, not ${aRun(kind)}`);
   const chat = await isChat(store, watch.id);
-  if (chat && kind !== "chat") throw badKind(`a chat takes only chat runs, not a ${kind} run`);
+  if (chat && kind !== "chat") throw badKind(`a chat takes only chat runs, not ${aRun(kind)}`);
   if (!chat && kind === "chat" && (watch.issue || (await hasRun(store, watch.id)))) {
     throw badKind("a chat run needs a chat: start a new chat");
   }
@@ -223,10 +226,10 @@ export async function insertRun(
 ): Promise<Run> {
   requireNotDone(watch);
   await requireChatFits(store, watch, kind);
-  // An implementation run builds an issue: it needs its spec, its branch and its worktree. A handoff run
-  // and a merge run work on the PR of the branch of the issue.
+  // An implementation run builds an issue: it needs its spec, its branch and its worktree. A handoff, a merge
+  // and an answer run work on the PR of the branch of the issue.
   if (kind !== "scoping" && kind !== "chat" && !watch.issue) {
-    throw badKind(`${kind === "implementation" ? "an" : "a"} ${kind} run needs a watch with an issue`);
+    throw badKind(`${aRun(kind)} needs a watch with an issue`);
   }
   // Without an issue, the prompt is the only message to the agent.
   if (!watch.issue && !prompt.trim()) {

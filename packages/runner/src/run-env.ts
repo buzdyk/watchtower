@@ -23,10 +23,14 @@ export const MAKE_STATE = [
 const RUNNER_ONLY = ["WATCHTOWER_API_URL", ...MAKE_STATE];
 
 // The secrets that the session of a run of the kind gets (ADR 0012). gh and git use GH_TOKEN: a handoff
-// run fetches origin and reads its PR. A chat has no Bash, so it gets no GH_TOKEN (ADR 0019). A merge run gets
-// no token (ADR 0013). The linear server of .mcp.json sends LINEAR_TOKEN in a header (ADR 0011).
-// masked() masks them.
-const SESSION_SECRETS: Partial<Record<RunKind, string[]>> = { handoff: ["GH_TOKEN"], chat: ["LINEAR_TOKEN"] };
+// run and an answer run (ADR 0021) fetch origin and read their PR and its threads. A chat has no Bash, so it
+// gets no GH_TOKEN (ADR 0019). A merge run gets no token (ADR 0013). The linear server of .mcp.json sends
+// LINEAR_TOKEN in a header (ADR 0011). masked() masks them.
+const SESSION_SECRETS: Partial<Record<RunKind, string[]>> = {
+  handoff: ["GH_TOKEN"],
+  answer: ["GH_TOKEN"],
+  chat: ["LINEAR_TOKEN"],
+};
 
 // The env of a Claude Code process. The Agent SDK uses it in place of process.env, not merged.
 // Claude Code keeps its login in ~/.claude, so HOME is enough for it.
