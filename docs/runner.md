@@ -88,6 +88,17 @@ Once each minute, the runner queues a merge run for each watch whose open PR has
 
 When an implementation run ends done with a PR, the runner queues a handoff run on the same watch. The handoff run works on that PR, in the worktree and on the branch of the issue. The runner queues one handoff run for each PR of the watch. When the queue fails, for example because a merge run was queued first, the next merge run that ends done queues the handoff run of a PR that has none, when its dev run ended done and the PR is open on GitHub. After a merge run, a failed handoff run of the PR also counts: the user or the overseer starts the handoff again.
 
+## Dev runs after scoping
+
+With `dev_after_scoping: auto`, a publish that ends a scoping run done queues a dev run for each published issue ([ADR 0020](adrs/0020-the-publish-queues-the-dev-runs.md)). A published issue is an issue of a doc of the draft that is not a cancel. The runner first waits for a sync, because the API starts a dev run only on an issue that its copy has in Todo or In Progress. The runner then reads the status of each issue from Linear, and queues a dev run only for an issue in Todo.
+
+- A single issue gets the dev run in the watch of the scoping run.
+- An epic with published children gets a dev run for each child, in the order of blocked-by: a blocker comes first. The root gets none. A child with an open watch gets the dev run in that watch. Else the runner starts a new watch on the child.
+
+A queue that fails, for example with 409 for an issue that has an active run, logs one line. The publish stays done.
+
+The children of an epic are queued together. A queued dev run is held while an open blocker has an active dev run and no branch on origin. When the branch comes on origin, the check of the queue frees the run, and the claim stacks it on that branch. When the dev run of the blocker ends with no branch, the run is freed and starts off `origin/main`.
+
 ## watchtower.yaml
 
 `watchtower.yaml` is at the root of the checkout that runs the runner, not of `WATCHTOWER_REPO`. The runner reads the file when it starts. A key or a value that the runner does not know stops its start. The start log names each value and its source.
@@ -96,6 +107,7 @@ When an implementation run ends done with a PR, the runner queues a handoff run 
 |---|---|---|
 | `merge_main` | when the runner queues merge runs: `never`, `conflicts` (only when the merge has conflicts) or `always` | `conflicts` |
 | `handoff_after_dev` | `auto`, or `manual`: the user starts the handoff run from the watch page | `auto` |
+| `dev_after_scoping` | `auto`: the publish of a scoping run queues the dev runs ([ADR 0020](adrs/0020-the-publish-queues-the-dev-runs.md)), or `manual`: the user starts each dev run | `manual` |
 
 With no file, each key has its default.
 

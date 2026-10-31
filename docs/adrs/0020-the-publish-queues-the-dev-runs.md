@@ -1,0 +1,60 @@
+# 0020. The publish queues the dev runs
+
+Status: accepted
+Date: 2026-10-31
+
+## Context
+
+A scoping run ends done when its publish moves the issues to Todo
+([0008](0008-watch-tower-holds-the-spec-until-scoping-is-complete.md)). In 0008, the gate of the user is the
+start of the dev run, so the user starts each dev run by hand. The children of an epic then start one at a
+time. When the runner queues them together, a child and its blocker run at the same time. The child is not held
+([0018](0018-dev-runs-are-ordered-by-blocked-by-hold-or-stack.md)), because its blocker has no branch on
+`origin` yet. Then the child starts off `origin/main`, and the two PRs race.
+
+## Decision
+
+The runner setting `dev_after_scoping` in `watchtower.yaml` is the gate of the dev runs after scoping. Its
+values are `auto` and `manual`. The default is `manual`.
+
+- `manual`: the user starts each dev run, as in 0008.
+- `auto`: the publish queues a dev run for each published issue in Todo, after it ends the scoping run done.
+  This applies to the publish of a click and to the publish with no click. A published issue is an issue of a
+  doc of the draft that is not a cancel.
+  - A single issue gets the dev run in the watch of the scoping run.
+  - An epic with published children gets a dev run for each child, in the order of blocked-by. The root gets
+    none. A child gets the dev run in its open watch, or else in a new watch.
+  - An issue that the publish kept In Progress or later gets no dev run.
+  - The runner waits for a sync before the queue, because the API checks its copy of the issue status.
+  - A queue that fails logs one line, and the publish stays done. A retry of the publish gets 409 for an issue
+    with an active run, so it queues no second run.
+
+The hold of 0018 has one more case. A queued dev run is held while an open blocker in its team has an active
+dev run and no branch on `origin`. `Run.heldBy` names that blocker. An active run is queued, running, waiting or
+interrupted. Thus a dev run waits for the branch of its blocker:
+
+- The branch of the blocker comes on `origin`: the check of the queue frees the run, and the claim stacks it on
+  that branch.
+- The dev run of the blocker ends with no branch on `origin`: the run is freed, and starts off `origin/main`.
+
+The check reads the runs of the blocker from the API at the claim and in the check of the queue. The other
+rules of 0018 stay. A held run stays held while the last sync is not newer than the hold.
+
+Rejected:
+
+- A flag on each start (`CreateRun` or the Start Run form): the gate is a choice for the runner, not for each
+  run.
+- Start the dev run from a change of the status in Linear: the publish already knows the issues and their order.
+
+## Consequences
+
+- With `auto`, one start takes an issue or an epic from Scoping to draft PRs.
+- A child of an epic can wait in the queue for the full dev run of its blocker, up to `open_pr`.
+- A blocker whose dev run fails before `open_pr` frees its children, and they start off `origin/main`.
+- A cycle of blocked-by between two queued dev runs holds both runs. The user breaks the cycle in Linear.
+
+## Related
+
+- ADRs: [0008](0008-watch-tower-holds-the-spec-until-scoping-is-complete.md),
+  [0018](0018-dev-runs-are-ordered-by-blocked-by-hold-or-stack.md).
+- Issues: WT-72, WT-77.
