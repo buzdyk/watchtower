@@ -254,7 +254,6 @@ describe("watchtower tools", () => {
     expect(JSON.parse(text(closed))).toEqual({ reviewId: "r1", coversSha: sha });
   });
 
-  // The fake gives what the real API gives: a verdict from the input, and a closed round that meets the close rule.
   it("the fake verdict and close results parse, and the closed fake round meets the close rule", async () => {
     const { fake } = setup();
     const sha = "a".repeat(40);

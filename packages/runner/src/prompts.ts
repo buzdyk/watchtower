@@ -320,13 +320,16 @@ function chosenOption(q: Question): string {
   return option ? `${option.key} (${option.label})` : "none";
 }
 
-// The review-answered prompt: the wakeup comes when each finding has an answer. A finding with the status answered
-// waits for a verdict of the reviewer.
+// The review-answered prompt: the wakeup comes when each finding has an answer. The prompt reads the review when
+// the runner delivers the wakeup, so a finding that the reviewer added after that has no answer: the first line
+// names it. A finding with the status answered waits for a verdict of the reviewer.
 function reviewPrompt(r: Review): string {
-  const waits = r.findings.filter((f) => f.status === "answered").map((f) => f.label);
+  const labels = (status: Finding["status"]) => r.findings.filter((f) => f.status === status).map((f) => f.label);
+  const [open, waits] = [labels("open"), labels("answered")];
+  const round = `review ${r.id} on ${r.repo}#${r.pr} at ${r.headSha}`;
   return [
     [
-      `The findings of review ${r.id} on ${r.repo}#${r.pr} at ${r.headSha} have answers.`,
+      open.length ? `These findings of ${round} have no answer: ${open.join(", ")}.` : `The findings of ${round} have answers.`,
       waits.length ? `These findings wait for your verdict: ${waits.join(", ")}.` : "No finding waits for your verdict.",
       "Continue the work.",
     ].join(" "),

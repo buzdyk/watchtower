@@ -360,7 +360,7 @@ describe("answer prompts", () => {
 });
 
 describe("review prompt", () => {
-  it("the review prompt shows the status and the verdicts of each finding", async () => {
+  it("shows the status and the verdicts of each finding", async () => {
     const { fake, client } = fakeClient();
     const r = review();
     const b1 = r.findings[0]!;
@@ -426,6 +426,16 @@ describe("review prompt", () => {
     fake.reviews.get.mockResolvedValueOnce({ ...r, findings: r.findings.map((f) => ({ ...f, status: "accepted" as const })) });
     expect(await resumePrompt(client, wakeup({ reason: "review-answered", refId: r.id }))).toMatch(
       /^The findings of review r1 .* have answers\. No finding waits for your verdict\. Continue the work\.$/m,
+    );
+  });
+
+  it("names the findings with no answer: the reviewer added them after the wakeup", async () => {
+    const { fake, client } = fakeClient();
+    const r = review();
+    const b2 = { ...r.findings[0]!, id: "f2", label: "B2", status: "open" as const, answers: [] };
+    fake.reviews.get.mockResolvedValueOnce({ ...r, findings: [{ ...r.findings[0]!, status: "answered" as const }, b2] });
+    expect(await resumePrompt(client, wakeup({ reason: "review-answered", refId: r.id }))).toMatch(
+      /^These findings of review r1 on buzdyk\/watchtower#7 at abc1234 have no answer: B2\. These findings wait for your verdict: B1\. Continue the work\.$/m,
     );
   });
 });

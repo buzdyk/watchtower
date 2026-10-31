@@ -292,7 +292,6 @@ describe("verdicts and close", () => {
     expect(res.body.error).toContain("B1.");
   });
 
-  // One wakeup on the first answer of the last finding, none on the answer after a dispute.
   it("does not wake the reviewer again on the answer after a dispute", async () => {
     const { call, finding, reviewer, author } = await answered();
     const ofReviewer = async () => (await call("GET", "/wakeups")).body.filter((w: { runId: string }) => w.runId === reviewer.id);
