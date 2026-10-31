@@ -13,7 +13,7 @@ const withSuggestions = (...suggestions: Suggestion[]) => ({
   ...watch({ issue: null }),
   messageWaits: false,
   answerWaits: false,
-  latestRunUnstarted: false,
+  latestRunUnstarted: false, draftWaitRunId: null,
   issueStatus: null,
   runs: [started],
   suggestions,
