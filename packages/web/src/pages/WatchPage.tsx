@@ -906,7 +906,8 @@ function MarkDone({
     setError(null);
   }
 
-  const running = watch.runs.some(isActive);
+  // A run that waits only for the publish of its draft does not block: Mark done ends it.
+  const running = watch.runs.some((r) => isActive(r) && r.id !== watch.draftWaitRunId);
   // A person leads a chat (ADR 0011), so it can end with a message or an answer that no agent read.
   const chat = isChat(watch);
   const messageWaits = watch.messageWaits && !chat;

@@ -744,6 +744,9 @@ export const WatchWithRuns = Watch.extend({
   // True when the latest run ended before its agent started: it has no Agent SDK session ID. No agent
   // reads a new message now. The next run reads it when its agent has a session.
   latestRunUnstarted: z.boolean(),
+  // The waiting scoping run that waits only for the publish of its draft, for example a run whose agent saved no
+  // spec. It does not block Mark done, and Mark done ends it done. Null when the watch has no such run.
+  draftWaitRunId: z.string().nullable(),
   // The Linear status of the issue of the watch. Null when the watch has no issue, or the store has no row for it.
   issueStatus: z.string().nullable(),
 });

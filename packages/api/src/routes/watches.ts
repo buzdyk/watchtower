@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, ne, notExists } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
@@ -32,6 +32,7 @@ import {
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import {
+  drafts,
   extractions,
   fields,
   findings,
@@ -172,12 +173,13 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
 // fails. A chat skips these two checks, because a person leads it (closeWaits). An extraction that the runner
 // files is still unfiled. The unfiled check is last, and the merged-PR check of the runner matches its text with
 // isUnfiledBlock: when it is the block, the runner files the leftover extractions (ADR 0016).
-export async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
+// skip: a run that does not block.
+export async function doneBlocker(store: Store, watch: Watch, skip?: string): Promise<string | null> {
   const run = await first(
     store
       .select({ id: runs.id })
       .from(runs)
-      .where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)))
+      .where(and(eq(runs.watchId, watch.id), inArray(runs.status, active), skip ? ne(runs.id, skip) : undefined))
       .limit(1),
   );
   if (run) return "the watch has a queued, running, waiting or interrupted run";
@@ -231,13 +233,49 @@ async function closeWaits(store: Store, watchId: string) {
     );
 }
 
-// The user ends the watch, after the checks of doneBlocker. A done watch stays as it is.
+// The waiting scoping run of the watch that waits only for the publish of its draft: the run holds the draft, the
+// draft is not published, and no wakeup of the run waits. For example, the agent saved no spec, and the API refuses
+// the publish of a draft with no spec. Null when the watch has no such run.
+export async function draftWaitRun(store: Reader, watchId: string): Promise<string | null> {
+  const row = await first(
+    store
+      .select({ id: runs.id })
+      .from(runs)
+      .innerJoin(drafts, eq(drafts.runId, runs.id))
+      .where(
+        and(
+          eq(runs.watchId, watchId),
+          eq(runs.kind, "scoping"),
+          eq(runs.status, "waiting"),
+          isNull(drafts.completedAt),
+          notExists(
+            store
+              .select({ id: wakeups.id })
+              .from(wakeups)
+              .where(and(eq(wakeups.runId, runs.id), isNull(wakeups.ackedAt))),
+          ),
+        ),
+      )
+      .limit(1),
+  );
+  return row?.id ?? null;
+}
+
+// The user ends the watch, after the checks of doneBlocker. A done watch stays as it is. A run that waits only for
+// the publish of its draft (draftWaitRun) ends done with the watch, and the draft stays unpublished.
 async function markDone(store: Store, id: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.doneAt) return watch;
-  const blocked = await doneBlocker(store, watch);
+  const draftWait = await draftWaitRun(store, watch.id);
+  const blocked = await doneBlocker(store, watch, draftWait ?? undefined);
   if (blocked) throw conflict(blocked);
   if (await isChat(store, watch.id)) await closeWaits(store, watch.id);
+  if (draftWait) {
+    await store
+      .update(runs)
+      .set({ status: "done", turnWakeupId: null, heldBy: [], updatedAt: now() })
+      .where(eq(runs.id, draftWait));
+  }
   const [done] = await store.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id)).returning(fields(watches));
   return done!;
 }
@@ -396,6 +434,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
         messageWaits: await messageWaits(db, watch.id),
         answerWaits: await answerWaits(db, watch.id),
         latestRunUnstarted: await latestRunUnstarted(db, watch.id),
+        draftWaitRunId: await draftWaitRun(db, watch.id),
         issueStatus: await issueStatus(db, watch.issue),
       } satisfies WatchWithRuns);
     })

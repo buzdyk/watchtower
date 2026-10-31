@@ -27,7 +27,7 @@ const actions = () => within(screen.getByRole("tabpanel", { name: "Actions" }));
 
 const started = run({ status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:58:00.000Z" });
 
-const withRuns = (...runs: ReturnType<typeof run>[]) => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null as string | null, suggestions: [], runs });
+const withRuns = (...runs: ReturnType<typeof run>[]) => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null as string | null, suggestions: [], runs });
 
 // The chat of watch w1 with the run r1, with these questions.
 function chat(questions: () => Promise<ReturnType<typeof question>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
@@ -293,7 +293,7 @@ describe("watch chat", () => {
 
   it("does not show the chat of the last watch after a move to another watch", async () => {
     const user = userEvent.setup();
-    const second = { ...watch({ id: "w2", issue: "WT-13" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ id: "r2", watchId: "w2", issue: "WT-13", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
+    const second = { ...watch({ id: "w2", issue: "WT-13" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [run({ id: "r2", watchId: "w2", issue: "WT-13", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
     const client = fakeClient({
       getWatch: async (id) => (id === "w1" ? withRuns(started) : second),
       messages: async (watchId) => (watchId === "w1" ? [message({ text: "Chat of r1." })] : new Promise(() => {})),
@@ -344,7 +344,7 @@ describe("watch chat", () => {
     });
     const next = run({ id: "r2", issue: null, status: "queued", createdAt: "2026-10-20T11:00:00.000Z" });
     const client = fakeClient({
-      getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [scoping, next] }),
+      getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [scoping, next] }),
       messages: async () => [message({ text: "The runner logs each line twice." })],
     });
     renderApp(client, "/watches/w1");
@@ -622,7 +622,7 @@ describe("watch chat", () => {
 
   it("shows no message box in a watch that is done", async () => {
     const client = fakeClient({
-      getWatch: async () => ({ ...watch({ doneAt: "2026-10-20T12:00:00.000Z" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] }),
+      getWatch: async () => ({ ...watch({ doneAt: "2026-10-20T12:00:00.000Z" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] }),
       messages: async () => [message()],
     });
     renderApp(client, "/watches/w1");
@@ -2217,7 +2217,7 @@ describe("watch draft", () => {
   });
 
   it("has no Draft tab in a watch without an issue", async () => {
-    const client = fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [started] }) });
+    const client = fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [started] }) });
     renderApp(client, "/watches/w1");
     await screen.findByRole("log", { name: "Messages" });
     expect(tab("Messages")).toBeInTheDocument();
@@ -2227,7 +2227,7 @@ describe("watch draft", () => {
 
   it("moves between Messages, Runs, Extractions, Asks, Activity and Actions with the arrow keys in a watch without an issue", async () => {
     const user = userEvent.setup();
-    renderApp(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [started] }) }), "/watches/w1");
+    renderApp(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [started] }) }), "/watches/w1");
     await screen.findByRole("log", { name: "Messages" });
     await user.click(tab("Messages"));
     await user.keyboard("{ArrowRight}");
@@ -2853,6 +2853,22 @@ describe("mark a watch done", () => {
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
+  it("enables Mark done when the only active run waits for the publish of its draft, and not for another waiting run", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const waiting = run({ kind: "scoping", status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" });
+    let current = { ...withRuns(waiting), draftWaitRunId: waiting.id as string | null };
+    const client = page({ getWatch: async () => current });
+    await openActions();
+    await waitFor(() => expect(markDone()).toBeEnabled());
+    expect(actions().queryByText(/^Mark done waits for /)).not.toBeInTheDocument();
+
+    current = { ...current, draftWaitRunId: null };
+    await reload();
+    expect(markDone()).toBeDisabled();
+    expect(reasonsLine()).toHaveTextContent(/^Mark done waits for a run to end\.$/);
+    expect(client.watches.done).not.toHaveBeenCalled();
+  });
+
   it("moves the focus to the reasons when a load disables Mark done while it has the focus", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let runs = [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })];
@@ -3199,11 +3215,11 @@ describe("mark a watch done", () => {
     const user = userEvent.setup();
     const failed = run({ issue: null, kind: "scoping", prompt: "Look into the logs", status: "failed" });
     const next = run({ id: "r2", issue: null, kind: "scoping", prompt: "Look into the logs", createdAt: "2026-10-20T10:10:00.000Z" });
-    let current = { ...watch({ issue: null }), messageWaits: true, answerWaits: false, latestRunUnstarted: true, issueStatus: null, suggestions: [], runs: [failed] };
+    let current = { ...watch({ issue: null }), messageWaits: true, answerWaits: false, latestRunUnstarted: true, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [failed] };
     const client = page({
       getWatch: async () => current,
       createRun: async () => {
-        current = { ...current, latestRunUnstarted: false, runs: [failed, next] };
+        current = { ...current, latestRunUnstarted: false, draftWaitRunId: null, runs: [failed, next] };
         return next;
       },
     });
@@ -3289,7 +3305,7 @@ describe("mark a watch done", () => {
     page({
       getWatch: async () => current,
       createRun: async () => {
-        current = { ...current, latestRunUnstarted: false, runs: [failed, next] };
+        current = { ...current, latestRunUnstarted: false, draftWaitRunId: null, runs: [failed, next] };
         return next;
       },
     });
@@ -3418,7 +3434,7 @@ describe("mark a watch done", () => {
 
   it("shows Mark done and the question again when a load shows that a question opened the done watch again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let current = { ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
+    let current = { ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
     let questions: ReturnType<typeof question>[] = [];
     page({ getWatch: async () => current, ofRun: async () => questions });
     await openActions();
@@ -3439,7 +3455,7 @@ describe("mark a watch done", () => {
 
   it("opens a done watch again with Resume: Mark done, Hand off and the message box come back", async () => {
     const user = userEvent.setup();
-    const done = { ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] };
+    const done = { ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] };
     let current = done;
     const client = page({
       getWatch: async () => current,
@@ -3526,7 +3542,7 @@ describe("mark a watch done", () => {
   it("shows the error of a failed Resume and keeps the watch done", async () => {
     const user = userEvent.setup();
     page({
-      getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] }),
+      getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] }),
       reopenWatch: async () => Promise.reject(new Error("offline")),
     });
     await openActions();
@@ -3538,7 +3554,7 @@ describe("mark a watch done", () => {
   });
 
   it("shows no Mark done button on a done watch", async () => {
-    page({ getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] }) });
+    page({ getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] }) });
     await openActions();
     expect(await findDoneLine()).toHaveTextContent(`Watch done ${formatDate(doneAt)}`);
     expect(actions().queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
@@ -3881,7 +3897,7 @@ describe("link an issue to the watch", () => {
     ...watch({ issue: null, ...over }),
     messageWaits: false,
     answerWaits: false,
-    latestRunUnstarted: false,
+    latestRunUnstarted: false, draftWaitRunId: null,
     issueStatus: null,
     suggestions: [],
     runs: [run({ issue: null, status: "running" })],
@@ -3985,7 +4001,7 @@ describe("a load of the watch that ends after a write of the page", () => {
     ...watch({ issue: null }),
     messageWaits: false,
     answerWaits: false,
-    latestRunUnstarted: false,
+    latestRunUnstarted: false, draftWaitRunId: null,
     issueStatus: null,
     suggestions: [],
     runs: [run({ issue: null, status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })],
@@ -4071,7 +4087,7 @@ describe("a load of the watch that ends after a write of the page", () => {
   it("keeps the new run when the load after the link ends without it", async () => {
     const user = userEvent.setup();
     const failed = run({ issue: null, status: "failed" });
-    const waits = () => ({ ...unlinked(), messageWaits: true, latestRunUnstarted: true, runs: [failed] });
+    const waits = () => ({ ...unlinked(), messageWaits: true, latestRunUnstarted: true, draftWaitRunId: null, runs: [failed] });
     const { client, held } = page(
       { createRun: async () => run({ id: "r2", issue: "WT-7", createdAt: "2026-10-20T10:10:00.000Z" }) },
       waits,
@@ -4375,7 +4391,7 @@ describe("the watch page of a chat", () => {
     ...watch({ issue }),
     messageWaits: false,
     answerWaits: false,
-    latestRunUnstarted: false,
+    latestRunUnstarted: false, draftWaitRunId: null,
     issueStatus: issue ? "Todo" : null,
     suggestions: [],
     runs,
