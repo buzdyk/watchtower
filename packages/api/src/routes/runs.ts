@@ -209,10 +209,10 @@ export async function insertRun(
 ): Promise<Run> {
   requireNotDone(watch);
   await requireChatFits(store, watch, kind);
-  // An implementation run builds an issue: it needs its spec, its branch and its worktree. A handoff run
-  // and a merge run work on the PR of the branch of the issue.
+  // An implementation run builds an issue: it needs its spec, its branch and its worktree. A handoff, a merge
+  // and an answer run work on the PR of the branch of the issue.
   if (kind !== "scoping" && kind !== "chat" && !watch.issue) {
-    throw badKind(`${kind === "implementation" ? "an" : "a"} ${kind} run needs a watch with an issue`);
+    throw badKind(`${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind} run needs a watch with an issue`);
   }
   // Without an issue, the prompt is the only message to the agent.
   if (!watch.issue && !prompt.trim()) {

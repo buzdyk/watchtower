@@ -522,7 +522,8 @@ export const Watch = z.object({
   // open. Only the end of an ops run sets it from a run status. A new question of a run of the watch sets it back
   // to null.
   doneAt: Timestamp.nullable(),
-  // The pull request of the watch, and the PR that a handoff or merge run works on. Null until the watch has a PR.
+  // The pull request of the watch, and the PR that a handoff, merge or answer run works on. Null until the watch
+  // has a PR.
   prUrl: z.string().url().nullable(),
   // When the watch got its PR. Null while the watch has no PR.
   prOpenedAt: Timestamp.nullable(),
@@ -542,13 +543,15 @@ export const OpsAction = z.enum(["runner", "pull", "up"]);
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
 // handoff: /handoff-pr on the PR of the watch, which must be the open PR of the branch of the issue (ADR 0009).
 // merge: merges the base into the PR of the watch, and pushes it (ADR 0013).
+// answer: /answer-pr on the PR of the watch, as a handoff run. It saves the draft replies as a reply round, and
+// pushes and posts nothing (ADR 0021).
 // chat: a session that a person leads in the primary checkout of the runner (ADR 0011). A watch with a chat
 // run is a chat: it takes only chat runs, also after it gets an issue.
 // ops: one of the fixed ops actions, in a new watch without an issue (ADR 0017). Only POST /ops makes it, and
 // only the supervisor claims it and its wakeups.
-export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "chat", "ops"]);
+export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "answer", "chat", "ops"]);
 // The kinds that the web app, the CLI and the runner start. Not ops: only POST /ops makes an ops run.
-export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "chat"]);
+export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "answer", "chat"]);
 
 // waiting: the agent asked a question and waits for the answer.
 // interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted
@@ -606,7 +609,7 @@ export const Run = z.object({
   worktree: z.string().nullable(),
   branch: z.string().nullable(),
   // The PR that open_pr of the run opened. Null for a run that opened none. The watch holds the PR that the
-  // pages show and that a handoff or merge run works on.
+  // pages show and that a handoff, merge or answer run works on.
   prUrl: z.string().url().nullable(),
   // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
   // the run, and again when the run starts.
