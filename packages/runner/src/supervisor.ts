@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createSdkMcpServer, type HookCallback, type Options } from "@anthropic-ai/claude-agent-sdk";
 import {
   ApiRequestError,
@@ -52,6 +53,9 @@ export type SupervisorDeps = {
   cwd: string;
   env?: NodeJS.ProcessEnv;
   pid?: number;
+  // The ID of this supervisor process, new for each process. The claim, the change to running, the end and the
+  // interrupt of a turn carry it, so that a late end of a turn changes no turn of another process (WT-589).
+  id?: string;
   heartbeatMs?: number;
   pollMs?: number;
   reportMs?: number;
@@ -72,6 +76,7 @@ export function createSupervisor({
   cwd,
   env = process.env,
   pid = process.pid,
+  id = randomUUID(),
   heartbeatMs = 30_000,
   pollMs = 5_000,
   reportMs = 60_000,
@@ -131,7 +136,7 @@ export function createSupervisor({
     if (stopped) return;
     let r: Run | null;
     try {
-      r = await client.runs.claim({ kind: "ops" });
+      r = await client.runs.claim({ kind: "ops", runner: id });
     } catch (err) {
       // The api set the run running, and the supervisor cannot read it. It fails the run by its ID, as the runner
       // does, so that the run does not block the ops runs. The next tick claims again.
@@ -245,7 +250,7 @@ export function createSupervisor({
   async function start(claimed: Run): Promise<void> {
     const action = OpsAction.safeParse(claimed.opsAction);
     if (claimed.kind !== "ops" || !action.success) {
-      await client.runs.update(claimed.id, { status: "failed", error: "The supervisor runs only ops runs with an action." });
+      await client.runs.update(claimed.id, { status: "failed", error: "The supervisor runs only ops runs with an action.", runner: id });
       return;
     }
     const r: OpsRun = { ...claimed, opsAction: action.data };
@@ -292,7 +297,7 @@ export function createSupervisor({
     const first = found.sdkSessionId ? (restart ? [OPS_RESTART_PROMPT] : []) : [opsPrompt(action.data)];
     const prompt = [...first, ...(answered ? [answered] : [])].join("\n\n");
     try {
-      await client.runs.update(found.id, { status: "running", error: null });
+      await client.runs.update(found.id, { status: "running", error: null, runner: id });
     } catch (err) {
       // The run is running, or another ops run is active. The wakeup stays, and a later tick tries again.
       if (err instanceof ApiRequestError && err.status === 409) {
@@ -303,7 +308,7 @@ export function createSupervisor({
     }
     // Only a running run can wait, so the change to running comes first: it is also the lock of the run.
     if (asked) {
-      await client.runs.update(found.id, { status: "waiting" }).catch((err) => log(`wait run ${found.id}: ${err}`));
+      await client.runs.update(found.id, { status: "waiting", runner: id }).catch((err) => log(`wait run ${found.id}: ${err}`));
       for (const x of wakeups) await client.wakeups.ack(x.id);
       return;
     }
@@ -407,21 +412,22 @@ export function createSupervisor({
         summary: finished.summary,
         opsFollowUp: finished.followUp,
         error: finished.status === "failed" ? finished.summary : null,
+        runner: id,
       });
       log(`ops run ${r.id}: ${r.opsAction} ${finished.status}${finished.followUp ? `, follow-up ${finished.followUp}` : ""}`);
       return;
     }
     // The run waits for the answer only after the turn, so an answer during the turn starts no second turn.
     if (tools.asked()) {
-      await client.runs.update(r.id, { status: "waiting" }).catch((err) => log(`wait run ${r.id}: ${err}`));
+      await client.runs.update(r.id, { status: "waiting", runner: id }).catch((err) => log(`wait run ${r.id}: ${err}`));
       return;
     }
     if (abortController.signal.aborted) {
-      await client.runs.interrupt(r.id, SUPERVISOR_STOPPED).catch((err) => log(`interrupt ${r.id}: ${err}`));
+      await client.runs.interrupt(r.id, SUPERVISOR_STOPPED, { runner: id }).catch((err) => log(`interrupt ${r.id}: ${err}`));
       return;
     }
     const reason = mask(error ? `${error.replace(/\.+$/, "")}. ${NO_FINISH}` : NO_FINISH);
-    await client.runs.update(r.id, { status: "failed", error: reason, summary: reason });
+    await client.runs.update(r.id, { status: "failed", error: reason, summary: reason, runner: id });
   }
 
   // A heartbeat of the run each heartbeatMs, until the signal. One beat at a time: a beat that waits for the api

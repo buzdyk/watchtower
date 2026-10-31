@@ -221,6 +221,8 @@ type TurnEnd = {
 };
 
 const STOPPED = "The runner stopped before the turn ended.";
+// The error of a turn that the runner aborted when it had no held renew of the lease for LEASE_TTL_MS (WT-589).
+export const LEASE_LAPSED = "The runner lost the api for the time of the runner lease and aborted the turn.";
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
 // The missed heartbeats after which a running run that no runner process runs is interrupted.
 const STALE_BEATS = 3;
@@ -364,6 +366,9 @@ export function createRunner({
   // True after stop(). A resume turn that begins later is aborted at once: stop() came during an await of its
   // resume.
   let turnsStopped = false;
+  // True from the abort deadline of the lease until the next held renew: the runner aborted its turns. A turn
+  // that begins then is aborted at once, also a first turn, and the runner claims no run.
+  let leaseLapsed = false;
   // Issue key (or watch ID, in a watch without an issue) to the work on its run. One run for each at a time.
   const working = new Map<string, Promise<void>>();
   // Wakeup ID to the filing of its extraction. One filing for each wakeup at a time.
@@ -611,7 +616,7 @@ export function createRunner({
       await startRun(r, { kind, prompt, cwd, branch: issue.branch, worktree: cwd, ...(base ? { base } : {}) }, stopBeats);
     } catch (err) {
       // The error of gh can hold a secret value, as the other run errors can.
-      await client.runs.update(r.id, { status: "failed", error: masked(message(err), env) });
+      await client.runs.update(r.id, { status: "failed", error: masked(message(err), env), runner: lease.runner });
     }
   }
 
@@ -637,10 +642,10 @@ export function createRunner({
       claimStop = null;
       await reportClaim();
     }
-    while (working.size < maxRuns) {
+    while (working.size < maxRuns && !leaseLapsed) {
       let r: Run | null;
       try {
-        r = await client.runs.claim();
+        r = await client.runs.claim({ runner: lease.runner });
       } catch (err) {
         if (err instanceof UnreadableBodyError) {
           await stopClaim(`The claim response body cannot be read as JSON: ${message(err.cause)}`);
@@ -1259,14 +1264,16 @@ export function createRunner({
       // also holds in this runner, so it holds when the call fails.
       // When the call fails, the run stays running, and the heartbeat check of the next runner finds it.
       if (usageLimit) holdUsage(usageLimit.resumeAt, usageLimit.limit);
-      const more = usageLimit ? [{ resumeAt: new Date(usageLimit.resumeAt).toISOString() }] : [];
-      const stored = await client.runs.interrupt(r.id, error ?? STOPPED, ...more).catch((err) => {
+      // The interrupt carries this runner: 409 when another runner resumed the run since then (WT-589).
+      const more = { ...(usageLimit ? { resumeAt: new Date(usageLimit.resumeAt).toISOString() } : {}), runner: lease.runner };
+      const stored = await client.runs.interrupt(r.id, error ?? STOPPED, more).catch((err) => {
         log(`interrupt run ${r.id}: ${err}`);
         return null;
       });
       return stored?.status === "failed" ? "failed" : outcome;
     }
-    const update = outcome === "failed" ? { status: outcome, error } : { status: outcome };
+    // The end carries this runner: 409 when another runner resumed the run since then (WT-589).
+    const update = outcome === "failed" ? { status: outcome, error, runner: lease.runner } : { status: outcome, runner: lease.runner };
     const stored = await client.runs.update(r.id, update).then(
       () => true,
       (err) => {
@@ -1346,10 +1353,12 @@ export function createRunner({
     // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013).
     const onPr = r.kind === "handoff" || r.kind === "merge";
     // stop() aborts the controllers, and its flag aborts a resume turn that begins later. A first turn after
-    // stop() runs, and stop() waits for it. runPr gives a first turn the PR of its start at once.
+    // stop() runs, and stop() waits for it. runPr gives a first turn the PR of its start at once. After the
+    // abort deadline of the lease, each turn that begins is aborted, also a first turn.
     const abortController = new AbortController();
     controllers.add(abortController);
-    if (turnsStopped && before) abortController.abort();
+    if (leaseLapsed) abortController.abort(LEASE_LAPSED);
+    else if (turnsStopped && before) abortController.abort();
     // runPr catches its errors.
     const pr = onPr ? await runPr(r, cwd) : undefined;
     const handoff = pr && "url" in pr ? { prUrl: pr.url, pr: prNumber(pr.url), merge: r.kind === "merge" } : undefined;
@@ -1555,7 +1564,7 @@ export function createRunner({
       }
     } catch (err) {
       stopped = abortController.signal.aborted;
-      if (stopped) error = STOPPED;
+      if (stopped) error = abortController.signal.reason === LEASE_LAPSED ? LEASE_LAPSED : STOPPED;
       else error = masked(err instanceof TurnError ? err.message : String(err), env);
       notStarted = err instanceof TurnError;
     } finally {
@@ -2523,10 +2532,33 @@ export function createRunner({
   let leaseErrorLog = "";
   // The time of the request of the last take that the API answered with held.
   let leaseHeldAt = -Infinity;
+  // The timer of the abort deadline: LEASE_TTL_MS after leaseHeldAt. The API sets the end of the lease with
+  // the time that it got the take, which is not before the request, so the abort comes before another runner
+  // can take the lease. It stays after the end of serve, as stop() can wait for a first turn, and the end of
+  // stop() clears it.
+  let leaseDeadline: ReturnType<typeof setTimeout> | undefined;
+
+  // The abort deadline passed with no held renew: the API can give the lease to another runner, and that runner
+  // can find the runs of this runner stale and resume them. The runner aborts each turn in progress, as stop()
+  // does, so that no second agent runs on the same session and worktree. The interrupt of an aborted turn
+  // carries this runner, so it changes nothing when another runner resumed the run. The next held renew ends it.
+  function lapseLease(): void {
+    leaseDeadline = undefined;
+    if (leaseLapsed) return;
+    leaseLapsed = true;
+    log(`lease: no held renew of the runner lease for ${LEASE_TTL_MS / 1000} s. The runner aborts its turns, and claims and resumes nothing until a renew holds the lease.`);
+    for (const controller of controllers) controller.abort(LEASE_LAPSED);
+  }
+
+  function armLeaseDeadline(asked: number): void {
+    clearTimeout(leaseDeadline);
+    leaseDeadline = setTimeout(lapseLease, Math.max(0, asked + LEASE_TTL_MS - now()));
+  }
 
   // Takes or renews the lease. held: this runner works on this tick. waiting: another runner holds the lease
   // and this runner never held it. lost: another runner took the lease from this runner. failed: no answer
-  // from the API, so the tick is skipped. The turns in progress go on in each case.
+  // from the API, so the tick is skipped. The turns in progress go on after a failed take, until the abort
+  // deadline: LEASE_TTL_MS after the request of the last held renew. After lost, the stop interrupts them.
   async function takeLease(): Promise<"held" | "waiting" | "lost" | "failed"> {
     let result;
     const asked = now();
@@ -2545,6 +2577,11 @@ export function createRunner({
       leaseHeld = true;
       leaseHeldAt = asked;
       leaseWaitLog = "";
+      armLeaseDeadline(asked);
+      if (leaseLapsed) {
+        leaseLapsed = false;
+        log("lease: a renew holds the runner lease again. The runner claims and resumes runs again.");
+      }
       return "held";
     }
     if (leaseHeld) {
@@ -2644,6 +2681,7 @@ export function createRunner({
     stopAcks ??= ackAtStop();
     await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, diskChecking, stopAcks]);
     await Promise.all([reporting, diskReporting]);
+    clearTimeout(leaseDeadline);
   }
 
   // The acks of the delivered wakeups go with the interrupts of the turns. A turn that a stop cuts can add a

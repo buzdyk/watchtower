@@ -7,7 +7,7 @@ import { createHints } from "../src/hints.ts";
 import { createJev, JEV_URL, JevError, jevFromEnv, type JevPort } from "../src/jev.ts";
 import routing from "../src/jev-routing.json" with { type: "json" };
 import { createRunner } from "../src/runner.ts";
-import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeWorktrees } from "./fakes.ts";
+import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, TEST_LEASE } from "./fakes.ts";
 
 const pending = (over: Partial<PendingHint> = {}): PendingHint => ({
   sightingId: "si1",
@@ -262,6 +262,7 @@ describe("serve", () => {
     const { fake, client } = fakeClient();
     const logs: string[] = [];
     const runner = createRunner({
+      lease: TEST_LEASE,
       client,
       query: () => (async function* () {})(),
       linear: fakeLinear(),

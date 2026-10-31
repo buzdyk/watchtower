@@ -32,7 +32,9 @@ import {
   question,
   result,
   run,
+  RUNNER_ID,
   settled,
+  TEST_LEASE,
   wakeup,
   watchWithRuns,
   type Script,
@@ -90,6 +92,7 @@ function setup({
   const worktrees = fakeWorktrees();
   const github = fakeGitHub();
   const runner = createRunner({
+    lease: TEST_LEASE,
     client,
     query: q.query,
     toolset: q.toolset,
@@ -139,7 +142,7 @@ describe("claim", () => {
       ["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }],
       ["run1", { sdkSessionId: "sdk-1" }],
       ["run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" }],
-      ["run1", { status: "done" }],
+      ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
     expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
   });
@@ -189,7 +192,7 @@ describe("claim", () => {
       expect(fake.runs.heartbeat).not.toHaveBeenCalled();
       expect(calls).toEqual([]);
       expect(runUpdates()).toEqual([
-        ["run1", { status: "failed", error: `WT-12 has status ${status}. A dev run needs Backlog, Todo, In Progress.` }],
+        ["run1", { status: "failed", error: `WT-12 has status ${status}. A dev run needs Backlog, Todo, In Progress.`, runner: RUNNER_ID }],
       ]);
     },
   );
@@ -203,7 +206,7 @@ describe("claim", () => {
     await runner.idle();
     expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
-      ["run1", { status: "failed", error: "WT-12 has status unknown. A dev run needs Backlog, Todo, In Progress." }],
+      ["run1", { status: "failed", error: "WT-12 has status unknown. A dev run needs Backlog, Todo, In Progress.", runner: RUNNER_ID }],
     ]);
   });
 
@@ -216,7 +219,7 @@ describe("claim", () => {
       expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
       expect(fake.runs.heartbeat).not.toHaveBeenCalled();
       expect(runUpdates()).toEqual([
-        ["run1", { status: "failed", error: expect.stringContaining(`WT-12 has status ${status}`) }],
+        ["run1", { status: "failed", error: expect.stringContaining(`WT-12 has status ${status}`), runner: RUNNER_ID }],
       ]);
     },
   );
@@ -228,7 +231,7 @@ describe("claim", () => {
     await runner.idle();
     expect(fake.runs.heartbeat).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
-      ["run1", { status: "failed", error: "Linear could not get WT-12: Entity not found" }],
+      ["run1", { status: "failed", error: "Linear could not get WT-12: Entity not found", runner: RUNNER_ID }],
     ]);
   });
 
@@ -241,7 +244,7 @@ describe("claim", () => {
     expect(linear.setStatus).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
       ["run1", { branch: "greg/wt-12-store-the-runs", base: null }],
-      ["run1", { status: "failed", error: "make worktree NAME=wt-12 failed: no slot" }],
+      ["run1", { status: "failed", error: "make worktree NAME=wt-12 failed: no slot", runner: RUNNER_ID }],
     ]);
   });
 
@@ -254,7 +257,7 @@ describe("claim", () => {
     expect(runUpdates()).toEqual([
       ["run1", { branch: "greg/wt-12-store-the-runs", base: null }],
       ["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }],
-      ["run1", { status: "failed", error: "HTTP 500" }],
+      ["run1", { status: "failed", error: "HTTP 500", runner: RUNNER_ID }],
     ]);
   });
 
@@ -274,7 +277,7 @@ describe("claim", () => {
       expect(fake.runs.heartbeat.mock.calls).toEqual([["run1"], ["run1"], ["run1"]]);
       slow.resolve();
       await runner.idle();
-      expect(runUpdates()).toEqual([["run1", { status: "failed", error: "Linear could not get WT-12: timeout" }]]);
+      expect(runUpdates()).toEqual([["run1", { status: "failed", error: "Linear could not get WT-12: timeout", runner: RUNNER_ID }]]);
       await vi.advanceTimersByTimeAsync(3_000);
       expect(fake.runs.heartbeat).toHaveBeenCalledTimes(3);
     } finally {
@@ -336,7 +339,7 @@ describe("claim", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(linear.getIssue).not.toHaveBeenCalled();
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "The runner does not start a review run." }]]);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "The runner does not start a review run.", runner: RUNNER_ID }]]);
   });
 
   it("fails the run with the error of a failed agent", async () => {
@@ -348,7 +351,7 @@ describe("claim", () => {
     });
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "error_max_turns" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "error_max_turns", runner: RUNNER_ID }]);
   });
 
   it("leaves the run waiting after a question, and resumes the same run after a restart", async () => {
@@ -373,7 +376,7 @@ describe("claim", () => {
       { branch: "greg/wt-12-store-the-runs", base: null },
       { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" },
       { sdkSessionId: "sdk-1" },
-      { status: "waiting" },
+      { status: "waiting", runner: RUNNER_ID },
     ]);
 
     const second = setup({ queue: [], script: async function* () { yield result(); } });
@@ -385,7 +388,7 @@ describe("claim", () => {
     // The answer is in. The run then waits for the publish of its draft.
     expect(second.runUpdates()).toEqual([
       ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
-      ["run1", { status: "waiting" }],
+      ["run1", { status: "waiting", runner: RUNNER_ID }],
     ]);
   });
 
@@ -450,7 +453,7 @@ describe("claim", () => {
     fake.runs.claim.mockResolvedValueOnce(run({ id: "run2" }));
     await runner.claim();
     await runner.idle();
-    expect(fake.runs.update).toHaveBeenCalledWith("run2", { status: "done" });
+    expect(fake.runs.update).toHaveBeenCalledWith("run2", { status: "done", runner: RUNNER_ID });
   });
 
   it("retries failing an unreadable run on the next tick when the PATCH fails", async () => {
@@ -547,7 +550,7 @@ describe("claim", () => {
     fake.runs.claim.mockResolvedValueOnce(run({ id: "run2" }));
     await runner.claim();
     await runner.idle();
-    expect(fake.runs.update).toHaveBeenCalledWith("run2", { status: "done" });
+    expect(fake.runs.update).toHaveBeenCalledWith("run2", { status: "done", runner: RUNNER_ID });
     expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null, usageLimit: null });
     expect(log).toHaveBeenCalledWith(expect.stringContaining("The runner claims runs again."));
 
@@ -682,7 +685,7 @@ describe("claim", () => {
       await runner.idle();
       expect(fake.health).toHaveBeenCalledTimes(1);
       expect(fake.health).toHaveBeenCalledWith({ timeoutMs: 5_000 });
-      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done" });
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
       expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }]]);
     });
 
@@ -746,7 +749,7 @@ describe("claim", () => {
       fake.health.mockRejectedValueOnce(new Error("ECONNREFUSED"));
       await runner.claim();
       await runner.idle();
-      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done" });
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
       expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }]]);
       expect(log).toHaveBeenCalledWith(expect.stringContaining("the runner cannot read the contract version of the api"));
     });
@@ -775,7 +778,7 @@ describe("claim", () => {
       fake.health.mockResolvedValueOnce({ ok: true });
       await runner.claim();
       await runner.idle();
-      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done" });
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
       expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }]]);
     });
 
@@ -868,7 +871,7 @@ describe("claim", () => {
       await runner.idle();
       expect(fake.health).toHaveBeenCalledTimes(1);
       expect(fake.runs.claim).toHaveBeenCalled();
-      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done" });
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
       expect(fake.runner.report.mock.calls).toEqual([[{ claimStop: null, usageLimit: null }]]);
     });
   });
@@ -877,7 +880,7 @@ describe("claim", () => {
     const { fake, runner } = setup();
     const stop = new AbortController();
     const serving = runner.serve(stop.signal);
-    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done" }));
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID }));
     stop.abort();
     await serving;
   });
@@ -984,7 +987,7 @@ describe("implementation runs", () => {
         "Linear: [WT-12](https://linear.app/vibegarage/issue/WT-12)",
       ].join("\n\n"),
     );
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("end done after hand_back, with the run done", async () => {
@@ -1004,7 +1007,7 @@ describe("implementation runs", () => {
     await runner.idle();
     expect(hookOutput).toMatchObject({ continue: false });
     expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("open_pr sets the PR URL on the run and on the watch", async () => {
@@ -1035,7 +1038,7 @@ describe("implementation runs", () => {
     await runner.idle();
     expect(fake.watches.setPr).not.toHaveBeenCalled();
     expect(runUpdates()).toContainEqual(["run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" }]);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("open_pr gives the watch a new PR of the branch in place of its old PR", async () => {
@@ -1064,7 +1067,7 @@ describe("implementation runs", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("fail the run when the watch does not take the PR that open_pr opened, and name the PR in the tool result", async () => {
@@ -1087,7 +1090,7 @@ describe("implementation runs", () => {
     const error = "The PR https://github.com/buzdyk/watchtower/pull/9 is open. HTTP 503";
     expect(JSON.stringify(text)).toContain(error);
     expect(runUpdates()).not.toContainEqual(["run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" }]);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID }]);
   });
 
   it("end done when the watch takes the PR and the write to the run fails, and name the PR in the tool result", async () => {
@@ -1107,7 +1110,7 @@ describe("implementation runs", () => {
     await runner.idle();
     expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" });
     expect(JSON.stringify(text)).toContain("The PR https://github.com/buzdyk/watchtower/pull/9 is open. HTTP 503");
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("fail the run when the agent ends without a PR, and keep the issue in In Progress", async () => {
@@ -1120,7 +1123,7 @@ describe("implementation runs", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.runs.get).toHaveBeenCalledWith("run1");
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
     expect(linear.setStatus.mock.calls).toEqual([["WT-12", "In Progress"]]);
   });
 
@@ -1134,7 +1137,7 @@ describe("implementation runs", () => {
     fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl: "https://github.com/buzdyk/watchtower/pull/9" }));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
   });
 
   it("fail the run with the error of the last open_pr call", async () => {
@@ -1148,7 +1151,7 @@ describe("implementation runs", () => {
     github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected", runner: RUNNER_ID }]);
     expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Review");
   });
 
@@ -1164,7 +1167,7 @@ describe("implementation runs", () => {
     github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("fail the run with the push error when a later open_pr call fails after the first one opened the PR", async () => {
@@ -1192,7 +1195,7 @@ describe("implementation runs", () => {
     await runner.claim();
     await runner.idle();
     expect(github.push).toHaveBeenCalledTimes(2);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected", runner: RUNNER_ID }]);
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
@@ -1209,7 +1212,7 @@ describe("implementation runs", () => {
     github.push.mockRejectedValueOnce(new Error("git push failed: rejected"));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("end done when a later open_pr pushes to the PR of the run and the read of the watch fails", async () => {
@@ -1232,7 +1235,7 @@ describe("implementation runs", () => {
     await runner.claim();
     await runner.idle();
     expect(github.push).toHaveBeenCalledTimes(2);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("end done when a later open_pr pushes to the branch of the run's PR and gh fails", async () => {
@@ -1252,7 +1255,7 @@ describe("implementation runs", () => {
     await runner.idle();
     expect(github.push).toHaveBeenCalledTimes(2);
     expect(github.openDraftPr).toHaveBeenCalledTimes(2);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("fail the run when open_pr opens a PR other than the PR of the run and the write to the watch fails", async () => {
@@ -1268,7 +1271,7 @@ describe("implementation runs", () => {
     await runner.claim();
     await runner.idle();
     const error = "The PR https://github.com/buzdyk/watchtower/pull/9 is open. HTTP 503";
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID }]);
   });
 
   it("fail a chat turn on a done run with a PR when its open_pr push fails", async () => {
@@ -1295,7 +1298,7 @@ describe("implementation runs", () => {
     await runner.poll();
     await runner.idle();
     expect(github.push).toHaveBeenCalledTimes(1);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected", runner: RUNNER_ID }]);
   });
 
   it("end done when the PR opens and the move to In Review fails", async () => {
@@ -1303,7 +1306,7 @@ describe("implementation runs", () => {
     linear.setStatus.mockResolvedValueOnce("2026-10-22T09:00:00.000Z").mockRejectedValueOnce(new Error("Linear 500"));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("end done after a resume when an earlier turn opened the PR", async () => {
@@ -1320,7 +1323,7 @@ describe("implementation runs", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("fail the run with the read error when the run cannot be read at the end", async () => {
@@ -1335,7 +1338,7 @@ describe("implementation runs", () => {
     await runner.idle();
     expect(runUpdates().at(-1)).toEqual([
       "run1",
-      { status: "failed", error: "The agent ended, and the runner could not read the PR of the run: HTTP 503" },
+      { status: "failed", error: "The agent ended, and the runner could not read the PR of the run: HTTP 503", runner: RUNNER_ID },
     ]);
   });
 
@@ -1354,7 +1357,7 @@ describe("implementation runs", () => {
     await runner.idle();
     // Only the read of the run to resume. No read of its PR.
     expect(fake.runs.get).toHaveBeenCalledTimes(1);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(calls[0]!.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
   });
 
@@ -1463,7 +1466,7 @@ describe("implementation runs", () => {
       "run1",
       { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "failed", error: "The agent ended without a PR." } },
     ]);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
   });
 
   it("leave a failed run failed, with its earlier error, after a chat turn that fails, and tell the user in the chat and the log", async () => {
@@ -1484,7 +1487,7 @@ describe("implementation runs", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
     expect(fake.runs.addMessage).toHaveBeenCalledTimes(1);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded [redacted]." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(logs).toEqual(["turn of run run1: Error: overloaded [redacted]. The run stays failed with its earlier error."]);
@@ -1512,7 +1515,7 @@ describe("implementation runs", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "runner-restarted", refId: "run1" })]);
     await runner.poll();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(logs).toEqual(["turn of run run1: Error: overloaded. The run stays failed with its earlier error."]);
   });
@@ -1535,7 +1538,7 @@ describe("implementation runs", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
     expect(fake.runs.addMessage.mock.calls).toEqual([
       ["run1", { text: "Because X.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS }],
       ["run1", { text: "The turn of the agent failed: Error: overloaded [redacted]." }, { timeoutMs: POST_TIMEOUT_MS }],
@@ -1572,7 +1575,7 @@ describe("implementation runs", () => {
         "run1",
         { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "failed", error: "The agent ended without a PR." } },
       ],
-      ["run1", { status: "waiting" }],
+      ["run1", { status: "waiting", runner: RUNNER_ID }],
     ]);
     expect(fake.runs.addMessage).not.toHaveBeenCalledWith("run1", expect.objectContaining({ text: expect.stringMatching(/could not reply/) }));
   });
@@ -1593,7 +1596,7 @@ describe("implementation runs", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("fail the run on a chat turn whose open_pr fails", async () => {
@@ -1611,7 +1614,7 @@ describe("implementation runs", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected", runner: RUNNER_ID }]);
   });
 
   it("get the issue tools again after a restart, from the run", async () => {
@@ -1654,7 +1657,7 @@ describe("handoff runs that the runner queues", () => {
     fake.runs.create.mockResolvedValueOnce(run({ id: "run9", kind: "handoff", status: "queued" }));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
     // The done of the dev run comes before the queue: the API refuses a run while another run is active.
     expect(fake.runs.update.mock.invocationCallOrder.at(-1)!).toBeLessThan(fake.runs.create.mock.invocationCallOrder[0]!);
@@ -1681,7 +1684,7 @@ describe("handoff runs that the runner queues", () => {
     });
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }]]);
   });
 
@@ -1714,7 +1717,7 @@ describe("handoff runs that the runner queues", () => {
     );
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(queued(fake)).toHaveLength(1);
 
     afterDev(fake, [mergeEnded()]);
@@ -1723,7 +1726,7 @@ describe("handoff runs that the runner queues", () => {
     fake.runs.create.mockResolvedValueOnce(run({ id: "run9", kind: "handoff", status: "queued" }));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run2", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run2", { status: "done", runner: RUNNER_ID }]);
     expect(queued(fake)).toEqual([[{ watchId: "w1", kind: "handoff" }], [{ watchId: "w1", kind: "handoff" }]]);
     // The done of the merge run comes before the queue.
     expect(fake.runs.update.mock.invocationCallOrder.at(-1)!).toBeLessThan(fake.runs.create.mock.invocationCallOrder.at(-1)!);
@@ -1738,7 +1741,7 @@ describe("handoff runs that the runner queues", () => {
     ]);
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done", runner: RUNNER_ID }]);
     expect(queued(fake)).toEqual([]);
   });
 
@@ -1750,7 +1753,7 @@ describe("handoff runs that the runner queues", () => {
     ]);
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done", runner: RUNNER_ID }]);
     expect(queued(fake)).toEqual([]);
   });
 
@@ -1763,7 +1766,7 @@ describe("handoff runs that the runner queues", () => {
     ]);
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done", runner: RUNNER_ID }]);
     expect(queued(fake)).toEqual([]);
   });
 
@@ -1780,7 +1783,7 @@ describe("handoff runs that the runner queues", () => {
     );
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run2", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run2", { status: "done", runner: RUNNER_ID }]);
     expect(queued(fake)).toEqual([]);
   });
 
@@ -1793,7 +1796,7 @@ describe("handoff runs that the runner queues", () => {
     ]);
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run3", { status: "done", runner: RUNNER_ID }]);
     expect(queued(fake)).toEqual([]);
   });
 
@@ -1802,7 +1805,7 @@ describe("handoff runs that the runner queues", () => {
     afterDev(fake, [mergeEnded()]);
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run2", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run2", { status: "done", runner: RUNNER_ID }]);
     expect(queued(fake)).toEqual([]);
   });
 
@@ -1816,7 +1819,7 @@ describe("handoff runs that the runner queues", () => {
       github.prState.mockResolvedValue(state);
       await runner.claim();
       await runner.idle();
-      expect(runUpdates().at(-1)).toEqual(["run2", { status: "done" }]);
+      expect(runUpdates().at(-1)).toEqual(["run2", { status: "done", runner: RUNNER_ID }]);
       expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
       expect(queued(fake)).toEqual([]);
     }
@@ -1829,7 +1832,7 @@ describe("handoff runs that the runner queues", () => {
     github.prState.mockRejectedValue(new Error("gh pr failed: HTTP 502"));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run2", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run2", { status: "done", runner: RUNNER_ID }]);
     expect(queued(fake)).toEqual([]);
     expect(lines).toContain(`queue a handoff after run run2: the state of ${prUrl}: gh pr failed: HTTP 502`);
   });
@@ -1847,7 +1850,7 @@ describe("handoff runs that the runner queues", () => {
       );
       await runner.claim();
       await runner.idle();
-      expect(runUpdates().at(-1)).toEqual(["run2", { status: "done" }]);
+      expect(runUpdates().at(-1)).toEqual(["run2", { status: "done", runner: RUNNER_ID }]);
       expect(queued(fake)).toEqual([]);
     }
   });
@@ -1877,7 +1880,7 @@ describe("handoff runs that the runner queues", () => {
     });
     await runner.claim();
     await runner.idle();
-    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done" });
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
@@ -1886,7 +1889,7 @@ describe("handoff runs that the runner queues", () => {
     afterDev(fake);
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
@@ -1902,7 +1905,7 @@ describe("handoff runs that the runner queues", () => {
     fake.runs.get.mockResolvedValue(run({ prUrl: null }));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR." }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
@@ -1962,7 +1965,7 @@ describe("handoff runs that the runner queues", () => {
     fake.watches.get.mockResolvedValue(watchWithRuns({ runs: [run({ kind: "implementation", status: "done" })] }));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
@@ -1980,7 +1983,7 @@ describe("handoff runs that the runner queues", () => {
     );
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
@@ -1998,7 +2001,7 @@ describe("handoff runs that the runner queues", () => {
     afterDev(fake);
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(queued(fake)).toEqual([]);
   });
 
@@ -2011,7 +2014,7 @@ describe("handoff runs that the runner queues", () => {
     );
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
@@ -2030,7 +2033,7 @@ describe("handoff runs that the runner queues", () => {
       fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
       await runner.poll();
       await runner.idle();
-      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
       expect(fake.runs.create).not.toHaveBeenCalled();
     }
   });
@@ -2051,7 +2054,7 @@ describe("handoff runs that the runner queues", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
@@ -2072,7 +2075,7 @@ describe("handoff runs that the runner queues", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
@@ -2155,7 +2158,7 @@ describe("handoff runs that the runner queues", () => {
       fake.runs.create.mockRejectedValueOnce(new ApiRequestError(409, { error: refusal }));
       await runner.claim();
       await runner.idle();
-      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+      expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
       expect(queued(fake)).toHaveLength(1);
       const handoffLines = lines.filter((l) => l.includes("handoff"));
       expect(handoffLines).toHaveLength(1);
@@ -2191,7 +2194,7 @@ describe("handoff runs", () => {
     expect(calls[0]!.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
     expect(runUpdates()[0]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }]);
     // The agent ends: the run is done, and the issue stays In Review.
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(linear.setStatus).not.toHaveBeenCalled();
     expect(fake.runs.get).not.toHaveBeenCalled();
     expect(fake.watches.setPr).not.toHaveBeenCalled();
@@ -2206,7 +2209,7 @@ describe("handoff runs", () => {
     await runner.claim();
     await runner.idle();
     expect(calls[0]!.prompt).toBe("/handoff-pr 9");
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("fetch origin in the worktree of the issue before the agent starts", async () => {
@@ -2228,7 +2231,7 @@ describe("handoff runs", () => {
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "git fetch failed: fatal: unable to access" }]]);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "git fetch failed: fatal: unable to access", runner: RUNNER_ID }]]);
   });
 
   it("give a watch with no PR the open PR of the branch, and work on it", async () => {
@@ -2262,6 +2265,7 @@ describe("handoff runs", () => {
         {
           status: "failed",
           error: `The open PR of greg/wt-12-store-the-runs changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11.`,
+          runner: RUNNER_ID,
         },
       ],
     ]);
@@ -2284,7 +2288,7 @@ describe("handoff runs", () => {
     expect(calls[0]!.prompt).toBe("/handoff-pr 9");
     expect(github.setPrBody).toHaveBeenCalledWith(expect.objectContaining({ url: prUrl }));
     expect(fake.watches.setPr).not.toHaveBeenCalled();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("fail when the branch has no open PR, and start no agent", async () => {
@@ -2294,7 +2298,7 @@ describe("handoff runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(runUpdates()).toEqual([
-      ["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR." }],
+      ["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR.", runner: RUNNER_ID }],
     ]);
   });
 
@@ -2308,7 +2312,7 @@ describe("handoff runs", () => {
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "gh pr view failed: bad token [redacted]" }]]);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "gh pr view failed: bad token [redacted]", runner: RUNNER_ID }]]);
   });
 
   it("fail in a watch without an issue", async () => {
@@ -2316,7 +2320,7 @@ describe("handoff runs", () => {
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "A handoff run needs a watch with an issue." }]]);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "A handoff run needs a watch with an issue.", runner: RUNNER_ID }]]);
   });
 
   it("get Agent, Skill, only the skills of /handoff-pr, the runner tools, no open_pr and no hand_back", async () => {
@@ -2429,7 +2433,7 @@ describe("handoff runs", () => {
     expect(options.resume).toBe("sdk-1");
     expect(options.cwd).toBe("/wt");
     expect(options.allowedTools).toContain("mcp__watchtower__update_pr");
-    expect(second.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(second.runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   // A resume of a stored handoff run in a watch with the PR, on an answer or on a chat message.
@@ -2448,7 +2452,7 @@ describe("handoff runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).toHaveBeenCalled();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "A handoff run has no branch." }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "A handoff run has no branch.", runner: RUNNER_ID }]);
   });
 
   it("resume a handoff run on the PR of the watch, checked again", async () => {
@@ -2484,7 +2488,7 @@ describe("handoff runs", () => {
     await runner.idle();
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/wt", branch: "greg/wt-12" });
     expect(calls).toHaveLength(0);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "greg/wt-12 has no open PR." }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "greg/wt-12 has no open PR.", runner: RUNNER_ID }]);
   });
 
   it("fail a resume of a handoff run whose branch has another open PR, and start no agent", async () => {
@@ -2495,7 +2499,7 @@ describe("handoff runs", () => {
     expect(calls).toHaveLength(0);
     expect(runUpdates().at(-1)).toEqual([
       "run1",
-      { status: "failed", error: expect.stringContaining(`changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11`) },
+      { status: "failed", error: expect.stringContaining(`changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11`), runner: RUNNER_ID },
     ]);
   });
 
@@ -2505,7 +2509,7 @@ describe("handoff runs", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "gh pr view failed: HTTP 401: Bad credentials" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "gh pr view failed: HTTP 401: Bad credentials", runner: RUNNER_ID }]);
   });
 
   it("leave a done handoff run done after a chat message when its PR merged, and tell the user in the chat", async () => {
@@ -2516,7 +2520,7 @@ describe("handoff runs", () => {
     expect(calls).toHaveLength(0);
     expect(fake.wakeups.ack).toHaveBeenCalled();
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." }, { timeoutMs: POST_TIMEOUT_MS });
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("keep a waiting handoff run waiting after a chat message when its PR merged", async () => {
@@ -2531,7 +2535,7 @@ describe("handoff runs", () => {
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: greg/wt-12 has no open PR. It still waits for your answer.",
     }, { timeoutMs: POST_TIMEOUT_MS });
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting", runner: RUNNER_ID }]);
   });
 
   it("leave a failed handoff run failed, with its earlier error, after a chat turn", async () => {
@@ -2542,7 +2546,7 @@ describe("handoff runs", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(1);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected", runner: RUNNER_ID }]);
   });
 
   it("leave a failed handoff run failed, with its earlier error, after a chat message when its PR merged, and tell the user in the chat", async () => {
@@ -2555,7 +2559,7 @@ describe("handoff runs", () => {
     await runner.idle();
     expect(calls).toHaveLength(0);
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: greg/wt-12 has no open PR." }, { timeoutMs: POST_TIMEOUT_MS });
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected", runner: RUNNER_ID }]);
   });
 
   it("record a decision for an item that takes its recommendation, and go on", async () => {
@@ -2579,7 +2583,7 @@ describe("handoff runs", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.questions.record).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1", pick: "b" }));
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 });
 
@@ -2614,7 +2618,7 @@ describe("merge runs", () => {
     expect(github.head).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", ref: "origin/main" });
     expect(github.head.mock.invocationCallOrder[0]).toBeGreaterThan(github.fetch.mock.invocationCallOrder[1]!);
     // The agent ends: the run is done, and the issue keeps its status.
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
@@ -2732,6 +2736,7 @@ describe("merge runs", () => {
         {
           status: "failed",
           error: `The open PR of greg/wt-12-store-the-runs changed from ${prUrl} to https://github.com/buzdyk/watchtower/pull/11.`,
+          runner: RUNNER_ID,
         },
       ],
     ]);
@@ -2745,7 +2750,7 @@ describe("merge runs", () => {
     expect(calls).toHaveLength(0);
     // Only the fetch in the root before make worktree.
     expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR." }]]);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR.", runner: RUNNER_ID }]]);
   });
 
   it("fail a merge run on a PR whose base is not main, before the fetch in the worktree and the agent", async () => {
@@ -2763,6 +2768,7 @@ describe("merge runs", () => {
         {
           status: "failed",
           error: `The base of ${prUrl} is greg/wt-11, not main. A merge of main would add its commits to the diff.`,
+          runner: RUNNER_ID,
         },
       ],
     ]);
@@ -2781,7 +2787,7 @@ describe("merge runs", () => {
         expect(calls).toHaveLength(0);
         expect(runUpdates().at(-1)).toEqual([
           "run1",
-          { status: "failed", error: `The base of ${prUrl} is main, not develop. A merge of develop would add its commits to the diff.` },
+          { status: "failed", error: `The base of ${prUrl} is main, not develop. A merge of develop would add its commits to the diff.`, runner: RUNNER_ID },
         ]);
       }
     }
@@ -2795,7 +2801,7 @@ describe("merge runs", () => {
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "git fetch failed: fatal: unable to access" }]]);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "git fetch failed: fatal: unable to access", runner: RUNNER_ID }]]);
   });
 
   it("fail in a watch without an issue", async () => {
@@ -2803,7 +2809,7 @@ describe("merge runs", () => {
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "A merge run needs a watch with an issue." }]]);
+    expect(runUpdates()).toEqual([["run1", { status: "failed", error: "A merge run needs a watch with an issue.", runner: RUNNER_ID }]]);
   });
 
   it("fail a resume of a merge run whose branch has no open PR any more, and start no agent", async () => {
@@ -2815,7 +2821,7 @@ describe("merge runs", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR." }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "greg/wt-12-store-the-runs has no open PR.", runner: RUNNER_ID }]);
   });
 
   it("fail a resume of a merge run whose PR now has another base, and start no agent", async () => {
@@ -2829,7 +2835,7 @@ describe("merge runs", () => {
     expect(calls).toHaveLength(0);
     expect(runUpdates().at(-1)).toEqual([
       "run1",
-      { status: "failed", error: `The base of ${prUrl} is greg/wt-11, not main. A merge of main would add its commits to the diff.` },
+      { status: "failed", error: `The base of ${prUrl} is greg/wt-11, not main. A merge of main would add its commits to the diff.` , runner: RUNNER_ID },
     ]);
   });
 
@@ -2841,7 +2847,7 @@ describe("merge runs", () => {
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "A merge run has no branch." }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "A merge run has no branch.", runner: RUNNER_ID }]);
   });
 });
 
@@ -4165,6 +4171,7 @@ describe("the primary checkout", () => {
         {
           status: "failed",
           error: "BASE 'origin/x' is not a commit. (before make worktree, git fetch origin failed: git fetch failed: cannot lock ref [redacted])",
+          runner: RUNNER_ID,
         },
       ],
     ]);
@@ -4848,7 +4855,7 @@ describe("scoping runs", () => {
     expect(runUpdates()).toEqual([
       ["run1", { worktree: null, branch: null }],
       ["run1", { sdkSessionId: "sdk-1" }],
-      ["run1", { status: "waiting" }],
+      ["run1", { status: "waiting", runner: RUNNER_ID }],
     ]);
   });
 
@@ -4974,7 +4981,7 @@ describe("scoping runs", () => {
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(0);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "HTTP 500" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "HTTP 500", runner: RUNNER_ID }]);
   });
 
   it("go on after save_draft, and publish the draft when the turn ends", async () => {
@@ -4997,7 +5004,7 @@ describe("scoping runs", () => {
     expect(fake.drafts.published).not.toHaveBeenCalled();
     expect(linear.setDescription).not.toHaveBeenCalled();
     expect(linear.setStatus).not.toHaveBeenCalled();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting", runner: RUNNER_ID }]);
   });
 
   it("leave the run waiting for the user when the API refuses the publish, and log it", async () => {
@@ -5007,7 +5014,7 @@ describe("scoping runs", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.drafts.complete).toHaveBeenCalledOnce();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting", runner: RUNNER_ID }]);
     expect(logs).toEqual([expect.stringMatching(/^auto-publish WT-12: .*ask the agent for the spec of WT-12 first/)]);
   });
 
@@ -5017,7 +5024,7 @@ describe("scoping runs", () => {
     await message.runner.claim();
     await message.runner.idle();
     expect(message.fake.drafts.complete).not.toHaveBeenCalled();
-    expect(message.runUpdates().at(-1)).toEqual(["run1", { status: "waiting" }]);
+    expect(message.runUpdates().at(-1)).toEqual(["run1", { status: "waiting", runner: RUNNER_ID }]);
 
     const publishing = setup({ found: issue({ status: "Scoping" }) });
     publishing.fake.drafts.get.mockResolvedValue(draft({ publishing: true }));
@@ -5031,7 +5038,7 @@ describe("scoping runs", () => {
     fake.drafts.get.mockResolvedValue(draft({ completedAt: "2026-10-22T10:00:00.000Z" }));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("end a turn done when the draft is out of date, for example when the issue is closed", async () => {
@@ -5040,7 +5047,7 @@ describe("scoping runs", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.drafts.complete).not.toHaveBeenCalled();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("do not publish the draft when the run fails or waits for an answer", async () => {
@@ -5081,7 +5088,7 @@ describe("scoping runs", () => {
     fake.drafts.get.mockRejectedValue(new Error("HTTP 500"));
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "waiting", runner: RUNNER_ID }]);
     expect(logs).toEqual(["read draft WT-12: Error: HTTP 500"]);
   });
 
@@ -5130,7 +5137,7 @@ describe("watches", () => {
     expect(runUpdates()).toEqual([
       ["run1", { worktree: null, branch: null }],
       ["run1", { sdkSessionId: "sdk-1" }],
-      ["run1", { status: "done" }],
+      ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
   });
 
@@ -5209,7 +5216,7 @@ describe("watches", () => {
     await runner.idle();
     expect(fake.runs.heartbeat).not.toHaveBeenCalled();
     expect(runUpdates()).toEqual([
-      ["run1", { status: "failed", error: "An implementation run needs a watch with an issue." }],
+      ["run1", { status: "failed", error: "An implementation run needs a watch with an issue.", runner: RUNNER_ID }],
     ]);
   });
 
@@ -5340,7 +5347,7 @@ describe("Linear access", () => {
     expect(options.mcpServers).not.toHaveProperty("linear");
     expect(options.allowedTools).not.toContain("mcp__linear");
     expect(append(options)).not.toContain("mcp__linear__");
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 });
 
@@ -5374,7 +5381,7 @@ describe("chats", () => {
     expect(runUpdates()).toEqual([
       ["run1", { worktree: null, branch: null }],
       ["run1", { sdkSessionId: "sdk-1" }],
-      ["run1", { status: "done" }],
+      ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
   });
 
@@ -5448,7 +5455,7 @@ describe("chats", () => {
     });
     await runner.claim();
     await runner.idle();
-    expect(runUpdates().filter(([, u]) => "status" in (u as object))).toEqual([["run1", { status: "waiting" }]]);
+    expect(runUpdates().filter(([, u]) => "status" in (u as object))).toEqual([["run1", { status: "waiting", runner: RUNNER_ID }]]);
   });
 
   it("gives the session LINEAR_TOKEN of the runner env, no other secret, and WATCHTOWER_RUN", async () => {
@@ -5611,7 +5618,7 @@ describe("chats", () => {
     expect(s.calls[2]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("And now?")}`);
     expect(linkNotes(s.fake)).toEqual([]);
     expect(lines).toContain("note run1: Error: api down");
-    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     // The note is not in the messages, so the next turn gives the line again.
     await resumeLinked(s);
     expect(s.calls[3]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
@@ -5626,7 +5633,7 @@ describe("chats", () => {
     await resumeLinked(s);
     expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
     expect(lines).toContain("note run1: Error: api down");
-    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     await resumeLinked(s);
     expect(s.calls[2]!.prompt).toMatch(/^This watch is now on WT-7\.\n\n/);
   });
@@ -5685,7 +5692,7 @@ describe("chats", () => {
     expect(s.calls[0]!.prompt).toBe("/adr Chats in the checkout");
     expect(linkNotes(s.fake)).toEqual([["run1", { text: "This watch is now on WT-7." }, { timeoutMs: POST_TIMEOUT_MS }]]);
     expect(seen).toEqual([0, 1]);
-    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("posts the note of a new chat run once when the first turn gets two init messages", async () => {
@@ -5776,7 +5783,7 @@ describe("chats", () => {
     await s.runner.claim();
     await s.runner.idle();
     expect(lines).toContain("note run1: Error: api down");
-    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     await resumeLinked(s);
     expect(s.calls[1]!.prompt).toBe(`This watch is now on WT-7.\n\n${chatReplyPrompt("Go on.")}`);
     expect(linkNotes(s.fake)).toHaveLength(2);
@@ -5902,7 +5909,7 @@ describe("chats", () => {
     await runner.claim();
     await runner.idle();
     expect(notes(fake)).toEqual([]);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it.each(["chat-reply", "question-answered"] as const)("resumes a chat run on a %s in the repo root with the chat options", async (reason) => {
@@ -5942,6 +5949,7 @@ describe("serve on the changes of the store", () => {
     const { fake, client } = fakeClient();
     const stream = fakeChanges();
     const runner = createRunner({
+      lease: TEST_LEASE,
       client,
       query: () => (async function* () {})(),
       linear: fakeLinear(),
@@ -5999,6 +6007,7 @@ describe("serve on the changes of the store", () => {
     const stream = fakeChanges();
     const calls: string[] = [];
     const runner = createRunner({
+      lease: TEST_LEASE,
       client,
       query: () =>
         (async function* () {

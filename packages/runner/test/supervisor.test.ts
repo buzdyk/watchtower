@@ -60,6 +60,8 @@ function fakeOpsQuery(turns: Turn[]) {
 const opsRun = (over: Partial<Run> = {}) =>
   run({ id: "ops1", watchId: "wops", issue: null, kind: "ops", opsAction: "up", status: "running", ...over });
 const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
+// The ID of the supervisor process. The claim, the change to running, the end and the interrupt of a turn carry it.
+const SUPERVISOR_ID = "00000000-0000-4000-8000-0000000000c3";
 
 async function setup(
   turns: Turn[],
@@ -77,6 +79,7 @@ async function setup(
     cwd,
     env: { PATH: "/usr/bin", WATCHTOWER_TOKEN: "s3cret" },
     pid: 4242,
+    id: SUPERVISOR_ID,
     opsTools: q.opsTools,
     log,
     ...(over.now ? { now: over.now } : {}),
@@ -124,7 +127,7 @@ async function askThenAnswer(action: "runner" | "up", key: string, second: Turn)
   expect(s.fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "ops1", recommendation: STOP }));
   // The supervisor sets the run waiting after the turn, and does not end it.
   expect(s.fake.runs.update.mock.calls.filter(([id, u]) => id === "ops1" && "status" in (u as object))).toEqual([
-    ["ops1", { status: "waiting" }],
+    ["ops1", { status: "waiting", runner: SUPERVISOR_ID }],
   ]);
   s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
   s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(key)]));
@@ -148,7 +151,7 @@ describe("the supervisor", () => {
     ]);
     s.fake.runs.claim.mockResolvedValueOnce(opsRun());
     await tickAndWait(s.supervisor);
-    expect(s.fake.runs.claim).toHaveBeenCalledWith({ kind: "ops" });
+    expect(s.fake.runs.claim).toHaveBeenCalledWith({ kind: "ops", runner: SUPERVISOR_ID });
     expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: "I start the stack." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(s.fake.wakeups.pending).toHaveBeenCalledWith({ kind: "ops" });
     const { prompt, options } = s.calls[0]!;
@@ -175,7 +178,7 @@ describe("the supervisor", () => {
     for (const name of OPS_TOOL_NAMES) expect(await pre(name), name).toEqual({});
 
     expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { sdkSessionId: "sdk-ops" });
-    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", { status: "done", summary: "The stack is up.", opsFollowUp: null, error: null });
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", { status: "done", summary: "The stack is up.", opsFollowUp: null, error: null, runner: SUPERVISOR_ID });
     expect(s.fake.runs.addMessage).toHaveBeenLastCalledWith("ops1", { text: "The stack is up." }, { timeoutMs: POST_TIMEOUT_MS });
     expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["make up"]);
     // The supervisor does not end the watch of an ops run: the api ends it with the run (WT-556).
@@ -191,7 +194,7 @@ describe("the supervisor", () => {
         yield result();
       });
       expect(s.calls[1]!.options.resume).toBe("sdk-ops");
-      expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null });
+      expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null, runner: SUPERVISOR_ID });
       expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wk1");
       expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([`make ${action}`]);
     });
@@ -206,6 +209,7 @@ describe("the supervisor", () => {
         summary: "Stopped by the user.",
         opsFollowUp: null,
         error: "Stopped by the user.",
+        runner: SUPERVISOR_ID,
       });
       expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);
     });
@@ -333,6 +337,7 @@ describe("the supervisor", () => {
       status: "failed",
       error: `error_max_turns. ${NO_FINISH}`,
       summary: `error_max_turns. ${NO_FINISH}`,
+      runner: SUPERVISOR_ID,
     });
   });
 
@@ -354,7 +359,7 @@ describe("the supervisor", () => {
     await settled();
     await s.supervisor.stop();
     expect(release).toBeDefined();
-    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED);
+    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED, { runner: SUPERVISOR_ID });
   });
 
   it("waits on a stop for the op_execute in progress, with the heartbeat, then aborts the query and interrupts the run", async () => {
@@ -391,7 +396,7 @@ describe("the supervisor", () => {
     finish();
     await stop;
     expect(aborted).toBe(true);
-    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED);
+    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED, { runner: SUPERVISOR_ID });
   });
 
   it("a stop while start awaits the first heartbeat interrupts the run and runs no command", async () => {
@@ -412,7 +417,7 @@ describe("the supervisor", () => {
     await stop;
     expect(s.calls).toHaveLength(0);
     expect(s.exec.lines()).not.toContain("make up");
-    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED);
+    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED, { runner: SUPERVISOR_ID });
   });
 
   it("a stop while resume changes the run to running interrupts the run, and the answer stays pending", async () => {
@@ -437,7 +442,7 @@ describe("the supervisor", () => {
     expect(s.calls).toHaveLength(0);
     expect(s.exec.lines()).not.toContain("make up");
     expect(s.fake.wakeups.ack).not.toHaveBeenCalled();
-    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED);
+    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED, { runner: SUPERVISOR_ID });
   });
 
   it("interrupts a running ops run with a stale heartbeat, and skips the other kinds", async () => {
@@ -491,7 +496,7 @@ describe("the supervisor", () => {
       expect(s.fake.runs.claim).not.toHaveBeenCalled();
       await tickAndWait(s.supervisor);
       await tickAndWait(s.supervisor);
-      expect(s.fake.runs.claim.mock.calls).toEqual([[{ kind: "ops" }], [{ kind: "ops" }]]);
+      expect(s.fake.runs.claim.mock.calls).toEqual([[{ kind: "ops", runner: SUPERVISOR_ID }], [{ kind: "ops", runner: SUPERVISOR_ID }]]);
       expect(s.calls).toEqual([]);
       expect(s.fake.wakeups.ack).not.toHaveBeenCalled();
       expect(s.fake.runs.update).not.toHaveBeenCalled();
@@ -625,7 +630,7 @@ describe("the supervisor", () => {
     const s = await setup([]);
     s.fake.runs.list.mockRejectedValue(new Error("runs do not parse"));
     await s.supervisor.tick();
-    expect(s.fake.runs.claim).toHaveBeenCalledWith({ kind: "ops" });
+    expect(s.fake.runs.claim).toHaveBeenCalledWith({ kind: "ops", runner: SUPERVISOR_ID });
     expect(s.log).toHaveBeenCalledWith(expect.stringContaining("runs do not parse"));
   });
 
@@ -685,7 +690,7 @@ describe("the supervisor", () => {
     s.fake.runs.get.mockResolvedValue(opsRun({ status: "interrupted", sdkSessionId: null }));
     await tickAndWait(s.supervisor);
     expect(s.calls).toHaveLength(1);
-    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null });
+    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null, runner: SUPERVISOR_ID });
     expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { sdkSessionId: "sdk-new" });
     expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ error: "No Agent SDK session to resume." }));
     expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done" }));

@@ -1,6 +1,13 @@
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, type Client, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING, WAKEUP_NOT_PENDING } from "@watchtower/contract";
+import {
+  ApiRequestError,
+  type Client,
+  RUN_IS_NOT_RUNNING,
+  RUN_IS_RUNNING,
+  RUN_TURN_OF_OTHER_RUNNER,
+  WAKEUP_NOT_PENDING,
+} from "@watchtower/contract";
 import { agentRun, questionInput, scopingWatchWithoutIssue, setup, startRun, syncTodo } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
@@ -653,13 +660,12 @@ describe("runs", () => {
         expect(await turnWakeupOf(db, run.id)).toBe(wakeupId);
       });
 
-      it("gives 400 for a wakeup without the change to running, and for a runner without a wakeup", async () => {
+      it("gives 400 for a wakeup without the change to running", async () => {
         const { call, client } = await setup();
         const { run, wakeupId } = await interruptedRun(client);
         for (const [body, path] of [
           [{ wakeupId }, "wakeupId"],
           [{ status: "done", wakeupId }, "wakeupId"],
-          [{ status: "running", runner: RUNNER }, "runner"],
         ] as const) {
           const res = await call("PATCH", `/runs/${run.id}`, body);
           expect(res.status).toBe(400);
@@ -675,6 +681,126 @@ describe("runs", () => {
       const results = await Promise.all([call("POST", "/runs/claim"), call("POST", "/runs/claim")]);
       expect(results.map((r) => r.status).toSorted()).toEqual([200, 204]);
       expect(results.find((r) => r.status === 200)!.body).toMatchObject({ id: run.id, status: "running" });
+    });
+  });
+
+  // A runner that lost the api can end or interrupt its turn late, after another runner resumed the run. A
+  // call with the runner of the turn goes as before. A call with another runner gets 409 and changes nothing
+  // (WT-589).
+  describe("the runner of the turn", () => {
+    const RUNNER = "00000000-0000-4000-8000-00000000000a";
+    const OTHER_RUNNER = "00000000-0000-4000-8000-00000000000b";
+    const turnRunnerOf = async (db: Awaited<ReturnType<typeof setup>>["db"], runId: string) =>
+      (await db.execute<{ turn_runner: string | null }>(sql`SELECT turn_runner FROM runs WHERE id = ${runId}`)).rows[0]!.turn_runner;
+    // A run that the claim of RUNNER set running.
+    async function claimedRun(client: Client, issue = "WT-1") {
+      const run = await startRun(client, issue);
+      expect(await client.runs.claim({ runner: RUNNER })).toMatchObject({ id: run.id, status: "running" });
+      return run;
+    }
+
+    it("gives the turn of a claim to the runner of the claim", async () => {
+      const { client, db } = await setup();
+      const run = await claimedRun(client);
+      expect(await turnRunnerOf(db, run.id)).toBe(RUNNER);
+      const other = await startRun(client, "WT-2");
+      await client.runs.claim();
+      expect(await turnRunnerOf(db, other.id)).toBeNull();
+    });
+
+    it("gives the turn to the runner of a change to running also without a wakeup", async () => {
+      const { client, db } = await setup();
+      const run = await claimedRun(client);
+      await client.runs.interrupt(run.id, "The runner stopped.", { runner: RUNNER });
+      await client.runs.update(run.id, { status: "running", error: null, runner: OTHER_RUNNER });
+      expect(await turnRunnerOf(db, run.id)).toBe(OTHER_RUNNER);
+    });
+
+    it("interrupts the run on an interrupt with the runner of the turn", async () => {
+      const { client } = await setup();
+      const run = await claimedRun(client);
+      expect(await client.runs.interrupt(run.id, "The runner stopped.", { runner: RUNNER })).toMatchObject({ status: "interrupted" });
+      expect((await client.wakeups.pending()).filter((w) => w.runId === run.id)).toHaveLength(1);
+    });
+
+    it("gives 409 RUN_TURN_OF_OTHER_RUNNER on an interrupt with another runner, and changes nothing", async () => {
+      const { call, client } = await setup();
+      const run = await claimedRun(client);
+      const before = await client.runs.get(run.id);
+      for (const body of [{ reason: "The runner stopped.", runner: OTHER_RUNNER }, { reason: "Usage limit.", resumeAt: "2026-10-20T10:00:00.000Z", runner: OTHER_RUNNER }]) {
+        expect(await call("POST", `/runs/${run.id}/interrupt`, body)).toEqual({ status: 409, body: { error: RUN_TURN_OF_OTHER_RUNNER } });
+      }
+      expect(await client.runs.get(run.id)).toEqual(before);
+      expect((await client.wakeups.pending()).filter((w) => w.runId === run.id)).toEqual([]);
+    });
+
+    // The heartbeat check interrupts a stale turn of another runner, so it sends no runner.
+    it("interrupts the run on an interrupt with no runner, whatever the runner of the turn", async () => {
+      const { client } = await setup();
+      const run = await claimedRun(client);
+      expect(await client.runs.interrupt(run.id, "No heartbeat.")).toMatchObject({ status: "interrupted" });
+    });
+
+    it("ends the turn on a change to waiting, done or failed with the runner of the turn", async () => {
+      const { client } = await setup();
+      for (const [issue, update] of [
+        ["WT-1", { status: "waiting" }],
+        ["WT-2", { status: "done" }],
+        ["WT-3", { status: "failed", error: "x" }],
+      ] as const) {
+        const run = await claimedRun(client, issue);
+        expect(await client.runs.update(run.id, { ...update, runner: RUNNER })).toMatchObject({ status: update.status });
+      }
+    });
+
+    it("gives 409 RUN_TURN_OF_OTHER_RUNNER on a change to waiting, done or failed with another runner, and changes nothing", async () => {
+      const { call, client, db } = await setup();
+      for (const [issue, update] of [
+        ["WT-1", { status: "waiting" }],
+        ["WT-2", { status: "done" }],
+        ["WT-3", { status: "failed", error: "x" }],
+      ] as const) {
+        const run = await claimedRun(client, issue);
+        const before = await client.runs.get(run.id);
+        const res = await call("PATCH", `/runs/${run.id}`, { ...update, worktree: "/w", runner: OTHER_RUNNER });
+        expect(res).toEqual({ status: 409, body: { error: RUN_TURN_OF_OTHER_RUNNER } });
+        expect(await client.runs.get(run.id)).toEqual(before);
+        expect(await turnRunnerOf(db, run.id)).toBe(RUNNER);
+      }
+    });
+
+    // The user, the put back after a stop before the turn, and the other callers send no runner.
+    it("ends the turn on a change with no runner, whatever the runner of the turn", async () => {
+      const { client } = await setup();
+      const done = await claimedRun(client, "WT-1");
+      expect(await client.runs.update(done.id, { status: "done" })).toMatchObject({ status: "done" });
+      const waiting = await claimedRun(client, "WT-2");
+      expect(await client.runs.update(waiting.id, { status: "waiting" })).toMatchObject({ status: "waiting" });
+    });
+
+    it("checks no runner on a run with no runner of its turn", async () => {
+      const { client, db } = await setup();
+      const interrupted = await agentRun(client, "WT-1");
+      expect(await turnRunnerOf(db, interrupted.id)).toBeNull();
+      expect(await client.runs.interrupt(interrupted.id, "The runner stopped.", { runner: OTHER_RUNNER })).toMatchObject({
+        status: "interrupted",
+      });
+      for (const [issue, update] of [
+        ["WT-2", { status: "waiting" }],
+        ["WT-3", { status: "done" }],
+        ["WT-4", { status: "failed", error: "x" }],
+      ] as const) {
+        const run = await agentRun(client, issue);
+        expect(await client.runs.update(run.id, { ...update, runner: OTHER_RUNNER })).toMatchObject({ status: update.status });
+      }
+    });
+
+    it("keeps the other checks of the interrupt before the runner check", async () => {
+      const { call, client } = await setup();
+      const run = await claimedRun(client);
+      await client.runs.update(run.id, { status: "done", runner: RUNNER });
+      const res = await call("POST", `/runs/${run.id}/interrupt`, { reason: "The runner stopped.", runner: OTHER_RUNNER });
+      expect(res).toEqual({ status: 409, body: { error: "only a running run can be interrupted; the run is done" } });
     });
   });
 

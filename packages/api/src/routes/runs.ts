@@ -14,6 +14,7 @@ import {
   Run,
   RUN_IS_NOT_RUNNING,
   RUN_IS_RUNNING,
+  RUN_TURN_OF_OTHER_RUNNER,
   UpdateRun,
   WAKEUP_NOT_PENDING,
   type Activity,
@@ -52,6 +53,16 @@ const turnGate = (status: RunRow["status"] | undefined) =>
 
 const isEnded = (status: RunRow["status"]) => status === "done" || status === "failed";
 
+// Throws 409 RUN_TURN_OF_OTHER_RUNNER when the call carries a runner and the turn of the run is of another
+// runner: a late end or interrupt of a turn that the api gave to another runner since then (WT-589). A call
+// with no runner, or a run with no runner of its turn, gets no check.
+function requireTurnRunner(run: RunRow, runner: string | undefined) {
+  if (runner !== undefined && run.turnRunner !== null && run.turnRunner !== runner) throw conflict(RUN_TURN_OF_OTHER_RUNNER);
+}
+
+// The statuses that end a turn. A change to one of them with a runner checks the runner of the turn.
+const turnEnds: ReadonlySet<RunRow["status"]> = new Set(["waiting", "done", "failed"]);
+
 // An ops run ends its watch in the write that ends the run. A done watch keeps its doneAt. An
 // interrupted ops run keeps its watch open. The checks of Mark done (doneBlocker) also apply: when a check
 // fails, for example when a user message waits, the watch stays open, and the end of the next turn ends it.
@@ -81,7 +92,7 @@ export async function endOpsWatchAfterAck(tx: Store, wakeup: { runId: string; cr
 
 // The run with its last stack report, or with null when the run has no report.
 // Only an ops run has a summary and a follow-up. An old row of another kind can have a summary: the API drops it.
-// Run does not show turnWakeupId and turnRunner: only the change to running reads them.
+// Run does not show turnWakeupId and turnRunner: only the change to running and the runner checks read them.
 export function toRun({ run: { turnWakeupId: _wakeup, turnRunner: _runner, ...row }, stack }: { run: RunRow; stack: StackRow | null }): Run {
   const run = row.kind === "ops" ? row : { ...row, summary: null, opsFollowUp: null };
   if (!stack) return { ...run, stack: null };
@@ -284,9 +295,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     })
     // The write lock comes before the select of the oldest queued run, so two claims never get the same run.
     // The WHERE also checks that the run is still queued, as a second check on the claim. A held run waits for
-    // its blockers: the claim skips it until the runner clears heldBy.
+    // its blockers: the claim skips it until the runner clears heldBy. The claim gives the turn to the runner of
+    // the query.
     .post("/claim", async (c) => {
-      const { kind } = validate(ClaimQuery, c.req.query());
+      const { kind, runner = null } = validate(ClaimQuery, c.req.query());
       const run = await db.write(async (tx) => {
         const at = now();
         const oldest = tx
@@ -297,7 +309,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           .limit(1);
         const [row] = await tx
           .update(runs)
-          .set({ status: "running", claimedAt: at, updatedAt: at })
+          .set({ status: "running", claimedAt: at, updatedAt: at, turnWakeupId: null, turnRunner: runner })
           .where(and(eq(runs.id, oldest), eq(runs.status, "queued")))
           .returning(fields(runs));
         return row && withStack(tx, row);
@@ -310,6 +322,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       const input = await readBody(c, UpdateRun);
       const run = await db.write(async (tx): Promise<Run> => {
         const run = await requireRun(tx, c.req.param("id"));
+        if (input.status && turnEnds.has(input.status)) requireTurnRunner(run, input.runner);
         const { wakeupId, runner = null } = input;
         // The change to running with a wakeup is the lock of the turn of that wakeup: a runner that read the
         // wakeup before another runner ended its turn gets 409. The global write lock (ADR 0014) keeps the
@@ -350,8 +363,11 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const set = run.kind === "ops" ? { ...other, summary, opsFollowUp } : other;
         const at = now();
         const turn = input.status === "running" ? { lastHeartbeatAt: at, chatBefore } : {};
-        // A change of status here sets turnWakeupId and turnRunner: those of a change to running, else null.
-        const turnWakeup = input.status ? { turnWakeupId: wakeupId ?? null, turnRunner: wakeupId ? runner : null } : {};
+        // A change of status here sets turnWakeupId and turnRunner: those of a change to running, else null. A change
+        // to running without a wakeup also sets the runner, for example the supervisor.
+        const turnWakeup = input.status
+          ? { turnWakeupId: wakeupId ?? null, turnRunner: input.status === "running" ? runner : null }
+          : {};
         // Only a queued run is held. A run that goes back to the queue waits for a new claim.
         const queue = input.status === "queued" ? { claimedAt: null } : input.status ? { heldBy: [] } : {};
         // The hold check of the runner reads the queue before it writes heldBy. A run that left the queue since
@@ -381,12 +397,13 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // poll resumes it, or it fails after INTERRUPT_LIMIT interrupts in a row, so that a run that stops the
     // runner each time does not loop.
     // With resumeAt, the turn ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the
-    // limit does not count it.
+    // limit does not count it. With a runner, 409 RUN_TURN_OF_OTHER_RUNNER when the turn is of another runner.
     .post("/:id/interrupt", async (c) => {
-      const { reason, resumeAt } = await readBody(c, InterruptRun);
+      const { reason, resumeAt, runner } = await readBody(c, InterruptRun);
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
         if (run.status !== "running") throw conflict(`only a running run can be interrupted; the run is ${run.status}`);
+        requireTurnRunner(run, runner);
         if (!resumeAt && (await interruptsInARow(tx, run.id)) >= INTERRUPT_LIMIT) {
           const error = `Interrupted ${INTERRUPT_LIMIT} times in a row.`;
           const [row] = await tx
