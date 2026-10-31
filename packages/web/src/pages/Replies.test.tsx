@@ -76,7 +76,7 @@ describe("replies panel", () => {
     expect(client.replies.update).not.toHaveBeenCalled();
   });
 
-  it("closes an open edit when the round goes to sending", async () => {
+  it("closes an open edit when the round goes to sending, and does not open it again when the send fails", async () => {
     const user = userEvent.setup();
     let round = replyRound();
     const { panel } = await show(round, { replyRounds: async () => [round] });
@@ -88,6 +88,12 @@ describe("replies panel", () => {
     expect(await panel.findByText("sending")).toBeInTheDocument();
     expect(panel.queryByRole("textbox")).not.toBeInTheDocument();
     expect(panel.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    // The send fails: the round is open again, and the old edit does not come back.
+    round = replyRound({ status: "failed", error: "The PR moved." });
+    await act(async () => changes.change("reply_rounds"));
+    expect(await panel.findByText("failed")).toBeInTheDocument();
+    expect(panel.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(panel.getByRole("button", { name: "Send" })).toBeEnabled();
   });
 
   it("gives the focus back to the Edit button of the card after Save and after Cancel", async () => {
