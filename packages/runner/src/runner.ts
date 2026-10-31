@@ -2731,12 +2731,11 @@ export function createRunner({
     }
   }
 
-  // Each tick takes or renews the lease first, and works only when this runner holds it. A tick after
-  // LEASE_RENEW_MS at most, and a renew each LEASE_RENEW_MS during the work of a tick (renewDuring), so that the
-  // lease of this runner stays. The work of a tick runs on a wake, or when pollMs passed since the last work. A
-  // wake during a tick starts the next tick at once, so a change that comes after the reads of the tick is not
-  // lost. It ends on the signal, or when another runner took the lease: then
-  // the stream ends too, and the caller stops this runner as on SIGTERM.
+  // Each tick takes or renews the lease first, and works only when this runner holds it. A tick comes each
+  // LEASE_RENEW_MS at most, and renewDuring renews during the work. The work runs on a wake, or when pollMs passed
+  // since the last work. A wake during a tick starts the next tick at once, so no change after the reads is lost.
+  // It ends on the signal, or when another runner took the lease: then the stream ends too, and the caller stops
+  // this runner as on SIGTERM.
   async function serve(signal: AbortSignal): Promise<ServeEnd> {
     const waker = createWaker();
     const lost = new AbortController();
