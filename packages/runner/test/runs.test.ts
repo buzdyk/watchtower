@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, type InProgressWatch, Run, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, type InProgressWatch, type ReplyRound, type ReplyRoundStatus, Run, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
@@ -3099,6 +3099,42 @@ describe("merge runs that the runner queues", () => {
     later();
     await runner.queueMerges();
     expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
+  });
+
+  // A reply round of an answer run of the watch, newest first.
+  const round = (status: ReplyRoundStatus): ReplyRound => ({
+    id: "round1",
+    watchId: "w1",
+    runId: "run2",
+    repo: "buzdyk/watchtower",
+    pr: 9,
+    headSha: older,
+    pushSha: "c".repeat(40),
+    status,
+    error: status === "failed" ? "GitHub said 502" : null,
+    replies: [],
+    createdAt: run().createdAt,
+  });
+
+  it("a watch with a draft reply round gets no merge run, nor with a failed or sending round", async () => {
+    for (const status of ["draft", "failed", "sending"] as const) {
+      const { fake, runner } = behind([watchRow({ latestRun: run({ kind: "answer", status: "done", branch }) })]);
+      await runsOf(fake, [run({ id: "run2", kind: "answer", status: "done" })]);
+      fake.watches.replyRounds.mockResolvedValue([round(status), round("sent")]);
+      await runner.queueMerges();
+      expect(fake.watches.replyRounds).toHaveBeenCalledWith("w1");
+      expect(fake.runs.create).not.toHaveBeenCalled();
+    }
+  });
+
+  it("a watch whose newest reply round is sent or superseded gets a merge run", async () => {
+    for (const status of ["sent", "superseded"] as const) {
+      const { fake, runner } = behind([watchRow({ latestRun: run({ kind: "answer", status: "done", branch }) })]);
+      await runsOf(fake, [run({ id: "run2", kind: "answer", status: "done" })]);
+      fake.watches.replyRounds.mockResolvedValue([round(status), round("draft")]);
+      await runner.queueMerges();
+      expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
+    }
   });
 
   it("queue no merge run in a chat with an issue and a PR, also when the PR has conflicts", async () => {

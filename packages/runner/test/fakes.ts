@@ -8,6 +8,7 @@ import type {
   CreateSightingHint,
   DraftDoc,
   Extraction,
+  ReplyRound,
   ExtractionHint,
   FailPublish,
   Finding,
@@ -492,6 +493,8 @@ export function fakeClient() {
       done: vi.fn(async (id: string) => ({ id, issue: "WT-12", createdAt: now, doneAt: now, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null })),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
       extractions: vi.fn(async (_watchId: string): Promise<Extraction[]> => []),
+      // Newest first.
+      replyRounds: vi.fn(async (_watchId: string): Promise<ReplyRound[]> => []),
       suggest: vi.fn(
         async (watchId: string, input: { runId: string; items: Suggestion["items"] }): Promise<Suggestion> => ({
           id: "s1",

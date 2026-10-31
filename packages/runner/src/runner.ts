@@ -18,6 +18,7 @@ import {
   isUnfiledBlock,
   type MessageSubagent,
   type Question,
+  type ReplyRoundStatus,
   type ReportDisk,
   type Run,
   type ScopingDraft,
@@ -287,6 +288,9 @@ const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
 // An answer run has the tools of a handoff run, and only the skills of /answer-pr (ADR 0021).
 const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
+// The statuses of a reply round whose fix commits are not on origin yet. A sent or superseded round lets a merge
+// run go on.
+const UNSENT_ROUNDS: readonly ReplyRoundStatus[] = ["draft", "sending", "failed"];
 // The lines at the end of the output of make prune that the log keeps.
 const PRUNE_LOG_LINES = 10;
 // A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list is a second guard on the tools list.
@@ -2433,6 +2437,12 @@ export function createRunner({
     if (noOpenPr.get(issue)?.commits === commits || noConflicts.get(issue) === commits) return false;
     const { runs } = await client.watches.get(w.id);
     if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
+    // The fix commits of an answer run stay local until the user sends its round (ADR 0021). A merge run pushes
+    // them, so it waits while the newest round is a draft, sends or failed. Only an answer run saves a round.
+    if (runs.some((r) => r.kind === "answer")) {
+      const [round] = await client.watches.replyRounds(w.id);
+      if (round && UNSENT_ROUNDS.includes(round.status)) return false;
+    }
     // A merge with no conflicts can wait for the user: "Merge main" on the watch page, or a handoff run.
     if (mergeMain === "conflicts" && !(await github.conflicts({ cwd: root, branch, base: prBase }))) {
       noConflicts.set(issue, commits);
