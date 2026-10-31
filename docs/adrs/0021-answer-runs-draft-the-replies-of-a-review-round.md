@@ -57,6 +57,10 @@ reads, edits and sends a round from the watch.
   and resolves each thread whose reply has resolve. The runner keeps the GitHub token for that
   write. After each post, the runner tells the api, and the api records the reply as posted. Thus a
   runner that stops before the end of a send does not post a reply two times.
+- A failed post, push, check or resolve fails the round, and the posted replies stay posted. A
+  failed resolve fails the round also when no reply is left to post. A new Send posts only the
+  replies that are not posted, and resolves the threads of the posted replies again. Thus the api
+  and the Replies panel let a failed round go again when a posted reply has resolve.
 
 Rejected: let the agent post the replies after a question to the user. The question would pause
 the run until the user answers, and the token in the session would write to GitHub from `Bash`,
