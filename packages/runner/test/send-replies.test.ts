@@ -323,6 +323,24 @@ describe("send-replies", () => {
     await second.runner.stop();
   });
 
+  it("does not post a reply two times when the pass stops after one post and a new runner sends the round", async () => {
+    const shared = { ...fakeClient(), github: fakeGitHub() };
+    const first = setup(replyRound(), shared);
+    // The pass stops after the first post: the second post fails, and the end of the send fails too.
+    shared.github.replyToThread.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("killed"));
+    shared.fake.replyRounds.finish.mockRejectedValueOnce(new Error("fetch failed"));
+    await first.poll();
+    await first.runner.stop();
+    expect(shared.fake.replyRounds.posted).toHaveBeenCalledExactlyOnceWith("rr1", { wakeupId: "wk1", replyId: "reply1" });
+    // A new runner process: the wakeup is pending, and only the API knows that reply1 is posted.
+    const second = setup(replyRound(), shared);
+    shared.github.prHead.mockResolvedValue({ head: PUSH_SHA, state: "OPEN" });
+    await second.poll();
+    expect(shared.github.replyToThread.mock.calls.map(([c]) => c.threadId)).toEqual(["PRRT_1", "PRRT_2", "PRRT_2"]);
+    expect(shared.fake.replyRounds.finish).toHaveBeenLastCalledWith("rr1", { wakeupId: "wk1", status: "sent", posted: ["reply2"] });
+    await second.runner.stop();
+  });
+
   it("stops the send and fails the round when the API does not record a post, and does not post the reply again", async () => {
     const { fake, github, runner, poll } = setup();
     fake.replyRounds.posted.mockRejectedValueOnce(new Error("fetch failed"));
