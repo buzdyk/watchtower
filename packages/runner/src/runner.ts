@@ -1335,7 +1335,8 @@ export function createRunner({
     // runner interrupts it.
     const back = options.before;
     if (stoppedBeforeStart && back && (back.status === "waiting" || back.status === "failed" || back.status === "done")) {
-      await client.runs.update(r.id, { status: back.status, error: back.error }).catch((err) => {
+      // The put back carries this runner: 409 when another runner resumed the run.
+      await client.runs.update(r.id, { status: back.status, error: back.error, runner: lease.runner }).catch((err) => {
         log(`put back run ${r.id} after a stop before its turn: ${err}`);
       });
       return back.status;

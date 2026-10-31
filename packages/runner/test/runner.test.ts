@@ -3530,6 +3530,8 @@ describe("restarts", () => {
       expect(fake.runs.interrupt).not.toHaveBeenCalled();
       expect(pending.map((w) => w.id)).toEqual(["w1"]);
       expect(current()).toMatchObject({ status: "waiting", error: "Earlier." });
+      // The put back carries the runner: a late put back does not end the turn of another runner (WT-589).
+      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", error: "Earlier.", runner: a.id });
 
       const b = runner(client, async function* () {
         yield result();
