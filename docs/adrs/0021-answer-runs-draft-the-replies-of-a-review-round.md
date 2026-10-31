@@ -39,7 +39,7 @@ reads, edits and sends a round from the watch.
   that does not read, and each `gh api` call that is not a GET, so also a GraphQL mutation. The
   deny reason says that the user sends the replies from the watch.
 - The agent commits the fixes on the branch of the worktree. It ends §6 of `/answer-pr` with the
-  runner tool `save_replies`: the pinned head sha of §1 and one draft reply for each thread. The
+  runner tool `save_replies`: the full pinned head sha of §1 and one draft reply for each thread. The
   runner adds the repo and the number of the PR, and the HEAD of the worktree as the push sha.
   The api stores the replies as a reply round in `draft`. A run that ends with no `save_replies`
   call ends done with no round. A run whose last `save_replies` call failed ends failed with that
@@ -51,8 +51,16 @@ reads, edits and sends a round from the watch.
 - Fix here is not available when the latest run of the watch is an answer run: Fix here pushes,
   and an answer run does not. The api refuses it with 409. The user files the extraction or fixes
   it in a handoff run.
-- The runner, not the agent, pushes the fix commits and posts the replies, when the user sends
-  the round from the watch. The runner keeps the GitHub token for that write.
+- The runner, not the agent, sends the round when the user sends it from the watch. The send has
+  no agent turn. The runner checks that the PR is open, that the PR head is the pinned head or the
+  push sha, and that the worktree HEAD is the push sha. Then it pushes the push sha with no force, posts each reply
+  and resolves each thread whose reply has resolve. The runner keeps the GitHub token for that
+  write. After each post, the runner tells the api, and the api records the reply as posted. Thus a
+  runner that stops before the end of a send does not post a reply two times.
+- A failed post, push, check or resolve fails the round, and the posted replies stay posted. A
+  failed resolve fails the round also when no reply is left to post. A new Send posts only the
+  replies that are not posted, and resolves the threads of the posted replies again. Thus the api
+  and the Replies panel let a failed round go again when a posted reply has resolve.
 
 Rejected: let the agent post the replies after a question to the user. The question would pause
 the run until the user answers, and the token in the session would write to GitHub from `Bash`,
@@ -63,7 +71,9 @@ where the gate is not a sandbox.
 - The fix commits of an answer run stay local until the user sends the round. A new run in the
   same worktree sees them.
 - A merge run pushes, so the runner queues no merge run in a watch whose newest reply round is in
-  `draft`, `sending` or `failed`. A `sent` or `superseded` round lets the merge run go on.
+  `draft`, `sending` or `failed`. A `sent` or `superseded` round lets the merge run go on. A
+  `failed` round with each reply that is not dropped posted also lets it go on: a send posts only
+  after its push, so only a resolve is left.
 - The gate is not a sandbox: a command that the gate does not know, such as `curl` with the
   token, can still write to GitHub (ADR 0012).
 - `/answer-pr` works in a run of the runner and in a session that a user starts. Only §6 differs:

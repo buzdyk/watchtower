@@ -90,6 +90,14 @@ describe("answer tools", () => {
     expect(text(res)).toContain("a newer run of the watch has a reply round");
   });
 
+  it("save_replies refuses a short head sha, and saves nothing: the send compares the full sha", async () => {
+    const { client, call, text } = setup();
+    const res = await call("save_replies", { headSha: "abc1234", replies: [reply()] });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("a full git commit hash");
+    expect(client.runs.saveReplyRound).not.toHaveBeenCalled();
+  });
+
   it("save_replies refuses a reply with no body that does not resolve, and saves nothing", async () => {
     const { client, call } = setup();
     const res = await call("save_replies", { headSha, replies: [reply({ body: "", resolve: false })] });

@@ -35,8 +35,9 @@ export type GitHubPort = {
   // The open PR of the branch, its base branch (baseRefName) and the time that it opened (createdAt). Null when the
   // branch has no open PR.
   findOpenPr: (input: { cwd: string; branch: string }) => Promise<OpenPr | null>;
-  // Pushes HEAD to the branch on origin, with no force. Git rejects a push that is not a fast-forward.
-  pushHead: (input: { cwd: string; branch: string }) => Promise<void>;
+  // Pushes the sha, or HEAD when no sha is given, to the branch on origin, with no force. Git rejects a push that is
+  // not a fast-forward.
+  pushHead: (input: { cwd: string; branch: string; sha?: string }) => Promise<void>;
   // Sets the body of the PR.
   setPrBody: (input: { cwd: string; url: string; body: string }) => Promise<void>;
   // Marks a draft PR ready for review.
@@ -49,6 +50,12 @@ export type GitHubPort = {
   branchPrs: (input: { cwd: string; branch: string }) => Promise<Array<PrState & { url: string; base: string }>>;
   // Sets the base branch of the PR.
   retargetPr: (input: { cwd: string; url: string; base: string }) => Promise<void>;
+  // The head commit of the PR on GitHub (headRefOid), and the state of the PR.
+  prHead: (input: { cwd: string; url: string }) => Promise<{ head: string; state: PrState["state"] }>;
+  // Posts a reply on the review thread (PRRT_…), with GraphQL addPullRequestReviewThreadReply.
+  replyToThread: (input: { cwd: string; threadId: string; body: string }) => Promise<void>;
+  // Resolves the review thread, with GraphQL resolveReviewThread.
+  resolveThread: (input: { cwd: string; threadId: string }) => Promise<void>;
   // The facts of the PR that the merge rule reads (MergeInput in the contract), and the default branch of its repo.
   // A failed read throws: the runner never leaves out a check or a file that it cannot read.
   prMergeInput: (input: { cwd: string; url: string }) => Promise<PrMergeInput>;
@@ -186,6 +193,11 @@ const FETCH_TIMEOUT_MS = 60_000;
 const PUSH_TIMEOUT_MS = 120_000;
 // The most PRs of a branch that gh pr list gives.
 const BRANCH_PRS_LIMIT = 30;
+const REPLY_MUTATION =
+  "mutation($threadId: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) { comment { id } } }";
+const RESOLVE_MUTATION =
+  "mutation($threadId: ID!) { resolveReviewThread(input: { threadId: $threadId }) { thread { isResolved } } }";
+
 // The time that the GitHub port keeps the default branch of a repo.
 const DEFAULT_BRANCH_TTL_MS = 60 * 60_000;
 
@@ -336,9 +348,9 @@ export function createGitHub({
       return { ...open, createdAt: openTime(open) };
     },
 
-    async pushHead({ cwd, branch }) {
+    async pushHead({ cwd, branch, sha = "HEAD" }) {
       // No password prompt, and a time limit, as in a fetch.
-      await run("git", ["push", "origin", `HEAD:refs/heads/${branch}`], cwd, {
+      await run("git", ["push", "origin", `${sha}:refs/heads/${branch}`], cwd, {
         env: { ...env, GIT_TERMINAL_PROMPT: "0" },
         timeout: PUSH_TIMEOUT_MS,
       });
@@ -388,6 +400,32 @@ export function createGitHub({
 
     async retargetPr({ cwd, url, base }) {
       await run("gh", ["pr", "edit", url, "--base", base], cwd);
+    },
+
+    async prHead({ cwd, url }) {
+      // A time limit, as in a fetch: a send waits for gh, and holds the run.
+      const out = await run("gh", ["pr", "view", url, "--json", "headRefOid,state"], cwd, { timeout: FETCH_TIMEOUT_MS });
+      const { headRefOid, state } = JSON.parse(out) as { headRefOid?: unknown; state?: unknown };
+      if (typeof headRefOid !== "string" || !/^[0-9a-f]{40}$/.test(headRefOid)) {
+        throw new Error(`gh pr view gave the head ${JSON.stringify(headRefOid)} for ${url}`);
+      }
+      if (state !== "OPEN" && state !== "CLOSED" && state !== "MERGED") {
+        throw new Error(`gh pr view gave the state ${JSON.stringify(state)} for ${url}`);
+      }
+      return { head: headRefOid, state };
+    },
+
+    // -f sends each value as a string: gh reads no file for a body that starts with @.
+    async replyToThread({ cwd, threadId, body }) {
+      await run("gh", ["api", "graphql", "-f", `query=${REPLY_MUTATION}`, "-f", `threadId=${threadId}`, "-f", `body=${body}`], cwd, {
+        timeout: FETCH_TIMEOUT_MS,
+      });
+    },
+
+    async resolveThread({ cwd, threadId }) {
+      await run("gh", ["api", "graphql", "-f", `query=${RESOLVE_MUTATION}`, "-f", `threadId=${threadId}`], cwd, {
+        timeout: FETCH_TIMEOUT_MS,
+      });
     },
 
     // The head comes first, and the files after it. A push between the two reads gives the files of a newer head,

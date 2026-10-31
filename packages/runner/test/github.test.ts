@@ -189,6 +189,17 @@ describe("createGitHub", () => {
     });
   });
 
+  it("pushes the given sha to the branch, not HEAD", async () => {
+    const { exec, github } = setup(new Error("none"));
+    const sha = "b".repeat(40);
+    await github.pushHead({ cwd: "/wt", branch: "greg/wt-12", sha });
+    expect(exec).toHaveBeenCalledWith("git", ["push", "origin", `${sha}:refs/heads/greg/wt-12`], {
+      cwd: "/wt",
+      env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+      timeout: 120_000,
+    });
+  });
+
   it("sets the body of the PR and marks it ready with gh", async () => {
     const { exec, github } = setup(new Error("none"));
     const url = "https://github.com/o/r/pull/4";
@@ -274,6 +285,43 @@ describe("createGitHub", () => {
     const url = "https://github.com/o/r/pull/4";
     await github.retargetPr({ cwd: "/repo", url, base: "main" });
     expect(exec).toHaveBeenCalledWith("gh", ["pr", "edit", url, "--base", "main"], { cwd: "/repo", env });
+  });
+
+  it("reads the head and the state of a PR with gh pr view --json headRefOid,state", async () => {
+    const url = "https://github.com/o/r/pull/4";
+    const head = "a".repeat(40);
+    const { exec, github } = setup({ stdout: JSON.stringify({ headRefOid: head, state: "MERGED" }) });
+    expect(await github.prHead({ cwd: "/wt", url })).toEqual({ head, state: "MERGED" });
+    expect(exec).toHaveBeenCalledWith("gh", ["pr", "view", url, "--json", "headRefOid,state"], { cwd: "/wt", env, timeout: 60_000 });
+    await expect(setup({ stdout: JSON.stringify({ state: "OPEN" }) }).github.prHead({ cwd: "/wt", url })).rejects.toThrow(
+      `gh pr view gave the head undefined for ${url}`,
+    );
+    await expect(setup({ stdout: JSON.stringify({ headRefOid: head }) }).github.prHead({ cwd: "/wt", url })).rejects.toThrow(
+      `gh pr view gave the state undefined for ${url}`,
+    );
+  });
+
+  it("replies to a review thread with a GraphQL mutation, the body as a raw string", async () => {
+    const { exec, github } = setup(new Error("none"));
+    await github.replyToThread({ cwd: "/wt", threadId: "PRRT_1", body: "@file Fixed in abc." });
+    const [file, args, options] = exec.mock.calls.at(-1)!;
+    expect(file).toBe("gh");
+    expect(options).toEqual({ cwd: "/wt", env, timeout: 60_000 });
+    expect(args.slice(0, 2)).toEqual(["api", "graphql"]);
+    expect(args).toContain("threadId=PRRT_1");
+    expect(args).toContain("body=@file Fixed in abc.");
+    expect(args.filter((a) => a === "-F")).toEqual([]);
+    expect(args.find((a) => a.startsWith("query="))).toContain("addPullRequestReviewThreadReply");
+  });
+
+  it("resolves a review thread with a GraphQL mutation", async () => {
+    const { exec, github } = setup(new Error("none"));
+    await github.resolveThread({ cwd: "/wt", threadId: "PRRT_1" });
+    const [file, args, options] = exec.mock.calls.at(-1)!;
+    expect(file).toBe("gh");
+    expect(options).toEqual({ cwd: "/wt", env, timeout: 60_000 });
+    expect(args).toContain("threadId=PRRT_1");
+    expect(args.find((a) => a.startsWith("query="))).toContain("resolveReviewThread");
   });
 
   it("puts the stderr of a failed command in the error", async () => {

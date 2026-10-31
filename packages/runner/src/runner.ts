@@ -18,6 +18,8 @@ import {
   isUnfiledBlock,
   type MessageSubagent,
   type Question,
+  type Reply,
+  type ReplyRound,
   type ReplyRoundStatus,
   type ReportDisk,
   type Run,
@@ -300,8 +302,17 @@ const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"]
 // An answer run has the tools of a handoff run, and only the skills of /answer-pr (ADR 0021).
 const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
 // The statuses of a reply round whose fix commits are not on origin yet. A sent or superseded round lets a merge
-// run go on.
+// run go on, and so does a failed round with each reply posted (unsent()).
 const UNSENT_ROUNDS: readonly ReplyRoundStatus[] = ["draft", "sending", "failed"];
+
+// True when a reply round holds a merge run. A send posts only after its push, so a failed round with each reply
+// that is not dropped posted has its fix commits on origin: only a resolve is left.
+function unsent(round: ReplyRound): boolean {
+  if (!UNSENT_ROUNDS.includes(round.status)) return false;
+  if (round.status !== "failed") return true;
+  const live = round.replies.filter((r) => !r.dropped);
+  return live.length === 0 || live.some((r) => r.postedAt === null);
+}
 // The lines at the end of the output of make prune that the log keeps.
 const PRUNE_LOG_LINES = 10;
 // A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list is a second guard on the tools list.
@@ -400,6 +411,11 @@ export function createRunner({
   const working = new Map<string, Promise<void>>();
   // Wakeup ID to the filing of its extraction. One filing for each wakeup at a time.
   const filing = new Map<string, Promise<void>>();
+  // Send-replies wakeup ID to the replies that its send posted, until the API ends the send. The API also has the
+  // postedAt of each reply, but a failed call leaves a posted reply with no postedAt: this set stops a second post.
+  const sentReplies = new Map<string, Set<string>>();
+  // The replies whose resolve went in a send, by wakeup, as sentReplies.
+  const resolvedReplies = new Map<string, Set<string>>();
   // Wakeup ID to the time of the first failed try to file its extraction.
   const fileFailures = new Map<string, number>();
   // The base or the hold of each dev run, from its blockers.
@@ -977,6 +993,104 @@ export function createRunner({
     await client.wakeups.ack(wakeup.id);
     fileFailures.delete(wakeup.id);
     return true;
+  }
+
+  // Sends the reply round of a send-replies wakeup, with no model call (ADR 0021). The PR must be open, its head must be
+  // the pinned head or the push sha, and the worktree HEAD must be the push sha. The runner pushes the push sha, posts
+  // each reply that is not posted, and resolves each thread with resolve. The API gets each post before the next. A
+  // failed check or push posts nothing. A failed post, resolve or record of a post stops the send, and the round fails
+  // when work is left. The posted replies stay posted. A failed resolve is work left, so a new Send resolves the
+  // thread again. When each reply is posted and each resolve went, the round is sent.
+  async function sendReplies(wakeup: Wakeup): Promise<Outcome> {
+    const r = await client.runs.get(wakeup.runId);
+    const round = (await client.watches.replyRounds(r.watchId)).find((x) => x.id === wakeup.refId);
+    if (!round) throw new Error(`the watch ${r.watchId} has no reply round ${wakeup.refId}`);
+    const posted = sentReplies.get(wakeup.id) ?? new Set<string>();
+    sentReplies.set(wakeup.id, posted);
+    // A send resolves the thread of a posted reply again, so a posted reply with resolve is work left until its
+    // resolve goes. A pass after a failed end of the send keeps the resolves of the earlier pass.
+    const resolved = resolvedReplies.get(wakeup.id) ?? new Set<string>();
+    resolvedReplies.set(wakeup.id, resolved);
+    const finish = async (failure: string | null): Promise<Outcome> => {
+      const left = round.replies.some(
+        (reply) =>
+          !reply.dropped &&
+          ((reply.postedAt === null && !posted.has(reply.id)) || (reply.resolve && !resolved.has(reply.id))),
+      );
+      if (failure !== null && !left) {
+        log(`send the replies of round ${round.id}: ${masked(failure, env)}. Each reply went out, so the round is sent.`);
+      }
+      const end =
+        failure !== null && left
+          ? { status: "failed" as const, error: brief(masked(failure, env), "The send failed with no error text.") }
+          : { status: "sent" as const };
+      try {
+        await client.replyRounds.finish(round.id, { wakeupId: wakeup.id, ...end, posted: [...posted] });
+      } catch (err) {
+        // 409: the send of the wakeup already ended, and the response was lost.
+        if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
+      }
+      sentReplies.delete(wakeup.id);
+      resolvedReplies.delete(wakeup.id);
+      return "done";
+    };
+    // The end of the send acks the wakeup, so a pending wakeup has its round in sending.
+    if (round.status !== "sending") throw new Error(`the reply round is ${round.status}, not sending`);
+    if (!r.worktree || !r.branch) return finish("The run of the round has no worktree.");
+    const cwd = r.worktree;
+    let prHead: string;
+    try {
+      const pr = await github.prHead({ cwd, url: `https://github.com/${round.repo}/pull/${round.pr}` });
+      // A push for a merged or closed PR moves its branch or makes it again, and the replies go on a closed PR.
+      if (pr.state !== "OPEN") return finish(`The PR is ${pr.state.toLowerCase()}. The send posts and resolves nothing more.`);
+      prHead = pr.head;
+      // After a push of an earlier send, the PR head is the push sha.
+      if (prHead !== round.headSha && prHead !== round.pushSha) {
+        return finish(`The PR moved since ${round.headSha.slice(0, 7)}. Start a new answer round.`);
+      }
+      if ((await github.head({ cwd, ref: "HEAD" })) !== round.pushSha) {
+        return finish("The worktree moved since the drafts were saved.");
+      }
+      // The checked sha, not HEAD: another run of the watch can commit in the worktree after the check.
+      if (prHead !== round.pushSha) await queuedGithub.pushHead({ cwd, branch: r.branch, sha: round.pushSha });
+    } catch (err) {
+      return finish(message(err));
+    }
+    // The API sets the postedAt of the reply, so a runner that stops before the end of the send does not post it
+    // again. Returns the error of a failed call.
+    const record = async (reply: Reply): Promise<string | null> => {
+      posted.add(reply.id);
+      try {
+        await client.replyRounds.posted(round.id, { wakeupId: wakeup.id, replyId: reply.id });
+        return null;
+      } catch (err) {
+        return `The API did not record the reply to ${reply.threadId}: ${message(err)}`;
+      }
+    };
+    for (const reply of round.replies) {
+      if (reply.dropped) continue;
+      // A posted reply does not go out again, but its resolve does: it can have failed after the post. A resolve of
+      // a resolved thread changes nothing.
+      const sent = reply.postedAt !== null || posted.has(reply.id);
+      if (sent && !reply.resolve) continue;
+      // After a failed record, the resolve of the reply goes, but no other reply.
+      let unrecorded: string | null = null;
+      try {
+        if (!sent && reply.body !== "") {
+          await github.replyToThread({ cwd, threadId: reply.threadId, body: reply.body });
+          unrecorded = await record(reply);
+        }
+        if (reply.resolve) {
+          await github.resolveThread({ cwd, threadId: reply.threadId });
+          resolved.add(reply.id);
+        }
+        if (!sent && reply.body === "") unrecorded = await record(reply);
+      } catch (err) {
+        return finish(unrecorded ?? message(err));
+      }
+      if (unrecorded !== null) return finish(unrecorded);
+    }
+    return finish(null);
   }
 
   // Resumes the run of the wakeup with its Agent SDK session ID. A done or failed run runs again: the
@@ -2076,8 +2190,13 @@ export function createRunner({
         exclusive(wakeup.runId, () => publish(wakeup)).catch((err) => log(`publish ${wakeup.refId}: ${err}`));
         continue;
       }
-      // The wakeup stays pending and resumes no run: this runner does not post the replies yet (WT-617).
-      if (wakeup.reason === "send-replies") continue;
+      if (wakeup.reason === "send-replies") {
+        // No agent turn of this run while the runner sends, and one send at a time. Another run of the watch can
+        // commit in the shared worktree, so the send pushes the checked sha, not HEAD.
+        if (active.has(wakeup.runId)) continue;
+        exclusive(wakeup.runId, () => sendReplies(wakeup)).catch((err) => log(`send the replies of round ${wakeup.refId}: ${err}`));
+        continue;
+      }
       if (wakeup.reason === "file-extraction") {
         if (filing.has(wakeup.id)) continue;
         const task = fileExtraction(wakeup)
@@ -2495,10 +2614,11 @@ export function createRunner({
     const { runs } = await client.watches.get(w.id);
     if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
     // The fix commits of an answer run stay local until the user sends its round (ADR 0021). A merge run pushes
-    // them, so it waits while the newest round is a draft, sends or failed. Only an answer run saves a round.
+    // them, so it waits while the newest round is a draft, sends, or failed before each reply went out. Only an
+    // answer run saves a round.
     if (runs.some((r) => r.kind === "answer")) {
       const [round] = await client.watches.replyRounds(w.id);
-      if (round && UNSENT_ROUNDS.includes(round.status)) return false;
+      if (round && unsent(round)) return false;
     }
     // A merge with no conflicts can wait for the user: "Merge main" on the watch page, or a handoff run.
     if (mergeMain === "conflicts" && !(await github.conflicts({ cwd: root, branch, base: prBase }))) {

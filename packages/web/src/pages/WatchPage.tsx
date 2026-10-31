@@ -14,6 +14,7 @@ import {
   type Message,
   type MessageSubagent,
   type Question,
+  type ReplyRound,
   type Run,
   type Suggestion,
   type Watch,
@@ -40,6 +41,7 @@ import { DraftPanel, loadDraft } from "./Draft.tsx";
 import { AskList } from "./Asks.tsx";
 import { ExtractionList, fixesHere, unfiledCount } from "./Extractions.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
+import { RepliesPanel } from "./Replies.tsx";
 import { AgentWorking, RunCard } from "./RunCard.tsx";
 import { loadPickFacts, SuggestionList, type PickFacts } from "./Suggestions.tsx";
 
@@ -133,6 +135,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   const extractions = useLive(() => client.watches.extractions(watchId), topicsOf("extractions"));
   const asks = useLive(() => client.watches.asks(watchId), topicsOf("asks"));
   const activity = useLive(() => client.watches.activity(watchId), topicsOf("activity"));
+  const rounds = useLive(() => client.watches.replyRounds(watchId), topicsOf("replyRounds"));
   const [tab, setTab] = useState<Tab>("chat");
   // True when the draft could not load and no earlier load gave a draft.
   const [draftFailed, setDraftFailed] = useState(false);
@@ -171,7 +174,16 @@ function WatchChat({ watchId }: { watchId: string }) {
   const open = asks.data ? openCount(asks.data) : 0;
   const tabs: { key: Tab; label: ReactNode }[] = [
     { key: "chat", label: "Messages" },
-    { key: "runs", label: "Runs" },
+    {
+      key: "runs",
+      label: (
+        <>
+          Runs
+          {/* With no rounds, the runs look the same as runs with no reply round. */}
+          {!rounds.data && rounds.error && <FailedMark />}
+        </>
+      ),
+    },
     {
       key: "extractions",
       label: (
@@ -408,7 +420,18 @@ function WatchChat({ watchId }: { watchId: string }) {
         )}
       </div>
       <div id={`${id}-runs`} role="tabpanel" aria-labelledby={`${id}-runs-tab`} hidden={tab !== "runs"}>
-        {state.data && <RunList runs={state.data.watch.runs} />}
+        {!rounds.data && rounds.error && (
+          <p className="state state-error" role="alert">
+            Could not load the replies: {rounds.error.message}
+          </p>
+        )}
+        {state.data && (
+          <RunList
+            runs={state.data.watch.runs}
+            rounds={rounds.data ?? []}
+            onRound={(round) => rounds.update((list) => list.map((r) => (r.id === round.id ? round : r)))}
+          />
+        )}
       </div>
       <div
         id={`${id}-extractions`}
@@ -674,16 +697,22 @@ function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: (url: string) 
   );
 }
 
-// The runs of the watch, newest first.
-function RunList({ runs }: { runs: Run[] }) {
+// The runs of the watch, newest first. Under an answer run, the newest reply round of the run.
+function RunList({ runs, rounds, onRound }: { runs: Run[]; rounds: ReplyRound[]; onRound: (round: ReplyRound) => void }) {
   if (runs.length === 0) return <p className="state">No runs yet.</p>;
+  const running = runs.some(isActive);
   return (
     <ul className="stack" aria-label="Runs">
-      {runs.toReversed().map((r) => (
-        <li key={r.id}>
-          <RunCard run={r} />
-        </li>
-      ))}
+      {runs.toReversed().map((r) => {
+        // The rounds are newest first.
+        const round = rounds.find((x) => x.runId === r.id);
+        return (
+          <li key={r.id}>
+            <RunCard run={r} />
+            {round && <RepliesPanel round={round} running={running} onChange={onRound} />}
+          </li>
+        );
+      })}
     </ul>
   );
 }

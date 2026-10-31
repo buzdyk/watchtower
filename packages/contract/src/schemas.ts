@@ -375,7 +375,8 @@ export const ReplyRound = z.object({
   runId: Id,
   repo: Review.shape.repo,
   pr: Review.shape.pr,
-  // The pinned PR head at the pull of the round.
+  // The pinned PR head at the pull of the round. CreateReplyRound takes a full sha only. A row from before that
+  // check can have a short sha: its send fails, as the PR head is not the same.
   headSha: Review.shape.headSha,
   // The HEAD of the worktree when the run saved the drafts.
   pushSha: Sha,
@@ -400,7 +401,8 @@ export const CreateReply = z
 export const CreateReplyRound = z.object({
   repo: ReplyRound.shape.repo,
   pr: ReplyRound.shape.pr,
-  headSha: ReplyRound.shape.headSha,
+  // A full sha: the send compares it with the headRefOid of the PR.
+  headSha: Sha,
   pushSha: ReplyRound.shape.pushSha,
   // One reply for each thread.
   replies: z
@@ -425,6 +427,10 @@ export const FinishReplyRound = z
     posted: z.array(Id).default([]),
   })
   .refine((f) => f.status !== "failed" || f.error !== undefined, { message: "a failed round needs an error", path: ["error"] });
+
+// The runner tells that it posted replyId, a reply of a round in sending, in the send of wakeupId. The API sets
+// the postedAt of the reply, so a runner that stops before the end of the send does not post the reply again.
+export const PostedReply = z.object({ wakeupId: Id, replyId: Id });
 
 // --- Wakeups -----------------------------------------------------------------
 
@@ -1607,6 +1613,7 @@ export type CreateReply = z.input<typeof CreateReply>;
 export type CreateReplyRound = z.input<typeof CreateReplyRound>;
 export type UpdateReply = z.input<typeof UpdateReply>;
 export type FinishReplyRound = z.input<typeof FinishReplyRound>;
+export type PostedReply = z.input<typeof PostedReply>;
 export type Wakeup = z.infer<typeof Wakeup>;
 export type AckWakeup = z.input<typeof AckWakeup>;
 export type WakeupReason = z.infer<typeof WakeupReason>;
