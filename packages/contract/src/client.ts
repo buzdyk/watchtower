@@ -186,8 +186,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("GET", `/watches${query({ ...params, issues: issues.join(",") || undefined })}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
       // The user ends the watch. 409 while a run of the watch is queued, running, waiting or interrupted, a
-      // question of one of its runs is open, a review of one of its runs has a finding with no answer, a message
-      // waits for the agent, an answer waits for its run, or an extraction is unfiled. A chat does not wait for
+      // question of one of its runs is open, a review of one of its runs has an open finding, a message waits
+      // for the agent, an answer waits for its run, or an extraction is unfiled. A chat does not wait for
       // a message or an answer: the api closes their wakeups.
       done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
       // The user opens a done watch again. An open watch stays as it is. 409 when another watch on the issue

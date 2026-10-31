@@ -32,7 +32,6 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import {
   extractions,
   fields,
-  findingAnswers,
   findings,
   issues,
   questions,
@@ -164,10 +163,10 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
 
 // The check of Mark done that keeps the watch open, with the text of its 409. Null when all the checks pass.
 // A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An
-// open question blocks, because its answer resumes the run. A finding with no answer in a review of a run of the
-// watch blocks in the same way. A message that waits for the agent blocks, because it resumes the run. An answer
-// that waits for its run blocks, because the resume of a done watch fails. A chat skips these two checks, because a
-// person leads it (closeWaits). An extraction that the runner files is still unfiled. The unfiled check is last,
+// open question blocks, because its answer resumes the run. An open finding in a review of a run of the watch
+// blocks in the same way: a finding with no answer, or a finding with a disputed answer. A message that waits for
+// the agent blocks, because it resumes the run. An answer that waits for its run blocks, because the resume of a
+// done watch fails. A chat skips these two checks, because a person leads it (closeWaits). An extraction that the runner files is still unfiled. The unfiled check is last,
 // and the merged-PR check of the runner matches its text with isUnfiledBlock: when it is the block, the runner
 // files the leftover extractions (ADR 0016).
 export async function doneBlocker(store: Store, watch: Watch): Promise<string | null> {
@@ -194,11 +193,10 @@ export async function doneBlocker(store: Store, watch: Watch): Promise<string | 
       .from(findings)
       .innerJoin(reviews, eq(reviews.id, findings.reviewId))
       .innerJoin(runs, eq(runs.id, reviews.reviewerRunId))
-      .leftJoin(findingAnswers, eq(findingAnswers.findingId, findings.id))
-      .where(and(eq(runs.watchId, watch.id), isNull(findingAnswers.id)))
+      .where(and(eq(runs.watchId, watch.id), eq(findings.status, "open")))
       .limit(1),
   );
-  if (finding) return "a review of the watch has a finding with no answer";
+  if (finding) return "a review of the watch has an open finding";
   const chat = await isChat(store, watch.id);
   if (!chat && (await messageWaits(store, watch.id))) return DONE_WAITS.messageWaits;
   if (!chat && (await answerWaits(store, watch.id))) return DONE_WAITS.answerWaits;
