@@ -15,6 +15,13 @@ merge_main: conflicts
 #   manual: the runner queues no handoff run.
 handoff_after_dev: auto
 
+# Whether the runner queues the dev runs when the publish of a scoping run ends it done (ADR 0020).
+#   auto:   a dev run for each published issue in Todo: the root of a single issue, or each child of an epic in
+#           blocked-by order. A queued dev run waits while an open blocker has an active dev run and no branch
+#           on origin.
+#   manual: the runner queues no dev run. The user starts each one.
+dev_after_scoping: manual
+
 # Whether the runner merges a PR that passes the merge rule (ADR 0020). Agents never merge.
 #   never: the runner merges no PR. A person merges each PR.
 #   rules: the runner merges a PR when the merge rule gives merge.

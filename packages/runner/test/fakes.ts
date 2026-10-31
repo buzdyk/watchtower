@@ -38,6 +38,7 @@ import type {
   SightingHint,
   UpsertIssue,
   Wakeup,
+  Watch,
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
@@ -439,6 +440,12 @@ export function fakeClient() {
     },
     watches: {
       get: vi.fn(async (id: string): Promise<WatchWithRuns> => watchWithRuns({ id })),
+      list: vi.fn(async (_params?: { issue?: string; issues?: string[] }): Promise<Watch[]> => []),
+      // A new watch on the issue, with its first run queued.
+      create: vi.fn(async (input: { issue?: string | null; kind?: string }) => ({
+        watch: { id: `w-${input.issue}`, issue: input.issue ?? null, createdAt: now, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null },
+        run: run({ id: `run-${input.issue}`, watchId: `w-${input.issue}`, issue: input.issue ?? null, kind: "implementation", status: "queued" }),
+      })),
       // The rule of the API: a URL that is not a GitHub pull request URL fails, as the 400 of the route does.
       // With no openedAt, the fake writes the fixed time now.
       setPr: vi.fn(async (id: string, input: SetWatchPr) => ({

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mergeVerdict } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { AUTO_MERGE, CONFIG_PATH, configLog, DEFAULT_CONFIG, HANDOFF_AFTER_DEV, loadConfig, MERGE_MAIN, parseConfig } from "../src/config.ts";
+import { AUTO_MERGE, CONFIG_PATH, configLog, DEFAULT_CONFIG, DEV_AFTER_SCOPING, HANDOFF_AFTER_DEV, loadConfig, MERGE_MAIN, parseConfig } from "../src/config.ts";
 
 const HOLD_PATHS = [
   "docs/adrs/**",
@@ -31,6 +31,17 @@ describe("config", () => {
       config: { ...DEFAULT_CONFIG, mergeMain: "never", handoffAfterDev: "manual" },
       set: ["merge_main", "handoff_after_dev"],
     });
+  });
+
+  it("reads dev_after_scoping, manual by default", () => {
+    expect(DEFAULT_CONFIG.devAfterScoping).toBe("manual");
+    for (const mode of ["auto", "manual"] as const) {
+      expect(parseConfig(`dev_after_scoping: ${mode}\n`)).toEqual({
+        config: { ...DEFAULT_CONFIG, devAfterScoping: mode },
+        set: ["dev_after_scoping"],
+      });
+    }
+    expect(() => parseConfig("dev_after_scoping: always\n")).toThrow("dev_after_scoping must be one of auto, manual.");
   });
 
   it("reads auto_merge and merge_hold_paths", () => {
@@ -94,17 +105,19 @@ describe("config", () => {
   });
 
   it("gives each setting and its source for the start log", () => {
-    const config = { mergeMain: "always", handoffAfterDev: "manual", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"] } as const;
-    const set = ["merge_main", "handoff_after_dev", "auto_merge", "merge_hold_paths"] as const;
+    const config = { mergeMain: "always", handoffAfterDev: "manual", devAfterScoping: "auto", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"] } as const;
+    const set = ["merge_main", "handoff_after_dev", "dev_after_scoping", "auto_merge", "merge_hold_paths"] as const;
     expect(configLog({ config: { ...config, mergeHoldPaths: [...config.mergeHoldPaths] }, read: true, set: [...set] }, "/r/watchtower.yaml")).toEqual([
       "merge_main: always (/r/watchtower.yaml)",
       "handoff_after_dev: manual (/r/watchtower.yaml)",
+      "dev_after_scoping: auto (/r/watchtower.yaml)",
       "auto_merge: rules (/r/watchtower.yaml)",
       "merge_hold_paths: docs/**, Makefile (/r/watchtower.yaml)",
     ]);
     expect(configLog({ config: DEFAULT_CONFIG, read: false, set: [] }, "/r/watchtower.yaml")).toEqual([
       "merge_main: conflicts (default: /r/watchtower.yaml does not exist)",
       "handoff_after_dev: auto (default: /r/watchtower.yaml does not exist)",
+      "dev_after_scoping: manual (default: /r/watchtower.yaml does not exist)",
       "auto_merge: never (default: /r/watchtower.yaml does not exist)",
       `merge_hold_paths: ${HOLD_PATHS.join(", ")} (default: /r/watchtower.yaml does not exist)`,
     ]);
@@ -118,6 +131,7 @@ describe("config", () => {
     expect(configLog({ ...parseConfig("merge_main: always\n", "/r/watchtower.yaml"), read: true }, "/r/watchtower.yaml")).toEqual([
       "merge_main: always (/r/watchtower.yaml)",
       "handoff_after_dev: auto (default: not set in /r/watchtower.yaml)",
+      "dev_after_scoping: manual (default: not set in /r/watchtower.yaml)",
       "auto_merge: never (default: not set in /r/watchtower.yaml)",
       `merge_hold_paths: ${HOLD_PATHS.join(", ")} (default: not set in /r/watchtower.yaml)`,
     ]);
@@ -132,6 +146,7 @@ describe("config", () => {
     const { config } = parseConfig(await readFile(CONFIG_PATH, "utf8"), CONFIG_PATH);
     expect(MERGE_MAIN).toContain(config.mergeMain);
     expect(HANDOFF_AFTER_DEV).toContain(config.handoffAfterDev);
+    expect(DEV_AFTER_SCOPING).toContain(config.devAfterScoping);
     expect(AUTO_MERGE).toContain(config.autoMerge);
     expect(config.mergeHoldPaths).toEqual(DEFAULT_CONFIG.mergeHoldPaths);
   });

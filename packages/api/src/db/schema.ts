@@ -36,6 +36,7 @@ import type {
   PublishFailure,
   QuestionOption,
   QuestionStatus,
+  ReplyRoundStatus,
   RunKind,
   RunStackService,
   RunStatus,
@@ -204,6 +205,51 @@ export const findingVerdicts = pgTable(
     createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [index("finding_verdicts_finding_idx").on(t.findingId)],
+);
+
+// The draft replies of an answer run (ReplyRound).
+export const replyRounds = pgTable(
+  "reply_rounds",
+  {
+    seq,
+    id: text("id").primaryKey(),
+    watchId: text("watch_id")
+      .notNull()
+      .references((): AnyPgColumn => watches.id),
+    runId: text("run_id")
+      .notNull()
+      .references((): AnyPgColumn => runs.id),
+    repo: text("repo").notNull(),
+    pr: integer("pr").notNull(),
+    headSha: text("head_sha").notNull(),
+    pushSha: text("push_sha").notNull(),
+    status: text("status").$type<ReplyRoundStatus>().notNull(),
+    error: text("error"),
+    createdAt: timestamptz("created_at").notNull(),
+  },
+  (t) => [index("reply_rounds_watch_idx").on(t.watchId)],
+);
+
+// The seq keeps the order of the replies in the round.
+export const replies = pgTable(
+  "replies",
+  {
+    seq,
+    id: text("id").primaryKey(),
+    roundId: text("round_id")
+      .notNull()
+      .references(() => replyRounds.id),
+    threadId: text("thread_id").notNull(),
+    pr: integer("pr").notNull(),
+    path: text("path"),
+    label: text("label"),
+    triage: text("triage").$type<Triage>().notNull(),
+    body: text("body").notNull(),
+    resolve: boolean("resolve").notNull(),
+    dropped: boolean("dropped").notNull().default(false),
+    postedAt: timestamptz("posted_at"),
+  },
+  (t) => [index("replies_round_idx").on(t.roundId)],
 );
 
 export const wakeups = pgTable(

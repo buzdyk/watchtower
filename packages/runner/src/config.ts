@@ -14,13 +14,24 @@ export type MergeMain = (typeof MERGE_MAIN)[number];
 export const HANDOFF_AFTER_DEV = ["auto", "manual"] as const;
 export type HandoffAfterDev = (typeof HANDOFF_AFTER_DEV)[number];
 
+// Whether the runner queues a dev run for each published issue in Todo when the publish of a scoping run ends it
+// done. auto: the runner queues them. manual: the user starts each dev run.
+export const DEV_AFTER_SCOPING = ["auto", "manual"] as const;
+export type DevAfterScoping = (typeof DEV_AFTER_SCOPING)[number];
+
 // Whether the runner merges a PR that passes the merge rule (mergeVerdict in the contract, ADR 0020).
 // never: the runner merges no PR. rules: the runner merges a PR when the rule gives merge. WT-613 builds the
 // merge: until then, the runner merges no PR with either value.
 export const AUTO_MERGE = ["never", "rules"] as const;
 export type AutoMerge = (typeof AUTO_MERGE)[number];
 
-export type Config = { mergeMain: MergeMain; handoffAfterDev: HandoffAfterDev; autoMerge: AutoMerge; mergeHoldPaths: string[] };
+export type Config = {
+  mergeMain: MergeMain;
+  handoffAfterDev: HandoffAfterDev;
+  devAfterScoping: DevAfterScoping;
+  autoMerge: AutoMerge;
+  mergeHoldPaths: string[];
+};
 
 // The globs of the paths that hold a PR from a merge by the runner: a person merges it. They include the merge
 // rule, the push gate and this config: a change to them goes to a person. They are paths of the watchtower repo: a
@@ -39,12 +50,18 @@ export const DEFAULT_MERGE_HOLD_PATHS: readonly string[] = [
 export const DEFAULT_CONFIG: Config = {
   mergeMain: "conflicts",
   handoffAfterDev: "auto",
+  devAfterScoping: "manual",
   autoMerge: "never",
   mergeHoldPaths: [...DEFAULT_MERGE_HOLD_PATHS],
 };
 
 // The values of each setting of watchtower.yaml that takes one of a list of values.
-const SETTINGS = { merge_main: MERGE_MAIN, handoff_after_dev: HANDOFF_AFTER_DEV, auto_merge: AUTO_MERGE } as const;
+const SETTINGS = {
+  merge_main: MERGE_MAIN,
+  handoff_after_dev: HANDOFF_AFTER_DEV,
+  dev_after_scoping: DEV_AFTER_SCOPING,
+  auto_merge: AUTO_MERGE,
+} as const;
 export type Setting = keyof typeof SETTINGS | "merge_hold_paths";
 
 // The config and the settings that the file sets. read is false when the file does not exist.
@@ -74,6 +91,7 @@ export function configLog({ config, read, set }: LoadedConfig, path = CONFIG_PAT
   return [
     `merge_main: ${config.mergeMain} (${source("merge_main")})`,
     `handoff_after_dev: ${config.handoffAfterDev} (${source("handoff_after_dev")})`,
+    `dev_after_scoping: ${config.devAfterScoping} (${source("dev_after_scoping")})`,
     `auto_merge: ${config.autoMerge} (${source("auto_merge")})`,
     `merge_hold_paths: ${config.mergeHoldPaths.length > 0 ? config.mergeHoldPaths.join(", ") : "none"} (${source("merge_hold_paths")})`,
   ];
@@ -109,6 +127,7 @@ export function parseConfig(text: string, path = "watchtower.yaml"): { config: C
     if (!values.includes(value as string)) throw new Error(`${path}: ${key} must be one of ${values.join(", ")}.`);
     if (key === "merge_main") config.mergeMain = value as MergeMain;
     else if (key === "handoff_after_dev") config.handoffAfterDev = value as HandoffAfterDev;
+    else if (key === "dev_after_scoping") config.devAfterScoping = value as DevAfterScoping;
     else config.autoMerge = value as AutoMerge;
     set.push(key as Setting);
   }

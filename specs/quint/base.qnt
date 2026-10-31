@@ -108,6 +108,9 @@ module base {
     // Checks: the claim took the run while it was held, and the run started while Linear held it.
     claimedHeld: bool,
     startedHeld: bool,
+    // Check: the run started while an open blocker in its team had an active dev run and no branch on origin
+    // (ADR 0020). The flag reads the world, not orderOf.
+    startedOnComing: bool,
     // --- Segment 6 (issues and sightings) ---
     // createdAt and session above are also of segment 6.
     // A chat-reply turn on a waiting run: the run waits again after the turn (keepWaiting in runner.ts).
@@ -186,11 +189,15 @@ module base {
     published: bool,
     // The publish moved the issue to Todo while a question of the issue was open.
     movedWithOpen: bool,
+    // The watch of the scoping run that the publish ended done with the issue in Todo: the queue of the dev run
+    // after the publish (ADR 0020) did not run yet. 0 for none.
+    devWatch: int,
   }
 
   pure val noIssue: Issue = {
     linear: NoIssue, cache: NoIssue, sighting: NoSighting, hint: NoHint, decision: NoSightingAction, decidedBy: Nobody,
     decidedHint: NoHint, starts: 0, draftRun: 0, spec: false, publishing: 0, published: false, movedWithOpen: false,
+    devWatch: 0,
   }
 
   type World = {
@@ -212,6 +219,8 @@ module base {
     // The blockers in Linear and on origin, and in the copy: open or not.
     blockers: int -> Blocker,
     blockerCopy: int -> bool,
+    // The blocker has an active dev run (queued, running, waiting or interrupted) in the api (ADR 0020).
+    blockerActive: int -> bool,
     // The clock of the last sync of the copy (lastSyncAt).
     lastSync: int,
     // The base of the newest dev run of the issue that made its branch, -1 when no run made it.
@@ -243,7 +252,7 @@ module base {
     // --- Segment 4 (implementation) ---
     createdAt: 0, heldBy: Set(), base: 0, session: false, dirty: false, ahead: false, prUrl: false, prInto: 0,
     handedBack: false, pushed: Set(), chatBefore: NoRun, turnPr: NoCall, turnHandedBack: false,
-    claimedHeld: false, startedHeld: false,
+    claimedHeld: false, startedHeld: false, startedOnComing: false,
     // --- Segment 6 (issues and sightings) ---
     keepWaiting: false,
   }
@@ -271,6 +280,7 @@ module base {
     // --- Segment 4 (implementation) ---
     blockers: BLOCKERS.mapBy(_ => { open: true, branch: false }),
     blockerCopy: BLOCKERS.mapBy(_ => true),
+    blockerActive: BLOCKERS.mapBy(_ => false),
     lastSync: 0,
     issueBranch: ISSUES.mapBy(_ => -1),
     // --- Segment 5 (extractions) ---

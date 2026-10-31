@@ -354,3 +354,91 @@ describe("watches.list", () => {
     expect(url(c)).toBe("http://api/watches");
   });
 });
+
+describe("reply rounds", () => {
+  const reply = {
+    id: "rp1",
+    roundId: "rr1",
+    threadId: "PRRT_kwDO",
+    pr: 7,
+    path: "src/a.ts",
+    label: "B1",
+    triage: "fix",
+    body: "Fixed in abc1234.",
+    resolve: false,
+    dropped: false,
+    postedAt: null,
+  };
+  const round = {
+    id: "rr1",
+    watchId: "w1",
+    runId: "run1",
+    repo: "buzdyk/rental-ledger",
+    pr: 7,
+    headSha: "abc1234",
+    pushSha: "def5678def5678def5678def5678def5678def56",
+    status: "draft",
+    error: null,
+    replies: [reply],
+    createdAt: "2026-10-31T10:00:00.000Z",
+  };
+  const call = (fetch: ReturnType<typeof client>["fetch"]) => {
+    const [url, init] = fetch.mock.calls[0]!;
+    return { url, method: init?.method, body: init?.body === undefined ? undefined : JSON.parse(String(init.body)) };
+  };
+
+  it("saves a round of a run", async () => {
+    const { fetch, api } = client(201, round);
+    const input = { repo: round.repo, pr: 7, headSha: round.headSha, pushSha: round.pushSha, replies: [{ threadId: "PRRT_kwDO", pr: 7, triage: "fix" as const, body: "Fixed." }] };
+    expect(await api.runs.saveReplyRound("run1", input)).toEqual(round);
+    expect(call(fetch)).toEqual({ url: "http://api/runs/run1/reply-rounds", method: "POST", body: input });
+  });
+
+  it("lists the rounds of a watch", async () => {
+    const { fetch, api } = client(200, [round]);
+    expect(await api.watches.replyRounds("w1")).toEqual([round]);
+    expect(call(fetch)).toMatchObject({ url: "http://api/watches/w1/reply-rounds", method: "GET" });
+  });
+
+  it("updates a reply", async () => {
+    const { fetch, api } = client(200, { ...reply, dropped: true });
+    expect(await api.replies.update("rp1", { dropped: true })).toMatchObject({ dropped: true });
+    expect(call(fetch)).toEqual({ url: "http://api/replies/rp1", method: "PATCH", body: { dropped: true } });
+  });
+
+  it("sends a round", async () => {
+    const { fetch, api } = client(200, { ...round, status: "sending" });
+    expect(await api.replyRounds.send("rr1")).toMatchObject({ status: "sending" });
+    expect(call(fetch)).toMatchObject({ url: "http://api/reply-rounds/rr1/send", method: "POST" });
+  });
+
+  it("ends the send of a round", async () => {
+    const { fetch, api } = client(200, { ...round, status: "failed", error: "GitHub said 502" });
+    const input = { wakeupId: "wk1", status: "failed" as const, error: "GitHub said 502", posted: ["rp1"] };
+    expect(await api.replyRounds.finish("rr1", input)).toMatchObject({ status: "failed", error: "GitHub said 502" });
+    expect(call(fetch)).toEqual({ url: "http://api/reply-rounds/rr1", method: "PATCH", body: input });
+  });
+
+  it("fails loudly on a round with a status that the contract does not know", async () => {
+    await expect(client(200, [{ ...round, status: "lost" }]).api.watches.replyRounds("w1")).rejects.toThrow();
+  });
+});
+
+describe("wakeups.pending", () => {
+  const wakeup = {
+    id: "wk1",
+    runId: "run1",
+    reason: "question-answered",
+    refId: "q1",
+    then: null,
+    dueAt: null,
+    createdAt: "2026-10-26T10:00:00.000Z",
+  };
+
+  it("skips a wakeup with a reason that it does not know, and keeps the other wakeups", async () => {
+    const wk3 = { ...wakeup, id: "wk3", reason: "chat-reply", refId: "m1" };
+    const { fetch, api } = client(200, [wakeup, { ...wakeup, id: "wk2", reason: "a-newer-reason" }, wk3]);
+    expect(await api.wakeups.pending({ kind: "ops" })).toEqual([wakeup, wk3]);
+    expect(fetch.mock.calls[0]![0]).toBe("http://api/wakeups?kind=ops");
+  });
+});
