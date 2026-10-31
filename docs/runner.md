@@ -26,6 +26,14 @@ The runner of make runs detached from the terminal, so a closed terminal does no
 
 `STOP_HOOK`, when it is on the command line of make, is a shell file that the stop sources after the scan. `test/make.sh` uses it.
 
+## The runner lease
+
+One runner works at a time: the runner that holds the runner lease (`POST /runner/lease`). The holder renews the lease each 10 s at most. The api sets the end of the lease to the time of the renew plus `LEASE_TTL_MS` (60 s). A runner that does not hold the lease waits, and takes it when the holder releases it or when it ends. A runner that sees that another runner took its lease stops, and exits 1.
+
+A runner that does not reach the api cannot renew. The turns of its runs go on until the abort deadline: `LEASE_TTL_MS` after the request of the last renew that held the lease. The api gets each request after the runner sends it, so the deadline comes before the end of the lease on the api. At the deadline, the runner aborts each turn in progress, as a stop does, and claims and resumes nothing until a renew holds the lease again. A turn that begins in that time is aborted at once. `.data/runner.log` says when the runner aborts its turns and when a renew holds the lease again. Thus no second runner takes the lease, finds the runs stale, and resumes them while their agents still run (WT-589).
+
+The claim, the change to running, the end of a turn and its interrupt carry the runner of the lease (`runner`). The supervisor sends its own ID in the same calls. The api keeps the runner of the turn of each run. An interrupt, or a change to `waiting`, `done` or `failed`, that carries another runner gets 409 `the turn of the run is of another runner`, and the run does not change. Thus a late end of a turn that a runner aborted does not write over the turn of the runner that resumed the run. The runner logs the 409. The heartbeat check, the user and the other callers send no runner, and the api does not check them.
+
 ## Env
 
 The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN`. The compose project name and the API port come from `.env`, also when the shell sets them, so a worktree stack does not take over the primary one. The token of the shell wins over the token of `.env`, as it does for compose.
