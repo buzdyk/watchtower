@@ -283,7 +283,8 @@ export function createGitHub({
     },
 
     async prHead({ cwd, url }) {
-      const out = await run("gh", ["pr", "view", url, "--json", "headRefOid"], cwd);
+      // A time limit, as in a fetch: a send waits for gh, and holds the run.
+      const out = await run("gh", ["pr", "view", url, "--json", "headRefOid"], cwd, { timeout: FETCH_TIMEOUT_MS });
       const { headRefOid } = JSON.parse(out) as { headRefOid?: unknown };
       if (typeof headRefOid !== "string" || !/^[0-9a-f]{40}$/.test(headRefOid)) {
         throw new Error(`gh pr view gave the head ${JSON.stringify(headRefOid)} for ${url}`);
@@ -293,11 +294,15 @@ export function createGitHub({
 
     // -f sends each value as a string: gh reads no file for a body that starts with @.
     async replyToThread({ cwd, threadId, body }) {
-      await run("gh", ["api", "graphql", "-f", `query=${REPLY_MUTATION}`, "-f", `threadId=${threadId}`, "-f", `body=${body}`], cwd);
+      await run("gh", ["api", "graphql", "-f", `query=${REPLY_MUTATION}`, "-f", `threadId=${threadId}`, "-f", `body=${body}`], cwd, {
+        timeout: FETCH_TIMEOUT_MS,
+      });
     },
 
     async resolveThread({ cwd, threadId }) {
-      await run("gh", ["api", "graphql", "-f", `query=${RESOLVE_MUTATION}`, "-f", `threadId=${threadId}`], cwd);
+      await run("gh", ["api", "graphql", "-f", `query=${RESOLVE_MUTATION}`, "-f", `threadId=${threadId}`], cwd, {
+        timeout: FETCH_TIMEOUT_MS,
+      });
     },
 
     async openDraftPr({ cwd, branch, base, title, body }) {

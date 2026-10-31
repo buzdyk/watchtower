@@ -290,7 +290,7 @@ describe("createGitHub", () => {
     const head = "a".repeat(40);
     const { exec, github } = setup({ stdout: JSON.stringify({ headRefOid: head }) });
     expect(await github.prHead({ cwd: "/wt", url })).toBe(head);
-    expect(exec).toHaveBeenCalledWith("gh", ["pr", "view", url, "--json", "headRefOid"], { cwd: "/wt", env });
+    expect(exec).toHaveBeenCalledWith("gh", ["pr", "view", url, "--json", "headRefOid"], { cwd: "/wt", env, timeout: 60_000 });
     await expect(setup({ stdout: "{}" }).github.prHead({ cwd: "/wt", url })).rejects.toThrow(
       `gh pr view gave the head undefined for ${url}`,
     );
@@ -301,7 +301,7 @@ describe("createGitHub", () => {
     await github.replyToThread({ cwd: "/wt", threadId: "PRRT_1", body: "@file Fixed in abc." });
     const [file, args, options] = exec.mock.calls.at(-1)!;
     expect(file).toBe("gh");
-    expect(options).toEqual({ cwd: "/wt", env });
+    expect(options).toEqual({ cwd: "/wt", env, timeout: 60_000 });
     expect(args.slice(0, 2)).toEqual(["api", "graphql"]);
     expect(args).toContain("threadId=PRRT_1");
     expect(args).toContain("body=@file Fixed in abc.");
@@ -312,8 +312,9 @@ describe("createGitHub", () => {
   it("resolves a review thread with a GraphQL mutation", async () => {
     const { exec, github } = setup(new Error("none"));
     await github.resolveThread({ cwd: "/wt", threadId: "PRRT_1" });
-    const [file, args] = exec.mock.calls.at(-1)!;
+    const [file, args, options] = exec.mock.calls.at(-1)!;
     expect(file).toBe("gh");
+    expect(options).toEqual({ cwd: "/wt", env, timeout: 60_000 });
     expect(args).toContain("threadId=PRRT_1");
     expect(args.find((a) => a.startsWith("query="))).toContain("resolveReviewThread");
   });
