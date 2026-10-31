@@ -380,18 +380,20 @@ describe("draft publish", () => {
     expect(await call("POST", "/drafts/WT-9/complete")).toEqual({ status: 404, body: { error: "draft not found" } });
   });
 
-  it("is out of date after a dev, handoff or merge run on the root starts, and returns 409 for the publish", async () => {
-    const { call, client, run, rooted } = await opened();
-    await rooted();
-    expect((await client.drafts.get("WT-1")).outdated).toBeNull();
-    await client.runs.update(run.id, { status: "done" });
-    await syncTodo(client);
-    await client.runs.create({ watchId: run.watchId, kind: "implementation" });
-    const outdated = "a dev run on WT-1 started after the scoping run";
-    expect((await client.drafts.get("WT-1")).outdated).toBe(outdated);
-    const res = await call("POST", "/drafts/WT-1/complete");
-    expect(res).toEqual({ status: 409, body: { error: `the draft is out of date: ${outdated}` } });
-    expect(await client.wakeups.pending()).toEqual([]);
+  it("is out of date after a dev, handoff, merge or answer run on the root starts, and returns 409 for the publish", async () => {
+    for (const [kind, noun] of [["implementation", "dev"], ["answer", "answer"]] as const) {
+      const { call, client, run, rooted } = await opened();
+      await rooted();
+      expect((await client.drafts.get("WT-1")).outdated).toBeNull();
+      await client.runs.update(run.id, { status: "done" });
+      await syncTodo(client);
+      await client.runs.create({ watchId: run.watchId, kind });
+      const outdated = `a ${noun} run on WT-1 started after the scoping run`;
+      expect((await client.drafts.get("WT-1")).outdated).toBe(outdated);
+      const res = await call("POST", "/drafts/WT-1/complete");
+      expect(res).toEqual({ status: 409, body: { error: `the draft is out of date: ${outdated}` } });
+      expect(await client.wakeups.pending()).toEqual([]);
+    }
   });
 
   it("is not out of date for a dev run that started before the scoping run of the draft", async () => {
