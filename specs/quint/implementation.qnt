@@ -175,7 +175,13 @@ module implementation {
       else if (order._2 != Set()) w' = setRun(w, r, x => { ...x, status: Queued, heldBy: order._2 }).tick()
       else if (not(ok)) w' = setRun(w, r, x => { ...x, status: Failed }).tick()
       else {
-        val y = setRun(w, r, x => { ...x, inTurn: true, session: true, base: order._1, startedHeld: order._2 != Set() })
+        // An issue with a branch keeps its base, so only an issue with no branch can wait for a blocker.
+        val coming = w.issueBranch.get(i) < 0 and blockedBy.get(i).exists(b => and {
+          not(OTHER_TEAM.contains(b)), w.blockers.get(b).open, w.blockerActive.get(b), not(w.blockers.get(b).branch),
+        })
+        val y = setRun(w, r, x => {
+          ...x, inTurn: true, session: true, base: order._1, startedHeld: order._2 != Set(), startedOnComing: coming,
+        })
         w' = setIssue({ ...y, issueBranch: y.issueBranch.set(i, order._1) }, i, InProgress).tick()
       },
     }
@@ -348,6 +354,9 @@ module implementation {
     not(at(r).startedHeld),
   })
 
+  // No dev run starts while an open blocker in its team has an active dev run and no branch on origin (ADR 0020).
+  val notStartedOnComing = RUNS.forall(r => not(at(r).startedOnComing))
+
   // A stacked dev run starts off the branch of a blocker of its issue in its team.
   val stackedOnBlocker = RUNS.forall(r => (isDev(r) and at(r).base != MAIN) implies
     (blockedBy.get(runIssue(r)).contains(at(r).base) and not(OTHER_TEAM.contains(at(r).base))))
@@ -362,6 +371,7 @@ module implementation {
     devPushesOwnBranch,
     doneHasPrOrHandBack,
     heldDoesNotStart,
+    notStartedOnComing,
     stackedOnBlocker,
     prIntoBase,
   }

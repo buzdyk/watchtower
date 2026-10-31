@@ -108,6 +108,9 @@ module base {
     // Checks: the claim took the run while it was held, and the run started while Linear held it.
     claimedHeld: bool,
     startedHeld: bool,
+    // Check: the run started while an open blocker in its team had an active dev run and no branch on origin
+    // (ADR 0020). The flag reads the world, not orderOf.
+    startedOnComing: bool,
     // --- Segment 6 (issues and sightings) ---
     // createdAt and session above are also of segment 6.
     // A chat-reply turn on a waiting run: the run waits again after the turn (keepWaiting in runner.ts).
@@ -249,7 +252,7 @@ module base {
     // --- Segment 4 (implementation) ---
     createdAt: 0, heldBy: Set(), base: 0, session: false, dirty: false, ahead: false, prUrl: false, prInto: 0,
     handedBack: false, pushed: Set(), chatBefore: NoRun, turnPr: NoCall, turnHandedBack: false,
-    claimedHeld: false, startedHeld: false,
+    claimedHeld: false, startedHeld: false, startedOnComing: false,
     // --- Segment 6 (issues and sightings) ---
     keepWaiting: false,
   }
