@@ -2881,6 +2881,29 @@ describe("answer runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done" }]);
   });
 
+  it("leave a failed answer run failed, with the new error and a chat note, after a chat turn whose save_replies call fails", async () => {
+    const { fake, runner, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_replies", { headSha, replies: [reply] });
+        yield result();
+      },
+    });
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "answer", status: "failed", error: "The last save_replies call failed: busy", branch: "greg/wt-12", worktree: "/wt" }),
+    );
+    withPr(fake);
+    fake.runs.saveReplyRound.mockRejectedValueOnce(new Error("the watch is done"));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Save the replies again." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    const error = "The last save_replies call failed: the watch is done";
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error }]);
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: `The agent could not reply: ${error}.` }, { timeoutMs: POST_TIMEOUT_MS });
+  });
+
   it("leave a failed answer run failed, with its earlier error, after a chat turn with no save_replies call", async () => {
     const { fake, runner, runUpdates, stored } = setup({
       queue: [],
