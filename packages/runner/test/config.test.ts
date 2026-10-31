@@ -85,7 +85,7 @@ describe("config", () => {
     expect(() => parseConfig("merge_hold_paths:\n  - 3\n")).toThrow("merge_hold_paths must be a list of globs.");
     expect(() => parseConfig("merge_hold_paths:\n  - ''\n")).toThrow("merge_hold_paths must be a list of globs.");
     expect(() => parseConfig("auto_merg: rules\n")).toThrow("unknown setting auto_merg.");
-    for (const glob of ["/docs/**", "./docs/**", "docs/", "docs/{a,b}/**", "docs/[ab].md", "!docs/**", "docs/}", " docs/**", "docs/** "]) {
+    for (const glob of ["/docs/**", "./docs/**", "docs/", "docs/{a,b}/**", "docs/[ab].md", "!docs/**", "docs/}", "docs/a]", " docs/**", "docs/** "]) {
       expect(() => parseConfig(`merge_hold_paths:\n  - "${glob}"\n`)).toThrow(`merge_hold_paths glob ${glob} is not supported.`);
     }
     expect(() => parseConfig("merge_hold_paths:\n  - 'docs\\adrs\\**'\n")).toThrow("merge_hold_paths glob docs\\adrs\\** is not supported.");
