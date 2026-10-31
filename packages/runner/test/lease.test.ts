@@ -586,6 +586,32 @@ describe("the runner lease", () => {
       await s.end();
     });
 
+    // A renew during the poll finds that another runner took the lease, before the deadline. The read of the run
+    // ends after it: the runner does not set the run running, and the wakeup stays pending for the new holder.
+    it("resumes no run in a poll when a renew during the poll gives lost", async () => {
+      const s = await servingTurn();
+      const cut = wakeup({ id: "wr2", runId: "run2", reason: "runner-restarted", refId: "run2" });
+      s.fake.wakeups.pending.mockResolvedValue([cut]);
+      const gate = deferred();
+      s.fake.runs.get.mockImplementation(async (id: string) => {
+        if (id === "run2") await gate.promise;
+        return run({ id, issue: "WT-13", status: "interrupted", sdkSessionId: "sdk-2" });
+      });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(s.fake.runs.get).toHaveBeenCalledWith("run2");
+      s.lease.holder = { ...B, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+      await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
+      expect(s.a.logs).toContain("lease: the runner with pid 202 took the runner lease. This runner stops.");
+      expect(s.aborted()).toBe(0);
+
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(s.fake.runs.update).not.toHaveBeenCalledWith("run2", expect.objectContaining({ status: "running" }));
+      expect(s.fake.wakeups.ack).not.toHaveBeenCalledWith("wr2", expect.anything());
+      expect(s.fake.wakeups.ack).not.toHaveBeenCalledWith("wr2");
+      await s.end();
+    });
+
     // stop() waits for a first turn that begins after it, and serve renews no more.
     it("aborts a first turn that runs after the stop at the deadline", async () => {
       const s = await servingTurn();
