@@ -512,6 +512,9 @@ export const CreateSuggestion = SuggestIssues.extend({
 
 // --- Watches -----------------------------------------------------------------
 
+// The decision of the merge rule (mergeVerdict in merge.ts).
+export const MergeDecision = z.enum(["merge", "wait", "hold"]);
+
 // A watch holds all the work on one topic or ticket: its chat, its runs and its extractions.
 // It can link to one Linear issue, or to none.
 export const Watch = z.object({
@@ -522,7 +525,8 @@ export const Watch = z.object({
   // open. Only the end of an ops run sets it from a run status. A new question of a run of the watch sets it back
   // to null.
   doneAt: Timestamp.nullable(),
-  // The pull request of the watch, and the PR that a handoff or merge run works on. Null until the watch has a PR.
+  // The pull request of the watch, and the PR that a handoff, merge or answer run works on. Null until the watch
+  // has a PR.
   prUrl: z.string().url().nullable(),
   // When the watch got its PR. Null while the watch has no PR.
   prOpenedAt: Timestamp.nullable(),
@@ -531,6 +535,12 @@ export const Watch = z.object({
   // When the merge of the PR marked the watch done. The merge marks a watch done only once: a reopen keeps
   // this time, so a watch that the user reopens stays open. A new PR sets it back to null.
   mergeDoneAt: Timestamp.nullable(),
+  // The last verdict of the merge rule on the open PR of the watch (ADR 0021), and the PR head that it read.
+  // The merge check of the runner writes it, only when the verdict changes. at: when the verdict last changed, not
+  // the time of the last check. Null until the first check. A new PR sets it back to null.
+  mergeVerdict: z
+    .object({ decision: MergeDecision, reasons: z.array(z.string()), headSha: Sha, at: Timestamp })
+    .nullable(),
 });
 
 // --- Runs --------------------------------------------------------------------
@@ -542,13 +552,15 @@ export const OpsAction = z.enum(["runner", "pull", "up"]);
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
 // handoff: /handoff-pr on the PR of the watch, which must be the open PR of the branch of the issue (ADR 0009).
 // merge: merges the base into the PR of the watch, and pushes it (ADR 0013).
+// answer: /answer-pr on the PR of the watch, as a handoff run. It saves the draft replies as a reply round, and
+// pushes and posts nothing (ADR 0021).
 // chat: a session that a person leads in the primary checkout of the runner (ADR 0011). A watch with a chat
 // run is a chat: it takes only chat runs, also after it gets an issue.
 // ops: one of the fixed ops actions, in a new watch without an issue (ADR 0017). Only POST /ops makes it, and
 // only the supervisor claims it and its wakeups.
-export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "chat", "ops"]);
+export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "answer", "chat", "ops"]);
 // The kinds that the web app, the CLI and the runner start. Not ops: only POST /ops makes an ops run.
-export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "chat"]);
+export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "answer", "chat"]);
 
 // waiting: the agent asked a question and waits for the answer.
 // interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted
@@ -606,7 +618,7 @@ export const Run = z.object({
   worktree: z.string().nullable(),
   branch: z.string().nullable(),
   // The PR that open_pr of the run opened. Null for a run that opened none. The watch holds the PR that the
-  // pages show and that a handoff or merge run works on.
+  // pages show and that a handoff, merge or answer run works on.
   prUrl: z.string().url().nullable(),
   // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
   // the run, and again when the run starts.
@@ -696,7 +708,7 @@ export const LinkWatch = z.object({ issue: IssueKey });
 
 // The body of POST /watches/:id/pr: the pull request of the watch. It replaces the PR that the watch had.
 // Only a GitHub pull request URL: the runner compares PRs by their /pull/<n> part, so any other URL makes
-// each handoff and merge run fail. The number <n> has no leading zero.
+// each handoff, merge and answer run fail. The number <n> has no leading zero.
 // openedAt is the time that the PR opened on GitHub. With no openedAt, the API writes the time of the call.
 export const SetWatchPr = z.object({
   prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
@@ -744,9 +756,19 @@ export const StartedWatch = z.object({ watch: Watch, run: Run });
 // The body of POST /watches/:id/merged: the runner saw the merge of the PR at prUrl, the PR of the watch in
 // the list that the runner read.
 export const MergedWatch = z.object({ prUrl: SetWatchPr.shape.prUrl, mergedAt: Timestamp });
+
 // The response of POST /watches/:id/merged. blocked: the Mark done check that keeps the watch open, with the
 // text of the 409 of Mark done. Null when the merge marked the watch done, or had nothing to do.
 export const MergedWatchResult = z.object({ watch: Watch, blocked: z.string().nullable() });
+
+// The body of PUT /watches/:id/merge-verdict: the runner stores the verdict of its merge check. The API sets at.
+// prUrl: the PR that the check read. The API writes the verdict only while it is the PR of the watch (samePr).
+export const PutMergeVerdict = z.object({
+  prUrl: SetWatchPr.shape.prUrl,
+  decision: MergeDecision,
+  reasons: z.array(z.string().min(1)),
+  headSha: Sha,
+});
 
 // The text of the 409 of Mark done when the watch has n unfiled extractions. The API checks them last, so this
 // block tells the runner that the other checks of Mark done passed, and the runner files the leftover
@@ -1179,7 +1201,8 @@ export const PendingExtractionHint = z.object({
   // The last DIALOG_MESSAGES messages of the watch before the extraction, whole. The runner filters the secrets
   // out of each message, then cuts the dialog with extractionDialog.
   dialog: z.array(DialogMessage),
-  // The worktree of the latest run of the watch. The runner reads the branch files from it.
+  // The worktree of the latest run of the watch. The runner reads the branch files from it. Null when the latest
+  // run has no worktree or is an answer run: Fix here refuses an answer run.
   worktree: z.string().nullable(),
 });
 
@@ -1463,8 +1486,8 @@ export const ScopingDraft = z.object({
   // True while a scoping-complete wakeup waits for the runner.
   publishing: z.boolean(),
   publishFailure: PublishFailure.nullable(),
-  // Why the draft cannot publish any more: the root issue is closed, or a dev, handoff or merge run on the
-  // root started after the scoping run of the draft. Null for a published draft. A new scoping run on the
+  // Why the draft cannot publish any more: the root issue is closed, or a dev, handoff, merge or answer run on
+  // the root started after the scoping run of the draft. Null for a published draft. A new scoping run on the
   // root opens the draft again and clears it.
   outdated: z.string().nullable(),
 });
@@ -1595,6 +1618,8 @@ export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
 export type InProgressWatch = z.infer<typeof InProgressWatch>;
 export type DoneWatch = z.infer<typeof DoneWatch>;
 export type StartedWatch = z.infer<typeof StartedWatch>;
+export type MergeDecision = z.infer<typeof MergeDecision>;
+export type PutMergeVerdict = z.input<typeof PutMergeVerdict>;
 export type MergedWatch = z.input<typeof MergedWatch>;
 export type MergedWatchResult = z.infer<typeof MergedWatchResult>;
 export type ChatBefore = z.infer<typeof ChatBefore>;

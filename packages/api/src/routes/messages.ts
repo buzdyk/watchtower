@@ -51,7 +51,7 @@ function toMessage(row: Row<typeof messages>): Message {
 export function latestRun(store: Reader, watchId: string) {
   return first(
     store
-      .select({ id: runs.id, status: runs.status, sdkSessionId: runs.sdkSessionId, worktree: runs.worktree })
+      .select({ id: runs.id, status: runs.status, sdkSessionId: runs.sdkSessionId, worktree: runs.worktree, kind: runs.kind })
       .from(runs)
       .where(eq(runs.watchId, watchId))
       .orderBy(desc(runs.createdAt), desc(runs.seq))

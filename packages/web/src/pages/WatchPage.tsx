@@ -24,6 +24,7 @@ import { BoxToggle, boxKey, useBoxOpen, useChatBoxes, type Box } from "../compon
 import { DiskHold } from "../components/DiskHold.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
+import { MergeVerdict } from "../components/MergeVerdict.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
@@ -37,7 +38,7 @@ import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { ActivityList } from "./Activity.tsx";
 import { DraftPanel, loadDraft } from "./Draft.tsx";
 import { AskList } from "./Asks.tsx";
-import { ExtractionList, unfiledCount } from "./Extractions.tsx";
+import { ExtractionList, fixesHere, unfiledCount } from "./Extractions.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { AgentWorking, RunCard } from "./RunCard.tsx";
 import { loadPickFacts, SuggestionList, type PickFacts } from "./Suggestions.tsx";
@@ -354,6 +355,8 @@ function WatchChat({ watchId }: { watchId: string }) {
       {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
           The hold loads the disks only after the watch loads, and not on a done watch. */}
       <div role="status">{state.data && !state.data.watch.doneAt && <DiskHold />}</div>
+      {/* The verdict of the merge rule on the PR shows on each tab, as the PR does. */}
+      {state.data && <MergeVerdict watch={state.data.watch} running={state.data.watch.runs.some(isActive)} />}
       <div className="tabs" role="tablist" aria-label="Watch" onKeyDown={onKeyDown}>
         {tabs.map((t) => (
           <button
@@ -417,7 +420,7 @@ function WatchChat({ watchId }: { watchId: string }) {
         {extractions.data && (
           <ExtractionList
             extractions={extractions.data}
-            fixable={Boolean(!state.data?.watch.prMergedAt && state.data?.watch.runs.at(-1)?.worktree)}
+            fixable={Boolean(state.data && !state.data.watch.prMergedAt && fixesHere(state.data.watch.runs.at(-1)))}
             open={Boolean(state.data && !state.data.watch.doneAt)}
             onChange={changed}
           />
@@ -707,7 +710,7 @@ function DraftTab({ issue, onFailed }: { issue: string; onFailed: (failed: boole
 const isActive = (r: Run) =>
   r.status === "queued" || r.status === "running" || r.status === "waiting" || r.status === "interrupted";
 
-// The runs that work on the issue of the watch. A handoff run or a merge run works on the PR of the watch.
+// The runs that work on the issue of the watch. A handoff, a merge or an answer run works on the PR of the watch.
 // A branch with no open PR, or with an open PR that is not the PR of the watch, fails the run, and the run
 // card shows why.
 const ISSUE_RUNS = [
@@ -715,6 +718,8 @@ const ISSUE_RUNS = [
   { kind: "handoff", label: "Hand off", noun: "the handoff" },
   // merge: merges main into the branch of the PR, and pushes it (ADR 0013).
   { kind: "merge", label: "Merge main", noun: "the merge" },
+  // answer: /answer-pr on the PR. It saves the draft replies to the review threads, and pushes nothing (ADR 0021).
+  { kind: "answer", label: "Answer review", noun: "the answer" },
 ] as const satisfies readonly { kind: StartKind; label: string; noun: string }[];
 
 function IssueRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run: Run) => void }) {

@@ -114,6 +114,7 @@ describe("process page", () => {
       "devDone",
       "queueHandoff",
       "startHandoff",
+      "startAnswer",
       "mainMoves",
       "queueMerge",
       "endRun",

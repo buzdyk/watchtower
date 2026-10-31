@@ -57,6 +57,16 @@ describe("reviews", () => {
     expect((await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).status).toBe(409);
   });
 
+  // Only B and N findings go to a round: a prose item (P) or an extraction (E) of the lens stays in the report.
+  it("rejects a label that is not B or N", async () => {
+    const { call, review } = await withReview();
+    for (const label of ["P1", "E1"]) {
+      const bad = await call("POST", `/reviews/${review.id}/findings`, findingInput(label));
+      expect(bad.status).toBe(400);
+      expect(bad.body.issues[0].path).toBe("label");
+    }
+  });
+
   // The pr and the line are integer columns of 32 bits.
   it("rejects a pr and a line larger than an integer column", async () => {
     const { call, review, reviewer } = await withReview();
@@ -79,6 +89,14 @@ describe("reviews", () => {
     expect((await list("?pr=7")).map((r: { id: string }) => r.id)).toEqual([review.id]);
     expect(await list("?repo=someone/else")).toEqual([]);
     expect((await call("GET", "/reviews?pr=abc")).status).toBe(400);
+  });
+
+  // GitHub names a repo with no regard to letter case, so the merge check finds the round of a PR URL in another case.
+  it("filters by repo with no regard to letter case", async () => {
+    const { call, review } = await withReview();
+    const repo = (await call("GET", `/reviews/${review.id}`)).body.repo as string;
+    const list = (await call("GET", `/reviews?repo=${encodeURIComponent(repo.toUpperCase())}&pr=7`)).body;
+    expect(list.map((r: { id: string }) => r.id)).toEqual([review.id]);
   });
 
   // Postgres does not store U+0000.
@@ -326,13 +344,68 @@ describe("verdicts and close", () => {
     expect(await disputes()).toHaveLength(2);
   });
 
-  // The reviewer run gives the verdict in its turn, so it has the verdict already.
-  it("sends no dispute wakeup when the reviewer run is also the author run of the answer", async () => {
+  // A handoff run is the author and the reviewer of its round. It answers and gives the verdict in its turn, so a
+  // wakeup would only start a turn after the handoff ends.
+  it("sends no answered and no dispute wakeup when the reviewer run is also the author run of the answer", async () => {
     const { call, review, reviewer } = await withReview();
     const finding = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
     await call("POST", `/findings/${finding.id}/answers`, answerInput(reviewer.id));
     await call("POST", `/findings/${finding.id}/verdicts`, verdict("disputed", reviewer.id));
-    const reasons = (await call("GET", "/wakeups")).body.map((w: { reason: string }) => w.reason);
-    expect(reasons).toEqual(["review-answered"]);
+    expect((await call("GET", "/wakeups")).body).toEqual([]);
+  });
+
+  it("wakes the reviewer when another run answers the last finding after the reviewer answered one", async () => {
+    const { call, review, reviewer, author } = await withReview();
+    const b1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
+    const n1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;
+    await call("POST", `/findings/${b1.id}/answers`, answerInput(reviewer.id));
+    await call("POST", `/findings/${n1.id}/answers`, answerInput(author.id));
+    expect((await call("GET", "/wakeups")).body).toEqual([
+      expect.objectContaining({ reason: "review-answered", runId: reviewer.id, refId: review.id }),
+    ]);
+  });
+
+  // The reviewer run wrote the last answer, but not every answer: it has not seen the answer of the other run.
+  it("wakes the reviewer when the reviewer run answers the last finding after another run answered one", async () => {
+    const { call, review, reviewer, author } = await withReview();
+    const b1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
+    const n1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;
+    await call("POST", `/findings/${b1.id}/answers`, answerInput(author.id));
+    await call("POST", `/findings/${n1.id}/answers`, answerInput(reviewer.id));
+    expect((await call("GET", "/wakeups")).body).toEqual([
+      expect.objectContaining({ reason: "review-answered", runId: reviewer.id, refId: review.id }),
+    ]);
+  });
+
+  // The answers of the other run woke the reviewer already. The new finding and its answer are of the reviewer run,
+  // so that run has them: a second wakeup has nothing new, and it blocks Mark done until the runner acks it.
+  it("does not wake the reviewer again when the reviewer run answers its own new finding after another run's answers woke it", async () => {
+    const { call, review, reviewer, author } = await withReview();
+    const answered = async () => (await call("GET", "/wakeups")).body.filter((w: { reason: string }) => w.reason === "review-answered");
+    const b1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
+    await call("POST", `/findings/${b1.id}/answers`, answerInput(author.id));
+    expect(await answered()).toHaveLength(1);
+
+    const n2 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N2"))).body;
+    await call("POST", `/findings/${n2.id}/answers`, answerInput(reviewer.id));
+    expect(await answered()).toHaveLength(1);
+  });
+
+  // The times of the store are in milliseconds. The wait puts the new answer in a later millisecond than the first
+  // wakeup, as the time of a later request is.
+  it("wakes the reviewer again when another run answers a new finding after the first wakeup", async () => {
+    const { call, review, reviewer, author } = await withReview();
+    const answered = async () => (await call("GET", "/wakeups")).body.filter((w: { reason: string }) => w.reason === "review-answered");
+    const b1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
+    await call("POST", `/findings/${b1.id}/answers`, answerInput(author.id));
+    expect(await answered()).toHaveLength(1);
+
+    const n2 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N2"))).body;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await call("POST", `/findings/${n2.id}/answers`, answerInput(author.id));
+    expect(await answered()).toEqual([
+      expect.objectContaining({ runId: reviewer.id, refId: review.id }),
+      expect.objectContaining({ runId: reviewer.id, refId: review.id }),
+    ]);
   });
 });

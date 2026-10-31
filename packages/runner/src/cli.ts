@@ -17,7 +17,7 @@ import { createWorktrees, repoRoot } from "./worktree.ts";
 const usage = `Usage:
   cli serve [--max-runs 8]
   cli supervise
-  cli run [WT-12] [--kind scoping|implementation|handoff|merge|chat] [--prompt "text"]
+  cli run [WT-12] [--kind scoping|implementation|handoff|merge|answer|chat] [--prompt "text"]
   A run without an issue starts a chat.`;
 
 const api = {
@@ -101,6 +101,8 @@ async function serve(): Promise<void> {
     mergeMain: config.mergeMain,
     handoffAfterDev: config.handoffAfterDev,
     devAfterScoping: config.devAfterScoping,
+    autoMerge: config.autoMerge,
+    mergeHoldPaths: config.mergeHoldPaths,
     jev: jevFromEnv(process.env),
     changes: sseChanges(api),
     pollMs: FALLBACK_POLL_MS,

@@ -1288,6 +1288,17 @@ describe("watch extractions", () => {
       expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
     });
 
+    it("shows no Fix here when the latest run is an answer run, which does not push", async () => {
+      const user = userEvent.setup();
+      const answer = run({ ...inWorktree, id: "r2", kind: "answer" });
+      extractions(async () => [extraction()], { getWatch: async () => withRuns(started, answer) });
+      await user.click(await screen.findByRole("tab", { name: /^Extractions/ }));
+      const card = screen.getByRole("article", { name: "Retry the Linear sync" });
+      // The watch with its runs has loaded.
+      await screen.findByRole("log", { name: "Messages", hidden: true });
+      expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
+    });
+
     it("shows no Fix here after the merge of the PR of the watch", async () => {
       const user = userEvent.setup();
       const merged = { ...withRuns(started, run({ ...inWorktree, id: "r2" })), prMergedAt: "2026-10-20T11:00:00.000Z" };
@@ -2512,6 +2523,7 @@ describe("watch header", () => {
       prUrl: pr,
       prMergedAt: merged as string | null,
       mergeDoneAt: null as string | null,
+      mergeVerdict: null,
       doneAt: null as string | null,
     };
     const client = fakeClient({
@@ -2618,7 +2630,7 @@ function rulesOf(className: string) {
 }
 
 describe("the Actions tab", () => {
-  const controls = [/^Set PR$/, /^Hand off/, /^Merge main/, /^Mark done/, /^Start dev run/];
+  const controls = [/^Set PR$/, /^Hand off/, /^Merge main/, /^Answer review/, /^Mark done/, /^Start dev run/];
 
   it("shows the controls of the watch only in the Actions panel", async () => {
     const user = userEvent.setup();
@@ -3740,6 +3752,60 @@ describe("merge main", () => {
   });
 });
 
+describe("answer review", () => {
+  const answer = () => actions().getByRole("button", { name: /^Answer review/ });
+  const handOff = () => actions().getByRole("button", { name: /^Hand off/ });
+  const ended = run({ kind: "implementation", status: "done" });
+
+  it("starts an answer run in the watch, and disables the run buttons while the run is queued", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      getWatch: async () => withRuns(ended),
+      createRun: async () => run({ id: "r2", kind: "answer", status: "queued" }),
+    });
+    renderApp(client, "/watches/w1");
+    await openActions();
+    await waitFor(() => expect(answer()).toBeEnabled());
+    await user.click(answer());
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "answer" });
+    await waitFor(() => expect(answer()).toBeDisabled());
+    expect(handOff()).toBeDisabled();
+    await openRuns();
+    expect(screen.getByRole("article", { name: "WT-12 answer" })).toBeVisible();
+  });
+
+  it.each(["queued", "running", "waiting", "interrupted"] as const)("is disabled while a run of the watch is %s", async (status) => {
+    renderApp(fakeClient({ getWatch: async () => withRuns(run({ status })) }), "/watches/w1");
+    await openActions();
+    await waitFor(() => expect(answer()).toBeDisabled());
+    expect(answer()).toHaveAccessibleDescription("A run of the watch is queued, running, waiting or interrupted.");
+  });
+
+  it("shows the error of the answer when the API refuses the run", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      getWatch: async () => withRuns(ended),
+      createRun: async () => {
+        throw new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" });
+      },
+    });
+    renderApp(client, "/watches/w1");
+    await openActions();
+    await waitFor(() => expect(answer()).toBeEnabled());
+    await user.click(answer());
+    expect(await actions().findByRole("alert")).toHaveTextContent("Could not start the answer");
+    expect(answer()).toBeEnabled();
+  });
+
+  it("is not on a watch without an issue", async () => {
+    renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(ended), issue: null }) }), "/watches/w1");
+    await openActions();
+    // The watch has loaded.
+    await screen.findByRole("log", { name: "Messages", hidden: true });
+    expect(actions().queryByRole("button", { name: /^Answer review/ })).not.toBeInTheDocument();
+  });
+});
+
 describe("hand off", () => {
   const handOff = () => actions().getByRole("button", { name: /^Hand off/ });
   const ended = run({ kind: "implementation", status: "done" });
@@ -4388,5 +4454,63 @@ describe("the watch page of a chat", () => {
   it("keeps the heading Watch for a watch without an issue and with no chat run", async () => {
     renderApp(fakeClient({ getWatch: async () => chatWatch(null, run({ issue: null, kind: "scoping", status: "done" })) }), "/watches/w1");
     expect(await screen.findByRole("heading", { level: 1, name: "Watch" })).toBeInTheDocument();
+  });
+});
+
+describe("the merge verdict on the watch page", () => {
+  const pr = "https://github.com/buzdyk/watchtower/pull/9";
+  const at = "2026-10-31T10:00:00.000Z";
+  const reasons = ["the PR touches hold paths: watchtower.yaml", "checks failed: test (failure)"];
+  const verdictOf = (decision: "merge" | "wait" | "hold", why: string[]) => ({ decision, reasons: why, headSha: "c".repeat(40), at });
+
+  it("shows a hold with each of its reasons, on each tab", async () => {
+    renderApp(
+      fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done" })), prUrl: pr, mergeVerdict: verdictOf("hold", reasons) }) }),
+      "/watches/w1",
+    );
+    const section = await screen.findByRole("region", { name: "Merge verdict" });
+    expect(within(section).getByText("hold")).toBeInTheDocument();
+    expect(section).toHaveTextContent(`Merge verdict hold at ccccccc, since ${formatDate(at)}`);
+    // The decision line is a live region: the verdict changes over the change stream.
+    expect(within(section).getByRole("status")).toHaveTextContent(`Merge verdict hold at ccccccc, since ${formatDate(at)}`);
+    expect(section).toHaveTextContent("The runner does not merge the PR. A person merges it, or a change to the PR removes the reasons.");
+    expect(within(section).getAllByRole("listitem").map((li) => li.textContent)).toEqual(reasons);
+    await openRuns();
+    expect(screen.getByRole("region", { name: "Merge verdict" })).toBeVisible();
+  });
+
+  it("shows a wait with its reason and a merge with no reasons", async () => {
+    let current = { ...withRuns(run({ kind: "handoff", status: "done" })), prUrl: pr, mergeVerdict: verdictOf("wait", ["checks pending: test"]) };
+    const client = fakeClient({ getWatch: async () => current });
+    renderApp(client, "/watches/w1");
+    const section = await screen.findByRole("region", { name: "Merge verdict" });
+    expect(within(section).getByText("wait")).toBeInTheDocument();
+    expect(within(section).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["checks pending: test"]);
+    current = { ...current, mergeVerdict: verdictOf("merge", []) };
+    await act(async () => changes.ready());
+    await waitFor(() => expect(within(screen.getByRole("region", { name: "Merge verdict" })).getByRole("status")).toHaveTextContent("Merge verdict merge at ccccccc"));
+    expect(within(screen.getByRole("region", { name: "Merge verdict" })).queryByRole("list")).not.toBeInTheDocument();
+  });
+
+  it("says that the check waits for the end of an active run", async () => {
+    renderApp(
+      fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "running" })), prUrl: pr, mergeVerdict: verdictOf("merge", []) }) }),
+      "/watches/w1",
+    );
+    const section = await screen.findByRole("region", { name: "Merge verdict" });
+    expect(section).toHaveTextContent("A run is active. The runner checks the PR again when the run ends.");
+    expect(section).not.toHaveTextContent("The runner merges the PR.");
+  });
+
+  it("shows no verdict for a watch with no verdict, a merged PR or a done watch", async () => {
+    for (const over of [{ mergeVerdict: null }, { prMergedAt: at }, { doneAt: at }]) {
+      renderApp(
+        fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done" })), prUrl: pr, mergeVerdict: verdictOf("hold", reasons), ...over }) }),
+        "/watches/w1",
+      );
+      await screen.findByRole("heading", { level: 1 });
+      expect(screen.queryByRole("region", { name: "Merge verdict" })).not.toBeInTheDocument();
+      cleanup();
+    }
   });
 });

@@ -206,7 +206,7 @@ describe("CreateWatch", () => {
   });
 
   it("refuses another kind without an issue, on kind", () => {
-    for (const kind of ["scoping", "implementation", "handoff", "merge"]) {
+    for (const kind of ["scoping", "implementation", "handoff", "merge", "answer"]) {
       const result = CreateWatch.safeParse({ prompt: "Look", kind });
       expect(result.success).toBe(false);
       expect(result.error?.issues.map((i) => i.path)).toEqual([["kind"]]);
@@ -231,6 +231,11 @@ describe("CreateWatch", () => {
 
   it("starts a handoff run", () => {
     expect(CreateWatch.parse({ issue: "WT-12", kind: "handoff" })).toEqual({ prompt: "", issue: "WT-12", kind: "handoff" });
+  });
+
+  it("starts an answer run", () => {
+    expect(CreateWatch.parse({ issue: "WT-12", kind: "answer" })).toEqual({ prompt: "", issue: "WT-12", kind: "answer" });
+    expect(StartWatchRun.parse({ kind: "answer" })).toEqual({ kind: "answer", prompt: "" });
   });
 });
 
@@ -439,6 +444,7 @@ describe("the watch rows", () => {
     prOpenedAt: null,
     prMergedAt: null,
     mergeDoneAt: null,
+    mergeVerdict: null,
   };
   const inProgress = {
     ...watch,

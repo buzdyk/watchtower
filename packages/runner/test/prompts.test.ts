@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answersPrompt, handoffPrompt, issuePrompt, mergePrompt, prNumber, resumePrompt, systemAppend, chatPrompt } from "../src/prompts.ts";
+import { answerPrompt, answersPrompt, handoffPrompt, issuePrompt, mergePrompt, prNumber, resumePrompt, systemAppend, chatPrompt } from "../src/prompts.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -148,6 +148,51 @@ describe("handoff prompts", () => {
     expect(systemAppend(true, true, { pr: 42 })).not.toContain("send the answers back");
     expect(systemAppend(true, true)).not.toContain("push_branch");
   });
+
+  it("tell only a handoff run that it writes a review round, with the review and verdict tools", () => {
+    const line =
+      /^This run is the author and the reviewer of a review round of the PR\. You and each subagent write the round with open_review, post_finding, answer_finding, resolve_finding and close_review, as \/handoff-pr says\. Different agents hold the two seats\.$/m;
+    expect(systemAppend(true, true, { pr: 42 })).toMatch(line);
+    expect(systemAppend(true, true, { pr: 42, merge: true })).not.toMatch(line);
+    expect(systemAppend(true, true)).not.toMatch(line);
+  });
+});
+
+describe("answer prompts", () => {
+  const append = systemAppend(true, true, { pr: 42, answer: true });
+
+  it("start the run with /answer-pr and the PR number", () => {
+    expect(answerPrompt(prNumber("https://github.com/buzdyk/watchtower/pull/42"))).toBe("/answer-pr 42");
+  });
+
+  it("end §6 at save_replies, and leave the send to the user on the watch", () => {
+    expect(append).toContain("This is an answer run on PR #42.");
+    expect(append).toContain("§6 of /answer-pr ends at save_replies");
+    expect(append).toContain("The user reads, edits and sends the replies from the watch");
+    expect(append).toContain("This run does not push and does not post.");
+  });
+
+  it("take each threadId from the JSON of scripts/open-threads: its default output has no thread IDs", () => {
+    expect(append).toContain("Take each threadId from `scripts/open-threads 42 --json`.");
+  });
+
+  it("file a thread with record_extraction, and name the title of the extraction in the reply", () => {
+    expect(append).toContain(
+      "A thread triaged File gets record_extraction. Its reply names the title of the extraction and says that the user files it from the watch.",
+    );
+  });
+
+  it("keep ask_question and save_replies to the main agent, with no hand_back", () => {
+    expect(append).toContain("Only you, the main agent, ask the user with ask_question and call save_replies.");
+    expect(append).toContain("QUESTIONS — PR #42 <step>");
+    expect(append).toContain("This run has no hand_back, and the issue keeps its status.");
+  });
+
+  it("name none of the runner tools of a handoff or a merge run", () => {
+    expect(append).not.toMatch(/push_branch|update_pr|upload_proof|save_proof_document/);
+    expect(systemAppend(true, true, { pr: 42 })).not.toContain("save_replies");
+    expect(systemAppend(true, true, { pr: 42, merge: true })).not.toContain("save_replies");
+  });
 });
 
 // A full disk stops the step. The agent asks with the output of df and does not reuse files.
@@ -161,6 +206,7 @@ describe("ENOSPC in the prompts", () => {
     "watch without an issue": systemAppend(true, false),
     handoff: systemAppend(true, true, { pr: 42 }),
     merge: systemAppend(true, true, { pr: 42, merge: true }),
+    answer: systemAppend(true, true, { pr: 42, answer: true }),
     chat: systemAppend(true, false, undefined, true),
   };
 
@@ -168,12 +214,13 @@ describe("ENOSPC in the prompts", () => {
     expect(append).toMatch(line);
   });
 
-  it("gives the subagent form only to a handoff run", () => {
+  it("gives the subagent form only to a handoff and an answer run", () => {
     const subagent =
       /^Tell each subagent that builds, installs, tests or starts the stack: on ENOSPC, stop with `QUESTIONS — PR #42 <step>` and put the output of `df -h \/var\/lib\/docker \/` in its report\. Do not copy files from other runs, worktrees or \/tmp\.$/m;
     expect(runs.handoff).toMatch(subagent);
+    expect(runs.answer).toMatch(subagent);
     for (const [kind, append] of Object.entries(runs)) {
-      if (kind !== "handoff") expect(append).not.toContain("Tell each subagent that builds, installs, tests or starts the stack");
+      if (kind !== "handoff" && kind !== "answer") expect(append).not.toContain("Tell each subagent that builds, installs, tests or starts the stack");
     }
   });
 });

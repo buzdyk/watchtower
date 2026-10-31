@@ -58,6 +58,7 @@ function handoffLines(pr: number): string[] {
     "After the answer, start a new subagent for that step. Give it the report of the earlier subagent and the answers.",
     "This run has no hand_back, and the issue stays In Review. Put a gap in the spec in a question with ask_question or in record_extraction.",
     "When an item takes its recommendation without a question, call record_decision for it.",
+    "This run is the author and the reviewer of a review round of the PR. You and each subagent write the round with open_review, post_finding, answer_finding, resolve_finding and close_review, as /handoff-pr says. Different agents hold the two seats.",
   ];
 }
 
@@ -71,16 +72,32 @@ function mergeLines(pr: number): string[] {
   ];
 }
 
+// The lines of an answer run on the PR with this number (ADR 0021).
+function answerLines(pr: number): string[] {
+  return [
+    `This is an answer run on PR #${pr}. It works the open review threads with /answer-pr, and drafts one reply for each thread.`,
+    "This run does not push and does not post. Commit each fix with its pinning test on the current branch. git push, gh pr comment, gh pr review and each gh api write are blocked.",
+    "In this run, §6 of /answer-pr ends at save_replies: call it with the pinned head sha and the draft replies, then end. Do not wait for the user to say send. The user reads, edits and sends the replies from the watch, and the runner then pushes and posts.",
+    `Take each threadId from \`scripts/open-threads ${pr} --json\`.`,
+    "A thread triaged File gets record_extraction. Its reply names the title of the extraction and says that the user files it from the watch.",
+    "docs/agents/runner-tools.md maps each write of the skills to its runner tool.",
+    `Only you, the main agent, ask the user with ask_question and call save_replies. A subagent cannot: tell each subagent to stop with \`QUESTIONS — PR #${pr} <step>\` and its questions, and to put its draft replies in its report.`,
+    `Tell each subagent that builds, installs, tests or starts the stack: on ENOSPC, stop with \`QUESTIONS — PR #${pr} <step>\` and put the output of \`${DF_COMMAND}\` in its report. Do not copy files from other runs, worktrees or /tmp.`,
+    "Call ask_question only when no subagent still runs. The call ends the turn and stops each subagent that still runs.",
+    "This run has no hand_back, and the issue keeps its status. Put a gap in the spec in a question with ask_question or in record_extraction.",
+  ];
+}
+
 // `issue` is false in a watch without an issue. That run has the same ask_question and record_decision,
 // and also suggest_issues when it reads Linear.
-// `handoff` is the PR of a handoff run, or of a merge run with merge: true.
+// `handoff` is the PR of a handoff run, of a merge run with merge: true, or of an answer run with answer: true.
 // `chat` is true for a chat run. Its linear server is the server of .mcp.json with LINEAR_TOKEN of the
 // devcontainer, not the read proxy.
 // `key` is the issue of a chat run. Only a chat run gets its line.
 export function systemAppend(
   linear = false,
   issue = true,
-  handoff?: { pr: number; merge?: boolean },
+  handoff?: { pr: number; merge?: boolean; answer?: boolean },
   chat = false,
   key: string | null = null,
 ): string {
@@ -104,9 +121,19 @@ export function systemAppend(
     ...(chat ? CHAT_EXTRACTION_LINES : EXTRACTION_LINES),
     ...(chat ? CHAT_LINES : []),
     ...(chat && key ? [issueKeyLine(key)] : []),
-    ...(handoff ? (handoff.merge ? mergeLines(handoff.pr) : handoffLines(handoff.pr)) : []),
+    ...(handoff ? onPrLines(handoff) : []),
     ...read,
   ].join("\n");
+}
+
+function onPrLines({ pr, merge, answer }: { pr: number; merge?: boolean; answer?: boolean }): string[] {
+  if (merge) return mergeLines(pr);
+  return answer ? answerLines(pr) : handoffLines(pr);
+}
+
+// The first message of an answer run runs the skill on the PR.
+export function answerPrompt(pr: number): string {
+  return `/answer-pr ${pr}`;
 }
 
 // The first message of a handoff run runs the skill on the PR.

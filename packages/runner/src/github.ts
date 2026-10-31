@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import type { CheckConclusion, MergeInput } from "@watchtower/contract";
 import type { ExecFn } from "./worktree.ts";
 
 export type GitHubPort = {
@@ -14,6 +15,10 @@ export type GitHubPort = {
   remoteBranches: (input: { cwd: string }) => Promise<string[]>;
   // The commit of the ref, for example origin/main. Null when the ref does not exist.
   head: (input: { cwd: string; ref: string }) => Promise<string | null>;
+  // Moves the branch of the worktree, checked out at HEAD, to origin/<branch> when HEAD is behind it. ahead: the commits
+  // of HEAD that origin/<branch> does not have. behind: the commits of origin/<branch> that HEAD does not have. When
+  // both are more than 0, the two diverged, and git changes nothing.
+  fastForward: (input: { cwd: string; branch: string }) => Promise<{ ahead: number; behind: number }>;
   // The number of commits on origin/<base> that origin/<branch> does not have.
   behind: (input: { cwd: string; branch: string; base: string }) => Promise<number>;
   // True when a merge of origin/<base> into origin/<branch> has conflicts. Git makes no commit and changes no file.
@@ -44,7 +49,22 @@ export type GitHubPort = {
   branchPrs: (input: { cwd: string; branch: string }) => Promise<Array<PrState & { url: string; base: string }>>;
   // Sets the base branch of the PR.
   retargetPr: (input: { cwd: string; url: string; base: string }) => Promise<void>;
+  // The facts of the PR that the merge rule reads (MergeInput in the contract), and the default branch of its repo.
+  // A failed read throws: the runner never leaves out a check or a file that it cannot read.
+  prMergeInput: (input: { cwd: string; url: string }) => Promise<PrMergeInput>;
+  // Merges the PR with a merge commit, only while its head is headSha. A moved head throws HeadMovedError.
+  mergePr: (input: { cwd: string; url: string; headSha: string }) => Promise<void>;
 };
+
+export type PrMergeInput = MergeInput["pr"] & Pick<MergeInput, "checks" | "files">;
+
+// GitHub refused the merge: the head of the PR is not the head that the merge rule read.
+export class HeadMovedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "HeadMovedError";
+  }
+}
 
 export type PrState = { state: "OPEN" | "CLOSED"; mergedAt: null } | { state: "MERGED"; mergedAt: string };
 
@@ -73,6 +93,91 @@ function parsePr(pr: GhPr, url: string, cmd: string): PrState & { base: string }
   return { state: pr.state, mergedAt: pr.mergedAt, base };
 }
 
+// The conclusions of a completed check run that gh gives, in the names of the merge rule. A conclusion that is not
+// in the list goes to the rule in lowercase: the rule takes each conclusion that is not a pass as a failure.
+const CONCLUSIONS: Record<string, CheckConclusion> = {
+  SUCCESS: "success",
+  NEUTRAL: "neutral",
+  SKIPPED: "skipped",
+  FAILURE: "failure",
+  CANCELLED: "cancelled",
+  TIMED_OUT: "timed_out",
+  ACTION_REQUIRED: "action_required",
+  STALE: "stale",
+  STARTUP_FAILURE: "failure",
+};
+// The states of a commit status. PENDING and EXPECTED: the status is not there yet.
+const STATUS_STATES: Record<string, CheckConclusion> = { SUCCESS: "success", FAILURE: "failure", ERROR: "failure", PENDING: null, EXPECTED: null };
+const MERGEABLE: Record<string, boolean | null> = { MERGEABLE: true, CONFLICTING: false, UNKNOWN: null };
+// GitHub lists at most 3000 files of a PR, 100 on each page.
+const FILES_PAGE = 100;
+// What GitHub says when the head of the PR is not the head of --match-head-commit.
+const HEAD_MOVED = /head branch was modified/i;
+
+type GhCheck = {
+  __typename?: unknown;
+  name?: unknown;
+  workflowName?: unknown;
+  context?: unknown;
+  status?: unknown;
+  conclusion?: unknown;
+  state?: unknown;
+  startedAt?: unknown;
+};
+
+// The conclusions that the merge rule takes as a pass (PASSED in merge.ts).
+const PASSES: readonly CheckConclusion[] = ["success", "neutral", "skipped"];
+
+// The checks of the head commit of the PR (statusCheckRollup is the rollup of that commit): the check runs and the
+// commit statuses. A check run is one check for each workflow and job name, and a commit status for each context:
+// a job name in two workflows gives two checks. A check with more than one run, for example after a re-run, keeps
+// its newest run. A run that is not complete makes the check pending, also when it started first.
+export function parseChecks(rollup: unknown, url: string): MergeInput["checks"] {
+  if (!Array.isArray(rollup)) throw new Error(`gh pr view gave the checks ${JSON.stringify(rollup)} for ${url}`);
+  const checks = new Map<string, { name: string; runs: Array<{ at: number | null; conclusion: CheckConclusion }> }>();
+  for (const check of rollup as GhCheck[]) {
+    const status = check.__typename === "StatusContext";
+    const name = status ? check.context : check.name;
+    if (typeof name !== "string" || !name) throw new Error(`gh pr view gave a check with the name ${JSON.stringify(name)} for ${url}`);
+    const workflow = !status && typeof check.workflowName === "string" ? check.workflowName : "";
+    let conclusion: CheckConclusion;
+    if (status) {
+      const state = String(check.state);
+      if (!(state in STATUS_STATES)) throw new Error(`gh pr view gave the state ${JSON.stringify(check.state)} for the status ${name} of ${url}`);
+      conclusion = STATUS_STATES[state]!;
+    } else if (check.status !== "COMPLETED") {
+      conclusion = null;
+    } else {
+      const raw = String(check.conclusion);
+      conclusion = CONCLUSIONS[raw] ?? (raw.toLowerCase() as CheckConclusion);
+    }
+    // A queued run gives the zero time of Go (0001-01-01): no time.
+    const parsed = typeof check.startedAt === "string" ? Date.parse(check.startedAt) : NaN;
+    const at = parsed > 0 ? parsed : null;
+    const key = status ? `status ${name}` : `check ${workflow}\n${name}`;
+    const seen = checks.get(key) ?? { name: workflow ? `${workflow} / ${name}` : name, runs: [] };
+    seen.runs.push({ at, conclusion });
+    checks.set(key, seen);
+  }
+  return [...checks.values()].map(({ name, runs }) => ({ name, conclusion: newestConclusion(runs) }));
+}
+
+// The conclusion of the newest run of a check. A run that is not complete makes the check pending. When the times
+// do not give one newest run, a run that is not a pass wins: no fallback time makes a check pass.
+function newestConclusion(runs: Array<{ at: number | null; conclusion: CheckConclusion }>): CheckConclusion {
+  if (runs.some((run) => run.conclusion === null)) return null;
+  const times = runs.map((run) => run.at);
+  const newest = times.every((at) => at !== null) ? runs.filter((run) => run.at === Math.max(...(times as number[]))) : runs;
+  return (newest.find((run) => !PASSES.includes(run.conclusion)) ?? newest[0]!).conclusion;
+}
+
+// The owner/name of the repo and the number of the PR of a GitHub pull request URL.
+function prPath(url: string): { repo: string; number: string } {
+  const match = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/([1-9]\d*)$/.exec(url);
+  if (!match) throw new Error(`${url} is not a GitHub pull request URL`);
+  return { repo: match[1]!, number: match[2]! };
+}
+
 const execFileAsync: ExecFn = promisify(execFile);
 // A fetch stops after this time.
 const FETCH_TIMEOUT_MS = 60_000;
@@ -81,6 +186,9 @@ const FETCH_TIMEOUT_MS = 60_000;
 const PUSH_TIMEOUT_MS = 120_000;
 // The most PRs of a branch that gh pr list gives.
 const BRANCH_PRS_LIMIT = 30;
+// The time that the GitHub port keeps the default branch of a repo.
+const DEFAULT_BRANCH_TTL_MS = 60 * 60_000;
+
 // What gh pr view prints when the branch has no PR.
 const NO_PR = /no pull requests found/i;
 
@@ -88,7 +196,22 @@ const NO_PR = /no pull requests found/i;
 export function createGitHub({
   env = process.env,
   exec = execFileAsync,
-}: { env?: NodeJS.ProcessEnv; exec?: ExecFn } = {}): GitHubPort {
+  now = Date.now,
+}: { env?: NodeJS.ProcessEnv; exec?: ExecFn; now?: () => number } = {}): GitHubPort {
+  // The default branch of each repo, and the time of its read. The merge check reads each PR each minute, and the
+  // default branch almost never changes: one read each hour keeps the REST calls of the token low. A failed merge
+  // clears the entry of its repo, so the next check reads the default branch again.
+  const defaultBranches = new Map<string, { branch: string; at: number }>();
+
+  async function defaultBranch(repo: string, cwd: string): Promise<string> {
+    const cached = defaultBranches.get(repo);
+    if (cached && now() - cached.at < DEFAULT_BRANCH_TTL_MS) return cached.branch;
+    const branch = (await run("gh", ["api", `repos/${repo}`, "--jq", ".default_branch"], cwd)).trim();
+    if (!branch) throw new Error(`gh api gave no default branch for ${repo}`);
+    defaultBranches.set(repo, { branch, at: now() });
+    return branch;
+  }
+
   async function run(
     file: string,
     args: string[],
@@ -182,6 +305,14 @@ export function createGitHub({
       }
     },
 
+    async fastForward({ cwd, branch }) {
+      const out = await run("git", ["rev-list", "--left-right", "--count", `HEAD...origin/${branch}`], cwd);
+      const [ahead = NaN, behind = NaN] = out.trim().split(/\s+/).map(Number);
+      if (Number.isNaN(ahead) || Number.isNaN(behind)) throw new Error(`git rev-list gave ${JSON.stringify(out.trim())}`);
+      if (behind > 0 && ahead === 0) await run("git", ["merge", "--ff-only", "--quiet", `origin/${branch}`], cwd);
+      return { ahead, behind };
+    },
+
     async behind({ cwd, branch, base }) {
       const out = await run("git", ["rev-list", "--count", `origin/${branch}..origin/${base}`], cwd);
       return Number(out.trim());
@@ -257,6 +388,76 @@ export function createGitHub({
 
     async retargetPr({ cwd, url, base }) {
       await run("gh", ["pr", "edit", url, "--base", base], cwd);
+    },
+
+    // The head comes first, and the files after it. A push between the two reads gives the files of a newer head,
+    // and the merge at the old head then fails: the runner never merges other files than the files that the
+    // rule read.
+    async prMergeInput({ cwd, url }) {
+      const { repo, number } = prPath(url);
+      const out = await run(
+        "gh",
+        ["pr", "view", url, "--json", "state,isDraft,mergeable,headRefOid,baseRefName,statusCheckRollup,changedFiles"],
+        cwd,
+      );
+      const pr = JSON.parse(out) as Record<string, unknown>;
+      if (pr.state !== "OPEN" && pr.state !== "CLOSED" && pr.state !== "MERGED") {
+        throw new Error(`gh pr view gave the state ${JSON.stringify(pr.state)} for ${url}`);
+      }
+      if (typeof pr.isDraft !== "boolean") throw new Error(`gh pr view gave the draft flag ${JSON.stringify(pr.isDraft)} for ${url}`);
+      if (typeof pr.mergeable !== "string" || !(pr.mergeable in MERGEABLE)) {
+        throw new Error(`gh pr view gave the mergeable value ${JSON.stringify(pr.mergeable)} for ${url}`);
+      }
+      if (typeof pr.headRefOid !== "string" || !/^[0-9a-f]{40}$/.test(pr.headRefOid)) {
+        throw new Error(`gh pr view gave the head ${JSON.stringify(pr.headRefOid)} for ${url}`);
+      }
+      if (typeof pr.baseRefName !== "string" || !pr.baseRefName) {
+        throw new Error(`gh pr view gave the base ${JSON.stringify(pr.baseRefName)} for ${url}`);
+      }
+      const checks = parseChecks(pr.statusCheckRollup, url);
+      // REST gives the old path of a rename (previous_filename), and all the pages: gh pr view --json files gives
+      // no old path and stops at about 100 files. Each line is one file as a JSON array.
+      const lines = await run(
+        "gh",
+        ["api", "--paginate", `repos/${repo}/pulls/${number}/files?per_page=${FILES_PAGE}`, "--jq", ".[] | [.filename, .previous_filename]"],
+        cwd,
+      );
+      const files: string[] = [];
+      let count = 0;
+      for (const line of lines.split("\n").filter((l) => l.trim())) {
+        const [filename, previous] = JSON.parse(line) as [unknown, unknown];
+        if (typeof filename !== "string" || !filename) throw new Error(`gh api gave the file ${JSON.stringify(filename)} for ${url}`);
+        count++;
+        files.push(filename);
+        if (typeof previous === "string" && previous) files.push(previous);
+      }
+      // GitHub stops the list at 3000 files. A file that the list leaves out can be a hold path.
+      if (typeof pr.changedFiles !== "number" || count < pr.changedFiles) {
+        throw new Error(`gh api listed ${count} files of ${url}, and the PR changes ${JSON.stringify(pr.changedFiles)}`);
+      }
+      return {
+        base: pr.baseRefName,
+        defaultBranch: await defaultBranch(repo, cwd),
+        draft: pr.isDraft,
+        state: pr.state,
+        headSha: pr.headRefOid,
+        mergeable: MERGEABLE[pr.mergeable]!,
+        checks,
+        files,
+      };
+    },
+
+    async mergePr({ cwd, url, headSha }) {
+      try {
+        await exec("gh", ["pr", "merge", url, "--merge", "--match-head-commit", headSha], { cwd, env });
+      } catch (err) {
+        // A base that is no longer the default branch can fail the merge: the next check reads the default branch again.
+        for (const repo of defaultBranches.keys()) if (url.startsWith(`https://github.com/${repo}/pull/`)) defaultBranches.delete(repo);
+        const stderr = (err as { stderr?: string }).stderr?.trim();
+        const text = stderr || (err instanceof Error ? err.message : String(err));
+        if (HEAD_MOVED.test(text)) throw new HeadMovedError(`the head of ${url} is not ${headSha}: ${text}`);
+        throw new Error(`gh pr merge failed: ${text}`);
+      }
     },
 
     async openDraftPr({ cwd, branch, base, title, body }) {

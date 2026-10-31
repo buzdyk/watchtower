@@ -37,7 +37,7 @@ sudo apt-get update && sudo apt-get install -y openjdk-17-jre-headless
 | `base.qnt` | `base_machine` | The shared state and the rules of every segment (module `base`), and the run status machine alone. |
 | `ask_resume.qnt` | `ask_resume` | Segment 1: a question, its answer by the user or the overseer, the wakeup and the resume. |
 | `runner.qnt` | `runner` | Segment 2: two runners and the supervisor that start, stop, crash and lose the api, the lease, the heartbeat check, the interrupt limit and the usage-limit pause. `partitionStep` adds the lost link and the abort of the turns, and `check.sh` runs the simulator with it. |
-| `pr.qnt` | `pr` | Segment 3: the PR stage. The handoff after a dev run, the merge runs when main moves, the merge by the user or the overseer, and the merge that ends a watch once. |
+| `pr.qnt` | `pr` | Segment 3: the PR stage. The handoff after a dev run, the merge runs when main moves, the merge by the user, the overseer or the merge check of the runner, and the merge that ends a watch once. |
 | `implementation.qnt` | `implementation` | Segment 4: the dev run. The start of the run, the order of the dev runs (hold or stack), the push gate, `open_pr`, the hand back, and the chat turn that fixes a failed dev run. |
 | `extractions.qnt` | `extractions` | Segment 5: the extractions. The record by the agent, the Jev hint and its action with auto, the decision by the user or the overseer, the filing to Linear and the watch of Scope and Dev, Fix here, the unfiled block of Mark done, and the merge that files the leftovers. |
 | `issue.qnt` | `issue` | Segment 6: the issue lifecycle. The Linear status and its copy in the api, the sighting, Jev's hint and the decision, the watch of an issue, the link of a chat, the draft and its publish to Todo, and the user message that Mark done of a chat gives back. |
@@ -104,7 +104,8 @@ line to the module of its machine.
 ## Actors
 
 - The agent of a run: asks questions and ends its turn.
-- The runner: claims runs, resumes them on wakeups, and acks the wakeups.
+- The runner: claims runs, resumes them on wakeups, and acks the wakeups. Its merge check merges a PR that
+  passes the merge rule (ADR 0021).
 - The user: answers each question, and marks watches done.
 - The overseer: a long-running Claude session that the user starts over SSH and steers. It answers
   questions and decides extractions for the user. It defers an item that needs a person, for

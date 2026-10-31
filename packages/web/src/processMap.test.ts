@@ -46,7 +46,7 @@ describe("the process map", () => {
   it("gives the PR stage steps that do not change the PR as notes of a state, not as moves", () => {
     const pr = machine("pr");
     expect(notesOf(pr, "NoPr").map((n) => n.name)).toEqual(["startDev", "endRun"]);
-    expect(notesOf(pr, "PrOpen").map((n) => n.name)).toEqual(["startDev", "devDone", "queueHandoff", "startHandoff", "mainMoves", "queueMerge", "endRun"]);
+    expect(notesOf(pr, "PrOpen").map((n) => n.name)).toEqual(["startDev", "devDone", "queueHandoff", "startHandoff", "startAnswer", "mainMoves", "queueMerge", "endRun"]);
     expect(notesOf(pr, "PrMerged").map((n) => n.name)).toEqual(["startDev", "queueHandoff", "endRun", "checkMerged"]);
     expect(notesOf(pr, "PrClosed").map((n) => n.name)).toEqual(["startDev", "queueHandoff", "endRun"]);
     expect(pr.moves.map((m) => `${m.name}: ${m.from}>${m.to}`)).toEqual([
@@ -124,7 +124,7 @@ describe("the PR of a watch", () => {
 
 describe("the kind of a run", () => {
   it("names each run kind of the contract, with dev for an implementation run", () => {
-    expect(RunKind.options.map((kind) => kindName({ kind, branch: null }))).toEqual(["scoping", "dev", "review", "handoff", "merge", "chat", "ops"]);
+    expect(RunKind.options.map((kind) => kindName({ kind, branch: null }))).toEqual(["scoping", "dev", "review", "handoff", "merge", "answer", "chat", "ops"]);
   });
 
   it("names a run with no kind dev when it has a branch, as the Dev page does, and run when it has none", () => {
