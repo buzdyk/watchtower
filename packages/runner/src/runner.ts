@@ -378,9 +378,9 @@ export function createRunner({
   let streamed = false;
   // IDs of the answer wakeups whose run has an open question. The runner logged them.
   const answersWait = new Set<string>();
-  // IDs of the wakeups whose turn started, and whose ack failed. The prompt of the turn has them, so a poll
-  // acks them and starts no turn.
-  const delivered = new Set<string>();
+  // The wakeups whose turn started, and whose ack failed, by ID. The prompt of the turn has them, so a poll
+  // acks them and starts no turn. stop() acks them before the exit, so that the next runner gives no turn to them.
+  const delivered = new Map<string, Wakeup>();
   // From the ID of the first wakeup of a turn to the run that resume read before the change to running. A lost
   // response leaves the run running, so a retry reads the run as running: the entry gives it the read of the
   // first try. A success or a 409 of the change clears the entry, and so does a poll that does not list it.
@@ -1098,7 +1098,7 @@ export function createRunner({
         acks.forEach((ack, i) => {
           if (ack.status === "fulfilled") return;
           const w = wakeups[i]!;
-          delivered.add(w.id);
+          delivered.set(w.id, w);
           log(`ack ${w.reason} ${w.refId}: ${ack.reason}. A later poll acks it.`);
         });
         for (const w of wakeups) if (w.reason === "question-answered") await logAnswer(w.refId);
@@ -1835,10 +1835,11 @@ export function createRunner({
     return true;
   }
 
-  // A wakeup whose turn started and whose ack failed: the ack only, with no turn.
-  async function ackDelivered(wakeup: Wakeup): Promise<void> {
+  // A wakeup whose turn started and whose ack failed: the ack only, with no turn. stop() gives a timeout, so
+  // that an api that does not answer does not hold the exit.
+  async function ackDelivered(wakeup: Wakeup, options?: { timeoutMs: number }): Promise<void> {
     try {
-      await client.wakeups.ack(wakeup.id);
+      await (options ? client.wakeups.ack(wakeup.id, undefined, options) : client.wakeups.ack(wakeup.id));
       delivered.delete(wakeup.id);
     } catch (err) {
       log(`ack ${wakeup.reason} ${wakeup.refId}: ${err}`);
@@ -1861,7 +1862,7 @@ export function createRunner({
     for (const id of fileFailures.keys()) if (!ids.has(id) && !filing.has(id)) fileFailures.delete(id);
     for (const id of blocked.keys()) if (!ids.has(id)) blocked.delete(id);
     for (const id of answersWait) if (!ids.has(id)) answersWait.delete(id);
-    for (const id of delivered) if (!ids.has(id)) delivered.delete(id);
+    for (const id of delivered.keys()) if (!ids.has(id)) delivered.delete(id);
     for (const id of readBefore.keys()) if (!ids.has(id)) readBefore.delete(id);
     // A runner-restarted or usage-limit wakeup goes before the other wakeups of its run. Its turn completes the
     // turn that the stop or the limit cut, and a later wakeup then resumes the run. Else a chat turn ends the
@@ -2615,7 +2616,15 @@ export function createRunner({
     hintStop.abort();
     diskStopped = true;
     disk?.stop?.();
+    // The acks of the delivered wakeups go with the interrupts of the turns. A turn that a stop cuts can add a
+    // wakeup to delivered, so the wakeups that came after the first acks get theirs after idle(). A failed ack
+    // logs and does not hold the exit. A crash still loses the set: the next runner gives such a wakeup a turn.
+    const acked = new Set(delivered.keys());
+    const ackAll = (wakeups: Wakeup[]) =>
+      Promise.all(wakeups.map((w) => ackDelivered(w, { timeoutMs: LEASE_TIMEOUT_MS })));
+    const acks = ackAll([...delivered.values()]);
     await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, diskChecking]);
+    await Promise.all([acks, ackAll([...delivered.values()].filter((w) => !acked.has(w.id)))]);
     await Promise.all([reporting, diskReporting]);
   }
 

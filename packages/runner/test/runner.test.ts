@@ -2031,6 +2031,37 @@ describe("answers to more than one question", () => {
     expect(pending).toEqual([]);
   });
 
+  it("acks at the stop a delivered answer whose ack failed at the start of its turn, before the exit", async () => {
+    const { calls, pending, answer, poll, fake, runner } = api({}, asked(1));
+    const ack = fake.wakeups.ack.getMockImplementation()!;
+    fake.wakeups.ack.mockImplementationOnce(async () => {
+      throw new Error("api is down");
+    });
+    answer("q1");
+    await poll();
+    expect(calls).toHaveLength(1);
+    expect(pending.map((w) => w.id)).toEqual(["w-q1"]);
+    fake.wakeups.ack.mockImplementation(ack);
+    await runner.stop();
+    expect(fake.wakeups.ack).toHaveBeenLastCalledWith("w-q1", undefined, { timeoutMs: expect.any(Number) });
+    expect(pending).toEqual([]);
+  });
+
+  it("logs a delivered answer whose ack fails again at the stop, and exits", async () => {
+    const { calls, pending, answer, poll, fake, runner, logs } = api({}, asked(1));
+    fake.wakeups.ack.mockRejectedValue(new Error("api is down"));
+    answer("q1");
+    await poll();
+    expect(calls).toHaveLength(1);
+    await runner.stop();
+    expect(fake.wakeups.ack).toHaveBeenCalledTimes(2);
+    expect(pending.map((w) => w.id)).toEqual(["w-q1"]);
+    expect(logs).toEqual([
+      "ack question-answered q1: Error: api is down. A later poll acks it.",
+      "ack question-answered q1: Error: api is down",
+    ]);
+  });
+
   it("gives the turn of a later answer no answer of an earlier turn whose ack fails again, and logs that answer once", async () => {
     const { calls, pending, answer, poll, fake, linear, questions } = api({}, asked(2));
     const ack = fake.wakeups.ack.getMockImplementation()!;

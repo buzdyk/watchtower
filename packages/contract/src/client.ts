@@ -463,7 +463,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // Also the wakeups that are not due yet, each with its dueAt. Without kind: no wakeup of an ops run (the
       // runner). kind ops: only the wakeups of ops runs (the supervisor).
       pending: (params: s.ClaimQuery = {}) => call("GET", `/wakeups${query(params)}`, z.array(s.Wakeup)),
-      ack: (wakeupId: string, input?: s.AckWakeup) => call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup, input),
+      ack: (wakeupId: string, input?: s.AckWakeup, options?: RequestOptions) =>
+        call("POST", `/wakeups/${id(wakeupId)}/ack`, s.Wakeup, input, options),
     },
   };
 }
