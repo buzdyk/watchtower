@@ -60,9 +60,14 @@ export function mergeVerdict({ pr, checks, round, files, openQuestions, config }
   else if (pr.draft !== false) holds.push(`the PR draft flag is ${String(pr.draft)}, not false`);
   if (pr.base !== "main") holds.push(`the base is ${pr.base}, not main`);
 
-  const globs = config.holdPaths.map(globRegex);
-  const held = files.filter((file) => globs.some((glob) => glob.test(file)));
-  if (held.length > 0) holds.push(`the PR touches hold paths: ${held.join(", ")}`);
+  // A PR with no files, or files that are not a list of paths, can hide a hold path: the rule holds it.
+  if (!Array.isArray(files) || !files.every((file) => typeof file === "string")) holds.push(`the files of the PR are not known: ${String(files)}`);
+  else if (files.length === 0) holds.push("the PR touches no files");
+  else {
+    const globs = config.holdPaths.map(globRegex);
+    const held = files.filter((file) => globs.some((glob) => glob.test(file)));
+    if (held.length > 0) holds.push(`the PR touches hold paths: ${held.join(", ")}`);
+  }
 
   if (checks.length === 0) holds.push("the PR has no checks");
   const failed = checks.filter((check) => check.conclusion !== null && !PASSED.includes(check.conclusion));

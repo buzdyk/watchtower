@@ -31,3 +31,6 @@ merge_hold_paths:
   - .devcontainer/**
   - watchtower.yaml
   - packages/api/drizzle/**
+  - packages/contract/src/merge.ts
+  - packages/runner/src/gate.ts
+  - packages/runner/src/config.ts

@@ -5,7 +5,16 @@ import type { Review } from "./schemas.ts";
 const HEAD = "a".repeat(40);
 const ID = "00000000-0000-4000-8000-000000000000";
 const AT = "2026-10-31T00:00:00.000Z";
-const HOLD_PATHS = ["docs/adrs/**", ".github/**", ".devcontainer/**", "watchtower.yaml", "packages/api/drizzle/**"];
+const HOLD_PATHS = [
+  "docs/adrs/**",
+  ".github/**",
+  ".devcontainer/**",
+  "watchtower.yaml",
+  "packages/api/drizzle/**",
+  "packages/contract/src/merge.ts",
+  "packages/runner/src/gate.ts",
+  "packages/runner/src/config.ts",
+];
 
 type Finding = Review["findings"][number];
 
@@ -52,6 +61,13 @@ describe("mergeVerdict", () => {
       reasons: ["the PR touches hold paths: docs/adrs/0020-x.md, .github/workflows/ci.yml, watchtower.yaml, packages/api/drizzle/0001.sql"],
     });
     expect(mergeVerdict(input({ files: ["docs/watchtower.yaml", "docs/adrs.md"] })).decision).toBe("merge");
+  });
+
+  it("holds a PR that touches no files, and a PR whose files are not known", () => {
+    expect(mergeVerdict(input({ files: [] }))).toEqual({ decision: "hold", reasons: ["the PR touches no files"] });
+    expect(mergeVerdict(input({ files: null as unknown as string[] }))).toEqual({ decision: "hold", reasons: ["the files of the PR are not known: null"] });
+    expect(mergeVerdict(input({ files: "a.ts" as unknown as string[] }))).toEqual({ decision: "hold", reasons: ["the files of the PR are not known: a.ts"] });
+    expect(mergeVerdict(input({ files: [3] as unknown as string[] }))).toEqual({ decision: "hold", reasons: ["the files of the PR are not known: 3"] });
   });
 
   it("holds a PR with no checks", () => {

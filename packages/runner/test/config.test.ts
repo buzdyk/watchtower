@@ -1,10 +1,20 @@
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { mergeVerdict } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { AUTO_MERGE, CONFIG_PATH, configLog, DEFAULT_CONFIG, HANDOFF_AFTER_DEV, loadConfig, MERGE_MAIN, parseConfig } from "../src/config.ts";
 
-const HOLD_PATHS = ["docs/adrs/**", ".github/**", ".devcontainer/**", "watchtower.yaml", "packages/api/drizzle/**"];
+const HOLD_PATHS = [
+  "docs/adrs/**",
+  ".github/**",
+  ".devcontainer/**",
+  "watchtower.yaml",
+  "packages/api/drizzle/**",
+  "packages/contract/src/merge.ts",
+  "packages/runner/src/gate.ts",
+  "packages/runner/src/config.ts",
+];
 
 describe("config", () => {
   it("reads merge_main", () => {
@@ -38,6 +48,24 @@ describe("config", () => {
     expect(DEFAULT_CONFIG.autoMerge).toBe("never");
     expect(DEFAULT_CONFIG.mergeHoldPaths).toEqual(HOLD_PATHS);
     expect(parseConfig("merge_main: never\n").config).toMatchObject({ autoMerge: "never", mergeHoldPaths: HOLD_PATHS });
+  });
+
+  // A change to the merge rule, the push gate or this config goes to a person.
+  it("holds a PR that touches the merge rule, the push gate or the config under the default config", () => {
+    const head = "a".repeat(40);
+    const id = "00000000-0000-4000-8000-000000000000";
+    const round = { id, repo: "o/r", pr: 1, headSha: head, reviewerRunId: id, coversSha: head, findings: [], createdAt: "2026-10-31T00:00:00.000Z" };
+    for (const file of ["packages/contract/src/merge.ts", "packages/runner/src/gate.ts", "packages/runner/src/config.ts"]) {
+      const verdict = mergeVerdict({
+        pr: { base: "main", draft: false, state: "OPEN", headSha: head, mergeable: true },
+        checks: [{ name: "test", conclusion: "success" }],
+        round,
+        files: ["packages/runner/src/runner.ts", file],
+        openQuestions: 0,
+        config: { autoMerge: "rules", holdPaths: DEFAULT_CONFIG.mergeHoldPaths },
+      });
+      expect(verdict).toEqual({ decision: "hold", reasons: [`the PR touches hold paths: ${file}`] });
+    }
   });
 
   it("gives the defaults for an empty file and a file that does not exist, and says when it read the file", async () => {
