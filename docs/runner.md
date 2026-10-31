@@ -90,7 +90,11 @@ When an implementation run ends done with a PR, the runner queues a handoff run 
 
 ## The merge check
 
-Once each minute, the runner checks each open watch with a PR that is not merged and no active run (`packages/runner/src/merge-check.ts`, [ADR 0021](adrs/0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)). It reads the PR from GitHub: its state, draft flag, base, head, `mergeable` value, the checks of the head and each file that it touches. A rename gives the old path and the new path. A check is a job of one workflow, or a status context. A check keeps its newest run, and a run that is not complete makes the check pending. The default branch of the repo is the only base that merges. The runner keeps the default branch of each repo for one hour, and reads it again after a failed merge. The runner also reads the newest review round of the PR and the open questions of the watch. Then it runs the merge rule and stores the verdict on the watch. The watch page shows the verdict and its reasons.
+Once each minute, the runner checks each open watch with a PR that is not merged and no active run (`packages/runner/src/merge-check.ts`, [ADR 0021](adrs/0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)). It reads the PR from GitHub: its state, draft flag, base, head, `mergeable` value, the checks of the head and each file that it touches.
+
+A rename gives the old path and the new path. A check is a job of one workflow, or a status context. A check keeps its newest run, and a run that is not complete makes the check pending. The default branch of the repo is the only base that merges. The runner keeps the default branch of each repo for one hour, and reads it again after a failed merge.
+
+The runner also reads the newest review round of the PR and the open questions of the watch. Then it runs the merge rule and stores the verdict on the watch. The watch page shows the verdict and its reasons.
 
 - A PR that GitHub gives as closed gets the verdict `hold`, with the reason "the PR is closed". The runner does not merge it.
 - A verdict that is the same as the stored verdict writes nothing.
