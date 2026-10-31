@@ -688,6 +688,13 @@ a {
   background: var(--danger-soft);
 }
 
+/* A decision of the agent: muted, with a ring, so that it reads apart from answered. */
+.badge-auto-resolved {
+  color: var(--muted);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
 /* Answer form */
 
 .options {
