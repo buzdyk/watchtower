@@ -21,6 +21,7 @@ import type {
   IssueSyncStatus,
   MarkDraftDoc,
   MergedWatchResult,
+  PutMergeVerdict,
   RequestOptions,
   ReportCheckout,
   ReportDisk,
@@ -496,17 +497,17 @@ export function fakeClient() {
           blocked: null,
         }),
       ),
-      // The API stores the verdict with the time now.
-      mergeVerdict: vi.fn(async (id: string, input: { decision: "merge" | "wait" | "hold"; reasons: string[]; headSha: string }) => ({
+      // The API stores the verdict with the time now: prUrl is the PR of the watch.
+      mergeVerdict: vi.fn(async (id: string, { prUrl, ...verdict }: PutMergeVerdict): Promise<Watch> => ({
         id,
         issue: "WT-12",
         createdAt: now,
         doneAt: null,
-        prUrl: null,
-        prOpenedAt: null,
+        prUrl,
+        prOpenedAt: now,
         prMergedAt: null,
         mergeDoneAt: null,
-        mergeVerdict: { ...input, at: now },
+        mergeVerdict: { ...verdict, at: now },
       })),
       // The user ends the watch.
       done: vi.fn(async (id: string) => ({ id, issue: "WT-12", createdAt: now, doneAt: now, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null })),

@@ -659,12 +659,13 @@ describe("store the merge verdict of a watch", () => {
     vi.setSystemTime(new Date("2026-10-31T10:00:00.000Z"));
     const { client } = await setup();
     const { watch } = await client.watches.create({ issue: "WT-1" });
+    await client.watches.setPr(watch.id, { prUrl: pr });
     const reasons = ["checks failed: test (failure)", "the PR touches hold paths: watchtower.yaml"];
-    const held = await client.watches.mergeVerdict(watch.id, { decision: "hold", reasons, headSha });
+    const held = await client.watches.mergeVerdict(watch.id, { prUrl: pr, decision: "hold", reasons, headSha });
     expect(held.mergeVerdict).toEqual({ decision: "hold", reasons, headSha, at: "2026-10-31T10:00:00.000Z" });
     expect((await client.watches.get(watch.id)).mergeVerdict).toEqual(held.mergeVerdict);
     vi.setSystemTime(new Date("2026-10-31T10:01:00.000Z"));
-    const merge = await client.watches.mergeVerdict(watch.id, { decision: "merge", reasons: [], headSha });
+    const merge = await client.watches.mergeVerdict(watch.id, { prUrl: pr, decision: "merge", reasons: [], headSha });
     expect(merge.mergeVerdict).toEqual({ decision: "merge", reasons: [], headSha, at: "2026-10-31T10:01:00.000Z" });
     expect((await client.inProgress.list()).find((w) => w.id === watch.id)?.mergeVerdict).toEqual(merge.mergeVerdict);
   });
@@ -672,11 +673,14 @@ describe("store the merge verdict of a watch", () => {
   it("refuses a body that is not a verdict", async () => {
     const { call, client } = await setup();
     const { watch } = await client.watches.create({ issue: "WT-1" });
+    await client.watches.setPr(watch.id, { prUrl: pr });
     for (const body of [
-      { decision: "maybe", reasons: [], headSha },
-      { decision: "hold", reasons: [""], headSha },
-      { decision: "hold", reasons: ["x"], headSha: "abc1234" },
-      { decision: "hold", headSha },
+      { prUrl: pr, decision: "maybe", reasons: [], headSha },
+      { prUrl: pr, decision: "hold", reasons: [""], headSha },
+      { prUrl: pr, decision: "hold", reasons: ["x"], headSha: "abc1234" },
+      { prUrl: pr, decision: "hold", headSha },
+      { decision: "hold", reasons: ["x"], headSha },
+      { prUrl: "https://example.com/pull/9", decision: "hold", reasons: ["x"], headSha },
     ]) {
       expect((await call("PUT", `/watches/${watch.id}/merge-verdict`, body)).status).toBe(400);
     }
@@ -685,7 +689,7 @@ describe("store the merge verdict of a watch", () => {
 
   it("returns 404 for an unknown watch", async () => {
     const { client } = await setup();
-    expect(await errorOf(client.watches.mergeVerdict("missing", { decision: "wait", reasons: ["x"], headSha }))).toMatchObject({
+    expect(await errorOf(client.watches.mergeVerdict("missing", { prUrl: pr, decision: "wait", reasons: ["x"], headSha }))).toMatchObject({
       status: 404,
       body: { error: "watch not found" },
     });
@@ -695,11 +699,26 @@ describe("store the merge verdict of a watch", () => {
     const { client } = await setup();
     const { watch } = await client.watches.create({ issue: "WT-1" });
     await client.watches.setPr(watch.id, { prUrl: pr });
-    await client.watches.mergeVerdict(watch.id, { decision: "wait", reasons: ["checks pending: test"], headSha });
+    await client.watches.mergeVerdict(watch.id, { prUrl: pr, decision: "wait", reasons: ["checks pending: test"], headSha });
     const renamed = await client.watches.setPr(watch.id, { prUrl: "https://github.com/buzdyk/tower/pull/9" });
     expect(renamed.mergeVerdict).toMatchObject({ decision: "wait" });
     const other = await client.watches.setPr(watch.id, { prUrl: "https://github.com/buzdyk/watchtower/pull/11" });
     expect(other.mergeVerdict).toBeNull();
+  });
+
+  it("writes no verdict of a PR that is not the PR of the watch, and returns the watch", async () => {
+    const { client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    const none = await client.watches.mergeVerdict(watch.id, { prUrl: pr, decision: "merge", reasons: [], headSha });
+    expect(none).toMatchObject({ prUrl: null, mergeVerdict: null });
+    // The user sets PR 11 while the check of PR 9 runs.
+    await client.watches.setPr(watch.id, { prUrl: "https://github.com/buzdyk/watchtower/pull/11" });
+    const other = await client.watches.mergeVerdict(watch.id, { prUrl: pr, decision: "merge", reasons: [], headSha });
+    expect(other).toMatchObject({ prUrl: "https://github.com/buzdyk/watchtower/pull/11", mergeVerdict: null });
+    expect((await client.watches.get(watch.id)).mergeVerdict).toBeNull();
+    // A new URL of the same PR writes.
+    const renamed = await client.watches.mergeVerdict(watch.id, { prUrl: "https://github.com/buzdyk/tower/pull/11", decision: "wait", reasons: ["x"], headSha });
+    expect(renamed.mergeVerdict).toMatchObject({ decision: "wait" });
   });
 });
 

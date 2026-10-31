@@ -1,4 +1,4 @@
-import { type Client, type InProgressWatch, mergeVerdict, type MergeVerdict, type Review } from "@watchtower/contract";
+import { type Client, type InProgressWatch, mergeVerdict, type MergeVerdict, type Review, samePr } from "@watchtower/contract";
 import type { AutoMerge } from "./config.ts";
 import { type GitHubPort, HeadMovedError } from "./github.ts";
 import { ACTIVE } from "./order.ts";
@@ -64,8 +64,14 @@ export function createMergeCheck({
     failedMerges.delete(w.id);
     // The verdict is stored before the merge: a merge always has its verdict on the watch.
     if (!sameVerdict(w.mergeVerdict, verdict, pr.headSha)) {
-      await client.watches.mergeVerdict(w.id, { ...verdict, headSha: pr.headSha });
+      const stored = await client.watches.mergeVerdict(w.id, { prUrl, ...verdict, headSha: pr.headSha });
+      // The user set a new PR during the check: the API wrote nothing, and the check merges nothing.
+      if (!stored.prUrl || !samePr(stored.prUrl, prUrl)) return `merge verdict ${name}: no write: the PR of the watch is not ${prUrl}`;
       log(`merge verdict ${name}: ${verdict.decision} at ${pr.headSha.slice(0, 7)}${verdict.reasons.length ? `: ${verdict.reasons.join("; ")}` : ""}`);
+    } else if (verdict.decision === "merge") {
+      // No write, so no answer of the API: the check reads the watch again before the merge.
+      const current = await client.watches.get(w.id);
+      if (!current.prUrl || !samePr(current.prUrl, prUrl)) return `merge verdict ${name}: no merge: the PR of the watch is not ${prUrl}`;
     }
     // With auto_merge never, the rule gives no merge. The check of the config also stops a merge.
     if (verdict.decision !== "merge" || autoMerge !== "rules") return null;
@@ -76,7 +82,7 @@ export function createMergeCheck({
       if (err instanceof HeadMovedError) return `merge verdict ${name}: no merge: ${err.message}`;
       failedMerges.set(w.id, pr.headSha);
       const reason = `the merge failed: ${err instanceof Error ? err.message : String(err)}`;
-      await client.watches.mergeVerdict(w.id, { decision: "hold", reasons: [reason], headSha: pr.headSha });
+      await client.watches.mergeVerdict(w.id, { prUrl, decision: "hold", reasons: [reason], headSha: pr.headSha });
       return `merge verdict ${name}: hold at ${pr.headSha.slice(0, 7)}: ${reason}`;
     }
     log(`merge verdict ${name}: merged ${prUrl} at ${pr.headSha.slice(0, 7)}`);

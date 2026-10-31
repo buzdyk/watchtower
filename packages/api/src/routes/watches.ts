@@ -457,14 +457,16 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       return c.json(result satisfies MergedWatchResult);
     })
     // The runner stores the verdict of its merge check (ADR 0021). The API sets its time. Each call writes: the
-    // runner sends only a verdict that is not the stored one.
+    // runner sends only a verdict that is not the stored one. When prUrl is not the PR of the watch, for example
+    // after the user set a new PR during the check, the call writes nothing and returns the watch.
     .put("/:id/merge-verdict", async (c) => {
-      const input = await readBody(c, PutMergeVerdict);
+      const { prUrl, ...verdict } = await readBody(c, PutMergeVerdict);
       const watch = await db.write(async (tx) => {
         const before = await requireWatch(tx, c.req.param("id"));
+        if (!before.prUrl || !samePr(before.prUrl, prUrl)) return before;
         const [row] = await tx
           .update(watches)
-          .set({ mergeVerdict: { ...input, at: now() } })
+          .set({ mergeVerdict: { ...verdict, at: now() } })
           .where(eq(watches.id, before.id))
           .returning(fields(watches));
         return row!;

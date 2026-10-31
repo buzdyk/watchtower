@@ -64,7 +64,7 @@ describe("the merge check", () => {
     await runner.checkMergeVerdicts();
     expect(github.prMergeInput).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
     expect(fake.reviews.list).toHaveBeenCalledWith({ repo: "buzdyk/watchtower", pr: 9 });
-    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { decision: "merge", reasons: [], headSha: HEAD_SHA });
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: HEAD_SHA });
     expect(github.mergePr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, headSha: HEAD_SHA });
     expect(fake.watches.mergeVerdict.mock.invocationCallOrder[0]!).toBeLessThan(github.mergePr.mock.invocationCallOrder[0]!);
     expect(lines).toEqual([`merge verdict WT-12: merge at ccccccc`, `merge verdict WT-12: merged ${prUrl} at ccccccc`]);
@@ -76,6 +76,39 @@ describe("the merge check", () => {
     await runner.checkMergeVerdicts();
     expect(github.mergePr).not.toHaveBeenCalled();
     expect(lines).toEqual(["merge verdict WT-12: Error: HTTP 500"]);
+  });
+
+  it("merges nothing when the user set a new PR during the check", async () => {
+    const other = "https://github.com/buzdyk/watchtower/pull/11";
+    const { fake, github, runner, lines, later } = setup([watchRow()]);
+    // The API writes no verdict of PR 9, and returns the watch with PR 11.
+    fake.watches.mergeVerdict.mockImplementationOnce(async (id) => ({
+      id,
+      issue: "WT-12",
+      createdAt: at,
+      doneAt: null,
+      prUrl: other,
+      prOpenedAt: at,
+      prMergedAt: null,
+      mergeDoneAt: null,
+      mergeVerdict: null,
+    }));
+    await runner.checkMergeVerdicts();
+    expect(github.mergePr).not.toHaveBeenCalled();
+    expect(lines).toEqual([`merge verdict WT-12: no write: the PR of the watch is not ${prUrl}`]);
+    // The stored verdict is the merge, so the check writes nothing and reads the watch again before the merge.
+    fake.inProgress.list.mockResolvedValue([watchRow({ mergeVerdict: { decision: "merge", reasons: [], headSha: HEAD_SHA, at } })]);
+    fake.watches.get.mockResolvedValue({ ...(await fake.watches.get("w1")), prUrl: other });
+    later();
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.get).toHaveBeenCalledWith("w1");
+    expect(github.mergePr).not.toHaveBeenCalled();
+    expect(lines.at(-1)).toBe(`merge verdict WT-12: no merge: the PR of the watch is not ${prUrl}`);
+    // The watch still has PR 9: the check merges it.
+    fake.watches.get.mockResolvedValue({ ...(await fake.watches.get("w1")), prUrl });
+    later();
+    await runner.checkMergeVerdicts();
+    expect(github.mergePr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, headSha: HEAD_SHA });
   });
 
   it("logs a moved head, and reads the PR again on the next check", async () => {
@@ -91,6 +124,7 @@ describe("the merge check", () => {
     later();
     await runner.checkMergeVerdicts();
     expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", {
+      prUrl,
       decision: "hold",
       reasons: [`a push after the review: the round covers ${HEAD_SHA}, the head is ${moved}`],
       headSha: moved,
@@ -103,7 +137,7 @@ describe("the merge check", () => {
     github.mergePr.mockRejectedValueOnce(new Error("gh pr merge failed: Pull request is not mergeable: the base branch policy prohibits the merge."));
     await runner.checkMergeVerdicts();
     const reason = "the merge failed: gh pr merge failed: Pull request is not mergeable: the base branch policy prohibits the merge.";
-    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { decision: "hold", reasons: [reason], headSha: HEAD_SHA });
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: HEAD_SHA });
     expect(lines).toContain(`merge verdict WT-12: hold at ccccccc: ${reason}`);
     // The hold stays on the same head: no write and no merge.
     fake.inProgress.list.mockResolvedValue([watchRow({ mergeVerdict: { decision: "hold", reasons: [reason], headSha: HEAD_SHA, at } })]);
@@ -117,7 +151,7 @@ describe("the merge check", () => {
     fake.reviews.list.mockResolvedValue([{ ...closedRound(), coversSha: moved }]);
     later();
     await runner.checkMergeVerdicts();
-    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { decision: "merge", reasons: [], headSha: moved });
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: moved });
     expect(github.mergePr).toHaveBeenLastCalledWith({ cwd: "/repo", url: prUrl, headSha: moved });
   });
 
@@ -125,13 +159,14 @@ describe("the merge check", () => {
     const { fake, github, runner, later } = setup([watchRow()]);
     fake.reviews.list.mockResolvedValue([]);
     await runner.checkMergeVerdicts();
-    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { decision: "wait", reasons: ["the PR has no review round"], headSha: HEAD_SHA });
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "wait", reasons: ["the PR has no review round"], headSha: HEAD_SHA });
     const input = await github.prMergeInput({ cwd: "/repo", url: prUrl });
     github.prMergeInput.mockResolvedValue({ ...input, checks: [{ name: "test", conclusion: "failure" }], files: ["watchtower.yaml"] });
     fake.reviews.list.mockResolvedValue([closedRound()]);
     later();
     await runner.checkMergeVerdicts();
     expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", {
+      prUrl,
       decision: "hold",
       reasons: ["the PR touches hold paths: watchtower.yaml", "checks failed: test (failure)"],
       headSha: HEAD_SHA,
@@ -194,7 +229,7 @@ describe("the merge check", () => {
   it("stores the verdict with auto_merge never, and merges nothing", async () => {
     const { fake, github, runner } = setup([watchRow()], { autoMerge: "never" });
     await runner.checkMergeVerdicts();
-    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { decision: "hold", reasons: ["auto_merge is never"], headSha: HEAD_SHA });
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { prUrl, decision: "hold", reasons: ["auto_merge is never"], headSha: HEAD_SHA });
     expect(github.mergePr).not.toHaveBeenCalled();
   });
 

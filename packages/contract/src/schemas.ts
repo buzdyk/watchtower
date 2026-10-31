@@ -541,13 +541,6 @@ export const Watch = z.object({
     .nullable(),
 });
 
-// The body of PUT /watches/:id/merge-verdict: the runner stores the verdict of its merge check. The API sets at.
-export const PutMergeVerdict = z.object({
-  decision: MergeDecision,
-  reasons: z.array(z.string().min(1)),
-  headSha: Sha,
-});
-
 // --- Runs --------------------------------------------------------------------
 
 // The fixed ops actions (ADR 0017). Each has one fixed command, which the supervisor runs.
@@ -756,9 +749,19 @@ export const StartedWatch = z.object({ watch: Watch, run: Run });
 // The body of POST /watches/:id/merged: the runner saw the merge of the PR at prUrl, the PR of the watch in
 // the list that the runner read.
 export const MergedWatch = z.object({ prUrl: SetWatchPr.shape.prUrl, mergedAt: Timestamp });
+
 // The response of POST /watches/:id/merged. blocked: the Mark done check that keeps the watch open, with the
 // text of the 409 of Mark done. Null when the merge marked the watch done, or had nothing to do.
 export const MergedWatchResult = z.object({ watch: Watch, blocked: z.string().nullable() });
+
+// The body of PUT /watches/:id/merge-verdict: the runner stores the verdict of its merge check. The API sets at.
+// prUrl: the PR that the check read. The API writes the verdict only while it is the PR of the watch (samePr).
+export const PutMergeVerdict = z.object({
+  prUrl: SetWatchPr.shape.prUrl,
+  decision: MergeDecision,
+  reasons: z.array(z.string().min(1)),
+  headSha: Sha,
+});
 
 // The text of the 409 of Mark done when the watch has n unfiled extractions. The API checks them last, so this
 // block tells the runner that the other checks of Mark done passed, and the runner files the leftover
