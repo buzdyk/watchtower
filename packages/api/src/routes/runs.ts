@@ -54,10 +54,13 @@ const turnGate = (status: RunRow["status"] | undefined) =>
 const isEnded = (status: RunRow["status"]) => status === "done" || status === "failed";
 
 // Throws 409 RUN_TURN_OF_OTHER_RUNNER when the call carries a runner and the turn of the run is of another
-// runner: a late end or interrupt of a turn that the api gave to another runner since then (WT-589). A call
-// with no runner, or a run with no runner of its turn, gets no check.
+// runner: a late end or interrupt of a turn that the api gave to another runner since then (WT-589). An
+// interrupted run has no turn, so a call with a runner also gets 409: the heartbeat check interrupted the turn
+// of the caller, and the runner-restarted wakeup stays pending. A call with no runner gets no check. A run with
+// no runner of its turn gets only the check of the interrupted run.
 function requireTurnRunner(run: RunRow, runner: string | undefined) {
-  if (runner !== undefined && run.turnRunner !== null && run.turnRunner !== runner) throw conflict(RUN_TURN_OF_OTHER_RUNNER);
+  if (runner === undefined) return;
+  if (run.status === "interrupted" || (run.turnRunner !== null && run.turnRunner !== runner)) throw conflict(RUN_TURN_OF_OTHER_RUNNER);
 }
 
 // The statuses that end a turn. A change to one of them with a runner checks the runner of the turn.
@@ -363,11 +366,17 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const set = run.kind === "ops" ? { ...other, summary, opsFollowUp } : other;
         const at = now();
         const turn = input.status === "running" ? { lastHeartbeatAt: at, chatBefore } : {};
-        // A change of status here sets turnWakeupId and turnRunner: those of a change to running, else null. A change
-        // to running without a wakeup also sets the runner, for example the supervisor.
-        const turnWakeup = input.status
-          ? { turnWakeupId: wakeupId ?? null, turnRunner: input.status === "running" ? runner : null }
-          : {};
+        // A change of status here sets turnWakeupId: that of a change to running, else null. A change to running
+        // sets turnRunner, also without a wakeup, and a change to queued clears it. A change to waiting, done or
+        // failed keeps turnRunner, so that a late end of an earlier turn of another runner gets 409.
+        const turnWakeup =
+          input.status === "running"
+            ? { turnWakeupId: wakeupId ?? null, turnRunner: runner }
+            : input.status === "queued"
+              ? { turnWakeupId: null, turnRunner: null }
+              : input.status
+                ? { turnWakeupId: null }
+                : {};
         // Only a queued run is held. A run that goes back to the queue waits for a new claim.
         const queue = input.status === "queued" ? { claimedAt: null } : input.status ? { heldBy: [] } : {};
         // The hold check of the runner reads the queue before it writes heldBy. A run that left the queue since

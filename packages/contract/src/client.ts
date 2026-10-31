@@ -314,7 +314,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // it sets the run active and the watch is done or another run of the watch or of its issue is active.
       // For an ops run, also 409 when another ops run is active. A change to waiting gets 409 when the run is
       // not running, for example interrupted or done. On a waiting run, it changes nothing: a retry gets 200. A
-      // change to waiting, done or failed with a runner gets 409 when the turn of the run is of another runner.
+      // change to waiting, done or failed with a runner gets 409 when the turn of the run is of another runner,
+      // or when the run is interrupted.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a

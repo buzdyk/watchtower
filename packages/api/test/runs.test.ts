@@ -642,13 +642,14 @@ describe("runs", () => {
         expect(await turnRunnerOf(db, run.id)).toBe(RUNNER);
       });
 
+      // The end of a turn keeps the runner of the turn: a late end of a turn of another runner gets 409 (WT-589).
       it("clears the wakeup of the turn on a change to running without it, and on another status", async () => {
         const { client, db } = await setup();
         const { run, wakeupId } = await interruptedRun(client);
         await client.runs.update(run.id, { status: "running", error: null, wakeupId, runner: RUNNER });
         await client.runs.update(run.id, { status: "done" });
         expect(await turnWakeupOf(db, run.id)).toBeNull();
-        expect(await turnRunnerOf(db, run.id)).toBeNull();
+        expect(await turnRunnerOf(db, run.id)).toBe(RUNNER);
 
         await client.runs.update(run.id, { status: "failed", error: "x" });
         await client.runs.update(run.id, { status: "running", error: null });
@@ -767,6 +768,79 @@ describe("runs", () => {
         expect(await client.runs.get(run.id)).toEqual(before);
         expect(await turnRunnerOf(db, run.id)).toBe(RUNNER);
       }
+    });
+
+    // The heartbeat check of another runner interrupted the turn of RUNNER. The late end of that turn makes no
+    // change: the run stays interrupted, and its runner-restarted wakeup stays pending.
+    it("gives 409 RUN_TURN_OF_OTHER_RUNNER on a late end of a turn of an interrupted run, and changes nothing", async () => {
+      const { call, client, db } = await setup();
+      for (const [issue, update] of [
+        ["WT-1", { status: "waiting" }],
+        ["WT-2", { status: "done" }],
+        ["WT-3", { status: "failed", error: "x" }],
+      ] as const) {
+        const run = await claimedRun(client, issue);
+        await client.runs.interrupt(run.id, "No heartbeat.");
+        const before = await client.runs.get(run.id);
+        const res = await call("PATCH", `/runs/${run.id}`, { ...update, worktree: "/w", runner: RUNNER });
+        expect(res).toEqual({ status: 409, body: { error: RUN_TURN_OF_OTHER_RUNNER } });
+        expect(await client.runs.get(run.id)).toEqual(before);
+        expect((await client.wakeups.pending()).filter((w) => w.runId === run.id)).toMatchObject([{ reason: "runner-restarted" }]);
+        expect(await turnRunnerOf(db, run.id)).toBe(RUNNER);
+      }
+    });
+
+    // OTHER_RUNNER resumed the run after the heartbeat check, and its turn ended. The late end of the turn of
+    // RUNNER makes no change: the end of a turn keeps the runner of the turn.
+    it("gives 409 RUN_TURN_OF_OTHER_RUNNER on a late end of a turn after the turn of another runner ended, and changes nothing", async () => {
+      const { call, client, db } = await setup();
+      for (const [issue, end, late] of [
+        ["WT-1", { status: "waiting" }, { status: "done" }],
+        ["WT-2", { status: "done" }, { status: "failed", error: "x" }],
+        ["WT-3", { status: "failed", error: "y" }, { status: "waiting" }],
+      ] as const) {
+        const run = await claimedRun(client, issue);
+        await client.runs.interrupt(run.id, "No heartbeat.");
+        await client.runs.update(run.id, { status: "running", error: null, runner: OTHER_RUNNER });
+        await client.runs.update(run.id, { ...end, runner: OTHER_RUNNER });
+        expect(await turnRunnerOf(db, run.id)).toBe(OTHER_RUNNER);
+        const before = await client.runs.get(run.id);
+        const res = await call("PATCH", `/runs/${run.id}`, { ...late, worktree: "/w", runner: RUNNER });
+        expect(res).toEqual({ status: 409, body: { error: RUN_TURN_OF_OTHER_RUNNER } });
+        expect(await client.runs.get(run.id)).toEqual(before);
+      }
+    });
+
+    // The put back after a stop before the turn carries the runner too: a late put back of RUNNER does not end the
+    // turn of OTHER_RUNNER.
+    it("gives 409 RUN_TURN_OF_OTHER_RUNNER on a put back of another runner, and changes nothing", async () => {
+      const { call, client } = await setup();
+      const run = await claimedRun(client);
+      await client.runs.interrupt(run.id, "No heartbeat.");
+      await client.runs.update(run.id, { status: "running", error: null, runner: OTHER_RUNNER });
+      const before = await client.runs.get(run.id);
+      const res = await call("PATCH", `/runs/${run.id}`, { status: "waiting", error: null, runner: RUNNER });
+      expect(res).toEqual({ status: 409, body: { error: RUN_TURN_OF_OTHER_RUNNER } });
+      expect(await client.runs.get(run.id)).toEqual(before);
+    });
+
+    // A client sends an end again after a lost response. The end kept the runner of the turn, so the retry passes.
+    it("gives 200 on a retry of an end with the runner of the turn", async () => {
+      const { client, db } = await setup();
+      const waiting = await claimedRun(client, "WT-1");
+      const first = await client.runs.update(waiting.id, { status: "waiting", runner: RUNNER });
+      expect(await client.runs.update(waiting.id, { status: "waiting", runner: RUNNER })).toEqual(first);
+      const done = await claimedRun(client, "WT-2");
+      await client.runs.update(done.id, { status: "done", runner: RUNNER });
+      expect(await client.runs.update(done.id, { status: "done", runner: RUNNER })).toMatchObject({ status: "done" });
+      expect(await turnRunnerOf(db, done.id)).toBe(RUNNER);
+    });
+
+    it("clears the runner of the turn on a change to queued", async () => {
+      const { client, db } = await setup();
+      const run = await claimedRun(client);
+      await client.runs.update(run.id, { status: "queued" });
+      expect(await turnRunnerOf(db, run.id)).toBeNull();
     });
 
     // The user, the put back after a stop before the turn, and the other callers send no runner.

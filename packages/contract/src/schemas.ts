@@ -690,7 +690,8 @@ export const UpdateRun = z
     // The process that sends the change: the runner of its lease, or the ID of the supervisor. A change to
     // running with it makes the turn of the run the turn of this process. A second runner that read the same
     // wakeup is not a retry: it gets 409 RUN_IS_RUNNING. A change to waiting, done or failed with it gets 409
-    // RUN_TURN_OF_OTHER_RUNNER when the turn of the run is of another process. Without it: no check.
+    // RUN_TURN_OF_OTHER_RUNNER when the turn of the run is of another process, or when the run is interrupted.
+    // That change keeps the runner of the turn. Without it: no check.
     runner: z.uuid(),
   })
   .partial()
