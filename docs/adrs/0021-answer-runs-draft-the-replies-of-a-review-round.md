@@ -45,9 +45,9 @@ reads, edits and sends a round from the watch.
   subagent.
 - A thread triaged File becomes an extraction on the watch, through `record_extraction`. Its
   reply names the title of the extraction.
-- Fix here on an extraction can resume an answer run. Its message says to commit the fix and not
-  push it, to call `save_replies` again when the run saved a round, and to call `fix_extraction`
-  with the sha of the commit. The commit goes to the PR when the user sends the round.
+- Fix here is not available when the latest run of the watch is an answer run: Fix here pushes,
+  and an answer run does not. The api refuses it with 409. The user files the extraction or fixes
+  it in a handoff run.
 - The runner, not the agent, pushes the fix commits and posts the replies, when the user sends
   the round from the watch. The runner keeps the GitHub token for that write.
 
