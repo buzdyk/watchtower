@@ -27,7 +27,9 @@ export function RepliesPanel({ round, running, onChange }: Props) {
   const [focusTitle, setFocusTitle] = useState(false);
   const open = OPEN.includes(round.status);
   const editable = (reply: Reply) => open && reply.postedAt === null;
-  const left = round.replies.some((r) => !r.dropped && r.postedAt === null);
+  // The work left, as in the api: a reply that is not posted, or a resolve. A send resolves the thread of a posted
+  // reply again, so a failed round whose resolve failed after the last post can go again.
+  const left = round.replies.some((r) => !r.dropped && (r.postedAt === null || (round.status === "failed" && r.resolve)));
   const unsaved = round.replies.some((r) => editable(r) && editing.has(r.id));
   // A round that is not open closes each edit: the api refuses a change to its replies.
   useEffect(() => {
@@ -94,7 +96,7 @@ export function RepliesPanel({ round, running, onChange }: Props) {
         </div>
       )}
       {open && running && <p className="card-meta">A run of the watch is active. Send after it ends.</p>}
-      {open && !left && <p className="card-meta">No reply to send: each reply is dropped or posted.</p>}
+      {open && !left && <p className="card-meta">No reply to send: each reply is dropped, or posted with no resolve.</p>}
       {open && unsaved && <p className="card-meta">Save or cancel each edit before Send.</p>}
       {error && (
         <p className="state-error" role="alert">

@@ -144,6 +144,20 @@ describe("replies panel", () => {
     expect(panel.getByRole("button", { name: "Send" })).toBeEnabled();
   });
 
+  it("enables Send on a failed round whose only work left is the resolve of a posted reply", async () => {
+    const posted = reply({ id: "rp1", resolve: true, postedAt: "2026-10-20T10:20:00.000Z" });
+    const { panel } = await show(replyRound({ status: "failed", error: "gh api failed: HTTP 502", replies: [posted] }));
+    expect(panel.getByRole("button", { name: "Send" })).toBeEnabled();
+    expect(panel.queryByText(/^No reply to send/)).not.toBeInTheDocument();
+  });
+
+  it("disables Send on a failed round whose only reply is posted with no resolve", async () => {
+    const posted = reply({ id: "rp1", resolve: false, postedAt: "2026-10-20T10:20:00.000Z" });
+    const { panel } = await show(replyRound({ status: "failed", error: "GitHub said 502", replies: [posted] }));
+    expect(panel.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(panel.getByText("No reply to send: each reply is dropped, or posted with no resolve.")).toBeInTheDocument();
+  });
+
   it("disables Send while a run of the watch is active", async () => {
     const { panel } = await show(replyRound(), {}, [answerRun(), run({ id: "r2", kind: "handoff", status: "running" })]);
     expect(panel.getByRole("button", { name: "Send" })).toBeDisabled();
