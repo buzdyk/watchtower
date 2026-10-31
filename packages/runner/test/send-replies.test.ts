@@ -24,13 +24,14 @@ const send = wakeup({ id: "wk1", reason: "send-replies", refId: "rr1" });
 
 // The answer run run1 has a round rr1 in sending. The PR head is the pinned head of the round, and the worktree
 // HEAD is its push sha.
-function setup(round: ReplyRound = replyRound()) {
-  const { fake, client } = fakeClient();
-  const github = fakeGitHub();
+// The API stores the postedAt of each reply that the runner tells is posted.
+function setup(round: ReplyRound = replyRound(), shared?: ReturnType<typeof fakeClient> & { github: ReturnType<typeof fakeGitHub> }) {
+  const { fake, client, stored } = shared ?? fakeClient();
+  const github = shared?.github ?? fakeGitHub();
   github.prHead.mockResolvedValue({ head: round.headSha, state: "OPEN" });
   github.head.mockImplementation(async ({ ref }) => (ref === "HEAD" ? round.pushSha : MAIN_SHA));
   fake.runs.get.mockResolvedValue(run({ kind: "answer", status: "done", worktree: WORKTREE, branch: BRANCH }));
-  fake.watches.replyRounds.mockResolvedValue([round]);
+  fake.watches.replyRounds.mockImplementation(async () => [stored(round)]);
   const q = fakeQuery(async function* () {
     yield result();
   });
@@ -50,7 +51,7 @@ function setup(round: ReplyRound = replyRound()) {
     await runner.poll();
     await runner.idle();
   }
-  return { fake, github, runner, logs, calls: q.calls, poll };
+  return { fake, client, stored, github, runner, logs, calls: q.calls, poll };
 }
 
 describe("send-replies", () => {
@@ -66,6 +67,16 @@ describe("send-replies", () => {
     ]);
     expect(github.resolveThread.mock.calls).toEqual([[{ cwd: WORKTREE, threadId: "PRRT_1" }]]);
     expect(github.pushHead.mock.invocationCallOrder[0]).toBeLessThan(github.replyToThread.mock.invocationCallOrder[0]!);
+    // The API gets each post before the resolve of its thread and before the next post.
+    expect(fake.replyRounds.posted.mock.calls).toEqual([
+      ["rr1", { wakeupId: "wk1", replyId: "reply1" }],
+      ["rr1", { wakeupId: "wk1", replyId: "reply2" }],
+    ]);
+    const order = (fn: { mock: { invocationCallOrder: number[] } }, i: number) => fn.mock.invocationCallOrder[i]!;
+    expect(order(github.replyToThread, 0)).toBeLessThan(order(fake.replyRounds.posted, 0));
+    expect(order(fake.replyRounds.posted, 0)).toBeLessThan(order(github.resolveThread, 0));
+    expect(order(github.resolveThread, 0)).toBeLessThan(order(github.replyToThread, 1));
+    expect(order(github.replyToThread, 1)).toBeLessThan(order(fake.replyRounds.posted, 1));
     expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
       wakeupId: "wk1",
       status: "sent",
@@ -294,6 +305,43 @@ describe("send-replies", () => {
       status: "sent",
       posted: ["reply1", "reply2"],
     });
+    await runner.stop();
+  });
+
+  it("does not post a reply two times when the runner restarts after the posts and before the end of the send", async () => {
+    const shared = { ...fakeClient(), github: fakeGitHub() };
+    const first = setup(replyRound(), shared);
+    shared.fake.replyRounds.finish.mockRejectedValueOnce(new Error("fetch failed"));
+    await first.poll();
+    await first.runner.stop();
+    // A new runner process: the wakeup is pending, and the API has the postedAt of each posted reply.
+    const second = setup(replyRound(), shared);
+    shared.github.prHead.mockResolvedValue({ head: PUSH_SHA, state: "OPEN" });
+    await second.poll();
+    expect(shared.github.replyToThread.mock.calls.map(([c]) => c.threadId)).toEqual(["PRRT_1", "PRRT_2"]);
+    expect(shared.fake.replyRounds.finish).toHaveBeenLastCalledWith("rr1", { wakeupId: "wk1", status: "sent", posted: [] });
+    await second.runner.stop();
+  });
+
+  it("stops the send and fails the round when the API does not record a post, and does not post the reply again", async () => {
+    const { fake, github, runner, poll } = setup();
+    fake.replyRounds.posted.mockRejectedValueOnce(new Error("fetch failed"));
+    fake.replyRounds.finish.mockRejectedValueOnce(new Error("fetch failed"));
+    await poll();
+    expect(github.replyToThread.mock.calls.map(([c]) => c.threadId)).toEqual(["PRRT_1"]);
+    // The resolve of the posted reply goes: it posts nothing.
+    expect(github.resolveThread.mock.calls).toEqual([[{ cwd: WORKTREE, threadId: "PRRT_1" }]]);
+    expect(fake.replyRounds.finish).toHaveBeenLastCalledWith("rr1", {
+      wakeupId: "wk1",
+      status: "failed",
+      error: "The API did not record the reply to PRRT_1: fetch failed",
+      posted: ["reply1"],
+    });
+    // The end of the send failed too, so the wakeup is pending. The runner keeps the post, and does not post again.
+    github.prHead.mockResolvedValue({ head: PUSH_SHA, state: "OPEN" });
+    await poll();
+    expect(github.replyToThread.mock.calls.map(([c]) => c.threadId)).toEqual(["PRRT_1", "PRRT_2"]);
+    expect(fake.replyRounds.finish).toHaveBeenLastCalledWith("rr1", { wakeupId: "wk1", status: "sent", posted: ["reply1", "reply2"] });
     await runner.stop();
   });
 

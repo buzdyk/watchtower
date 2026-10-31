@@ -18,6 +18,7 @@ import {
   isUnfiledBlock,
   type MessageSubagent,
   type Question,
+  type Reply,
   type ReplyRoundStatus,
   type ReportDisk,
   type Run,
@@ -393,7 +394,8 @@ export function createRunner({
   const working = new Map<string, Promise<void>>();
   // Wakeup ID to the filing of its extraction. One filing for each wakeup at a time.
   const filing = new Map<string, Promise<void>>();
-  // Send-replies wakeup ID to the replies that its send posted, until the API ends the send.
+  // Send-replies wakeup ID to the replies that its send posted, until the API ends the send. The API also has the
+  // postedAt of each reply, but a failed call leaves a posted reply with no postedAt: this set stops a second post.
   const sentReplies = new Map<string, Set<string>>();
   // Wakeup ID to the time of the first failed try to file its extraction.
   const fileFailures = new Map<string, number>();
@@ -964,8 +966,9 @@ export function createRunner({
 
   // Sends the reply round of a send-replies wakeup, with no model call (ADR 0021). The PR must be open, its head must be
   // the pinned head or the push sha, and the worktree HEAD must be the push sha. The runner pushes the push sha, posts
-  // each reply that is not posted, and resolves each thread with resolve. A failed check or push posts nothing. A
-  // failed post or resolve fails the round, and the posted replies stay posted. With no reply left, the round is sent.
+  // each reply that is not posted, and resolves each thread with resolve. The API gets each post before the next. A
+  // failed check or push posts nothing. A failed post, resolve or record of a post stops the send and fails the
+  // round, and the posted replies stay posted. With no reply left, the round is sent.
   async function sendReplies(wakeup: Wakeup): Promise<Outcome> {
     const r = await client.runs.get(wakeup.runId);
     const round = (await client.watches.replyRounds(r.watchId)).find((x) => x.id === wakeup.refId);
@@ -1012,22 +1015,36 @@ export function createRunner({
     } catch (err) {
       return finish(message(err));
     }
+    // The API sets the postedAt of the reply, so a runner that stops before the end of the send does not post it
+    // again. Returns the error of a failed call.
+    const record = async (reply: Reply): Promise<string | null> => {
+      posted.add(reply.id);
+      try {
+        await client.replyRounds.posted(round.id, { wakeupId: wakeup.id, replyId: reply.id });
+        return null;
+      } catch (err) {
+        return `The API did not record the reply to ${reply.threadId}: ${message(err)}`;
+      }
+    };
     for (const reply of round.replies) {
       if (reply.dropped) continue;
       // A posted reply does not go out again, but its resolve does: it can have failed after the post. A resolve of
       // a resolved thread changes nothing.
       const sent = reply.postedAt !== null || posted.has(reply.id);
       if (sent && !reply.resolve) continue;
+      // After a failed record, the resolve of the reply goes, but no other reply.
+      let unrecorded: string | null = null;
       try {
         if (!sent && reply.body !== "") {
           await github.replyToThread({ cwd, threadId: reply.threadId, body: reply.body });
-          posted.add(reply.id);
+          unrecorded = await record(reply);
         }
         if (reply.resolve) await github.resolveThread({ cwd, threadId: reply.threadId });
-        if (reply.postedAt === null) posted.add(reply.id);
+        if (!sent && reply.body === "") unrecorded = await record(reply);
       } catch (err) {
-        return finish(message(err));
+        return finish(unrecorded ?? message(err));
       }
+      if (unrecorded !== null) return finish(unrecorded);
     }
     return finish(null);
   }

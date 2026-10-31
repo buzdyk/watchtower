@@ -44,7 +44,7 @@ import type {
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
-import { CreateActivity, CreateReplyRound, FinishReplyRound, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { CreateActivity, CreateReplyRound, FinishReplyRound, PostedReply, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { vi } from "vitest";
 import type {
   CreateIssueInput,
@@ -422,6 +422,13 @@ export function draftDoc(over: Partial<DraftDoc> = {}): DraftDoc {
 export function fakeClient() {
   // The runner lease, as the API keeps it, on the clock of the test process. Two runners on one fake share it.
   const lease = { holder: null as RunnerLease | null };
+  // The postedAt of each reply, by reply ID, as the API stores it from replyRounds.posted and finish. stored(round)
+  // gives the round with each stored postedAt.
+  const postedAt = new Map<string, string>();
+  const stored = (round: ReplyRound): ReplyRound => ({
+    ...round,
+    replies: round.replies.map((reply) => ({ ...reply, postedAt: reply.postedAt ?? postedAt.get(reply.id) ?? null })),
+  });
   const fake = {
     questions: {
       create: vi.fn(async () => question({ status: "open", answer: null })),
@@ -637,9 +644,14 @@ export function fakeClient() {
       // The rule of the API: a failed round needs an error, and posted replies get postedAt.
       finish: vi.fn(async (id: string, input: FinishReplyRound): Promise<ReplyRound> => {
         const f = FinishReplyRound.parse(input);
-        const r = replyRound({ id });
-        const replies = r.replies.map((reply) => (f.posted.includes(reply.id) ? { ...reply, postedAt: now } : reply));
-        return { ...r, replies, status: f.status, error: f.error ?? null };
+        for (const replyId of f.posted) if (!postedAt.has(replyId)) postedAt.set(replyId, now);
+        return { ...stored(replyRound({ id })), status: f.status, error: f.error ?? null };
+      }),
+      // The rule of the API: the reply gets postedAt, and a posted reply keeps its postedAt.
+      posted: vi.fn(async (id: string, input: PostedReply): Promise<Reply> => {
+        const { replyId } = PostedReply.parse(input);
+        if (!postedAt.has(replyId)) postedAt.set(replyId, now);
+        return { ...replyRound({ id }).replies[0]!, id: replyId, postedAt: postedAt.get(replyId)! };
       }),
     },
     drafts: {
@@ -690,7 +702,7 @@ export function fakeClient() {
       ack: vi.fn(async (_id: string, _input?: { delivered?: boolean }) => ({ ...wakeup() })),
     },
   };
-  return { fake, client: fake as unknown as Client, lease };
+  return { fake, client: fake as unknown as Client, lease, stored };
 }
 
 // The runs of a fake api as raw JSON, read by the real client: list parses the whole list strictly, and
