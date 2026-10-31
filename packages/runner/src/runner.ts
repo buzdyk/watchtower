@@ -1030,6 +1030,9 @@ export function createRunner({
         prompt = [prompt, answersPrompt(await batchQuestions(r.id, answered))].join("\n\n");
       }
     }
+    // After the abort deadline of the lease, the runner starts no turn, as the claim does: the wakeup stays
+    // pending for a poll after the next held renew. A poll that began before the deadline gets here.
+    if (leaseLapsed) return "waiting";
     // The run runs again for the turn, so the page shows the agent at work. The change to running is the
     // lock of the turn: the runner sends it also for a run that it read as running, and starts the turn only
     // when the change succeeds. It carries the first wakeup of the batch and this runner, and sets chatBefore

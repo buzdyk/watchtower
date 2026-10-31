@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiTimeoutError, type Client, type InProgressWatch, LEASE_TTL_MS } from "@watchtower/contract";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import { createRunner, LEASE_LAPSED, LEASE_RENEW_MS, serveUntilStop } from "../src/runner.ts";
-import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, result, run, settled, type Script } from "./fakes.ts";
+import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, result, run, settled, type Script, wakeup } from "./fakes.ts";
 
 const A = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
 const B = { runner: "5d1f7c7e-8b0e-4f6e-b3a4-2d8f6a9c4b02", pid: 202 };
@@ -465,6 +465,34 @@ describe("the runner lease", () => {
       expect(await started).toBe("interrupted");
       expect(s.aborted()).toBe(1);
       expect(s.fake.runs.interrupt).toHaveBeenCalledWith("run2", LEASE_LAPSED, { runner: A.runner });
+      await s.end();
+    });
+
+    // A poll that began before the deadline reads a wakeup, and its read of the run ends after the deadline. The
+    // runner does not set the run running: no turn that aborts at once, and no interrupt that counts toward
+    // INTERRUPT_LIMIT. The wakeup stays pending.
+    it("resumes no run in a poll that the deadline passes", async () => {
+      const s = await servingTurn();
+      const cut = wakeup({ id: "wr2", runId: "run2", reason: "runner-restarted", refId: "run2" });
+      s.fake.wakeups.pending.mockResolvedValue([cut]);
+      const gate = deferred();
+      s.fake.runs.get.mockImplementation(async (id: string) => {
+        if (id === "run2") await gate.promise;
+        return run({ id, issue: "WT-13", status: "interrupted", sdkSessionId: "sdk-2" });
+      });
+      // The next work reads the wakeup, and the read of run2 waits.
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(s.fake.runs.get).toHaveBeenCalledWith("run2");
+      s.down(true);
+      await vi.advanceTimersByTimeAsync(s.heldAt.at(-1)! + LEASE_TTL_MS - Date.now());
+      expect(s.aborted()).toBe(1);
+
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(s.fake.runs.update).not.toHaveBeenCalledWith("run2", expect.objectContaining({ status: "running" }));
+      expect(s.fake.runs.interrupt).not.toHaveBeenCalledWith("run2", expect.anything(), expect.anything());
+      expect(s.fake.wakeups.ack).not.toHaveBeenCalledWith("wr2", expect.anything());
+      expect(s.fake.wakeups.ack).not.toHaveBeenCalledWith("wr2");
       await s.end();
     });
 
