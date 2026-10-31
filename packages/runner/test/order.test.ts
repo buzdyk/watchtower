@@ -136,6 +136,15 @@ describe("pickOrder", () => {
     expect(pickOrder([{ key: "WT-7", branch: "b7", active: true }], remote)).toEqual({ base: "b7", heldBy: [] });
   });
 
+  it("names the active blocker and the two blockers with a branch together", () => {
+    const blockers = [
+      { key: "WT-7", branch: "b7" },
+      { key: "WT-8", branch: "b8" },
+      { key: "WT-9", branch: null, active: true },
+    ];
+    expect(pickOrder(blockers, new Set(["b7", "b8"]))).toEqual({ base: null, heldBy: ["WT-7", "WT-8", "WT-9"] });
+  });
+
   it("names the blockers by team, then by number, as the copy in the API does", () => {
     const remote = new Set(["b7", "b8", "b10"]);
     const blockers = [
@@ -344,15 +353,16 @@ describe("the order of a dev run", () => {
     expect(await team.order.of(run({ kind: "implementation" }))).toEqual({ base: null, heldBy: [] });
   });
 
-  it("a held run stays held on its active blocker until a sync after the hold, as for the other holds", async () => {
-    const held = run({ kind: "implementation", status: "queued", claimedAt: null, heldBy: ["WT-7"], updatedAt: AFTER_THE_HOLD });
-    const { order } = setup({
-      queue: [],
-      blockers: [blocker("WT-7")],
-      blockerRuns: { "WT-7": [devRun("WT-7", "done")] },
-      syncedAt: BEFORE_THE_HOLD,
-    });
-    expect(await order.check()(held)).toEqual({ base: null, heldBy: ["WT-7"] });
+  it("a held run stays held on its active blocker until a sync after the hold, and after it while the blocker is active", async () => {
+    // The hold is between the two syncs.
+    const at = "2026-10-23T10:00:00.000Z";
+    const held = run({ kind: "implementation", status: "queued", claimedAt: null, heldBy: ["WT-7"], updatedAt: at });
+    const active = { queue: [], blockers: [blocker("WT-7")], blockerRuns: { "WT-7": [devRun("WT-7", "running")] } };
+    const before = setup({ ...active, syncedAt: BEFORE_THE_HOLD });
+    expect(await before.order.check()(held)).toEqual({ base: null, heldBy: ["WT-7"] });
+    // A sync after the hold: the copy shows the blocker, and its active dev run still holds the run.
+    const after = setup({ ...active, syncedAt: AFTER_THE_HOLD });
+    expect(await after.order.check()(held)).toEqual({ base: null, heldBy: ["WT-7"] });
   });
 
   it("a blocker in the other team (NS) is no base and does not hold the run", async () => {
@@ -755,6 +765,17 @@ describe("a run that the contract cannot read", () => {
     serveRuns(fake, [queued, unknownKind("WT-7"), devRun("WT-7"), newerDev("WT-8")]);
     await claimOnce(runner);
     expect(fake.runs.update.mock.calls).toEqual([["run1", { heldBy: ["WT-7", "WT-8"] }]]);
+  });
+
+  it("an unreadable dev run of a blocker that is active by its raw status holds the run, and a run of an unknown kind does not", async () => {
+    // heldBy that is not a list: the contract cannot read the run.
+    const activeDev = { ...run({ id: "dev-WT-7", issue: "WT-7", kind: "implementation", status: "running" }), heldBy: "WT-1" };
+    const held = setup({ queue: [], blockers: [blocker("WT-7")] });
+    serveRuns(held.fake, [activeDev]);
+    expect(await held.order.of(run({ kind: "implementation" }))).toEqual({ base: null, heldBy: ["WT-7"] });
+    const free = setup({ queue: [], blockers: [blocker("WT-7")] });
+    serveRuns(free.fake, [unknownKind("WT-7", { status: "running" })]);
+    expect(await free.order.of(run({ kind: "implementation" }))).toEqual({ base: null, heldBy: [] });
   });
 
   it("the check of the queue skips a queued run that it cannot read and holds the others", async () => {
