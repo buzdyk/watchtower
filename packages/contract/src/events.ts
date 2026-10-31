@@ -17,6 +17,8 @@ export const CHANGE_TOPICS = [
   "issues",
   "messages",
   "questions",
+  "replies",
+  "reply_rounds",
   "reviews",
   "run_stacks",
   "runner_report",

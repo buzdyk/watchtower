@@ -225,6 +225,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),
       // Oldest first.
       asks: (watchId: string) => call("GET", `/watches/${id(watchId)}/asks`, z.array(s.Ask)),
+      // Newest first.
+      replyRounds: (watchId: string) =>
+        call("GET", `/watches/${id(watchId)}/reply-rounds`, z.array(s.ReplyRound)),
     },
     asks: {
       // The asks of all the watches. Newest first.
@@ -336,6 +339,23 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // The runs that are the newest run of their worktree, of watches that are not in progress, whose last
       // report has a running service. Newest report first.
       stacks: () => call("GET", "/runs/stacks", z.array(s.Run)),
+      // The draft replies of an answer run, as a draft round of the watch of the run. The round of the watch
+      // in draft or failed becomes superseded.
+      saveReplyRound: (runId: string, input: s.CreateReplyRound) =>
+        call("POST", `/runs/${id(runId)}/reply-rounds`, s.ReplyRound, input),
+    },
+    replies: {
+      // The user edits a reply. 409 when the reply is posted, or its round is not in draft or failed.
+      update: (replyId: string, input: s.UpdateReply) => call("PATCH", `/replies/${id(replyId)}`, s.Reply, input),
+    },
+    replyRounds: {
+      // The user sends a round in draft or failed: it is sending, with a send-replies wakeup. 409 in another
+      // status. 400 when each reply that is not posted is dropped.
+      send: (roundId: string) => call("POST", `/reply-rounds/${id(roundId)}/send`, s.ReplyRound),
+      // The runner ends the send of a round in sending: sent or failed, and the replies that it posted.
+      // 409 when the round is not sending.
+      finish: (roundId: string, input: s.FinishReplyRound) =>
+        call("PATCH", `/reply-rounds/${id(roundId)}`, s.ReplyRound, input),
     },
     issues: {
       // Writes the issues that are new or have a newer updatedAt, and returns the rows it wrote. fetchStartedAt:

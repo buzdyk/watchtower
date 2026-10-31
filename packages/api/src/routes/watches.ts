@@ -22,6 +22,7 @@ import {
   type Extraction,
   type MergedWatchResult,
   type Message,
+  type ReplyRound,
   type Run,
   type StartKind,
   type StartedWatch,
@@ -47,6 +48,7 @@ import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
+import { listReplyRounds } from "./reply-rounds.ts";
 import { active, insertRun, requireChatFits, selectRuns, toRun } from "./runs.ts";
 import { addSuggestion, listSuggestions } from "./suggestions.ts";
 
@@ -439,6 +441,10 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     .get("/:id/asks", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));
       return c.json((await listAsks(db, watch.id)) satisfies Ask[]);
+    })
+    .get("/:id/reply-rounds", async (c) => {
+      const watch = await requireWatch(db, c.req.param("id"));
+      return c.json((await listReplyRounds(db, watch.id)) satisfies ReplyRound[]);
     })
     .post("/:id/done", async (c) => {
       const watch = await db.write((tx) => markDone(tx, c.req.param("id")));
