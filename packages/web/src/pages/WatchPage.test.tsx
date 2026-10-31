@@ -2618,7 +2618,7 @@ function rulesOf(className: string) {
 }
 
 describe("the Actions tab", () => {
-  const controls = [/^Set PR$/, /^Hand off/, /^Merge main/, /^Mark done/, /^Start dev run/];
+  const controls = [/^Set PR$/, /^Hand off/, /^Merge main/, /^Answer review/, /^Mark done/, /^Start dev run/];
 
   it("shows the controls of the watch only in the Actions panel", async () => {
     const user = userEvent.setup();
@@ -3721,6 +3721,60 @@ describe("merge main", () => {
     // The watch has loaded.
     await screen.findByRole("log", { name: "Messages", hidden: true });
     expect(actions().queryByRole("button", { name: /^Merge main/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("answer review", () => {
+  const answer = () => actions().getByRole("button", { name: /^Answer review/ });
+  const handOff = () => actions().getByRole("button", { name: /^Hand off/ });
+  const ended = run({ kind: "implementation", status: "done" });
+
+  it("starts an answer run in the watch, and disables the run buttons while the run is queued", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      getWatch: async () => withRuns(ended),
+      createRun: async () => run({ id: "r2", kind: "answer", status: "queued" }),
+    });
+    renderApp(client, "/watches/w1");
+    await openActions();
+    await waitFor(() => expect(answer()).toBeEnabled());
+    await user.click(answer());
+    expect(client.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "answer" });
+    await waitFor(() => expect(answer()).toBeDisabled());
+    expect(handOff()).toBeDisabled();
+    await openRuns();
+    expect(screen.getByRole("article", { name: "WT-12 answer" })).toBeVisible();
+  });
+
+  it.each(["queued", "running", "waiting", "interrupted"] as const)("is disabled while a run of the watch is %s", async (status) => {
+    renderApp(fakeClient({ getWatch: async () => withRuns(run({ status })) }), "/watches/w1");
+    await openActions();
+    await waitFor(() => expect(answer()).toBeDisabled());
+    expect(answer()).toHaveAccessibleDescription("A run of the watch is queued, running, waiting or interrupted.");
+  });
+
+  it("shows the error of the answer when the API refuses the run", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      getWatch: async () => withRuns(ended),
+      createRun: async () => {
+        throw new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" });
+      },
+    });
+    renderApp(client, "/watches/w1");
+    await openActions();
+    await waitFor(() => expect(answer()).toBeEnabled());
+    await user.click(answer());
+    expect(await actions().findByRole("alert")).toHaveTextContent("Could not start the answer");
+    expect(answer()).toBeEnabled();
+  });
+
+  it("is not on a watch without an issue", async () => {
+    renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(ended), issue: null }) }), "/watches/w1");
+    await openActions();
+    // The watch has loaded.
+    await screen.findByRole("log", { name: "Messages", hidden: true });
+    expect(actions().queryByRole("button", { name: /^Answer review/ })).not.toBeInTheDocument();
   });
 });
 

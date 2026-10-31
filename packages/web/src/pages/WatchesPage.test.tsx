@@ -547,12 +547,12 @@ describe("watches in progress", () => {
     expect(await v.findByRole("heading", { level: 1, name: "WT-1" })).toBeInTheDocument();
   });
 
-  // The kind of the newest run picks the section. A merge run is a handoff, and a run from before the kind
+  // The kind of the newest run picks the section. A merge or an answer run is a handoff, and a run from before the kind
   // was stored is a dev run when it has a branch. A chat and a watch without an issue are in Chats.
   it.each([
     ["scoping", "Scoping", ["WT-1 watch"]],
     ["dev", "Dev", ["WT-2 watch", "WT-5 watch"]],
-    ["handoff", "Handoff", ["WT-3 watch", "WT-4 watch"]],
+    ["handoff", "Handoff", ["WT-3 watch", "WT-4 watch", "WT-9 watch"]],
     ["chats", "Chats", ["No issue watch", "No issue watch", "WT-8 watch"]],
   ] as const)("shows on /watches/%s only the watches of that section", async (stage, title, labels) => {
     const rows = [
@@ -565,6 +565,7 @@ describe("watches in progress", () => {
       // A chat, with or without an issue.
       inProgressWatch({ id: "w7", issue: null, issueTitle: null, issueStatus: null, prompt: "Write an ADR", latestRun: run({ issue: null, kind: "chat" }) }),
       inProgressWatch({ id: "w8", issue: "WT-8", latestRun: run({ issue: "WT-8", kind: "chat" }) }),
+      inProgressWatch({ id: "w9", issue: "WT-9", latestRun: run({ kind: "answer" }) }),
     ];
     const v = view(fakeClient({ inProgress: async () => rows }), `/watches/${stage}`);
     expect(await v.findByRole("heading", { level: 1, name: title })).toBeInTheDocument();

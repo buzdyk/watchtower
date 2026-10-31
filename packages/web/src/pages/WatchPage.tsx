@@ -707,7 +707,7 @@ function DraftTab({ issue, onFailed }: { issue: string; onFailed: (failed: boole
 const isActive = (r: Run) =>
   r.status === "queued" || r.status === "running" || r.status === "waiting" || r.status === "interrupted";
 
-// The runs that work on the issue of the watch. A handoff run or a merge run works on the PR of the watch.
+// The runs that work on the issue of the watch. A handoff, a merge or an answer run works on the PR of the watch.
 // A branch with no open PR, or with an open PR that is not the PR of the watch, fails the run, and the run
 // card shows why.
 const ISSUE_RUNS = [
@@ -715,6 +715,8 @@ const ISSUE_RUNS = [
   { kind: "handoff", label: "Hand off", noun: "the handoff" },
   // merge: merges main into the branch of the PR, and pushes it (ADR 0013).
   { kind: "merge", label: "Merge main", noun: "the merge" },
+  // answer: /answer-pr on the PR. It saves the draft replies to the review threads, and pushes nothing (ADR 0021).
+  { kind: "answer", label: "Answer review", noun: "the answer" },
 ] as const satisfies readonly { kind: StartKind; label: string; noun: string }[];
 
 function IssueRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run: Run) => void }) {
