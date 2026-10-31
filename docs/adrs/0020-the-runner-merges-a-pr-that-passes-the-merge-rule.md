@@ -11,7 +11,9 @@ findings on a PR, the answers, the verdicts of the reviewer and the head that th
 covers. GitHub records the checks of the PR head and whether the PR has conflicts. With this
 data, a rule can decide whether a PR is ready to merge.
 
-The agent of a run gets no token that can merge through a runner tool. The gate of
+No runner tool merges a PR. A handoff run gets `GH_TOKEN`
+([ADR 0012](0012-handoff-runs-and-chats-get-the-github-token.md)), and the push gate blocks
+`gh pr merge` and each `gh api` call other than `GET`. The gate of
 [ADR 0007](0007-runner-implementation-runs-commit-and-push.md) is not a sandbox.
 
 ## Decision
@@ -48,6 +50,8 @@ test must cover each row.
 
 - A PR that changes a ground rule, the CI, the devcontainer, the config of the runner or a
   migration still goes to a person.
+- The default hold paths are paths of the watchtower repo. A runner with another target repo
+  sets `merge_hold_paths`: a list in the file replaces the default list.
 - With the default `auto_merge: never`, a person merges each PR, as before this ADR.
 - The runner gathers the input of the rule and merges. WT-613 builds this.
 - The merged-PR check of [ADR 0016](0016-the-merge-of-a-pr-files-the-leftover-extractions.md)

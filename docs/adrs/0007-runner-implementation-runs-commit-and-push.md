@@ -8,6 +8,8 @@
 
 [ADR 0019](0019-chats-are-read-only.md) makes a chat read-only: a chat does not commit and does not push, and it gets no `GH_TOKEN`.
 
+[ADR 0020](0020-the-runner-merges-a-pr-that-passes-the-merge-rule.md) lets the runner process merge a PR that passes the merge rule, with its own token. A run still does not merge.
+
 Status: accepted
 Date: 2026-10-23
 
