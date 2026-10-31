@@ -2618,6 +2618,47 @@ describe("answer runs", () => {
     expect(runUpdates()[0]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }]);
   });
 
+  it("fast-forward the branch to origin before the agent starts", async () => {
+    const { fake, runner, calls, github } = setup({ queue: [answerRun()], found: inReview });
+    withPr(fake);
+    github.fastForward.mockResolvedValueOnce({ ahead: 0, behind: 2 });
+    await runner.claim();
+    await runner.idle();
+    expect(github.fastForward).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
+    expect(github.fastForward.mock.invocationCallOrder[0]).toBeGreaterThan(github.fetch.mock.invocationCallOrder[1]!);
+    expect(github.fastForward.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
+    expect(calls[0]!.prompt).toBe("/answer-pr 9");
+  });
+
+  it("start the agent when the branch is only ahead of origin: the commits of a round that the user did not send", async () => {
+    const { fake, runner, calls, github } = setup({ queue: [answerRun()], found: inReview });
+    withPr(fake);
+    github.fastForward.mockResolvedValueOnce({ ahead: 3, behind: 0 });
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).toBe("/answer-pr 9");
+  });
+
+  it("fail when the branch and origin diverged, and start no agent", async () => {
+    const { fake, runner, calls, github, runUpdates } = setup({ queue: [answerRun()], found: inReview });
+    withPr(fake);
+    github.fastForward.mockResolvedValueOnce({ ahead: 1, behind: 2 });
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(runUpdates()).toEqual([
+      [
+        "run1",
+        {
+          status: "failed",
+          error:
+            "greg/wt-12-store-the-runs and origin/greg/wt-12-store-the-runs diverged: 1 local commits are not on origin, and " +
+            "origin has 2 commits that the branch does not have. Merge or rebase the branch in /repo/.worktrees/wt-12, then start the run again.",
+        },
+      ],
+    ]);
+  });
+
   it("give a watch with no PR the open PR of the branch, and work on it", async () => {
     const { fake, runner, calls } = setup({ queue: [answerRun()], found: inReview });
     await runner.claim();

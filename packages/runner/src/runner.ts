@@ -573,11 +573,19 @@ export function createRunner({
       }
       if (r.kind === "answer") {
         // The run answers the review threads of the PR of the watch, in the worktree of the issue, as a handoff
-        // run does (ADR 0021). The runner fetches origin for it, so that /answer-pr pins the head of the PR.
-        // The issue keeps its status.
+        // run does (ADR 0021). The runner fetches origin for it and moves the branch to origin/<branch>, so that
+        // /answer-pr pins the head of the PR. A branch that is only ahead keeps its commits: the fix commits of an
+        // earlier round that the user did not send. The issue keeps its status.
         const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch });
         const { url: prUrl } = await watchPr(r.watchId, cwd, issue.branch);
         await fetchOrigin(cwd);
+        const { ahead, behind } = await github.fastForward({ cwd, branch: issue.branch });
+        if (ahead > 0 && behind > 0) {
+          throw new Error(
+            `${issue.branch} and origin/${issue.branch} diverged: ${ahead} local commits are not on origin, and ` +
+              `origin has ${behind} commits that the branch does not have. Merge or rebase the branch in ${cwd}, then start the run again.`,
+          );
+        }
         const prompt = withUserMessage(answerPrompt(prNumber(prUrl)), r.prompt);
         await startRun(r, { kind: "answer", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl }, stopBeats);
         return;
