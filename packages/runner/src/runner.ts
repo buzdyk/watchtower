@@ -141,6 +141,12 @@ export type ServeEnd = "stopped" | "lost";
 
 // The longest wait for an answer to a take of the lease. A take that times out skips the tick.
 const LEASE_TIMEOUT_MS = 10_000;
+// The longest wait for the ack of a delivered wakeup at the stop. It is half of STOP_TIMEOUT of make runner
+// (10 s), so that the release of the lease after the acks can get time before the SIGKILL. This is best effort:
+// the acks after the turns can wait STOP_ACK_TIMEOUT_MS again, and the release can wait LEASE_TIMEOUT_MS.
+// A SIGKILL before an ack ends is a crash: the next runner can give that wakeup a turn. A SIGKILL before the
+// release leaves the lease until it expires.
+export const STOP_ACK_TIMEOUT_MS = 5_000;
 // The longest time between two renews of the lease that this runner holds. It is well below LEASE_TTL_MS,
 // so that the lease stays when some renews in a row fail or time out.
 export const LEASE_RENEW_MS = 10_000;
@@ -378,9 +384,13 @@ export function createRunner({
   let streamed = false;
   // IDs of the answer wakeups whose run has an open question. The runner logged them.
   const answersWait = new Set<string>();
-  // IDs of the wakeups whose turn started, and whose ack failed. The prompt of the turn has them, so a poll
-  // acks them and starts no turn.
-  const delivered = new Set<string>();
+  // The wakeups whose turn started, and whose ack failed, by ID. The prompt of the turn has them, so a poll before a stop
+  // acks them and starts no turn. stop() acks them before the exit, so that the next runner gives no turn to them.
+  const delivered = new Map<string, Wakeup>();
+  // The acks of delivered at the first stop(). A later stop() awaits them.
+  let stopAcks: Promise<void> | undefined;
+  // The ack in flight of each delivered wakeup, by ID. Only ackDelivered reads it.
+  const acking = new Map<string, Promise<void>>();
   // From the ID of the first wakeup of a turn to the run that resume read before the change to running. A lost
   // response leaves the run running, so a retry reads the run as running: the entry gives it the read of the
   // first try. A success or a 409 of the change clears the entry, and so does a poll that does not list it.
@@ -1098,8 +1108,8 @@ export function createRunner({
         acks.forEach((ack, i) => {
           if (ack.status === "fulfilled") return;
           const w = wakeups[i]!;
-          delivered.add(w.id);
-          log(`ack ${w.reason} ${w.refId}: ${ack.reason}. A later poll acks it.`);
+          delivered.set(w.id, w);
+          log(`ack ${w.reason} ${w.refId}: ${ack.reason}. A later poll or the stop acks it.`);
         });
         for (const w of wakeups) if (w.reason === "question-answered") await logAnswer(w.refId);
       };
@@ -1835,10 +1845,23 @@ export function createRunner({
     return true;
   }
 
-  // A wakeup whose turn started and whose ack failed: the ack only, with no turn.
-  async function ackDelivered(wakeup: Wakeup): Promise<void> {
+  // A wakeup whose turn started and whose ack failed: the ack only, with no turn. A timeoutMs ends the wait for an api that does not answer.
+  // A stop can come while the ack of a poll is in flight. The ack of the stop then awaits that ack and sends
+  // no second ack: the api gets one ack at a time, and a failed ack logs once. After a failed ack of the poll,
+  // the stop does not send its ack, as with a failed ack of the stop. The stop then waits for the ack of the
+  // poll with no timeout, but the exit already waits for it: serveUntilStop awaits the poll before its stop().
+  function ackDelivered(wakeup: Wakeup, options?: { timeoutMs: number }): Promise<void> {
+    const inFlight = acking.get(wakeup.id);
+    if (inFlight) return inFlight;
+    // The callback of finally runs after the set, also when the ack fails at once.
+    const ack = sendAck(wakeup, options).finally(() => acking.delete(wakeup.id));
+    acking.set(wakeup.id, ack);
+    return ack;
+  }
+
+  async function sendAck(wakeup: Wakeup, options?: { timeoutMs: number }): Promise<void> {
     try {
-      await client.wakeups.ack(wakeup.id);
+      await (options ? client.wakeups.ack(wakeup.id, undefined, options) : client.wakeups.ack(wakeup.id));
       delivered.delete(wakeup.id);
     } catch (err) {
       log(`ack ${wakeup.reason} ${wakeup.refId}: ${err}`);
@@ -1861,7 +1884,7 @@ export function createRunner({
     for (const id of fileFailures.keys()) if (!ids.has(id) && !filing.has(id)) fileFailures.delete(id);
     for (const id of blocked.keys()) if (!ids.has(id)) blocked.delete(id);
     for (const id of answersWait) if (!ids.has(id)) answersWait.delete(id);
-    for (const id of delivered) if (!ids.has(id)) delivered.delete(id);
+    for (const id of delivered.keys()) if (!ids.has(id)) delivered.delete(id);
     for (const id of readBefore.keys()) if (!ids.has(id)) readBefore.delete(id);
     // A runner-restarted or usage-limit wakeup goes before the other wakeups of its run. Its turn completes the
     // turn that the stop or the limit cut, and a later wakeup then resumes the run. Else a chat turn ends the
@@ -1888,7 +1911,8 @@ export function createRunner({
         continue;
       }
       if (delivered.has(wakeup.id)) {
-        await ackDelivered(wakeup);
+        // After a stop, the acks of the stop are the only acks of the delivered wakeups.
+        if (!turnsStopped) await ackDelivered(wakeup);
         continue;
       }
       if (held || active.has(wakeup.runId)) continue;
@@ -2615,8 +2639,23 @@ export function createRunner({
     hintStop.abort();
     diskStopped = true;
     disk?.stop?.();
-    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, diskChecking]);
+    // A SIGTERM runs stop() two times. The acks start at the first stop only, so that a failed ack is sent
+    // and logged once.
+    stopAcks ??= ackAtStop();
+    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, diskChecking, stopAcks]);
     await Promise.all([reporting, diskReporting]);
+  }
+
+  // The acks of the delivered wakeups go with the interrupts of the turns. A turn that a stop cuts can add a
+  // wakeup to delivered, so the wakeups that came after the first acks get theirs after idle(). A failed ack
+  // logs and does not hold the exit. A crash still loses the set: the next runner gives such a wakeup a turn.
+  async function ackAtStop(): Promise<void> {
+    const acked = new Set(delivered.keys());
+    const ackAll = (wakeups: Wakeup[]) =>
+      Promise.all(wakeups.map((w) => ackDelivered(w, { timeoutMs: STOP_ACK_TIMEOUT_MS })));
+    const acks = ackAll([...delivered.values()]);
+    await idle();
+    await Promise.all([acks, ackAll([...delivered.values()].filter((w) => !acked.has(w.id)))]);
   }
 
   return { startRun, poll, claim, serve, idle, stop, release, updateCheckout, queueMerges, checkMergedPrs };
