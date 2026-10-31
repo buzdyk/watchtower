@@ -71,7 +71,9 @@ where the gate is not a sandbox.
 - The fix commits of an answer run stay local until the user sends the round. A new run in the
   same worktree sees them.
 - A merge run pushes, so the runner queues no merge run in a watch whose newest reply round is in
-  `draft`, `sending` or `failed`. A `sent` or `superseded` round lets the merge run go on.
+  `draft`, `sending` or `failed`. A `sent` or `superseded` round lets the merge run go on. A
+  `failed` round with each reply that is not dropped posted also lets it go on: a send posts only
+  after its push, so only a resolve is left.
 - The gate is not a sandbox: a command that the gate does not know, such as `curl` with the
   token, can still write to GitHub (ADR 0012).
 - `/answer-pr` works in a run of the runner and in a session that a user starts. Only §6 differs:
