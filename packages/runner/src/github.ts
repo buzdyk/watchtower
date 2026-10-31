@@ -15,6 +15,10 @@ export type GitHubPort = {
   remoteBranches: (input: { cwd: string }) => Promise<string[]>;
   // The commit of the ref, for example origin/main. Null when the ref does not exist.
   head: (input: { cwd: string; ref: string }) => Promise<string | null>;
+  // Moves the branch of the worktree, checked out at HEAD, to origin/<branch> when HEAD is behind it. ahead: the commits
+  // of HEAD that origin/<branch> does not have. behind: the commits of origin/<branch> that HEAD does not have. When
+  // both are more than 0, the two diverged, and git changes nothing.
+  fastForward: (input: { cwd: string; branch: string }) => Promise<{ ahead: number; behind: number }>;
   // The number of commits on origin/<base> that origin/<branch> does not have.
   behind: (input: { cwd: string; branch: string; base: string }) => Promise<number>;
   // True when a merge of origin/<base> into origin/<branch> has conflicts. Git makes no commit and changes no file.
@@ -299,6 +303,14 @@ export function createGitHub({
         const stderr = (err as { stderr?: string }).stderr?.trim();
         throw new Error(`git rev-parse failed: ${stderr || String(err)}`);
       }
+    },
+
+    async fastForward({ cwd, branch }) {
+      const out = await run("git", ["rev-list", "--left-right", "--count", `HEAD...origin/${branch}`], cwd);
+      const [ahead = NaN, behind = NaN] = out.trim().split(/\s+/).map(Number);
+      if (Number.isNaN(ahead) || Number.isNaN(behind)) throw new Error(`git rev-list gave ${JSON.stringify(out.trim())}`);
+      if (behind > 0 && ahead === 0) await run("git", ["merge", "--ff-only", "--quiet", `origin/${branch}`], cwd);
+      return { ahead, behind };
     },
 
     async behind({ cwd, branch, base }) {

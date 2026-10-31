@@ -32,6 +32,8 @@ import {
   init,
   result,
   run,
+  RUNNER_ID,
+  TEST_LEASE,
   wakeup,
 } from "./fakes.ts";
 
@@ -476,6 +478,7 @@ function setup(disks: DiskSpace[] | (() => Promise<DiskSpace[]>) | DiskPort) {
     check: vi.fn<DiskPort["check"]>(port.check),
   };
   const runner = createRunner({
+    lease: TEST_LEASE,
     client,
     query: q.query,
     toolset: q.toolset,

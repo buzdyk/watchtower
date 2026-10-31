@@ -14,7 +14,9 @@ import {
   issue,
   result,
   run,
+  RUNNER_ID,
   serveRuns,
+  TEST_LEASE,
   wakeup,
   type Script,
 } from "./fakes.ts";
@@ -92,6 +94,7 @@ function setup({
   );
   const q = fakeQuery(done);
   const runner = createRunner({
+    lease: TEST_LEASE,
     client,
     query: q.query,
     toolset: q.toolset,
@@ -478,7 +481,7 @@ describe("the order of a dev run", () => {
     await claimOnce(runner);
     expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
     expect(fake.runs.update.mock.calls).toEqual([
-      ["run1", { status: "failed", error: "Linear could not get the blockers of WT-12: timeout" }],
+      ["run1", { status: "failed", error: "Linear could not get the blockers of WT-12: timeout", runner: RUNNER_ID }],
     ]);
   });
 

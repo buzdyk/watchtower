@@ -306,7 +306,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       get: async (runId: string): Promise<s.Run> => readRunOrThrow(await request("GET", `/runs/${id(runId)}`)),
       // The oldest queued run, now running. Null on a 204: no run is queued. UnreadableRunError when the run does
       // not parse. UnreadableBodyError when the body is not JSON. Without kind: never an ops run (the runner).
-      // kind ops: only an ops run (the supervisor).
+      // kind ops: only an ops run (the supervisor). runner: the turn of the claimed run is of this process.
       claim: async (params: s.ClaimQuery = {}): Promise<s.Run | null> => {
         const json = await request("POST", `/runs/claim${query(params)}`);
         if (json === undefined) return null;
@@ -320,13 +320,15 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // A change to running also sets the heartbeat. 409 when the input sets a running run running, or when
       // it sets the run active and the watch is done or another run of the watch or of its issue is active.
       // For an ops run, also 409 when another ops run is active. A change to waiting gets 409 when the run is
-      // not running, for example interrupted or done. On a waiting run, it changes nothing: a retry gets 200.
+      // not running, for example interrupted or done. On a waiting run, it changes nothing: a retry gets 200. A
+      // change to waiting, done or failed with a runner gets 409 when the turn of the run is of another runner,
+      // or when the run is interrupted.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
       // runner-restarted wakeup, or is failed after INTERRUPT_LIMIT of them in a row. With resumeAt, the turn
       // ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the run does not fail.
-      // 409 when the run is not running.
+      // 409 when the run is not running, or, with a runner, when the turn of the run is of another runner.
       interrupt: (runId: string, reason: string, more: Omit<s.InterruptRun, "reason"> = {}) =>
         call("POST", `/runs/${id(runId)}/interrupt`, s.Run, { reason, ...more } satisfies s.InterruptRun),
       // The runner starts the agent of the run, and then beats while the agent works.

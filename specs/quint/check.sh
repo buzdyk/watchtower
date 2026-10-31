@@ -5,11 +5,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# Each spec as <file>:<main module>. A new segment adds its line.
+# Each spec as <file>:<main module>[:<step>]. A new segment adds its line. The step of the simulator and the
+# model checker is step when the line names none.
 SPECS=(
   base.qnt:base_machine
   ask_resume.qnt:ask_resume
-  runner.qnt:runner
+  runner.qnt:runner:partitionStep
   pr.qnt:pr
   implementation.qnt:implementation
   extractions.qnt:extractions
@@ -24,8 +25,8 @@ SAMPLES=${SAMPLES:-2000}
 STEPS=${STEPS:-30}
 
 for spec in "${SPECS[@]}"; do
-  file=${spec%%:*}
-  main=${spec##*:}
+  IFS=: read -r file main step <<<"$spec"
+  step=${step:-step}
   echo "== $file ($main)"
   case $mode in
     typecheck) quint typecheck "$file" ;;
@@ -33,13 +34,13 @@ for spec in "${SPECS[@]}"; do
       quint typecheck "$file"
       quint test "$file" --main "$main"
       # The output of a failed run has the trace that breaks the rule. A run that passes gives its result line.
-      if ! out=$(quint run "$file" --main "$main" --invariant inv --max-samples "$SAMPLES" --max-steps "$STEPS" 2>&1); then
+      if ! out=$(quint run "$file" --main "$main" --step "$step" --invariant inv --max-samples "$SAMPLES" --max-steps "$STEPS" 2>&1); then
         echo "$out"
         exit 1
       fi
       grep -E '^\[ok\]' <<<"$out"
       ;;
-    verify) quint verify "$file" --main "$main" --invariant inv --max-steps "${STEPS}" ;;
+    verify) quint verify "$file" --main "$main" --step "$step" --invariant inv --max-steps "${STEPS}" ;;
     *) echo "usage: check.sh [typecheck|test|verify]" >&2; exit 2 ;;
   esac
 done

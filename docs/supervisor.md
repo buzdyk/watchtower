@@ -70,6 +70,8 @@ When the api does not answer, the supervisor tries each api call again every 2 s
 
 When the supervisor stops, it interrupts the run of its turn. A turn that asked a question sets the run waiting instead.
 
+The claim, the change to running, the end of a turn and its interrupt carry the ID of the supervisor process. The api refuses an end or an interrupt of a turn of another process, and an end of an interrupted run: see [runner.md](runner.md#the-runner-lease).
+
 When the supervisor crashes, its run stays running with no heartbeat. The next supervisor interrupts an ops run after 3 missed heartbeats (90 seconds). The `runner-restarted` wakeup of the interrupt resumes the run, and the restart turn also gets the pending answers of the run. A run with an open question gets no restart turn: the supervisor sets it waiting, and the answer resumes it. The supervisor does not interrupt an ops run that its contract cannot read, and the wakeups of that run stay pending until the run reads: see [runner.md](runner.md#a-running-run-that-the-contract-cannot-read). A command that ran in the cut turn has no result in the new turn, so the run then fails with the state that `op_health` reads.
 
 A run with no Agent SDK session has no turn to resume. Example: the supervisor tried a claim again after the api claimed the run, and no turn started. Then the supervisor starts a new turn with the prompt of the action. The note of `op_execute` in the chat keeps the command to one run.

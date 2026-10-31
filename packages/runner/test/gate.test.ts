@@ -261,6 +261,75 @@ describe("push gate: merge run", () => {
   });
 });
 
+describe("push gate: answer run", () => {
+  const ctx = { worktree, handoff: { pr: 12, answer: true } };
+  const bash = (command: string) => checkToolUse("Bash", { command }, ctx);
+  const sendsFromWatch = expect.stringContaining("The user sends the replies from the watch.");
+
+  // An answer run pushes and posts nothing: the user sends its replies from the watch (ADR 0021).
+  it.each([
+    "git push",
+    "git push --force origin HEAD",
+    "bash -c 'git push'",
+    "gh pr comment 12 -b done",
+    "gh pr review 12 --comment -b done",
+    "gh -R o/r pr review 12 --approve",
+    "gh api -X POST repos/o/r/pulls/12/comments/1/replies -f body=done",
+    "gh api repos/o/r/pulls/12/comments/1/replies -f body=done",
+    "gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: \"PRRT_1\"}) { thread { id } } }'",
+    "gh pr ready 12",
+    "gh pr edit 12 --body x",
+    "gh pr merge 12",
+  ])("denies %s, and says that the user sends the replies from the watch", (command) => {
+    const decision = bash(command);
+    expect(decision).toEqual({ allow: false, reason: sendsFromWatch });
+    expect(decision).toEqual({ allow: false, reason: expect.not.stringMatching(/push_branch|update_pr|open_pr/) });
+  });
+
+  it("denies the same calls for a subagent, and tells it to put its draft replies in its report", () => {
+    for (const command of ["git push", "gh pr comment 12 -b done"]) {
+      const decision = checkToolUse("Bash", { command }, { ...ctx, subagent: true });
+      expect(decision).toEqual({ allow: false, reason: sendsFromWatch });
+      expect(decision).toEqual({ allow: false, reason: expect.stringContaining("in your report") });
+      expect(decision).toEqual({ allow: false, reason: expect.not.stringContaining("call save_replies") });
+    }
+  });
+
+  it("denies a GraphQL query, which gh api sends as a POST, and names scripts/open-threads", () => {
+    const decision = bash("gh api graphql -f query='query { repository(owner: \"o\", name: \"r\") { id } }'");
+    expect(decision).toEqual({ allow: false, reason: expect.stringContaining("scripts/open-threads") });
+    expect(decision).toEqual({ allow: false, reason: sendsFromWatch });
+    const mutation = bash("gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: \"PRRT_1\"}) { thread { id } } }'");
+    expect(mutation).toEqual({ allow: false, reason: expect.not.stringContaining("scripts/open-threads") });
+  });
+
+  it.each(["git fetch origin", "git commit -m fix", "gh pr view 12", "gh pr diff 12", "gh api repos/o/r/pulls/12/comments", "scripts/open-threads 12"])(
+    "allows %s",
+    (command) => {
+      expect(bash(command)).toEqual({ allow: true });
+    },
+  );
+
+  it("denies a Linear write with no name of the proof tools", () => {
+    const decision = checkToolUse("mcp__linear__save_comment", {}, ctx);
+    expect(decision).toEqual({ allow: false, reason: expect.not.stringContaining("upload_proof") });
+  });
+
+  it.each(["save_replies", "ask_question"])("denies %s to a subagent", (name) => {
+    const decision = checkToolUse(`mcp__watchtower__${name}`, {}, { ...ctx, subagent: true });
+    expect(decision).toEqual({ allow: false, reason: expect.stringContaining("only the main agent") });
+  });
+
+  it("tells a subagent to put its draft replies in its report", () => {
+    const decision = checkToolUse("mcp__watchtower__save_replies", {}, { ...ctx, subagent: true });
+    expect(decision).toEqual({ allow: false, reason: expect.stringContaining("draft replies in your report") });
+  });
+
+  it.each(["save_replies", "ask_question", "record_extraction"])("allows %s to the main agent", (name) => {
+    expect(checkToolUse(`mcp__watchtower__${name}`, {}, ctx)).toEqual({ allow: true });
+  });
+});
+
 describe("push gate: subagents", () => {
   it.each(["ask_question", "hand_back"])("denies %s to a subagent and tells it to stop with QUESTIONS", (name) => {
     const decision = checkToolUse(`mcp__watchtower__${name}`, {}, { worktree, handoff: { pr: 12 }, subagent: true });

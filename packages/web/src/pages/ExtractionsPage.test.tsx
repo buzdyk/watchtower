@@ -192,21 +192,26 @@ describe("extractions page", () => {
     });
   });
 
-  it("shows Fix here only when the latest run of the open watch has a worktree and its PR has not merged", async () => {
+  it("shows Fix here only when the latest run of the open watch has a worktree, is not an answer run, and its PR has not merged", async () => {
     renderApp(
       fakeClient({
         allExtractions: async () => [
           extraction({ id: "e1" }),
           extraction({ id: "e2", watchId: "w2", title: "Second" }),
           extraction({ id: "e3", watchId: "w3", title: "Third" }),
+          extraction({ id: "e4", watchId: "w4", title: "Fourth" }),
         ],
         watches: async () => [
           watch(),
           watch({ id: "w2", issue: "WT-13" }),
           watch({ id: "w3", issue: "WT-14", prMergedAt: "2026-10-20T11:00:00.000Z" }),
+          watch({ id: "w4", issue: "WT-15" }),
         ],
         // Newest first: the latest run of w1 has a worktree, the latest run of w2 has none. The PR of w3 merged.
+        // The latest run of w4 is an answer run, which does not push.
         runs: async () => [
+          run({ id: "r6", watchId: "w4", kind: "answer", worktree: "/repos/wt-15" }),
+          run({ id: "r5", watchId: "w4", kind: "handoff", worktree: "/repos/wt-15" }),
           run({ id: "r4", watchId: "w3", worktree: "/repos/wt-14" }),
           run({ id: "r3", watchId: "w2", worktree: null }),
           run({ id: "r2", watchId: "w1", worktree: "/repos/wt-12" }),
@@ -216,10 +221,11 @@ describe("extractions page", () => {
       "/inbox/extractions",
     );
     await waitFor(() => expect(within(page()).getAllByRole("button", { name: "Fix here" })).toHaveLength(1));
-    const [first, second, third] = within(page()).getAllByRole("article");
+    const [first, second, third, fourth] = within(page()).getAllByRole("article");
     expect(within(first!).getByRole("button", { name: "Fix here" })).toBeInTheDocument();
     expect(within(second!).queryByRole("button", { name: "Fix here" })).toBeNull();
     expect(within(third!).queryByRole("button", { name: "Fix here" })).toBeNull();
+    expect(within(fourth!).queryByRole("button", { name: "Fix here" })).toBeNull();
   });
 
   it("drops an extraction: the card stays in its place until the next load, and the nav count goes down at once", async () => {

@@ -123,6 +123,20 @@ describe("createGitHub", () => {
     expect(exec).toHaveBeenCalledWith("git", ["rev-list", "--count", "origin/greg/wt-12..origin/main"], { cwd: "/repo", env });
   });
 
+  it("fast-forwards HEAD to origin/<branch> only when HEAD is behind it and has no commit of its own", async () => {
+    const input = { cwd: "/wt", branch: "greg/wt-12" };
+    const counts = ["HEAD...origin/greg/wt-12"];
+    for (const [stdout, merges] of [["0\t2\n", true], ["3\t0\n", false], ["0\t0\n", false], ["1\t2\n", false]] as const) {
+      const { exec, github } = setup(new Error("none"));
+      exec.mockResolvedValueOnce({ stdout, stderr: "" });
+      const [ahead, behind] = stdout.trim().split("\t").map(Number);
+      expect(await github.fastForward(input)).toEqual({ ahead, behind });
+      expect(exec).toHaveBeenCalledWith("git", ["rev-list", "--left-right", "--count", ...counts], { cwd: "/wt", env });
+      const merge = exec.mock.calls.filter(([, args]) => args[0] === "merge");
+      expect(merge).toEqual(merges ? [["git", ["merge", "--ff-only", "--quiet", "origin/greg/wt-12"], { cwd: "/wt", env }]] : []);
+    }
+  });
+
   it("reads a merge of origin/<base> into origin/<branch> with git merge-tree: conflicts, none, or an error", async () => {
     const input = { cwd: "/repo", branch: "greg/wt-12", base: "main" };
     const { exec, github } = setup(new Error("none"));

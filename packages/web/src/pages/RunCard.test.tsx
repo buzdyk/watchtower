@@ -52,6 +52,12 @@ describe("run card", () => {
     expect(within(handoff).queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
   });
 
+  it("shows the kind of an answer run", () => {
+    const answer = card(run({ kind: "answer", status: "running", claimedAt: minutesAgo(1) }));
+    expect(answer).toHaveAttribute("aria-label", "WT-12 answer");
+    expect(within(answer).getByText("answer")).toBeInTheDocument();
+  });
+
   it("shows a running run from its claim", () => {
     const running = card(
       run({ kind: "implementation", status: "running", createdAt: minutesAgo(10), claimedAt: minutesAgo(3) }),

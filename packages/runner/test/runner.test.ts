@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
-import { ApiRequestError, type Client, Run, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING, UnreadableRunError, WAKEUP_NOT_PENDING } from "@watchtower/contract";
+import { ApiRequestError, type Client, Run, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError, WAKEUP_NOT_PENDING } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
 import { RESTART_PROMPT, USAGE_LIMIT_PROMPT } from "../src/prompts.ts";
 import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps, STOP_ACK_TIMEOUT_MS } from "../src/runner.ts";
@@ -24,7 +24,9 @@ import {
   result,
   review,
   run,
+  RUNNER_ID,
   serveRuns,
+  TEST_LEASE,
   wakeup,
   watchWithRuns,
   type Script,
@@ -58,6 +60,7 @@ function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}
   // The time for the runner. A test moves it.
   const clock = { now: 0 };
   const runner = createRunner({
+    lease: TEST_LEASE,
     client,
     query: q.query,
     linear,
@@ -84,7 +87,7 @@ describe("startRun", () => {
     expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", { worktree: null, branch: null });
     expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" });
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID });
     const options = calls[0]!.options;
     expect(options.cwd).toBe("/repo");
     expect(options.resume).toBeUndefined();
@@ -247,11 +250,11 @@ describe("startRun", () => {
       const started = runner.startRun(claimed, start).then((o) => (outcome = o));
       await vi.advanceTimersByTimeAsync(ACTIVITY_FLUSH_MS - 1);
       expect(outcome).toBeUndefined();
-      expect(fake.runs.update).not.toHaveBeenCalledWith("run1", { status: "done" });
+      expect(fake.runs.update).not.toHaveBeenCalledWith("run1", { status: "done", runner: RUNNER_ID });
       await vi.advanceTimersByTimeAsync(1);
       await started;
       expect(outcome).toBe("done");
-      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
+      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID });
       expect(logs).toContain(`activity run1: 1 posts not sent after ${ACTIVITY_FLUSH_MS} ms. The run gets its status.`);
     } finally {
       vi.useRealTimers();
@@ -372,7 +375,7 @@ describe("startRun", () => {
       throw new Error("x lin_api_secret");
     }, 60_000, env);
     expect(await runner.startRun(claimed, start)).toBe("failed");
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "Error: x [redacted]" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "Error: x [redacted]", runner: RUNNER_ID });
   });
 
   it("masks the runner secrets in the agent text", async () => {
@@ -387,7 +390,7 @@ describe("startRun", () => {
       text: "The .env has LINEAR_TOKEN=[redacted] in /home/agent.",
       subagent: null,
     }, { timeoutMs: POST_TIMEOUT_MS });
-    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "Failed with [redacted]" });
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "Failed with [redacted]", runner: RUNNER_ID });
   });
 
   it("masks the runner secrets in the text of a watchtower tool call", async () => {
@@ -479,6 +482,7 @@ describe("startRun", () => {
       return [{ name: "get_issue", inputSchema: { type: "object" as const } }];
     };
     const runner = createRunner({
+      lease: TEST_LEASE,
       client,
       query,
       toolset,
@@ -542,6 +546,7 @@ describe("startRun", () => {
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", {
       status: "failed",
       error: expect.stringContaining("boom"),
+      runner: RUNNER_ID,
     });
   });
 
@@ -554,6 +559,7 @@ describe("startRun", () => {
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", {
       status: "failed",
       error: "error_max_turns",
+      runner: RUNNER_ID,
     });
   });
 
@@ -578,7 +584,7 @@ describe("startRun", () => {
     expect(await runner.startRun(claimed, start)).toBe("waiting");
     expect(hookOutput).toMatchObject({ continue: false });
     expect(fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1" }));
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
   });
 
   // The run stays running with no beats, and the heartbeat check of a runner interrupts it.
@@ -655,6 +661,7 @@ describe("startRun", () => {
       yield result();
     });
     const runner = createRunner({
+      lease: TEST_LEASE,
       client,
       query,
       toolset,
@@ -692,12 +699,12 @@ describe("wakeups", () => {
     expect(calls[0]!.prompt).toContain("a (SQLite)");
     expect(calls[0]!.prompt).toContain("Keep it local.");
     expect(fake.runs.get).toHaveBeenCalledWith("run1");
-    expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) });
+    expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", { status: "running", error: null, wakeupId: "w1", runner: RUNNER_ID });
     // The change to running sets the heartbeat. The first beat of the runner comes after heartbeatMs.
     expect(fake.runs.heartbeat).not.toHaveBeenCalled();
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" });
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID });
   });
 
   it("logs the answer as a Linear comment on the issue of the question", async () => {
@@ -728,7 +735,7 @@ describe("wakeups", () => {
     expect(calls[0]!.prompt).toContain("Keep it local.");
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
     expect(linear.comment).not.toHaveBeenCalled();
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID });
   });
 
   it("goes on with the resume when the answer comment fails", async () => {
@@ -739,7 +746,7 @@ describe("wakeups", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
     await runner.poll();
     await runner.idle();
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID });
   });
 
   it("runs a failed run again on an answer: the same run, not a new one", async () => {
@@ -754,7 +761,7 @@ describe("wakeups", () => {
     expect(calls[0]!.options.resume).toBe("sdk-1");
     expect(fake.runs.update.mock.calls).toEqual([
       ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
-      ["run1", { status: "done" }],
+      ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
   });
 
@@ -814,7 +821,7 @@ describe("wakeups", () => {
       expect(calls[0]!.prompt).toMatch(/\n\nYour question to the user is still open\. Do not ask it again\. Its answer comes in a later turn\.$/);
       expect(fake.runs.update.mock.calls).toEqual([
         ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "waiting", error: null } }],
-        ["run1", { status: "waiting" }],
+        ["run1", { status: "waiting", runner: RUNNER_ID }],
       ]);
     });
   }
@@ -828,7 +835,7 @@ describe("wakeups", () => {
     await runner.idle();
     // A scoping run on an issue waits for the publish of its draft, not for an answer.
     expect(calls[0]!.prompt).not.toContain("Your question to the user is still open.");
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
   });
 
   it("ends a done run done after a review turn, with no line of an open question and no chatBefore", async () => {
@@ -842,7 +849,7 @@ describe("wakeups", () => {
     expect(calls[0]!.prompt).not.toContain("Your question to the user is still open.");
     expect(fake.runs.update.mock.calls).toEqual([
       ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
-      ["run1", { status: "done" }],
+      ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
   });
 
@@ -928,7 +935,7 @@ describe("wakeups", () => {
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "SQLite it is.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update.mock.calls).toEqual([
       ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "done", error: null } }],
-      ["run1", { status: "done" }],
+      ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
   });
 
@@ -952,7 +959,7 @@ describe("wakeups", () => {
       chatBefore: { status: "failed", error: "boom" },
     });
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "Retried.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID });
     expect(fake.runs.update).toHaveBeenCalledTimes(2);
   });
 
@@ -1064,7 +1071,7 @@ describe("wakeups", () => {
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "I wait for your answer.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update.mock.calls).toEqual([
       ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "waiting", error: null } }],
-      ["run1", { status: "waiting" }],
+      ["run1", { status: "waiting", runner: RUNNER_ID }],
     ]);
     expect(fake.drafts.complete).not.toHaveBeenCalled();
 
@@ -1092,7 +1099,7 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "failed" }));
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
 
     // The answer resumes the same run.
     fake.questions.list.mockResolvedValue([]);
@@ -1117,7 +1124,7 @@ describe("wakeups", () => {
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: Error: overloaded [redacted]. It still waits for your answer.",
     }, { timeoutMs: POST_TIMEOUT_MS });
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
   });
 
   it("says that the chat turn of a waiting run failed when the agent replied before the error", async () => {
@@ -1134,7 +1141,7 @@ describe("wakeups", () => {
       ["run1", { text: "Because X.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS }],
       ["run1", { text: "The turn of the agent failed: Error: overloaded. It still waits for your answer." }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
   });
 
   // A subagent text is not a reply of the agent.
@@ -1186,7 +1193,7 @@ describe("wakeups", () => {
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", {
       text: "The agent could not reply: Error: overloaded. Your answer resumes it.",
     }, { timeoutMs: POST_TIMEOUT_MS });
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
   });
 
   it("does not say that a run without an issue waits for an answer when its chat turn fails with no question and no answer", async () => {
@@ -1199,7 +1206,7 @@ describe("wakeups", () => {
     await runner.poll();
     await runner.idle();
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded." }, { timeoutMs: POST_TIMEOUT_MS });
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
   });
 
   // The change to running is the lock of the turn: a run that the runner reads as running gets the change
@@ -1290,7 +1297,7 @@ describe("wakeups", () => {
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "done" }));
 
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w2" })]);
@@ -2365,7 +2372,7 @@ describe("restarts", () => {
     await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" }));
     await runner.stop();
     expect(await run).toBe("interrupted");
-    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", STOPPED);
+    expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", STOPPED, { runner: RUNNER_ID });
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.anything() }));
   });
 
@@ -2387,7 +2394,7 @@ describe("restarts", () => {
     await runner.stop();
     expect(await run).toBe("waiting");
     expect(fake.runs.interrupt).not.toHaveBeenCalled();
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
   });
 
   it("ends failed when the API fails the run at the interrupt limit", async () => {
@@ -2420,7 +2427,7 @@ describe("restarts", () => {
     await runner.stop();
     expect(await started).toBe("done");
     expect(fake.runs.interrupt).not.toHaveBeenCalled();
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID });
   });
 
   it("resumes an interrupted run with its SDK session ID and the restart prompt, and acks the wakeup on start", async () => {
@@ -2444,7 +2451,7 @@ describe("restarts", () => {
     expect(ackedBeforeResult).toBe(true);
     expect(fake.runs.update.mock.calls).toEqual([
       ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
-      ["run1", { status: "done" }],
+      ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
   });
 
@@ -2464,7 +2471,7 @@ describe("restarts", () => {
         "Your question to the user is still open. Do not ask it again. Its answer comes in a later turn.",
       ].join("\n"),
     );
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
   });
 
   it("fails an interrupted run that has no SDK session ID to resume", async () => {
@@ -2586,7 +2593,7 @@ describe("restarts", () => {
     expect(fake.runs.interrupt.mock.calls).toEqual([["stale", "No heartbeat. The runner stopped without a clean shutdown."]]);
     // Without kind, the API gives no ops run and no wakeup of an ops run.
     expect(fake.wakeups.pending.mock.calls).toEqual([[]]);
-    expect(fake.runs.claim.mock.calls).toEqual([[]]);
+    expect(fake.runs.claim.mock.calls).toEqual([[{ runner: RUNNER_ID }]]);
   });
 
   describe("a run that the contract cannot read", () => {
@@ -2810,6 +2817,11 @@ describe("restarts", () => {
         if (retry) return (current = { ...current, ...beat });
         throw new ApiRequestError(409, { error: RUN_IS_RUNNING });
       }
+      // As the api: an end of a turn with a runner on an interrupted run gets 409 (WT-589).
+      const end = change.status === "waiting" || change.status === "done" || change.status === "failed";
+      if (end && runner !== undefined && current.status === "interrupted") {
+        throw new ApiRequestError(409, { error: RUN_TURN_OF_OTHER_RUNNER });
+      }
       if (change.status === "waiting" && current.status === "waiting") return current;
       if (change.status === "waiting" && current.status !== "running") {
         throw new ApiRequestError(409, { error: RUN_IS_NOT_RUNNING });
@@ -2830,10 +2842,13 @@ describe("restarts", () => {
     return { fake, client, pending, run: () => current };
   }
 
+  // A runner process with its own lease. id: the runner of its lease.
   function runner(client: Client, script: Script, over: Partial<RunnerDeps> = {}) {
     const q = fakeQuery(script);
     const logs: string[] = [];
+    const lease = over.lease ?? { runner: randomUUID(), pid: 4243 };
     const r = createRunner({
+      lease,
       client,
       query: q.query,
       toolset: q.toolset,
@@ -2843,7 +2858,7 @@ describe("restarts", () => {
       log: (line) => logs.push(line),
       ...over,
     });
-    return { runner: r, calls: q.calls, logs };
+    return { runner: r, calls: q.calls, logs, id: lease.runner };
   }
 
   // The API is the lock of a turn, so it holds across runner processes.
@@ -2951,7 +2966,7 @@ describe("restarts", () => {
       gate.resolve();
       await a.runner.idle();
       expect(current().status).toBe("interrupted");
-      expect(a.logs).toContain(`end run run1: ApiRequestError: ${RUN_IS_NOT_RUNNING}`);
+      expect(a.logs).toContain(`end run run1: ApiRequestError: ${RUN_TURN_OF_OTHER_RUNNER}`);
 
       await b.runner.poll();
       await b.runner.idle();
@@ -3523,6 +3538,8 @@ describe("restarts", () => {
       expect(fake.runs.interrupt).not.toHaveBeenCalled();
       expect(pending.map((w) => w.id)).toEqual(["w1"]);
       expect(current()).toMatchObject({ status: "waiting", error: "Earlier." });
+      // The put back carries the runner: a late put back does not end the turn of another runner.
+      expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", error: "Earlier.", runner: a.id });
 
       const b = runner(client, async function* () {
         yield result();
@@ -3569,7 +3586,7 @@ describe("restarts", () => {
       await stopDuring(a.runner, () => expect(fake.drafts.get).toHaveBeenCalled(), gate);
       expect(a.calls).toHaveLength(0);
       expect(fake.wakeups.ack).not.toHaveBeenCalled();
-      expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", STOPPED);
+      expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", STOPPED, { runner: a.id });
       expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "interrupted" }));
       expect(pending.map((w) => w.id)).toEqual(["w1", "wr"]);
       expect(current().status).toBe("interrupted");
@@ -3643,7 +3660,7 @@ describe("restarts", () => {
       }, { github });
       await stopDuring(a.runner, () => expect(fake.wakeups.ack).toHaveBeenCalled(), gate);
       expect(a.calls).toHaveLength(0);
-      expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", STOPPED);
+      expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", STOPPED, { runner: a.id });
       expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "waiting" }));
       expect(pending.map((w) => w.id)).toEqual(["wr"]);
       expect(current().status).toBe("interrupted");

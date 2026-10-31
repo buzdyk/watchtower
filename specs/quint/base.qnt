@@ -31,7 +31,7 @@ module base {
   // --- Types ------------------------------------------------------------------------------
 
   type RunStatus = NoRun | Queued | Running | Waiting | Interrupted | Done | Failed
-  type RunKind = Scoping | Implementation | Review | Handoff | Merge | Chat | Ops
+  type RunKind = Scoping | Implementation | Review | Handoff | Merge | Answer | Chat | Ops
   type QuestionStatus = NoQuestion | Open | Answered
   type WakeupReason = QuestionAnswered | ChatReply | RunnerRestarted | UsageLimit
 
@@ -78,8 +78,8 @@ module base {
     turnBy: int,
     // The clock of the last write of the run (updatedAt).
     updatedAt: int,
-    // A merge run: the commit of main that it merges. A handoff or merge run: the PR of its watch when
-    // it was queued.
+    // A merge run: the commit of main that it merges. A handoff, merge or answer run: the PR of its watch
+    // when it was queued.
     baseSha: int,
     forPr: int,
     // --- Segment 4 (implementation) ---
@@ -440,7 +440,7 @@ module base_machine {
       w.runs.get(r).status == NoRun,
       not(w.watchDone.get(watch)),
       activeRuns(w, watch).size() == 0,
-      nondet kind = Set(Scoping, Implementation, Review, Handoff, Merge, Chat, Ops).oneOf()
+      nondet kind = Set(Scoping, Implementation, Review, Handoff, Merge, Answer, Chat, Ops).oneOf()
       w' = setRun(w, r, _ => { ...noRun, status: Queued, kind: kind }).tick(),
     }
   }

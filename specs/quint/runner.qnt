@@ -1,15 +1,20 @@
 // Segment 2: the runner and supervisor lifecycle.
 //
 // Models: two runners and the supervisor. A process starts, stops (SIGTERM), crashes (SIGKILL), and,
-// in partitionStep only, loses its link to the api and gets it back. The runner lease, the heartbeat
-// check, the resume of an interrupted run with the pending answers, INTERRUPT_LIMIT, and the
-// usage-limit pause. The questions, answers and Mark done of segment 1.
+// in partitionStep only, loses its link to the api, aborts its turns, and gets the link back. The runner
+// lease, the heartbeat check, the resume of an interrupted run with the pending answers, INTERRUPT_LIMIT,
+// and the usage-limit pause. The api refuses an interrupt or an end of a turn of a process that does not
+// run the current turn (WT-589). The questions, answers and Mark done of segment 1.
 // Leaves out: the time. A run is stale when no process that reaches the api runs its turn: the model
 // does not count the 3 heartbeats of 30 s, or the 60 s of the lease. A stop that comes before the agent
 // starts. Chat messages. The claim backoff and the contract version.
 // Maps to the code (packages/runner/src/runner.ts unless named):
 //   takeLease       takeLease() and POST /runner/lease (packages/api/src/routes/runner.ts). A lease
-//                   that its holder does not renew ends: a down or unlinked holder does not renew.
+//                   that its holder does not renew ends: a down or unlinked holder does not renew. The
+//                   holder aborts its turns before the end (abortTurns), so a new holder needs a holder
+//                   with no turns.
+//   abortTurns      the abort deadline of serve(): a runner with no held renew for LEASE_TTL_MS aborts
+//                   its turns. Its link is down, so no write reaches the api.
 //   claim, resume   claim() and resume(). A runner works only while it holds the lease. The
 //                   supervisor works only on ops runs, and the runner never does (ofClaimer).
 //   startTurn       the change to running, then onStart of resume(): the agent gets the batch, and
@@ -20,10 +25,16 @@
 //                   heartbeat, is interrupted.
 //   interrupt       POST /runs/:id/interrupt (packages/api/src/routes/runs.ts): a runner-restarted
 //                   wakeup, or failed after INTERRUPT_LIMIT of them in a row. A usage-limit wakeup is
-//                   not counted.
+//                   not counted. The interrupt of a turn carries its runner: 409
+//                   RUN_TURN_OF_OTHER_RUNNER when the run has a turn of another process. The heartbeat
+//                   check carries none.
 //   stop            the SIGTERM of make runner, and the stop after a lost lease (serveUntilStop):
 //                   stop() acks each wakeup of the delivered set, with the interrupts of the turns.
-//   endTurn         run(): PATCH /runs/:id. Only the change to waiting checks the status.
+//   endTurn         run(): PATCH /runs/:id with the runner of the turn. Only the change to waiting
+//                   checks the status. The end of a turn that is not current gets 409
+//                   RUN_TURN_OF_OTHER_RUNNER: no change to the run. The api keeps turnRunner at the
+//                   end of a turn and refuses an end of an interrupted run, so a late end after the
+//                   heartbeat check, or after the end of a turn of another runner, also gets 409.
 module runner {
   import base.* from "./base"
   import ask_resume as S1 from "./ask_resume"
@@ -65,9 +76,11 @@ module runner {
 
   pure def setProc(x: World, p: int, f: Proc => Proc): World = { ...x, procs: x.procs.setBy(p, f) }
 
-  // POST /runs/:id/interrupt. 409 (no change) when the run is not running.
-  pure def interruptRun(x: World, r: int, reason: WakeupReason): World =
+  // POST /runs/:id/interrupt from the process by. 409 (no change) when the run is not running, or when it
+  // has a turn of a process other than by. by 0: no process check (the heartbeat check).
+  pure def interruptRun(x: World, r: int, reason: WakeupReason, by: int): World =
     if (x.runs.get(r).status != Running) x
+    else if (by != 0 and x.runs.get(r).inTurn and x.runs.get(r).turnBy != by) x
     else if (reason == RunnerRestarted and restartsInARow(x, r) >= LIMIT)
       setRun(x, r, y => { ...y, status: Failed, inTurn: false, turnBy: 0 }).tick()
     else {
@@ -106,7 +119,7 @@ module runner {
   action stop(p: int): bool = all {
     reaches(p),
     val acked = { ...w, wakeups: w.wakeups.map(k => if (proc(p).delivered.contains(k.id)) { ...k, acked: true } else k) }
-    val y = proc(p).turns.fold(acked, (x, r) => interruptRun(x, r, RunnerRestarted))
+    val y = proc(p).turns.fold(acked, (x, r) => interruptRun(x, r, RunnerRestarted, p))
     val z = setProc(y, p, _ => { up: false, linked: false, turns: Set(), delivered: Set() })
     S1::w' = { ...z, leaseHolder: if (w.leaseHolder == p) 0 else w.leaseHolder }.tick(),
   }
@@ -122,11 +135,24 @@ module runner {
     S1::w' = setProc(w, p, q => { ...q, linked: true }).tick(),
   }
 
+  // A runner that does not reach the api drops its turns with no write, as a crash does, but the process
+  // stays up and keeps its delivered set. In the code it comes LEASE_TTL_MS after the request of the last
+  // held renew, so before the lease ends.
+  action abortTurns(p: int): bool = all {
+    RUNNERS.contains(p),
+    proc(p).up,
+    not(proc(p).linked),
+    proc(p).turns.size() > 0,
+    val y = RUNS.fold(w, (x, r) => if (x.runs.get(r).turnBy == p) { ...x, runs: x.runs.setBy(r, z => { ...z, inTurn: false, turnBy: 0 }) } else x)
+    S1::w' = setProc(y, p, q => { ...q, turns: Set() }).tick(),
+  }
+
+  // The lease of a holder that does not renew ends only after the holder aborted its turns.
   def canTakeLease(p: int): bool = and {
     RUNNERS.contains(p),
     reaches(p),
     w.leaseHolder != p,
-    w.leaseHolder == 0 or not(reaches(w.leaseHolder)),
+    w.leaseHolder == 0 or (not(reaches(w.leaseHolder)) and proc(w.leaseHolder).turns.size() == 0),
   }
 
   action takeLease(p: int): bool = all {
@@ -163,7 +189,7 @@ module runner {
 
   action heartbeatCheck(p: int, r: int): bool = all {
     stale(p, r),
-    S1::w' = interruptRun(w, r, RunnerRestarted),
+    S1::w' = interruptRun(w, r, RunnerRestarted, 0),
   }
 
   // The answers of r that wait for a turn, as p sees them: p does not give again what it gave.
@@ -224,8 +250,8 @@ module runner {
     S1::w' = setProc(y, p, q => { ...q, delivered: q.delivered.exclude(Set(id)) }).tick(),
   }
 
-  // The end of a turn of p. The PATCH of the end reaches the api only when p does. Only the change to
-  // waiting checks the status, so the end of a turn that is no longer the current one also writes.
+  // The end of a turn of p. The PATCH of the end reaches the api only when p does. The end of a turn that
+  // is not the current one gets 409 RUN_TURN_OF_OTHER_RUNNER, so it makes no change to the run.
   action endTurn(p: int, r: int, s: RunStatus): bool = {
     val x = w.runs.get(r)
     val mineNow = current(p, r)
@@ -239,8 +265,8 @@ module runner {
         if (not(proc(p).linked))
           // No PATCH: the run stays running with no turn, and the heartbeat check finds it.
           (if (mineNow) setRun(ended, r, z => { ...z, inTurn: false, turnBy: 0 }) else ended).tick()
-        else if (s == Waiting and x.status != Running) ended.tick()
-        else setRun(ended, r, z => if (mineNow) { ...z, status: s, inTurn: false, asked: false, turnBy: 0 } else { ...z, status: s }).tick(),
+        else if (not(mineNow) or (s == Waiting and x.status != Running)) ended.tick()
+        else setRun(ended, r, z => { ...z, status: s, inTurn: false, asked: false, turnBy: 0 }).tick(),
     }
   }
 
@@ -249,7 +275,7 @@ module runner {
     current(p, r),
     proc(p).linked,
     val y = setProc(w, p, q => { ...q, turns: q.turns.exclude(Set(r)) })
-    S1::w' = interruptRun(y, r, UsageLimit),
+    S1::w' = interruptRun(y, r, UsageLimit, p),
   }
 
   action reset: bool = all {
@@ -285,10 +311,11 @@ module runner {
     }
   }
 
-  // The step with a link that breaks. The tests use it to show the gap of two turns.
+  // The step with a link that breaks, and the abort of the turns of a runner with no link. inv holds under
+  // it too: check.sh runs the simulator with this step.
   action partitionStep = {
     nondet p = PROCS.oneOf()
-    any { step, unlink(p), relink(p) }
+    any { step, unlink(p), relink(p), abortTurns(p) }
   }
 
   // --- Rules that must always hold ----------------------------------------------------------------
@@ -401,17 +428,81 @@ module runner {
       .then(start(1)).then(heartbeatCheck(1, 2)).then(resumeRun(1, 2, true))
       .expect(and { inv, not(answerGivenOnce) })
 
-  // Gap (WT-589): two turns of one run. A runner loses its link to the api in a turn. Its lease ends, a second
-  // runner takes it, finds the run stale, and resumes it, while the first turn goes on. When the link
-  // comes back, the first runner sees the lost lease and stops: the stop interrupts the turn of the
-  // second runner, whose agent goes on with no turn that the api knows.
+  // Fix (WT-589): a runner loses its link to the api in a turn. A second runner cannot take the lease until
+  // the first runner aborts its turns. Then it takes the lease, finds the run stale, and resumes it. When
+  // the link comes back, the first runner sees the lost lease and stops: it has no turn to interrupt, so
+  // the turn of the second runner stays current.
   run twoTurnsTest =
     init
       .then(takeLease(1))
       .then(createRun(2, Scoping)).then(claim(1, 2))
       .then(unlink(1))
-      .then(start(2)).then(takeLease(2)).then(heartbeatCheck(2, 2)).then(resumeRun(2, 2, true))
-      .expect(not(oneTurnPerRun))
+      .then(start(2))
+      .expect(not(canTakeLease(2)))
+      .then(abortTurns(1)).then(takeLease(2)).then(heartbeatCheck(2, 2)).then(resumeRun(2, 2, true))
       .then(relink(1)).then(stop(1))
-      .expect(and { w.runs.get(2).status == Interrupted, proc(2).turns.contains(2), not(current(2, 2)) })
+      .expect(and { inv, current(2, 2) })
+
+  // For lateWriteTest only, not in a step: the lease of a holder with no link ends while the holder still
+  // runs its turns. It is the path of a holder that did not abort, for example a process that woke late.
+  action takeLeaseNoAbort(p: int): bool = all {
+    RUNNERS.contains(p),
+    reaches(p),
+    w.leaseHolder != 0,
+    not(reaches(w.leaseHolder)),
+    S1::w' = { ...w, leaseHolder: p }.tick(),
+  }
+
+  // Fix (WT-589): the api check without the abort. A turn of runner 1 is not current: runner 2 found
+  // its run stale and resumed it. The late end of that turn with done makes no change: the run stays in the
+  // turn of runner 2.
+  run lateWriteTest =
+    init
+      .then(takeLease(1))
+      .then(createRun(2, Scoping)).then(claim(1, 2))
+      .then(unlink(1))
+      .then(start(2)).then(takeLeaseNoAbort(2)).then(heartbeatCheck(2, 2)).then(resumeRun(2, 2, true))
+      .then(relink(1))
+      .expect(and { proc(1).turns.contains(2), not(current(1, 2)), current(2, 2) })
+      .then(endTurn(1, 2, Done)).then(stop(1))
+      .expect(and { current(2, 2), w.runs.get(2).status == Running })
+
+  // Fix (WT-589): the runner check of the interrupt. Runner 2 resumed the run of a turn of runner 1. The stop
+  // of runner 1 when its link comes back interrupts that turn: the api refuses it, and the run stays in the
+  // turn of runner 2.
+  run lateInterruptTest =
+    init
+      .then(takeLease(1))
+      .then(createRun(2, Scoping)).then(claim(1, 2))
+      .then(unlink(1))
+      .then(start(2)).then(takeLeaseNoAbort(2)).then(heartbeatCheck(2, 2)).then(resumeRun(2, 2, true))
+      .then(relink(1))
+      .then(stop(1))
+      .expect(and { current(2, 2), w.runs.get(2).status == Running })
+
+  // Fix (WT-589): a late end after the heartbeat check. The heartbeat check of runner 2 interrupted the turn of
+  // runner 1, and no runner resumed the run yet. The late end of that turn makes no change: the run stays
+  // interrupted, and its runner-restarted wakeup stays pending.
+  run lateEndOfInterruptedTest =
+    init
+      .then(takeLease(1))
+      .then(createRun(2, Scoping)).then(claim(1, 2))
+      .then(unlink(1))
+      .then(start(2)).then(takeLeaseNoAbort(2)).then(heartbeatCheck(2, 2))
+      .then(relink(1))
+      .then(endTurn(1, 2, Done))
+      .expect(and { w.runs.get(2).status == Interrupted, latestCut(2).reason == RunnerRestarted, latestCut(2).id >= 0 })
+
+  // Fix (WT-589): a late end after the end of a turn of another runner. Runner 2 resumed the run, and its turn
+  // ended done. The late end of the turn of runner 1 with failed makes no change: the run stays done.
+  run lateEndAfterEndTest =
+    init
+      .then(takeLease(1))
+      .then(createRun(2, Scoping)).then(claim(1, 2))
+      .then(unlink(1))
+      .then(start(2)).then(takeLeaseNoAbort(2)).then(heartbeatCheck(2, 2)).then(resumeRun(2, 2, true))
+      .then(endTurn(2, 2, Done))
+      .then(relink(1))
+      .then(endTurn(1, 2, Failed))
+      .expect(w.runs.get(2).status == Done)
 }

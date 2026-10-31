@@ -525,7 +525,8 @@ export const Watch = z.object({
   // open. Only the end of an ops run sets it from a run status. A new question of a run of the watch sets it back
   // to null.
   doneAt: Timestamp.nullable(),
-  // The pull request of the watch, and the PR that a handoff or merge run works on. Null until the watch has a PR.
+  // The pull request of the watch, and the PR that a handoff, merge or answer run works on. Null until the watch
+  // has a PR.
   prUrl: z.string().url().nullable(),
   // When the watch got its PR. Null while the watch has no PR.
   prOpenedAt: Timestamp.nullable(),
@@ -551,13 +552,15 @@ export const OpsAction = z.enum(["runner", "pull", "up"]);
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
 // handoff: /handoff-pr on the PR of the watch, which must be the open PR of the branch of the issue (ADR 0009).
 // merge: merges the base into the PR of the watch, and pushes it (ADR 0013).
+// answer: /answer-pr on the PR of the watch, as a handoff run. It saves the draft replies as a reply round, and
+// pushes and posts nothing (ADR 0021).
 // chat: a session that a person leads in the primary checkout of the runner (ADR 0011). A watch with a chat
 // run is a chat: it takes only chat runs, also after it gets an issue.
 // ops: one of the fixed ops actions, in a new watch without an issue (ADR 0017). Only POST /ops makes it, and
 // only the supervisor claims it and its wakeups.
-export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "chat", "ops"]);
+export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "answer", "chat", "ops"]);
 // The kinds that the web app, the CLI and the runner start. Not ops: only POST /ops makes an ops run.
-export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "chat"]);
+export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "answer", "chat"]);
 
 // waiting: the agent asked a question and waits for the answer.
 // interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted
@@ -615,7 +618,7 @@ export const Run = z.object({
   worktree: z.string().nullable(),
   branch: z.string().nullable(),
   // The PR that open_pr of the run opened. Null for a run that opened none. The watch holds the PR that the
-  // pages show and that a handoff or merge run works on.
+  // pages show and that a handoff, merge or answer run works on.
   prUrl: z.string().url().nullable(),
   // In a merge run: the commit of origin/<base> that the agent merges. The runner sets it when it queues
   // the run, and again when the run starts.
@@ -705,7 +708,7 @@ export const LinkWatch = z.object({ issue: IssueKey });
 
 // The body of POST /watches/:id/pr: the pull request of the watch. It replaces the PR that the watch had.
 // Only a GitHub pull request URL: the runner compares PRs by their /pull/<n> part, so any other URL makes
-// each handoff and merge run fail. The number <n> has no leading zero.
+// each handoff, merge and answer run fail. The number <n> has no leading zero.
 // openedAt is the time that the PR opened on GitHub. With no openedAt, the API writes the time of the call.
 export const SetWatchPr = z.object({
   prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
@@ -793,24 +796,25 @@ export const UpdateRun = z
     // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
     // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
     wakeupId: Id,
-    // The runner process that sends the change: the runner of its lease. Only with wakeupId. A second runner
-    // that read the same wakeup is not a retry: it gets 409 RUN_IS_RUNNING.
+    // The process that sends the change: the runner of its lease, or the ID of the supervisor. A change to
+    // running with it makes the turn of the run the turn of this process. A second runner that read the same
+    // wakeup is not a retry: it gets 409 RUN_IS_RUNNING. A change to waiting, done or failed with it gets 409
+    // RUN_TURN_OF_OTHER_RUNNER when the turn of the run is of another process, or when the run is interrupted.
+    // That change keeps the runner of the turn. Without it: no check.
     runner: z.uuid(),
   })
   .partial()
   .refine((input) => input.wakeupId === undefined || input.status === "running", {
     message: "wakeupId needs status running",
     path: ["wakeupId"],
-  })
-  .refine((input) => input.runner === undefined || input.wakeupId !== undefined, {
-    message: "runner needs wakeupId",
-    path: ["runner"],
   });
 
 // The runner stopped before the turn of a running run ended. reason: why, for the error of the run.
 // resumeAt: the turn ended at a Claude usage limit. The wakeup is usage-limit, due at resumeAt. It is not
-// counted in the INTERRUPT_LIMIT count, and it does not reset that count.
-export const InterruptRun = z.object({ reason: z.string().trim().min(1), resumeAt: Timestamp.optional() });
+// counted in the INTERRUPT_LIMIT count, and it does not reset that count. runner: the process of the turn
+// that ends, as in UpdateRun. 409 RUN_TURN_OF_OTHER_RUNNER when the turn of the run is of another process.
+// The heartbeat check sends none: it interrupts a turn of another process.
+export const InterruptRun = z.object({ reason: z.string().trim().min(1), resumeAt: Timestamp.optional(), runner: z.uuid().optional() });
 
 // The most runner-restarted wakeups in a row for one run. The next interrupt without resumeAt fails the run.
 // A usage-limit wakeup is not counted.
@@ -824,6 +828,10 @@ export const RUN_IS_RUNNING = "the run is running";
 export const RUN_IS_NOT_RUNNING = "the run is not running";
 // The error of the 409 of a change to running whose wakeupId is not a pending wakeup of the run.
 export const WAKEUP_NOT_PENDING = "the wakeup is not pending";
+// The error of the 409 of an interrupt or a change to waiting, done or failed whose runner is not the runner
+// of the turn of the run, and of such a change of an interrupted run. The turn of the caller ended, for example
+// when it lost the api, and another runner resumed the run.
+export const RUN_TURN_OF_OTHER_RUNNER = "the turn of the run is of another runner";
 
 // --- Issues ----------------------------------------------------------------
 
@@ -1042,8 +1050,9 @@ export const RunnerState = z.object({ report: RunnerReport.nullable(), lease: Ru
 // --- Ops ---------------------------------------------------------------------
 
 // The query of POST /runs/claim and GET /wakeups. kind=ops: only ops runs and their wakeups, for the
-// supervisor. Without kind: no ops run and no wakeup of an ops run, for the runner.
-export const ClaimQuery = z.object({ kind: z.literal("ops").optional() });
+// supervisor. Without kind: no ops run and no wakeup of an ops run, for the runner. runner: the process that
+// claims, as in UpdateRun. The claimed run gets its turn. GET /wakeups does not read it.
+export const ClaimQuery = z.object({ kind: z.literal("ops").optional(), runner: z.uuid().optional() });
 
 // The body of POST /ops: only the action. Strict: any other field gives 400.
 export const StartOps = z.object({ action: OpsAction }).strict();
@@ -1189,7 +1198,8 @@ export const PendingExtractionHint = z.object({
   // The last DIALOG_MESSAGES messages of the watch before the extraction, whole. The runner filters the secrets
   // out of each message, then cuts the dialog with extractionDialog.
   dialog: z.array(DialogMessage),
-  // The worktree of the latest run of the watch. The runner reads the branch files from it.
+  // The worktree of the latest run of the watch. The runner reads the branch files from it. Null when the latest
+  // run has no worktree or is an answer run: Fix here refuses an answer run.
   worktree: z.string().nullable(),
 });
 
@@ -1473,8 +1483,8 @@ export const ScopingDraft = z.object({
   // True while a scoping-complete wakeup waits for the runner.
   publishing: z.boolean(),
   publishFailure: PublishFailure.nullable(),
-  // Why the draft cannot publish any more: the root issue is closed, or a dev, handoff or merge run on the
-  // root started after the scoping run of the draft. Null for a published draft. A new scoping run on the
+  // Why the draft cannot publish any more: the root issue is closed, or a dev, handoff, merge or answer run on
+  // the root started after the scoping run of the draft. Null for a published draft. A new scoping run on the
   // root opens the draft again and clears it.
   outdated: z.string().nullable(),
 });

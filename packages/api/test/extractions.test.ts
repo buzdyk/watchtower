@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { type Client, EXTRACTION_PAGE_MAX, EXTRACTION_QUESTION } from "@watchtower/contract";
-import { extractions, wakeups, watches } from "../src/db/schema.ts";
+import { extractions, runs, wakeups, watches } from "../src/db/schema.ts";
 import { fixHereMessage } from "../src/routes/extractions.ts";
 import { giveBackMessage } from "../src/routes/messages.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
@@ -541,6 +541,17 @@ describe("fix here", () => {
 
   const userMessages = async (client: Client, watchId: string) =>
     (await client.watches.messages(watchId)).filter((m) => m.author === "user");
+
+  it("refuses Fix here when the latest run of the watch is an answer run, which does not push (ADR 0021)", async () => {
+    const { call, client, db, run, e } = await inWorktree();
+    await db.update(runs).set({ kind: "answer" }).where(eq(runs.id, run.id));
+    const { status, body } = await call("POST", `/extractions/${e.id}/fix-here`);
+    expect(status).toBe(409);
+    expect(JSON.stringify(body)).toContain("answer run");
+    expect(JSON.stringify(body)).toContain("handoff run");
+    expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled" });
+    expect(await userMessages(client, run.watchId)).toEqual([]);
+  });
 
   it("writes one user message to the watch and makes the extraction fixing", async () => {
     const { call, client, run, e } = await inWorktree();
