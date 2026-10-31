@@ -148,6 +148,13 @@
       "when": 1793255986517,
       "tag": "20261029063946_fix_message_withdrawn",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1793435823323,
+      "tag": "20261031083703_finding_verdicts",
+      "breakpoints": true
     }
   ]
 }

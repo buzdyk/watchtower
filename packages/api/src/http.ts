@@ -12,6 +12,7 @@ export class HttpError extends Error {
 }
 
 export const notFound = (what: string) => new HttpError(404, { error: `${what} not found` });
+export const forbidden = (error: string) => new HttpError(403, { error });
 export const conflict = (error: string) => new HttpError(409, { error });
 // The 409s of a second active run: from the checks, and from the indexes on the active runs.
 export const issueHasActiveRun = (issue: string) =>

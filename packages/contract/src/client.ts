@@ -166,11 +166,14 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       get: (reviewId: string) => call("GET", `/reviews/${id(reviewId)}`, s.Review),
       addFinding: (reviewId: string, input: s.CreateFinding) =>
         call("POST", `/reviews/${id(reviewId)}/findings`, s.Finding, input),
+      close: (reviewId: string, input: s.CloseReview) => call("POST", `/reviews/${id(reviewId)}/close`, s.Review, input),
     },
     findings: {
       get: (findingId: string) => call("GET", `/findings/${id(findingId)}`, s.Finding),
       answer: (findingId: string, input: s.CreateFindingAnswer) =>
         call("POST", `/findings/${id(findingId)}/answers`, s.Finding, input),
+      verdict: (findingId: string, input: s.CreateFindingVerdict) =>
+        call("POST", `/findings/${id(findingId)}/verdicts`, s.Finding, input),
     },
     watches: {
       // Starts the watch and its first run. 409 when the issue has a watch that is not done or an active run,

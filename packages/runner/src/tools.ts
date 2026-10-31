@@ -1,8 +1,10 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import {
   ApiRequestError,
+  CloseReview,
   CreateFinding,
   CreateFindingAnswer,
+  CreateFindingVerdict,
   CreateQuestion,
   CreateReview,
   FixedExtraction,
@@ -71,6 +73,8 @@ const { runId: _s, toolCallId: _qt, ...questionShape } = CreateQuestion.shape;
 const { runId: _ds, toolCallId: _dt, ...decisionShape } = RecordDecision.shape;
 const { reviewerRunId: _r, ...reviewShape } = CreateReview.shape;
 const { authorRunId: _a, ...answerShape } = CreateFindingAnswer.shape;
+const { authorRunId: _v, ...verdictShape } = CreateFindingVerdict.shape;
+const { authorRunId: _c, ...closeShape } = CloseReview.shape;
 const { runId: _es, toolCallId: _et, ...extractionShape } = RecordExtraction.shape;
 const { runId: _fs, ...fixedShape } = FixedExtraction.shape;
 const { runId: _ks, toolCallId: _kt, ...askShape } = RecordAsk.shape;
@@ -231,6 +235,27 @@ export function createToolset({
         call(CreateFindingAnswer, { ...args, authorRunId: runId }, async (input) => {
           const finding = await client.findings.answer(findingId, input);
           return { findingId: finding.id, status: finding.status };
+        }),
+    ),
+    // The API takes a verdict and a close only from the reviewer run of the round.
+    tool(
+      "resolve_finding",
+      "Give your verdict on the answer of a finding in your review round: accepted, or disputed with the reason. A disputed finding is open again and needs a new answer.",
+      { findingId: Id, ...verdictShape },
+      ({ findingId, ...args }) =>
+        call(CreateFindingVerdict, { ...args, authorRunId: runId }, async (input) => {
+          const finding = await client.findings.verdict(findingId, input);
+          return { findingId: finding.id, status: finding.status };
+        }),
+    ),
+    tool(
+      "close_review",
+      "Close your review round at the full sha of the PR head that it covers. Each blocking finding must be accepted, and each non-blocking finding answered or accepted. A new answer or verdict opens the round again.",
+      { reviewId: Id, ...closeShape },
+      ({ reviewId, ...args }) =>
+        call(CloseReview, { ...args, authorRunId: runId }, async (input) => {
+          const review = await client.reviews.close(reviewId, input);
+          return { reviewId: review.id, coversSha: review.coversSha };
         }),
     ),
   );

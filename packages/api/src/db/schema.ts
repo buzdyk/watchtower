@@ -28,6 +28,7 @@ import type {
   ExtractionStatus,
   FileThen,
   Finding,
+  FindingStatus,
   HintAnswer,
   IssuePr,
   MessageAuthor,
@@ -43,6 +44,7 @@ import type {
   SuggestionItem,
   Team,
   Triage,
+  Verdict,
   WakeupReason,
 } from "@watchtower/contract";
 
@@ -135,6 +137,7 @@ export const reviews = pgTable(
     reviewerRunId: text("reviewer_run_id")
       .notNull()
       .references((): AnyPgColumn => runs.id),
+    coversSha: text("covers_sha"),
     createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [index("reviews_repo_pr_idx").on(t.repo, t.pr)],
@@ -157,6 +160,8 @@ export const findings = pgTable(
     scenario: text("scenario").notNull(),
     fix: text("fix").notNull(),
     pinningTest: text("pinning_test"),
+    // Set by each answer and each verdict, so the status does not depend on the order of two tables.
+    status: text("status").$type<FindingStatus>().notNull().default("open"),
     createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [unique("findings_review_label_unique").on(t.reviewId, t.label)],
@@ -181,6 +186,24 @@ export const findingAnswers = pgTable(
     createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [index("finding_answers_finding_idx").on(t.findingId)],
+);
+
+export const findingVerdicts = pgTable(
+  "finding_verdicts",
+  {
+    seq,
+    id: text("id").primaryKey(),
+    findingId: text("finding_id")
+      .notNull()
+      .references(() => findings.id),
+    verdict: text("verdict").$type<Verdict>().notNull(),
+    body: text("body").notNull(),
+    authorRunId: text("author_run_id")
+      .notNull()
+      .references((): AnyPgColumn => runs.id),
+    createdAt: timestamptz("created_at").notNull(),
+  },
+  (t) => [index("finding_verdicts_finding_idx").on(t.findingId)],
 );
 
 export const wakeups = pgTable(

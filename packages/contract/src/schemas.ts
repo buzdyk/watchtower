@@ -74,6 +74,9 @@ export const ActivityAgent = z.object({
 // The maximum length of the summary of an activity. The runner cuts a longer summary.
 export const ACTIVITY_SUMMARY_MAX = 200;
 
+// A full git commit hash.
+export const Sha = z.string().regex(/^[0-9a-f]{40}$/, "a full git commit hash");
+
 // A SHA-256 hash in hex.
 const Sha256 = z.string().regex(/^[0-9a-f]{64}$/, "a SHA-256 hash in hex");
 
@@ -259,7 +262,26 @@ export const CreateFindingAnswer = z
     message: "a filed finding needs linkedIssue",
   });
 
-export const FindingStatus = z.enum(["open", "answered"]);
+// open: no answer yet, or the reviewer disputed the last answer. answered: an answer waits for a verdict.
+// accepted: the reviewer accepted the last answer.
+export const FindingStatus = z.enum(["open", "answered", "accepted"]);
+export const Verdict = z.enum(["accepted", "disputed"]);
+
+// Only the reviewer run of the round gives a verdict on an answered finding.
+export const FindingVerdict = z.object({
+  id: Id,
+  findingId: Id,
+  verdict: Verdict,
+  body: z.string(),
+  authorRunId: Id,
+  createdAt: Timestamp,
+});
+
+export const CreateFindingVerdict = z.object({
+  verdict: Verdict,
+  body: z.string().min(1),
+  authorRunId: Id,
+});
 
 export const Finding = z.object({
   id: Id,
@@ -275,7 +297,9 @@ export const Finding = z.object({
   fix: z.string(),
   pinningTest: z.string().nullable(),
   status: FindingStatus,
+  // The thread of the finding: its answers and the verdicts on them, each oldest first.
   answers: z.array(FindingAnswer),
+  verdicts: z.array(FindingVerdict),
   createdAt: Timestamp,
 });
 
@@ -297,6 +321,9 @@ export const Review = z.object({
   pr: z.number().int().positive().max(INT4_MAX),
   headSha: z.string().regex(/^[0-9a-f]{7,40}$/),
   reviewerRunId: Id,
+  // The PR head that the closed round covers. Null until the reviewer closes the round, and again after a
+  // new answer or a verdict.
+  coversSha: Sha.nullable(),
   findings: z.array(Finding),
   createdAt: Timestamp,
 });
@@ -306,6 +333,13 @@ export const CreateReview = z.object({
   pr: Review.shape.pr,
   headSha: Review.shape.headSha,
   reviewerRunId: Id,
+});
+
+// The reviewer run closes the round at the PR head that it covers: each blocking finding is accepted, and each
+// non-blocking finding is answered or accepted.
+export const CloseReview = z.object({
+  coversSha: Sha,
+  authorRunId: Id,
 });
 
 // --- Wakeups -----------------------------------------------------------------
@@ -425,8 +459,6 @@ export const OpsAction = z.enum(["runner", "pull", "up"]);
 export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "chat", "ops"]);
 // The kinds that the web app, the CLI and the runner start. Not ops: only POST /ops makes an ops run.
 export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "chat"]);
-// A full git commit hash.
-export const Sha = z.string().regex(/^[0-9a-f]{40}$/, "a full git commit hash");
 
 // waiting: the agent asked a question and waits for the answer.
 // interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted
@@ -1436,6 +1468,11 @@ export type Triage = z.infer<typeof Triage>;
 export type FindingAnswer = z.infer<typeof FindingAnswer>;
 export type CreateFindingAnswer = z.input<typeof CreateFindingAnswer>;
 export type Finding = z.infer<typeof Finding>;
+export type FindingStatus = z.infer<typeof FindingStatus>;
+export type Verdict = z.infer<typeof Verdict>;
+export type FindingVerdict = z.infer<typeof FindingVerdict>;
+export type CreateFindingVerdict = z.input<typeof CreateFindingVerdict>;
+export type CloseReview = z.input<typeof CloseReview>;
 export type CreateFinding = z.input<typeof CreateFinding>;
 export type Review = z.infer<typeof Review>;
 export type CreateReview = z.input<typeof CreateReview>;

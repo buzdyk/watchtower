@@ -92,6 +92,7 @@ export function review(): Review {
     pr: 7,
     headSha: "abc1234",
     reviewerRunId: "run2",
+    coversSha: null,
     createdAt: now,
     findings: [
       {
@@ -121,6 +122,7 @@ export function review(): Review {
             createdAt: now,
           },
         ],
+        verdicts: [],
       },
     ],
   };
@@ -374,9 +376,11 @@ export function fakeClient() {
       create: vi.fn(async () => ({ ...review(), findings: [] })),
       get: vi.fn(async () => review()),
       addFinding: vi.fn(async () => review().findings[0]!),
+      close: vi.fn(async (_id: string, input: { coversSha: string }) => ({ ...review(), coversSha: input.coversSha })),
     },
     findings: {
       answer: vi.fn(async () => review().findings[0]!),
+      verdict: vi.fn(async () => ({ ...review().findings[0]!, status: "accepted" as const })),
     },
     runs: {
       list: vi.fn(async (_params?: { issue?: string; status?: string }): Promise<Run[]> => []),

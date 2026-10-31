@@ -154,3 +154,138 @@ describe("findings", () => {
     expect((await call("GET", "/wakeups")).body).toHaveLength(1);
   });
 });
+
+describe("verdicts and close", () => {
+  const sha = "a".repeat(40);
+  const verdict = (v: "accepted" | "disputed", authorRunId: string) => ({ verdict: v, body: "Checked.", authorRunId });
+
+  async function answered(label = "B1") {
+    const ctx = await withReview();
+    const finding = (await ctx.call("POST", `/reviews/${ctx.review.id}/findings`, findingInput(label))).body;
+    await ctx.call("POST", `/findings/${finding.id}/answers`, answerInput(ctx.author.id));
+    return { ...ctx, finding };
+  }
+
+  it("accepts an answered finding by the reviewer run", async () => {
+    const { call, finding, reviewer } = await answered();
+    const res = await call("POST", `/findings/${finding.id}/verdicts`, verdict("accepted", reviewer.id));
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe("accepted");
+    expect(res.body.verdicts).toEqual([
+      {
+        id: expect.any(String),
+        findingId: finding.id,
+        verdict: "accepted",
+        body: "Checked.",
+        authorRunId: reviewer.id,
+        createdAt: expect.any(String),
+      },
+    ]);
+    expect((await call("GET", `/findings/${finding.id}`)).body).toEqual(res.body);
+  });
+
+  it("opens a disputed finding again, and a new answer makes it answered", async () => {
+    const { call, finding, reviewer, author, review } = await answered();
+    const disputed = await call("POST", `/findings/${finding.id}/verdicts`, verdict("disputed", reviewer.id));
+    expect(disputed.body.status).toBe("open");
+    const again = (await call("POST", `/findings/${finding.id}/answers`, answerInput(author.id))).body;
+    expect(again.status).toBe("answered");
+    expect(again.answers).toHaveLength(2);
+    expect(again.verdicts.map((v: { verdict: string }) => v.verdict)).toEqual(["disputed"]);
+    expect((await call("GET", `/reviews/${review.id}`)).body.findings[0]).toEqual(again);
+  });
+
+  it("returns 403 for a verdict by a run that is not the reviewer run of the round", async () => {
+    const { call, finding, author } = await answered();
+    expect((await call("POST", `/findings/${finding.id}/verdicts`, verdict("accepted", author.id))).status).toBe(403);
+    expect((await call("GET", `/findings/${finding.id}`)).body).toMatchObject({ status: "answered", verdicts: [] });
+  });
+
+  it("returns 409 for a verdict on an open or an accepted finding", async () => {
+    const { call, review, reviewer, finding } = await answered();
+    const open = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B2"))).body;
+    expect((await call("POST", `/findings/${open.id}/verdicts`, verdict("accepted", reviewer.id))).status).toBe(409);
+    await call("POST", `/findings/${finding.id}/verdicts`, verdict("accepted", reviewer.id));
+    expect((await call("POST", `/findings/${finding.id}/verdicts`, verdict("disputed", reviewer.id))).status).toBe(409);
+  });
+
+  it("validates a verdict and a close", async () => {
+    const { call, finding, reviewer, review } = await answered();
+    expect((await call("POST", `/findings/${finding.id}/verdicts`, { ...verdict("accepted", reviewer.id), verdict: "maybe" })).status).toBe(400);
+    expect((await call("POST", `/findings/${finding.id}/verdicts`, { ...verdict("accepted", reviewer.id), body: "" })).status).toBe(400);
+    expect((await call("POST", "/findings/missing/verdicts", verdict("accepted", reviewer.id))).status).toBe(404);
+    expect((await call("POST", `/findings/${finding.id}/verdicts`, verdict("accepted", "missing"))).status).toBe(404);
+    expect((await call("POST", `/reviews/${review.id}/close`, { coversSha: "abc1234", authorRunId: reviewer.id })).status).toBe(400);
+    expect((await call("POST", "/reviews/missing/close", { coversSha: sha, authorRunId: reviewer.id })).status).toBe(404);
+  });
+
+  it("closes the round when each blocking finding is accepted and each non-blocking finding has an answer", async () => {
+    const { call, review, reviewer, author, finding } = await answered();
+    const n1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;
+    const n2 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N2"))).body;
+    await call("POST", `/findings/${n1.id}/answers`, answerInput(author.id));
+    await call("POST", `/findings/${n2.id}/answers`, answerInput(author.id));
+    await call("POST", `/findings/${n2.id}/verdicts`, verdict("accepted", reviewer.id));
+    await call("POST", `/findings/${finding.id}/verdicts`, verdict("accepted", reviewer.id));
+
+    const closed = await call("POST", `/reviews/${review.id}/close`, { coversSha: sha, authorRunId: reviewer.id });
+    expect(closed.status).toBe(200);
+    expect(closed.body).toMatchObject({ id: review.id, coversSha: sha });
+    expect(closed.body.findings.map((f: { status: string }) => f.status)).toEqual(["accepted", "answered", "accepted"]);
+    expect((await call("GET", `/reviews/${review.id}`)).body).toEqual(closed.body);
+  });
+
+  it("returns 409 that names the labels that do not meet the close rule", async () => {
+    const { call, review, reviewer, author } = await answered("B1");
+    const b2 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B2"))).body;
+    await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"));
+    const n2 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N2"))).body;
+    await call("POST", `/findings/${n2.id}/answers`, answerInput(author.id));
+    await call("POST", `/findings/${b2.id}/answers`, answerInput(author.id));
+    await call("POST", `/findings/${b2.id}/verdicts`, verdict("accepted", reviewer.id));
+
+    const res = await call("POST", `/reviews/${review.id}/close`, { coversSha: sha, authorRunId: reviewer.id });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain("B1, N1.");
+    expect(res.body.error).not.toMatch(/B2|N2/);
+    expect((await call("GET", `/reviews/${review.id}`)).body.coversSha).toBeNull();
+  });
+
+  it("returns 403 for a close by another run", async () => {
+    const { call, review, author } = await withReview();
+    expect((await call("POST", `/reviews/${review.id}/close`, { coversSha: sha, authorRunId: author.id })).status).toBe(403);
+    expect((await call("GET", `/reviews/${review.id}`)).body.coversSha).toBeNull();
+  });
+
+  it("replaces the head on a second close", async () => {
+    const { call, review, reviewer } = await withReview();
+    expect(review.coversSha).toBeNull();
+    await call("POST", `/reviews/${review.id}/close`, { coversSha: sha, authorRunId: reviewer.id });
+    const next = "b".repeat(40);
+    const again = await call("POST", `/reviews/${review.id}/close`, { coversSha: next, authorRunId: reviewer.id });
+    expect(again.body.coversSha).toBe(next);
+  });
+
+  it("sets the head back to null after a new answer or a verdict", async () => {
+    const { call, review, reviewer, author, finding } = await answered("N1");
+    const close = () => call("POST", `/reviews/${review.id}/close`, { coversSha: sha, authorRunId: reviewer.id });
+    const covers = async () => (await call("GET", `/reviews/${review.id}`)).body.coversSha;
+
+    expect((await close()).body.coversSha).toBe(sha);
+    await call("POST", `/findings/${finding.id}/answers`, answerInput(author.id));
+    expect(await covers()).toBeNull();
+
+    await close();
+    await call("POST", `/findings/${finding.id}/verdicts`, verdict("accepted", reviewer.id));
+    expect(await covers()).toBeNull();
+  });
+
+  // The wakeup stays as it was: one on the first answer of the last finding, none on the answer after a dispute.
+  it("does not wake the reviewer again on the answer after a dispute", async () => {
+    const { call, finding, reviewer, author } = await answered();
+    expect((await call("GET", "/wakeups")).body).toHaveLength(1);
+    await call("POST", `/findings/${finding.id}/verdicts`, verdict("disputed", reviewer.id));
+    await call("POST", `/findings/${finding.id}/answers`, answerInput(author.id));
+    expect((await call("GET", "/wakeups")).body).toHaveLength(1);
+  });
+});

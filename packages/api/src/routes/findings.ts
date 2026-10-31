@@ -1,20 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, notExists } from "drizzle-orm";
 import { Hono } from "hono";
-import { CreateFindingAnswer, type Finding, type FindingAnswer } from "@watchtower/contract";
+import { CreateFindingAnswer, CreateFindingVerdict, type Finding, type FindingAnswer, type FindingVerdict } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { fields, findingAnswers, findings, reviews, type Row as StoredRow } from "../db/schema.ts";
-import { notFound, now, readBody } from "../http.ts";
+import { fields, findingAnswers, findings, findingVerdicts, reviews, type Row as StoredRow } from "../db/schema.ts";
+import { conflict, forbidden, notFound, now, readBody } from "../http.ts";
 import { requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
 
 type Row = StoredRow<typeof findings>;
 
-export function toFinding(row: Row, answers: FindingAnswer[]): Finding {
-  return { ...row, status: answers.length > 0 ? "answered" : "open", answers };
+export function toFinding(row: Row, answers: FindingAnswer[], verdicts: FindingVerdict[]): Finding {
+  return { ...row, answers, verdicts };
 }
 
-// Findings of the given reviews with their answers, oldest first.
+// Findings of the given reviews with their answers and verdicts, oldest first.
 export async function loadFindings(store: Reader, reviewIds: string[]): Promise<Finding[]> {
   if (reviewIds.length === 0) return [];
   const rows = await store
@@ -22,8 +22,15 @@ export async function loadFindings(store: Reader, reviewIds: string[]): Promise<
     .from(findings)
     .where(inArray(findings.reviewId, reviewIds))
     .orderBy(asc(findings.createdAt), asc(findings.seq));
-  const answers = await loadAnswers(store, rows.map((r) => r.id));
-  return rows.map((r) => toFinding(r, answers.filter((a) => a.findingId === r.id)));
+  const ids = rows.map((r) => r.id);
+  const [answers, verdicts] = [await loadAnswers(store, ids), await loadVerdicts(store, ids)];
+  return rows.map((r) =>
+    toFinding(
+      r,
+      answers.filter((a) => a.findingId === r.id),
+      verdicts.filter((v) => v.findingId === r.id),
+    ),
+  );
 }
 
 async function loadAnswers(store: Reader, findingIds: string[]): Promise<FindingAnswer[]> {
@@ -35,10 +42,24 @@ async function loadAnswers(store: Reader, findingIds: string[]): Promise<Finding
     .orderBy(asc(findingAnswers.createdAt), asc(findingAnswers.seq));
 }
 
+async function loadVerdicts(store: Reader, findingIds: string[]): Promise<FindingVerdict[]> {
+  if (findingIds.length === 0) return [];
+  return store
+    .select(fields(findingVerdicts))
+    .from(findingVerdicts)
+    .where(inArray(findingVerdicts.findingId, findingIds))
+    .orderBy(asc(findingVerdicts.createdAt), asc(findingVerdicts.seq));
+}
+
 async function requireFinding(store: Reader, id: string): Promise<Finding> {
   const row = await first(store.select(fields(findings)).from(findings).where(eq(findings.id, id)).limit(1));
   if (!row) throw notFound("finding");
-  return toFinding(row, await loadAnswers(store, [id]));
+  return toFinding(row, await loadAnswers(store, [id]), await loadVerdicts(store, [id]));
+}
+
+// A new answer or a verdict changes what the round covers: the reviewer closes it again.
+async function reopenReview(store: Store, reviewId: string) {
+  await store.update(reviews).set({ coversSha: null }).where(eq(reviews.id, reviewId));
 }
 
 export function findingRoutes(db: Api) {
@@ -50,7 +71,33 @@ export function findingRoutes(db: Api) {
         const before = await requireFinding(tx, c.req.param("id"));
         await requireRun(tx, input.authorRunId);
         await tx.insert(findingAnswers).values({ id: randomUUID(), findingId: before.id, ...input, createdAt: now() });
-        if (before.status === "open") await wakeIfReviewAnswered(tx, before.reviewId);
+        await tx.update(findings).set({ status: "answered" }).where(eq(findings.id, before.id));
+        await reopenReview(tx, before.reviewId);
+        // The first answer of the finding, as before the verdicts: a disputed finding is open, but has an answer.
+        if (before.answers.length === 0) await wakeIfReviewAnswered(tx, before.reviewId);
+        return requireFinding(tx, before.id);
+      });
+      return c.json(finding, 201);
+    })
+    // Only the reviewer run of the round gives a verdict, and only on an answer that waits for one. A disputed
+    // finding is open again.
+    .post("/:id/verdicts", async (c) => {
+      const input = await readBody(c, CreateFindingVerdict);
+      const finding = await db.write(async (tx) => {
+        const before = await requireFinding(tx, c.req.param("id"));
+        await requireRun(tx, input.authorRunId);
+        const review = await first(
+          tx.select({ reviewerRunId: reviews.reviewerRunId }).from(reviews).where(eq(reviews.id, before.reviewId)).limit(1),
+        );
+        if (!review) throw notFound("review");
+        if (review.reviewerRunId !== input.authorRunId) throw forbidden("only the reviewer run of the round gives a verdict");
+        if (before.status !== "answered") throw conflict(`finding ${before.label} is ${before.status}: a verdict needs an answered finding`);
+        await tx.insert(findingVerdicts).values({ id: randomUUID(), findingId: before.id, ...input, createdAt: now() });
+        await tx
+          .update(findings)
+          .set({ status: input.verdict === "accepted" ? "accepted" : "open" })
+          .where(eq(findings.id, before.id));
+        await reopenReview(tx, before.reviewId);
         return requireFinding(tx, before.id);
       });
       return c.json(finding, 201);
