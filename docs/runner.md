@@ -96,6 +96,8 @@ When an implementation run ends done with a PR, the runner queues a handoff run 
 |---|---|---|
 | `merge_main` | when the runner queues merge runs: `never`, `conflicts` (only when the merge has conflicts) or `always` | `conflicts` |
 | `handoff_after_dev` | `auto`, or `manual`: the user starts the handoff run from the watch page | `auto` |
+| `auto_merge` | `never`, or `rules`: the runner merges a PR when the merge rule gives `merge` ([ADR 0020](adrs/0020-the-runner-merges-a-pr-that-passes-the-merge-rule.md)) | `never` |
+| `merge_hold_paths` | the globs of the paths that hold a PR from a merge by the runner | `docs/adrs/**`, `.github/**`, `.devcontainer/**`, `watchtower.yaml`, `packages/api/drizzle/**` |
 
 With no file, each key has its default.
 
