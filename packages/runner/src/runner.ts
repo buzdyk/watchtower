@@ -393,6 +393,8 @@ export function createRunner({
   const working = new Map<string, Promise<void>>();
   // Wakeup ID to the filing of its extraction. One filing for each wakeup at a time.
   const filing = new Map<string, Promise<void>>();
+  // Send-replies wakeup ID to the replies that its send posted, until the API ends the send.
+  const sentReplies = new Map<string, Set<string>>();
   // Wakeup ID to the time of the first failed try to file its extraction.
   const fileFailures = new Map<string, number>();
   // The base or the hold of each dev run, from its blockers.
@@ -958,6 +960,72 @@ export function createRunner({
     await client.wakeups.ack(wakeup.id);
     fileFailures.delete(wakeup.id);
     return true;
+  }
+
+  // Sends the reply round of a send-replies wakeup, with no model call (ADR 0021): the last pass of
+  // /answer-pr §6. The PR head must be the pinned head of the round, or its push sha after an earlier push,
+  // and the worktree HEAD must be the push sha. The runner then pushes HEAD with no force, posts each reply that
+  // is not posted or dropped and has a body, and resolves the thread of each reply with resolve. A failed
+  // check or push posts nothing. A failed post or resolve stops the send: the round fails and keeps the
+  // replies that went out. When no reply is left to send, the round is sent, and the error is only logged.
+  // When the end of the send fails, the wakeup stays pending: the next poll tries again, and skips the replies
+  // that this runner posted.
+  async function sendReplies(wakeup: Wakeup): Promise<Outcome> {
+    const r = await client.runs.get(wakeup.runId);
+    const round = (await client.watches.replyRounds(r.watchId)).find((x) => x.id === wakeup.refId);
+    if (!round) throw new Error(`the watch ${r.watchId} has no reply round ${wakeup.refId}`);
+    const posted = sentReplies.get(wakeup.id) ?? new Set<string>();
+    sentReplies.set(wakeup.id, posted);
+    const finish = async (failure: string | null): Promise<Outcome> => {
+      const left = round.replies.some((reply) => !reply.dropped && reply.postedAt === null && !posted.has(reply.id));
+      if (failure !== null && !left) {
+        log(`send the replies of round ${round.id}: ${masked(failure, env)}. Each reply went out, so the round is sent.`);
+      }
+      const end =
+        failure !== null && left
+          ? { status: "failed" as const, error: brief(masked(failure, env), "The send failed with no error text.") }
+          : { status: "sent" as const };
+      try {
+        await client.replyRounds.finish(round.id, { wakeupId: wakeup.id, ...end, posted: [...posted] });
+      } catch (err) {
+        // 409: the send of the wakeup already ended, and the response was lost.
+        if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
+      }
+      sentReplies.delete(wakeup.id);
+      return "done";
+    };
+    // The end of the send acks the wakeup, so a pending wakeup has its round in sending.
+    if (round.status !== "sending") throw new Error(`the reply round is ${round.status}, not sending`);
+    if (!r.worktree || !r.branch) return finish("The run of the round has no worktree.");
+    const cwd = r.worktree;
+    let prHead: string;
+    try {
+      prHead = await github.prHead({ cwd, url: `https://github.com/${round.repo}/pull/${round.pr}` });
+      // After a push of an earlier send, the PR head is the push sha.
+      if (prHead !== round.headSha && prHead !== round.pushSha) {
+        return finish(`The PR moved since ${round.headSha.slice(0, 7)}. Start a new answer round.`);
+      }
+      if ((await github.head({ cwd, ref: "HEAD" })) !== round.pushSha) {
+        return finish("The worktree moved since the drafts were saved.");
+      }
+      if (prHead !== round.pushSha) await queuedGithub.pushHead({ cwd, branch: r.branch });
+    } catch (err) {
+      return finish(message(err));
+    }
+    for (const reply of round.replies) {
+      if (reply.dropped || reply.postedAt !== null || posted.has(reply.id)) continue;
+      try {
+        if (reply.body !== "") {
+          await github.replyToThread({ cwd, threadId: reply.threadId, body: reply.body });
+          posted.add(reply.id);
+        }
+        if (reply.resolve) await github.resolveThread({ cwd, threadId: reply.threadId });
+        posted.add(reply.id);
+      } catch (err) {
+        return finish(message(err));
+      }
+    }
+    return finish(null);
   }
 
   // Resumes the run of the wakeup with its Agent SDK session ID. A done or failed run runs again: the
@@ -2057,8 +2125,12 @@ export function createRunner({
         exclusive(wakeup.runId, () => publish(wakeup)).catch((err) => log(`publish ${wakeup.refId}: ${err}`));
         continue;
       }
-      // The wakeup stays pending and resumes no run: this runner does not post the replies yet (WT-617).
-      if (wakeup.reason === "send-replies") continue;
+      if (wakeup.reason === "send-replies") {
+        // No agent turn in the worktree of the run while the runner pushes from it, and one send at a time.
+        if (active.has(wakeup.runId)) continue;
+        exclusive(wakeup.runId, () => sendReplies(wakeup)).catch((err) => log(`send the replies of round ${wakeup.refId}: ${err}`));
+        continue;
+      }
       if (wakeup.reason === "file-extraction") {
         if (filing.has(wakeup.id)) continue;
         const task = fileExtraction(wakeup)

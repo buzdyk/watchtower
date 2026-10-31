@@ -274,6 +274,39 @@ describe("createGitHub", () => {
     expect(exec).toHaveBeenCalledWith("gh", ["pr", "edit", url, "--base", "main"], { cwd: "/repo", env });
   });
 
+  it("reads the head of a PR with gh pr view --json headRefOid", async () => {
+    const url = "https://github.com/o/r/pull/4";
+    const head = "a".repeat(40);
+    const { exec, github } = setup({ stdout: JSON.stringify({ headRefOid: head }) });
+    expect(await github.prHead({ cwd: "/wt", url })).toBe(head);
+    expect(exec).toHaveBeenCalledWith("gh", ["pr", "view", url, "--json", "headRefOid"], { cwd: "/wt", env });
+    await expect(setup({ stdout: "{}" }).github.prHead({ cwd: "/wt", url })).rejects.toThrow(
+      `gh pr view gave the head undefined for ${url}`,
+    );
+  });
+
+  it("replies to a review thread with a GraphQL mutation, the body as a raw string", async () => {
+    const { exec, github } = setup(new Error("none"));
+    await github.replyToThread({ cwd: "/wt", threadId: "PRRT_1", body: "@file Fixed in abc." });
+    const [file, args, options] = exec.mock.calls.at(-1)!;
+    expect(file).toBe("gh");
+    expect(options).toEqual({ cwd: "/wt", env });
+    expect(args.slice(0, 2)).toEqual(["api", "graphql"]);
+    expect(args).toContain("threadId=PRRT_1");
+    expect(args).toContain("body=@file Fixed in abc.");
+    expect(args.filter((a) => a === "-F")).toEqual([]);
+    expect(args.find((a) => a.startsWith("query="))).toContain("addPullRequestReviewThreadReply");
+  });
+
+  it("resolves a review thread with a GraphQL mutation", async () => {
+    const { exec, github } = setup(new Error("none"));
+    await github.resolveThread({ cwd: "/wt", threadId: "PRRT_1" });
+    const [file, args] = exec.mock.calls.at(-1)!;
+    expect(file).toBe("gh");
+    expect(args).toContain("threadId=PRRT_1");
+    expect(args.find((a) => a.startsWith("query="))).toContain("resolveReviewThread");
+  });
+
   it("puts the stderr of a failed command in the error", async () => {
     const exec = vi.fn<ExecFn>(async () => {
       throw Object.assign(new Error("exit 1"), { stderr: "rejected: non-fast-forward\n" });

@@ -8,6 +8,7 @@ import type {
   CreateSightingHint,
   DraftDoc,
   Extraction,
+  Reply,
   ReplyRound,
   ExtractionHint,
   FailPublish,
@@ -43,7 +44,7 @@ import type {
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
-import { CreateActivity, CreateReplyRound, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { CreateActivity, CreateReplyRound, FinishReplyRound, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { vi } from "vitest";
 import type {
   CreateIssueInput,
@@ -67,6 +68,8 @@ const now = "2026-10-23T10:00:00.000Z";
 export const PR_OPENED_AT = "2026-10-22T09:00:00.000Z";
 // The commit of origin/main in the fake GitHub.
 export const MAIN_SHA = "a".repeat(40);
+// The HEAD of the worktree of an answer run with fix commits.
+export const PUSH_SHA = "b".repeat(40);
 // The runner lease of a runner in the tests. The runner sends its ID in the claim, the change to running, the
 // end and the interrupt of a turn.
 export const RUNNER_ID = "00000000-0000-4000-8000-0000000000a1";
@@ -287,6 +290,9 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
       async (_input: { cwd: string; branch: string }): Promise<Array<PrState & { url: string; base: string }>> => [],
     ),
     retargetPr: vi.fn(async (_input: { cwd: string; url: string; base: string }) => {}),
+    prHead: vi.fn(async (_input: { cwd: string; url: string }): Promise<string> => MAIN_SHA),
+    replyToThread: vi.fn(async (_input: { cwd: string; threadId: string; body: string }) => {}),
+    resolveThread: vi.fn(async (_input: { cwd: string; threadId: string }) => {}),
   };
 }
 
@@ -317,6 +323,39 @@ export function wakeup(over: Partial<Wakeup> = {}): Wakeup {
     refId: "q1",
     then: null,
     dueAt: null,
+    createdAt: now,
+    ...over,
+  };
+}
+
+// A reply round of the answer run run1 on PR 9, in sending: two replies, the first resolves its thread.
+export function replyRound(over: Partial<ReplyRound> = {}): ReplyRound {
+  const id = over.id ?? "rr1";
+  const reply = (n: number, more: Partial<Reply> = {}): Reply => ({
+    id: `reply${n}`,
+    roundId: id,
+    threadId: `PRRT_${n}`,
+    pr: 9,
+    path: "src/a.ts",
+    label: `B${n}`,
+    triage: "fix",
+    body: `Fixed in ${n}.`,
+    resolve: false,
+    dropped: false,
+    postedAt: null,
+    ...more,
+  });
+  return {
+    id,
+    watchId: "w1",
+    runId: "run1",
+    repo: "buzdyk/watchtower",
+    pr: 9,
+    headSha: MAIN_SHA,
+    pushSha: PUSH_SHA,
+    status: "sending",
+    error: null,
+    replies: [reply(1, { resolve: true }), reply(2, { triage: "answer", body: "It is on purpose." })],
     createdAt: now,
     ...over,
   };
@@ -589,6 +628,16 @@ export function fakeClient() {
         answer: extractionHintAnswer(input.probabilities),
         createdAt: now,
       })),
+    },
+    replyRounds: {
+      send: vi.fn(async (id: string): Promise<ReplyRound> => replyRound({ id, status: "sending" })),
+      // The rule of the API: a failed round needs an error, and posted replies get postedAt.
+      finish: vi.fn(async (id: string, input: FinishReplyRound): Promise<ReplyRound> => {
+        const f = FinishReplyRound.parse(input);
+        const r = replyRound({ id });
+        const replies = r.replies.map((reply) => (f.posted.includes(reply.id) ? { ...reply, postedAt: now } : reply));
+        return { ...r, replies, status: f.status, error: f.error ?? null };
+      }),
     },
     drafts: {
       open: vi.fn(async (root: string, input: { runId: string; members: ScopingDraft["members"] }) =>

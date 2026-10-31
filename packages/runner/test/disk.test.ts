@@ -30,6 +30,8 @@ import {
   fakeQuery,
   fakeWorktrees,
   init,
+  MAIN_SHA,
+  replyRound,
   result,
   run,
   RUNNER_ID,
@@ -570,14 +572,16 @@ describe("the disks of the runner", () => {
     expect(disk.check).not.toHaveBeenCalled();
   });
 
-  it("resumes no run and acks nothing on a send-replies wakeup", async () => {
-    const { fake, runner, calls, disk } = setup(roomy);
+  it("sends the round of a send-replies wakeup on a full disk, with no turn and no read of the disks", async () => {
+    const { fake, runner, calls, disk } = setup(full);
+    fake.runs.get.mockResolvedValue(run({ kind: "answer", worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12" }));
+    fake.watches.replyRounds.mockResolvedValue([replyRound({ pushSha: MAIN_SHA })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wk1", reason: "send-replies", refId: "rr1" })]);
     await runner.poll();
     await runner.idle();
     await runner.stop();
     expect(calls).toHaveLength(0);
-    expect(fake.runs.get).not.toHaveBeenCalled();
+    expect(fake.replyRounds.finish).toHaveBeenCalledWith("rr1", expect.objectContaining({ wakeupId: "wk1", status: "sent" }));
     expect(fake.wakeups.ack).not.toHaveBeenCalled();
     expect(disk.check).not.toHaveBeenCalled();
   });

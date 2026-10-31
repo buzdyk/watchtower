@@ -1,0 +1,260 @@
+import { describe, expect, it } from "vitest";
+import { ApiRequestError, type ReplyRound } from "@watchtower/contract";
+import { createRunner } from "../src/runner.ts";
+import {
+  deferred,
+  fakeClient,
+  fakeGitHub,
+  fakeLinear,
+  fakeQuery,
+  fakeWorktrees,
+  MAIN_SHA,
+  PUSH_SHA,
+  replyRound,
+  result,
+  run,
+  TEST_LEASE,
+  wakeup,
+} from "./fakes.ts";
+
+const WORKTREE = "/repo/.worktrees/wt-12";
+const BRANCH = "greg/wt-12";
+const PR_URL = "https://github.com/buzdyk/watchtower/pull/9";
+const send = wakeup({ id: "wk1", reason: "send-replies", refId: "rr1" });
+
+// The answer run run1 has a round rr1 in sending. The PR head is the pinned head of the round, and the worktree
+// HEAD is its push sha.
+function setup(round: ReplyRound = replyRound()) {
+  const { fake, client } = fakeClient();
+  const github = fakeGitHub();
+  github.prHead.mockResolvedValue(round.headSha);
+  github.head.mockImplementation(async ({ ref }) => (ref === "HEAD" ? round.pushSha : MAIN_SHA));
+  fake.runs.get.mockResolvedValue(run({ kind: "answer", status: "done", worktree: WORKTREE, branch: BRANCH }));
+  fake.watches.replyRounds.mockResolvedValue([round]);
+  const q = fakeQuery(async function* () {
+    yield result();
+  });
+  const logs: string[] = [];
+  const runner = createRunner({
+    lease: TEST_LEASE,
+    client,
+    query: q.query,
+    toolset: q.toolset,
+    linear: fakeLinear(),
+    github,
+    worktrees: fakeWorktrees(WORKTREE),
+    log: (line) => logs.push(line),
+  });
+  async function poll(): Promise<void> {
+    fake.wakeups.pending.mockResolvedValueOnce([send]);
+    await runner.poll();
+    await runner.idle();
+  }
+  return { fake, github, runner, logs, calls: q.calls, poll };
+}
+
+describe("send-replies", () => {
+  it("checks the heads, pushes HEAD, posts each reply, resolves the threads with resolve and ends the round sent", async () => {
+    const { fake, github, runner, calls, poll } = setup();
+    await poll();
+    expect(calls).toHaveLength(0);
+    expect(github.prHead).toHaveBeenCalledWith({ cwd: WORKTREE, url: PR_URL });
+    expect(github.pushHead).toHaveBeenCalledWith({ cwd: WORKTREE, branch: BRANCH });
+    expect(github.replyToThread.mock.calls).toEqual([
+      [{ cwd: WORKTREE, threadId: "PRRT_1", body: "Fixed in 1." }],
+      [{ cwd: WORKTREE, threadId: "PRRT_2", body: "It is on purpose." }],
+    ]);
+    expect(github.resolveThread.mock.calls).toEqual([[{ cwd: WORKTREE, threadId: "PRRT_1" }]]);
+    expect(github.pushHead.mock.invocationCallOrder[0]).toBeLessThan(github.replyToThread.mock.invocationCallOrder[0]!);
+    expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
+      wakeupId: "wk1",
+      status: "sent",
+      posted: ["reply1", "reply2"],
+    });
+    await runner.stop();
+  });
+
+  it("does not push when the push sha is the pinned head", async () => {
+    const { fake, github, runner, poll } = setup(replyRound({ pushSha: MAIN_SHA }));
+    await poll();
+    expect(github.pushHead).not.toHaveBeenCalled();
+    expect(github.replyToThread).toHaveBeenCalledTimes(2);
+    expect(fake.replyRounds.finish).toHaveBeenCalledWith("rr1", expect.objectContaining({ status: "sent" }));
+    await runner.stop();
+  });
+
+  it("resolves a reply with no body and does not post it", async () => {
+    const round = replyRound();
+    round.replies[0] = { ...round.replies[0]!, body: "", triage: "answer" };
+    const { fake, github, runner, poll } = setup(round);
+    await poll();
+    expect(github.replyToThread.mock.calls.map(([c]) => c.threadId)).toEqual(["PRRT_2"]);
+    expect(github.resolveThread).toHaveBeenCalledWith({ cwd: WORKTREE, threadId: "PRRT_1" });
+    expect(fake.replyRounds.finish).toHaveBeenCalledWith("rr1", expect.objectContaining({ posted: ["reply1", "reply2"] }));
+    await runner.stop();
+  });
+
+  it("pushes and posts nothing when the PR moved since the pinned head", async () => {
+    const { fake, github, runner, poll } = setup();
+    github.prHead.mockResolvedValue("c".repeat(40));
+    await poll();
+    expect(github.pushHead).not.toHaveBeenCalled();
+    expect(github.replyToThread).not.toHaveBeenCalled();
+    expect(github.resolveThread).not.toHaveBeenCalled();
+    expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
+      wakeupId: "wk1",
+      status: "failed",
+      error: "The PR moved since aaaaaaa. Start a new answer round.",
+      posted: [],
+    });
+    await runner.stop();
+  });
+
+  it("pushes and posts nothing when the worktree moved since the drafts were saved", async () => {
+    const { fake, github, runner, poll } = setup();
+    github.head.mockResolvedValue("d".repeat(40));
+    await poll();
+    expect(github.pushHead).not.toHaveBeenCalled();
+    expect(github.replyToThread).not.toHaveBeenCalled();
+    expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
+      wakeupId: "wk1",
+      status: "failed",
+      error: "The worktree moved since the drafts were saved.",
+      posted: [],
+    });
+    await runner.stop();
+  });
+
+  it("posts nothing when the push fails, and fails the round with the error", async () => {
+    const { fake, github, runner, poll } = setup();
+    github.pushHead.mockRejectedValueOnce(new Error("git push failed: rejected: non-fast-forward"));
+    await poll();
+    expect(github.replyToThread).not.toHaveBeenCalled();
+    expect(github.resolveThread).not.toHaveBeenCalled();
+    expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
+      wakeupId: "wk1",
+      status: "failed",
+      error: "git push failed: rejected: non-fast-forward",
+      posted: [],
+    });
+    await runner.stop();
+  });
+
+  it("stops at a failed post, fails the round with the error and keeps the replies that went out", async () => {
+    const round = replyRound();
+    round.replies.push({ ...round.replies[1]!, id: "reply3", threadId: "PRRT_3", body: "Third." });
+    const { fake, github, runner, poll } = setup(round);
+    github.replyToThread.mockResolvedValueOnce().mockRejectedValueOnce(new Error("gh api failed: HTTP 502"));
+    await poll();
+    expect(github.replyToThread.mock.calls.map(([c]) => c.threadId)).toEqual(["PRRT_1", "PRRT_2"]);
+    expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
+      wakeupId: "wk1",
+      status: "failed",
+      error: "gh api failed: HTTP 502",
+      posted: ["reply1"],
+    });
+    await runner.stop();
+  });
+
+  it("sends a failed round again after its push: the PR head is the push sha, and only the unposted replies go out", async () => {
+    const round = replyRound();
+    round.replies[0] = { ...round.replies[0]!, postedAt: round.createdAt };
+    const { fake, github, runner, poll } = setup(round);
+    github.prHead.mockResolvedValue(PUSH_SHA);
+    await poll();
+    expect(github.pushHead).not.toHaveBeenCalled();
+    expect(github.replyToThread.mock.calls.map(([c]) => c.threadId)).toEqual(["PRRT_2"]);
+    expect(github.resolveThread).not.toHaveBeenCalled();
+    expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
+      wakeupId: "wk1",
+      status: "sent",
+      posted: ["reply2"],
+    });
+    await runner.stop();
+  });
+
+  it("does not post a dropped reply, and does not resolve its thread", async () => {
+    const round = replyRound();
+    round.replies[0] = { ...round.replies[0]!, dropped: true };
+    const { fake, github, runner, poll } = setup(round);
+    await poll();
+    expect(github.replyToThread.mock.calls.map(([c]) => c.threadId)).toEqual(["PRRT_2"]);
+    expect(github.resolveThread).not.toHaveBeenCalled();
+    expect(fake.replyRounds.finish).toHaveBeenCalledWith("rr1", expect.objectContaining({ status: "sent", posted: ["reply2"] }));
+    await runner.stop();
+  });
+
+  it("ends the round sent and logs the error when a failed resolve leaves no reply to send", async () => {
+    const round = replyRound();
+    round.replies = [round.replies[0]!];
+    const { fake, github, runner, logs, poll } = setup(round);
+    github.resolveThread.mockRejectedValueOnce(new Error("gh api failed: Resource not accessible"));
+    await poll();
+    expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
+      wakeupId: "wk1",
+      status: "sent",
+      posted: ["reply1"],
+    });
+    expect(logs).toContain(
+      "send the replies of round rr1: gh api failed: Resource not accessible. Each reply went out, so the round is sent.",
+    );
+    await runner.stop();
+  });
+
+  it("fails the round when a reply posted and its resolve failed while another reply is left", async () => {
+    const { fake, github, runner, poll } = setup();
+    github.resolveThread.mockRejectedValueOnce(new Error("gh api failed: HTTP 502"));
+    await poll();
+    expect(github.replyToThread).toHaveBeenCalledTimes(1);
+    expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
+      wakeupId: "wk1",
+      status: "failed",
+      error: "gh api failed: HTTP 502",
+      posted: ["reply1"],
+    });
+    await runner.stop();
+  });
+
+  it("does not post a reply two times when the end of the send fails and the next poll tries again", async () => {
+    const { fake, github, runner, logs, poll } = setup();
+    fake.replyRounds.finish.mockRejectedValueOnce(new Error("fetch failed"));
+    await poll();
+    expect(logs.some((l) => l.startsWith("send the replies of round rr1: Error: fetch failed"))).toBe(true);
+    github.prHead.mockResolvedValue(PUSH_SHA);
+    await poll();
+    expect(github.pushHead).toHaveBeenCalledTimes(1);
+    expect(github.replyToThread).toHaveBeenCalledTimes(2);
+    expect(fake.replyRounds.finish).toHaveBeenLastCalledWith("rr1", {
+      wakeupId: "wk1",
+      status: "sent",
+      posted: ["reply1", "reply2"],
+    });
+    await runner.stop();
+  });
+
+  it("is done when the API already ended the send: a lost response gives 409", async () => {
+    const { fake, runner, logs, poll } = setup();
+    fake.replyRounds.finish.mockRejectedValueOnce(new ApiRequestError(409, { error: "the send of the wakeup already ended" }));
+    await poll();
+    expect(logs).toEqual([]);
+    await runner.stop();
+  });
+
+  it("runs one send of the run at a time: a poll during a send starts no second send", async () => {
+    const { fake, github, runner } = setup();
+    const gate = deferred();
+    github.prHead.mockImplementationOnce(async () => {
+      await gate.promise;
+      return MAIN_SHA;
+    });
+    fake.wakeups.pending.mockResolvedValueOnce([send]);
+    await runner.poll();
+    fake.wakeups.pending.mockResolvedValueOnce([send]);
+    await runner.poll();
+    gate.resolve();
+    await runner.idle();
+    expect(github.prHead).toHaveBeenCalledTimes(1);
+    expect(fake.replyRounds.finish).toHaveBeenCalledTimes(1);
+    await runner.stop();
+  });
+});

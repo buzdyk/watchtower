@@ -48,6 +48,12 @@ export type GitHubPort = {
   branchPrs: (input: { cwd: string; branch: string }) => Promise<Array<PrState & { url: string; base: string }>>;
   // Sets the base branch of the PR.
   retargetPr: (input: { cwd: string; url: string; base: string }) => Promise<void>;
+  // The head commit of the PR on GitHub (headRefOid).
+  prHead: (input: { cwd: string; url: string }) => Promise<string>;
+  // Posts a reply on the review thread (PRRT_…), with GraphQL addPullRequestReviewThreadReply.
+  replyToThread: (input: { cwd: string; threadId: string; body: string }) => Promise<void>;
+  // Resolves the review thread, with GraphQL resolveReviewThread.
+  resolveThread: (input: { cwd: string; threadId: string }) => Promise<void>;
 };
 
 export type PrState = { state: "OPEN" | "CLOSED"; mergedAt: null } | { state: "MERGED"; mergedAt: string };
@@ -85,6 +91,10 @@ const FETCH_TIMEOUT_MS = 60_000;
 const PUSH_TIMEOUT_MS = 120_000;
 // The most PRs of a branch that gh pr list gives.
 const BRANCH_PRS_LIMIT = 30;
+const REPLY_MUTATION =
+  "mutation($threadId: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) { comment { id } } }";
+const RESOLVE_MUTATION =
+  "mutation($threadId: ID!) { resolveReviewThread(input: { threadId: $threadId }) { thread { isResolved } } }";
 // What gh pr view prints when the branch has no PR.
 const NO_PR = /no pull requests found/i;
 
@@ -269,6 +279,24 @@ export function createGitHub({
 
     async retargetPr({ cwd, url, base }) {
       await run("gh", ["pr", "edit", url, "--base", base], cwd);
+    },
+
+    async prHead({ cwd, url }) {
+      const out = await run("gh", ["pr", "view", url, "--json", "headRefOid"], cwd);
+      const { headRefOid } = JSON.parse(out) as { headRefOid?: unknown };
+      if (typeof headRefOid !== "string" || !/^[0-9a-f]{40}$/.test(headRefOid)) {
+        throw new Error(`gh pr view gave the head ${JSON.stringify(headRefOid)} for ${url}`);
+      }
+      return headRefOid;
+    },
+
+    // -f sends each value as a string: gh reads no file for a body that starts with @.
+    async replyToThread({ cwd, threadId, body }) {
+      await run("gh", ["api", "graphql", "-f", `query=${REPLY_MUTATION}`, "-f", `threadId=${threadId}`, "-f", `body=${body}`], cwd);
+    },
+
+    async resolveThread({ cwd, threadId }) {
+      await run("gh", ["api", "graphql", "-f", `query=${RESOLVE_MUTATION}`, "-f", `threadId=${threadId}`], cwd);
     },
 
     async openDraftPr({ cwd, branch, base, title, body }) {
