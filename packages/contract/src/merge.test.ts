@@ -14,6 +14,7 @@ const HOLD_PATHS = [
   "packages/contract/src/merge.ts",
   "packages/runner/src/gate.ts",
   "packages/runner/src/config.ts",
+  "packages/runner/src/merge-check.ts",
 ];
 
 type Finding = Review["findings"][number];
@@ -36,7 +37,7 @@ function input(over: Partial<Omit<MergeInput, "pr">> & { pr?: Partial<MergeInput
     openQuestions: 0,
     config: { autoMerge: "rules", holdPaths: HOLD_PATHS },
     ...rest,
-    pr: { base: "main", draft: false, state: "OPEN", headSha: HEAD, mergeable: true, ...pr },
+    pr: { base: "main", defaultBranch: "main", draft: false, state: "OPEN", headSha: HEAD, mergeable: true, ...pr },
   };
 }
 
@@ -50,8 +51,20 @@ describe("mergeVerdict", () => {
     expect(mergeVerdict(input({ pr: { draft: true } }))).toEqual({ decision: "hold", reasons: ["the PR is a draft"] });
   });
 
-  it("holds a PR whose base is not main", () => {
-    expect(mergeVerdict(input({ pr: { base: "release" } }))).toEqual({ decision: "hold", reasons: ["the base is release, not main"] });
+  it("holds a PR whose base is not the default branch", () => {
+    expect(mergeVerdict(input({ pr: { base: "release" } }))).toEqual({ decision: "hold", reasons: ["the base is release, not the default branch main"] });
+    expect(mergeVerdict(input({ pr: { base: "main", defaultBranch: "trunk" } }))).toEqual({
+      decision: "hold",
+      reasons: ["the base is main, not the default branch trunk"],
+    });
+  });
+
+  it("merges a PR into a default branch that is not main", () => {
+    expect(mergeVerdict(input({ pr: { base: "trunk", defaultBranch: "trunk" } }))).toEqual({ decision: "merge", reasons: [] });
+  });
+
+  it("holds when the default branch is not known", () => {
+    expect(mergeVerdict(input({ pr: { defaultBranch: "" } }))).toEqual({ decision: "hold", reasons: ["the default branch of the repo is not known"] });
   });
 
   it("holds a PR that touches a hold path, and names the files", () => {

@@ -36,8 +36,9 @@ module base {
   type WakeupReason = QuestionAnswered | ChatReply | RunnerRestarted | UsageLimit
 
   // Who answered a question. The code stores "user" for both a person and the overseer: the
-  // overseer answers through the same api. The model keeps them apart.
-  type Answerer = Nobody | ByUser | ByOverseer
+  // overseer answers through the same api. The model keeps them apart. ByRunner: only the merge check
+  // of the runner that merges a PR (pr.qnt). It answers no question and decides nothing.
+  type Answerer = Nobody | ByUser | ByOverseer | ByRunner
 
   type PrStatus = NoPr | PrOpen | PrMerged | PrClosed
 

@@ -28,6 +28,7 @@ import type {
   ExtractionStatus,
   FileThen,
   Finding,
+  Watch,
   FindingStatus,
   HintAnswer,
   IssuePr,
@@ -291,6 +292,8 @@ export const watches = pgTable(
     // marks a watch done only once. A new PR clears both.
     prMergedAt: timestamptz("pr_merged_at"),
     mergeDoneAt: timestamptz("merge_done_at"),
+    // The last verdict of the merge check of the runner on the PR (ADR 0021). A new PR clears it.
+    mergeVerdict: jsonb("merge_verdict").$type<NonNullable<Watch["mergeVerdict"]>>(),
   },
   (t) => [
     index("watches_issue_idx").on(t.issue),

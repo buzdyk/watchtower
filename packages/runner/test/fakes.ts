@@ -22,6 +22,7 @@ import type {
   IssueSyncStatus,
   MarkDraftDoc,
   MergedWatchResult,
+  PutMergeVerdict,
   RequestOptions,
   ReportCheckout,
   ReportDisk,
@@ -58,7 +59,7 @@ import type {
 } from "../src/linear.ts";
 import type { CheckoutPort } from "../src/checkout.ts";
 import { epicMember } from "../src/publish.ts";
-import type { OpenPr, PrState } from "../src/github.ts";
+import type { OpenPr, PrMergeInput, PrState } from "../src/github.ts";
 import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
@@ -181,6 +182,7 @@ export function watchWithRuns(over: Partial<WatchWithRuns> = {}): WatchWithRuns 
     prOpenedAt: null,
     prMergedAt: null,
     mergeDoneAt: null,
+    mergeVerdict: null,
     runs: [],
     suggestions: [],
     messageWaits: false,
@@ -287,8 +289,25 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
       async (_input: { cwd: string; branch: string }): Promise<Array<PrState & { url: string; base: string }>> => [],
     ),
     retargetPr: vi.fn(async (_input: { cwd: string; url: string; base: string }) => {}),
+    // An open PR that passes each row of the merge rule but the review round.
+    prMergeInput: vi.fn(
+      async (_input: { cwd: string; url: string }): Promise<PrMergeInput> => ({
+        base: "main",
+        defaultBranch: "main",
+        draft: false,
+        state: "OPEN",
+        headSha: HEAD_SHA,
+        mergeable: true,
+        checks: [{ name: "test", conclusion: "success" }],
+        files: ["packages/runner/src/runner.ts"],
+      }),
+    ),
+    mergePr: vi.fn(async (_input: { cwd: string; url: string; headSha: string }) => {}),
   };
 }
+
+// The head of the PR of fakeGitHub.
+export const HEAD_SHA = "c".repeat(40);
 
 export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
   return {
@@ -390,6 +409,8 @@ export function fakeClient() {
     },
     reviews: {
       create: vi.fn(async () => ({ ...review(), findings: [] })),
+      // Newest first, as the API gives them.
+      list: vi.fn(async (_params?: { repo?: string; pr?: number }): Promise<Review[]> => []),
       get: vi.fn(async () => review()),
       addFinding: vi.fn(async () => review().findings[0]!),
       // The real API closes only a round that meets the close rule: the blocking finding is accepted.
@@ -464,7 +485,7 @@ export function fakeClient() {
       list: vi.fn(async (_params?: { issue?: string; issues?: string[] }): Promise<Watch[]> => []),
       // A new watch on the issue, with its first run queued.
       create: vi.fn(async (input: { issue?: string | null; kind?: string }) => ({
-        watch: { id: `w-${input.issue}`, issue: input.issue ?? null, createdAt: now, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null },
+        watch: { id: `w-${input.issue}`, issue: input.issue ?? null, createdAt: now, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null },
         run: run({ id: `run-${input.issue}`, watchId: `w-${input.issue}`, issue: input.issue ?? null, kind: "implementation", status: "queued" }),
       })),
       // The rule of the API: a URL that is not a GitHub pull request URL fails, as the 400 of the route does.
@@ -478,6 +499,7 @@ export function fakeClient() {
         prOpenedAt: SetWatchPr.parse(input).openedAt ?? now,
         prMergedAt: null,
         mergeDoneAt: null,
+        mergeVerdict: null,
       })),
       // A merge that passes the checks of Mark done.
       merged: vi.fn(
@@ -491,12 +513,25 @@ export function fakeClient() {
             prOpenedAt: now,
             prMergedAt: input.mergedAt,
             mergeDoneAt: now,
+            mergeVerdict: null,
           },
           blocked: null,
         }),
       ),
+      // The API stores the verdict with the time now: prUrl is the PR of the watch.
+      mergeVerdict: vi.fn(async (id: string, { prUrl, ...verdict }: PutMergeVerdict): Promise<Watch> => ({
+        id,
+        issue: "WT-12",
+        createdAt: now,
+        doneAt: null,
+        prUrl,
+        prOpenedAt: now,
+        prMergedAt: null,
+        mergeDoneAt: null,
+        mergeVerdict: { ...verdict, at: now },
+      })),
       // The user ends the watch.
-      done: vi.fn(async (id: string) => ({ id, issue: "WT-12", createdAt: now, doneAt: now, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null })),
+      done: vi.fn(async (id: string) => ({ id, issue: "WT-12", createdAt: now, doneAt: now, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null })),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
       extractions: vi.fn(async (_watchId: string): Promise<Extraction[]> => []),
       // Newest first.
