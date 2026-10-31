@@ -285,14 +285,17 @@ describe("createGitHub", () => {
     expect(exec).toHaveBeenCalledWith("gh", ["pr", "edit", url, "--base", "main"], { cwd: "/repo", env });
   });
 
-  it("reads the head of a PR with gh pr view --json headRefOid", async () => {
+  it("reads the head and the state of a PR with gh pr view --json headRefOid,state", async () => {
     const url = "https://github.com/o/r/pull/4";
     const head = "a".repeat(40);
-    const { exec, github } = setup({ stdout: JSON.stringify({ headRefOid: head }) });
-    expect(await github.prHead({ cwd: "/wt", url })).toBe(head);
-    expect(exec).toHaveBeenCalledWith("gh", ["pr", "view", url, "--json", "headRefOid"], { cwd: "/wt", env, timeout: 60_000 });
-    await expect(setup({ stdout: "{}" }).github.prHead({ cwd: "/wt", url })).rejects.toThrow(
+    const { exec, github } = setup({ stdout: JSON.stringify({ headRefOid: head, state: "MERGED" }) });
+    expect(await github.prHead({ cwd: "/wt", url })).toEqual({ head, state: "MERGED" });
+    expect(exec).toHaveBeenCalledWith("gh", ["pr", "view", url, "--json", "headRefOid,state"], { cwd: "/wt", env, timeout: 60_000 });
+    await expect(setup({ stdout: JSON.stringify({ state: "OPEN" }) }).github.prHead({ cwd: "/wt", url })).rejects.toThrow(
       `gh pr view gave the head undefined for ${url}`,
+    );
+    await expect(setup({ stdout: JSON.stringify({ headRefOid: head }) }).github.prHead({ cwd: "/wt", url })).rejects.toThrow(
+      `gh pr view gave the state undefined for ${url}`,
     );
   });
 

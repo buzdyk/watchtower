@@ -27,7 +27,7 @@ const send = wakeup({ id: "wk1", reason: "send-replies", refId: "rr1" });
 function setup(round: ReplyRound = replyRound()) {
   const { fake, client } = fakeClient();
   const github = fakeGitHub();
-  github.prHead.mockResolvedValue(round.headSha);
+  github.prHead.mockResolvedValue({ head: round.headSha, state: "OPEN" });
   github.head.mockImplementation(async ({ ref }) => (ref === "HEAD" ? round.pushSha : MAIN_SHA));
   fake.runs.get.mockResolvedValue(run({ kind: "answer", status: "done", worktree: WORKTREE, branch: BRANCH }));
   fake.watches.replyRounds.mockResolvedValue([round]);
@@ -96,7 +96,7 @@ describe("send-replies", () => {
 
   it("pushes and posts nothing when the PR moved since the pinned head", async () => {
     const { fake, github, runner, poll } = setup();
-    github.prHead.mockResolvedValue("c".repeat(40));
+    github.prHead.mockResolvedValue({ head: "c".repeat(40), state: "OPEN" });
     await poll();
     expect(github.pushHead).not.toHaveBeenCalled();
     expect(github.replyToThread).not.toHaveBeenCalled();
@@ -105,6 +105,25 @@ describe("send-replies", () => {
       wakeupId: "wk1",
       status: "failed",
       error: "The PR moved since aaaaaaa. Start a new answer round.",
+      posted: [],
+    });
+    await runner.stop();
+  });
+
+  it.each([
+    ["MERGED", "merged"],
+    ["CLOSED", "closed"],
+  ] as const)("pushes and posts nothing when the PR is %s, and fails the round", async (state, told) => {
+    const { fake, github, runner, poll } = setup();
+    github.prHead.mockResolvedValue({ head: MAIN_SHA, state });
+    await poll();
+    expect(github.pushHead).not.toHaveBeenCalled();
+    expect(github.replyToThread).not.toHaveBeenCalled();
+    expect(github.resolveThread).not.toHaveBeenCalled();
+    expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
+      wakeupId: "wk1",
+      status: "failed",
+      error: `The PR is ${told}. The replies are not sent.`,
       posted: [],
     });
     await runner.stop();
@@ -160,7 +179,7 @@ describe("send-replies", () => {
     const round = replyRound();
     round.replies[0] = { ...round.replies[0]!, postedAt: round.createdAt };
     const { fake, github, runner, poll } = setup(round);
-    github.prHead.mockResolvedValue(PUSH_SHA);
+    github.prHead.mockResolvedValue({ head: PUSH_SHA, state: "OPEN" });
     await poll();
     expect(github.pushHead).not.toHaveBeenCalled();
     expect(github.replyToThread.mock.calls.map(([c]) => c.threadId)).toEqual(["PRRT_2"]);
@@ -225,7 +244,7 @@ describe("send-replies", () => {
     const again = replyRound();
     again.replies[0] = { ...again.replies[0]!, postedAt: again.createdAt };
     fake.watches.replyRounds.mockResolvedValue([again]);
-    github.prHead.mockResolvedValue(PUSH_SHA);
+    github.prHead.mockResolvedValue({ head: PUSH_SHA, state: "OPEN" });
     fake.wakeups.pending.mockResolvedValueOnce([{ ...send, id: "wk2" }]);
     await runner.poll();
     await runner.idle();
@@ -266,7 +285,7 @@ describe("send-replies", () => {
     fake.replyRounds.finish.mockRejectedValueOnce(new Error("fetch failed"));
     await poll();
     expect(logs.some((l) => l.startsWith("send the replies of round rr1: Error: fetch failed"))).toBe(true);
-    github.prHead.mockResolvedValue(PUSH_SHA);
+    github.prHead.mockResolvedValue({ head: PUSH_SHA, state: "OPEN" });
     await poll();
     expect(github.pushHead).toHaveBeenCalledTimes(1);
     expect(github.replyToThread).toHaveBeenCalledTimes(2);
@@ -291,7 +310,7 @@ describe("send-replies", () => {
     const gate = deferred();
     github.prHead.mockImplementationOnce(async () => {
       await gate.promise;
-      return MAIN_SHA;
+      return { head: MAIN_SHA, state: "OPEN" };
     });
     fake.wakeups.pending.mockResolvedValueOnce([send]);
     await runner.poll();

@@ -290,7 +290,10 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
       async (_input: { cwd: string; branch: string }): Promise<Array<PrState & { url: string; base: string }>> => [],
     ),
     retargetPr: vi.fn(async (_input: { cwd: string; url: string; base: string }) => {}),
-    prHead: vi.fn(async (_input: { cwd: string; url: string }): Promise<string> => MAIN_SHA),
+    prHead: vi.fn(async (_input: { cwd: string; url: string }): Promise<{ head: string; state: PrState["state"] }> => ({
+      head: MAIN_SHA,
+      state: "OPEN",
+    })),
     replyToThread: vi.fn(async (_input: { cwd: string; threadId: string; body: string }) => {}),
     resolveThread: vi.fn(async (_input: { cwd: string; threadId: string }) => {}),
   };

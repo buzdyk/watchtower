@@ -962,10 +962,10 @@ export function createRunner({
     return true;
   }
 
-  // Sends the reply round of a send-replies wakeup, with no model call (ADR 0021). The PR head must be the pinned head
-  // or the push sha, and the worktree HEAD must be the push sha. The runner pushes the push sha, posts each reply that
-  // is not posted, and resolves each thread with resolve. A failed check or push posts nothing. A failed post or
-  // resolve fails the round, and the posted replies stay posted. With no reply left, the round is sent.
+  // Sends the reply round of a send-replies wakeup, with no model call (ADR 0021). The PR must be open, its head must be
+  // the pinned head or the push sha, and the worktree HEAD must be the push sha. The runner pushes the push sha, posts
+  // each reply that is not posted, and resolves each thread with resolve. A failed check or push posts nothing. A
+  // failed post or resolve fails the round, and the posted replies stay posted. With no reply left, the round is sent.
   async function sendReplies(wakeup: Wakeup): Promise<Outcome> {
     const r = await client.runs.get(wakeup.runId);
     const round = (await client.watches.replyRounds(r.watchId)).find((x) => x.id === wakeup.refId);
@@ -996,7 +996,10 @@ export function createRunner({
     const cwd = r.worktree;
     let prHead: string;
     try {
-      prHead = await github.prHead({ cwd, url: `https://github.com/${round.repo}/pull/${round.pr}` });
+      const pr = await github.prHead({ cwd, url: `https://github.com/${round.repo}/pull/${round.pr}` });
+      // A push for a merged or closed PR moves its branch or makes it again, and the replies go on a closed PR.
+      if (pr.state !== "OPEN") return finish(`The PR is ${pr.state.toLowerCase()}. The replies are not sent.`);
+      prHead = pr.head;
       // After a push of an earlier send, the PR head is the push sha.
       if (prHead !== round.headSha && prHead !== round.pushSha) {
         return finish(`The PR moved since ${round.headSha.slice(0, 7)}. Start a new answer round.`);

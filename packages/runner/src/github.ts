@@ -49,8 +49,8 @@ export type GitHubPort = {
   branchPrs: (input: { cwd: string; branch: string }) => Promise<Array<PrState & { url: string; base: string }>>;
   // Sets the base branch of the PR.
   retargetPr: (input: { cwd: string; url: string; base: string }) => Promise<void>;
-  // The head commit of the PR on GitHub (headRefOid).
-  prHead: (input: { cwd: string; url: string }) => Promise<string>;
+  // The head commit of the PR on GitHub (headRefOid), and the state of the PR.
+  prHead: (input: { cwd: string; url: string }) => Promise<{ head: string; state: PrState["state"] }>;
   // Posts a reply on the review thread (PRRT_…), with GraphQL addPullRequestReviewThreadReply.
   replyToThread: (input: { cwd: string; threadId: string; body: string }) => Promise<void>;
   // Resolves the review thread, with GraphQL resolveReviewThread.
@@ -284,12 +284,15 @@ export function createGitHub({
 
     async prHead({ cwd, url }) {
       // A time limit, as in a fetch: a send waits for gh, and holds the run.
-      const out = await run("gh", ["pr", "view", url, "--json", "headRefOid"], cwd, { timeout: FETCH_TIMEOUT_MS });
-      const { headRefOid } = JSON.parse(out) as { headRefOid?: unknown };
+      const out = await run("gh", ["pr", "view", url, "--json", "headRefOid,state"], cwd, { timeout: FETCH_TIMEOUT_MS });
+      const { headRefOid, state } = JSON.parse(out) as { headRefOid?: unknown; state?: unknown };
       if (typeof headRefOid !== "string" || !/^[0-9a-f]{40}$/.test(headRefOid)) {
         throw new Error(`gh pr view gave the head ${JSON.stringify(headRefOid)} for ${url}`);
       }
-      return headRefOid;
+      if (state !== "OPEN" && state !== "CLOSED" && state !== "MERGED") {
+        throw new Error(`gh pr view gave the state ${JSON.stringify(state)} for ${url}`);
+      }
+      return { head: headRefOid, state };
     },
 
     // -f sends each value as a string: gh reads no file for a body that starts with @.
