@@ -223,7 +223,7 @@ export function createToolset({
     ),
     tool(
       "get_review",
-      "Get a review round with its findings and their answers.",
+      "Get a review round: its findings with their status, answers and verdicts, and coversSha, the PR head that the closed round covers.",
       { reviewId: Id },
       ({ reviewId }) => run(() => client.reviews.get(reviewId)),
     ),
@@ -250,7 +250,7 @@ export function createToolset({
     ),
     tool(
       "close_review",
-      "Close your review round at the full sha of the PR head that it covers. Each blocking finding must be accepted, and each non-blocking finding answered or accepted. A new answer or verdict opens the round again.",
+      "Close your review round at the full sha of the PR head that it covers. Each blocking finding must be accepted, and each non-blocking finding answered or accepted. A new finding, answer or verdict opens the round again.",
       { reviewId: Id, ...closeShape },
       ({ reviewId, ...args }) =>
         call(CloseReview, { ...args, authorRunId: runId }, async (input) => {

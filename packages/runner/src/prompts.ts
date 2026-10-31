@@ -1,4 +1,4 @@
-import type { Client, Finding, OpsAction, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
+import type { Client, Finding, FindingAnswer, OpsAction, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
 import { DISK_PATHS } from "./disk.ts";
 import type { LinearIssue } from "./linear.ts";
 
@@ -319,29 +319,45 @@ function chosenOption(q: Question): string {
   return option ? `${option.key} (${option.label})` : "none";
 }
 
+// The review-answered prompt: the wakeup comes on the first answer of the last finding. A finding with the status
+// answered waits for a verdict of the reviewer.
 function reviewPrompt(r: Review): string {
+  const waits = r.findings.filter((f) => f.status === "answered").map((f) => f.label);
   return [
-    `Every finding of review ${r.id} on ${r.repo}#${r.pr} at ${r.headSha} has an answer. Continue the work.`,
+    [
+      `The findings of review ${r.id} on ${r.repo}#${r.pr} at ${r.headSha} have answers.`,
+      waits.length ? `These findings wait for your verdict: ${waits.join(", ")}.` : "No finding waits for your verdict.",
+      "Continue the work.",
+    ].join(" "),
     ...r.findings.map(findingText),
   ].join("\n\n");
 }
 
+// The answers and the verdicts of the finding, oldest first. The sort is stable: at the same time, the answer
+// comes first.
 function findingText(f: Finding): string {
   const where = f.endLine ? `${f.path}:${f.line}-${f.endLine}` : `${f.path}:${f.line}`;
   const lines = [
-    `${f.label} (${f.severity}) ${where}`,
+    `${f.label} (${f.severity}, ${f.status}) ${where}`,
     `Scenario: ${f.scenario}`,
     `Fix: ${f.fix}`,
   ];
-  for (const a of f.answers) {
-    const refs = [
-      a.fixedIn && `fixed in ${a.fixedIn}`,
-      a.pinningTest && `pinning test ${a.pinningTest}`,
-      a.linkedIssue && `filed as ${a.linkedIssue}`,
-    ].filter(Boolean);
-    lines.push(`Answer (${a.triage}): ${a.body}${refs.length ? ` [${refs.join(", ")}]` : ""}`);
-  }
+  const entries = [
+    ...f.answers.map((a) => ({ at: a.createdAt, text: answerLine(a) })),
+    ...f.verdicts.map((v) => ({ at: v.createdAt, text: `Verdict (${v.verdict}): ${v.body}` })),
+  ];
+  entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  lines.push(...entries.map((e) => e.text));
   return lines.join("\n");
+}
+
+function answerLine(a: FindingAnswer): string {
+  const refs = [
+    a.fixedIn && `fixed in ${a.fixedIn}`,
+    a.pinningTest && `pinning test ${a.pinningTest}`,
+    a.linkedIssue && `filed as ${a.linkedIssue}`,
+  ].filter(Boolean);
+  return `Answer (${a.triage}): ${a.body}${refs.length ? ` [${refs.join(", ")}]` : ""}`;
 }
 
 // The system prompt of the ops agent (ADR 0017). It replaces the prompt of Claude Code: the agent has only the

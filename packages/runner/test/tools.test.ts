@@ -1,4 +1,4 @@
-import { ApiRequestError } from "@watchtower/contract";
+import { ApiRequestError, Finding, Review } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { prTitle } from "../src/issue-tools.ts";
 import { createToolset } from "../src/tools.ts";
@@ -252,6 +252,24 @@ describe("watchtower tools", () => {
     const closed = await call("close_review", { reviewId: "r1", coversSha: sha, authorRunId: "evil" });
     expect(fake.reviews.close).toHaveBeenCalledWith("r1", { coversSha: sha, authorRunId: "run1" });
     expect(JSON.parse(text(closed))).toEqual({ reviewId: "r1", coversSha: sha });
+  });
+
+  // The fake gives what the real API gives: a verdict from the input, and a closed round that meets the close rule.
+  it("the fake verdict and close results parse, and the closed fake round meets the close rule", async () => {
+    const { fake } = setup();
+    const sha = "a".repeat(40);
+    const input = { verdict: "disputed" as const, body: "Not fixed.", authorRunId: "run2" };
+    const finding = Finding.parse(await fake.findings.verdict("f1", input));
+    expect(finding.status).toBe("open");
+    expect(finding.verdicts).toEqual([expect.objectContaining({ findingId: "f1", ...input })]);
+
+    const closed = Review.parse(await fake.reviews.close("r1", { coversSha: sha, authorRunId: "run2" }));
+    expect(closed.coversSha).toBe(sha);
+    for (const f of closed.findings) {
+      expect(f.status === "accepted" || (f.severity === "non-blocking" && f.status === "answered")).toBe(true);
+      if (f.status === "accepted") expect(f.verdicts.at(-1)?.verdict).toBe("accepted");
+    }
+    expect(closed.findings.some((f) => f.severity === "blocking")).toBe(true);
   });
 
   it("resolve_finding and close_review reject a bad verdict and a short sha before the API", async () => {

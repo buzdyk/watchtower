@@ -10,6 +10,8 @@ import type {
   Extraction,
   ExtractionHint,
   FailPublish,
+  Finding,
+  FindingVerdict,
   FinishPublish,
   InProgressWatch,
   Issue,
@@ -83,6 +85,12 @@ export function question(over: Partial<Question> = {}): Question {
     createdAt: now,
     ...over,
   };
+}
+
+type VerdictInput = { verdict: FindingVerdict["verdict"]; body: string; authorRunId: string };
+
+export function verdictOf(findingId: string, input: VerdictInput): FindingVerdict {
+  return { id: `v-${findingId}`, findingId, ...input, createdAt: now };
 }
 
 export function review(): Review {
@@ -376,11 +384,26 @@ export function fakeClient() {
       create: vi.fn(async () => ({ ...review(), findings: [] })),
       get: vi.fn(async () => review()),
       addFinding: vi.fn(async () => review().findings[0]!),
-      close: vi.fn(async (_id: string, input: { coversSha: string }) => ({ ...review(), coversSha: input.coversSha })),
+      // The real API closes only a round that meets the close rule: the blocking finding is accepted.
+      close: vi.fn(async (_id: string, input: { coversSha: string; authorRunId: string }): Promise<Review> => {
+        const r = review();
+        const findings = r.findings.map((f) => ({
+          ...f,
+          status: "accepted" as const,
+          verdicts: [verdictOf(f.id, { verdict: "accepted", body: "Holds.", authorRunId: input.authorRunId })],
+        }));
+        return { ...r, findings, coversSha: input.coversSha };
+      }),
     },
     findings: {
       answer: vi.fn(async () => review().findings[0]!),
-      verdict: vi.fn(async () => ({ ...review().findings[0]!, status: "accepted" as const })),
+      // A disputed finding is open again, as in the API.
+      verdict: vi.fn(async (id: string, input: VerdictInput): Promise<Finding> => ({
+        ...review().findings[0]!,
+        id,
+        status: input.verdict === "accepted" ? "accepted" : "open",
+        verdicts: [verdictOf(id, input)],
+      })),
     },
     runs: {
       list: vi.fn(async (_params?: { issue?: string; status?: string }): Promise<Run[]> => []),

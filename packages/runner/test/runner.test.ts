@@ -778,7 +778,7 @@ describe("wakeups", () => {
     expect(fake.reviews.get).toHaveBeenCalledWith("r1");
     const prompt = calls[0]!.prompt;
     expect(prompt).toContain(`${review().repo}#7`);
-    expect(prompt).toContain("B1 (blocking) src/a.ts:3");
+    expect(prompt).toContain("B1 (blocking, answered) src/a.ts:3");
     expect(prompt).toContain("Answer (fix): Guarded. [fixed in def5678, pinning test test/a.test.ts]");
   });
 
