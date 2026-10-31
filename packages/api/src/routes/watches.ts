@@ -10,6 +10,7 @@ import {
   DEV_STATUSES,
   DONE_WAITS,
   MergedWatch,
+  PutMergeVerdict,
   SetWatchPr,
   StartWatchRun,
   Watch,
@@ -342,14 +343,14 @@ async function linkIssue(store: Store, id: string, issue: string): Promise<Watch
   return linked!;
 }
 
-// The PR of the watch. A new URL replaces the PR and its time. A new PR also clears prMergedAt and mergeDoneAt:
+// The PR of the watch. A new URL replaces the PR and its time. A new PR also clears prMergedAt, mergeDoneAt and mergeVerdict:
 // the merge of the new PR can end the watch. A new URL of the same PR (samePr), for example after a rename of
 // the repo, keeps them. The same URL again writes nothing. A done watch takes it too: the PR is a record of the
 // watch, and starts no run. The time is openedAt when the caller gives it, else the time of the call.
 async function setPr(store: Store, id: string, prUrl: string, openedAt?: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.prUrl === prUrl) return watch;
-  const merge = watch.prUrl && samePr(watch.prUrl, prUrl) ? {} : { prMergedAt: null, mergeDoneAt: null };
+  const merge = watch.prUrl && samePr(watch.prUrl, prUrl) ? {} : { prMergedAt: null, mergeDoneAt: null, mergeVerdict: null };
   const [row] = await store
     .update(watches)
     .set({ prUrl, prOpenedAt: openedAt ?? now(), ...merge })
@@ -454,6 +455,21 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       const { prUrl, mergedAt } = await readBody(c, MergedWatch);
       const result = await db.write((tx) => markMerged(tx, c.req.param("id"), prUrl, mergedAt));
       return c.json(result satisfies MergedWatchResult);
+    })
+    // The runner stores the verdict of its merge check (ADR 0021). The API sets its time. Each call writes: the
+    // runner sends only a verdict that is not the stored one.
+    .put("/:id/merge-verdict", async (c) => {
+      const input = await readBody(c, PutMergeVerdict);
+      const watch = await db.write(async (tx) => {
+        const before = await requireWatch(tx, c.req.param("id"));
+        const [row] = await tx
+          .update(watches)
+          .set({ mergeVerdict: { ...input, at: now() } })
+          .where(eq(watches.id, before.id))
+          .returning(fields(watches));
+        return row!;
+      });
+      return c.json(watch satisfies Watch);
     })
     .post("/:id/reopen", async (c) => {
       const watch = await db.write((tx) => reopen(tx, c.req.param("id")));

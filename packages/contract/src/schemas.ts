@@ -512,6 +512,9 @@ export const CreateSuggestion = SuggestIssues.extend({
 
 // --- Watches -----------------------------------------------------------------
 
+// The decision of the merge rule (mergeVerdict in merge.ts).
+export const MergeDecision = z.enum(["merge", "wait", "hold"]);
+
 // A watch holds all the work on one topic or ticket: its chat, its runs and its extractions.
 // It can link to one Linear issue, or to none.
 export const Watch = z.object({
@@ -531,6 +534,18 @@ export const Watch = z.object({
   // When the merge of the PR marked the watch done. The merge marks a watch done only once: a reopen keeps
   // this time, so a watch that the user reopens stays open. A new PR sets it back to null.
   mergeDoneAt: Timestamp.nullable(),
+  // The last verdict of the merge rule on the open PR of the watch (ADR 0021), and the PR head that it read.
+  // The merge check of the runner writes it. Null until the first check. A new PR sets it back to null.
+  mergeVerdict: z
+    .object({ decision: MergeDecision, reasons: z.array(z.string()), headSha: Sha, at: Timestamp })
+    .nullable(),
+});
+
+// The body of PUT /watches/:id/merge-verdict: the runner stores the verdict of its merge check. The API sets at.
+export const PutMergeVerdict = z.object({
+  decision: MergeDecision,
+  reasons: z.array(z.string().min(1)),
+  headSha: Sha,
 });
 
 // --- Runs --------------------------------------------------------------------
@@ -1586,6 +1601,8 @@ export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
 export type InProgressWatch = z.infer<typeof InProgressWatch>;
 export type DoneWatch = z.infer<typeof DoneWatch>;
 export type StartedWatch = z.infer<typeof StartedWatch>;
+export type MergeDecision = z.infer<typeof MergeDecision>;
+export type PutMergeVerdict = z.input<typeof PutMergeVerdict>;
 export type MergedWatch = z.input<typeof MergedWatch>;
 export type MergedWatchResult = z.infer<typeof MergedWatchResult>;
 export type ChatBefore = z.infer<typeof ChatBefore>;

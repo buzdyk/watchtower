@@ -206,6 +206,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // prUrl is not the PR of the watch, the call writes nothing.
       merged: (watchId: string, input: s.MergedWatch) =>
         call("POST", `/watches/${id(watchId)}/merged`, s.MergedWatchResult, input),
+      // The runner stores the verdict of its merge check on the watch. The API sets its time.
+      mergeVerdict: (watchId: string, input: s.PutMergeVerdict) =>
+        call("PUT", `/watches/${id(watchId)}/merge-verdict`, s.Watch, input),
       // A new run in the watch. 409 when the watch is done or has an active run, and for an implementation
       // run when the watch has no issue or its issue is not in Todo or In Progress. 400 when the
       // watch is an ops watch.

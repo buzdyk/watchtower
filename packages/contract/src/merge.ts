@@ -1,4 +1,4 @@
-import type { Review } from "./schemas.ts";
+import type { MergeDecision, Review } from "./schemas.ts";
 
 // The merge rule (ADR 0021): one pure function that decides merge, wait or hold for a PR from structured data. It
 // does no I/O. The runner gathers the input.
@@ -10,8 +10,15 @@ export type CheckConclusion = "success" | "neutral" | "skipped" | "failure" | "c
 // config.autoMerge: a value that is not known-good holds or waits. The api parses round with zod.
 export type MergeInput = {
   // mergeable null: GitHub still computes it. The merge call passes sha: pr.headSha, so a push after the
-  // verdict fails the merge.
-  pr: { base: string; draft: boolean; state: "OPEN" | "CLOSED" | "MERGED"; headSha: string; mergeable: boolean | null };
+  // verdict fails the merge. defaultBranch: the default branch of the repo, the only base that merges.
+  pr: {
+    base: string;
+    defaultBranch: string;
+    draft: boolean;
+    state: "OPEN" | "CLOSED" | "MERGED";
+    headSha: string;
+    mergeable: boolean | null;
+  };
   // The checks of pr.headSha only, the newest run of each name.
   checks: Array<{ name: string; conclusion: CheckConclusion }>;
   // The newest round of the PR.
@@ -24,7 +31,6 @@ export type MergeInput = {
   config: { autoMerge: "never" | "rules"; holdPaths: string[] };
 };
 
-export type MergeDecision = "merge" | "wait" | "hold";
 export type MergeVerdict = { decision: MergeDecision; reasons: string[] };
 
 const PASSED: readonly CheckConclusion[] = ["success", "neutral", "skipped"];
@@ -59,7 +65,9 @@ export function mergeVerdict({ pr, checks, round, files, openQuestions, config }
   else if (pr.state !== "OPEN") holds.push(`the PR state is ${String(pr.state)}, not OPEN`);
   if (pr.draft === true) holds.push("the PR is a draft");
   else if (pr.draft !== false) holds.push(`the PR draft flag is ${String(pr.draft)}, not false`);
-  if (pr.base !== "main") holds.push(`the base is ${pr.base}, not main`);
+  // A default branch that is not known matches no base.
+  if (typeof pr.defaultBranch !== "string" || !pr.defaultBranch) holds.push("the default branch of the repo is not known");
+  else if (pr.base !== pr.defaultBranch) holds.push(`the base is ${pr.base}, not the default branch ${pr.defaultBranch}`);
 
   // A PR with no files, or files that are not a list of paths, can hide a hold path: the rule holds it.
   if (!Array.isArray(files) || !files.every((file) => typeof file === "string")) holds.push(`the files of the PR are not known: ${String(files)}`);
