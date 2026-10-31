@@ -261,13 +261,20 @@ describe("the merge check", () => {
     expect(github.mergePr).not.toHaveBeenCalled();
   });
 
-  it("writes nothing for a PR that GitHub says closed: the check covers an open PR only", async () => {
-    const { fake, github, runner, lines } = setup([watchRow()]);
+  it("stores a hold for a PR that GitHub says closed, one time, and merges nothing", async () => {
+    const stored = { decision: "wait" as const, reasons: ["checks pending: test"], headSha: HEAD_SHA, at };
+    const { fake, github, runner, lines, later } = setup([watchRow({ mergeVerdict: stored })]);
     github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), state: "CLOSED" });
     await runner.checkMergeVerdicts();
-    expect(fake.watches.mergeVerdict).not.toHaveBeenCalled();
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { prUrl, decision: "hold", reasons: ["the PR is closed"], headSha: HEAD_SHA });
     expect(github.mergePr).not.toHaveBeenCalled();
-    expect(lines).toEqual([]);
+    expect(lines).toEqual(["merge verdict WT-12: hold at ccccccc: the PR is closed"]);
+    // The stored verdict is the hold: the next check writes nothing.
+    fake.inProgress.list.mockResolvedValue([watchRow({ mergeVerdict: { decision: "hold", reasons: ["the PR is closed"], headSha: HEAD_SHA, at } })]);
+    later();
+    await runner.checkMergeVerdicts();
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledTimes(1);
+    expect(github.mergePr).not.toHaveBeenCalled();
   });
 
   it("logs a failed read from GitHub or the API once, and keeps the stored verdict", async () => {

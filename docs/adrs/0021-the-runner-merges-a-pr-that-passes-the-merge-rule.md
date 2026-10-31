@@ -34,9 +34,10 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
 - The rule holds on a value of the PR or of `auto_merge` that is not known, and waits on a
   count of open questions that is not known.
 - The merge check of the runner process (`packages/runner/src/merge-check.ts`) gathers the input
-  of the rule for each open watch with an open PR and no active run, and stores the verdict on
-  the watch. It merges a PR when the rule gives `merge`, only at the head that it read. It uses
-  its own GitHub token. A failed merge stores a hold with the error.
+  of the rule for each open watch with a PR that is not merged and no active run, and stores the
+  verdict on the watch. A closed PR gets a hold. It merges a PR when the rule gives `merge`,
+  only at the head that it read. It uses its own GitHub token. A failed merge stores a hold
+  with the error.
 - Agents never merge. No runner tool merges, and no run gets a merge tool.
 - `watchtower.yaml` sets the rule:
   - `auto_merge`: `never` or `rules`. The default is `never`. With `never`, the rule holds

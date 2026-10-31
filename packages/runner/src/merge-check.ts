@@ -3,9 +3,10 @@ import type { AutoMerge } from "./config.ts";
 import { type GitHubPort, HeadMovedError, type PrMergeInput } from "./github.ts";
 import { ACTIVE } from "./order.ts";
 
-// The merge check (ADR 0021): for each open watch with an open PR and no active run, the runner gathers the input of
-// the merge rule, stores the verdict on the watch and merges on merge. Agents never merge: only this check calls
-// mergePr, with the token of the runner process. The merged-PR check then ends the watch (ADR 0016).
+// The merge check (ADR 0021): for each open watch with a PR that is not merged and no active run, the runner gathers
+// the input of the merge rule, stores the verdict on the watch and merges on merge. A closed PR gets a hold. Agents
+// never merge: only this check calls mergePr, with the token of the runner process. The merged-PR check then ends
+// the watch (ADR 0016).
 export function createMergeCheck({
   client,
   github,
@@ -56,9 +57,9 @@ export function createMergeCheck({
   // The line to log when the check of the watch failed, else null. A failed read keeps the stored verdict.
   async function checkWatch(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
     const pr = await github.prMergeInput({ cwd: root, url: prUrl });
-    // The check covers an open PR only. A merged PR, by this check or by a person: the merged-PR check ends the watch.
-    // A closed PR keeps its stored verdict.
-    if (pr.state !== "OPEN") return null;
+    // The check covers a PR that is not merged. A merged PR, by this check or by a person: the merged-PR check ends
+    // the watch. The rule holds a closed PR, so its verdict is the hold one time, and then the same verdict.
+    if (pr.state === "MERGED") return null;
     if (failedMerges.get(w.id)?.headSha !== pr.headSha) failedMerges.delete(w.id);
     const failed = failedMerges.get(w.id);
     const verdict = failed ? { decision: "hold" as const, reasons: [failed.reason] } : await ruleVerdict(w, prUrl, pr);
