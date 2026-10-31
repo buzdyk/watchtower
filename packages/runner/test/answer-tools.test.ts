@@ -72,6 +72,16 @@ describe("answer tools", () => {
     expect(client.runs.saveReplyRound).not.toHaveBeenCalled();
   });
 
+  it("save_replies gives a tool error and saves nothing when the worktree has uncommitted changes", async () => {
+    const { client, github, call, text } = setup();
+    github.uncommitted.mockResolvedValueOnce([" M packages/runner/src/gate.ts"]);
+    const res = await call("save_replies", { headSha, replies: [reply()] });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("uncommitted changes:  M packages/runner/src/gate.ts. Commit them on the current branch");
+    expect(github.uncommitted).toHaveBeenCalledWith({ cwd: worktree });
+    expect(client.runs.saveReplyRound).not.toHaveBeenCalled();
+  });
+
   it("save_replies gives the error of the API as a tool error", async () => {
     const { client, call, text } = setup();
     client.runs.saveReplyRound.mockRejectedValueOnce(new Error("a newer run of the watch has a reply round"));
