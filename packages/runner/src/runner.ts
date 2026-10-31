@@ -20,6 +20,7 @@ import {
   type Question,
   type ReportDisk,
   type Run,
+  type ScopingDraft,
   RunKind,
   RUN_IS_RUNNING,
   WAKEUP_NOT_PENDING,
@@ -33,7 +34,7 @@ import {
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, failure, toReport } from "./checkout.ts";
-import { DEFAULT_CONFIG, type HandoffAfterDev, type MergeMain } from "./config.ts";
+import { DEFAULT_CONFIG, type DevAfterScoping, type HandoffAfterDev, type MergeMain } from "./config.ts";
 import { contractReader } from "./contract-check.ts";
 import { DOCKER_DISK, type DiskPort, formatGib, lowDisks, PRUNE_COOLDOWN_MS } from "./disk.ts";
 import type { ChangeStream } from "./events.ts";
@@ -46,7 +47,7 @@ import { HAND_BACK } from "./issue-tools.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import type { ExecResult } from "./ops.ts";
-import { changedIssues, changedSection, epicMember, PublishError, publishDraft, readEpic } from "./publish.ts";
+import { changedIssues, changedSection, epicMember, PublishError, publishDraft, publishedIssues, readEpic } from "./publish.ts";
 import {
   answersPrompt,
   chatPrompt,
@@ -129,6 +130,9 @@ export type RunnerDeps = {
   // Whether the runner queues a handoff run when an implementation or merge run ends done with a PR: handoff_after_dev
   // of watchtower.yaml (HandoffAfterDev in config.ts).
   handoffAfterDev?: HandoffAfterDev;
+  // Whether the runner queues a dev run for each published issue in Todo when a publish ends a scoping run done:
+  // dev_after_scoping of watchtower.yaml (DevAfterScoping in config.ts).
+  devAfterScoping?: DevAfterScoping;
   // The time in milliseconds, as Date.now gives it.
   now?: () => number;
   log?: (message: string) => void;
@@ -349,6 +353,7 @@ export function createRunner({
   maxMergeRuns = 2,
   mergeMain = DEFAULT_CONFIG.mergeMain,
   handoffAfterDev = DEFAULT_CONFIG.handoffAfterDev,
+  devAfterScoping = DEFAULT_CONFIG.devAfterScoping,
   now = Date.now,
   log = console.error,
   lease = { runner: randomUUID(), pid: process.pid },
@@ -417,8 +422,8 @@ export function createRunner({
   const syncStop = new AbortController();
   let syncing: Promise<void> | undefined;
   let lastSyncAt = -Infinity;
-  // A forced sync came during a sync in flight: one more sync starts after it.
-  let resync = false;
+  // A forced sync came during a sync in flight: one more sync starts after it. end resolves done after that sync.
+  let resync: { done: Promise<void>; end: () => void } | undefined;
   const hints = jev
     ? createHints({ client, jev, branchFiles: branchFilesOf(createBranchFiles({ base: `origin/${prBase}`, log }), order, prBase), log })
     : undefined;
@@ -1177,12 +1182,9 @@ export function createRunner({
   // On success the run is done. A failed step or a drift is stored on the draft, and the run stays waiting.
   // When that report fails, the wakeup stays pending, and the next poll goes on from the step.
   async function publish(wakeup: Wakeup): Promise<Outcome> {
+    let draft: ScopingDraft;
     try {
-      await publishDraft(client, linear, wakeup);
-      // The store gets the moved issues at once, so the watch page shows Start dev run. A direct upsert of
-      // the root would move the sync cursor past the issues that changed in Linear after the last sync.
-      syncIssues(true);
-      return "done";
+      draft = await publishDraft(client, linear, wakeup);
     } catch (err) {
       if (!(err instanceof PublishError)) {
         // The draft is gone: no publish can end the wakeup.
@@ -1192,9 +1194,55 @@ export function createRunner({
       const error = brief(masked(err.message, env), "The publish failed with no error text.");
       log(`publish ${wakeup.refId}: ${err.step}${err.ref ? ` ${err.ref}` : ""}: ${error}`);
       const failure = { step: err.step, ref: err.ref, error, changed: err.changed };
-      const draft = await client.drafts.get(wakeup.refId);
-      await client.drafts.failPublish(wakeup.refId, { runId: draft.runId, wakeupId: wakeup.id, failure });
+      const { runId } = await client.drafts.get(wakeup.refId);
+      await client.drafts.failPublish(wakeup.refId, { runId, wakeupId: wakeup.id, failure });
       return "waiting";
+    }
+    // The store gets the moved issues at once, so the watch page shows Start dev run. A direct upsert of
+    // the root would move the sync cursor past the issues that changed in Linear after the last sync.
+    const synced = syncIssues(true);
+    if (devAfterScoping === "auto") await queueDevRuns(wakeup, draft, synced);
+    return "done";
+  }
+
+  // Queues a dev run for each issue that the publish gave a spec and that Linear has in Todo (dev_after_scoping:
+  // auto), in the order of publishedIssues. The root goes in the watch of the scoping run. A child goes in its
+  // open watch, else in a new watch. The API gates a dev run on its issue store, so the queue waits for a sync
+  // that reads the moved issues. A failed queue logs one line, and the publish stays done. A retry of the
+  // publish queues no second run: the API gives 409 for an issue with an active run.
+  async function queueDevRuns(wakeup: Wakeup, draft: ScopingDraft, synced: Promise<void>): Promise<void> {
+    const root = wakeup.refId;
+    const keys = publishedIssues(draft);
+    if (keys.length === 0) return;
+    let statuses: Map<string, string>;
+    try {
+      await synced;
+      statuses = new Map((await readEpic(linear, root)).map((i) => [i.key, i.status]));
+    } catch (err) {
+      log(`queue the dev runs after the publish of ${root}: ${message(err)}`);
+      return;
+    }
+    for (const key of keys) {
+      try {
+        const status = statuses.get(key);
+        if (status !== SCOPED_STATUS) {
+          log(`queue no dev run of ${key} after the publish of ${root}: it is ${status ?? "not in the epic"}`);
+          continue;
+        }
+        let queued: Run;
+        if (key === root) {
+          const { watchId } = await client.runs.get(wakeup.runId);
+          queued = await client.runs.create({ watchId, kind: "implementation" });
+        } else {
+          const open = (await client.watches.list({ issue: key })).find((w) => w.doneAt === null);
+          queued = open
+            ? await client.runs.create({ watchId: open.id, kind: "implementation" })
+            : (await client.watches.create({ issue: key, kind: "implementation" })).run;
+        }
+        log(`run ${queued.id}: queued a dev run of ${key} after the publish of ${root}`);
+      } catch (err) {
+        log(`queue a dev run of ${key} after the publish of ${root}: ${message(err)}`);
+      }
     }
   }
 
@@ -1954,26 +2002,35 @@ export function createRunner({
   // Starts a sync of the Linear issues in the background, so that a slow or failed Linear call does
   // not stop the wakeups and the runs. At most one sync at a time. force skips the wait of syncMs, for a
   // change in Linear that the store must get at once. A forced call during a sync in flight starts one more
-  // sync after it, as the sync in flight can have read Linear before the change.
-  function syncIssues(force = false): void {
-    if (syncStop.signal.aborted) return;
+  // sync after it, as the sync in flight can have read Linear before the change. The promise of a forced call
+  // ends after a sync that started after the call, also when that sync fails.
+  function syncIssues(force = false): Promise<void> {
+    if (syncStop.signal.aborted) return Promise.resolve();
     if (syncing) {
-      if (force) resync = true;
-      return;
+      if (!force) return syncing;
+      if (!resync) {
+        let end = () => {};
+        const done = new Promise<void>((resolve) => (end = resolve));
+        resync = { done, end };
+      }
+      return resync.done;
     }
-    if (!force && Date.now() - lastSyncAt < syncMs) return;
+    if (!force && Date.now() - lastSyncAt < syncMs) return Promise.resolve();
     lastSyncAt = Date.now();
-    syncing = issueSync
+    const current = issueSync
       .sync(syncStop.signal)
       .catch((err) => {
         if (!syncStop.signal.aborted) log(`sync: ${err}`);
       })
       .finally(() => {
         syncing = undefined;
-        if (!resync) return;
-        resync = false;
-        syncIssues(true);
+        const next = resync;
+        if (!next) return;
+        resync = undefined;
+        void syncIssues(true).then(next.end);
       });
+    syncing = current;
+    return current;
   }
 
   // Asks Jev about the open sightings and the unfiled extractions in the background, as the sync does. At most

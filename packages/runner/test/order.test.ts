@@ -49,6 +49,7 @@ function setup({
   branches = [] as string[],
   remote,
   earlier = [] as Run[],
+  blockerRuns = {} as Record<string, Run[]>,
   syncedAt = AFTER_THE_HOLD as string | null,
   maxRuns,
   disk,
@@ -59,13 +60,15 @@ function setup({
   branches?: string[];
   remote?: string[];
   earlier?: Run[];
+  // The dev runs of a blocker, newest first, in place of the done run of branches.
+  blockerRuns?: Record<string, Run[]>;
   syncedAt?: string | null;
   maxRuns?: number;
   disk?: DiskPort;
 } = {}) {
   const { fake, client } = fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
-  const state = { blockers, queued: [] as Run[], earlier };
+  const state = { blockers, queued: [] as Run[], earlier, blockerRuns };
   fake.issues.syncStatus.mockImplementation(async () => ({ lastSyncAt: syncedAt }));
   fake.issues.get.mockImplementation(async (key: string) => ({
     ...(await fakeClient().fake.issues.get(key)),
@@ -74,6 +77,7 @@ function setup({
   fake.runs.list.mockImplementation(async (params: { issue?: string; status?: string } = {}) => {
     if (params.status === "queued") return state.queued;
     if (params.issue === "WT-12") return state.earlier;
+    if (params.issue && state.blockerRuns[params.issue]) return state.blockerRuns[params.issue]!;
     if (params.issue && branches.includes(params.issue)) {
       return [run({ id: `dev-${params.issue}`, issue: params.issue, kind: "implementation", status: "done", branch: branchOf(params.issue) })];
     }
@@ -118,6 +122,18 @@ describe("pickOrder", () => {
     const remote = new Set(["b7", "b8"]);
     expect(pickOrder([{ key: "WT-7", branch: "b7" }, { key: "WT-9", branch: null }], remote)).toEqual({ base: "b7", heldBy: [] });
     expect(pickOrder([{ key: "WT-7", branch: "b7" }, { key: "WT-8", branch: "b8" }], remote)).toEqual({ base: null, heldBy: ["WT-7", "WT-8"] });
+  });
+
+  it("holds on a blocker with an active dev run and no branch on origin, and names it", () => {
+    const remote = new Set(["b7"]);
+    expect(pickOrder([{ key: "WT-8", branch: null, active: true }], remote)).toEqual({ base: null, heldBy: ["WT-8"] });
+    expect(pickOrder([{ key: "WT-8", branch: "b8", active: true }], remote)).toEqual({ base: null, heldBy: ["WT-8"] });
+    expect(pickOrder([{ key: "WT-7", branch: "b7" }, { key: "WT-8", branch: null, active: true }], remote)).toEqual({
+      base: null,
+      heldBy: ["WT-8"],
+    });
+    // Its branch on origin: the run stacks on it.
+    expect(pickOrder([{ key: "WT-7", branch: "b7", active: true }], remote)).toEqual({ base: "b7", heldBy: [] });
   });
 
   it("names the blockers by team, then by number, as the copy in the API does", () => {
@@ -248,6 +264,95 @@ describe("the order of a dev run", () => {
     await claimOnce(runner);
     expect(fake.runs.update.mock.calls[0]).toEqual(["run1", { heldBy: [] }]);
     expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+  });
+
+  // WT-72: a blocker whose dev run is active and has no branch on origin yet holds the run.
+  const devRun = (key: string, status: Run["status"], branch: string | null = null) =>
+    run({ id: `dev-${key}`, issue: key, kind: "implementation", status, branch });
+
+  it("a queued run whose open blocker has an active dev run and no branch on origin: held, heldBy names the blocker", async () => {
+    for (const status of ["queued", "running", "waiting", "interrupted"] as const) {
+      const queued = run({ kind: "implementation", status: "queued", claimedAt: null });
+      const { fake, runner, worktrees, state } = setup({
+        queue: [],
+        blockers: [blocker("WT-7", "Todo")],
+        // The running dev run wrote its branch before make worktree, and has not pushed it.
+        blockerRuns: { "WT-7": [devRun("WT-7", status, status === "queued" ? null : branchOf("WT-7"))] },
+        remote: ["main"],
+      });
+      state.queued = [queued];
+      await claimOnce(runner);
+      expect(fake.runs.update.mock.calls).toEqual([["run1", { heldBy: ["WT-7"] }]]);
+      expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    }
+  });
+
+  it("a claim of a run whose open blocker has an active dev run and no branch on origin puts it back in the queue", async () => {
+    const { fake, runner, worktrees, calls } = setup({
+      blockers: [blocker("WT-7")],
+      blockerRuns: { "WT-7": [devRun("WT-7", "running", branchOf("WT-7"))] },
+      remote: ["main"],
+    });
+    await claimOnce(runner);
+    expect(fake.runs.update.mock.calls).toEqual([["run1", { status: "queued", heldBy: ["WT-7"] }]]);
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("the branch of the active blocker comes on origin: the check frees the run, and the claim stacks it on that branch", async () => {
+    const held = run({ kind: "implementation", status: "queued", claimedAt: null, heldBy: ["WT-7"] });
+    const { fake, runner, worktrees, state } = setup({
+      queue: [{ ...held, status: "running", heldBy: [] }],
+      blockers: [blocker("WT-7")],
+      blockerRuns: { "WT-7": [devRun("WT-7", "running", branchOf("WT-7"))] },
+      remote: ["main", branchOf("WT-7")],
+    });
+    state.queued = [held];
+    await claimOnce(runner);
+    expect(fake.runs.update.mock.calls[0]).toEqual(["run1", { heldBy: [] }]);
+    expect(worktrees.ensureWorktree).toHaveBeenCalledWith({
+      key: "WT-12",
+      branch: "greg/wt-12-store-the-runs",
+      base: "origin/greg/wt-7-work",
+      fetched: true,
+    });
+  });
+
+  it("the dev run of the blocker ends with no branch on origin: the check frees the run, and it starts off origin/main", async () => {
+    for (const status of ["done", "failed"] as const) {
+      const held = run({ kind: "implementation", status: "queued", claimedAt: null, heldBy: ["WT-7"] });
+      const { fake, runner, worktrees, state } = setup({
+        queue: [{ ...held, status: "running", heldBy: [] }],
+        blockers: [blocker("WT-7")],
+        blockerRuns: { "WT-7": [devRun("WT-7", status, branchOf("WT-7"))] },
+        remote: ["main"],
+      });
+      state.queued = [held];
+      await claimOnce(runner);
+      expect(fake.runs.update.mock.calls[0]).toEqual(["run1", { heldBy: [] }]);
+      expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
+    }
+  });
+
+  it("an active run of another kind on the blocker, or an active dev run of a blocker in the other team, holds no run", async () => {
+    const other = setup({
+      blockers: [blocker("WT-7")],
+      blockerRuns: { "WT-7": [run({ id: "s7", issue: "WT-7", kind: "scoping", status: "running" })] },
+    });
+    expect(await other.order.of(run({ kind: "implementation" }))).toEqual({ base: null, heldBy: [] });
+    const team = setup({ blockers: [blocker("NS-7")], blockerRuns: { "NS-7": [devRun("NS-7", "running")] } });
+    expect(await team.order.of(run({ kind: "implementation" }))).toEqual({ base: null, heldBy: [] });
+  });
+
+  it("a held run stays held on its active blocker until a sync after the hold, as for the other holds", async () => {
+    const held = run({ kind: "implementation", status: "queued", claimedAt: null, heldBy: ["WT-7"], updatedAt: AFTER_THE_HOLD });
+    const { order } = setup({
+      queue: [],
+      blockers: [blocker("WT-7")],
+      blockerRuns: { "WT-7": [devRun("WT-7", "done")] },
+      syncedAt: BEFORE_THE_HOLD,
+    });
+    expect(await order.check()(held)).toEqual({ base: null, heldBy: ["WT-7"] });
   });
 
   it("a blocker in the other team (NS) is no base and does not hold the run", async () => {

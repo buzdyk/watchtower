@@ -3,12 +3,14 @@ import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 
 // The declared order of the dev runs (ADR 0018). A Linear "blocked by" relation stacks a dev run on the branch
-// of its blocker, or holds the run while two or more blockers have a branch. The claim reads the blockers from
+// of its blocker, or holds the run while two or more blockers have a branch, or while a blocker has an active dev run
+// and no branch on origin (ADR 0020). The claim reads the blockers from
 // Linear. The check of the queue reads the sync copy in the API, so that a held run sends no Linear request on
 // each poll.
 
 // base: the branch on origin that a new worktree starts from. Null: the default base of the runner.
-// heldBy: the open blockers with a branch that hold the run. Empty when the run is not held.
+// heldBy: the open blockers that hold the run: each blocker with an active dev run and no branch on origin, and the
+// blockers with a branch when two or more have one. Empty when the run is not held.
 export type Order = { base: string | null; heldBy: string[] };
 
 export type OrderPort = {
@@ -40,11 +42,25 @@ export function lastDevBranch(runs: Run[]): string | null {
 // The newest dev run with a branch in the runs, newest first.
 const lastDevRun = (runs: Run[]) => runs.find((r) => (r.kind ?? "implementation") === "implementation" && r.branch);
 
-// The order from the open blockers of the team of the issue, each with the branch of its last dev run, and the
-// branches that origin has. A branch that origin does not have is no base. No blocker with a branch: the default
-// base. One: its branch. Two or more: the run is held, as no base has the code of all of them.
-export function pickOrder(blockers: { key: string; branch: string | null }[], remote: ReadonlySet<string>): Order {
-  const based = blockers.filter((b) => b.branch !== null && remote.has(b.branch));
+// The statuses of an active run, as the API has them.
+const ACTIVE = new Set<unknown>(["queued", "running", "waiting", "interrupted"]);
+
+// The order from the open blockers of the team of the issue, each with the branch of its last dev run and whether
+// it has an active dev run, and the branches that origin has. A branch that origin does not have is no base. A
+// blocker with an active dev run and no branch on origin holds the run: its branch can still come, and the run
+// then stacks on it. No blocker with a branch: the default base. One: its branch. Two or more: the run is held,
+// as no base has the code of all of them.
+export function pickOrder(
+  blockers: { key: string; branch: string | null; active?: boolean }[],
+  remote: ReadonlySet<string>,
+): Order {
+  const onOrigin = (b: { branch: string | null }) => b.branch !== null && remote.has(b.branch);
+  const based = blockers.filter(onOrigin);
+  const coming = blockers.filter((b) => b.active && !onOrigin(b));
+  if (coming.length) {
+    const heldBy = [...coming, ...(based.length > 1 ? based : [])].map((b) => b.key);
+    return { base: null, heldBy: heldBy.sort(byKey) };
+  }
   if (based.length === 0) return free;
   if (based.length === 1) return { base: based[0]!.branch, heldBy: [] };
   return { base: null, heldBy: based.map((b) => b.key).sort(byKey) };
@@ -88,7 +104,11 @@ export function createOrder({
   // contract cannot read comes after the runs that it can read. It counts when its raw kind is implementation or
   // missing and its raw branch is a string: a newer runner made it, and its branch and its base still hold.
   async function earlierRun(issue: string, runId?: string): Promise<{ branch: string; base: string | null } | null> {
-    const { runs, unreadable } = await client.runs.listReadable({ issue });
+    return lastOf(await client.runs.listReadable({ issue }), runId);
+  }
+
+  type Listed = Awaited<ReturnType<Client["runs"]["listReadable"]>>;
+  function lastOf({ runs, unreadable }: Listed, runId?: string): { branch: string; base: string | null } | null {
     const read = lastDevRun(runs.filter((r) => r.id !== runId));
     if (read?.branch) return { branch: read.branch, base: read.base };
     for (const err of unreadable) {
@@ -98,6 +118,20 @@ export function createOrder({
       return { branch: raw.branch, base: typeof raw.base === "string" ? raw.base : null };
     }
     return null;
+  }
+
+  // The branch of the last dev run of a blocker, and whether the blocker has an active dev run. A run that the
+  // contract cannot read is active when its raw kind is implementation or missing and its raw status is active.
+  async function blockerRuns(issue: string): Promise<{ branch: string | null; active: boolean }> {
+    const listed = await client.runs.listReadable({ issue });
+    const dev = (kind: unknown) => (kind ?? "implementation") === "implementation";
+    const active =
+      listed.runs.some((r) => dev(r.kind) && ACTIVE.has(r.status)) ||
+      listed.unreadable.some((err) => {
+        const raw = (err.raw ?? {}) as { kind?: unknown; status?: unknown };
+        return dev(raw.kind) && ACTIVE.has(raw.status);
+      });
+    return { branch: lastOf(listed)?.branch ?? null, active };
   }
 
   // True when the primary checkout or origin has the branch.
@@ -135,10 +169,8 @@ export function createOrder({
     const team = teamOf(run.issue);
     const open = found.filter((b) => !isClosed(b) && teamOf(b.key) === team);
     if (open.length === 0) return free;
-    const blockers = await Promise.all(
-      open.map(async (b) => ({ key: b.key, branch: (await earlierRun(b.key))?.branch ?? null })),
-    );
-    if (blockers.every((b) => b.branch === null)) return free;
+    const blockers = await Promise.all(open.map(async (b) => ({ key: b.key, ...(await blockerRuns(b.key)) })));
+    if (blockers.every((b) => b.branch === null && !b.active)) return free;
     return pickOrder(blockers, await pass.remote());
   }
 
