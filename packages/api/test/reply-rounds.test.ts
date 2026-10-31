@@ -2,12 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import type { Client, CreateReplyRound, FinishReplyRound, ReplyRound } from "@watchtower/contract";
 import { agentRun, setup } from "./helpers.ts";
 
+const HEAD_SHA = "abc1234abc1234abc1234abc1234abc1234abc12";
 const PUSH_SHA = "def5678def5678def5678def5678def5678def56";
 
 const roundInput = (replies: CreateReplyRound["replies"] = [reply("B1"), reply("N1")]): CreateReplyRound => ({
   repo: "buzdyk/rental-ledger",
   pr: 7,
-  headSha: "abc1234",
+  headSha: HEAD_SHA,
   pushSha: PUSH_SHA,
   replies,
 });
@@ -46,7 +47,7 @@ describe("reply rounds", () => {
       runId: run.id,
       repo: "buzdyk/rental-ledger",
       pr: 7,
-      headSha: "abc1234",
+      headSha: HEAD_SHA,
       pushSha: PUSH_SHA,
       status: "draft",
       error: null,
@@ -149,6 +150,13 @@ describe("reply rounds", () => {
     expect(nit.status).toBe(201);
     expect(nit.body.replies[0]).toMatchObject({ body: "", resolve: true });
     expect((await call("POST", `/runs/${run.id}/reply-rounds`, roundInput([]))).status).toBe(400);
+  });
+
+  it("returns 400 for a round with a short head sha", async () => {
+    const { call, run } = await withRound();
+    const bad = await call("POST", `/runs/${run.id}/reply-rounds`, { ...roundInput(), headSha: "abc1234" });
+    expect(bad.status).toBe(400);
+    expect(bad.body.issues[0].path).toBe("headSha");
   });
 
   it.each(["draft", "failed"] as const)("changes a reply of a %s round that is not posted", async (status) => {

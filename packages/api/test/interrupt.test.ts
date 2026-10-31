@@ -100,7 +100,7 @@ describe("interrupt", () => {
       const round = await client.runs.saveReplyRound(run.id, {
         repo: "buzdyk/rental-ledger",
         pr: 7,
-        headSha: "abc1234",
+        headSha: "abc1234abc1234abc1234abc1234abc1234abc12",
         pushSha: "def5678def5678def5678def5678def5678def56",
         replies: [reply],
       });

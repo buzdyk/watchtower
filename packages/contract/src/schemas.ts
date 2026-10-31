@@ -375,7 +375,8 @@ export const ReplyRound = z.object({
   runId: Id,
   repo: Review.shape.repo,
   pr: Review.shape.pr,
-  // The pinned PR head at the pull of the round.
+  // The pinned PR head at the pull of the round. CreateReplyRound takes a full sha only. A row from before that
+  // check can have a short sha: its send fails, as the PR head is not the same.
   headSha: Review.shape.headSha,
   // The HEAD of the worktree when the run saved the drafts.
   pushSha: Sha,
@@ -400,7 +401,8 @@ export const CreateReply = z
 export const CreateReplyRound = z.object({
   repo: ReplyRound.shape.repo,
   pr: ReplyRound.shape.pr,
-  headSha: ReplyRound.shape.headSha,
+  // A full sha: the send compares it with the headRefOid of the PR.
+  headSha: Sha,
   pushSha: ReplyRound.shape.pushSha,
   // One reply for each thread.
   replies: z

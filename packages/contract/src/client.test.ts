@@ -375,7 +375,7 @@ describe("reply rounds", () => {
     runId: "run1",
     repo: "buzdyk/rental-ledger",
     pr: 7,
-    headSha: "abc1234",
+    headSha: "abc1234abc1234abc1234abc1234abc1234abc12",
     pushSha: "def5678def5678def5678def5678def5678def56",
     status: "draft",
     error: null,
