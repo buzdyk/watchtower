@@ -51,9 +51,16 @@ export const LINEAR_SERVER = "linear";
 const LINEAR_PREFIX = `mcp__${LINEAR_SERVER}__`;
 export const WATCHTOWER_SERVER = "watchtower";
 const MAIN_AGENT_TOOLS = new Set([ASK_QUESTION, HAND_BACK, SAVE_REPLIES].map((name) => `mcp__${WATCHTOWER_SERVER}__${name}`));
-// The end of each deny reason of a push or a post in an answer run.
-const ANSWER_SENDS =
-  "An answer run does not push and does not post. Commit the fixes on the current branch, and call save_replies with the draft replies. The user sends the replies from the watch.";
+// The end of each deny reason of a push or a post in an answer run. A subagent cannot call save_replies, so it puts
+// its draft replies in its report.
+function answerSends(ctx: GateContext): string {
+  const save = ctx.subagent
+    ? "Commit the fixes on the current branch. Put your draft replies in your report. The main agent saves them."
+    : "Commit the fixes on the current branch, and call save_replies with the draft replies.";
+  return `An answer run does not push and does not post. ${save} The user sends the replies from the watch.`;
+}
+// The end of the deny reason of a GraphQL read in an answer run: gh api sends a GraphQL query as a POST.
+const GRAPHQL_READ = "Read the threads with scripts/open-threads, or with gh api GET on the REST endpoints.";
 // A prefix rule and not a list, so a write tool that Linear adds later stays blocked.
 const LINEAR_READS = /^(get|list|search)_/;
 
@@ -179,7 +186,7 @@ function checkGit(args: string[], ctx: GateContext): string | null {
     i += GIT_OPTIONS_WITH_VALUE.has(args[i]!) ? 2 : 1;
   }
   if (args[i] === "push") {
-    if (ctx.handoff?.answer) return `git push is blocked. ${ANSWER_SENDS}`;
+    if (ctx.handoff?.answer) return `git push is blocked. ${answerSends(ctx)}`;
     if (ctx.handoff) {
       return "git push is blocked. Commit on the current branch, then call push_branch. The runner pushes HEAD to the PR branch, with no force.";
     }
@@ -195,7 +202,10 @@ function checkGh(all: string[], ctx: GateContext): string | null {
   const [group = "", action = ""] = words;
   if (ctx.handoff?.answer && !isGhRead(group, action, args)) {
     const what = group === "api" ? `gh api with method ${apiMethod(apiArgs(args))}` : `gh ${[group, action].filter(Boolean).join(" ")}`;
-    return `${what} is blocked. A run uses gh only to read: ${GH_READ_LIST}. ${ANSWER_SENDS}`;
+    // A GraphQL query that only reads, such as the query of the open threads, gets the ways to read them.
+    const api = group === "api" ? apiArgs(args) : [];
+    const graphqlRead = api.includes("graphql") && !api.some((a) => /\bmutation\b/.test(a));
+    return `${what} is blocked. A run uses gh only to read: ${GH_READ_LIST}. ${graphqlRead ? `${GRAPHQL_READ} ` : ""}${answerSends(ctx)}`;
   }
   if (group === "pr" && GH_PR_WRITES.has(action)) {
     if (!ctx.handoff) return `gh pr ${action} is blocked. Call open_pr to open the draft PR. Nothing merges from a run.`;

@@ -286,10 +286,21 @@ describe("push gate: answer run", () => {
     expect(decision).toEqual({ allow: false, reason: expect.not.stringMatching(/push_branch|update_pr|open_pr/) });
   });
 
-  it("denies the same calls for a subagent", () => {
+  it("denies the same calls for a subagent, and tells it to put its draft replies in its report", () => {
     for (const command of ["git push", "gh pr comment 12 -b done"]) {
-      expect(checkToolUse("Bash", { command }, { ...ctx, subagent: true })).toEqual({ allow: false, reason: sendsFromWatch });
+      const decision = checkToolUse("Bash", { command }, { ...ctx, subagent: true });
+      expect(decision).toEqual({ allow: false, reason: sendsFromWatch });
+      expect(decision).toEqual({ allow: false, reason: expect.stringContaining("in your report") });
+      expect(decision).toEqual({ allow: false, reason: expect.not.stringContaining("call save_replies") });
     }
+  });
+
+  it("denies a GraphQL query, which gh api sends as a POST, and names scripts/open-threads", () => {
+    const decision = bash("gh api graphql -f query='query { repository(owner: \"o\", name: \"r\") { id } }'");
+    expect(decision).toEqual({ allow: false, reason: expect.stringContaining("scripts/open-threads") });
+    expect(decision).toEqual({ allow: false, reason: sendsFromWatch });
+    const mutation = bash("gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: \"PRRT_1\"}) { thread { id } } }'");
+    expect(mutation).toEqual({ allow: false, reason: expect.not.stringContaining("scripts/open-threads") });
   });
 
   it.each(["git fetch origin", "git commit -m fix", "gh pr view 12", "gh pr diff 12", "gh api repos/o/r/pulls/12/comments", "scripts/open-threads 12"])(

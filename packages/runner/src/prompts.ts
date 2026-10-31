@@ -77,6 +77,7 @@ function answerLines(pr: number): string[] {
     `This is an answer run on PR #${pr}. It works the open review threads with /answer-pr, and drafts one reply for each thread.`,
     "This run does not push and does not post. Commit each fix with its pinning test on the current branch. git push, gh pr comment, gh pr review and each gh api write are blocked.",
     "In this run, §6 of /answer-pr ends at save_replies: call it with the pinned head sha and the draft replies, then end. Do not wait for the user to say send. The user reads, edits and sends the replies from the watch, and the runner then pushes and posts.",
+    `Take each threadId from \`scripts/open-threads ${pr} --json\`.`,
     "A thread triaged File gets record_extraction. Its reply names the title of the extraction and says that the user files it from the watch.",
     "docs/agents/runner-tools.md maps each write of the skills to its runner tool.",
     `Only you, the main agent, ask the user with ask_question and call save_replies. A subagent cannot: tell each subagent to stop with \`QUESTIONS — PR #${pr} <step>\` and its questions, and to put its draft replies in its report.`,

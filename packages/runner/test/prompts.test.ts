@@ -164,6 +164,10 @@ describe("answer prompts", () => {
     expect(append).toContain("This run does not push and does not post.");
   });
 
+  it("take each threadId from the JSON of scripts/open-threads: its default output has no thread IDs", () => {
+    expect(append).toContain("Take each threadId from `scripts/open-threads 42 --json`.");
+  });
+
   it("file a thread with record_extraction, and name the title of the extraction in the reply", () => {
     expect(append).toContain(
       "A thread triaged File gets record_extraction. Its reply names the title of the extraction and says that the user files it from the watch.",
