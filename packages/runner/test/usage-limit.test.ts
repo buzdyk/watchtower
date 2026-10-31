@@ -474,7 +474,7 @@ describe("a usage limit", () => {
     await runner.idle();
     expect(calls).toHaveLength(2);
     expect(calls[1]!.prompt).toBe(PROMPT);
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
     expect(store.current.status).toBe("waiting");
   });
 

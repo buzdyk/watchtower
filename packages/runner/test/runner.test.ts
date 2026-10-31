@@ -821,7 +821,7 @@ describe("wakeups", () => {
       expect(calls[0]!.prompt).toMatch(/\n\nYour question to the user is still open\. Do not ask it again\. Its answer comes in a later turn\.$/);
       expect(fake.runs.update.mock.calls).toEqual([
         ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "waiting", error: null } }],
-        ["run1", { status: "waiting" }],
+        ["run1", { status: "waiting", runner: RUNNER_ID }],
       ]);
     });
   }
@@ -835,7 +835,7 @@ describe("wakeups", () => {
     await runner.idle();
     // A scoping run on an issue waits for the publish of its draft, not for an answer.
     expect(calls[0]!.prompt).not.toContain("Your question to the user is still open.");
-    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting" });
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
   });
 
   it("ends a done run done after a review turn, with no line of an open question and no chatBefore", async () => {
@@ -849,7 +849,7 @@ describe("wakeups", () => {
     expect(calls[0]!.prompt).not.toContain("Your question to the user is still open.");
     expect(fake.runs.update.mock.calls).toEqual([
       ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
-      ["run1", { status: "done" }],
+      ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
   });
 
