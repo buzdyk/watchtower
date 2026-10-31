@@ -90,7 +90,7 @@ When an implementation run ends done with a PR, the runner queues a handoff run 
 
 ## Dev runs after scoping
 
-With `dev_after_scoping: auto`, a publish that ends a scoping run done queues a dev run for each published issue ([ADR 0020](adrs/0020-the-publish-queues-the-dev-runs.md)). A published issue is an issue of a doc of the draft that is not a cancel. The runner first waits for a sync, because the API starts a dev run only on an issue that its copy has in Todo or In Progress. When the sync fails, the runner queues no dev run and logs one line: start the dev runs by hand. The runner then reads the status of each issue from Linear, and queues a dev run only for an issue in Todo.
+With `dev_after_scoping: auto`, a publish that ends a scoping run done queues a dev run for each published issue ([ADR 0020](adrs/0020-the-publish-queues-the-dev-runs.md)). A published issue is an issue of a doc of the draft that is not a cancel. The runner first waits for a sync, because the API starts a dev run only on an issue that its copy has in Todo or In Progress. When the sync fails or the runner stops during the sync, the runner queues no dev run and logs one line: start the dev runs by hand. A crash of the runner after the ack of the publish also loses the queue, with no log line. The runner then reads the status of each issue from Linear, and queues a dev run only for an issue in Todo.
 
 - A single issue gets the dev run in the watch of the scoping run.
 - An epic with published children gets a dev run for each child, in the order of blocked-by in the draft and in Linear: a blocker comes first. The root gets none. A child with an open watch gets the dev run in that watch. Else the runner starts a new watch on the child.

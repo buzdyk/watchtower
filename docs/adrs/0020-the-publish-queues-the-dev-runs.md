@@ -32,8 +32,8 @@ values are `auto` and `manual`. The default is `manual`.
     draft but the runner did not get the response, the runner reads the draft and queues the dev runs.
 
 The hold of 0018 has one more case, with either value of `dev_after_scoping`. A queued dev run is held while
-an open blocker in its team has an active dev run and no branch on `origin`. `Run.heldBy` names that blocker. An active run is queued, running, waiting or
-interrupted. Thus a dev run waits for the branch of its blocker:
+an open blocker in its team has an active dev run and no branch on `origin`. `Run.heldBy` names that blocker.
+An active run is queued, running, waiting or interrupted. Thus a dev run waits for the branch of its blocker:
 
 - The branch of the blocker comes on `origin`: the check of the queue frees the run, and the claim stacks it on
   that branch.
@@ -54,6 +54,9 @@ Rejected:
 - A child of an epic can wait in the queue for the full dev run of its blocker, up to `open_pr`.
 - A blocker whose dev run fails before `open_pr` frees its children, and they start off `origin/main`.
 - A cycle of blocked-by between two queued dev runs holds both runs. The user breaks the cycle in Linear.
+- The queue is not kept across a stop or a crash of the runner after the ack of the publish. The published
+  issues stay in Todo with no dev run. A stop during the sync logs one line, and a crash can log none. The user
+  then starts the dev runs by hand.
 
 ## Related
 
