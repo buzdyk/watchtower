@@ -88,6 +88,19 @@ Once each minute, the runner queues a merge run for each watch whose open PR has
 
 When an implementation run ends done with a PR, the runner queues a handoff run on the same watch. The handoff run works on that PR, in the worktree and on the branch of the issue. The runner queues one handoff run for each PR of the watch. When the queue fails, for example because a merge run was queued first, the next merge run that ends done queues the handoff run of a PR that has none, when its dev run ended done and the PR is open on GitHub. After a merge run, a failed handoff run of the PR also counts: the user or the overseer starts the handoff again.
 
+## The merge check
+
+Once each minute, the runner checks each open watch with an open PR and no active run (`packages/runner/src/merge-check.ts`, [ADR 0021](adrs/0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)). It reads the PR from GitHub: its state, draft flag, base, head, `mergeable` value, the checks of the head and each file that it touches. A rename gives the old path and the new path. The default branch of the repo is the only base that merges. The runner also reads the newest review round of the PR and the open questions of the watch. Then it runs the merge rule and stores the verdict on the watch. The watch page shows the verdict and its reasons.
+
+- A verdict that is the same as the stored verdict writes nothing.
+- On `merge`, the runner stores the verdict first. Then it merges the PR with a merge commit, with its own `GH_TOKEN`, only at the head that it read (`--match-head-commit`). The merged-PR check then ends the watch ([ADR 0016](adrs/0016-the-merge-of-a-pr-files-the-leftover-extractions.md)).
+- When the head moved after the read, GitHub refuses the merge. The runner logs it and reads the PR again on the next check.
+- When the merge fails for another reason, the verdict becomes `hold` with the error as its reason. The runner does not try the same head again until the head moves or the runner restarts.
+- A failed read from GitHub or the API logs one line and keeps the stored verdict. A check that the token cannot read (403) is a failed read: it never counts as no checks.
+- With `auto_merge: never`, the check stores the verdict, and nothing merges.
+
+The token of the runner needs read access to Checks and Commit statuses, and write access to Pull requests and Contents for the merge.
+
 ## Dev runs after scoping
 
 With `dev_after_scoping: auto`, a publish that ends a scoping run done queues a dev run for each published issue ([ADR 0020](adrs/0020-the-publish-queues-the-dev-runs.md)). A published issue is an issue of a doc of the draft that is not a cancel. The runner first waits for a sync, because the API starts a dev run only on an issue that its copy has in Todo or In Progress. When the sync fails or the runner stops during the sync, the runner queues no dev run and logs one line: start the dev runs by hand. A crash of the runner after the ack of the publish also loses the queue, with no log line. The runner then reads the status of each issue from Linear, and queues a dev run only for an issue in Todo.
@@ -110,8 +123,8 @@ With either setting, a queued dev run is held while an open blocker in its team 
 | `merge_main` | when the runner queues merge runs: `never`, `conflicts` (only when the merge has conflicts) or `always` | `conflicts` |
 | `handoff_after_dev` | `auto`, or `manual`: the user starts the handoff run from the watch page | `auto` |
 | `dev_after_scoping` | `auto`: the publish of a scoping run queues the dev runs ([ADR 0020](adrs/0020-the-publish-queues-the-dev-runs.md)), or `manual`: the user starts each dev run | `manual` |
-| `auto_merge` | `never`, or `rules`: the runner merges a PR when the merge rule gives `merge` ([ADR 0021](adrs/0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)). WT-613 builds the merge. Until then, the runner merges no PR with either value. | `never` |
-| `merge_hold_paths` | the globs of the paths that hold a PR from a merge by the runner. A glob is a path from the root of `WATCHTOWER_REPO`, with `**`, `*` and `?` only. A list in the file replaces the default list. The defaults are paths of the watchtower repo: for another `WATCHTOWER_REPO`, set `merge_hold_paths`. | `docs/adrs/**`, `.github/**`, `.devcontainer/**`, `watchtower.yaml`, `packages/api/drizzle/**`, `packages/contract/src/merge.ts`, `packages/runner/src/gate.ts`, `packages/runner/src/config.ts` |
+| `auto_merge` | `never`, or `rules`: the runner merges a PR when the merge rule gives `merge` ([ADR 0021](adrs/0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)). With either value, the merge check stores the verdict on the watch. | `never` |
+| `merge_hold_paths` | the globs of the paths that hold a PR from a merge by the runner. A glob is a path from the root of `WATCHTOWER_REPO`, with `**`, `*` and `?` only. A list in the file replaces the default list. The defaults are paths of the watchtower repo: for another `WATCHTOWER_REPO`, set `merge_hold_paths`. | `docs/adrs/**`, `.github/**`, `.devcontainer/**`, `watchtower.yaml`, `packages/api/drizzle/**`, `packages/contract/src/merge.ts`, `packages/runner/src/gate.ts`, `packages/runner/src/config.ts`, `packages/runner/src/merge-check.ts` |
 
 With no file, each key has its default.
 
