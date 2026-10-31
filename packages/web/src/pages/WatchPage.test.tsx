@@ -910,6 +910,64 @@ describe("chat action boxes", () => {
   });
 });
 
+describe("chat agent messages", () => {
+  const key = "wt.chat.box.message.m1";
+  const text = "## The plan\n\nRead the API routes, then the tests.";
+  const article = (name = "Agent message") => screen.getByRole("article", { name });
+  const toggle = (name?: string) => within(article(name)).getByRole("button", { name: /^(Minimize|Show)$/ });
+  const body = (name?: string) => document.getElementById(toggle(name).getAttribute("aria-controls")!)!;
+
+  it("starts an agent message open, and the eye button minimizes it to the label and its first line, then opens it again", async () => {
+    const user = userEvent.setup();
+    chat(async () => [], { messages: async () => [message({ text })] });
+    await screen.findByRole("article", { name: "Agent message" });
+    expect(toggle()).toHaveAccessibleName("Minimize");
+    expect(toggle()).toHaveAccessibleDescription(/^The plan.*Read the API routes, then the tests\.$/);
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(within(body()).getByRole("heading", { name: "The plan" })).toBeVisible();
+
+    await user.click(toggle());
+    expect(toggle()).toHaveAccessibleName("Show");
+    expect(toggle()).toHaveAccessibleDescription("The plan");
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(toggle().querySelector("svg")).toHaveClass("lucide-eye-off");
+    expect(body()).not.toBeVisible();
+    const line = within(article()).getByText("The plan", { selector: ".box-line-text" });
+    expect(line).toBeVisible();
+    expect(line.closest("p")).toHaveTextContent("Agent");
+    expect(within(article()).getByRole("button", { name: /copy/i })).toBeVisible();
+    expect(localStorage.getItem(key)).toBe("min");
+
+    await user.click(toggle());
+    expect(toggle()).toHaveAccessibleName("Minimize");
+    expect(body()).toBeVisible();
+    expect(localStorage.getItem(key)).toBe("open");
+  });
+
+  it("starts an agent message minimized when the store says so", async () => {
+    localStorage.setItem(key, "min");
+    chat(async () => [], { messages: async () => [message({ text })] });
+    await screen.findByRole("article", { name: "Agent message" });
+    expect(toggle()).toHaveAccessibleName("Show");
+    expect(body()).not.toBeVisible();
+  });
+
+  it("minimizes a subagent message in its group", async () => {
+    const user = userEvent.setup();
+    chat(async () => [], {
+      messages: async () => [message({ text: "- A **bold** word.", subagent: { id: "a1", label: "Grill: State" } })],
+    });
+    await user.click(await screen.findByText("Grill: State · 1 message"));
+    const name = "Subagent message";
+    await user.click(toggle(name));
+    expect(toggle(name)).toHaveAccessibleDescription("A **bold** word.");
+    expect(toggle(name)).toHaveAccessibleName("Show");
+    expect(body(name)).not.toBeVisible();
+    expect(within(article(name)).getByText("Grill: State")).toBeVisible();
+    expect(localStorage.getItem(key)).toBe("min");
+  });
+});
+
 describe("watch extractions", () => {
   const tab = (name: string | RegExp) => screen.getByRole("tab", { name });
 

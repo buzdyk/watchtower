@@ -1201,7 +1201,7 @@ function ChatLog({ idPrefix, watchId, entries, facts, focusId, box, onAnswered, 
                 : {})}
             >
               {e.kind === "subagent" ? (
-                <SubagentMessages group={e} />
+                <SubagentMessages group={e} box={box} />
               ) : e.kind === "prompt" ? (
                 <UserMessage text={e.run.prompt} createdAt={e.run.createdAt} />
               ) : e.kind === "suggestion" ? (
@@ -1217,7 +1217,7 @@ function ChatLog({ idPrefix, watchId, entries, facts, focusId, box, onAnswered, 
                 e.message.author === "user" ? (
                   <UserMessage text={e.message.text} createdAt={e.message.createdAt} withdrawn={e.message.withdrawnAt !== null} />
                 ) : (
-                  <AgentMessage message={e.message} />
+                  <AgentMessage message={e.message} box={box(boxKey("message", e.message.id))} />
                 )
               ) : e.question.status === "open" ? (
                 <QuestionCard
@@ -1452,7 +1452,7 @@ function MessageBox({ watchId, done, unstarted, onSent }: MessageBoxProps) {
 }
 
 // Collapsed at first. The key of its list item keeps the element, so a load keeps it open or closed.
-function SubagentMessages({ group: { subagent, messages } }: { group: SubagentGroup }) {
+function SubagentMessages({ group: { subagent, messages }, box }: { group: SubagentGroup; box: (key: string) => Box }) {
   return (
     <details className="card subagent">
       <summary>
@@ -1461,7 +1461,7 @@ function SubagentMessages({ group: { subagent, messages } }: { group: SubagentGr
       <ol className="stack subagent-messages">
         {messages.map((m) => (
           <li key={m.id}>
-            <AgentMessage message={m} />
+            <AgentMessage message={m} box={box(boxKey("message", m.id))} />
           </li>
         ))}
       </ol>
@@ -1469,17 +1469,45 @@ function SubagentMessages({ group: { subagent, messages } }: { group: SubagentGr
   );
 }
 
-function AgentMessage({ message }: { message: Message }) {
+// An agent message starts open. Minimized, it shows the label and its first line. The text describes the eye button:
+// the full text when the box is open, the first line when it is minimized.
+function AgentMessage({ message, box }: { message: Message; box: Box }) {
+  const bodyId = useId();
+  const { open, toggle } = useBoxOpen(box, true);
+  const lineId = `${bodyId}-line`;
+  const label = message.subagent?.label ?? "Agent";
+  const line = firstLine(message.text);
   return (
     <article className="card message" aria-label={message.subagent ? "Subagent message" : "Agent message"}>
-      <p className="card-meta">
-        <span>{message.subagent?.label ?? "Agent"}</span>
-        <time dateTime={message.createdAt}>{formatDate(message.createdAt)}</time>
-        <CopyButton text={message.text} />
-      </p>
-      <Markdown text={message.text} />
+      <div className="box-head">
+        {open ? (
+          <p className="card-meta">
+            <span>{label}</span>
+            <time dateTime={message.createdAt}>{formatDate(message.createdAt)}</time>
+            <CopyButton text={message.text} />
+          </p>
+        ) : (
+          <p className="card-meta box-line">
+            <span>{label}</span>
+            <span id={lineId} className="box-line-text">
+              {line}
+            </span>
+            <CopyButton text={message.text} />
+          </p>
+        )}
+        <BoxToggle open={open} controls={bodyId} describedBy={open ? bodyId : lineId} onToggle={toggle} />
+      </div>
+      <div id={bodyId} hidden={!open}>
+        <Markdown text={message.text} />
+      </div>
     </article>
   );
+}
+
+// The first line of a Markdown text that has words, without the marks of a heading, a list item or a quote.
+function firstLine(text: string): string {
+  const line = text.split("\n").find((l) => l.trim() !== "") ?? "";
+  return line.replace(/^\s*(#+|[-*+]|\d+\.|>)\s+/, "").trim();
 }
 
 // An answered question starts minimized to one line. A question that the user answers on this page opens, so the
