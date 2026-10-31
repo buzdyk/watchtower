@@ -1104,7 +1104,7 @@ export function createRunner({
           if (ack.status === "fulfilled") return;
           const w = wakeups[i]!;
           delivered.set(w.id, w);
-          log(`ack ${w.reason} ${w.refId}: ${ack.reason}. A later poll acks it.`);
+          log(`ack ${w.reason} ${w.refId}: ${ack.reason}. A later poll or the stop acks it.`);
         });
         for (const w of wakeups) if (w.reason === "question-answered") await logAnswer(w.refId);
       };
@@ -2621,8 +2621,8 @@ export function createRunner({
     hintStop.abort();
     diskStopped = true;
     disk?.stop?.();
-    // A SIGTERM runs stop() two times, so the acks start at the first stop only. A failed ack stays in
-    // delivered, and a second start acks it and logs it again.
+    // A SIGTERM runs stop() two times. The acks start at the first stop only, so that a failed ack is sent
+    // and logged once.
     stopAcks ??= ackAtStop();
     await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, diskChecking, stopAcks]);
     await Promise.all([reporting, diskReporting]);

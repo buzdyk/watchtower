@@ -2025,7 +2025,7 @@ describe("answers to more than one question", () => {
     expect(calls[0]!.prompt).toContain("Question: Question 2?");
     expect(run().status).toBe("done");
     expect(pending.map((w) => w.id)).toEqual(["w-q2"]);
-    expect(logs).toEqual(["ack question-answered q2: Error: api is down. A later poll acks it."]);
+    expect(logs).toEqual(["ack question-answered q2: Error: api is down. A later poll or the stop acks it."]);
     await poll();
     expect(calls).toHaveLength(1);
     expect(pending).toEqual([]);
@@ -2057,7 +2057,7 @@ describe("answers to more than one question", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledTimes(2);
     expect(pending.map((w) => w.id)).toEqual(["w-q1"]);
     expect(logs).toEqual([
-      "ack question-answered q1: Error: api is down. A later poll acks it.",
+      "ack question-answered q1: Error: api is down. A later poll or the stop acks it.",
       "ack question-answered q1: Error: api is down",
     ]);
   });
@@ -2076,7 +2076,7 @@ describe("answers to more than one question", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledTimes(2);
     expect(pending.map((w) => w.id)).toEqual(["w-q1"]);
     expect(logs).toEqual([
-      "ack question-answered q1: Error: api is down. A later poll acks it.",
+      "ack question-answered q1: Error: api is down. A later poll or the stop acks it.",
       "ack question-answered q1: Error: api is down",
     ]);
   });
