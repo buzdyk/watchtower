@@ -68,7 +68,8 @@ describe("contract client", () => {
     expect((await client.reviews.get(review.id)).coversSha).toBe(coversSha);
 
     const wakeups = await client.wakeups.pending();
-    expect(wakeups.map((w) => w.reason)).toEqual(["question-answered", "review-answered"]);
+    // The run answers its own round, so the answer wakes no run.
+    expect(wakeups.map((w) => w.reason)).toEqual(["question-answered"]);
     for (const w of wakeups) await client.wakeups.ack(w.id);
     expect(await client.wakeups.pending()).toEqual([]);
   });

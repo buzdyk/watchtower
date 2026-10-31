@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, notExists } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, ne, notExists } from "drizzle-orm";
 import { Hono } from "hono";
 import { CreateFindingAnswer, CreateFindingVerdict, type Finding, type FindingAnswer, type FindingVerdict } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { fields, findingAnswers, findings, findingVerdicts, reviews, type Row as StoredRow } from "../db/schema.ts";
+import { fields, findingAnswers, findings, findingVerdicts, reviews, type Row as StoredRow, wakeups } from "../db/schema.ts";
 import { conflict, forbidden, notFound, now, readBody } from "../http.ts";
 import { requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
@@ -105,7 +105,15 @@ export function findingRoutes(db: Api) {
     });
 }
 
-// Sends one wakeup to the reviewer when no finding of the review is left without an answer.
+// Sends one wakeup to the reviewer when no finding of the review is left without an answer, and another run wrote
+// an answer of the review after the last review-answered wakeup of the review. With no earlier wakeup, each answer
+// of the review counts. When the reviewer run wrote each of these answers, as in a handoff run, no wakeup goes: that
+// run answers in its turn, so it has the answers already. An answer of another run wakes the reviewer, also when the
+// reviewer run wrote the last answer.
+// The order is by created_at, in milliseconds: seq does not compare across two tables. The answer that sent the last
+// wakeup is in the transaction of the wakeup, so its time can be equal to the time of the wakeup: the comparison is
+// "after", not "at or after". The write lock runs the writes one at a time, so an answer of a later write has a later
+// time, or the same millisecond.
 async function wakeIfReviewAnswered(store: Store, reviewId: string) {
   const open = await first(
     store
@@ -122,6 +130,29 @@ async function wakeIfReviewAnswered(store: Store, reviewId: string) {
   if (open) return;
   const review = await first(store.select({ id: reviews.id, reviewerRunId: reviews.reviewerRunId }).from(reviews).where(eq(reviews.id, reviewId)).limit(1));
   if (!review) throw notFound("review");
+  const last = await first(
+    store
+      .select({ createdAt: wakeups.createdAt })
+      .from(wakeups)
+      .where(and(eq(wakeups.refId, review.id), eq(wakeups.reason, "review-answered")))
+      .orderBy(desc(wakeups.createdAt), desc(wakeups.seq))
+      .limit(1),
+  );
+  const other = await first(
+    store
+      .select({ id: findingAnswers.id })
+      .from(findingAnswers)
+      .innerJoin(findings, eq(findings.id, findingAnswers.findingId))
+      .where(
+        and(
+          eq(findings.reviewId, reviewId),
+          ne(findingAnswers.authorRunId, review.reviewerRunId),
+          last ? gt(findingAnswers.createdAt, last.createdAt) : undefined,
+        ),
+      )
+      .limit(1),
+  );
+  if (!other) return;
   await addWakeup(store, { reason: "review-answered", runId: review.reviewerRunId, refId: review.id });
 }
 
