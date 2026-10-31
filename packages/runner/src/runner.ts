@@ -34,7 +34,7 @@ import {
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, failure, toReport } from "./checkout.ts";
-import { DEFAULT_CONFIG, type DevAfterScoping, type HandoffAfterDev, type MergeMain } from "./config.ts";
+import { type AutoMerge, DEFAULT_CONFIG, type DevAfterScoping, type HandoffAfterDev, type MergeMain } from "./config.ts";
 import { contractReader } from "./contract-check.ts";
 import { DOCKER_DISK, type DiskPort, formatGib, lowDisks, PRUNE_COOLDOWN_MS } from "./disk.ts";
 import type { ChangeStream } from "./events.ts";
@@ -63,6 +63,7 @@ import {
   withUserMessage,
 } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./run-env.ts";
+import { createMergeCheck } from "./merge-check.ts";
 import { ACTIVE, branchFilesOf, createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
 import { createSync } from "./sync.ts";
@@ -119,8 +120,8 @@ export type RunnerDeps = {
   // The wait after a claim stops on a run with no readable ID, before the runner claims again. Each stop in
   // a row doubles the wait, up to CLAIM_RETRY_MAX_MS.
   claimRetryMs?: number;
-  // The least time between two checks for open PRs that are behind origin/<prBase>, and between two checks
-  // for merged PRs.
+  // The least time between two checks for open PRs that are behind origin/<prBase>, between two checks
+  // for merged PRs, and between two merge checks.
   mergeMs?: number;
   // The most merge runs that are active at a time, so that a busy base does not fill maxRuns. The
   // runner queues no merge run while this many are active. 0: the runner queues no merge run.
@@ -133,6 +134,10 @@ export type RunnerDeps = {
   // Whether the runner queues a dev run for each published issue in Todo when a publish ends a scoping run done:
   // dev_after_scoping of watchtower.yaml (DevAfterScoping in config.ts).
   devAfterScoping?: DevAfterScoping;
+  // Whether the merge check merges a PR that the merge rule gives merge, and the hold paths of the rule:
+  // auto_merge and merge_hold_paths of watchtower.yaml (ADR 0021).
+  autoMerge?: AutoMerge;
+  mergeHoldPaths?: string[];
   // The time in milliseconds, as Date.now gives it.
   now?: () => number;
   log?: (message: string) => void;
@@ -361,6 +366,8 @@ export function createRunner({
   mergeMain = DEFAULT_CONFIG.mergeMain,
   handoffAfterDev = DEFAULT_CONFIG.handoffAfterDev,
   devAfterScoping = DEFAULT_CONFIG.devAfterScoping,
+  autoMerge = DEFAULT_CONFIG.autoMerge,
+  mergeHoldPaths = DEFAULT_CONFIG.mergeHoldPaths,
   now = Date.now,
   log = console.error,
   lease = { runner: randomUUID(), pid: process.pid },
@@ -494,6 +501,18 @@ export function createRunner({
   // The last line of the check of merged PRs for each watch: a blocked Mark done or an error. The same line
   // logs once.
   const mergedLines = new Map<string, string>();
+  // The merge check that runs, and when the last one started.
+  let checkingVerdicts: Promise<void> | undefined;
+  let lastVerdictCheckAt = -Infinity;
+  const mergeCheck = createMergeCheck({
+    client,
+    github,
+    root: worktrees.root,
+    autoMerge,
+    holdPaths: mergeHoldPaths,
+    stopped: () => mergeStopped,
+    log,
+  });
   // The last error line of the filing of each leftover extraction. The same line logs once.
   const fileLines = new Map<string, string>();
   // The fetches and pushes of the runner and the updates and checks of the checkout run one at a time, in one
@@ -2443,6 +2462,18 @@ export function createRunner({
     return endingMerged;
   }
 
+  // Runs the merge rule on the PRs of the open watches in the background, at most once each mergeMs, stores each
+  // verdict and merges on merge (merge-check.ts). At most one check at a time.
+  function checkMergeVerdicts(): Promise<void> {
+    if (mergeStopped || checkingVerdicts || now() - lastVerdictCheckAt < mergeMs) return Promise.resolve();
+    lastVerdictCheckAt = now();
+    checkingVerdicts = mergeCheck
+      .check()
+      .catch((err) => log(`merge verdict: ${err}`))
+      .finally(() => (checkingVerdicts = undefined));
+    return checkingVerdicts;
+  }
+
   // Each open watch with a PR, also a watch without an issue. The merge marks a watch done once: a watch with
   // mergeDoneAt that the user reopened stays open. A failure for one watch logs, and the next check tries again.
   async function endMergedWatches(): Promise<void> {
@@ -2701,6 +2732,7 @@ export function createRunner({
         void updateCheckout();
         void queueMerges();
         void checkMergedPrs();
+        void checkMergeVerdicts();
         await poll().catch((err) => log(`poll: ${err}`));
         // A poll can take longer than the lease. Then another runner can hold the lease, and this runner
         // does not claim. The next tick renews the lease or stops this runner.
@@ -2739,7 +2771,7 @@ export function createRunner({
     // A SIGTERM runs stop() two times. The acks start at the first stop only, so that a failed ack is sent
     // and logged once.
     stopAcks ??= ackAtStop();
-    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, diskChecking, stopAcks]);
+    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, checkingVerdicts, diskChecking, stopAcks]);
     await Promise.all([reporting, diskReporting]);
   }
 
@@ -2755,7 +2787,7 @@ export function createRunner({
     await Promise.all([acks, ackAll([...delivered.values()].filter((w) => !acked.has(w.id)))]);
   }
 
-  return { startRun, poll, claim, serve, idle, stop, release, updateCheckout, queueMerges, checkMergedPrs };
+  return { startRun, poll, claim, serve, idle, stop, release, updateCheckout, queueMerges, checkMergedPrs, checkMergeVerdicts };
 }
 
 // Serves until the signal or a lost lease, then stops the runner. After a clean stop it releases the lease.

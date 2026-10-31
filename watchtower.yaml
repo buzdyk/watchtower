@@ -25,7 +25,7 @@ dev_after_scoping: manual
 # Whether the runner merges a PR that passes the merge rule (ADR 0021). Agents never merge.
 #   never: the runner merges no PR. A person merges each PR.
 #   rules: the runner merges a PR when the merge rule gives merge.
-# WT-613 builds the merge. Until then, the runner merges no PR with either value.
+# With either value, the runner stores the verdict of the rule on the watch, and the watch page shows it.
 auto_merge: never
 
 # The globs of the paths that hold a PR from a merge by the runner. A PR that touches one of them waits for a
@@ -41,3 +41,4 @@ merge_hold_paths:
   - packages/contract/src/merge.ts
   - packages/runner/src/gate.ts
   - packages/runner/src/config.ts
+  - packages/runner/src/merge-check.ts
