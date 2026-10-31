@@ -113,6 +113,7 @@ const HEAD_MOVED = /head branch was modified/i;
 type GhCheck = {
   __typename?: unknown;
   name?: unknown;
+  workflowName?: unknown;
   context?: unknown;
   status?: unknown;
   conclusion?: unknown;
@@ -120,15 +121,21 @@ type GhCheck = {
   startedAt?: unknown;
 };
 
+// The conclusions that the merge rule takes as a pass (PASSED in merge.ts).
+const PASSES: readonly CheckConclusion[] = ["success", "neutral", "skipped"];
+
 // The checks of the head commit of the PR (statusCheckRollup is the rollup of that commit): the check runs and the
-// commit statuses. A name with more than one run, for example after a re-run, keeps only its newest run.
+// commit statuses. A check run is one check for each workflow and job name, and a commit status for each context:
+// a job name in two workflows gives two checks. A check with more than one run, for example after a re-run, keeps
+// its newest run. A run that is not complete makes the check pending, also when it started first.
 export function parseChecks(rollup: unknown, url: string): MergeInput["checks"] {
   if (!Array.isArray(rollup)) throw new Error(`gh pr view gave the checks ${JSON.stringify(rollup)} for ${url}`);
-  const newest = new Map<string, { at: number; conclusion: CheckConclusion }>();
+  const checks = new Map<string, { name: string; runs: Array<{ at: number | null; conclusion: CheckConclusion }> }>();
   for (const check of rollup as GhCheck[]) {
     const status = check.__typename === "StatusContext";
     const name = status ? check.context : check.name;
     if (typeof name !== "string" || !name) throw new Error(`gh pr view gave a check with the name ${JSON.stringify(name)} for ${url}`);
+    const workflow = !status && typeof check.workflowName === "string" ? check.workflowName : "";
     let conclusion: CheckConclusion;
     if (status) {
       const state = String(check.state);
@@ -140,12 +147,24 @@ export function parseChecks(rollup: unknown, url: string): MergeInput["checks"] 
       const raw = String(check.conclusion);
       conclusion = CONCLUSIONS[raw] ?? (raw.toLowerCase() as CheckConclusion);
     }
+    // A queued run gives the zero time of Go (0001-01-01): no time.
     const parsed = typeof check.startedAt === "string" ? Date.parse(check.startedAt) : NaN;
-    const at = Number.isNaN(parsed) ? -Infinity : parsed;
-    const seen = newest.get(name);
-    if (!seen || at > seen.at) newest.set(name, { at, conclusion });
+    const at = parsed > 0 ? parsed : null;
+    const key = status ? `status ${name}` : `check ${workflow}\n${name}`;
+    const seen = checks.get(key) ?? { name: workflow ? `${workflow} / ${name}` : name, runs: [] };
+    seen.runs.push({ at, conclusion });
+    checks.set(key, seen);
   }
-  return [...newest].map(([name, { conclusion }]) => ({ name, conclusion }));
+  return [...checks.values()].map(({ name, runs }) => ({ name, conclusion: newestConclusion(runs) }));
+}
+
+// The conclusion of the newest run of a check. A run that is not complete makes the check pending. When the times
+// do not give one newest run, a run that is not a pass wins: no fallback time makes a check pass.
+function newestConclusion(runs: Array<{ at: number | null; conclusion: CheckConclusion }>): CheckConclusion {
+  if (runs.some((run) => run.conclusion === null)) return null;
+  const times = runs.map((run) => run.at);
+  const newest = times.every((at) => at !== null) ? runs.filter((run) => run.at === Math.max(...(times as number[]))) : runs;
+  return (newest.find((run) => !PASSES.includes(run.conclusion)) ?? newest[0]!).conclusion;
 }
 
 // The owner/name of the repo and the number of the PR of a GitHub pull request URL.

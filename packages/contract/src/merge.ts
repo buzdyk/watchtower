@@ -19,7 +19,8 @@ export type MergeInput = {
     headSha: string;
     mergeable: boolean | null;
   };
-  // The checks of pr.headSha only, the newest run of each name.
+  // The checks of pr.headSha only: one check for each workflow and job name, and for each status context. A check
+  // keeps its newest run. A run that is not complete makes the check pending (conclusion null).
   checks: Array<{ name: string; conclusion: CheckConclusion }>;
   // The newest round of the PR.
   round: Review | null;

@@ -286,6 +286,7 @@ describe("prMergeInput", () => {
       statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-10-31T09:00:00Z" }],
       ...over,
     });
+  const closedRound = { id: "r", repo: "o/r", pr: 9, headSha: head, reviewerRunId: "x", coversSha: head, findings: [], createdAt: "2026-10-31T00:00:00.000Z" };
   const fileLines = (files: Array<[string, string | null]>) => files.map((f) => JSON.stringify(f)).join("\n") + "\n";
 
   function setupInput({ pr = view(), files = fileLines([["src/a.ts", null]]), repo = "main\n" }: { pr?: string | Error; files?: string | Error; repo?: string } = {}) {
@@ -362,6 +363,50 @@ describe("prMergeInput", () => {
       { name: "boot", conclusion: "failure" },
       { name: "ci/legacy", conclusion: null },
       { name: "ci/deploy", conclusion: "failure" },
+    ]);
+  });
+
+  it("makes a check pending while a run of it is not complete, also when the queued run gives the zero time", async () => {
+    const rollup = [
+      { __typename: "CheckRun", name: "test", workflowName: "CI", status: "QUEUED", conclusion: "", startedAt: "0001-01-01T00:00:00Z" },
+      { __typename: "CheckRun", name: "test", workflowName: "CI", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-10-31T09:00:00Z" },
+    ];
+    const { github } = setupInput({ pr: view({ statusCheckRollup: rollup }) });
+    const { checks, files, ...pr } = await github.prMergeInput({ cwd: "/repo", url });
+    expect(checks).toEqual([{ name: "CI / test", conclusion: null }]);
+    expect(mergeVerdict({ pr, checks, files, round: closedRound, openQuestions: 0, config: { autoMerge: "rules", holdPaths: [] } })).toEqual({
+      decision: "wait",
+      reasons: ["checks pending: CI / test"],
+    });
+  });
+
+  it("keeps a job name of two workflows as two checks, so a failure in one workflow holds", async () => {
+    const rollup = [
+      { __typename: "CheckRun", name: "build", workflowName: "CI", status: "COMPLETED", conclusion: "FAILURE", startedAt: "2026-10-31T09:00:00Z" },
+      { __typename: "CheckRun", name: "build", workflowName: "Docs", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-10-31T09:10:00Z" },
+      { __typename: "StatusContext", context: "CI / build", state: "SUCCESS", startedAt: "2026-10-31T09:20:00Z" },
+    ];
+    const { github } = setupInput({ pr: view({ statusCheckRollup: rollup }) });
+    const { checks, files, ...pr } = await github.prMergeInput({ cwd: "/repo", url });
+    expect(checks).toEqual([
+      { name: "CI / build", conclusion: "failure" },
+      { name: "Docs / build", conclusion: "success" },
+      { name: "CI / build", conclusion: "success" },
+    ]);
+    expect(mergeVerdict({ pr, checks, files, round: closedRound, openQuestions: 0, config: { autoMerge: "rules", holdPaths: [] } }).decision).not.toBe("merge");
+  });
+
+  it("keeps a run that is not a pass when the times do not give one newest run", async () => {
+    const rollup = [
+      { __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-10-31T09:10:00Z" },
+      { __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE" },
+      { __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-10-31T09:00:00Z" },
+      { __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "CANCELLED", startedAt: "2026-10-31T09:00:00Z" },
+    ];
+    const { github } = setupInput({ pr: view({ statusCheckRollup: rollup }) });
+    expect((await github.prMergeInput({ cwd: "/repo", url })).checks).toEqual([
+      { name: "test", conclusion: "failure" },
+      { name: "lint", conclusion: "cancelled" },
     ]);
   });
 
