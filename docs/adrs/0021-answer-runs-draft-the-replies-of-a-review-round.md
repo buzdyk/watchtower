@@ -8,7 +8,7 @@ Date: 2026-10-31
 `/answer-pr` works a review round on a PR. It pulls the open threads, triages each one as fix,
 answer or file, commits the fixes with their pinning tests, and re-grills the fix commits. §6 of
 the skill ends with drafts: the replies go out only after the user says to send them, and then
-in one pass. The user runs it by hand in a Claude Code session today.
+in one pass. A user runs it in a Claude Code session.
 
 A handoff run ([ADR 0009](0009-runner-handoff-runs.md)) runs a skill on the PR of a watch, in the
 worktree of the issue. It gets `GH_TOKEN`
@@ -27,7 +27,9 @@ reads, edits and sends a round from the watch.
   open PR. The open PR must be the PR of the watch. A watch with no PR takes the open PR of the
   branch. The runner checks the PR again when the run resumes.
 - An answer run runs in the worktree of the issue, on the branch of the PR. The runner fetches
-  `origin` before the agent starts. The first message is `/answer-pr <PR number>`.
+  `origin` before the agent starts, and fast-forwards the branch to `origin/<branch>`. A branch
+  that is only ahead of `origin` keeps its commits. When the two diverged, the run fails and no
+  agent starts. The first message is `/answer-pr <PR number>`.
 - An answer run gets the tools of an implementation run, and also `Agent` and `Skill`. The session
   lists only the skills `answer-pr` and `grill-pr`.
 - The session of an answer run gets `GH_TOKEN`, as the session of a handoff run.
@@ -59,6 +61,8 @@ where the gate is not a sandbox.
 
 - The fix commits of an answer run stay local until the user sends the round. A new run in the
   same worktree sees them.
+- A merge run pushes, so the runner queues no merge run in a watch whose newest reply round is in
+  `draft`, `sending` or `failed`. A `sent` or `superseded` round lets the merge run go on.
 - The gate is not a sandbox: a command that the gate does not know, such as `curl` with the
   token, can still write to GitHub (ADR 0012).
 - `/answer-pr` works in a run of the runner and in a session that a user starts. Only §6 differs:

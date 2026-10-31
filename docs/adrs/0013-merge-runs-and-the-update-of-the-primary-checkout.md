@@ -2,7 +2,8 @@
 
 [ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md) changes the rule that a restart of the runner stays manual: the web app restarts the runner with `make runner`, through a supervisor.
 
-[ADR 0019](0019-chats-are-read-only.md) takes `GH_TOKEN` from a chat. Only a handoff run gets it.
+[ADR 0019](0019-chats-are-read-only.md) takes `GH_TOKEN` from a chat. Only a handoff run and an answer run
+([ADR 0021](0021-answer-runs-draft-the-replies-of-a-review-round.md)) get it.
 
 Status: accepted
 Date: 2026-10-26
