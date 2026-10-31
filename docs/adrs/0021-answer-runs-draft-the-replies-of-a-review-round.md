@@ -39,7 +39,7 @@ reads, edits and sends a round from the watch.
   that does not read, and each `gh api` call that is not a GET, so also a GraphQL mutation. The
   deny reason says that the user sends the replies from the watch.
 - The agent commits the fixes on the branch of the worktree. It ends §6 of `/answer-pr` with the
-  runner tool `save_replies`: the pinned head sha of §1 and one draft reply for each thread. The
+  runner tool `save_replies`: the full pinned head sha of §1 and one draft reply for each thread. The
   runner adds the repo and the number of the PR, and the HEAD of the worktree as the push sha.
   The api stores the replies as a reply round in `draft`. A run that ends with no `save_replies`
   call ends done with no round. A run whose last `save_replies` call failed ends failed with that
@@ -52,8 +52,8 @@ reads, edits and sends a round from the watch.
   and an answer run does not. The api refuses it with 409. The user files the extraction or fixes
   it in a handoff run.
 - The runner, not the agent, sends the round when the user sends it from the watch. The send has
-  no agent turn. The runner checks that the PR head is the pinned head or the push sha, and that
-  the worktree HEAD is the push sha. Then it pushes the push sha with no force, posts each reply
+  no agent turn. The runner checks that the PR is open, that the PR head is the pinned head or the
+  push sha, and that the worktree HEAD is the push sha. Then it pushes the push sha with no force, posts each reply
   and resolves each thread whose reply has resolve. The runner keeps the GitHub token for that
   write.
 
