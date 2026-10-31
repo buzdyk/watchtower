@@ -3329,6 +3329,38 @@ describe("merge runs that the runner queues", () => {
     }
   });
 
+  it("queues a merge run when the newest round failed with every reply posted", async () => {
+    // Only a resolve is left: the send pushed before each post, so the fix commits are on origin.
+    const reply = (n: number, more: Partial<ReplyRound["replies"][number]> = {}) => ({
+      id: `reply${n}`,
+      roundId: "round1",
+      threadId: `PRRT_${n}`,
+      pr: 9,
+      path: "src/a.ts",
+      label: `B${n}`,
+      triage: "fix" as const,
+      body: `Fixed in ${n}.`,
+      resolve: true,
+      dropped: false,
+      postedAt: run().createdAt,
+      ...more,
+    });
+    const failed = (replies: ReplyRound["replies"]): ReplyRound => ({ ...round("failed"), replies });
+    const cases: [ReplyRound["replies"], boolean][] = [
+      [[reply(1), reply(2, { dropped: true, postedAt: null })], true],
+      [[reply(1), reply(2, { postedAt: null })], false],
+      [[reply(1, { dropped: true, postedAt: null })], false],
+    ];
+    for (const [replies, queued] of cases) {
+      const { fake, runner } = behind([watchRow({ latestRun: run({ kind: "answer", status: "done", branch }) })]);
+      await runsOf(fake, [run({ id: "run2", kind: "answer", status: "done" })]);
+      fake.watches.replyRounds.mockResolvedValue([failed(replies)]);
+      await runner.queueMerges();
+      if (queued) expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "w1", kind: "merge", baseSha: MAIN_SHA });
+      else expect(fake.runs.create).not.toHaveBeenCalled();
+    }
+  });
+
   it("queue no merge run in a chat with an issue and a PR, also when the PR has conflicts", async () => {
     const { fake, runner, github } = behind([watchRow({ latestRun: run({ kind: "chat", status: "done", branch: null, worktree: null }) })], {
       mergeMain: "conflicts",
