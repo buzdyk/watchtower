@@ -51,8 +51,11 @@ reads, edits and sends a round from the watch.
 - Fix here is not available when the latest run of the watch is an answer run: Fix here pushes,
   and an answer run does not. The api refuses it with 409. The user files the extraction or fixes
   it in a handoff run.
-- The runner, not the agent, pushes the fix commits and posts the replies, when the user sends
-  the round from the watch. The runner keeps the GitHub token for that write.
+- The runner, not the agent, sends the round when the user sends it from the watch. The send has
+  no agent turn. The runner checks that the PR head is the pinned head or the push sha, and that
+  the worktree HEAD is the push sha. Then it pushes the push sha with no force, posts each reply
+  and resolves each thread whose reply has resolve. The runner keeps the GitHub token for that
+  write.
 
 Rejected: let the agent post the replies after a question to the user. The question would pause
 the run until the user answers, and the token in the session would write to GitHub from `Bash`,
