@@ -172,7 +172,7 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
 // fails. A chat skips these two checks, because a person leads it (closeWaits). An extraction that the runner
 // files is still unfiled. The unfiled check is last, and the merged-PR check of the runner matches its text with
 // isUnfiledBlock: when it is the block, the runner files the leftover extractions (ADR 0016).
-// Mark done passes the run of draftWaitRun as skip: that run does not block, and Mark done ends it.
+// skip: a run that does not block.
 export async function doneBlocker(store: Store, watch: Watch, skip?: string): Promise<string | null> {
   const run = await first(
     store
@@ -233,8 +233,8 @@ async function closeWaits(store: Store, watchId: string) {
 }
 
 // The waiting scoping run of the watch that waits only for the publish of its draft: the run holds the draft, the
-// draft is not published, and no wakeup of the run waits. For example, the agent saved no spec on purpose, and the
-// API refuses the publish of a draft with no spec. Mark done ends this run done. Null when the watch has no such run.
+// draft is not published, and no wakeup of the run waits. For example, the agent saved no spec, and the API refuses
+// the publish of a draft with no spec. Null when the watch has no such run.
 export async function draftWaitRun(store: Reader, watchId: string): Promise<string | null> {
   const row = await first(
     store
