@@ -91,6 +91,14 @@ describe("reviews", () => {
     expect((await call("GET", "/reviews?pr=abc")).status).toBe(400);
   });
 
+  // GitHub names a repo with no regard to letter case, so the merge check finds the round of a PR URL in another case.
+  it("filters by repo with no regard to letter case", async () => {
+    const { call, review } = await withReview();
+    const repo = (await call("GET", `/reviews/${review.id}`)).body.repo as string;
+    const list = (await call("GET", `/reviews?repo=${encodeURIComponent(repo.toUpperCase())}&pr=7`)).body;
+    expect(list.map((r: { id: string }) => r.id)).toEqual([review.id]);
+  });
+
   // Postgres does not store U+0000.
   it("returns 400 on U+0000 in a query parameter", async () => {
     const { call } = await setup();

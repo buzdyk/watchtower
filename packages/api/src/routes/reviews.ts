@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { CloseReview, CreateFinding, CreateReview, type Finding, Review } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
@@ -51,7 +51,8 @@ export function reviewRoutes(db: Api) {
         .from(reviews)
         .where(
           and(
-            repo ? eq(reviews.repo, repo) : undefined,
+            // GitHub names a repo with no regard to letter case.
+            repo ? sql`lower(${reviews.repo}) = lower(${repo})` : undefined,
             prNumber !== undefined ? eq(reviews.pr, prNumber) : undefined,
           ),
         )
