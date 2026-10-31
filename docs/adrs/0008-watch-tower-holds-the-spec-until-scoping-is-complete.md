@@ -1,5 +1,7 @@
 # 0008. Watch Tower holds the spec until scoping is complete
 
+[ADR 0020](0020-the-publish-queues-the-dev-runs.md) changes the gate of the user: with `dev_after_scoping: auto`, the gate is the setting, and the publish queues the dev runs.
+
 Status: accepted
 Date: 2026-10-24
 
