@@ -57,8 +57,8 @@ async function requireFinding(store: Reader, id: string): Promise<Finding> {
   return toFinding(row, await loadAnswers(store, [id]), await loadVerdicts(store, [id]));
 }
 
-// A new answer or a verdict changes what the round covers: the reviewer closes it again.
-async function reopenReview(store: Store, reviewId: string) {
+// A new finding, a new answer or a verdict changes what the round covers: the reviewer closes it again.
+export async function reopenReview(store: Store, reviewId: string) {
   await store.update(reviews).set({ coversSha: null }).where(eq(reviews.id, reviewId));
 }
 
@@ -73,7 +73,7 @@ export function findingRoutes(db: Api) {
         await tx.insert(findingAnswers).values({ id: randomUUID(), findingId: before.id, ...input, createdAt: now() });
         await tx.update(findings).set({ status: "answered" }).where(eq(findings.id, before.id));
         await reopenReview(tx, before.reviewId);
-        // The first answer of the finding, as before the verdicts: a disputed finding is open, but has an answer.
+        // Only the first answer of the finding wakes the reviewer: a disputed finding is open, but has an answer.
         if (before.answers.length === 0) await wakeIfReviewAnswered(tx, before.reviewId);
         return requireFinding(tx, before.id);
       });

@@ -280,7 +280,19 @@ describe("verdicts and close", () => {
     expect(await covers()).toBeNull();
   });
 
-  // The wakeup stays as it was: one on the first answer of the last finding, none on the answer after a dispute.
+  it("sets the head back to null after a new finding", async () => {
+    const { call, review, reviewer } = await withReview();
+    const close = () => call("POST", `/reviews/${review.id}/close`, { coversSha: sha, authorRunId: reviewer.id });
+    expect((await close()).body.coversSha).toBe(sha);
+
+    await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"));
+    expect((await call("GET", `/reviews/${review.id}`)).body.coversSha).toBeNull();
+    const res = await close();
+    expect(res.status).toBe(409);
+    expect(res.body.error).toContain("B1.");
+  });
+
+  // One wakeup on the first answer of the last finding, none on the answer after a dispute.
   it("does not wake the reviewer again on the answer after a dispute", async () => {
     const { call, finding, reviewer, author } = await answered();
     expect((await call("GET", "/wakeups")).body).toHaveLength(1);

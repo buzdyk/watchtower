@@ -322,7 +322,7 @@ export const Review = z.object({
   headSha: z.string().regex(/^[0-9a-f]{7,40}$/),
   reviewerRunId: Id,
   // The PR head that the closed round covers. Null until the reviewer closes the round, and again after a
-  // new answer or a verdict.
+  // new finding, a new answer or a verdict.
   coversSha: Sha.nullable(),
   findings: z.array(Finding),
   createdAt: Timestamp,

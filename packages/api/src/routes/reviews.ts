@@ -5,7 +5,7 @@ import { CloseReview, CreateFinding, CreateReview, type Finding, Review } from "
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, findings, reviews, type Row as StoredRow } from "../db/schema.ts";
 import { conflict, forbidden, notFound, now, readBody, validate } from "../http.ts";
-import { loadFindings, toFinding } from "./findings.ts";
+import { loadFindings, reopenReview, toFinding } from "./findings.ts";
 import { requireRun } from "./runs.ts";
 
 const ListQuery = Review.pick({ repo: true, pr: true }).partial();
@@ -101,6 +101,7 @@ export function reviewRoutes(db: Api) {
           .insert(findings)
           .values({ id: randomUUID(), reviewId: review.id, ...input, createdAt: now() })
           .returning(fields(findings));
+        await reopenReview(tx, review.id);
         return row!;
       });
       return c.json(toFinding(finding, [], []), 201);
