@@ -182,6 +182,9 @@ const FETCH_TIMEOUT_MS = 60_000;
 const PUSH_TIMEOUT_MS = 120_000;
 // The most PRs of a branch that gh pr list gives.
 const BRANCH_PRS_LIMIT = 30;
+// The time that the GitHub port keeps the default branch of a repo.
+const DEFAULT_BRANCH_TTL_MS = 60 * 60_000;
+
 // What gh pr view prints when the branch has no PR.
 const NO_PR = /no pull requests found/i;
 
@@ -189,7 +192,22 @@ const NO_PR = /no pull requests found/i;
 export function createGitHub({
   env = process.env,
   exec = execFileAsync,
-}: { env?: NodeJS.ProcessEnv; exec?: ExecFn } = {}): GitHubPort {
+  now = Date.now,
+}: { env?: NodeJS.ProcessEnv; exec?: ExecFn; now?: () => number } = {}): GitHubPort {
+  // The default branch of each repo, and the time of its read. The merge check reads each PR each minute, and the
+  // default branch almost never changes: one read each hour keeps the REST calls of the token low. A failed merge
+  // clears the entry of its repo, so the next check reads the default branch again.
+  const defaultBranches = new Map<string, { branch: string; at: number }>();
+
+  async function defaultBranch(repo: string, cwd: string): Promise<string> {
+    const cached = defaultBranches.get(repo);
+    if (cached && now() - cached.at < DEFAULT_BRANCH_TTL_MS) return cached.branch;
+    const branch = (await run("gh", ["api", `repos/${repo}`, "--jq", ".default_branch"], cwd)).trim();
+    if (!branch) throw new Error(`gh api gave no default branch for ${repo}`);
+    defaultBranches.set(repo, { branch, at: now() });
+    return branch;
+  }
+
   async function run(
     file: string,
     args: string[],
@@ -405,11 +423,9 @@ export function createGitHub({
       if (typeof pr.changedFiles !== "number" || count < pr.changedFiles) {
         throw new Error(`gh api listed ${count} files of ${url}, and the PR changes ${JSON.stringify(pr.changedFiles)}`);
       }
-      const defaultBranch = (await run("gh", ["api", `repos/${repo}`, "--jq", ".default_branch"], cwd)).trim();
-      if (!defaultBranch) throw new Error(`gh api gave no default branch for ${repo}`);
       return {
         base: pr.baseRefName,
-        defaultBranch,
+        defaultBranch: await defaultBranch(repo, cwd),
         draft: pr.isDraft,
         state: pr.state,
         headSha: pr.headRefOid,
@@ -423,6 +439,8 @@ export function createGitHub({
       try {
         await exec("gh", ["pr", "merge", url, "--merge", "--match-head-commit", headSha], { cwd, env });
       } catch (err) {
+        // A base that is no longer the default branch can fail the merge: the next check reads the default branch again.
+        for (const repo of defaultBranches.keys()) if (url.startsWith(`https://github.com/${repo}/pull/`)) defaultBranches.delete(repo);
         const stderr = (err as { stderr?: string }).stderr?.trim();
         const text = stderr || (err instanceof Error ? err.message : String(err));
         if (HEAD_MOVED.test(text)) throw new HeadMovedError(`the head of ${url} is not ${headSha}: ${text}`);

@@ -289,14 +289,36 @@ describe("prMergeInput", () => {
   const closedRound = { id: "r", repo: "o/r", pr: 9, headSha: head, reviewerRunId: "x", coversSha: head, findings: [], createdAt: "2026-10-31T00:00:00.000Z" };
   const fileLines = (files: Array<[string, string | null]>) => files.map((f) => JSON.stringify(f)).join("\n") + "\n";
 
-  function setupInput({ pr = view(), files = fileLines([["src/a.ts", null]]), repo = "main\n" }: { pr?: string | Error; files?: string | Error; repo?: string } = {}) {
+  function setupInput({
+    pr = view(),
+    files = fileLines([["src/a.ts", null]]),
+    repo = "main\n",
+    now = () => 0,
+  }: { pr?: string | Error; files?: string | Error; repo?: string; now?: () => number } = {}) {
     const exec = vi.fn<ExecFn>(async (file, args) => {
+      if (args[1] === "merge") throw Object.assign(new Error("exit 1"), { stderr: "Pull request is not mergeable: the base branch policy prohibits the merge." });
       const out = args[1] === "view" ? pr : args[1] === "--paginate" ? files : repo;
       if (out instanceof Error) throw out;
       return { stdout: out, stderr: "" };
     });
-    return { exec, github: createGitHub({ env, exec }) };
+    return { exec, github: createGitHub({ env, exec, now }) };
   }
+
+  it("reads the default branch of a repo once each hour, and again after a failed merge", async () => {
+    let time = 0;
+    const { exec, github } = setupInput({ now: () => time });
+    const repoReads = () => exec.mock.calls.filter(([, args]) => args[0] === "api" && args[1] === "repos/o/r").length;
+    await github.prMergeInput({ cwd: "/repo", url });
+    time += 59 * 60_000;
+    expect((await github.prMergeInput({ cwd: "/repo", url })).defaultBranch).toBe("main");
+    expect(repoReads()).toBe(1);
+    time += 60_000;
+    await github.prMergeInput({ cwd: "/repo", url });
+    expect(repoReads()).toBe(2);
+    await expect(github.mergePr({ cwd: "/repo", url, headSha: head })).rejects.toThrow("gh pr merge failed");
+    await github.prMergeInput({ cwd: "/repo", url });
+    expect(repoReads()).toBe(3);
+  });
 
   it("reads the PR with gh pr view, the files with REST on all the pages, and the default branch of the repo", async () => {
     const { exec, github } = setupInput();
