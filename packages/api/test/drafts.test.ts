@@ -381,14 +381,14 @@ describe("draft publish", () => {
   });
 
   it("is out of date after a dev, handoff, merge or answer run on the root starts, and returns 409 for the publish", async () => {
-    for (const [kind, noun] of [["implementation", "dev"], ["answer", "answer"]] as const) {
+    for (const [kind, noun] of [["implementation", "a dev"], ["answer", "an answer"]] as const) {
       const { call, client, run, rooted } = await opened();
       await rooted();
       expect((await client.drafts.get("WT-1")).outdated).toBeNull();
       await client.runs.update(run.id, { status: "done" });
       await syncTodo(client);
       await client.runs.create({ watchId: run.watchId, kind });
-      const outdated = `a ${noun} run on WT-1 started after the scoping run`;
+      const outdated = `${noun} run on WT-1 started after the scoping run`;
       expect((await client.drafts.get("WT-1")).outdated).toBe(outdated);
       const res = await call("POST", "/drafts/WT-1/complete");
       expect(res).toEqual({ status: 409, body: { error: `the draft is out of date: ${outdated}` } });

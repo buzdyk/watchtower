@@ -48,7 +48,8 @@ async function publishing(store: Reader, root: string): Promise<boolean> {
   return row !== undefined;
 }
 
-const RUN_NOUN: Partial<Record<RunKind, string>> = { implementation: "dev", handoff: "handoff", merge: "merge", answer: "answer" };
+// The noun of each later run kind, with its article.
+const RUN_NOUN: Partial<Record<RunKind, string>> = { implementation: "a dev", handoff: "a handoff", merge: "a merge", answer: "an answer" };
 
 // Why the draft cannot publish any more, or null. The work of the issue went on without the publish: the
 // issue is closed, or a dev, handoff, merge or answer run on the root started after the scoping run of the
@@ -66,7 +67,7 @@ async function outdated(store: Reader, row: DraftRow): Promise<string | null> {
       .orderBy(asc(runs.seq))
       .limit(1),
   );
-  return later?.kind ? `a ${RUN_NOUN[later.kind]} run on ${row.root} started after the scoping run` : null;
+  return later?.kind ? `${RUN_NOUN[later.kind]} run on ${row.root} started after the scoping run` : null;
 }
 
 async function toDraft(store: Reader, row: DraftRow): Promise<ScopingDraft> {
