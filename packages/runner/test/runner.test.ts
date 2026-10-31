@@ -1324,7 +1324,7 @@ describe("wakeups", () => {
       runs: [],
       messageWaits: false,
       answerWaits: false,
-      latestRunUnstarted: false,
+      latestRunUnstarted: false, draftWaitRunId: null,
       issueStatus: null,
       suggestions: [],
     }));
@@ -1385,7 +1385,7 @@ describe("wakeups", () => {
       runs: [run({ id: "run1", status: "done", sdkSessionId: "sdk-1" }), run({ id: "run2", status: "queued" })],
       messageWaits: true,
       answerWaits: false,
-      latestRunUnstarted: false,
+      latestRunUnstarted: false, draftWaitRunId: null,
       issueStatus: null,
       suggestions: [],
     }));
@@ -1536,7 +1536,7 @@ describe("wakeups", () => {
       suggestions: [],
       messageWaits: false,
       answerWaits: false,
-      latestRunUnstarted: false,
+      latestRunUnstarted: false, draftWaitRunId: null,
       issueStatus: null,
     }));
     fake.runs.update.mockRejectedValueOnce(new ApiRequestError(409, { error: "the watch is done" }));

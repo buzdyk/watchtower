@@ -250,6 +250,40 @@ describe("mark a watch done", () => {
     expect((await client.watches.get(watch.id)).doneAt).toBeNull();
   });
 
+  it("ends a scoping run that waits only for the publish of its draft, and leaves the draft unpublished", async () => {
+    const { client, watch, run } = await withRun();
+    await client.drafts.open("WT-1", { runId: run.id, members: [{ key: "WT-1", updatedAt: "2026-10-20T10:00:00.000Z" }] });
+    // The agent saved no spec, so the API refuses the publish, and the run waits.
+    await client.runs.update(run.id, { status: "waiting" });
+    expect((await client.watches.get(watch.id)).draftWaitRunId).toBe(run.id);
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-21T12:00:00.000Z"));
+    expect((await client.watches.done(watch.id)).doneAt).toBe("2026-10-21T12:00:00.000Z");
+    const got = await client.watches.get(watch.id);
+    expect(got.runs.map((r) => [r.status, r.updatedAt])).toEqual([["done", "2026-10-21T12:00:00.000Z"]]);
+    expect(got.draftWaitRunId).toBeNull();
+    expect((await client.drafts.get("WT-1")).completedAt).toBeNull();
+  });
+
+  it("returns 409 for a run that holds its draft while it waits for a wakeup or a question, or is not waiting", async () => {
+    const { client, watch, run } = await withRun();
+    await client.drafts.open("WT-1", { runId: run.id, members: [{ key: "WT-1", updatedAt: "2026-10-20T10:00:00.000Z" }] });
+    const blocked = { status: 409, body: { error: "the watch has a queued, running, waiting or interrupted run" } };
+    // A running run holds the draft.
+    expect((await client.watches.get(watch.id)).draftWaitRunId).toBeNull();
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject(blocked);
+    // The run waits for the answer to its question.
+    const question = await client.questions.create(questionInput(run.id));
+    await client.runs.update(run.id, { status: "waiting" });
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject({ status: 409 });
+    // The answer waits for its run: the wakeup has no ack.
+    await client.questions.answer(question.id, { optionKey: "a", text: null });
+    expect((await client.watches.get(watch.id)).draftWaitRunId).toBeNull();
+    expect(await errorOf(client.watches.done(watch.id))).toMatchObject(blocked);
+    expect((await client.watches.get(watch.id)).runs.map((r) => r.status)).toEqual(["waiting"]);
+  });
+
   it("returns 409 while the watch has unfiled extractions, also one that the runner files", async () => {
     const { client, watch, run } = await withRun();
     const first = await client.extractions.record({ runId: run.id, title: "First", team: "WT" });

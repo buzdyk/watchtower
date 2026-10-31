@@ -184,7 +184,7 @@ export function watchWithRuns(over: Partial<WatchWithRuns> = {}): WatchWithRuns 
     suggestions: [],
     messageWaits: false,
     answerWaits: false,
-    latestRunUnstarted: false,
+    latestRunUnstarted: false, draftWaitRunId: null,
     issueStatus: null,
     ...over,
   };
