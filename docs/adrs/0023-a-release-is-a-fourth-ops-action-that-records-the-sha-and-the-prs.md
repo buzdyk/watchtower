@@ -1,5 +1,7 @@
 # 0023. A release is a fourth ops action that records the SHA and the PRs
 
+[ADR 0024](0024-a-release-runs-the-release-checks-in-a-read-only-check-run.md) adds the release checks: the write of a `done` release also starts a check run for the waiting checks of its PRs.
+
 Status: accepted
 Date: 2026-11-01
 
