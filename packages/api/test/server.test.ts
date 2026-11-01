@@ -16,9 +16,9 @@ describe("the api server", () => {
     expect(result.stdout).not.toContain("Watch Tower API on");
   }, 30_000);
 
-  // A wait does not fix a wrong password, so the api exits at once. The error names the database.
+  // A wait does not fix a wrong password, so the api exits at once.
   it("exits with an error that names the database when it cannot connect to it", async () => {
-    const { server: db, port } = await fakePg("28P01", 'password authentication failed for user "watchtower"');
+    const { server: db, port } = await fakePg({ code: "28P01", message: 'password authentication failed for user "watchtower"' });
     try {
       const child = spawn(tsx, [server], {
         env: { ...process.env, PORT: "0", DATABASE_URL: `postgres://watchtower:secret@127.0.0.1:${port}/watchtower` },

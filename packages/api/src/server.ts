@@ -26,7 +26,7 @@ const activityRetentionDays = parseRetentionDays(process.env.WATCHTOWER_ACTIVITY
 // question meets the decision rule of WT-22.
 const extractionAuto = parseExtractionAuto(process.env.WATCHTOWER_EXTRACTION_AUTO);
 
-// Before the migrations: after a restart of the stack, the database can start after the api (WT-636).
+// Before the migrations: after a restart of the stack, the database can start after the api.
 try {
   await waitForStore(databaseUrl);
 } catch (err) {

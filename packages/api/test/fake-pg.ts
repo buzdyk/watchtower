@@ -9,14 +9,36 @@ function errorResponse(code: string, message: string): Buffer {
   return Buffer.concat([head, fields]);
 }
 
-// A TCP server that answers each startup with the error `code` and closes the connection, as Postgres does
-// while it starts up (57P03). Settles to the server and its port on 127.0.0.1.
-export async function fakePg(code: string, message: string): Promise<{ server: Server; port: number; connects: () => number }> {
+// AuthenticationOk (R, 0) and ReadyForQuery (Z, idle): the startup completes with no password.
+const startupOk = Buffer.concat([
+  Buffer.from([0x52, 0, 0, 0, 8, 0, 0, 0, 0]),
+  Buffer.from([0x5a, 0, 0, 0, 5, 0x49]),
+]);
+
+// How the server answers a connection:
+// - { code, message }: it answers the startup with the error `code` and closes the connection, as Postgres
+//   does while it starts up (57P03).
+// - "silent": it accepts the connection and never sends data.
+// - "closeOnQuery": it completes the startup, then closes the socket when the query arrives, as a database
+//   that stops during the query.
+export type FakePgMode = { code: string; message: string } | "silent" | "closeOnQuery";
+
+// A TCP server on 127.0.0.1 that answers each connection as `mode` says. Settles to the server, its port on
+// 127.0.0.1 and the count of connections.
+export async function fakePg(mode: FakePgMode): Promise<{ server: Server; port: number; connects: () => number }> {
   let count = 0;
   const server = createServer((socket) => {
     count++;
-    socket.once("data", () => socket.end(errorResponse(code, message)));
     socket.on("error", () => {});
+    if (mode === "silent") return;
+    if (mode === "closeOnQuery") {
+      socket.once("data", () => {
+        socket.write(startupOk);
+        socket.once("data", () => socket.destroy());
+      });
+      return;
+    }
+    socket.once("data", () => socket.end(errorResponse(mode.code, mode.message)));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
