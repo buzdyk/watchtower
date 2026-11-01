@@ -29,8 +29,8 @@ previous SHA is null, the follow-up is `make up`. When the rule names no follow-
 no follow-up. After the steps, `op_health` reads the health. A release is `done` only when each step
 exits 0 and the health is healthy.
 
-For `release` only, this changes a rule of ADR 0017: an ops run does not start another action. A
-release runs the command of its follow-up in its own run, and it names no follow-up.
+For `release` only, ADR 0023 changes a rule of ADR 0017: an ops run does not start another
+action. A release runs the command of its follow-up in its own run, and it names no follow-up.
 
 `op_execute` refuses `release`:
 
@@ -44,8 +44,12 @@ The record of a release is a row in a `releases` table in the api. The row has:
 - the run;
 - the status: `running`, `done` or `failed`;
 - the SHA of HEAD at `op_finish`, and the previous SHA;
-- the failed step: the step that did not exit 0, `op_health` when the health is not healthy, or
-  null when `op_execute` did not run;
+- the failed step:
+  - the step that did not exit 0;
+  - `op_health` when each step exited 0 and no `op_health` after `op_execute` read a healthy
+    health;
+  - null when the supervisor has no result of `op_execute`, because `op_execute` did not run or a
+    restart lost its result;
 - the PRs;
 - the start time and the end time.
 
@@ -58,8 +62,8 @@ the issue of the watch that has its PR URL. When the previous SHA is null, the r
 The supervisor reports the release to the api once, at `op_finish`.
 
 A failed release stays where it stopped. The run is `failed`. The release is `failed` with the
-failed step and the SHA of HEAD at `op_finish`. The checkout stays as it is. Nothing rolls back. The user reads
-the failure in the watch of the run and starts the next action.
+failed step and the SHA of HEAD at `op_finish`. The checkout stays as it is. Nothing rolls back.
+The user reads the failure in the watch of the run and starts the next action.
 
 Rejected:
 
@@ -81,9 +85,9 @@ Rejected:
 - A failed release can leave the checkout at a SHA after the SHA of the newest `done` release. The
   next release takes its PRs and its follow-up from the SHA of the newest `done` release, so no PR
   and no follow-up goes missing.
-- A release does not restart the supervisor. When the files between the previous SHA and HEAD
-  change `packages/runner/src` or `packages/contract`, the summary says to run `make supervisor`, as
-  for a pull.
+- A release does not restart the supervisor. When the previous SHA is null, or the files between
+  the previous SHA and HEAD change `packages/runner/src` or `packages/contract`, the summary says
+  to run `make supervisor`, as for a pull.
 - A supervisor restart in the middle of a release resumes the run as for each ops run. After a
   restart that comes after `op_execute`, the result of the steps is lost, and the release ends
   `failed`.
