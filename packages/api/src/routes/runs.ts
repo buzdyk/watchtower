@@ -31,11 +31,12 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { activeRunStatuses, fields, type Row, runStacks, runs, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate, watchHasActiveRun } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
+import { endChecks } from "./checks.ts";
 import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { finishRelease } from "./releases.ts";
 import { addReplyRound } from "./reply-rounds.ts";
 import { addWakeup } from "./wakeups.ts";
-import { doneBlocker, isChat, isOps, requireDevStatus, requireNotDone, requireWatch } from "./watches.ts";
+import { doneBlocker, isChat, isCheck, isOps, requireDevStatus, requireNotDone, requireWatch } from "./watches.ts";
 
 // The statuses of an active run. See activeRunStatuses.
 export const active = activeRunStatuses;
@@ -72,13 +73,15 @@ function requireTurnRunner(run: RunRow, runner: string | undefined) {
 // The statuses that end a turn. A change to one of them with a runner checks the runner of the turn.
 const turnEnds: ReadonlySet<RunRow["status"]> = new Set(["waiting", "done", "failed"]);
 
-// An ops run ends its watch in the write that ends the run. A done watch keeps its doneAt. An
-// interrupted ops run keeps its watch open. The checks of Mark done (doneBlocker) also apply: when a check
+// An ops run and a check run end their watch in the write that ends the run. A done watch keeps its doneAt. An
+// interrupted run keeps its watch open. A check run first gives each of its checks that is still running to the
+// user (ADR 0024). The checks of Mark done (doneBlocker) also apply: when a check
 // fails, for example when a user message waits, the watch stays open, and the end of the next turn ends it.
 // Only a change from an active status to done or failed ends the watch: a write to an ended run does not end
 // a watch that the user opened again (WT-556).
 async function endOpsWatch(tx: Store, before: RunRow, row: RunRow) {
-  if (row.kind !== "ops" || isEnded(before.status) || !isEnded(row.status)) return;
+  if ((row.kind !== "ops" && row.kind !== "check") || isEnded(before.status) || !isEnded(row.status)) return;
+  if (row.kind === "check") await endChecks(tx, row);
   await closeOpsWatch(tx, row);
 }
 
@@ -94,7 +97,7 @@ async function closeOpsWatch(tx: Store, row: RunRow) {
 // not get keeps the watch open until the end of its own turn.
 export async function endOpsWatchAfterAck(tx: Store, wakeup: { runId: string; createdAt: string }) {
   const row = await first(tx.select(fields(runs)).from(runs).where(eq(runs.id, wakeup.runId)).limit(1));
-  if (!row || row.kind !== "ops" || !isEnded(row.status) || !row.lastHeartbeatAt) return;
+  if (!row || (row.kind !== "ops" && row.kind !== "check") || !isEnded(row.status) || !row.lastHeartbeatAt) return;
   if (Date.parse(row.lastHeartbeatAt) < Date.parse(wakeup.createdAt)) return;
   await closeOpsWatch(tx, row);
 }
@@ -209,9 +212,10 @@ const aRun = (kind: StartKind) => `${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind}
 
 // Throws 400 on kind when the run does not fit the watch: a chat takes only chat runs, and a chat run goes
 // only in a chat, or as the first run of a watch without an issue (ADR 0011). An ops watch takes no other run
-// (ADR 0017).
+// (ADR 0017). A check watch takes no other run (ADR 0024).
 export async function requireChatFits(store: Store, watch: Watch, kind: StartKind) {
   if (await isOps(store, watch.id)) throw badKind(`an ops watch takes no other run, not ${aRun(kind)}`);
+  if (await isCheck(store, watch.id)) throw badKind(`a check watch takes no other run, not ${aRun(kind)}`);
   const chat = await isChat(store, watch.id);
   if (chat && kind !== "chat") throw badKind(`a chat takes only chat runs, not ${aRun(kind)}`);
   if (!chat && kind === "chat" && (watch.issue || (await hasRun(store, watch.id)))) {

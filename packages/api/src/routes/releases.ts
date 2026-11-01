@@ -5,6 +5,7 @@ import type { PutRelease, Release, ReleasePr } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, releases, watches } from "../db/schema.ts";
 import { conflict, notFound, now } from "../http.ts";
+import { startChecks } from "./checks.ts";
 import { requireRun } from "./runs.ts";
 
 // The API leaves seq out of its responses.
@@ -67,7 +68,8 @@ export function releaseRoutes(db: Api) {
 }
 
 // PUT /runs/:id/release: the supervisor reports the end of the release of the run, once (ADR 0023). 404 when the
-// run is not a release ops run. 409 when the release is already done or failed.
+// run is not a release ops run. 409 when the release is already done or failed. A done release is live: it starts
+// the check run of the waiting checks whose PR it brings, in the same write (ADR 0024).
 export async function finishRelease(tx: Store, runId: string, input: PutRelease): Promise<Release> {
   const run = await requireRun(tx, runId);
   const isRelease = run.kind === "ops" && run.opsAction === "release";
@@ -81,5 +83,6 @@ export async function finishRelease(tx: Store, runId: string, input: PutRelease)
     .returning(fields(releases));
   // The WHERE is a second protection.
   if (!row) throw conflict("the release is not running");
+  if (row.status === "done") await startChecks(tx, row);
   return row;
 }

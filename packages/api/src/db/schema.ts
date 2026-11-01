@@ -19,6 +19,7 @@ import type {
   ChatBefore,
   ActivityStatus,
   AskStatus,
+  CheckStatus,
   CheckoutUpdateStatus,
   DiskSpace,
   DraftAction,
@@ -549,6 +550,40 @@ export const asks = pgTable(
     closedAt: timestamptz("closed_at"),
   },
   (t) => [index("asks_watch_idx").on(t.watchId), index("asks_status_idx").on(t.status), uniqueIndex("asks_tool_call_idx").on(t.toolCallId)],
+);
+
+// A release check that the agent of a run recorded with record_check (ADR 0024). It waits for the first done
+// release that brings the PR of its watch. That release starts a check run, which records its result.
+export const checks = pgTable(
+  "checks",
+  {
+    seq,
+    id: text("id").primaryKey(),
+    watchId: text("watch_id")
+      .notNull()
+      .references(() => watches.id),
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    status: text("status").$type<CheckStatus>().notNull(),
+    releaseId: text("release_id").references(() => releases.id),
+    checkRunId: text("check_run_id").references((): AnyPgColumn => runs.id),
+    resultBody: text("result_body"),
+    extractionId: text("extraction_id").references(() => extractions.id),
+    askId: text("ask_id").references(() => asks.id),
+    // The agent tool call that made the row.
+    toolCallId: text("tool_call_id"),
+    createdAt: timestamptz("created_at").notNull(),
+    doneAt: timestamptz("done_at"),
+  },
+  (t) => [
+    index("checks_watch_idx").on(t.watchId),
+    index("checks_status_idx").on(t.status),
+    index("checks_check_run_idx").on(t.checkRunId),
+    uniqueIndex("checks_tool_call_idx").on(t.toolCallId),
+  ],
 );
 
 // An issue list that the agent of a watch without an issue sent with suggest_issues.
