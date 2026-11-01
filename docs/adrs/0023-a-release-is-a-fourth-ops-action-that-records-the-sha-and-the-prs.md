@@ -6,7 +6,7 @@ Date: 2026-11-01
 ## Context
 
 A merge to `main` does not put the code on the live stack in a known step. No record says which
-SHA of `main` runs on the live stack, or which PRs it brings.
+SHA of `main` a step put on the live stack, or which PRs that SHA brought.
 
 [ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md) gives the web
 app three fixed ops actions: `runner`, `pull` and `up`. It says that a new action needs a new ADR.
@@ -16,17 +16,20 @@ app three fixed ops actions: `runner`, `pull` and `up`. It says that a new actio
 The web app has a Release button next to the three ops buttons. The user starts each release
 with this button. The button uses the same disable rules as the other ops buttons.
 
-A release is the fourth ops action `release`. It runs as an ops run of ADR 0017: the same
-supervisor, the same tools, the same cwd and env, and at most one active ops run at a time.
+A release is the fourth ops action `release`. It runs as an ops run of ADR 0017, with the same
+supervisor, tools, cwd and env. At most one ops run is active at a time.
 
-| Action    | Command                                                                                                                                      |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `release` | `git fetch origin main && git merge --ff-only origin/main && make install`, then `make up` or `make runner` when the pull names it as the follow-up |
+| Action    | Command                                                                                        |
+| --------- | ---------------------------------------------------------------------------------------------- |
+| `release` | `git fetch origin main && git merge --ff-only origin/main && make install`, then the follow-up |
 
-The follow-up comes from the files that the pull changed, with the same rule as the follow-up of
-`pull`. When the pull names no follow-up, the release runs no follow-up. After the steps,
-`op_health` reads the health. A release is `done` only when each step exits 0 and the health is
-healthy.
+The follow-up is `make up` or `make runner`. It comes from the files that the pull changed, with
+the same rule as the follow-up of `pull`. When the pull names no follow-up, the release runs no
+follow-up. After the steps, `op_health` reads the health. A release is `done` only when each step
+exits 0 and the health is healthy.
+
+For `release` only, this changes a rule of ADR 0017: an ops run does not start another action. A
+release runs the command of its follow-up in its own run, and it names no follow-up.
 
 `op_execute` refuses `release`:
 
@@ -35,11 +38,16 @@ healthy.
 - while other runs are running, unless the user approved the action in an answer to a question
   of this ops run, as for `runner` and `up`.
 
-The record of a release is a row in a `releases` table in the api. The row has the run, the
-status (`running`, `done` or `failed`), the SHA of HEAD after the steps, the previous SHA, the
-failed step, the PRs, the start time and the end time. `POST /ops` with `release` writes the run
-and its release in one write. The previous SHA is the SHA of the newest `done` release. It is null
-for the first release.
+The record of a release is a row in a `releases` table in the api. The row has:
+
+- the run;
+- the status: `running`, `done` or `failed`;
+- the SHA of HEAD after the steps, and the previous SHA;
+- the failed step and the PRs;
+- the start time and the end time.
+
+`POST /ops` with `release` writes the run and its release in one write. The previous SHA is the SHA
+of the newest `done` release. It is null for the first release.
 
 The PRs of a release are the merge commits `Merge pull request #N from …` in
 `git log --first-parent <previous SHA>..HEAD`. Each PR has its number, its title and its URL, and
@@ -56,20 +64,23 @@ Rejected:
   supervisor.
 - A rollback: it needs a reset of the checkout, and ADR 0017 forbids a reset.
 - A git tag or a GitHub release now: the supervisor has no GitHub token.
-- A Linear record now: the release record in the api is sufficient for the web app and WT-631.
+- A Linear record now: the web app and WT-631 read the release record in the api.
 - An automatic start at each merge, on a schedule or by the overseer: the user starts each
   release.
 
 ## Consequences
 
-- The `releases` table tells which SHA runs on the live stack: the SHA of the newest `done`
-  release.
+- The SHA of the newest `done` release is the last SHA that a release put on the live stack with
+  a healthy check. After it, a `pull` or a failed release can move the checkout to a later SHA.
+  The api and the web app reload that code at once.
 - A failed release leaves the checkout at a SHA that is possibly not the SHA of the newest `done`
   release. The next `done` release takes its PRs from the SHA of the newest `done` release, so no
   PR goes missing.
-- A release that changes the runner or the contract does not change the supervisor. The summary
-  says to run `make supervisor`, as for a pull.
-- A supervisor restart in the middle of a release resumes the run as for each ops run.
+- A release does not restart the supervisor. When it changes `packages/runner/src` or
+  `packages/contract`, the summary says to run `make supervisor`, as for a pull.
+- A supervisor restart in the middle of a release resumes the run as for each ops run. After a
+  restart that comes after `op_execute`, the result of the steps is lost, and the release ends
+  `failed`.
 - A tag, a GitHub release and a Linear record of a release need a new ADR.
 
 ## Related
