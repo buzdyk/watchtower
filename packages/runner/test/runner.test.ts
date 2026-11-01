@@ -999,23 +999,39 @@ describe("wakeups", () => {
     // The done run of a watch that the user reopened. The sweep removed its worktree, and make worktree makes it
     // at another path: a worktree of another name has the branch.
     const branch = "greg/wt-12-store-the-runs";
-    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch, worktree: "/wt/WT-12" }));
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch, worktree: "/repo/.worktrees/wt-12" }));
     worktrees.present.mockResolvedValue(false);
-    worktrees.ensureWorktree.mockResolvedValue("/wt/WT-12-again");
+    worktrees.ensureWorktree.mockResolvedValue("/repo/.worktrees/wt-12-again");
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more change." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
-    expect(worktrees.present).toHaveBeenCalledWith("/wt/WT-12");
+    expect(worktrees.present).toHaveBeenCalledWith("/repo/.worktrees/wt-12");
     expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch, fetched: true });
     // make worktree runs after the run is running, so that the sweep does not remove the worktree again.
     const running = fake.runs.update.mock.calls.findIndex(([, set]) => (set as { status?: string }).status === "running");
     expect(fake.runs.update.mock.invocationCallOrder[running]).toBeLessThan(worktrees.ensureWorktree.mock.invocationCallOrder[0]!);
-    expect(fake.runs.update).toHaveBeenCalledWith("run1", { worktree: "/wt/WT-12-again" });
-    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/wt/WT-12-again" });
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { worktree: "/repo/.worktrees/wt-12-again" });
+    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12-again" });
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.options.cwd).toBe("/wt/WT-12-again");
-    expect(logs).toContain("run run1: /wt/WT-12 was gone, make worktree made /wt/WT-12-again");
+    expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12-again");
+    expect(logs).toContain("run run1: /repo/.worktrees/wt-12 was gone, make worktree made /repo/.worktrees/wt-12-again");
+  });
+
+  it("a resume whose missing worktree is outside the .worktrees/ of the repo runs no make worktree and fails", async () => {
+    const { fake, runner, calls, worktrees, logs } = setup(async function* () {
+      yield result();
+    });
+    // A run of the repo before a change of WATCHTOWER_REPO: its worktree is not in /repo/.worktrees/.
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/old/.worktrees/wt-12" }));
+    worktrees.present.mockResolvedValue(false);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+    expect(logs.some((l) => l.includes("The worktree /old/.worktrees/wt-12 of the run is gone, and it is not in /repo/.worktrees/"))).toBe(true);
   });
 
   it("resumes in the worktree of the run with no make worktree when the worktree is there", async () => {

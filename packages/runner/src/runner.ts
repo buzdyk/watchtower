@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { realpath } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import {
   createSdkMcpServer,
   type HookCallback,
@@ -2556,8 +2558,16 @@ export function createRunner({
   // The worktree of a run that resumes or sends a reply round. The sweep removes the worktree of a done watch (WT-635),
   // and the user can reopen the watch after that. Then make worktree makes it again from the branch, and the run gets
   // the new path. The check waits for a removal of the worktree that runs, not for the make worktree of other runs.
+  // make worktree makes a worktree only in .worktrees/ of the repo of the runner. A gone worktree in another directory
+  // is of another repo, for example before a change of WATCHTOWER_REPO: the call fails, and makes no worktree.
   async function liveWorktree(r: Run, worktree: string): Promise<string> {
     if (!r.issue || !r.branch || (await worktrees.present(worktree))) return worktree;
+    // The real paths, because git gives the path in the target when .worktrees is a symlink.
+    const real = (path: string) => realpath(path).catch(() => resolve(path));
+    const dir = join(worktrees.root, ".worktrees");
+    if ((await real(dirname(resolve(worktree)))) !== (await real(dir))) {
+      throw new Error(`The worktree ${worktree} of the run is gone, and it is not in ${dir}/: make worktree does not make it again.`);
+    }
     const made = await ensureWorktree({ key: r.issue, branch: r.branch, ...(r.base ? { base: `origin/${r.base}` } : {}) });
     if (made !== worktree) await client.runs.update(r.id, { worktree: made });
     log(`run ${r.id}: ${worktree} was gone, make worktree made ${made}`);

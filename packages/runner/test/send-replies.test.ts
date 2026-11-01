@@ -341,6 +341,22 @@ describe("send-replies", () => {
     await runner.stop();
   });
 
+  it("fails the round and runs no make worktree when the missing worktree is outside the .worktrees/ of the repo", async () => {
+    const { fake, github, worktrees, runner, poll } = setup();
+    fake.runs.get.mockResolvedValue(run({ kind: "answer", status: "done", worktree: "/old/.worktrees/wt-12", branch: BRANCH }));
+    worktrees.present.mockResolvedValue(false);
+    await poll();
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(github.prHead).not.toHaveBeenCalled();
+    expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
+      wakeupId: "wk1",
+      status: "failed",
+      error: "The worktree /old/.worktrees/wt-12 of the run is gone, and it is not in /repo/.worktrees/: make worktree does not make it again.",
+      posted: [],
+    });
+    await runner.stop();
+  });
+
   it("does not run make worktree before the send when the worktree is there", async () => {
     const { worktrees, runner, poll } = setup();
     await poll();
