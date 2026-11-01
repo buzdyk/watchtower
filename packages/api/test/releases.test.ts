@@ -29,7 +29,7 @@ afterEach(() => {
 });
 
 describe("releases", () => {
-  it("POST /ops with release makes the run and its running release in one write", async () => {
+  it("POST /ops with release makes the run and its running release", async () => {
     const { call, client } = await setup();
     const res = await call("POST", "/ops", { action: "release" });
     expect(res.status).toBe(201);
@@ -87,9 +87,11 @@ describe("releases", () => {
   });
 
   it("PUT /runs/:id/release ends the release: status, sha, failedStep, prs and finishedAt", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
     const { client } = await setup();
+    vi.setSystemTime(new Date("2026-11-01T10:00:00.000Z"));
     const { run, release } = await startRelease(client);
-    const before = Date.now();
+    vi.setSystemTime(new Date("2026-11-01T10:01:00.000Z"));
     const done = await client.releases.finish(run.id, { status: "failed", sha: SHA2, failedStep: "make up", prs: [pr(7)] });
     expect(done).toEqual({
       ...release,
@@ -97,9 +99,9 @@ describe("releases", () => {
       sha: SHA2,
       failedStep: "make up",
       prs: [{ ...pr(7), issue: null }],
-      finishedAt: expect.any(String),
+      finishedAt: "2026-11-01T10:01:00.000Z",
     });
-    expect(Date.parse(done.finishedAt!)).toBeGreaterThanOrEqual(before - 1000);
+    expect(release.startedAt).toBe("2026-11-01T10:00:00.000Z");
     expect(await client.releases.get(release.id)).toEqual(done);
   });
 
