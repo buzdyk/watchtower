@@ -52,11 +52,11 @@ The sweep of the runner stops the stack of each done watch with `make down`. Whe
 
 | Case | Result |
 | -- | -- |
-| The worktree is clean, and each commit of its HEAD is on a branch of origin, for example `origin/<branch>` or `origin/main` | A rename moves the worktree to `<repo>/.worktrees-trash/`. The ignored files (`.env`, `.data/`, `node_modules`) go with the worktree. One log line. |
+| The worktree is clean, and each commit of its HEAD is on a branch of origin, for example `origin/<branch>` or `origin/main` | A rename moves the worktree to `<repo>/.worktrees/.trash/`. The ignored files (`.env`, `.data/`, `node_modules`) go with the worktree. One log line. |
 | `git status --porcelain --untracked-files=all` shows a change to a tracked file, or an untracked file that is not ignored | The worktree stays. One log line with the reason and the count of files. The same line logs once. The next sweeps run only the checks, with no `make down`. |
 | HEAD has commits that are on no branch of origin | The worktree stays. One log line with the reason and the count of commits. The next sweeps run only the checks, with no `make down`. |
-| The worktree is locked (`git worktree lock`) | The worktree stays. One log line. `git worktree prune` keeps the entry of a locked worktree. |
-| The directory is not a worktree: git in it finds another directory, for example the main checkout when the `.git` file is gone | The worktree stays. One log line with the directory that git finds. Remove the directory by hand. |
+| The worktree is locked (`git worktree lock`) | The worktree stays. One log line. `git worktree prune` keeps the entry of a locked worktree. The next sweeps run only the checks, with no `make down`. |
+| The directory is not a worktree: git in it finds another directory, for example the main checkout when the `.git` file is gone | The worktree stays. One log line with the directory that git finds. Remove the directory by hand. The next sweeps run only the checks, with no `make down`. |
 | A check fails | The worktree stays. One log line with the command and the output of git. The next sweep tries again. |
 | `make down` failed in this sweep | The worktree stays. The next sweep tries again. |
 | The rename fails | The worktree stays. One log line with the error. The next sweep tries again. |
@@ -68,13 +68,13 @@ The sweep does not fetch. The check of the commits uses the refs of origin as th
 
 The sweep reads the runs and the watches again before `make down`, and again before the removal. A worktree stays when its watch is not done now, when it has a newer run, or when a run that can use it is queued or running. The removal runs in the queue of `make worktree`: a `make worktree` of a new run waits for the removal, and then makes the worktree again.
 
-A worktree that stays for a change or for commits gets `make down` once for its newest run. The next sweeps run only the checks, so a stack that a person starts in the worktree runs on. When the checks pass, the sweep runs `make down`, and then the removal, which checks again. A failed `make down` or a failed check tries all again on the next sweep.
+A worktree that stays for a change, for commits, for a lock, or because it is not a worktree gets `make down` once for its newest run. Only a person changes these cases. The next sweeps run only the checks, so a stack that a person starts in the worktree runs on. When the checks pass, the sweep runs `make down`, and then the removal, which checks again. A failed `make down` or a failed check tries all again on the next sweep.
 
-The rename is one step, so a stop of the runner leaves the worktree whole or gone. Each check gets 2 minutes. The delete of the trash gets 10 minutes, and a stop of the runner kills it.
+The trash is in `.worktrees/`, so it is on the disk of the worktrees also when `.worktrees` is a symlink to another disk. Thus the rename is one step, and a stop of the runner leaves the worktree whole or gone. Each check gets 2 minutes. The delete of the trash gets 10 minutes, and a stop of the runner kills it.
 
-After the removals of a sweep, `git worktree prune` runs once, so that git forgets the removed directories. Then `rm -rf` deletes `.worktrees-trash/`. A sweep that finds `.worktrees-trash/` at its start is after a sweep that stopped: it deletes the trash first, and runs `git worktree prune` after its removals. `.gitignore` ignores `.worktrees-trash/`.
+After the removals of a sweep, `git worktree prune` runs once, so that git forgets the removed directories. Then `rm -rf` deletes `.worktrees/.trash/`. A sweep that finds `.worktrees/.trash/` at its start is after a sweep that stopped: it deletes the trash first, and runs `git worktree prune` after its removals. The sweep skips each directory of `.worktrees/` whose name starts with a dot, so it does not read the trash as a worktree. `make worktree` refuses `NAME=.trash`, and the ports of the removed worktrees in the trash are free.
 
-The local branch stays. When the user reopens the watch, its next run makes the worktree again with `make worktree`, from the pushed branch. A run of a reopened watch that resumes, or that sends a reply round, also makes the worktree again when its worktree is gone. The check waits for a removal that runs.
+The local branch stays. When the user reopens the watch, its next run makes the worktree again with `make worktree`, from the pushed branch. A run of a reopened watch that resumes, or that sends a reply round, also makes the worktree again when its worktree is gone. The check waits for a removal of that worktree, but not for the `make worktree` of other runs. The run makes again only a worktree in `.worktrees/` of the repo of the runner. A gone worktree in another directory is of another repo, for example before a change of `WATCHTOWER_REPO`. Then no `make worktree` runs, and the resume or the reply round fails.
 
 ### A person
 
