@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
 import { commandEnv, type Exec, tail } from "./ops.ts";
 
@@ -6,24 +7,30 @@ import { commandEnv, type Exec, tail } from "./ops.ts";
 
 // kept: the worktree stays. changes and unpushed are the two checks: the worktree holds work that is not pushed.
 // failed: a git command failed, and the next sweep tries again. outside: the path is not in <repo>/.worktrees/.
+// not-a-worktree: git in the path finds no worktree, or the worktree of another directory (top). An earlier removal
+// that stopped can leave the directory with no .git file. Then git in it finds the main checkout.
 export type RemovalResult =
   | { status: "removed" }
   | { status: "kept"; reason: "changes"; files: string[] }
   | { status: "kept"; reason: "unpushed"; commits: number }
   | { status: "kept"; reason: "failed"; output: string }
-  | { status: "kept"; reason: "outside" };
+  | { status: "kept"; reason: "outside" }
+  | { status: "kept"; reason: "not-a-worktree"; top: string };
 
-// The most time that a git command of the removal runs. The removal deletes node_modules and .data/.
-export const REMOVAL_TIMEOUT_MS = 120_000;
+// The most time that a check of the removal, or git worktree prune, runs.
+export const CHECK_TIMEOUT_MS = 120_000;
+// The most time that git worktree remove runs. It deletes node_modules and .data/.
+export const REMOVE_TIMEOUT_MS = 10 * 60_000;
 
-// signal: an abort kills the git command that runs, as the commands of the sweep.
+// signal: an abort kills the check that runs, as the commands of the sweep. It does not kill git worktree remove: a
+// kill in the middle of the delete can leave a directory with no .git file, or with no tracked files.
 type Options = { exec: Exec; repo: string; env?: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal };
 
 // Removes the worktree at dir with git worktree remove, when it holds no change and no commit that is on no branch of
 // origin. The local branch stays: a reopened watch makes the worktree again with make worktree.
 export async function removeWorktree(
   dir: string,
-  { exec, repo, env = process.env, timeout = REMOVAL_TIMEOUT_MS, signal }: Options,
+  { exec, repo, env = process.env, timeout = CHECK_TIMEOUT_MS, signal }: Options,
 ): Promise<RemovalResult> {
   const path = resolve(repo, dir);
   const rel = relative(resolve(repo, ".worktrees"), path);
@@ -32,6 +39,13 @@ export async function removeWorktree(
   }
   const options = { env: commandEnv(env), timeout, signal };
   const git = (cwd: string, ...args: string[]) => exec("git", args, { ...options, cwd });
+
+  // The checks are true only in the worktree itself. A directory with no .git file is not a worktree.
+  const top = await git(path, "rev-parse", "--show-toplevel");
+  if (top.exitCode !== 0) return failed(top.output);
+  const found = top.output.trim();
+  const [at, real] = await Promise.all([realpath(found).catch(() => found), realpath(path).catch(() => path)]);
+  if (at !== real) return { status: "kept", reason: "not-a-worktree", top: found };
 
   // A change to a tracked file, or an untracked file that is not ignored. The ignored files (.env, .data/,
   // node_modules) are not in the output: they go with the worktree. The two options override the config of the repo:
@@ -50,13 +64,13 @@ export async function removeWorktree(
   if (commits > 0) return { status: "kept", reason: "unpushed", commits };
 
   // No --force: git removes the ignored files, and refuses a worktree that got a change after the two checks.
-  const removed = await git(repo, "worktree", "remove", path);
+  const removed = await exec("git", ["worktree", "remove", path], { env: options.env, cwd: repo, timeout: REMOVE_TIMEOUT_MS });
   if (removed.exitCode !== 0) return failed(removed.output);
   return { status: "removed" };
 }
 
 // git worktree prune, so that git forgets the removed directories. Returns the result of git.
-export function pruneWorktrees({ exec, repo, env = process.env, timeout = REMOVAL_TIMEOUT_MS, signal }: Options) {
+export function pruneWorktrees({ exec, repo, env = process.env, timeout = CHECK_TIMEOUT_MS, signal }: Options) {
   return exec("git", ["worktree", "prune"], { cwd: repo, env: commandEnv(env), timeout, signal });
 }
 
@@ -76,5 +90,7 @@ export function removalLine(dir: string, result: RemovalResult): string {
       return `git worktree remove ${dir} failed: ${result.output}. The next sweep tries again`;
     case "outside":
       return `${dir} stays: it is not in .worktrees/ of the repo`;
+    case "not-a-worktree":
+      return `${dir} stays: it is not a git worktree, git in it finds ${result.top || "no worktree"}. Remove it by hand`;
   }
 }

@@ -17,6 +17,7 @@ import { fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, run, TEST_LEASE, wat
 
 const OK: ExecResult = { exitCode: 0, output: "" };
 const UNPUSHED = "git rev-list --count HEAD --not --remotes=origin";
+const TOP = "git rev-parse --show-toplevel";
 const STATUS = "git status --porcelain --untracked-files=all --ignore-submodules=none";
 
 // A repo with a Makefile and a worktree for each name, each with its own compose project.
@@ -41,6 +42,7 @@ function fakeExec(results: Record<string, ExecResult> = {}, ls: unknown[] = []) 
     calls.push({ line, cwd, env, timeout });
     if (line === "docker compose ls -a --format json") return results[line] ?? { exitCode: 0, output: JSON.stringify(ls) };
     if (line === UNPUSHED) return results[line] ?? { exitCode: 0, output: "0\n" };
+    if (line === TOP) return results[line] ?? { exitCode: 0, output: `${cwd}\n` };
     return results[line] ?? OK;
   });
   return { exec, calls, lines: () => calls.map((c) => `${c.line} @ ${c.cwd}`) };
@@ -179,6 +181,7 @@ describe("createStackSweep", () => {
     expect(lines()).toEqual([
       ...dirs.flatMap((dir) => [
         `make down @ ${dir}`,
+        `${TOP} @ ${dir}`,
         `${STATUS} @ ${dir}`,
         `${UNPUSHED} @ ${dir}`,
         `git worktree remove ${dir} @ ${repo}`,
