@@ -100,7 +100,7 @@ async function serve(): Promise<void> {
     disk: createDisk({ minFree, pruneCwd: cliCheckout() }),
     // The sweep never stops the stack of the main checkout, or the stack of this cli, whose api the runner uses.
     ...(stackCleanupOn(process.env) && {
-      stacks: createStackSweep({ repo, keep: [repo, cliCheckout()], client, exclusive: worktrees.exclusive }),
+      stacks: createStackSweep({ repo, keep: [repo, cliCheckout()], client, exclusive: worktrees.removal }),
     }),
     maxRuns,
     mergeMain: config.mergeMain,

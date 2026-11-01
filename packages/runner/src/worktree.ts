@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 export type ExecFn = (
@@ -20,13 +20,14 @@ export type WorktreePort = {
   // new branch starts from, by default origin/<base> of the runner. An existing branch keeps its base.
   // fetched: the caller fetched origin, so make gets WORKTREE_SKIP_FETCH=1 and does not fetch.
   ensureWorktree: (input: { key: string; branch: string; base?: string; fetched?: boolean }) => Promise<string>;
-  // True when the directory at path exists. It waits in the queue of make worktree, so that a removal of the sweep
-  // that runs ends first.
+  // True when the directory at path exists. When the sweep removes the worktree at path, it waits for the end of
+  // that removal. It does not wait for a make worktree.
   present: (path: string) => Promise<boolean>;
 };
 
-// Runs fn in the queue of make worktree: no make worktree runs while fn runs.
-export type Exclusive = <T>(fn: () => Promise<T>) => Promise<T>;
+// Runs fn, the removal of the worktree at path, in the queue of make worktree: no make worktree runs while fn runs.
+// present(path) waits for the end of fn, also while fn waits in the queue.
+export type Removal = <T>(path: string, fn: () => Promise<T>) => Promise<T>;
 
 const execFileAsync: ExecFn = promisify(execFile);
 
@@ -62,13 +63,25 @@ export function createWorktrees({
   exists?: (path: string) => boolean;
   // The runner log. It gets each WARN line of a make worktree that succeeds.
   log?: (message: string) => void;
-}): WorktreePort & { exclusive: Exclusive } {
+}): WorktreePort & { removal: Removal } {
   // scripts/worktree fetches and adds worktrees in one repo, and picks host ports that the other
   // worktrees do not use. Two makes at the same time can collide, so they run in sequence.
   let queue: Promise<unknown> = Promise.resolve();
-  const exclusive: Exclusive = (fn) => {
+  const exclusive = <T>(fn: () => Promise<T>): Promise<T> => {
     const next = queue.then(fn);
     queue = next.catch(() => {});
+    return next;
+  };
+  // The removals of the sweep that wait in the queue or run, by the path of the worktree.
+  const removals = new Map<string, Promise<unknown>>();
+  const removal: Removal = (path, fn) => {
+    const key = resolve(path);
+    const next = exclusive(fn);
+    const end = next.catch(() => {});
+    removals.set(key, end);
+    void end.then(() => {
+      if (removals.get(key) === end) removals.delete(key);
+    });
     return next;
   };
 
@@ -101,9 +114,13 @@ export function createWorktrees({
       const name = key.toLowerCase();
       return exclusive(() => runMake(name, join(repo, ".worktrees", name), branch, from, fetched));
     },
-    present: (path) => exclusive(async () => exists(path)),
+    // A resume or a send does not wait for the make worktree of other runs, for example for its pnpm install.
+    present: async (path) => {
+      await removals.get(resolve(path));
+      return exists(path);
+    },
     // The sweep removes a worktree in the queue, so that a make worktree for a new run waits for the removal and then
     // makes the worktree again.
-    exclusive,
+    removal,
   };
 }

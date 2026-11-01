@@ -3,7 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Run, Watch } from "@watchtower/contract";
 import { commandEnv, type Exec, spawnExec, tail } from "./ops.ts";
-import type { Exclusive } from "./worktree.ts";
+import type { Removal } from "./worktree.ts";
 import { checkWorktree, emptyTrash, type Kept, pruneWorktrees, removalLine, removeWorktree, TRASH } from "./worktree-removal.ts";
 
 // The sweep of the stacks of the runner (WT-634): it stops the stack of each worktree of a done watch, and each
@@ -66,7 +66,7 @@ export function createStackSweep({
   exec = spawnExec,
   env = process.env,
   log = console.error,
-  exclusive = (fn) => fn(),
+  exclusive = (_path, fn) => fn(),
 }: {
   // The main checkout of the target repo. The sweep acts only on the stacks of <repo>/.worktrees/.
   repo: string;
@@ -79,7 +79,7 @@ export function createStackSweep({
   log?: (message: string) => void;
   // The queue of make worktree. The check of the runs and the removal run in it, so that a make worktree for a new run
   // in the worktree does not run during the removal.
-  exclusive?: Exclusive;
+  exclusive?: Removal;
 }): StackSweepPort {
   const root = resolve(repo, ".worktrees");
   const options = { env: commandEnv(env) };
@@ -191,7 +191,7 @@ export function createStackSweep({
       if (result.exitCode === 0) {
         // A worktree that stays can get make down again in a later sweep: the line logs once.
         once(`down:${dir}`, `make down in ${dir} (project ${project}): done`);
-        const removal = await exclusive(async () =>
+        const removal = await exclusive(dir, async () =>
           (await due(dir, newest.id)) ? removeWorktree(dir, { exec, repo, env, signal: stopped.signal }) : undefined,
         );
         if (removal?.status === "removed") removed += 1;

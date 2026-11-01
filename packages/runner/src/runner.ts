@@ -2555,7 +2555,7 @@ export function createRunner({
 
   // The worktree of a run that resumes or sends a reply round. The sweep removes the worktree of a done watch (WT-635),
   // and the user can reopen the watch after that. Then make worktree makes it again from the branch, and the run gets
-  // the new path. The check waits in the queue of make worktree, so a removal that runs ends first.
+  // the new path. The check waits for a removal of the worktree that runs, not for the make worktree of other runs.
   async function liveWorktree(r: Run, worktree: string): Promise<string> {
     if (!r.issue || !r.branch || (await worktrees.present(worktree))) return worktree;
     const made = await ensureWorktree({ key: r.issue, branch: r.branch, ...(r.base ? { base: `origin/${r.base}` } : {}) });

@@ -14,7 +14,7 @@ import {
   stackCleanupOn,
   type StackSweepPort,
 } from "../src/stacks.ts";
-import type { Exclusive } from "../src/worktree.ts";
+import type { Removal } from "../src/worktree.ts";
 import { TRASH } from "../src/worktree-removal.ts";
 import { fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, run, TEST_LEASE, watchWithRuns } from "./fakes.ts";
 
@@ -60,7 +60,7 @@ function watch(id: string, doneAt: string | null): Watch {
   return w;
 }
 
-function sweepWith(repo: string, runs: Run[], watches: Watch[], exec: Exec, keep: string[] = [repo], exclusive?: Exclusive) {
+function sweepWith(repo: string, runs: Run[], watches: Watch[], exec: Exec, keep: string[] = [repo], exclusive?: Removal) {
   const client = { runs: { list: vi.fn(async () => [...runs]) }, watches: { list: vi.fn(async () => [...watches]) } };
   const log = vi.fn<(m: string) => void>();
   const sweep = createStackSweep({ repo, keep, client, exec, env: { PATH: "/bin", WATCHTOWER_RUN: "1" }, log, ...(exclusive && { exclusive }) });
@@ -149,7 +149,7 @@ describe("createStackSweep", () => {
     const repo = await repoWith(["wt-1"]);
     const dir = join(repo, ".worktrees", "wt-1");
     let inside = false;
-    const exclusive: Exclusive = async (fn) => {
+    const exclusive: Removal = async (_path, fn) => {
       inside = true;
       try {
         return await fn();
