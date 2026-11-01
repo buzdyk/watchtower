@@ -212,6 +212,7 @@ describe("releases", () => {
       { ...ok, sha: "abc123" },
       { ...ok, failedStep: undefined },
       { ...ok, prs: [{ ...pr(1), url: "not a url" }] },
+      { ...ok, failedStep: "make up" },
     ]) {
       expect((await call("PUT", `/runs/${run.id}/release`, body)).status, JSON.stringify(body)).toBe(400);
     }

@@ -1119,7 +1119,8 @@ export const PutRelease = z
     failedStep: z.string().nullable(),
     prs: z.array(ReleasePr.omit({ issue: true }).strict()),
   })
-  .strict();
+  .strict()
+  .refine((r) => r.status !== "done" || r.failedStep === null, { message: "a done release has no failed step", path: ["failedStep"] });
 
 // --- In progress -------------------------------------------------------------
 

@@ -524,4 +524,10 @@ describe("releases", () => {
     expect(PutRelease.safeParse({ ...ok, status: "running" }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], number: 0 }] }).success).toBe(false);
   });
+
+  it("needs failedStep null for a done release", () => {
+    expect(PutRelease.safeParse({ ...ok, failedStep: "make up" }).success).toBe(false);
+    expect(PutRelease.safeParse({ ...ok, status: "failed", failedStep: "make up" }).success).toBe(true);
+    expect(PutRelease.safeParse({ ...ok, status: "failed", failedStep: null }).success).toBe(true);
+  });
 });
