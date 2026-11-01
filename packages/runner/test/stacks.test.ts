@@ -286,7 +286,7 @@ describe("createStackSweep", () => {
     ["a change to a tracked file", { [STATUS]: { exitCode: 0, output: " M README.md\n" } }, "it has 1 changed or untracked files (README.md)"],
     ["an untracked file that is not ignored", { [STATUS]: { exitCode: 0, output: "?? notes.md\n" } }, "it has 1 changed or untracked files (notes.md)"],
     ["commits on no branch of origin", { [UNPUSHED]: { exitCode: 0, output: "3\n" } }, "3 commits of its HEAD are on no branch of origin"],
-  ])("keeps a worktree with %s, logs the reason once, and checks again on each sweep", async (_, results, reason) => {
+  ])("keeps a worktree with %s, logs the reason once, and runs only the checks on the next sweep", async (_, results, reason) => {
     const repo = await repoWith(["wt-1"]);
     const dir = join(repo, ".worktrees", "wt-1");
     const { exec, lines } = fakeExec(results);
@@ -294,10 +294,45 @@ describe("createStackSweep", () => {
     const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
     await sweep.sweep();
     await sweep.sweep();
-    expect(lines().filter((l) => l.startsWith("make down"))).toHaveLength(2);
+    // One make down: a stack that a person starts in the worktree runs on.
+    expect(lines().filter((l) => l.startsWith("make down"))).toHaveLength(1);
+    expect(lines().filter((l) => l.startsWith(STATUS))).toHaveLength(2);
     expect(lines().filter((l) => l.startsWith("git worktree") || l.startsWith("rm"))).toEqual([]);
     expect(existsSync(dir)).toBe(true);
     expect(log.mock.calls).toEqual([[`stacks: make down in ${dir} (project wt-wt-1): done`], [`stacks: ${dir} stays: ${reason}`]]);
+    // The work is pushed: the sweep runs make down, and the removal checks again and removes the worktree.
+    for (const line of Object.keys(results)) delete results[line as keyof typeof results];
+    await sweep.sweep();
+    expect(lines().slice(-10)).toEqual([
+      `${TOP} @ ${dir}`,
+      `${STATUS} @ ${dir}`,
+      `${UNPUSHED} @ ${dir}`,
+      `make down @ ${dir}`,
+      `${TOP} @ ${dir}`,
+      `${STATUS} @ ${dir}`,
+      `${UNPUSHED} @ ${dir}`,
+      `git worktree prune @ ${repo}`,
+      `rm -rf -- ${join(repo, TRASH)} @ ${repo}`,
+      `docker compose ls -a --format json @ ${repo}`,
+    ]);
+    expect(existsSync(dir)).toBe(false);
+    expect(log.mock.calls.at(-1)).toEqual([`stacks: remove ${dir}: done`]);
+  });
+
+  it("runs make down and the checks again on the next sweep after a check fails", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const results: Record<string, ExecResult> = { [STATUS]: { exitCode: 0, output: "?? notes.md\n" } };
+    const { exec, lines } = fakeExec(results);
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    results[STATUS] = { exitCode: 128, output: "fatal: bad config\n" };
+    await sweep.sweep();
+    expect(lines().filter((l) => l.startsWith("make down"))).toHaveLength(1);
+    results[STATUS] = { exitCode: 0, output: "?? notes.md\n" };
+    await sweep.sweep();
+    expect(lines().filter((l) => l.startsWith("make down"))).toHaveLength(2);
   });
 
   it("logs a failed rename to the trash once, keeps the worktree, and tries again on the next sweep", async () => {

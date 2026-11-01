@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { Run, Watch } from "@watchtower/contract";
 import { commandEnv, type Exec, spawnExec, tail } from "./ops.ts";
 import type { Exclusive } from "./worktree.ts";
-import { emptyTrash, pruneWorktrees, removalLine, removeWorktree, TRASH } from "./worktree-removal.ts";
+import { checkWorktree, emptyTrash, type Kept, pruneWorktrees, removalLine, removeWorktree, TRASH } from "./worktree-removal.ts";
 
 // The sweep of the stacks of the runner (WT-634): it stops the stack of each worktree of a done watch, and each
 // orphan stack, a compose project whose worktree directory is gone. After a make down that exits 0, it removes the
@@ -91,8 +91,13 @@ export function createStackSweep({
   // Each line logs once, by its key. A new line of the same key logs again.
   const logged = new Map<string, string>();
   // The worktrees whose make down exited 0 and that the sweep removed, with the newest run then. A new run makes the
-  // worktree due again. A worktree that stays is not in it: the next sweep runs make down and the removal again.
+  // worktree due again.
   const down = new Map<string, string>();
+  // The worktrees that stay for work that is not pushed, after a make down for the newest run then. The next sweeps
+  // run only the checks there, and make down and the removal when the checks pass. So a stack that a person starts
+  // there runs on. A failed make down or a failed check is not in it: the next sweep tries all again.
+  const held = new Map<string, string>();
+  const holds = (kept: Kept) => kept.reason === "changes" || kept.reason === "unpushed";
   let sweeping: Promise<void> | undefined;
 
   function once(key: string, line: string): void {
@@ -158,6 +163,7 @@ export function createStackSweep({
       const newest = dueRun(dir, runs, watches);
       if (!newest) {
         down.delete(dir);
+        held.delete(dir);
         continue;
       }
       if (down.get(dir) === newest.id) continue;
@@ -166,20 +172,31 @@ export function createStackSweep({
         once(`kept:${dir}`, `${dir} has the project ${project} of the main checkout or of the stack of the runner: the sweep does not stop it`);
         continue;
       }
+      if (held.get(dir) === newest.id) {
+        const kept = await checkWorktree(dir, { exec, repo, env, signal: stopped.signal });
+        if (stopped.signal.aborted) return removed;
+        if (kept) {
+          if (!holds(kept)) held.delete(dir);
+          once(`remove:${dir}`, removalLine(dir, kept));
+          continue;
+        }
+      }
       if (!(await due(dir, newest.id))) {
         down.delete(dir);
+        held.delete(dir);
         continue;
       }
       const result = await run("make", ["down"], dir, DOWN_TIMEOUT_MS);
       if (stopped.signal.aborted) return removed;
       if (result.exitCode === 0) {
-        // A worktree that stays gets make down on each sweep: the line logs once.
+        // A worktree that stays can get make down again in a later sweep: the line logs once.
         once(`down:${dir}`, `make down in ${dir} (project ${project}): done`);
         const removal = await exclusive(async () =>
           (await due(dir, newest.id)) ? removeWorktree(dir, { exec, repo, env, signal: stopped.signal }) : undefined,
         );
         if (removal?.status === "removed") removed += 1;
         if (stopped.signal.aborted) return removed;
+        held.delete(dir);
         if (!removal) {
           down.delete(dir);
         } else if (removal.status === "removed") {
@@ -189,9 +206,11 @@ export function createStackSweep({
           log(`stacks: ${removalLine(dir, removal)}`);
         } else {
           down.delete(dir);
+          if (holds(removal)) held.set(dir, newest.id);
           once(`remove:${dir}`, removalLine(dir, removal));
         }
       } else {
+        held.delete(dir);
         once(`down:${dir}`, `make down in ${dir} (project ${project}) exited with ${result.exitCode}: ${tail(result.output.trim(), OUTPUT_TAIL) || "no output"}`);
       }
     }

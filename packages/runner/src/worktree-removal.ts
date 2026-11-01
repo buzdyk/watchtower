@@ -29,14 +29,34 @@ export const TRASH = ".worktrees-trash";
 // signal: an abort kills the command that runs, as the commands of the sweep.
 type Options = { exec: Exec; repo: string; env?: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal };
 
+export type Kept = Extract<RemovalResult, { status: "kept" }>;
+
 // Removes the worktree at dir when it holds no change and no commit that is on no branch of origin. A rename moves
 // the worktree to the trash in one step, so a stop leaves the worktree whole or gone. Then call pruneWorktrees, so
 // that git forgets the worktree, and emptyTrash. The local branch stays: a reopened watch makes the worktree again
 // with make worktree.
-export async function removeWorktree(
+export async function removeWorktree(dir: string, options: Options): Promise<RemovalResult> {
+  const kept = await checkWorktree(dir, options);
+  if (kept) return kept;
+  const path = resolve(options.repo, dir);
+  // The trash is on the disk of .worktrees/, so the rename is one step. The ignored files go with the worktree.
+  const trash = resolve(options.repo, TRASH);
+  const to = join(trash, `${basename(path)}-${Date.now()}`);
+  try {
+    await mkdir(trash, { recursive: true });
+    await rename(path, to);
+  } catch (err) {
+    // The line has no time, so that it logs once.
+    return failed(`rename ${path} to ${trash}`, (err instanceof Error ? err.message : String(err)).replaceAll(to, trash));
+  }
+  return { status: "removed" };
+}
+
+// The checks of removeWorktree. They change nothing. Null when the removal can go.
+export async function checkWorktree(
   dir: string,
   { exec, repo, env = process.env, timeout = CHECK_TIMEOUT_MS, signal }: Options,
-): Promise<RemovalResult> {
+): Promise<Kept | null> {
   const path = resolve(repo, dir);
   const rel = relative(resolve(repo, ".worktrees"), path);
   if (rel === "" || rel.startsWith("..") || rel.startsWith(sep) || resolve(repo, ".worktrees", rel) !== path) {
@@ -57,7 +77,7 @@ export async function removeWorktree(
 
   // A change to a tracked file, or an untracked file that is not ignored. The ignored files (.env, .data/,
   // node_modules) are not in the output: they go with the worktree. The two options override the config of the repo:
-  // with status.showUntrackedFiles=no, git status does not show the untracked files that git worktree remove deletes.
+  // with status.showUntrackedFiles=no, git status does not show the untracked files that the removal deletes.
   const statusArgs = ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"];
   const status = await git(path, ...statusArgs);
   if (status.exitCode !== 0) return failed(check(...statusArgs), status.output);
@@ -74,18 +94,7 @@ export async function removeWorktree(
   if (count.exitCode !== 0 || !/^\d+$/.test(count.output.trim())) return failed(check(...countArgs), count.output);
   const commits = Number(count.output.trim());
   if (commits > 0) return { status: "kept", reason: "unpushed", commits };
-
-  // The trash is on the disk of .worktrees/, so the rename is one step. The ignored files go with the worktree.
-  const trash = resolve(repo, TRASH);
-  const to = join(trash, `${basename(path)}-${Date.now()}`);
-  try {
-    await mkdir(trash, { recursive: true });
-    await rename(path, to);
-  } catch (err) {
-    // The line has no time, so that it logs once.
-    return failed(`rename ${path} to ${trash}`, (err instanceof Error ? err.message : String(err)).replaceAll(to, trash));
-  }
-  return { status: "removed" };
+  return null;
 }
 
 // git worktree prune, so that git forgets the removed directories.
@@ -100,7 +109,7 @@ export async function emptyTrash({ exec, repo, env = process.env, timeout = TRAS
   return exec("rm", ["-rf", "--", trash], { cwd: repo, env: commandEnv(env), timeout, signal });
 }
 
-function failed(command: string, output: string): RemovalResult {
+function failed(command: string, output: string): Kept {
   return { status: "kept", reason: "failed", command, output: tail(output.trim(), 500) || "no output" };
 }
 
