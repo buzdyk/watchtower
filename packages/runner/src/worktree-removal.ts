@@ -22,9 +22,10 @@ export type RemovalResult =
 export const CHECK_TIMEOUT_MS = 120_000;
 // The most time that the delete of the trash runs. A stop of the sweep kills it, and the next sweep deletes the rest.
 export const TRASH_TIMEOUT_MS = 10 * 60_000;
-// The directory of the removed worktrees until the sweep deletes them. It is not in .worktrees/, so the sweep does
-// not read it as a worktree.
-export const TRASH = ".worktrees-trash";
+// The directory of the removed worktrees until the sweep deletes them, relative to the repo. It is in .worktrees/, so
+// it is on the disk of the worktrees also when .worktrees is a symlink to another disk. The sweep skips the
+// directories of .worktrees/ whose name starts with a dot, so it does not read the trash as a worktree.
+export const TRASH = join(".worktrees", ".trash");
 
 // signal: an abort kills the command that runs, as the commands of the sweep.
 type Options = { exec: Exec; repo: string; env?: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal };
@@ -39,7 +40,8 @@ export async function removeWorktree(dir: string, options: Options): Promise<Rem
   const kept = await checkWorktree(dir, options);
   if (kept) return kept;
   const path = resolve(options.repo, dir);
-  // The trash is on the disk of .worktrees/, so the rename is one step. The ignored files go with the worktree.
+  // The trash is in .worktrees/, on the disk of the worktree, so the rename is one step. The ignored files go with the
+  // worktree.
   const trash = resolve(options.repo, TRASH);
   const to = join(trash, `${basename(path)}-${Date.now()}`);
   try {

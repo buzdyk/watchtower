@@ -145,7 +145,8 @@ export function createStackSweep({
   // Stops and removes the worktrees of the done watches. Returns the count of removed worktrees.
   async function removeDone(kept: Set<string>): Promise<number> {
     const dirs = await readdir(root, { withFileTypes: true }).catch(() => []);
-    const worktrees = dirs.filter((d) => d.isDirectory()).map((d) => join(root, d.name));
+    // A name that starts with a dot is not a worktree of make worktree, for example the trash.
+    const worktrees = dirs.filter((d) => d.isDirectory() && !d.name.startsWith(".")).map((d) => join(root, d.name));
     let removed = 0;
     if (worktrees.length === 0) return removed;
     const makefile = await readFile(join(repo, "Makefile"), "utf8").catch(() => "");

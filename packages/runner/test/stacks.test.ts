@@ -398,6 +398,20 @@ describe("createStackSweep", () => {
     expect(lines().slice(3)).toEqual([`docker compose ls -a --format json @ ${repo}`]);
   });
 
+  it("does not treat the trash in .worktrees/ as a worktree, also when a run has it as its worktree", async () => {
+    const repo = await repoWith([]);
+    const trash = join(repo, TRASH);
+    await mkdir(join(trash, "wt-1-1"), { recursive: true });
+    await writeFile(join(trash, ".env"), "COMPOSE_PROJECT_NAME=trash\n");
+    const rmLine = `rm -rf -- ${trash}`;
+    const { exec, lines } = fakeExec({ [rmLine]: OK });
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: trash })];
+    const { sweep } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    expect(lines()).toEqual([`${rmLine} @ ${repo}`, `git worktree prune @ ${repo}`, `docker compose ls -a --format json @ ${repo}`]);
+    expect(existsSync(join(trash, "wt-1-1"))).toBe(true);
+  });
+
   it("logs a failed delete of the trash once, and the next sweep deletes the trash", async () => {
     const repo = await repoWith(["wt-1"]);
     const dir = join(repo, ".worktrees", "wt-1");

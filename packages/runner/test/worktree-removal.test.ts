@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -25,7 +25,8 @@ function git(cwd: string, ...args: string[]): string {
 // A bare origin with main, a clone of it as the repo, and a Makefile: its worktree target is scripts/worktree, and its
 // down target does nothing. The worktree .worktrees/<name> is on the branch <name>, pushed to origin, with the ignored
 // files of a stack that is down.
-function setup(name = "wt-1") {
+// link: .worktrees is a symlink to this directory, as scripts/worktree allows.
+function setup(name = "wt-1", link?: string) {
   const dir = mkdtempSync(join(tmpdir(), "runner-removal-"));
   const origin = join(dir, "origin.git");
   const repo = join(dir, "repo");
@@ -37,6 +38,7 @@ function setup(name = "wt-1") {
   git(repo, "add", ".");
   git(repo, "commit", "--quiet", "-m", "first");
   git(repo, "push", "--quiet", "origin", "HEAD:main");
+  if (link) symlinkSync(link, join(repo, ".worktrees"));
   const path = join(repo, ".worktrees", name);
   git(repo, "worktree", "add", "--quiet", "-b", name, path, "origin/main");
   writeFileSync(join(path, "feature.txt"), "feature\n");
@@ -89,6 +91,26 @@ describe("removeWorktree in a real repo", () => {
     expect(git(repo, "worktree", "list")).not.toContain(name);
     expect(existsSync(join(repo, TRASH))).toBe(false);
     expect(git(repo, "rev-parse", "--verify", `refs/heads/${name}`)).toBe(git(repo, "rev-parse", `origin/${name}`));
+  }, 60_000);
+
+  it("removes the worktree in a sweep when .worktrees is a symlink to another disk, and deletes the trash", async () => {
+    // /dev/shm is a tmpfs, so a rename from it to a directory of the repo fails with EXDEV.
+    const other = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "runner-removal-link-"));
+    try {
+      const { repo, path, name } = setup("wt-1", other);
+      const runs = [run({ id: "r1", watchId: "w1", issue: name.toUpperCase(), status: "done", worktree: path })];
+      const watches = [{ ...watchWithRuns({ id: "w1", doneAt: "2026-11-01T00:00:00.000Z" }) }];
+      const client = { runs: { list: async () => runs }, watches: { list: async () => watches } };
+      const lines: string[] = [];
+      const sweep = createStackSweep({ repo, keep: [repo], client, env, log: (m) => lines.push(m) });
+      await sweep.sweep();
+      expect(lines).toContain(`stacks: remove ${path}: done`);
+      expect(existsSync(path)).toBe(false);
+      expect(readdirSync(other)).toEqual([]);
+      expect(git(repo, "worktree", "list")).not.toContain(name);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
   }, 60_000);
 
   it("keeps a locked worktree: git worktree prune keeps the entry of a locked worktree", async () => {
