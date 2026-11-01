@@ -1,11 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EXEC_OUTPUT_MAX, type Exec, spawnExec } from "../src/ops.ts";
-import { pruneWorktrees, REMOVE_TIMEOUT_MS, removalLine, removeWorktree } from "../src/worktree-removal.ts";
+import { emptyTrash, pruneWorktrees, removalLine, removeWorktree, TRASH, TRASH_TIMEOUT_MS } from "../src/worktree-removal.ts";
+import { createStackSweep } from "../src/stacks.ts";
 import { createWorktrees } from "../src/worktree.ts";
+import { run, watchWithRuns } from "./fakes.ts";
 
 const GIT_ENV = {
   GIT_AUTHOR_NAME: "Test",
@@ -20,8 +22,9 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, env, stdio: "pipe" }).toString().trim();
 }
 
-// A bare origin with main, a clone of it as the repo, and a Makefile whose worktree target is scripts/worktree. The
-// worktree .worktrees/<name> is on the branch <name>, pushed to origin, with the ignored files of a stack that is down.
+// A bare origin with main, a clone of it as the repo, and a Makefile: its worktree target is scripts/worktree, and its
+// down target does nothing. The worktree .worktrees/<name> is on the branch <name>, pushed to origin, with the ignored
+// files of a stack that is down.
 function setup(name = "wt-1") {
   const dir = mkdtempSync(join(tmpdir(), "runner-removal-"));
   const origin = join(dir, "origin.git");
@@ -29,7 +32,7 @@ function setup(name = "wt-1") {
   git(dir, "init", "--quiet", "--bare", "--initial-branch=main", origin);
   git(dir, "clone", "--quiet", origin, repo);
   writeFileSync(join(repo, ".gitignore"), "/.worktrees/\n.env\n.data/\nnode_modules/\n");
-  writeFileSync(join(repo, "Makefile"), `worktree:\n\t${SCRIPT}\n`);
+  writeFileSync(join(repo, "Makefile"), `worktree:\n\t${SCRIPT}\ndown:\n\ttrue\n`);
   writeFileSync(join(repo, "README.md"), "first\n");
   git(repo, "add", ".");
   git(repo, "commit", "--quiet", "-m", "first");
@@ -56,12 +59,57 @@ afterEach(() => {
 });
 
 describe("removeWorktree in a real repo", () => {
-  it("removes a clean worktree whose commits are on origin/<branch>, with its ignored files, and keeps the branch", async () => {
+  it("moves a clean worktree whose commits are on origin/<branch> to the trash, with its ignored files, and keeps the branch", async () => {
     const { repo, path, name } = setup();
     expect(await removeWorktree(path, { exec: spawnExec, repo, env })).toEqual({ status: "removed" });
     expect(existsSync(path)).toBe(false);
+    const [moved, ...more] = readdirSync(join(repo, TRASH));
+    expect(more).toEqual([]);
+    expect(moved).toMatch(new RegExp(`^${name}-\\d+$`));
+    expect(existsSync(join(repo, TRASH, moved!, ".data", "pg", "data"))).toBe(true);
+    // The prune makes git forget the worktree, and the delete of the trash frees the disk.
+    expect((await pruneWorktrees({ exec: spawnExec, repo, env })).exitCode).toBe(0);
     expect(registered(repo)).not.toContain(path);
+    expect(git(repo, "worktree", "list")).not.toContain(name);
+    expect((await emptyTrash({ exec: spawnExec, repo, env }))?.exitCode).toBe(0);
+    expect(existsSync(join(repo, TRASH))).toBe(false);
+    expect(await emptyTrash({ exec: spawnExec, repo, env })).toBeUndefined();
     expect(git(repo, "rev-parse", "--verify", `refs/heads/${name}`)).toBe(git(repo, "rev-parse", `origin/${name}`));
+  }, 60_000);
+
+  it("removes the worktree in a sweep: git forgets it, the branch stays, and the trash is gone after the sweep", async () => {
+    const { repo, path, name } = setup();
+    const runs = [run({ id: "r1", watchId: "w1", issue: name.toUpperCase(), status: "done", worktree: path })];
+    const watches = [{ ...watchWithRuns({ id: "w1", doneAt: "2026-11-01T00:00:00.000Z" }) }];
+    const client = { runs: { list: async () => runs }, watches: { list: async () => watches } };
+    // A docker that is not there fails only the step of the orphans.
+    const sweep = createStackSweep({ repo, keep: [repo], client, env, log: () => {} });
+    await sweep.sweep();
+    expect(existsSync(path)).toBe(false);
+    expect(git(repo, "worktree", "list")).not.toContain(name);
+    expect(existsSync(join(repo, TRASH))).toBe(false);
+    expect(git(repo, "rev-parse", "--verify", `refs/heads/${name}`)).toBe(git(repo, "rev-parse", `origin/${name}`));
+  }, 60_000);
+
+  it("keeps a locked worktree: git worktree prune keeps the entry of a locked worktree", async () => {
+    const { repo, path } = setup();
+    git(repo, "worktree", "lock", path);
+    const result = await removeWorktree(path, { exec: spawnExec, repo, env });
+    expect(result).toEqual({ status: "kept", reason: "locked" });
+    expect(existsSync(join(path, "feature.txt"))).toBe(true);
+    expect(existsSync(join(repo, TRASH))).toBe(false);
+    expect(removalLine(path, result)).toBe(`${path} stays: it is a locked git worktree. Unlock it with git worktree unlock`);
+  }, 60_000);
+
+  it("keeps the worktree with the error when the rename to the trash fails", async () => {
+    const { repo, path } = setup();
+    // A file in the place of the trash directory: the mkdir of the trash fails.
+    writeFileSync(join(repo, TRASH), "");
+    const result = await removeWorktree(path, { exec: spawnExec, repo, env });
+    expect(result).toMatchObject({ status: "kept", reason: "failed", command: `rename ${path} to ${join(repo, TRASH)}` });
+    expect(removalLine(path, result)).toMatch(new RegExp(`^rename ${path} to ${join(repo, TRASH)} failed: EEXIST: .*\\. The next sweep tries again$`));
+    expect(existsSync(join(path, "feature.txt"))).toBe(true);
+    expect(registered(repo)).toContain(path);
   }, 60_000);
 
   it("removes a worktree whose commits are only on origin/main", async () => {
@@ -101,13 +149,13 @@ describe("removeWorktree in a real repo", () => {
     expect(existsSync(path)).toBe(true);
   }, 60_000);
 
-  it("keeps a worktree directory with no .git file, and does not run git worktree remove", async () => {
+  it("keeps a worktree directory with no .git file, and does not move it", async () => {
     const { repo, path } = setup();
     execFileSync("rm", ["-f", join(path, ".git")]);
     const exec = vi.fn<Exec>(spawnExec);
     const result = await removeWorktree(path, { exec, repo, env });
     expect(result).toEqual({ status: "kept", reason: "not-a-worktree", top: repo });
-    expect(exec.mock.calls.map(([, args]) => args.join(" "))).toEqual(["rev-parse --show-toplevel"]);
+    expect(exec.mock.calls.map(([, args]) => args.join(" "))).toEqual(["rev-parse --show-toplevel --absolute-git-dir"]);
     expect(existsSync(join(path, "feature.txt"))).toBe(true);
     expect(removalLine(path, result)).toBe(`${path} stays: it is not a git worktree, git in it finds ${repo}. Remove it by hand`);
   }, 60_000);
@@ -134,6 +182,8 @@ describe("removeWorktree in a real repo", () => {
     const pushed = git(repo, "rev-parse", `origin/${name}`);
     expect(await removeWorktree(path, { exec: spawnExec, repo, env })).toEqual({ status: "removed" });
     await pruneWorktrees({ exec: spawnExec, repo, env });
+    await emptyTrash({ exec: spawnExec, repo, env });
+    expect(existsSync(path)).toBe(false);
 
     for (const [key, value] of Object.entries({ ...GIT_ENV, WORKTREE_SKIP_INSTALL: "1" })) vi.stubEnv(key, value);
     const worktrees = createWorktrees({ repo, base: "origin/main" });
@@ -146,6 +196,7 @@ describe("removeWorktree in a real repo", () => {
 });
 
 const STATUS = "git status --porcelain --untracked-files=all --ignore-submodules=none";
+const TOP = "git rev-parse --show-toplevel --absolute-git-dir";
 
 describe("removeWorktree with a fake exec", () => {
   const repo = "/repo";
@@ -153,42 +204,36 @@ describe("removeWorktree with a fake exec", () => {
   function fake(results: Record<string, { exitCode: number; output: string }>) {
     return vi.fn<Exec>(async (file, args, { cwd }) => {
       const line = [file, ...args].join(" ");
-      return results[line] ?? { exitCode: 0, output: line === "git rev-parse --show-toplevel" ? `${cwd}\n` : "" };
+      return results[line] ?? { exitCode: 0, output: line === TOP ? `${cwd}\n/repo/.git/worktrees/wt-1\n` : "" };
     });
   }
 
-  it("runs the checks in the worktree and the removal in the repo, with no --force, no WATCHTOWER_RUN and a timeout", async () => {
+  it("runs the checks in the worktree, with no WATCHTOWER_RUN, the signal and a timeout, and moves the worktree", async () => {
+    // The path does not exist: the checks pass, and the rename fails.
     const exec = fake({ [`git rev-list --count HEAD --not --remotes=origin`]: { exitCode: 0, output: "0\n" } });
     const signal = new AbortController().signal;
-    expect(await removeWorktree(path, { exec, repo, env: { WATCHTOWER_RUN: "r1", PATH: "/bin" }, signal })).toEqual({ status: "removed" });
+    const result = await removeWorktree(path, { exec, repo, env: { WATCHTOWER_RUN: "r1", PATH: "/bin" }, signal });
+    expect(result).toMatchObject({ status: "kept", reason: "failed", command: `rename ${path} to /repo/${TRASH}` });
     expect(exec.mock.calls.map(([file, args, { cwd }]) => [[file, ...args].join(" "), cwd])).toEqual([
-      ["git rev-parse --show-toplevel", path],
+      [TOP, path],
       ["git status --porcelain --untracked-files=all --ignore-submodules=none", path],
       ["git rev-list --count HEAD --not --remotes=origin", path],
-      [`git worktree remove ${path}`, repo],
     ]);
     for (const [, , options] of exec.mock.calls) {
       expect(options.env.WATCHTOWER_RUN).toBeUndefined();
       expect(options.timeout).toBeGreaterThan(0);
+      expect(options.signal).toBe(signal);
     }
-    // A stop of the sweep kills a check, but not git worktree remove: a kill in the middle of the delete breaks the worktree.
-    expect(exec.mock.calls.slice(0, -1).every(([, , options]) => options.signal === signal)).toBe(true);
-    const remove = exec.mock.calls.at(-1)![2];
-    expect(remove.signal).toBeUndefined();
-    expect(remove.timeout).toBe(REMOVE_TIMEOUT_MS);
-    expect(REMOVE_TIMEOUT_MS).toBeGreaterThanOrEqual(10 * 60_000);
   });
 
-  it("keeps the worktree with the output of git when git worktree remove fails", async () => {
-    const exec = fake({
-      "git rev-list --count HEAD --not --remotes=origin": { exitCode: 0, output: "0\n" },
-      [`git worktree remove ${path}`]: { exitCode: 128, output: "fatal: cannot remove a locked working tree\n" },
-    });
-    const result = await removeWorktree(path, { exec, repo, env });
-    expect(result).toEqual({ status: "kept", reason: "failed", command: `git worktree remove ${path}`, output: "fatal: cannot remove a locked working tree" });
-    expect(removalLine(path, result)).toBe(
-      `git worktree remove ${path} failed: fatal: cannot remove a locked working tree. The next sweep tries again`,
-    );
+  it("deletes the trash with rm -rf, with the signal, so that a stop kills the delete", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "runner-trash-"));
+    mkdirSync(join(dir, TRASH, "wt-1-1"), { recursive: true });
+    const exec = fake({});
+    const signal = new AbortController().signal;
+    expect(await emptyTrash({ exec, repo: dir, env: { WATCHTOWER_RUN: "r1", PATH: "/bin" }, signal })).toEqual({ exitCode: 0, output: "" });
+    expect(exec).toHaveBeenCalledExactlyOnceWith("rm", ["-rf", "--", join(dir, TRASH)], expect.objectContaining({ cwd: dir, signal, timeout: TRASH_TIMEOUT_MS }));
+    expect(exec.mock.calls[0]![2].env.WATCHTOWER_RUN).toBeUndefined();
   });
 
   it("keeps the worktree when the count of commits is not a number", async () => {

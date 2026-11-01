@@ -1,6 +1,7 @@
 import type { Run, Watch } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { existsSync, rmSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Exec, ExecResult } from "../src/ops.ts";
@@ -14,11 +15,12 @@ import {
   type StackSweepPort,
 } from "../src/stacks.ts";
 import type { Exclusive } from "../src/worktree.ts";
+import { TRASH } from "../src/worktree-removal.ts";
 import { fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, run, TEST_LEASE, watchWithRuns } from "./fakes.ts";
 
 const OK: ExecResult = { exitCode: 0, output: "" };
 const UNPUSHED = "git rev-list --count HEAD --not --remotes=origin";
-const TOP = "git rev-parse --show-toplevel";
+const TOP = "git rev-parse --show-toplevel --absolute-git-dir";
 const STATUS = "git status --porcelain --untracked-files=all --ignore-submodules=none";
 
 // A repo with a Makefile and a worktree for each name, each with its own compose project.
@@ -44,7 +46,9 @@ function fakeExec(results: Record<string, ExecResult> = {}, ls: unknown[] = [], 
     on(line, cwd);
     if (line === "docker compose ls -a --format json") return results[line] ?? { exitCode: 0, output: JSON.stringify(ls) };
     if (line === UNPUSHED) return results[line] ?? { exitCode: 0, output: "0\n" };
-    if (line === TOP) return results[line] ?? { exitCode: 0, output: `${cwd}\n` };
+    if (line === TOP) return results[line] ?? { exitCode: 0, output: `${cwd}\n${cwd}/.git\n` };
+    // The delete of the trash deletes it, as rm -rf does.
+    if (file === "rm" && !results[line]) rmSync(args.at(-1)!, { recursive: true, force: true });
     return results[line] ?? OK;
   });
   return { exec, calls, lines: () => calls.map((c) => `${c.line} @ ${c.cwd}`) };
@@ -77,7 +81,7 @@ describe("createStackSweep", () => {
     expect(down).toMatchObject({ cwd: dir, timeout: DOWN_TIMEOUT_MS });
     expect(down.env.WATCHTOWER_RUN).toBeUndefined();
     expect(calls.find((c) => c.line.startsWith("docker compose ls"))?.timeout).toBe(COMPOSE_LS_TIMEOUT_MS);
-    expect(log.mock.calls).toEqual([[`stacks: make down in ${dir} (project wt-wt-1): done`], [`stacks: git worktree remove ${dir}: done`]]);
+    expect(log.mock.calls).toEqual([[`stacks: make down in ${dir} (project wt-wt-1): done`], [`stacks: remove ${dir}: done`]]);
   });
 
   it("does nothing when the watch of the newest run is open", async () => {
@@ -122,9 +126,9 @@ describe("createStackSweep", () => {
     });
     const { sweep } = sweepWith(repo, runs, watches, exec);
     await sweep.sweep();
-    expect(lines()).toContain(`git worktree remove ${a} @ ${repo}`);
+    expect(existsSync(a)).toBe(false);
     expect(lines().filter((l) => l.endsWith(`@ ${b}`) && l !== `make down @ ${b}`)).toEqual([]);
-    expect(lines()).not.toContain(`git worktree remove ${b} @ ${repo}`);
+    expect(existsSync(b)).toBe(true);
     if (during === "wt-1") expect(lines()).not.toContain(`make down @ ${b}`);
   });
 
@@ -160,7 +164,8 @@ describe("createStackSweep", () => {
     const reads: boolean[] = [];
     client.runs.list.mockImplementation(async () => (reads.push(inside), [...runs]));
     await sweep.sweep();
-    expect(insideAt).toMatchObject({ "make down": false, [STATUS]: true, [UNPUSHED]: true, [`git worktree remove ${dir}`]: true });
+    expect(insideAt).toMatchObject({ "make down": false, [TOP]: true, [STATUS]: true, [UNPUSHED]: true });
+    expect(existsSync(dir)).toBe(false);
     expect(reads).toEqual([false, false, true]);
   });
 
@@ -209,7 +214,9 @@ describe("createStackSweep", () => {
     await sweep.sweep();
     await sweep.sweep();
     expect(calls.filter((c) => c.line === "make down")).toHaveLength(1);
+    // The new run makes the worktree again.
     runs.unshift(run({ id: "r2", watchId: "w1", status: "done", worktree: dir }));
+    await mkdir(dir);
     await sweep.sweep();
     expect(calls.filter((c) => c.line === "make down")).toHaveLength(2);
     expect(log).toHaveBeenCalledTimes(4);
@@ -233,7 +240,7 @@ describe("createStackSweep", () => {
     delete results["make down"];
     await sweep.sweep();
     expect(calls.filter((c) => c.line === "make down")).toHaveLength(3);
-    expect(log.mock.calls.slice(-2)).toEqual([[`stacks: make down in ${dir} (project wt-wt-1): done`], [`stacks: git worktree remove ${dir}: done`]]);
+    expect(log.mock.calls.slice(-2)).toEqual([[`stacks: make down in ${dir} (project wt-wt-1): done`], [`stacks: remove ${dir}: done`]]);
   });
 
   it("removes each worktree after a make down that exits 0, then runs git worktree prune once", async () => {
@@ -249,9 +256,9 @@ describe("createStackSweep", () => {
         `${TOP} @ ${dir}`,
         `${STATUS} @ ${dir}`,
         `${UNPUSHED} @ ${dir}`,
-        `git worktree remove ${dir} @ ${repo}`,
       ]),
       `git worktree prune @ ${repo}`,
+      `rm -rf -- ${join(repo, TRASH)} @ ${repo}`,
       `docker compose ls -a --format json @ ${repo}`,
     ]);
     for (const c of calls.filter((c) => c.line.startsWith("git"))) {
@@ -269,9 +276,10 @@ describe("createStackSweep", () => {
     const { sweep } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
     await sweep.sweep();
     expect(lines().filter((l) => l.startsWith("git"))).toEqual([]);
+    expect(existsSync(dir)).toBe(true);
     delete results["make down"];
     await sweep.sweep();
-    expect(lines().filter((l) => l.startsWith("git"))).toContain(`git worktree remove ${dir} @ ${repo}`);
+    expect(existsSync(dir)).toBe(false);
   });
 
   it.each([
@@ -287,28 +295,70 @@ describe("createStackSweep", () => {
     await sweep.sweep();
     await sweep.sweep();
     expect(lines().filter((l) => l.startsWith("make down"))).toHaveLength(2);
-    expect(lines().filter((l) => l.startsWith("git worktree"))).toEqual([]);
+    expect(lines().filter((l) => l.startsWith("git worktree") || l.startsWith("rm"))).toEqual([]);
+    expect(existsSync(dir)).toBe(true);
     expect(log.mock.calls).toEqual([[`stacks: make down in ${dir} (project wt-wt-1): done`], [`stacks: ${dir} stays: ${reason}`]]);
   });
 
-  it("logs a failed git worktree remove once with the output, and tries again on the next sweep", async () => {
+  it("logs a failed rename to the trash once, keeps the worktree, and tries again on the next sweep", async () => {
     const repo = await repoWith(["wt-1"]);
     const dir = join(repo, ".worktrees", "wt-1");
-    const results: Record<string, ExecResult> = { [`git worktree remove ${dir}`]: { exitCode: 128, output: "fatal: cannot remove a locked working tree\n" } };
+    // A file in the place of the trash directory: the mkdir of the trash fails, and the worktree stays. The sweep reads
+    // the file as the trash of a sweep that stopped, and its rm -rf here leaves the file.
+    await writeFile(join(repo, TRASH), "");
+    const rmLine = `rm -rf -- ${join(repo, TRASH)}`;
+    const results: Record<string, ExecResult> = { [rmLine]: OK };
     const { exec, lines } = fakeExec(results);
     const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
     const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
     await sweep.sweep();
     await sweep.sweep();
-    expect(lines().filter((l) => l.startsWith("git worktree remove"))).toHaveLength(2);
-    expect(lines().filter((l) => l.startsWith("git worktree prune"))).toEqual([]);
-    expect(log.mock.calls.slice(1)).toEqual([
-      [`stacks: git worktree remove ${dir} failed: fatal: cannot remove a locked working tree. The next sweep tries again`],
-    ]);
-    delete results[`git worktree remove ${dir}`];
+    expect(existsSync(join(dir, ".env"))).toBe(true);
+    const failed = log.mock.calls.filter(([m]) => m.startsWith(`stacks: rename ${dir} to `));
+    expect(failed).toHaveLength(1);
+    expect(failed[0]![0]).toMatch(/failed: .*EEXIST.*\. The next sweep tries again$/);
+    expect(lines().filter((l) => l.startsWith(UNPUSHED))).toHaveLength(2);
+    await rm(join(repo, TRASH));
+    delete results[rmLine];
     await sweep.sweep();
-    expect(log.mock.calls.at(-1)).toEqual([`stacks: git worktree remove ${dir}: done`]);
-    expect(lines().filter((l) => l.startsWith("git worktree prune"))).toHaveLength(1);
+    expect(existsSync(dir)).toBe(false);
+    expect(log.mock.calls.at(-1)).toEqual([`stacks: remove ${dir}: done`]);
+  });
+
+  it("deletes the trash of a sweep that stopped, and prunes, at the start of the next sweep", async () => {
+    const repo = await repoWith([]);
+    // A sweep moved wt-1 to the trash and stopped before its prune and the delete of the trash.
+    await mkdir(join(repo, TRASH, "wt-1-1", "node_modules"), { recursive: true });
+    const { exec, lines } = fakeExec();
+    const { sweep, log } = sweepWith(repo, [], [], exec);
+    await sweep.sweep();
+    expect(lines()).toEqual([
+      `rm -rf -- ${join(repo, TRASH)} @ ${repo}`,
+      `git worktree prune @ ${repo}`,
+      `docker compose ls -a --format json @ ${repo}`,
+    ]);
+    expect(existsSync(join(repo, TRASH))).toBe(false);
+    expect(log).not.toHaveBeenCalled();
+    await sweep.sweep();
+    expect(lines().slice(3)).toEqual([`docker compose ls -a --format json @ ${repo}`]);
+  });
+
+  it("logs a failed delete of the trash once, and the next sweep deletes the trash", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const rmLine = `rm -rf -- ${join(repo, TRASH)}`;
+    const results: Record<string, ExecResult> = { [rmLine]: { exitCode: 1, output: "rm: cannot remove: Directory not empty\n" } };
+    const { exec, lines } = fakeExec(results);
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    await sweep.sweep();
+    const FAILED = "stacks: rm -rf of the trash exited with 1: rm: cannot remove: Directory not empty";
+    expect(log.mock.calls.filter(([m]) => m === FAILED)).toHaveLength(1);
+    expect(lines().filter((l) => l.startsWith("rm"))).toHaveLength(2);
+    delete results[rmLine];
+    await sweep.sweep();
+    expect(existsSync(join(repo, TRASH))).toBe(false);
   });
 
   it("logs a failed git worktree prune once, and again after a git worktree prune that succeeds", async () => {
@@ -322,6 +372,7 @@ describe("createStackSweep", () => {
     // Each new run of the worktree makes it due again: the sweep removes it, and prunes.
     const sweepAfterRun = async (id: string) => {
       runs.unshift(run({ id, watchId: "w1", status: "done", worktree: dir }));
+      await mkdir(dir);
       await sweep.sweep();
     };
     await sweep.sweep();
@@ -348,9 +399,10 @@ describe("createStackSweep", () => {
     await sweep.sweep();
     delete results[STATUS];
     await sweep.sweep();
-    expect(log.mock.calls.at(-1)).toEqual([`stacks: git worktree remove ${dir}: done`]);
+    expect(log.mock.calls.at(-1)).toEqual([`stacks: remove ${dir}: done`]);
     // The user reopens the watch, a new run makes the worktree again, and leaves a file in it.
     runs.unshift(run({ id: "r2", watchId: "w1", status: "done", worktree: dir }));
+    await mkdir(dir);
     results[STATUS] = changed;
     await sweep.sweep();
     expect(log.mock.calls.filter(([m]) => m === STAYS)).toHaveLength(2);

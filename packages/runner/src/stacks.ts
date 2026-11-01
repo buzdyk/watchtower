@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { Run, Watch } from "@watchtower/contract";
 import { commandEnv, type Exec, spawnExec, tail } from "./ops.ts";
 import type { Exclusive } from "./worktree.ts";
-import { pruneWorktrees, removalLine, removeWorktree } from "./worktree-removal.ts";
+import { emptyTrash, pruneWorktrees, removalLine, removeWorktree, TRASH } from "./worktree-removal.ts";
 
 // The sweep of the stacks of the runner (WT-634): it stops the stack of each worktree of a done watch, and each
 // orphan stack, a compose project whose worktree directory is gone. After a make down that exits 0, it removes the
@@ -112,15 +112,39 @@ export function createStackSweep({
     logged.delete("sweep");
   }
 
+  // Deletes the trash of the removals. A stop kills the delete, and the next sweep deletes the rest.
+  async function clearTrash(): Promise<void> {
+    const result = await emptyTrash({ exec, repo, env, signal: stopped.signal });
+    if (!result || stopped.signal.aborted) return;
+    if (result.exitCode === 0) logged.delete("trash");
+    else once("trash", `rm -rf of the trash exited with ${result.exitCode}: ${tail(result.output.trim(), OUTPUT_TAIL) || "no output"}`);
+  }
+
   async function stopDone(kept: Set<string>): Promise<void> {
+    // A trash at the start is from a sweep that stopped, maybe before its prune.
+    const left = existsSync(join(repo, TRASH));
+    if (left) await clearTrash();
+    if (stopped.signal.aborted) return;
+    const removed = await removeDone(kept);
+    if (stopped.signal.aborted || (removed === 0 && !left)) return;
+    // Once after the removals of the sweep, so that git forgets the removed directories.
+    const prune = await pruneWorktrees({ exec, repo, env, signal: stopped.signal });
+    if (stopped.signal.aborted) return;
+    if (prune.exitCode === 0) logged.delete("prune");
+    else once("prune", `git worktree prune exited with ${prune.exitCode}: ${tail(prune.output.trim(), OUTPUT_TAIL) || "no output"}`);
+    if (removed > 0) await clearTrash();
+  }
+
+  // Stops and removes the worktrees of the done watches. Returns the count of removed worktrees.
+  async function removeDone(kept: Set<string>): Promise<number> {
     const dirs = await readdir(root, { withFileTypes: true }).catch(() => []);
     const worktrees = dirs.filter((d) => d.isDirectory()).map((d) => join(root, d.name));
-    if (worktrees.length === 0) return;
     let removed = 0;
+    if (worktrees.length === 0) return removed;
     const makefile = await readFile(join(repo, "Makefile"), "utf8").catch(() => "");
     if (!/^down\s*:/m.test(makefile)) {
       once(`no-down:${repo}`, `${repo} has no down target in its Makefile: the sweep stops no stack of its worktrees`);
-      return;
+      return removed;
     }
     // Newest first.
     const read = () => Promise.all([client.runs.list(), client.watches.list()]);
@@ -130,7 +154,7 @@ export function createStackSweep({
     const due = async (dir: string, id: string) => dueRun(dir, ...(await read()))?.id === id;
     const [runs, watches] = await read();
     for (const dir of worktrees) {
-      if (stopped.signal.aborted) return;
+      if (stopped.signal.aborted) return removed;
       const newest = dueRun(dir, runs, watches);
       if (!newest) {
         down.delete(dir);
@@ -147,19 +171,19 @@ export function createStackSweep({
         continue;
       }
       const result = await run("make", ["down"], dir, DOWN_TIMEOUT_MS);
-      if (stopped.signal.aborted) return;
+      if (stopped.signal.aborted) return removed;
       if (result.exitCode === 0) {
         // A worktree that stays gets make down on each sweep: the line logs once.
         once(`down:${dir}`, `make down in ${dir} (project ${project}): done`);
         const removal = await exclusive(async () =>
           (await due(dir, newest.id)) ? removeWorktree(dir, { exec, repo, env, signal: stopped.signal }) : undefined,
         );
-        if (stopped.signal.aborted) return;
+        if (removal?.status === "removed") removed += 1;
+        if (stopped.signal.aborted) return removed;
         if (!removal) {
           down.delete(dir);
         } else if (removal.status === "removed") {
           down.set(dir, newest.id);
-          removed += 1;
           logged.delete(`down:${dir}`);
           logged.delete(`remove:${dir}`);
           log(`stacks: ${removalLine(dir, removal)}`);
@@ -171,12 +195,7 @@ export function createStackSweep({
         once(`down:${dir}`, `make down in ${dir} (project ${project}) exited with ${result.exitCode}: ${tail(result.output.trim(), OUTPUT_TAIL) || "no output"}`);
       }
     }
-    if (removed === 0) return;
-    // Once after the removals of the sweep, so that git forgets the removed directories.
-    const prune = await pruneWorktrees({ exec, repo, env, signal: stopped.signal });
-    if (stopped.signal.aborted) return;
-    if (prune.exitCode === 0) logged.delete("prune");
-    else once("prune", `git worktree prune exited with ${prune.exitCode}: ${tail(prune.output.trim(), OUTPUT_TAIL) || "no output"}`);
+    return removed;
   }
 
   async function stopOrphans(kept: Set<string>): Promise<void> {

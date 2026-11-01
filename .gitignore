@@ -10,8 +10,9 @@
 # Target repos of the runner, cloned by .devcontainer/repos.sh (post-create.sh runs it).
 /repos/
 
-# Worktrees from make worktree.
+# Worktrees from make worktree, and the removed worktrees until the sweep of the runner deletes them.
 /.worktrees/
+/.worktrees-trash/
 
 # Local data: the Postgres of the stack (.data/pg) and the runner log and pid.
 .data/
