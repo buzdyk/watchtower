@@ -628,11 +628,18 @@ describe("a release", () => {
     expect(tools.finished()!.summary).toContain("The release has no PR list: the supervisor cannot read the release of the run: 400 bad.");
   });
 
-  it("names pull, then the follow-up, when make install fails after the fast-forward", async () => {
-    const { call, tools } = await since(["pnpm-lock.yaml"], { fail: { "make install": { exitCode: 1, output: "ERR\n" } } });
-    await call(OP_EXECUTE);
-    await call(OP_FINISH, { status: "failed", summary: "make install failed." });
-    expect(tools.finished()!.summary).toContain("After the fix, run pull, then up.");
+  it("a failed release names no follow-up and says to start a release again", async () => {
+    const services = HEALTHY.map((x) => (x.name === "watchtower-api" ? { ...x, state: "exited", health: null } : x));
+    for (const over of [{ fail: { "make install": { exitCode: 1, output: "ERR\n" } } }, { services }]) {
+      const { call, tools } = await since(["pnpm-lock.yaml"], over);
+      await call(OP_EXECUTE);
+      await call(OP_HEALTH);
+      await call(OP_FINISH, { status: "failed", summary: "The release failed." });
+      expect(tools.finished()!.followUp).toBeNull();
+      expect(tools.finished()!.summary).toContain("After the fix, start a new release. It takes its follow-up and its PRs from the newest done release.");
+      expect(tools.finished()!.summary).not.toContain("Follow-up:");
+      expect(tools.finished()!.summary).not.toContain("run pull");
+    }
   });
 
   for (const [step, files] of [
@@ -648,8 +655,8 @@ describe("a release", () => {
       await call(OP_FINISH, { status: "failed", summary: `${step} failed.` });
       const finished = tools.finished()!;
       expect(finished.release).toEqual({ status: "failed", sha: HEAD, failedStep: step, prs: [] });
-      // The follow-up did not run to exit 0, so the run names it.
-      expect(finished.followUp).toBe(pullFollowUp([...files]));
+      // A release names no follow-up (ADR 0023).
+      expect(finished.followUp).toBeNull();
       expect(finished.summary).toContain(`\`${step}\` exited with 2.`);
       expect(finished.summary).toContain("Nothing was reset or rolled back.");
       expect(finished.summary).toContain(`The checkout stays at ${HEAD}. Nothing rolled back.`);

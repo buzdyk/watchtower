@@ -327,10 +327,7 @@ export function createOpsTools({
           return refuse(lastHealth ? `done needs a healthy op_health. ${lastHealth.problem} Use status failed.` : "Call op_health before done.");
         }
       }
-      // Only a pull and a release name a follow-up, from the files of the fast-forward. A failed pull that did not
-      // move HEAD names none. After a fast-forward, a later pull is a no-op that names no follow-up, so this run
-      // names it. A release names it only when a step failed after the fast-forward: else it ran the follow-up.
-      // runner and up name none: the agent does not name a follow-up.
+      // Only a pull names a follow-up, from the files of its fast-forward (ADR 0017, ADR 0023).
       const followUp = finishFollowUp();
       const release = action === "release" ? await releaseEnd(status) : undefined;
       const lines = [summary, ...facts(status, followUp), ...(release !== undefined ? releaseFacts(release) : [])];
@@ -340,9 +337,8 @@ export function createOpsTools({
   );
 
   function finishFollowUp(): FollowUp | null {
-    if (!executed || !(executed.exitCode === 0 || executed.fastForwarded)) return null;
-    if (action === "pull") return pullFollowUp(executed.changedFiles ?? []);
-    return action === "release" && executed.exitCode !== 0 ? pullFollowUp(executed.changedFiles ?? []) : null;
+    if (action !== "pull" || !executed || !(executed.exitCode === 0 || executed.fastForwarded)) return null;
+    return pullFollowUp(executed.changedFiles ?? []);
   }
 
   type ReleaseEnd = { put: PutRelease | null; error: string | null };
@@ -418,12 +414,11 @@ export function createOpsTools({
             ? `${pull} and make install happened, and the follow-up ${executed.followUp} failed. Nothing was reset or rolled back.`
             : `${pull} happened, and make install failed. Nothing was reset or rolled back.`,
         );
-        // A new release after a failed install is a no-op pull that names no follow-up, so this run names it.
-        if (followUp) out.push(`After the fix, run ${followUpFailed ? "" : "pull, then "}${followUp}. ${FOLLOW_UP_WHY[followUp]}`);
         out.push(...maybe(supervisorLine()));
       } else if (pulls) {
         out.push("Nothing was reset, stashed or forced.");
       }
+      if (action === "release") out.push(NEW_RELEASE_LINE);
       out.push(block("The end of the output", executed.outputTail));
       return out;
     }
@@ -432,7 +427,7 @@ export function createOpsTools({
       if (lastHealth.runnerLogTail) out.push(block("The end of .data/runner.log", lastHealth.runnerLogTail));
     }
     if (followUp) out.push(followUpLine(followUp));
-    if (action === "release") out.push(...maybe(supervisorLine()));
+    if (action === "release") out.push(...maybe(supervisorLine()), NEW_RELEASE_LINE);
     return out;
   }
 
@@ -473,6 +468,8 @@ export function createOpsTools({
 // make supervisor is not an ops action: the supervisor cannot restart itself in a run. So it is a fact, not a follow-up.
 const SUPERVISOR_LINE = "The pull changed the supervisor. Run `make supervisor` to load the new supervisor.";
 const RELEASE_SUPERVISOR_LINE = "The files since the previous release change the supervisor. Run `make supervisor` to load the new supervisor.";
+// A release names no follow-up (ADR 0023). The next release takes its follow-up from the newest done release.
+const NEW_RELEASE_LINE = "After the fix, start a new release. It takes its follow-up and its PRs from the newest done release.";
 const RELEASE_SUPERVISOR_UNKNOWN = "The files since the previous release are not known. Run `make supervisor` to load the new supervisor.";
 
 const FOLLOW_UP_WHY: Record<FollowUp, string> = {

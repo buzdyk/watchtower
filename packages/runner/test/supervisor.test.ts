@@ -314,7 +314,7 @@ describe("the supervisor", () => {
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
       expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [] });
-      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", opsFollowUp: "up", error: expect.stringContaining("`make up` exited with 2.") }));
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", opsFollowUp: null, error: expect.stringContaining("`make up` exited with 2.") }));
       expect(s.exec.lines().filter((l) => !isRead(l)).at(-1)).toBe("make up");
     });
 
