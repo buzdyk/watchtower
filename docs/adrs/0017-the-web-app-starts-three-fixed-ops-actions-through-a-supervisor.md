@@ -1,5 +1,7 @@
 # 0017. The web app starts three fixed ops actions through a supervisor
 
+[ADR 0023](0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md) adds a fourth action, `release`: a pull, the follow-up that the pull names, and a check of the health, with a record in a `releases` table.
+
 Status: accepted
 Date: 2026-10-28
 
