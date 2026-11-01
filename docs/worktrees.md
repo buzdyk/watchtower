@@ -52,13 +52,22 @@ The sweep of the runner stops the stack of each done watch with `make down`. Whe
 
 | Case | Result |
 | -- | -- |
-| The worktree is clean, and each commit of its branch is on a branch of origin, for example `origin/<branch>` or `origin/main` | `git worktree remove`. The ignored files (`.env`, `.data/`, `node_modules`) go with the worktree. One log line. |
-| `git status --porcelain` shows a change to a tracked file, or an untracked file that is not ignored | The worktree stays. One log line with the reason. The same line logs once. |
-| The branch has commits that are on no branch of origin | The worktree stays. One log line with the reason and the count of commits. |
+| The worktree is clean, and each commit of its HEAD is on a branch of origin, for example `origin/<branch>` or `origin/main` | `git worktree remove`. The ignored files (`.env`, `.data/`, `node_modules`) go with the worktree. One log line. |
+| `git status --porcelain --untracked-files=all` shows a change to a tracked file, or an untracked file that is not ignored | The worktree stays. One log line with the reason and the count of files. The same line logs once. |
+| HEAD has commits that are on no branch of origin | The worktree stays. One log line with the reason and the count of commits. |
+| The directory is not a worktree: git in it finds another directory, for example the main checkout when the `.git` file is gone | The worktree stays. One log line with the directory that git finds. Remove the directory by hand. |
+| A check fails | The worktree stays. One log line with the command and the output of git. The next sweep tries again. |
 | `make down` failed in this sweep | The worktree stays. The next sweep tries again. |
 | `git worktree remove` fails | One log line with the output of git. The next sweep tries again. |
+| The watch gets a new run during the sweep, for example after the user reopens it | No `make down` and no removal. |
 
-The check of the commits uses the refs of origin from the last fetch. A commit that the fetch did not see yet keeps the worktree until a later sweep.
+The options of `git status` override the config of the repo, so `status.showUntrackedFiles=no` does not hide an untracked file. When the output of `git status` is too long, the log line gives "at least" the count, and the paths of the end of the list.
+
+The sweep does not fetch. The check of the commits uses the refs of origin as the last fetch of a run left them. A commit that is on origin but not in these refs keeps the worktree until a sweep after the next fetch.
+
+The sweep reads the runs and the watches again before `make down`, and again before the removal. A worktree stays when its watch is not done now, when it has a newer run, or when a run that can use it is queued or running. The removal runs in the queue of `make worktree`: a `make worktree` of a new run waits for the removal, and then makes the worktree again.
+
+A stop of the runner does not kill `git worktree remove`, because a kill in the middle of the delete can leave a directory with no `.git` file. `git worktree remove` gets 10 minutes, and each check gets 2 minutes.
 
 After the removals of a sweep, `git worktree prune` runs once, so that git forgets the removed directories. The local branch stays. When the user reopens the watch, its next run makes the worktree again with `make worktree`, from the pushed branch.
 
