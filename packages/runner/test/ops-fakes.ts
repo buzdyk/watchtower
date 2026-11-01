@@ -20,8 +20,11 @@ export type ExecState = {
   ahead: number;
   behind: number;
   head: string;
-  // The files of the diff of the fast-forward.
+  // The files of the diff of the fast-forward: git diff --name-only <head before the merge> <head after it>.
   files: string[];
+  // The files of each other diff, by its range "<from>..<to>", with HEAD as the sha of head. A range that is in
+  // neither fails as an unknown revision.
+  diffs: Record<string, string[]>;
   services: RunStackService[];
   // The result of a command line that fails, by its line.
   fail: Record<string, ExecResult>;
@@ -41,6 +44,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     behind: 2,
     head: "a".repeat(40),
     files: ["packages/api/src/app.ts"],
+    diffs: {},
     services: HEALTHY,
     fail: {},
     origin: "git@github.com:buzdyk/watchtower.git",
@@ -49,6 +53,8 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     ...over,
   };
   const calls: { line: string; cwd: string; env: NodeJS.ProcessEnv }[] = [];
+  // The range of the fast-forward, after a merge that moved head.
+  let fastForward: string | null = null;
   const out = (output: string): ExecResult => ({ exitCode: 0, output });
   const exec = vi.fn<Exec>(async (file, args, { cwd, env }) => {
     const line = [file, ...args].join(" ");
@@ -65,13 +71,19 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     }
     if (line === "git merge --ff-only origin/main") {
       if (state.behind === 0) return out("Already up to date.\n");
+      fastForward = `${state.head}..${"b".repeat(40)}`;
       state.head = "b".repeat(40);
       state.behind = 0;
       return out("Fast-forward\n");
     }
     if (line === "git remote get-url origin") return out(`${state.origin}\n`);
     if (line.startsWith("git log --first-parent ")) return out(state.log);
-    if (line.startsWith("git diff --name-only ")) return out(state.files.map((f) => `${f}\n`).join(""));
+    if (line.startsWith("git diff --name-only ")) {
+      const [from, to] = args.slice(2);
+      const range = `${from}..${to === "HEAD" ? state.head : to}`;
+      const files = state.diffs[range] ?? (range === fastForward ? state.files : null);
+      return files ? out(files.map((f) => `${f}\n`).join("")) : { exitCode: 128, output: `fatal: bad revision '${range}'\n` };
+    }
     if (line.startsWith("docker compose ")) {
       return out(state.services.map((s) => JSON.stringify({ Service: s.name, State: s.state, Health: s.health ?? "" })).join("\n"));
     }

@@ -28,7 +28,7 @@ const PULL_STEPS: readonly Step[] = [
 
 // The fixed command of each ops action (ADR 0017, ADR 0023), as steps. A step runs only when the step before it
 // exits 0, as with && in a shell. No input of the agent or of a route goes into a step. release: the steps of pull,
-// then the steps of the follow-up that pullFollowUp names, when it names one.
+// then the steps of the follow-up that pullFollowUp names for the files since the previous release, when it names one.
 export const OPS_COMMANDS: Record<OpsAction, readonly Step[]> = {
   runner: [["make", "runner"]],
   pull: PULL_STEPS,
@@ -41,7 +41,9 @@ const stepsText = (steps: readonly Step[]) => steps.map((step) => step.join(" ")
 // The command of the action as one line, for the prompt and the messages.
 export function commandText(action: OpsAction): string {
   const text = stepsText(OPS_COMMANDS[action]);
-  return action === "release" ? `${text}, then ${stepsText(OPS_COMMANDS.up)} or ${stepsText(OPS_COMMANDS.runner)} when the pull names it as the follow-up` : text;
+  return action === "release"
+    ? `${text}, then ${stepsText(OPS_COMMANDS.up)} or ${stepsText(OPS_COMMANDS.runner)} when the files since the previous release name it as the follow-up`
+    : text;
 }
 
 // The services of the stack, as SERVICES of the Makefile.
@@ -64,11 +66,16 @@ export type ExecuteResult = {
   outputTail: string;
   // The step that failed, as one line. Null when each step exited 0.
   failedStep: string | null;
-  // pull and release: the files that the fast-forward changed. Empty for a fast-forward that was a no-op.
+  // pull: the files that the fast-forward changed. Empty for a fast-forward that was a no-op. release: the files
+  // that changed between the previous SHA and HEAD after the pull (ADR 0023). A release has none when the previous
+  // SHA is null, when git cannot read the diff, or when the merge failed.
   changedFiles?: string[];
   // pull and release: true when the merge moved HEAD.
   fastForwarded?: boolean;
-  // release: the follow-up that the pull named, null for none. It ran when each step before it exited 0.
+  // release: the previous SHA, the SHA of the newest done release. Null for the first release.
+  prevSha?: string | null;
+  // release: the follow-up of the files since the previous SHA, up when the files are not known, null for none. It
+  // ran when each step before it exited 0.
   followUp?: FollowUp | null;
 };
 
@@ -165,8 +172,8 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
   }
 
   // Runs the fixed command of the action, step by step. Only pull and release read git around their steps. A
-  // release runs the steps of the follow-up after the steps of the pull.
-  async function execute(action: OpsAction): Promise<ExecuteResult> {
+  // release runs the steps of the follow-up after the steps of the pull. prevSha: the previous SHA of a release.
+  async function execute(action: OpsAction, prevSha: string | null = null): Promise<ExecuteResult> {
     const pulls = action === "pull" || action === "release";
     const before = pulls ? await git("rev-parse", "HEAD") : null;
     let output = "";
@@ -184,22 +191,34 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     };
     let end = await steps(OPS_COMMANDS[action]);
     const facts = await pulled();
+    const release = action === "release" ? await sinceRelease() : {};
     if (action === "release" && end.exitCode === 0) {
-      followUp = pullFollowUp(facts.changedFiles ?? []);
+      // No files: the previous SHA is null, or git cannot read the diff. Then up, which also restarts the runner.
+      followUp = release.changedFiles ? pullFollowUp(release.changedFiles) : "up";
       if (followUp) end = await steps(OPS_COMMANDS[followUp]);
     }
     return {
       exitCode: end.exitCode,
       outputTail: tail(output),
       failedStep: end.step,
-      ...facts,
-      ...(action === "release" ? { followUp } : {}),
+      // A release keeps the fast-forward facts only for fastForwarded: its files are the files since prevSha.
+      ...(action === "release" ? { fastForwarded: facts.fastForwarded, ...release, prevSha, followUp } : facts),
     };
 
     async function pulled(): Promise<Pick<ExecuteResult, "changedFiles" | "fastForwarded">> {
       if (before === null || after === null) return before === null ? {} : { changedFiles: [], fastForwarded: false };
       const changedFiles = before === after ? [] : lines(await git("diff", "--name-only", before, after));
       return { changedFiles, fastForwarded: before !== after };
+    }
+
+    // The files between the previous SHA and HEAD after the pull (ADR 0023), also when the fast-forward was a
+    // no-op. None when the merge failed, or when the previous SHA is null. An error of git goes in the output.
+    async function sinceRelease(): Promise<Pick<ExecuteResult, "changedFiles">> {
+      if (after === null || prevSha === null) return {};
+      const result = await run("git", "diff", "--name-only", prevSha, "HEAD");
+      if (result.exitCode === 0) return { changedFiles: lines(result.output) };
+      output += `$ git diff --name-only ${prevSha} HEAD\n${result.output}git exited with ${result.exitCode}, so the follow-up is up.\n`;
+      return {};
     }
   }
 

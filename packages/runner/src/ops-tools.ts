@@ -120,6 +120,9 @@ export function createOpsTools({
   let leaseBefore: RunnerLease | null = null;
   let healthSince: number | null = null;
   let lastHealth: OpsHealth | null = null;
+  // release: the release row of the run, as op_execute read it before the steps. op_finish takes the PRs from its
+  // prevSha. Null until op_execute reads it.
+  let releaseRow: { prevSha: string | null } | null = null;
 
   const ok = (value: unknown): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(maskStrings(value, mask)) }] });
   const refuse = (text: string): CallToolResult => ({ content: [{ type: "text", text: mask(text) }], isError: true });
@@ -234,8 +237,21 @@ export function createOpsTools({
           }
           if (action === "runner" || action === "release") leaseBefore = (await client.runner.get()).lease;
         }
+        // The follow-up of a release comes from the files since the previous SHA of its row (ADR 0023). A row that
+        // the supervisor cannot read is not a first release: the follow-up and the PRs would then be wrong.
+        if (action === "release") {
+          const row = await client.releases.list().then(
+            (all) => all.find((x) => x.runId === r.id) ?? "The api has no release of this run.",
+            (err: Error) => sentence(`The supervisor cannot read the release of the run: ${err.message}`),
+          );
+          if (typeof row === "string") {
+            lastCheck = { blockers: [row] };
+            return refuse(`The release does not run. ${row} Nothing ran.`);
+          }
+          releaseRow = { prevSha: row.prevSha };
+        }
         await client.runs.addMessage(r.id, { text: executeNote(action) });
-        executed = await ops.execute(action);
+        executed = await ops.execute(action, releaseRow?.prevSha ?? null);
       } finally {
         executing = null;
         done();
@@ -339,13 +355,16 @@ export function createOpsTools({
     if (sha instanceof Error) return { put: null, error: `The supervisor cannot read the sha of HEAD, so the release has no report: ${sha.message}` };
     let prs: PutRelease["prs"] = [];
     let error: string | null = null;
-    const prevSha = await client.releases.list().then(
-      (all) => all.find((x) => x.runId === r.id)?.prevSha ?? null,
-      (err: Error) => {
-        error = sentence(`The release has no PR list: the supervisor cannot read the release of the run: ${err.message}`);
-        return null;
-      },
-    );
+    // op_execute read the row before the steps. Without op_execute in this process, op_finish reads it.
+    const prevSha = releaseRow
+      ? releaseRow.prevSha
+      : await client.releases.list().then(
+          (all) => all.find((x) => x.runId === r.id)?.prevSha ?? null,
+          (err: Error) => {
+            error = sentence(`The release has no PR list: the supervisor cannot read the release of the run: ${err.message}`);
+            return null;
+          },
+        );
     if (prevSha) {
       try {
         prs = await ops.mergedPrs(prevSha);
@@ -371,13 +390,14 @@ export function createOpsTools({
   function facts(status: OpsFinish["status"], followUp: FollowUp | null): string[] {
     const out: string[] = [];
     if (status === "done") {
-      if (pulls) {
+      if (action === "pull") {
         const n = executed?.changedFiles?.length ?? 0;
         out.push(n ? `The fast-forward changed ${n} files.` : "The checkout was at origin/main already.");
       }
-      if (action === "release" && executed?.followUp) out.push(`The release ran ${executed.followUp}, the follow-up of the pull. ${FOLLOW_UP_WHY[executed.followUp]}`);
+      if (action === "release" && executed) out.push(releaseFilesLine(executed));
+      if (action === "release" && executed?.followUp) out.push(`The release ran ${executed.followUp}, the follow-up of these files.`);
       if (followUp) out.push(followUpLine(followUp));
-      if (supervisorChanged()) out.push(SUPERVISOR_LINE);
+      out.push(...maybe(supervisorLine()));
       return out;
     }
     if (!executed) {
@@ -389,17 +409,18 @@ export function createOpsTools({
       if (action === "pull" && executed.fastForwarded) {
         out.push("The fast-forward to origin/main happened, and make install failed. Nothing was reset. A new pull runs the install again.");
         if (followUp) out.push(`After the install succeeds, run ${followUp}. ${FOLLOW_UP_WHY[followUp]}`);
-        if (supervisorChanged()) out.push(SUPERVISOR_LINE);
-      } else if (action === "release" && executed.fastForwarded) {
+        out.push(...maybe(supervisorLine()));
+      } else if (action === "release" && merged(executed)) {
         const followUpFailed = !!executed.followUp && executed.failedStep === commandText(executed.followUp);
+        const pull = executed.fastForwarded ? "The fast-forward to origin/main" : "The merge, a no-op at origin/main,";
         out.push(
           followUpFailed
-            ? `The fast-forward to origin/main and make install happened, and the follow-up ${executed.followUp} failed. Nothing was reset or rolled back.`
-            : "The fast-forward to origin/main happened, and make install failed. Nothing was reset or rolled back.",
+            ? `${pull} and make install happened, and the follow-up ${executed.followUp} failed. Nothing was reset or rolled back.`
+            : `${pull} happened, and make install failed. Nothing was reset or rolled back.`,
         );
         // A new release after a failed install is a no-op pull that names no follow-up, so this run names it.
         if (followUp) out.push(`After the fix, run ${followUpFailed ? "" : "pull, then "}${followUp}. ${FOLLOW_UP_WHY[followUp]}`);
-        if (supervisorChanged()) out.push(SUPERVISOR_LINE);
+        out.push(...maybe(supervisorLine()));
       } else if (pulls) {
         out.push("Nothing was reset, stashed or forced.");
       }
@@ -411,13 +432,27 @@ export function createOpsTools({
       if (lastHealth.runnerLogTail) out.push(block("The end of .data/runner.log", lastHealth.runnerLogTail));
     }
     if (followUp) out.push(followUpLine(followUp));
-    if (action === "release" && supervisorChanged()) out.push(SUPERVISOR_LINE);
+    if (action === "release") out.push(...maybe(supervisorLine()));
     return out;
   }
 
-  // True when the fast-forward of this run changed the code that the supervisor loads.
-  function supervisorChanged(): boolean {
-    return pulls && !!executed?.fastForwarded && changesSupervisor(executed.changedFiles ?? []);
+  // The line that says to run make supervisor, or null. pull: when the fast-forward of this run changed the code
+  // that the supervisor loads. release: when the files since the previous SHA change it, or when they are not known
+  // after the merge.
+  function supervisorLine(): string | null {
+    if (action === "pull") return executed?.fastForwarded && changesSupervisor(executed.changedFiles ?? []) ? SUPERVISOR_LINE : null;
+    if (action !== "release" || !executed || !merged(executed)) return null;
+    if (!executed.changedFiles) return RELEASE_SUPERVISOR_UNKNOWN;
+    return changesSupervisor(executed.changedFiles) ? RELEASE_SUPERVISOR_LINE : null;
+  }
+
+  // release: the files since the previous SHA, and how they give the follow-up.
+  function releaseFilesLine(e: ExecuteResult): string {
+    if (!e.prevSha) return "This is the first release: there is no previous SHA, so the follow-up is up.";
+    if (!e.changedFiles) return `git cannot read the files since ${e.prevSha.slice(0, 12)}, so the follow-up is up.`;
+    return e.changedFiles.length
+      ? `${e.changedFiles.length} files changed since the previous release at ${e.prevSha.slice(0, 12)}.`
+      : `No file changed since the previous release at ${e.prevSha.slice(0, 12)}.`;
   }
 
   // The follow-up of a pull, with the reason: the files that it changed.
@@ -437,6 +472,8 @@ export function createOpsTools({
 
 // make supervisor is not an ops action: the supervisor cannot restart itself in a run. So it is a fact, not a follow-up.
 const SUPERVISOR_LINE = "The pull changed the supervisor. Run `make supervisor` to load the new supervisor.";
+const RELEASE_SUPERVISOR_LINE = "The files since the previous release change the supervisor. Run `make supervisor` to load the new supervisor.";
+const RELEASE_SUPERVISOR_UNKNOWN = "The files since the previous release are not known. Run `make supervisor` to load the new supervisor.";
 
 const FOLLOW_UP_WHY: Record<FollowUp, string> = {
   up: "The pull changed the dependencies or the image of the stack. They take effect after up.",
@@ -445,4 +482,14 @@ const FOLLOW_UP_WHY: Record<FollowUp, string> = {
 
 function block(title: string, text: string): string {
   return `${title}:\n\`\`\`\n${text.replaceAll("```", "'''")}\n\`\`\``;
+}
+
+// True when the merge of a pull or a release exited 0: no step before it or at it failed.
+function merged(e: ExecuteResult): boolean {
+  return e.failedStep !== "git fetch origin main" && e.failedStep !== "git merge --ff-only origin/main";
+}
+
+// The line in a list, or an empty list for null.
+function maybe(line: string | null): string[] {
+  return line ? [line] : [];
 }

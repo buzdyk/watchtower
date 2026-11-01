@@ -450,7 +450,8 @@ const OPS_STEPS: Record<OpsAction, string[]> = {
   ],
   release: [
     "The action is release. The command is `git fetch origin main && git merge --ff-only origin/main && make install`,",
-    "then `make up` or `make runner` when the files of the pull name it as the follow-up. The supervisor picks the follow-up, not you.",
+    "then `make up` or `make runner` when the files since the previous release name it as the follow-up. The first release runs `make up`.",
+    "The supervisor picks the follow-up, not you.",
     "It brings the checkout to origin/main and the stack to that code. The supervisor reports the release, its sha and its PRs, at op_finish.",
     "1. Call op_check.",
     "2. When op_check gives pullBlockers, call op_finish with status failed and the blockers as the reason. Do not ask. Do not call op_execute.",

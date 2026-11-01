@@ -241,7 +241,7 @@ describe("the supervisor", () => {
     };
 
     it("runs the pull and the follow-up, reports the release done with its PRs, then ends the run done", async () => {
-      const s = await setup([releaseTurn("done", "Released.")], { exec: { files: ["pnpm-lock.yaml"], log: LOG } });
+      const s = await setup([releaseTurn("done", "Released.")], { exec: { diffs: { [`${PREV}..${HEAD}`]: ["pnpm-lock.yaml"] }, log: LOG } });
       s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
@@ -254,6 +254,7 @@ describe("the supervisor", () => {
         "make install",
         "make up",
       ]);
+      expect(s.exec.lines()).toContain(`git diff --name-only ${PREV} HEAD`);
       expect(s.fake.releases.finish.mock.calls).toEqual([
         ["ops1", { status: "done", sha: HEAD, failedStep: null, prs: [{ number: 281, title: "Runner: send the replies", url: "https://github.com/buzdyk/watchtower/pull/281" }] }],
       ]);
@@ -262,10 +263,11 @@ describe("the supervisor", () => {
       expect(report[0]!).toBeLessThan(end);
     });
 
-    it("reports a first release with no PRs", async () => {
-      const s = await setup([releaseTurn("done", "Released.")], { exec: { log: LOG } });
+    it("runs make up in a first release, and reports it with no PRs", async () => {
+      const s = await setup([releaseTurn("done", "Released.")], { exec: { files: ["docs/x.md"], log: LOG } });
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
+      expect(s.exec.lines().filter((l) => !isRead(l)).at(-1)).toBe("make up");
       expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "done", sha: HEAD, failedStep: null, prs: [] });
     });
 
@@ -289,7 +291,7 @@ describe("the supervisor", () => {
       s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
       s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "release", status: "waiting", sdkSessionId: "sdk-ops" }));
       await tickAndWait(s.supervisor);
-      expect(s.exec.lines().filter((l) => !isRead(l) && l !== "git fetch origin main")).toEqual(["git merge --ff-only origin/main", "make install"]);
+      expect(s.exec.lines().filter((l) => !isRead(l) && l !== "git fetch origin main")).toEqual(["git merge --ff-only origin/main", "make install", "make up"]);
       expect(s.fake.releases.finish).toHaveBeenCalledTimes(1);
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done" }));
     });
@@ -307,7 +309,8 @@ describe("the supervisor", () => {
     });
 
     it("a failed step ends the run failed, and the release failed with the step and the sha of HEAD, with no rollback", async () => {
-      const s = await setup([releaseTurn("failed", "make up failed.")], { exec: { files: ["compose.yaml"], fail: { "make up": { exitCode: 2, output: "boom\n" } } } });
+      const s = await setup([releaseTurn("failed", "make up failed.")], { exec: { diffs: { [`${PREV}..${HEAD}`]: ["compose.yaml"] }, fail: { "make up": { exitCode: 2, output: "boom\n" } } } });
+      s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
       expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [] });
@@ -323,8 +326,10 @@ describe("the supervisor", () => {
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", error: expect.stringContaining("watchtower-db is exited") }));
     });
 
-    it("says in the summary to run make supervisor when the steps change the contract", async () => {
-      const s = await setup([releaseTurn("done", "Released.")], { exec: { files: ["packages/contract/src/schemas.ts", "compose.yaml"] } });
+    it("says in the summary to run make supervisor when the files since the previous release change the contract", async () => {
+      // The fast-forward is a no-op: the files come from the previous SHA, not from this pull.
+      const s = await setup([releaseTurn("done", "Released.")], { exec: { behind: 0, diffs: { [`${PREV}..${"a".repeat(40)}`]: ["packages/contract/src/schemas.ts", "compose.yaml"] } } });
+      s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.stringContaining("Run `make supervisor` to load the new supervisor.") }));
