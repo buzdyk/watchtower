@@ -689,13 +689,15 @@ a {
 }
 
 .badge-waiting,
+.badge-needs-user,
 .badge-interrupted,
 .badge-queued {
   color: var(--warn-text);
   background: var(--warn-soft);
 }
 
-.badge-done {
+.badge-done,
+.badge-passed {
   color: var(--ok-text);
   background: var(--ok-soft);
 }

@@ -124,7 +124,7 @@ describe("the PR of a watch", () => {
 
 describe("the kind of a run", () => {
   it("names each run kind of the contract, with dev for an implementation run", () => {
-    expect(RunKind.options.map((kind) => kindName({ kind, branch: null }))).toEqual(["scoping", "dev", "review", "handoff", "merge", "answer", "chat", "ops"]);
+    expect(RunKind.options.map((kind) => kindName({ kind, branch: null }))).toEqual(["scoping", "dev", "review", "handoff", "merge", "answer", "chat", "ops", "check"]);
   });
 
   it("names a run with no kind dev when it has a branch, as the Dev page does, and run when it has none", () => {
@@ -166,18 +166,19 @@ describe("the live items", () => {
     ]);
   });
 
-  it("gives each run its kind, and an ops run with no issue the label Ops", () => {
+  it("gives each run its kind, and an ops or a check run with no issue the label Ops or Check", () => {
     const items = liveItems(MACHINES, {
       watches: [
         inProgressWatch({ id: "w1", issue: "WT-12", latestRun: run({ id: "r1", kind: "handoff" }) }),
         inProgressWatch({ id: "w2", issue: "WT-13", latestRun: run({ id: "r2", kind: "implementation" }) }),
         inProgressWatch({ id: "w3", issue: null, latestRun: run({ id: "r3", kind: "ops", issue: null }) }),
         inProgressWatch({ id: "w4", issue: "WT-14", latestRun: run({ id: "r4", kind: null }) }),
+        inProgressWatch({ id: "w5", issue: null, latestRun: run({ id: "r5", kind: "check", issue: null }) }),
       ],
       issues: [],
       sightings: [],
     });
-    expect(items.run.map((i) => `${i.label} · ${i.detail}`)).toEqual(["Ops · ops", "WT-12 · handoff", "WT-13 · dev", "WT-14 · run"]);
+    expect(items.run.map((i) => `${i.label} · ${i.detail}`)).toEqual(["Check · check", "Ops · ops", "WT-12 · handoff", "WT-13 · dev", "WT-14 · run"]);
   });
 
   it("puts the PR of each open watch with a PR in its state, with the kind and the status of the newest run", () => {
