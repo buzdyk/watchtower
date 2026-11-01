@@ -204,8 +204,10 @@ function ReleaseRow({ release }: { release: Release }) {
         )}
       </p>
       {release.failedStep && <p className="run-error">Failed step: {release.failedStep}</p>}
-      {/* The failed step is null when op_execute did not run (ADR 0023). */}
-      {release.status === "failed" && !release.failedStep && <p className="run-error">Failed before the steps ran.</p>}
+      {/* The failed step is null when op_execute did not run, or when a restart lost its result (ADR 0023). */}
+      {release.status === "failed" && !release.failedStep && (
+        <p className="run-error">No failed step recorded. Open the watch for the cause.</p>
+      )}
       {/* A first release has no previous SHA, so it has no PR list (ADR 0023). */}
       {release.prs.length === 0 && release.status !== "running" && (
         <p className="state">{release.prevSha === null ? "First release: no PR list." : "No PRs."}</p>

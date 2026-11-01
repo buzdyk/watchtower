@@ -447,11 +447,12 @@ describe("ops page", () => {
     expect(await within(await releaseList()).findByText("done")).toBeInTheDocument();
   });
 
-  it("a failed release with no failed step says that it failed before the steps ran", async () => {
+  it("a failed release with no failed step says that no failed step is recorded", async () => {
     const releases = [release({ status: "failed", failedStep: null })];
     renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
     const row = within(await releaseList()).getByRole("article");
-    expect(within(row).getByText("Failed before the steps ran.")).toHaveClass("run-error");
+    expect(within(row).getByText("No failed step recorded. Open the watch for the cause.")).toHaveClass("run-error");
+    expect(within(row).queryByText("Failed before the steps ran.")).not.toBeInTheDocument();
     expect(within(row).queryByText(/Failed step/)).not.toBeInTheDocument();
   });
 
