@@ -1098,11 +1098,12 @@ export const Release = z.object({
   id: Id,
   runId: Id,
   status: ReleaseStatus,
-  // The HEAD of the checkout after the steps. Null while running.
+  // The SHA of HEAD at op_finish. Null while running, and when the run ended with no op_finish.
   sha: Sha.nullable(),
   // The sha of the newest done release when the release started. Null for the first release.
   prevSha: Sha.nullable(),
-  // The step that failed. Null while running, and for a done release.
+  // The step that did not exit 0, or op_health when the health is not healthy. Null while running, for a done
+  // release, when op_execute did not run, and when the run ended with no op_finish.
   failedStep: z.string().nullable(),
   prs: z.array(ReleasePr),
   startedAt: Timestamp,

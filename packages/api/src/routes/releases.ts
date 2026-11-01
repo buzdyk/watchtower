@@ -5,7 +5,7 @@ import type { PutRelease, Release, ReleasePr } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, releases, watches } from "../db/schema.ts";
 import { conflict, notFound, now } from "../http.ts";
-import { requireRun } from "./runs.ts";
+import { isEnded, requireRun } from "./runs.ts";
 
 // The API leaves seq out of its responses.
 const select = (store: Reader) => store.select(fields(releases)).from(releases);
@@ -16,8 +16,8 @@ async function requireRelease(store: Reader, id: string): Promise<Release> {
   return row;
 }
 
-// The release of a new release ops run, in the write of POST /ops (ADR 0023). prevSha: the sha of the newest done
-// release, null for the first release.
+// The release of a new release ops run (ADR 0023). prevSha: the sha of the newest done release, null for the first
+// release.
 export async function addRelease(tx: Store, runId: string, startedAt: string): Promise<void> {
   const prev = await first(
     tx
@@ -66,13 +66,24 @@ export function releaseRoutes(db: Api) {
     .get("/:id", async (c) => c.json((await requireRelease(db, c.req.param("id"))) satisfies Release));
 }
 
+// The end of a release ops run with no PUT /runs/:id/release: its running release becomes failed, with no sha
+// and no failed step. The write that ends the run calls it. A release that is done or failed stays as it is.
+export async function failRunningRelease(tx: Store, runId: string, at: string): Promise<void> {
+  await tx
+    .update(releases)
+    .set({ status: "failed", sha: null, failedStep: null, finishedAt: at })
+    .where(and(eq(releases.runId, runId), eq(releases.status, "running")));
+}
+
 // PUT /runs/:id/release: the supervisor reports the end of the release of the run, once (ADR 0023). 404 when the
-// run is not a release ops run. 409 when the release is already done or failed.
+// run is not a release ops run. 409 when the run is done or failed, and when the release is already done or
+// failed. A late PUT on an ended run does not change its release, so the prevSha of the next release stays.
 export async function finishRelease(tx: Store, runId: string, input: PutRelease): Promise<Release> {
   const run = await requireRun(tx, runId);
   const isRelease = run.kind === "ops" && run.opsAction === "release";
   const release = isRelease ? await first(select(tx).where(eq(releases.runId, run.id)).limit(1)) : undefined;
   if (!release) throw notFound("release of the run");
+  if (isEnded(run.status)) throw conflict(`the run is ${run.status}`);
   if (release.status !== "running") throw conflict(`the release is ${release.status}`);
   const [row] = await tx
     .update(releases)

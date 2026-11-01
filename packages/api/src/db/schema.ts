@@ -233,7 +233,7 @@ export const replyRounds = pgTable(
   (t) => [index("reply_rounds_watch_idx").on(t.watchId)],
 );
 
-// The record of a release ops run (ADR 0023), one for each run. POST /ops writes it with the run.
+// The record of a release ops run (ADR 0023), one for each release run.
 export const releases = pgTable(
   "releases",
   {

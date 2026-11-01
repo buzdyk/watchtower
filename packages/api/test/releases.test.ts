@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { type Client, Release, Run } from "@watchtower/contract";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type Client, INTERRUPT_LIMIT, Release, Run } from "@watchtower/contract";
 import { setup } from "./helpers.ts";
 
 const SHA1 = "1".repeat(40);
@@ -23,6 +23,10 @@ async function endRelease(client: Client, runId: string, status: "done" | "faile
   await client.runs.update(runId, { status });
   return release;
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("releases", () => {
   it("POST /ops with release makes the run and its running release in one write", async () => {
@@ -132,11 +136,69 @@ describe("releases", () => {
     const { call, client } = await setup();
     for (const status of ["done", "failed"] as const) {
       const { run } = await startRelease(client);
-      const ended = await endRelease(client, run.id, status, SHA1);
+      // The run is still running: only the release ended.
+      const ended = await client.releases.finish(run.id, { status, sha: SHA1, failedStep: status === "failed" ? "make install" : null, prs: [] });
       const res = await call("PUT", `/runs/${run.id}/release`, { status: "done", sha: SHA2, failedStep: null, prs: [pr(1)] });
       expect(res, status).toEqual({ status: 409, body: { error: `the release is ${status}` } });
       expect(await client.releases.get(ended.id)).toEqual(ended);
+      await client.runs.update(run.id, { status });
     }
+  });
+
+  it("fails the running release in the write that ends the run with no PUT, for each ended status", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { client } = await setup();
+    for (const status of ["done", "failed"] as const) {
+      const { run, release } = await startRelease(client);
+      vi.setSystemTime(new Date(`2026-11-01T10:0${status === "done" ? 1 : 2}:00.000Z`));
+      const ended = await client.runs.update(run.id, { status });
+      expect(await client.releases.get(release.id), status).toEqual({
+        ...release,
+        status: "failed",
+        sha: null,
+        failedStep: null,
+        finishedAt: ended.updatedAt,
+      });
+      expect(ended.updatedAt).toBe(new Date().toISOString());
+    }
+  });
+
+  it("fails the running release when the interrupt limit fails the run", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { client } = await setup();
+    const { run, release } = await startRelease(client);
+    for (let i = 0; i < INTERRUPT_LIMIT; i++) {
+      await client.runs.interrupt(run.id, "The supervisor restarted.");
+      for (const w of await client.wakeups.pending({ kind: "ops" })) await client.wakeups.ack(w.id);
+      await client.runs.update(run.id, { status: "running", error: null });
+    }
+    expect(await client.releases.get(release.id)).toEqual(release);
+    vi.setSystemTime(new Date("2026-11-01T10:05:00.000Z"));
+    const failed = await client.runs.interrupt(run.id, "The supervisor restarted.");
+    expect(failed).toMatchObject({ status: "failed", updatedAt: "2026-11-01T10:05:00.000Z" });
+    expect(await client.releases.get(release.id)).toEqual({
+      ...release,
+      status: "failed",
+      sha: null,
+      failedStep: null,
+      finishedAt: "2026-11-01T10:05:00.000Z",
+    });
+  });
+
+  it("gives 409 on a run that ended, and keeps the release and the prevSha of the next release", async () => {
+    const { call, client } = await setup();
+    const first = await startRelease(client);
+    await endRelease(client, first.run.id, "done", SHA1);
+    for (const status of ["done", "failed"] as const) {
+      const { run, release } = await startRelease(client);
+      expect(release.prevSha).toBe(SHA1);
+      await client.runs.update(run.id, { status });
+      const failed = await client.releases.get(release.id);
+      const res = await call("PUT", `/runs/${run.id}/release`, { status: "done", sha: SHA2, failedStep: null, prs: [pr(1)] });
+      expect(res, status).toEqual({ status: 409, body: { error: `the run is ${status}` } });
+      expect(await client.releases.get(release.id)).toEqual(failed);
+    }
+    expect((await startRelease(client)).release.prevSha).toBe(SHA1);
   });
 
   it("gives 400 for an unknown field or a bad body, and keeps the release running", async () => {
