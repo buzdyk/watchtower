@@ -553,6 +553,9 @@ export const Watch = z.object({
 
 // The fixed ops actions (ADR 0017). Each has one fixed command, which the supervisor runs. release: ADR 0023.
 export const OpsAction = z.enum(["runner", "pull", "up", "release"]);
+// The actions that an ops run can name as its follow-up. A pull names up or runner. A release runs its follow-up
+// in its own run and names none (ADR 0023).
+export const OpsFollowUp = OpsAction.extract(["runner", "up"]);
 
 // A run is one agent conversation inside a watch, from the claim to its end, and each resume after it.
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
@@ -654,7 +657,7 @@ export const Run = z.object({
   summary: z.string().nullable(),
   // The action that the ops run names as the next step, for example up after a pull that changes the lockfile.
   // The user presses its button: an ops run does not start another action (ADR 0017). Null for no next step.
-  opsFollowUp: OpsAction.nullable(),
+  opsFollowUp: OpsFollowUp.nullable(),
   // The open blockers that hold a queued dev run. Empty when the run is not held. The claim skips a held run.
   heldBy: z.array(IssueKey),
 });
@@ -801,7 +804,7 @@ export const UpdateRun = z
     heldBy: z.array(IssueKey),
     // Only on an ops run. The API drops them on the other kinds.
     summary: z.string().min(1).nullable(),
-    opsFollowUp: OpsAction.nullable(),
+    opsFollowUp: OpsFollowUp.nullable(),
     // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
     // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
     wakeupId: Id,
@@ -1680,6 +1683,7 @@ export type PutRunStack = z.input<typeof PutRunStack>;
 export type RunKind = z.infer<typeof RunKind>;
 export type StartKind = z.infer<typeof StartKind>;
 export type OpsAction = z.infer<typeof OpsAction>;
+export type OpsFollowUp = z.infer<typeof OpsFollowUp>;
 export type ClaimQuery = z.input<typeof ClaimQuery>;
 export type StartOps = z.input<typeof StartOps>;
 export type PutSupervisor = z.input<typeof PutSupervisor>;

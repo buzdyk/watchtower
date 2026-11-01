@@ -29,6 +29,7 @@ import {
   SuggestIssues,
   Timestamp,
   UpdateQuestion,
+  UpdateRun,
   isUnfiledBlock,
   unfiledBlock,
 } from "./schemas.ts";
@@ -511,6 +512,13 @@ describe("ops", () => {
   it("needs each action in the last ops runs of OpsState", () => {
     expect(OpsState.safeParse({ supervisor: null, last: { runner: null, pull: null, up: null, release: null } }).success).toBe(true);
     expect(OpsState.safeParse({ supervisor: null, last: { runner: null, pull: null, up: null } }).success).toBe(false);
+  });
+});
+
+describe("ops follow-up", () => {
+  it("takes up or runner as the follow-up, and no other action", () => {
+    for (const opsFollowUp of ["up", "runner", null]) expect(UpdateRun.safeParse({ opsFollowUp }).success, String(opsFollowUp)).toBe(true);
+    for (const opsFollowUp of ["release", "pull"]) expect(UpdateRun.safeParse({ opsFollowUp }).success, opsFollowUp).toBe(false);
   });
 });
 
