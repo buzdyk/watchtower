@@ -73,6 +73,7 @@ import { retryPost } from "./post.ts";
 import { createSync } from "./sync.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
+import type { StackSweepPort } from "./stacks.ts";
 import type { WorktreePort } from "./worktree.ts";
 
 export type QueryFn = (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
@@ -121,6 +122,11 @@ export type RunnerDeps = {
   // The most time between two reports of the disks to the API. A change of the low disks or of the read
   // errors reports at once.
   diskReportMs?: number;
+  // Stops the stack of each worktree of a done watch, and each orphan stack (WT-634). Without it, the runner
+  // stops no stack.
+  stacks?: StackSweepPort;
+  // The least time between two sweeps of the stacks. The first tick sweeps.
+  stackSweepMs?: number;
   // The wait after a claim stops on a run with no readable ID, before the runner claims again. Each stop in
   // a row doubles the wait, up to CLAIM_RETRY_MAX_MS.
   claimRetryMs?: number;
@@ -384,6 +390,8 @@ export function createRunner({
   checkoutMs = 60_000,
   disk,
   diskReportMs = 60_000,
+  stacks,
+  stackSweepMs = 5 * 60_000,
   claimRetryMs = 60_000,
   mergeMs = 60_000,
   maxMergeRuns = 2,
@@ -492,6 +500,10 @@ export function createRunner({
   // The fetch and the count of a skip that the local blockers gave, after the update returned. No run waits for it.
   let skipping: Promise<void> | undefined;
   let lastCheckoutAt = -Infinity;
+  // The sweep of the stacks that runs, and the start of the last one.
+  let stackSweeping: Promise<void> | undefined;
+  let lastStackSweepAt = -Infinity;
+  let stacksStopped = false;
   // The last result that the runner logged. A skip with the same reason logs once, not on each tick.
   let lastCheckoutLog = "";
   let checkoutStopped = false;
@@ -2322,6 +2334,13 @@ export function createRunner({
       .finally(() => (hinting = undefined));
   }
 
+  // Sweeps the stacks in the background, at most once each stackSweepMs. One sweep at a time.
+  function sweepStacks(): void {
+    if (!stacks || stacksStopped || stackSweeping || now() - lastStackSweepAt < stackSweepMs) return;
+    lastStackSweepAt = now();
+    stackSweeping = stacks.sweep().finally(() => (stackSweeping = undefined));
+  }
+
   // Fast-forwards the primary checkout in the background, at most once each checkoutMs. force skips the wait,
   // for a run that starts there. At most one update at a time, and none during a turn there: then the runner
   // only checks the checkout. A failed update leaves the checkout as it is. The update reads the local blockers
@@ -2993,6 +3012,7 @@ export function createRunner({
         void queueMerges();
         void checkMergedPrs();
         void checkMergeVerdicts();
+        sweepStacks();
         await renewDuring(async () => {
           await poll().catch((err) => log(`poll: ${err}`));
           // The renews of the poll can fail, and then another runner can hold the lease: this runner does not
@@ -3033,10 +3053,12 @@ export function createRunner({
     hintStop.abort();
     diskStopped = true;
     disk?.stop?.();
+    stacksStopped = true;
+    stacks?.stop();
     // A SIGTERM runs stop() two times. The acks start at the first stop only, so that a failed ack is sent
     // and logged once.
     stopAcks ??= ackAtStop();
-    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, checkingVerdicts, diskChecking, stopAcks]);
+    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, checkingVerdicts, diskChecking, stackSweeping, stopAcks]);
     await Promise.all([reporting, diskReporting]);
     clearTimeout(leaseDeadline);
   }

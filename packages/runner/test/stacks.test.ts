@@ -1,0 +1,290 @@
+import type { Run, Watch } from "@watchtower/contract";
+import { describe, expect, it, vi } from "vitest";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Exec, ExecResult } from "../src/ops.ts";
+import { createRunner } from "../src/runner.ts";
+import {
+  COMPOSE_LS_TIMEOUT_MS,
+  createStackSweep,
+  DOWN_TIMEOUT_MS,
+  parseComposeLs,
+  stackCleanupOn,
+  type StackSweepPort,
+} from "../src/stacks.ts";
+import { fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, run, TEST_LEASE, watchWithRuns } from "./fakes.ts";
+
+const OK: ExecResult = { exitCode: 0, output: "" };
+
+// A repo with a Makefile and a worktree for each name, each with its own compose project.
+async function repoWith(names: string[], { down = true, mainProject = "main" } = {}) {
+  const repo = await mkdtemp(join(tmpdir(), "stacks-"));
+  await writeFile(join(repo, "Makefile"), `up:\n\techo up\n${down ? "down:\n\techo down\n" : ""}`);
+  await writeFile(join(repo, ".env"), `COMPOSE_PROJECT_NAME=${mainProject}\n`);
+  for (const name of names) {
+    await mkdir(join(repo, ".worktrees", name), { recursive: true });
+    await writeFile(join(repo, ".worktrees", name, ".env"), `COMPOSE_PROJECT_NAME=wt-${name}\n`);
+  }
+  return repo;
+}
+
+// A stand-in for the commands. It records each command with its cwd, env and timeout. results gives the result of a
+// command line, ls the projects of docker compose ls.
+function fakeExec(results: Record<string, ExecResult> = {}, ls: unknown[] = []) {
+  const calls: { line: string; cwd: string; env: NodeJS.ProcessEnv; timeout?: number }[] = [];
+  const exec = vi.fn<Exec>(async (file, args, { cwd, env, timeout }) => {
+    const line = [file, ...args].join(" ");
+    calls.push({ line, cwd, env, timeout });
+    if (line === "docker compose ls -a --format json") return results[line] ?? { exitCode: 0, output: JSON.stringify(ls) };
+    return results[line] ?? OK;
+  });
+  return { exec, calls, lines: () => calls.map((c) => `${c.line} @ ${c.cwd}`) };
+}
+
+function watch(id: string, doneAt: string | null): Watch {
+  const { runs: _, suggestions: __, messageWaits: ___, answerWaits: ____, latestRunUnstarted: _____, draftWaitRunId: ______, issueStatus: _______, ...w } =
+    watchWithRuns({ id, doneAt });
+  return w;
+}
+
+function sweepWith(repo: string, runs: Run[], watches: Watch[], exec: Exec, keep: string[] = [repo]) {
+  const client = { runs: { list: vi.fn(async () => runs) }, watches: { list: vi.fn(async () => watches) } };
+  const log = vi.fn<(m: string) => void>();
+  const sweep = createStackSweep({ repo, keep, client, exec, env: { PATH: "/bin", WATCHTOWER_RUN: "1" }, log });
+  return { sweep, log, client };
+}
+
+const DONE = "2026-11-01T00:00:00.000Z";
+
+describe("createStackSweep", () => {
+  it("runs make down in a worktree whose newest run is in a done watch, with no WATCHTOWER_RUN and a timeout", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const { exec, calls } = fakeExec();
+    const runs = [run({ id: "r2", watchId: "w2", status: "done", worktree: dir }), run({ id: "r1", watchId: "w1", status: "failed", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", null), watch("w2", DONE)], exec);
+    await sweep.sweep();
+    const down = calls.find((c) => c.line === "make down")!;
+    expect(down).toMatchObject({ cwd: dir, timeout: DOWN_TIMEOUT_MS });
+    expect(down.env.WATCHTOWER_RUN).toBeUndefined();
+    expect(calls.find((c) => c.line.startsWith("docker compose ls"))?.timeout).toBe(COMPOSE_LS_TIMEOUT_MS);
+    expect(log.mock.calls).toEqual([[`stacks: make down in ${dir} (project wt-wt-1): done`]]);
+  });
+
+  it("does nothing when the watch of the newest run is open", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const { exec, lines } = fakeExec();
+    const runs = [run({ id: "r2", watchId: "w2", status: "done", worktree: dir }), run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE), watch("w2", null)], exec);
+    await sweep.sweep();
+    expect(lines()).toEqual([`docker compose ls -a --format json @ ${repo}`]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it.each(["queued", "running"] as const)("does nothing when a run of the worktree is %s", async (status) => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const { exec, lines } = fakeExec();
+    const runs = [run({ id: "r2", watchId: "w1", status: "done", worktree: dir }), run({ id: "r1", watchId: "w1", status, worktree: dir })];
+    const { sweep } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    expect(lines()).toEqual([`docker compose ls -a --format json @ ${repo}`]);
+  });
+
+  it("does nothing for a directory that no run has as its worktree", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const { exec, lines } = fakeExec();
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: join(repo, ".worktrees", "wt-2") })];
+    const { sweep } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    expect(lines()).toEqual([`docker compose ls -a --format json @ ${repo}`]);
+  });
+
+  it("does nothing, and logs it once, when the repo has no down target", async () => {
+    const repo = await repoWith(["wt-1", "wt-2"], { down: false });
+    const runs = ["wt-1", "wt-2"].map((n) => run({ id: n, watchId: "w1", status: "done", worktree: join(repo, ".worktrees", n) }));
+    const { exec, lines } = fakeExec();
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    await sweep.sweep();
+    expect(lines()).not.toContain(expect.stringContaining("make down"));
+    expect(log.mock.calls).toEqual([[`stacks: ${repo} has no down target in its Makefile: the sweep stops no stack of its worktrees`]]);
+  });
+
+  it("does nothing, and logs it once, for the project of the main checkout or of the stack of the runner", async () => {
+    const repo = await repoWith(["wt-1", "wt-2"]);
+    const runner = await repoWith([], { mainProject: "wt-wt-2" });
+    await writeFile(join(repo, ".worktrees", "wt-1", ".env"), "COMPOSE_PROJECT_NAME=main\n");
+    const runs = ["wt-1", "wt-2"].map((n) => run({ id: n, watchId: "w1", status: "done", worktree: join(repo, ".worktrees", n) }));
+    const { exec, lines } = fakeExec();
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec, [repo, runner]);
+    await sweep.sweep();
+    await sweep.sweep();
+    expect(lines()).not.toContain(expect.stringContaining("make down"));
+    expect(log.mock.calls.map(([m]) => m)).toEqual([
+      expect.stringContaining(`${join(repo, ".worktrees", "wt-1")} has the project main`),
+      expect.stringContaining(`${join(repo, ".worktrees", "wt-2")} has the project wt-wt-2`),
+    ]);
+  });
+
+  it("runs make down on a stack that is already down, once until a new run of the worktree", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const { exec, calls } = fakeExec({ "make down": { exitCode: 0, output: "" } });
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    await sweep.sweep();
+    expect(calls.filter((c) => c.line === "make down")).toHaveLength(1);
+    runs.unshift(run({ id: "r2", watchId: "w1", status: "done", worktree: dir }));
+    await sweep.sweep();
+    expect(calls.filter((c) => c.line === "make down")).toHaveLength(2);
+    expect(log).toHaveBeenCalledTimes(2);
+  });
+
+  it("logs a failed make down once with the tail of the output, and tries again on the next sweep", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const results: Record<string, ExecResult> = { "make down": { exitCode: 124, output: `${"x".repeat(2000)}make down timed out after 120 s\n` } };
+    const { exec, calls } = fakeExec(results);
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    await sweep.sweep();
+    expect(calls.filter((c) => c.line === "make down")).toHaveLength(2);
+    expect(log).toHaveBeenCalledTimes(1);
+    const line = log.mock.calls[0]![0];
+    expect(line).toContain(`make down in ${dir} (project wt-wt-1) exited with 124: …`);
+    expect(line).toContain("make down timed out after 120 s");
+    expect(line.length).toBeLessThan(800);
+    delete results["make down"];
+    await sweep.sweep();
+    expect(calls.filter((c) => c.line === "make down")).toHaveLength(3);
+    expect(log.mock.calls.at(-1)).toEqual([`stacks: make down in ${dir} (project wt-wt-1): done`]);
+  });
+
+  it("runs docker compose down -v for a project whose working directory in .worktrees/ is gone", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const ls = [
+      { Name: "gone", Status: "exited(4)", ConfigFiles: `${join(repo, ".worktrees", "gone", "compose.yaml")}` },
+      { Name: "wt-wt-1", Status: "running(4)", ConfigFiles: `${join(repo, ".worktrees", "wt-1", "compose.yaml")}` },
+    ];
+    const { exec, calls } = fakeExec({}, ls);
+    const { sweep, log } = sweepWith(repo, [], [], exec);
+    await sweep.sweep();
+    const down = calls.filter((c) => c.line.includes(" down"));
+    expect(down.map((c) => c.line)).toEqual(["docker compose -p gone down -v"]);
+    expect(down[0]).toMatchObject({ cwd: "/", timeout: DOWN_TIMEOUT_MS });
+    expect(down[0]!.env.WATCHTOWER_RUN).toBeUndefined();
+    expect(log.mock.calls).toEqual([[`stacks: docker compose -p gone down -v: done, ${join(repo, ".worktrees", "gone")} is gone`]]);
+  });
+
+  it("does nothing for a project whose working directory is outside .worktrees/, or that the sweep keeps", async () => {
+    const repo = await repoWith([]);
+    const ls = [
+      { Name: "elsewhere", Status: "running(4)", ConfigFiles: "/nowhere/at/all/compose.yaml" },
+      { Name: "near", Status: "running(4)", ConfigFiles: `${repo}/.worktrees-old/x/compose.yaml` },
+      { Name: "main", Status: "running(4)", ConfigFiles: `${join(repo, ".worktrees", "copy", "compose.yaml")}` },
+    ];
+    const { exec, lines } = fakeExec({}, ls);
+    const { sweep, log } = sweepWith(repo, [], [], exec);
+    await sweep.sweep();
+    expect(lines()).toEqual([`docker compose ls -a --format json @ ${repo}`]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("logs a failed orphan down once, and tries again on the next sweep", async () => {
+    const repo = await repoWith([]);
+    const ls = [{ Name: "gone", Status: "exited(1)", ConfigFiles: join(repo, ".worktrees", "gone", "compose.yaml") }];
+    const { exec, calls } = fakeExec({ "docker compose -p gone down -v": { exitCode: 1, output: "daemon error\n" } }, ls);
+    const { sweep, log } = sweepWith(repo, [], [], exec);
+    await sweep.sweep();
+    await sweep.sweep();
+    expect(calls.filter((c) => c.line.endsWith("down -v"))).toHaveLength(2);
+    expect(log.mock.calls).toEqual([["stacks: docker compose -p gone down -v exited with 1: daemon error"]]);
+  });
+
+  it("runs no command after stop()", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const { exec } = fakeExec();
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: join(repo, ".worktrees", "wt-1") })];
+    const { sweep } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    sweep.stop();
+    await sweep.sweep();
+    expect(exec).not.toHaveBeenCalled();
+  });
+});
+
+describe("stackCleanupOn", () => {
+  it("is off only for WATCHTOWER_STACK_CLEANUP=0", () => {
+    expect(stackCleanupOn({})).toBe(true);
+    expect(stackCleanupOn({ WATCHTOWER_STACK_CLEANUP: "1" })).toBe(true);
+    expect(stackCleanupOn({ WATCHTOWER_STACK_CLEANUP: "0" })).toBe(false);
+    expect(stackCleanupOn({ WATCHTOWER_STACK_CLEANUP: " 0 " })).toBe(false);
+  });
+});
+
+describe("parseComposeLs", () => {
+  it("gives the directory of the first compose file of each project", () => {
+    const out = JSON.stringify([
+      { Name: "a", ConfigFiles: "/r/.worktrees/a/compose.yaml,/r/.worktrees/a/compose.override.yaml" },
+      { Name: "b", ConfigFiles: "" },
+    ]);
+    expect(parseComposeLs(out)).toEqual([{ name: "a", dir: "/r/.worktrees/a" }]);
+    expect(parseComposeLs("")).toEqual([]);
+  });
+});
+
+describe("the sweep in the runner", () => {
+  function runnerWith(stacks: StackSweepPort | undefined, clock: { t: number }) {
+    return createRunner({
+      client: fakeClient().client,
+      query: () => (async function* () {})(),
+      linear: fakeLinear(),
+      github: fakeGitHub(),
+      worktrees: fakeWorktrees(),
+      ...(stacks && { stacks }),
+      stackSweepMs: 5 * 60_000,
+      pollMs: 1_000,
+      now: () => clock.t,
+      log: () => {},
+      lease: TEST_LEASE,
+    });
+  }
+
+  it("sweeps at the start, then at most once in stackSweepMs", async () => {
+    const sweep = vi.fn(async () => {});
+    const clock = { t: 1_000_000 };
+    const runner = runnerWith({ sweep, stop: vi.fn() }, clock);
+    const tick = async () => {
+      const signal = new AbortController();
+      const serving = runner.serve(signal.signal);
+      await vi.waitFor(() => expect(sweep.mock.calls.length).toBeGreaterThan(0));
+      signal.abort();
+      await serving;
+    };
+    await tick();
+    expect(sweep).toHaveBeenCalledTimes(1);
+    clock.t += 4 * 60_000;
+    const signal = new AbortController();
+    const serving = runner.serve(signal.signal);
+    await new Promise((r) => setTimeout(r, 50));
+    signal.abort();
+    await serving;
+    expect(sweep).toHaveBeenCalledTimes(1);
+    clock.t += 60_000;
+    sweep.mockClear();
+    await tick();
+    expect(sweep).toHaveBeenCalledTimes(1);
+    await runner.stop();
+  });
+
+  it("stops the sweep at stop()", async () => {
+    const stop = vi.fn();
+    const runner = runnerWith({ sweep: async () => {}, stop }, { t: 0 });
+    await runner.stop();
+    expect(stop).toHaveBeenCalled();
+  });
+});

@@ -11,6 +11,7 @@ import { jevFromEnv } from "./jev.ts";
 import { createLinear } from "./linear.ts";
 import { createOps, spawnExec } from "./ops.ts";
 import { createRunner, serveUntilStop } from "./runner.ts";
+import { createStackSweep, stackCleanupOn } from "./stacks.ts";
 import { createSupervisor, patientClient, stopOnSignals } from "./supervisor.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
@@ -97,6 +98,10 @@ async function serve(): Promise<void> {
     checkout: createCheckout({ repo, base: prBase }),
     // make prune runs in the checkout of this cli, as the ops commands of the supervisor do.
     disk: createDisk({ minFree, pruneCwd: cliCheckout() }),
+    // The sweep never stops the stack of the main checkout, or the stack of this cli, whose api the runner uses.
+    ...(stackCleanupOn(process.env) && {
+      stacks: createStackSweep({ repo, keep: [repo, cliCheckout()], client }),
+    }),
     maxRuns,
     mergeMain: config.mergeMain,
     handoffAfterDev: config.handoffAfterDev,
