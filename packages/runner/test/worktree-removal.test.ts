@@ -1,5 +1,5 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -214,6 +214,48 @@ describe("removeWorktree in a real repo", () => {
     expect(git(path, "rev-parse", "HEAD")).toBe(pushed);
     expect(existsSync(join(path, "feature.txt"))).toBe(true);
     expect(await removeWorktree(path, { exec: spawnExec, repo, env })).toEqual({ status: "removed" });
+  }, 60_000);
+});
+
+describe("scripts/worktree and the trash", () => {
+  function make(repo: string, extra: Record<string, string>) {
+    return spawnSync("make", ["worktree"], {
+      cwd: repo,
+      env: { ...env, WORKTREE_SKIP_INSTALL: "1", WORKTREE_SKIP_FETCH: "1", ...extra },
+      encoding: "utf8",
+    });
+  }
+
+  it("refuses NAME=.trash and a NAME in .trash/", () => {
+    const { repo } = setup();
+    for (const name of [".trash", ".trash/x"]) {
+      const result = make(repo, { NAME: name });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(`NAME '${name}' is in .worktrees/.trash, the trash of the runner.`);
+    }
+    expect(existsSync(join(repo, ".worktrees", ".trash"))).toBe(false);
+  }, 60_000);
+
+  it("does not take the ports of a .env in the trash, and takes the ports of a .env in another worktree", () => {
+    const { repo, path } = setup();
+    writeFileSync(join(path, ".env"), "WATCHTOWER_API_PORT=41111\nWATCHTOWER_WEB_PORT=41112\n");
+    mkdirSync(join(repo, TRASH, "x"), { recursive: true });
+    writeFileSync(join(repo, TRASH, "x", ".env"), "WATCHTOWER_API_PORT=42221\nWATCHTOWER_WEB_PORT=42222\n");
+    // A node on PATH that logs the ports that the port pick of the script must not use, then runs the real node.
+    const bin = mkdtempSync(join(tmpdir(), "runner-node-"));
+    const log = join(bin, "avoid.log");
+    const node = execFileSync("sh", ["-c", "command -v node"], { encoding: "utf8" }).trim();
+    writeFileSync(
+      join(bin, "node"),
+      `#!/usr/bin/env bash\nif [[ "$1" == -e ]]; then printf '%s\\n' "\${@:3}" >> ${log}; fi\nexec ${node} "$@"\n`,
+      { mode: 0o755 },
+    );
+    const result = make(repo, { NAME: "wt-2", PATH: `${bin}:${process.env.PATH}` });
+    expect(result.status, result.stderr).toBe(0);
+    const avoid = readFileSync(log, "utf8").split("\n");
+    expect(avoid).toEqual(expect.arrayContaining(["41111", "41112"]));
+    expect(avoid).not.toContain("42221");
+    expect(avoid).not.toContain("42222");
   }, 60_000);
 });
 
