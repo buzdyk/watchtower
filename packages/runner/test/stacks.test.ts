@@ -60,10 +60,10 @@ function watch(id: string, doneAt: string | null): Watch {
   return w;
 }
 
-function sweepWith(repo: string, runs: Run[], watches: Watch[], exec: Exec, keep: string[] = [repo], exclusive?: Removal) {
+function sweepWith(repo: string, runs: Run[], watches: Watch[], exec: Exec, keep: string[] = [repo], removal?: Removal) {
   const client = { runs: { list: vi.fn(async () => [...runs]) }, watches: { list: vi.fn(async () => [...watches]) } };
   const log = vi.fn<(m: string) => void>();
-  const sweep = createStackSweep({ repo, keep, client, exec, env: { PATH: "/bin", WATCHTOWER_RUN: "1" }, log, ...(exclusive && { exclusive }) });
+  const sweep = createStackSweep({ repo, keep, client, exec, env: { PATH: "/bin", WATCHTOWER_RUN: "1" }, log, ...(removal && { removal }) });
   return { sweep, log, client };
 }
 
@@ -149,7 +149,7 @@ describe("createStackSweep", () => {
     const repo = await repoWith(["wt-1"]);
     const dir = join(repo, ".worktrees", "wt-1");
     let inside = false;
-    const exclusive: Removal = async (_path, fn) => {
+    const removal: Removal = async (_path, fn) => {
       inside = true;
       try {
         return await fn();
@@ -160,7 +160,7 @@ describe("createStackSweep", () => {
     const insideAt: Record<string, boolean> = {};
     const { exec } = fakeExec({}, [], (line) => (insideAt[line] = inside));
     const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
-    const { sweep, client } = sweepWith(repo, runs, [watch("w1", DONE)], exec, [repo], exclusive);
+    const { sweep, client } = sweepWith(repo, runs, [watch("w1", DONE)], exec, [repo], removal);
     const reads: boolean[] = [];
     client.runs.list.mockImplementation(async () => (reads.push(inside), [...runs]));
     await sweep.sweep();

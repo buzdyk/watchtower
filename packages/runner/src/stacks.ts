@@ -66,7 +66,7 @@ export function createStackSweep({
   exec = spawnExec,
   env = process.env,
   log = console.error,
-  exclusive = (_path, fn) => fn(),
+  removal = (_path, fn) => fn(),
 }: {
   // The main checkout of the target repo. The sweep acts only on the stacks of <repo>/.worktrees/.
   repo: string;
@@ -78,8 +78,8 @@ export function createStackSweep({
   env?: NodeJS.ProcessEnv;
   log?: (message: string) => void;
   // The queue of make worktree. The check of the runs and the removal run in it, so that a make worktree for a new run
-  // in the worktree does not run during the removal.
-  exclusive?: Removal;
+  // in the worktree does not run during the removal. present of the worktrees waits for it.
+  removal?: Removal;
 }): StackSweepPort {
   const root = resolve(repo, ".worktrees");
   const options = { env: commandEnv(env) };
@@ -194,23 +194,23 @@ export function createStackSweep({
       if (result.exitCode === 0) {
         // A worktree that stays can get make down again in a later sweep: the line logs once.
         once(`down:${dir}`, `make down in ${dir} (project ${project}): done`);
-        const removal = await exclusive(dir, async () =>
+        const outcome = await removal(dir, async () =>
           (await due(dir, newest.id)) ? removeWorktree(dir, { exec, repo, env, signal: stopped.signal }) : undefined,
         );
-        if (removal?.status === "removed") removed += 1;
+        if (outcome?.status === "removed") removed += 1;
         if (stopped.signal.aborted) return removed;
         held.delete(dir);
-        if (!removal) {
+        if (!outcome) {
           down.delete(dir);
-        } else if (removal.status === "removed") {
+        } else if (outcome.status === "removed") {
           down.set(dir, newest.id);
           logged.delete(`down:${dir}`);
           logged.delete(`remove:${dir}`);
-          log(`stacks: ${removalLine(dir, removal)}`);
+          log(`stacks: ${removalLine(dir, outcome)}`);
         } else {
           down.delete(dir);
-          if (holds(removal)) held.set(dir, newest.id);
-          once(`remove:${dir}`, removalLine(dir, removal));
+          if (holds(outcome)) held.set(dir, newest.id);
+          once(`remove:${dir}`, removalLine(dir, outcome));
         }
       } else {
         held.delete(dir);
