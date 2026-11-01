@@ -32,6 +32,11 @@ exits 0 and the health is healthy.
 For `release` only, ADR 0023 changes a rule of ADR 0017: an ops run does not start another
 action. A release runs the command of its follow-up in its own run, and it names no follow-up.
 
+A `done` release also clears the follow-up of each earlier `pull`. The follow-up of a release
+comes from the files since the previous SHA, so it includes the files of each earlier pull. The
+web app shows the follow-up of a pull only when no `done` release is newer than the pull. A
+`failed` release does not clear it.
+
 `op_execute` refuses `release`:
 
 - when the checkout is not on `main`, has changes to tracked files, or has commits that
