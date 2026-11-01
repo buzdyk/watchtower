@@ -40,7 +40,7 @@ This applies in a worktree. A chat runs in the primary checkout of the runner an
 
 ## The sweep of the runner
 
-The runner stops the stack of each worktree of `WATCHTOWER_REPO` whose watch is done, and each orphan stack: a compose project whose worktree directory in `.worktrees/` is gone. The containers go, so a restart of the devcontainer does not start them again. The worktree stays. A new run in the worktree waits for the end of its `make down`. Only the primary runner sweeps: a worktree runner does not. `WATCHTOWER_STACK_CLEANUP=0` turns the sweep off. See [runner.md](runner.md#the-sweep-of-the-stacks).
+The runner stops the stack of each worktree of `WATCHTOWER_REPO` whose watch is done, and each orphan stack: a compose project whose worktree directory in `.worktrees/` is gone. The containers go, so a restart of the devcontainer does not start them again. The worktree stays. `make down` runs with `WATCHTOWER_RUN=1`, so it does not stop a runner that a person started in the worktree. The sweep runs each `make down` in a slot of the serial queue of `make worktree`: a new run in the worktree waits for the end of the `make down`. Only the primary runner sweeps: a worktree runner does not. When `WATCHTOWER_REPO` is the checkout of the runner, the runner does not sweep. `WATCHTOWER_STACK_CLEANUP=0` turns the sweep off. See [runner.md](runner.md#the-sweep-of-the-stacks).
 
 ## Remove a worktree
 
