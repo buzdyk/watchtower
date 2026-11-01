@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Exec, spawnExec } from "../src/ops.ts";
+import { EXEC_OUTPUT_MAX, type Exec, spawnExec } from "../src/ops.ts";
 import { pruneWorktrees, REMOVE_TIMEOUT_MS, removalLine, removeWorktree } from "../src/worktree-removal.ts";
 import { createWorktrees } from "../src/worktree.ts";
 
@@ -75,14 +75,14 @@ describe("removeWorktree in a real repo", () => {
   it("keeps a worktree with a change to a tracked file", async () => {
     const { repo, path } = setup();
     writeFileSync(join(path, "README.md"), "changed\n");
-    expect(await removeWorktree(path, { exec: spawnExec, repo, env })).toEqual({ status: "kept", reason: "changes", files: ["README.md"] });
+    expect(await removeWorktree(path, { exec: spawnExec, repo, env })).toEqual({ status: "kept", reason: "changes", files: ["README.md"], cut: false });
     expect(existsSync(join(path, "README.md"))).toBe(true);
   }, 60_000);
 
   it("keeps a worktree with an untracked file that is not ignored", async () => {
     const { repo, path } = setup();
     writeFileSync(join(path, "notes.md"), "notes\n");
-    expect(await removeWorktree(path, { exec: spawnExec, repo, env })).toEqual({ status: "kept", reason: "changes", files: ["notes.md"] });
+    expect(await removeWorktree(path, { exec: spawnExec, repo, env })).toEqual({ status: "kept", reason: "changes", files: ["notes.md"], cut: false });
     expect(existsSync(path)).toBe(true);
   }, 60_000);
 
@@ -90,7 +90,7 @@ describe("removeWorktree in a real repo", () => {
     const { repo, path } = setup();
     git(repo, "config", "status.showUntrackedFiles", "no");
     writeFileSync(join(path, "notes.md"), "notes\n");
-    expect(await removeWorktree(path, { exec: spawnExec, repo, env })).toEqual({ status: "kept", reason: "changes", files: ["notes.md"] });
+    expect(await removeWorktree(path, { exec: spawnExec, repo, env })).toEqual({ status: "kept", reason: "changes", files: ["notes.md"], cut: false });
     expect(existsSync(join(path, "notes.md"))).toBe(true);
   }, 60_000);
 
@@ -185,7 +185,7 @@ describe("removeWorktree with a fake exec", () => {
       [`git worktree remove ${path}`]: { exitCode: 128, output: "fatal: cannot remove a locked working tree\n" },
     });
     const result = await removeWorktree(path, { exec, repo, env });
-    expect(result).toEqual({ status: "kept", reason: "failed", output: "fatal: cannot remove a locked working tree" });
+    expect(result).toEqual({ status: "kept", reason: "failed", command: `git worktree remove ${path}`, output: "fatal: cannot remove a locked working tree" });
     expect(removalLine(path, result)).toBe(
       `git worktree remove ${path} failed: fatal: cannot remove a locked working tree. The next sweep tries again`,
     );
@@ -193,13 +193,34 @@ describe("removeWorktree with a fake exec", () => {
 
   it("keeps the worktree when the count of commits is not a number", async () => {
     const exec = fake({});
-    expect(await removeWorktree(path, { exec, repo, env })).toEqual({ status: "kept", reason: "failed", output: "no output" });
+    expect(await removeWorktree(path, { exec, repo, env })).toEqual({
+      status: "kept",
+      reason: "failed",
+      command: `git rev-list --count HEAD --not --remotes=origin in ${path}`,
+      output: "no output",
+    });
     expect(exec).toHaveBeenCalledTimes(3);
   });
 
   it("keeps the worktree and does not remove it when a check fails", async () => {
-    const exec = fake({ [STATUS]: { exitCode: 128, output: "fatal: not a git repository\n" } });
-    expect(await removeWorktree(path, { exec, repo, env })).toEqual({ status: "kept", reason: "failed", output: "fatal: not a git repository" });
+    const exec = fake({ [STATUS]: { exitCode: 128, output: "fatal: bad config\n" } });
+    const result = await removeWorktree(path, { exec, repo, env });
+    expect(result).toEqual({ status: "kept", reason: "failed", command: `${STATUS} in ${path}`, output: "fatal: bad config" });
     expect(exec).toHaveBeenCalledTimes(2);
+    expect(removalLine(path, result)).toBe(`${STATUS} in ${path} failed: fatal: bad config. The next sweep tries again`);
+  });
+
+  it("does not log a part of a path, and says at least, when exec cut the output of git status", async () => {
+    // The end of a long output: the first line starts in the middle of the path src/very/long/name.ts.
+    const whole = Array.from({ length: 2000 }, (_, i) => `?? src/very/long/name-${i}.ts`).join("\n") + "\n";
+    const output = whole.slice(-EXEC_OUTPUT_MAX);
+    const exec = fake({ [STATUS]: { exitCode: 0, output } });
+    const result = await removeWorktree(path, { exec, repo, env });
+    const lines = output.split("\n").filter((l) => l !== "");
+    expect(lines[0]!.startsWith("?? ")).toBe(false);
+    expect(result).toMatchObject({ status: "kept", reason: "changes", cut: true, files: lines.slice(1).map((l) => l.slice(3)) });
+    const line = removalLine(path, result);
+    expect(line).toMatch(new RegExp(`^${path} stays: it has at least ${lines.length} changed or untracked files \\(src/very/long/name-\\d+\\.ts, `));
+    expect(line).not.toContain(lines[0]!.slice(3));
   });
 });
