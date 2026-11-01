@@ -3,6 +3,7 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
 import { ChangeFeed, pgListen } from "./changes.ts";
 import { openDb, storeLabel } from "./db/index.ts";
+import { waitForStore } from "./db/wait.ts";
 import { parseRetentionDays } from "./routes/activity.ts";
 import { parseExtractionAuto } from "./routes/extractions.ts";
 import { closeServer } from "./shutdown.ts";
@@ -25,6 +26,13 @@ const activityRetentionDays = parseRetentionDays(process.env.WATCHTOWER_ACTIVITY
 // question meets the decision rule of WT-22.
 const extractionAuto = parseExtractionAuto(process.env.WATCHTOWER_EXTRACTION_AUTO);
 
+// Before the migrations: after a restart of the stack, the database can start after the api (WT-636).
+try {
+  await waitForStore(databaseUrl);
+} catch (err) {
+  console.error((err as Error).message);
+  process.exit(1);
+}
 const db = await openDb(databaseUrl);
 // One LISTEN connection for the process, outside the pool: GET /events sends each change of the store.
 const changes = new ChangeFeed(pgListen(databaseUrl));
