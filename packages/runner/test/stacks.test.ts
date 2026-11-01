@@ -205,6 +205,57 @@ describe("createStackSweep", () => {
     if (during === "wt-1") expect(lines()).not.toContain(`make down @ ${b}`);
   });
 
+  it("keeps the worktree of a run that the runner claims between the first read and the removal, during make down", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const runs = [run({ id: "r1", watchId: "w1", issue: "WT-1", status: "done", worktree: dir })];
+    const watches = [watch("w1", DONE)];
+    // The runner claims a run of WT-1 while make down runs. Its start sets the worktree later.
+    const { exec, lines } = fakeExec({}, lsOf(repo, ["wt-1"]), (line) => {
+      if (line === "make down") runs.unshift(run({ id: "r2", watchId: "w2", issue: "WT-1", kind: "implementation", status: "running", worktree: null }));
+    });
+    const { sweep, client } = sweepWith(repo, runs, [...watches, watch("w2", null)], exec);
+    await sweep.sweep();
+    // The first read, the read before make down, and the read before the removal.
+    expect(client.runs.listReadable).toHaveBeenCalledTimes(3);
+    expect(lines().filter((l) => l.startsWith("make down"))).toHaveLength(1);
+    expect(lines().filter((l) => l.startsWith("git") || l.startsWith("rm"))).toEqual([]);
+    expect(existsSync(dir)).toBe(true);
+  });
+
+  it("checks the push again in the slot of the removal: a commit made during make down keeps the worktree", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const results: Record<string, ExecResult> = { [STATUS]: { exitCode: 0, output: "?? notes.md\n" } };
+    let inside = false;
+    const serial: Serial = async (fn) => {
+      inside = true;
+      try {
+        return await fn();
+      } finally {
+        inside = false;
+      }
+    };
+    const unpushedInSlot: boolean[] = [];
+    const { exec, lines } = fakeExec(results, lsOf(repo, ["wt-1"]), (line) => {
+      if (line === UNPUSHED) unpushedInSlot.push(inside);
+      // A person commits the file during make down, and does not push.
+      if (line === "make down" && !results[STATUS]) results[UNPUSHED] = { exitCode: 0, output: "1\n" };
+    });
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec, [repo], { serial });
+    // The first sweep keeps the worktree for the untracked file. The next sweep checks outside the slot: the checks pass.
+    await sweep.sweep();
+    delete results[STATUS];
+    await sweep.sweep();
+    expect(lines().filter((l) => l.startsWith("make down"))).toHaveLength(2);
+    expect(existsSync(dir)).toBe(true);
+    expect(lines().filter((l) => l.startsWith("git worktree prune"))).toEqual([]);
+    // The check outside the slot, then the check in the slot of make down and the removal.
+    expect(unpushedInSlot).toEqual([false, true]);
+    expect(log.mock.calls.at(-1)).toEqual([`stacks: ${dir} stays: 1 commits of its HEAD are on no branch of origin`]);
+  });
+
   it("does not stop a worktree when a claimed run on its issue has no worktree yet, in a watch that is not done", async () => {
     const repo = await repoWith(["wt-2"]);
     const dir = join(repo, ".worktrees", "wt-2");
@@ -1078,6 +1129,37 @@ describe("the sweep in the runner", () => {
       lease: TEST_LEASE,
     });
   }
+
+  it("removes no worktree when the checkout of the runner is a git worktree, as the WORKTREE test of the Makefile finds it", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "ignore" });
+    const primary = await temp();
+    git(primary, "init", "-q");
+    git(primary, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "c");
+    const checkout = join(await temp(), "wt");
+    git(primary, "worktree", "add", "-q", checkout);
+    const { exec } = fakeExec({}, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", issue: "WT-1", status: "done", worktree: dir })];
+    const client = { runs: { listReadable: async () => ({ runs, unreadable: [] }) }, watches: { list: async () => [watch("w1", DONE)] } };
+    const serial: Serial = (fn) => fn();
+    const fromEnv = (from: string) => stackSweepFromEnv({ repo, checkout: from, client, serial, env: {}, exec, log: () => {} });
+    const serve = async (stacks: StackSweepPort | undefined) => {
+      const runner = runnerWith(stacks, { t: 1_000_000 });
+      const signal = new AbortController();
+      const serving = runner.serve(signal.signal);
+      await new Promise((r) => setTimeout(r, 100));
+      signal.abort();
+      await serving;
+      await runner.stop();
+    };
+    await serve(fromEnv(checkout));
+    expect(exec).not.toHaveBeenCalled();
+    expect(existsSync(dir)).toBe(true);
+    // The primary runner sweeps, and removes the worktree.
+    await serve(fromEnv(primary));
+    expect(existsSync(dir)).toBe(false);
+  });
 
   it("sweeps at the start, then at most once in stackSweepMs", async () => {
     const sweep = vi.fn(async () => {});

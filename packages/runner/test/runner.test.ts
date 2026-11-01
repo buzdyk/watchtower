@@ -996,6 +996,45 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
   });
 
+  it("a chat-reply resume after the removal waits for the slot of the sweep, makes the worktree again at r.worktree, and continues the session", async () => {
+    // A slot of the sweep runs: it removes the worktree of the done watch, and ends at endSlot.
+    let endSlot!: () => void;
+    let slot: Promise<void> | undefined = new Promise<void>((r) => (endSlot = r));
+    const worktrees = fakeWorktrees("/repo/.worktrees/wt-12");
+    const { fake, runner, calls } = setup(
+      async function* () {
+        yield result();
+      },
+      60_000,
+      {},
+      { stacks: { sweep: async () => {}, stop: () => {}, slot: () => slot }, worktrees },
+    );
+    const branch = "greg/wt-12-store-the-runs";
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", status: "done", branch, worktree: "/repo/.worktrees/wt-12", sdkSessionId: "sdk-1" }),
+    );
+    worktrees.present.mockResolvedValue(false);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more change." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await new Promise((r) => setTimeout(r, 20));
+    // The check of the worktree waits for the end of the removal.
+    expect(worktrees.present).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+    endSlot();
+    slot = undefined;
+    await runner.idle();
+    expect(worktrees.present).toHaveBeenCalledWith("/repo/.worktrees/wt-12");
+    // make worktree gets the branch: scripts/worktree fast-forwards the local branch to origin/<branch>.
+    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch, fetched: true });
+    // The same path: the run keeps its worktree.
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ worktree: expect.anything() }));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
+    // The Agent SDK session continues.
+    expect(calls[0]!.options.resume).toBe("sdk-1");
+  });
+
   it("makes the worktree again with make worktree before the turn of a chat reply when the sweep removed it", async () => {
     const { fake, runner, calls, worktrees, github, logs } = setup(async function* () {
       yield result();

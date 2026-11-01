@@ -32,7 +32,8 @@ type Options = { exec: Exec; repo: string; env?: NodeJS.ProcessEnv; timeout?: nu
 
 export type Kept = Extract<RemovalResult, { status: "kept" }>;
 
-// Removes the worktree at dir when it holds no change and no commit that is on no branch of origin. A rename moves
+// Removes the worktree at dir when it holds no work that is not pushed (ADR 0022): no change to a tracked file, no
+// untracked file that git does not ignore, and no commit on no branch of origin. A rename moves
 // the worktree to the trash in one step, so a stop leaves the worktree whole or gone. Then call pruneWorktrees, so
 // that git forgets the worktree, and emptyTrash. The local branch stays: a reopened watch makes the worktree again
 // with make worktree.

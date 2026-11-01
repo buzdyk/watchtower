@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiRequestError, type ReplyRound } from "@watchtower/contract";
-import { createRunner } from "../src/runner.ts";
+import { createRunner, type RunnerDeps } from "../src/runner.ts";
 import {
   deferred,
   fakeClient,
@@ -25,7 +25,11 @@ const send = wakeup({ id: "wk1", reason: "send-replies", refId: "rr1" });
 // The answer run run1 has a round rr1 in sending. The PR head is the pinned head of the round, and the worktree
 // HEAD is its push sha.
 // The API stores the postedAt of each reply that the runner tells is posted.
-function setup(round: ReplyRound = replyRound(), shared?: ReturnType<typeof fakeClient> & { github: ReturnType<typeof fakeGitHub> }) {
+function setup(
+  round: ReplyRound = replyRound(),
+  shared?: ReturnType<typeof fakeClient> & { github: ReturnType<typeof fakeGitHub> },
+  over: Partial<RunnerDeps> = {},
+) {
   const { fake, client, stored } = shared ?? fakeClient();
   const github = shared?.github ?? fakeGitHub();
   github.prHead.mockResolvedValue({ head: round.headSha, state: "OPEN" });
@@ -46,6 +50,7 @@ function setup(round: ReplyRound = replyRound(), shared?: ReturnType<typeof fake
     github,
     worktrees,
     log: (line) => logs.push(line),
+    ...over,
   });
   async function poll(): Promise<void> {
     fake.wakeups.pending.mockResolvedValueOnce([send]);
@@ -305,6 +310,28 @@ describe("send-replies", () => {
     github.head.mockResolvedValueOnce(round.pushSha).mockResolvedValue("e".repeat(40));
     await poll();
     expect(github.pushHead).toHaveBeenCalledExactlyOnceWith({ cwd: WORKTREE, branch: BRANCH, sha: round.pushSha });
+    await runner.stop();
+  });
+
+  it("waits for the slot of the sweep that runs before it checks the worktree, and then sends in the worktree that make worktree makes", async () => {
+    // A slot of the sweep runs: it removes the worktree, and ends at endSlot.
+    let endSlot!: () => void;
+    let slot: Promise<void> | undefined = new Promise<void>((r) => (endSlot = r));
+    const { fake, github, worktrees, runner } = setup(replyRound(), undefined, {
+      stacks: { sweep: async () => {}, stop: () => {}, slot: () => slot },
+    });
+    worktrees.present.mockResolvedValue(false);
+    fake.wakeups.pending.mockResolvedValueOnce([send]);
+    await runner.poll();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(worktrees.present).not.toHaveBeenCalled();
+    expect(github.prHead).not.toHaveBeenCalled();
+    endSlot();
+    slot = undefined;
+    await runner.idle();
+    expect(worktrees.present).toHaveBeenCalledWith(WORKTREE);
+    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch: BRANCH, fetched: true });
+    expect(github.prHead).toHaveBeenCalledWith({ cwd: WORKTREE, url: PR_URL });
     await runner.stop();
   });
 
