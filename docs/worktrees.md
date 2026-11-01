@@ -38,6 +38,10 @@ A run of the runner starts no runner and no supervisor through make, `cli serve`
 
 This applies in a worktree. A chat runs in the primary checkout of the runner and has no `Bash` ([ADR 0019](adrs/0019-chats-are-read-only.md)), so it runs no make target. In a worktree, a run also keeps a runner that a person started there. That runner then talks to the new api of the `make up`.
 
+## The sweep of the runner
+
+The runner stops the stack of each worktree of `WATCHTOWER_REPO` whose watch is done, and each orphan stack: a compose project whose worktree directory in `.worktrees/` is gone. The containers go, so a restart of the devcontainer does not start them again. The worktree stays. `WATCHTOWER_STACK_CLEANUP=0` turns the sweep off. See [runner.md](runner.md#the-sweep-of-the-stacks).
+
 ## Remove a worktree
 
 1. Run `make down` in the worktree.
