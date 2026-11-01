@@ -1,7 +1,8 @@
 import { useId, useState } from "react";
 import { Link } from "react-router";
-import type { OpsAction, OpsState, Run } from "@watchtower/contract";
+import type { OpsAction, OpsState, Release, Run } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { IssueLink } from "../components/IssueLink.tsx";
 import { topicsOf } from "../topics.ts";
 import { formatDate, formatRelative } from "../time.ts";
 import { CLOCK_MS, useLive, useNow } from "../useLive.ts";
@@ -17,8 +18,11 @@ export const OPS_ACTIONS: Record<OpsAction, string> = {
   release: "Release",
 };
 
-// The order of the cards. The card of release (ADR 0023) comes with WT-641.
-const CARDS: OpsAction[] = ["runner", "pull", "up"];
+// The order of the cards.
+const CARDS: OpsAction[] = ["runner", "pull", "up", "release"];
+
+// The list shows the newest releases, up to this number.
+export const RELEASES_SHOWN = 20;
 
 // The statuses of an op that is not over. While one op has one, no other op starts.
 const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
@@ -34,11 +38,12 @@ const pendingFollowUp = (state: OpsState, run: Run | null): OpsAction | null => 
   return later && Date.parse(later.createdAt) > Date.parse(run.createdAt) ? null : followUp;
 };
 
-// The three fixed ops actions (ADR 0017). Each button starts an ops run, which the supervisor runs. The buttons are
+// The four fixed ops actions (ADR 0017, ADR 0023), and the list of the releases. Each button starts an ops run, which the supervisor runs. The buttons are
 // disabled when the supervisor has no current report, and while an op is active.
 export function OpsPage() {
   const client = useClient();
   const state = useLive(() => client.ops.get(), topicsOf("ops"));
+  const releases = useLive(() => client.releases.list(), topicsOf("releases"));
   // The timers of the clock can stop (a hidden tab, a sleep), so the time uses the later of the clock and the time now.
   const clock = useNow(CLOCK_MS);
   const [sending, setSending] = useState(false);
@@ -141,7 +146,77 @@ export function OpsPage() {
           ))}
         </ol>
       )}
+      <Releases releases={releases.data} loading={releases.loading} error={releases.error} />
     </section>
+  );
+}
+
+// The releases, newest first (ADR 0023): which sha is live, and the PRs that each release brought.
+function Releases({ releases, loading, error }: { releases?: Release[]; loading: boolean; error?: Error }) {
+  const id = useId();
+  return (
+    <section className="ops-releases" aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`} className="section-title">
+        Releases
+      </h2>
+      {loading && (
+        <p className="state" role="status">
+          Loading…
+        </p>
+      )}
+      {error && (
+        <p className="state state-error" role="alert">
+          {releases ? "Could not refresh the releases. Showing the last data." : `Could not load the releases: ${error.message}`}
+        </p>
+      )}
+      {releases && releases.length === 0 && <p className="state">No release yet.</p>}
+      {releases && releases.length > 0 && (
+        <ol className="stack" aria-label="Releases">
+          {releases.slice(0, RELEASES_SHOWN).map((release) => (
+            <li key={release.id}>
+              <ReleaseRow release={release} />
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+function ReleaseRow({ release }: { release: Release }) {
+  const id = useId();
+  return (
+    <article className="card" aria-labelledby={`${id}-title`}>
+      <p id={`${id}-title`} className="card-meta">
+        <span className={`badge badge-${release.status}`}>{release.status}</span>
+        {release.sha ? <code title={release.sha}>{release.sha.slice(0, 7)}</code> : <span>No SHA yet</span>}
+        <span>
+          Started <time dateTime={release.startedAt}>{formatDate(release.startedAt)}</time>
+        </span>
+        {release.finishedAt && (
+          <span>
+            Ended <time dateTime={release.finishedAt}>{formatDate(release.finishedAt)}</time>
+          </span>
+        )}
+      </p>
+      {release.failedStep && <p className="run-error">Failed step: {release.failedStep}</p>}
+      {release.prs.length > 0 && (
+        <ul className="release-prs" aria-label="PRs">
+          {release.prs.map((pr) => (
+            <li key={pr.url}>
+              <a href={pr.url} target="_blank" rel="noreferrer">
+                #{pr.number}
+              </a>{" "}
+              {pr.title} <IssueLink issue={pr.issue} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {/* The run of a release is an ops run: /runs/:id opens its watch. */}
+      <p className="run-links">
+        <Link to={`/runs/${encodeURIComponent(release.runId)}`}>Open the watch</Link>
+      </p>
+    </article>
   );
 }
 
