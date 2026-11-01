@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Exec, spawnExec } from "../src/ops.ts";
-import { createRemovalLog, pruneWorktrees, removalLine, removeWorktree } from "../src/worktree-removal.ts";
+import { pruneWorktrees, removalLine, removeWorktree } from "../src/worktree-removal.ts";
 import { createWorktrees } from "../src/worktree.ts";
 
 const GIT_ENV = {
@@ -155,32 +155,19 @@ describe("removeWorktree with a fake exec", () => {
     const result = await removeWorktree(path, { exec, repo, env });
     expect(result).toEqual({ status: "kept", reason: "failed", output: "fatal: cannot remove a locked working tree" });
     expect(removalLine(path, result)).toBe(
-      `worktree ${path}: not removed, git failed: fatal: cannot remove a locked working tree. The next sweep tries again.`,
+      `git worktree remove ${path} failed: fatal: cannot remove a locked working tree. The next sweep tries again`,
     );
+  });
+
+  it("keeps the worktree when the count of commits is not a number", async () => {
+    const exec = fake({});
+    expect(await removeWorktree(path, { exec, repo, env })).toEqual({ status: "kept", reason: "failed", output: "no output" });
+    expect(exec).toHaveBeenCalledTimes(2);
   });
 
   it("keeps the worktree and does not remove it when a check fails", async () => {
     const exec = fake({ "git status --porcelain": { exitCode: 128, output: "fatal: not a git repository\n" } });
     expect(await removeWorktree(path, { exec, repo, env })).toEqual({ status: "kept", reason: "failed", output: "fatal: not a git repository" });
     expect(exec).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("createRemovalLog", () => {
-  it("logs the same line of a worktree once, and again when it changes", () => {
-    const log = vi.fn();
-    const record = createRemovalLog(log);
-    const dir = "/repo/.worktrees/wt-1";
-    record(dir, { status: "kept", reason: "changes", files: ["a.ts"] });
-    record(dir, { status: "kept", reason: "changes", files: ["a.ts"] });
-    record("/repo/.worktrees/wt-2", { status: "kept", reason: "unpushed", commits: 3 });
-    record(dir, { status: "kept", reason: "changes", files: ["a.ts", "b.ts"] });
-    record(dir, { status: "removed" });
-    expect(log.mock.calls.map(([line]) => line)).toEqual([
-      `worktree ${dir}: kept, it has 1 changed or untracked files (a.ts).`,
-      "worktree /repo/.worktrees/wt-2: kept, 3 commits of its branch are on no branch of origin.",
-      `worktree ${dir}: kept, it has 2 changed or untracked files (a.ts, b.ts).`,
-      `worktree ${dir}: removed.`,
-    ]);
   });
 });

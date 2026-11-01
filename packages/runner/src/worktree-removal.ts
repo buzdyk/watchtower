@@ -16,17 +16,21 @@ export type RemovalResult =
 // The most time that a git command of the removal runs. The removal deletes node_modules and .data/.
 export const REMOVAL_TIMEOUT_MS = 120_000;
 
-type Options = { exec: Exec; repo: string; env?: NodeJS.ProcessEnv; timeout?: number };
+// signal: an abort kills the git command that runs, as the commands of the sweep.
+type Options = { exec: Exec; repo: string; env?: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal };
 
 // Removes the worktree at dir with git worktree remove, when it holds no change and no commit that is on no branch of
 // origin. The local branch stays: a reopened watch makes the worktree again with make worktree.
-export async function removeWorktree(dir: string, { exec, repo, env = process.env, timeout = REMOVAL_TIMEOUT_MS }: Options): Promise<RemovalResult> {
+export async function removeWorktree(
+  dir: string,
+  { exec, repo, env = process.env, timeout = REMOVAL_TIMEOUT_MS, signal }: Options,
+): Promise<RemovalResult> {
   const path = resolve(repo, dir);
   const rel = relative(resolve(repo, ".worktrees"), path);
   if (rel === "" || rel.startsWith("..") || rel.startsWith(sep) || resolve(repo, ".worktrees", rel) !== path) {
     return { status: "kept", reason: "outside" };
   }
-  const options = { env: commandEnv(env), timeout };
+  const options = { env: commandEnv(env), timeout, signal };
   const git = (cwd: string, ...args: string[]) => exec("git", args, { ...options, cwd });
 
   // A change to a tracked file, or an untracked file that is not ignored. The ignored files (.env, .data/,
@@ -40,8 +44,8 @@ export async function removeWorktree(dir: string, { exec, repo, env = process.en
   // are branches of origin. A ref that the fetch did not see yet keeps the worktree, and the next sweep tries again.
   const count = await git(path, "rev-list", "--count", "HEAD", "--not", "--remotes=origin");
   if (count.exitCode !== 0) return failed(count.output);
+  if (!/^\d+$/.test(count.output.trim())) return failed(count.output);
   const commits = Number(count.output.trim());
-  if (!Number.isInteger(commits)) return failed(count.output);
   if (commits > 0) return { status: "kept", reason: "unpushed", commits };
 
   // No --force: git removes the ignored files, and refuses a worktree that got a change after the two checks.
@@ -51,8 +55,8 @@ export async function removeWorktree(dir: string, { exec, repo, env = process.en
 }
 
 // git worktree prune, so that git forgets the removed directories. Returns the result of git.
-export function pruneWorktrees({ exec, repo, env = process.env, timeout = REMOVAL_TIMEOUT_MS }: Options) {
-  return exec("git", ["worktree", "prune"], { cwd: repo, env: commandEnv(env), timeout });
+export function pruneWorktrees({ exec, repo, env = process.env, timeout = REMOVAL_TIMEOUT_MS, signal }: Options) {
+  return exec("git", ["worktree", "prune"], { cwd: repo, env: commandEnv(env), timeout, signal });
 }
 
 function failed(output: string): RemovalResult {
@@ -61,27 +65,15 @@ function failed(output: string): RemovalResult {
 
 // The log line of a result.
 export function removalLine(dir: string, result: RemovalResult): string {
-  if (result.status === "removed") return `worktree ${dir}: removed.`;
+  if (result.status === "removed") return `git worktree remove ${dir}: done`;
   switch (result.reason) {
     case "changes":
-      return `worktree ${dir}: kept, it has ${result.files.length} changed or untracked files (${result.files.slice(0, 5).join(", ")}${result.files.length > 5 ? ", ..." : ""}).`;
+      return `${dir} stays: it has ${result.files.length} changed or untracked files (${result.files.slice(0, 5).join(", ")}${result.files.length > 5 ? ", ..." : ""})`;
     case "unpushed":
-      return `worktree ${dir}: kept, ${result.commits} commits of its branch are on no branch of origin.`;
+      return `${dir} stays: ${result.commits} commits of its branch are on no branch of origin`;
     case "failed":
-      return `worktree ${dir}: not removed, git failed: ${result.output}. The next sweep tries again.`;
+      return `git worktree remove ${dir} failed: ${result.output}. The next sweep tries again`;
     case "outside":
-      return `worktree ${dir}: kept, it is not in .worktrees/ of the repo.`;
+      return `${dir} stays: it is not in .worktrees/ of the repo`;
   }
-}
-
-// The log of the removals of a runner: a line logs once for each worktree, until the line of that worktree changes.
-export function createRemovalLog(log: (message: string) => void) {
-  const last = new Map<string, string>();
-  return (dir: string, result: RemovalResult) => {
-    const line = removalLine(dir, result);
-    if (last.get(dir) === line) return;
-    log(line);
-    if (result.status === "removed") last.delete(dir);
-    else last.set(dir, line);
-  };
 }
