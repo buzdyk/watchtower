@@ -1,5 +1,5 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import { type Client, type Run, type RunnerLease, type RunStackService, type UnreadableRunError } from "@watchtower/contract";
+import { type Client, type OpsFollowUp, type Run, type RunnerLease, type RunStackService, type UnreadableRunError } from "@watchtower/contract";
 import { z } from "zod";
 import { changesSupervisor, commandText, type SupervisorAction, type CheckoutFacts, type ExecuteResult, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
 import { unreadableLine } from "./runner.ts";
@@ -31,7 +31,7 @@ const PROBE_TIMEOUT_MS = 5_000;
 // of the agent can start with the same words.
 export const executeNote = (action: SupervisorAction) => `The supervisor runs \`${commandText(action)}\`.`;
 
-export type OpsFinish = { status: "done" | "failed"; summary: string; followUp: SupervisorAction | null };
+export type OpsFinish = { status: "done" | "failed"; summary: string; followUp: OpsFollowUp | null };
 
 export type OpsHealth = {
   // null for pull: the pull has no health condition.
@@ -310,7 +310,7 @@ export function createOpsTools({
   );
 
   // The facts that the summary of the run always has, also when the text of the agent leaves them out.
-  function facts(status: OpsFinish["status"], followUp: SupervisorAction | null): string[] {
+  function facts(status: OpsFinish["status"], followUp: OpsFollowUp | null): string[] {
     const out: string[] = [];
     if (status === "done") {
       if (action === "pull") {
@@ -351,7 +351,7 @@ export function createOpsTools({
   }
 
   // The follow-up of a pull, with the reason: the files that it changed.
-  function followUpLine(followUp: SupervisorAction): string {
+  function followUpLine(followUp: OpsFollowUp): string {
     return `Follow-up: ${followUp}. ${FOLLOW_UP_WHY[followUp]}`;
   }
 
@@ -368,10 +368,9 @@ export function createOpsTools({
 // make supervisor is not an ops action: the supervisor cannot restart itself in a run. So it is a fact, not a follow-up.
 const SUPERVISOR_LINE = "The pull changed the supervisor. Run `make supervisor` to load the new supervisor.";
 
-const FOLLOW_UP_WHY: Record<SupervisorAction, string> = {
+const FOLLOW_UP_WHY: Record<OpsFollowUp, string> = {
   up: "The pull changed the dependencies or the image of the stack. They take effect after up.",
   runner: "The pull changed the runner. The change and the new dependencies of the runner take effect after runner.",
-  pull: "",
 };
 
 function block(title: string, text: string): string {
