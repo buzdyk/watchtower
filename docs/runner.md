@@ -66,14 +66,14 @@ When the runner stops, it kills the prune and the docker command that the prune 
 
 ## The sweep of the stacks
 
-The runner stops the stacks that no run needs. It sweeps when it starts, and then at most once in 5 minutes. Only the runner that holds the lease sweeps. `WATCHTOWER_STACK_CLEANUP=0` turns the sweep off. The sweep makes no git change: the worktree and its `.data/` stay.
+The runner stops the stacks that no run needs. It sweeps when it starts, and then at most once in 5 minutes. Only the runner that holds the lease sweeps. `WATCHTOWER_STACK_CLEANUP=0` turns the sweep off. After a `make down` that exits 0, the sweep removes the worktree with its `.data/`, when the worktree holds no change and no commit that is on no branch of origin. Else the worktree stays, and the next sweep runs `make down` and the checks again. See [worktrees.md](worktrees.md#remove-a-worktree).
 
 - For each directory in `<WATCHTOWER_REPO>/.worktrees/`, the sweep finds the newest run that has the directory as its worktree. When the watch of that run is done, and no run of the worktree is queued or running, the runner runs `make down` in the worktree. A directory with no run, or with an open watch, stays as it is.
 - `docker compose ls -a` lists each compose project. When the working directory of a project is in `<WATCHTOWER_REPO>/.worktrees/` and does not exist, the runner runs `docker compose -p <project> down -v`. A project outside `.worktrees/` stays as it is.
 
 The sweep never stops the project of the main checkout of `WATCHTOWER_REPO`, or the project of the checkout of the runner cli. When the Makefile of `WATCHTOWER_REPO` has no `down` target, the sweep runs no `make down`. Each command runs with no shell and without `WATCHTOWER_RUN`. A `make down` or an orphan `down` that does not end in 2 minutes is killed.
 
-`.data/runner.log` has one line for each stack that the sweep stops, with the project. A command that fails logs one line with the end of its output, and the next sweep tries again. The same line logs once. After a `make down` that succeeds, the sweep does not run it again in that worktree until a new run of the worktree, or a restart of the runner. When the runner stops, it kills the command of the sweep.
+`.data/runner.log` has one line for each stack that the sweep stops, with the project. A command that fails logs one line with the end of its output, and the next sweep tries again. The same line logs once. After a `make down` and a removal that succeed, the sweep does not run them again for that worktree until a new run of the worktree, or a restart of the runner. When the runner stops, it kills the command of the sweep.
 
 ## The claim backoff
 
