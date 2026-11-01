@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
-import { commandEnv, FETCH_TIMEOUT_MS, KILL_GRACE_MS, OPS_COMMANDS, parseComposePs, pullFollowUp, spawnExec } from "../src/ops.ts";
+import { commandEnv, FETCH_TIMEOUT_MS, KILL_GRACE_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, pullFollowUp, spawnExec } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, run, serveRuns } from "./fakes.ts";
 import { callTool, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
@@ -781,5 +781,15 @@ describe("spawnExec", () => {
   it("gives the exit code and the output of a command that ends before its timeout", async () => {
     const res = await spawnExec(process.execPath, ["-e", "console.log('ok'); process.exit(3)"], { cwd: process.cwd(), env: process.env, timeout: 10_000 });
     expect(res).toEqual({ exitCode: 3, output: "ok\n" });
+  });
+
+  it("keeps only the end of a long output, and all of it with whole, so that a long JSON still parses", async () => {
+    const script = `process.stdout.write(JSON.stringify(Array.from({ length: 2000 }, (_, i) => ({ Name: "p" + i }))))`;
+    const cut = await spawnExec(process.execPath, ["-e", script], opts(10_000));
+    expect(cut.output.length).toBe(4 * OUTPUT_TAIL);
+    const all = await spawnExec(process.execPath, ["-e", script], { ...opts(10_000), whole: true });
+    expect(all.exitCode).toBe(0);
+    expect(all.output.length).toBeGreaterThan(4 * OUTPUT_TAIL);
+    expect(JSON.parse(all.output)).toHaveLength(2000);
   });
 });
