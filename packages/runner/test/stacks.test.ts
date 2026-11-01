@@ -584,6 +584,22 @@ describe("createStackSweep", () => {
     expect(down.env.COMPOSE_FILE).toBeUndefined();
   });
 
+  it("runs each command in commandEnv with a timeout, and gives WATCHTOWER_RUN=1 only to make down", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const ls = [...lsOf(repo, ["wt-1"]), { Name: "gone", Status: "exited(1)", ConfigFiles: join(repo, ".worktrees", "gone", "compose.yaml") }];
+    const { exec, calls } = fakeExec({}, ls);
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    // The env of the runner when a run of the runner starts it: commandEnv removes WATCHTOWER_RUN.
+    const { sweep } = sweepWith(repo, runs, [watch("w1", DONE)], exec, [repo], { env: { WATCHTOWER_RUN: "run-1" } });
+    await sweep.sweep();
+    expect(calls.map((c) => [c.line, c.env.WATCHTOWER_RUN, c.timeout])).toEqual([
+      ["docker compose ls -a --format json", undefined, COMPOSE_LS_TIMEOUT_MS],
+      ["make down", "1", DOWN_TIMEOUT_MS],
+      ["docker compose -p gone down -v", undefined, DOWN_TIMEOUT_MS],
+    ]);
+  });
+
   it("runs no command after stop()", async () => {
     const repo = await repoWith(["wt-1"]);
     const { exec } = fakeExec();
@@ -611,6 +627,26 @@ describe("stackSweepFromEnv", () => {
     expect(log.mock.calls).toEqual([[`stacks: the runner runs from the worktree ${worktree}: it does not sweep. Only the primary runner sweeps.`]]);
     const sweep = stackSweepFromEnv({ repo, checkout: primary, client, serial, env: {}, log });
     expect(sweep).toMatchObject({ sweep: expect.any(Function), stop: expect.any(Function) });
+    sweep!.stop();
+  });
+
+  it("gives no sweep for a cli in a git worktree whose git dir is not the common git dir", async () => {
+    const repo = await repoWith([]);
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "ignore" });
+    const primary = await temp();
+    git(primary, "init", "-q");
+    git(primary, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "c");
+    const worktree = join(await temp(), "wt");
+    git(primary, "worktree", "add", "-q", worktree);
+    // The .git file points to the git dir of the worktree through a symlink with no worktrees/ in its path.
+    const link = join(await temp(), "admin");
+    await symlink(join(primary, ".git", "worktrees", "wt"), link);
+    await writeFile(join(worktree, ".git"), `gitdir: ${link}\n`);
+    const log = vi.fn<(m: string) => void>();
+    expect(stackSweepFromEnv({ repo, checkout: worktree, client, serial, env: {}, log })).toBeUndefined();
+    expect(log.mock.calls).toEqual([[`stacks: the runner runs from the worktree ${worktree}: it does not sweep. Only the primary runner sweeps.`]]);
+    const sweep = stackSweepFromEnv({ repo, checkout: primary, client, serial, env: {}, log });
+    expect(sweep).toBeDefined();
     sweep!.stop();
   });
 
