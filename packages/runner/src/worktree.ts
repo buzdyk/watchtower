@@ -117,7 +117,7 @@ export function createWorktrees({
       // present(path) waits for the make: git makes the directory before the make copies the env and installs.
       return byPath(path, () => runMake(name, path, branch, from, fetched));
     },
-    // A resume or a send does not wait for the make worktree of other runs, for example for its pnpm install.
+    // A resume or a send does not wait for a make worktree of another path, for example for its pnpm install.
     present: async (path) => {
       await pending.get(resolve(path));
       return exists(path);
