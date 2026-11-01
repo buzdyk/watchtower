@@ -20,6 +20,9 @@ export type WorktreePort = {
   // new branch starts from, by default origin/<base> of the runner. An existing branch keeps its base.
   // fetched: the caller fetched origin, so make gets WORKTREE_SKIP_FETCH=1 and does not fetch.
   ensureWorktree: (input: { key: string; branch: string; base?: string; fetched?: boolean }) => Promise<string>;
+  // Runs fn in the next slot of the serial queue of make worktree, and gives its result. The sweep of the stacks
+  // reads the runs again and runs make down in one slot (ADR 0022).
+  serial: <T>(fn: () => Promise<T>) => Promise<T>;
 };
 
 const execFileAsync: ExecFn = promisify(execFile);
@@ -65,6 +68,11 @@ export function createWorktrees({
   // scripts/worktree fetches and adds worktrees in one repo, and picks host ports that the other
   // worktrees do not use. Two makes at the same time can collide, so they run in sequence.
   let queue: Promise<unknown> = Promise.resolve();
+  function serial<T>(fn: () => Promise<T>): Promise<T> {
+    const next = queue.then(fn);
+    queue = next.catch(() => {});
+    return next;
+  }
 
   async function runMake(name: string, path: string, branch: string, from: string, fetched: boolean): Promise<string> {
     let stdout: string;
@@ -94,9 +102,8 @@ export function createWorktrees({
     ensureWorktree({ key, branch, base: from = base, fetched = false }) {
       const name = worktreeName(key);
       const path = join(repo, ".worktrees", name);
-      const next = queue.then(() => runMake(name, path, branch, from, fetched));
-      queue = next.catch(() => {});
-      return next;
+      return serial(() => runMake(name, path, branch, from, fetched));
     },
+    serial,
   };
 }

@@ -123,7 +123,8 @@ export type RunnerDeps = {
   // errors reports at once.
   diskReportMs?: number;
   // Stops the stack of each worktree of a done watch, and each orphan stack (WT-634). Without it, the runner
-  // stops no stack. A turn in a worktree starts after the make down of the sweep in that worktree.
+  // stops no stack. Its make down runs in a slot of the queue of worktrees.serial: a resume in a worktree waits
+  // for the slot that runs.
   stacks?: StackSweepPort;
   // The least time between two sweeps of the stacks. The first tick sweeps.
   stackSweepMs?: number;
@@ -1301,8 +1302,9 @@ export function createRunner({
         ({ prompt, afterTurn } = await withChangedIssues(r.issue!, r.id, prompt));
       }
       const cwd = r.worktree ?? worktrees.root;
-      // A make down of the sweep in the worktree would stop the stack of this turn: the turn waits for its end.
-      if (r.worktree) await stacks?.wait(r.worktree);
+      // The run is running now, so a later slot of the sweep reads it and runs no make down in its worktree. A slot
+      // that runs now can have read the runs before the resume: the turn waits for the end of that slot.
+      if (r.worktree && stacks) await worktrees.serial(async () => {});
       // The agent has no GitHub token (ADR 0012), so the runner fetches origin before each resume of an implementation
       // run. The first turn gets fresh refs from the fetch of ensureWorktree.
       if (r.kind === "implementation" && r.worktree) await fetchBeforeTurn(r.id, cwd);
@@ -2565,10 +2567,8 @@ export function createRunner({
       log(`make worktree NAME=${input.key.toLowerCase()}: WARN: git fetch origin failed: ${fetchError}`);
     }
     try {
-      const cwd = await worktrees.ensureWorktree({ ...input, fetched: true });
-      // A make down of the sweep in the worktree would stop the stack of this run: the run waits for its end.
-      await stacks?.wait(cwd);
-      return cwd;
+      // make worktree waits for the slot of the sweep that runs. A later slot reads this claimed run.
+      return await worktrees.ensureWorktree({ ...input, fetched: true });
     } catch (err) {
       if (fetchError === undefined) throw err;
       throw new Error(`${message(err)} (before make worktree, git fetch origin failed: ${fetchError})`, { cause: err });

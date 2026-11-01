@@ -2549,11 +2549,18 @@ describe("restarts", () => {
     expect(current).toMatchObject({ status: "done", error: null });
   });
 
-  it("resumes a run in its worktree after the make down of the sweep there", async () => {
+  it("resumes a run in its worktree after the slot of the sweep that runs in the queue of make worktree", async () => {
     let current = stored({ kind: "implementation", status: "interrupted", error: STOPPED, branch: "b", worktree: "/wt" });
+    // A slot of the sweep runs: its make down waits for endDown.
     let endDown!: () => void;
-    const down = new Promise<void>((r) => (endDown = r));
-    const wait = vi.fn((dir: string) => (dir === "/wt" ? down : Promise.resolve()));
+    let queue: Promise<unknown> = new Promise<void>((r) => (endDown = r));
+    let slots = 0;
+    const serial = <T>(fn: () => Promise<T>): Promise<T> => {
+      slots += 1;
+      const next = queue.then(fn);
+      queue = next.catch(() => {});
+      return next;
+    };
     const { fake, runner, calls } = setup(
       async function* () {
         yield init("sdk-1");
@@ -2561,14 +2568,15 @@ describe("restarts", () => {
       },
       60_000,
       {},
-      { stacks: { sweep: async () => {}, wait, stop: () => {} } },
+      { stacks: { sweep: async () => {}, stop: () => {} }, worktrees: { ...fakeWorktrees("/wt"), serial } },
     );
     fake.runs.get.mockImplementation(async () => current);
     fake.runs.update.mockImplementation(async (_id: string, input: unknown) => (current = { ...current, ...(input as object) }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wr", reason: "runner-restarted", refId: "run1" })]);
     await runner.poll();
-    await vi.waitFor(() => expect(wait).toHaveBeenCalledWith("/wt"));
+    await vi.waitFor(() => expect(slots).toBe(1));
     await new Promise((r) => setTimeout(r, 20));
+    expect(current.status).toBe("running");
     expect(calls).toHaveLength(0);
     endDown();
     await runner.idle();

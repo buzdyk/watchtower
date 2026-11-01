@@ -88,7 +88,8 @@ async function serve(): Promise<void> {
     base: process.env.WATCHTOWER_BASE_REF || "origin/main",
   });
   // The sweep never stops the stack of the main checkout, or the stack of this cli, whose api the runner uses.
-  const stacks = stackSweepFromEnv({ repo, checkout: cliCheckout(), client });
+  // Its make down runs in a slot of the queue of make worktree.
+  const stacks = stackSweepFromEnv({ repo, checkout: cliCheckout(), client, serial: worktrees.serial });
   const runner = createRunner({
     client,
     query,
