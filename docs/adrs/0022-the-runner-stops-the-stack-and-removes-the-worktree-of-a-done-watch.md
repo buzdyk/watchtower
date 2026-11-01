@@ -24,21 +24,28 @@ The runner stops the stack and removes the worktree of a done watch, in a sweep.
 | -- | -- |
 | Who acts | The runner, in a sweep. No route of the api or action of the web app acts on a stack. |
 | Trigger | The newest run of the worktree belongs to a done watch, and no run of that worktree is queued or running. |
-| Stack | `make down` in the worktree: it removes the containers and their anonymous volumes. The database in `.data/` stays until the worktree goes. When the target repo has no `down` target, the sweep skips the stack and logs it. |
+| Stack | `make down` in the worktree (in Watch Tower: `docker compose down -v`). The database in `.data/` stays until the worktree goes. When the target repo has no `down` target, the sweep skips the stack, logs it, and continues to the worktree. |
 | Orphan stack | A compose project whose working directory is in `<repo>/.worktrees/` and is gone: `docker compose -p <project> down -v`. The runner can list projects only to find these. |
-| Worktree | Removed after its stack, only when it holds no work that is not pushed. Else it stays, and the runner logs the reason. |
-| Never | The project of `<repo>`, the stack that the runner uses, the worktrees of `.worktrees/` in the checkout that runs the runner. |
+| Worktree | Removed after its stack, or after the sweep skips the stack, only when it holds no work that is not pushed. Else it stays, and the runner logs the reason. |
+| Never | The project of `<repo>`, the stack that the runner uses, the worktrees of `.worktrees/` in the checkout that runs the runner. When `<repo>` is the checkout that runs the runner, this rule wins: the sweep does nothing. |
 | Off switch | An env var turns the sweep off. |
-| A reopened watch | Its next run makes the worktree again with `make worktree`, from the pushed branch. |
+| A reopened watch | Its next run, or the next resume of a run (a chat message, an answer to a question, an answer to a review), makes the worktree again with `make worktree` at the same path, from the pushed branch, before the turn. |
 
 `<repo>` is the target repo of the runner (`WATCHTOWER_REPO`). The sweep acts only in
-`<repo>/.worktrees/`.
+`<repo>/.worktrees/`. When `WATCHTOWER_REPO` is not set, `<repo>` is the checkout that runs the
+runner, and the sweep does nothing.
+
+The sweep and `make worktree` do not run at the same time on the same worktree. The sweep reads
+the trigger and the pushed check again just before `git worktree remove`, in the same serial
+queue that the runner uses for `make worktree`. For an orphan stack, the sweep checks again in
+that queue that the working directory is gone, just before `down -v`. A run that the runner
+claims between the first read and the removal keeps its worktree.
 
 The runner stops the stack before it removes the worktree. A stack without a worktree has no run
 and no report ([ADR 0010](0010-the-runner-reports-the-stacks-of-its-runs.md)).
 
-Work that is not pushed is a change to a tracked file, an untracked file, or a commit that is on
-no branch of `origin`. A worktree with one of these stays.
+Work that is not pushed is a change to a tracked file, an untracked file that git does not ignore,
+or a commit that is on no branch of `origin`. A worktree with one of these stays.
 
 Rejected:
 
@@ -57,11 +64,20 @@ Rejected:
 - A restart of the devcontainer does not start the stack of a done watch that the sweep stopped.
 - A worktree with work that is not pushed stays until a person removes it or pushes its work.
   The runner log gives the reason.
-- A removed worktree gives back its port slot, because the slots come from `.worktrees/*/.env`.
+- A removed worktree gives back its host ports. `scripts/worktree` picks free ports and skips the
+  ports in the `.env` of the other worktrees, so the ports of a removed worktree are free again.
+- In a target repo with no `down` target, the sweep removes the worktree but stops no stack.
+- The pushed check fits merge commits. A target repo that squash-merges or rebase-merges, and
+  deletes the branch on merge, keeps the worktrees of its merged watches: their commits are on no
+  branch of `origin`. A person removes these worktrees.
+- A resume after the removal runs in a new worktree at the same path, so the Agent SDK session of
+  the run continues. WT-635 tests it with a chat-reply resume after the removal.
+- WT-634 and WT-635 test a claim between the read of the trigger and the removal: the worktree
+  stays.
 - A person removes the worktrees and stacks of `.worktrees/` in the checkout that runs the runner.
 
 ## Related
 
 - ADRs: [0010](0010-the-runner-reports-the-stacks-of-its-runs.md),
   [0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md).
-- Issues: WT-632 (epic), WT-633 (ADR), WT-634 (stack), WT-635 (worktree), WT-82, WT-162.
+- Issues: WT-632 (epic), WT-633 (ADR), WT-634 (stack), WT-635 (worktree), WT-82, WT-161, WT-162.
