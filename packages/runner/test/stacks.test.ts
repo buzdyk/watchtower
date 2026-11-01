@@ -412,7 +412,7 @@ describe("createStackSweep", () => {
     expect(existsSync(join(trash, "wt-1-1"))).toBe(true);
   });
 
-  it("logs a failed delete of the trash once, and the next sweep deletes the trash", async () => {
+  it("logs a failed delete of the trash once, the next sweep deletes the trash, and a new failure logs again", async () => {
     const repo = await repoWith(["wt-1"]);
     const dir = join(repo, ".worktrees", "wt-1");
     const rmLine = `rm -rf -- ${join(repo, TRASH)}`;
@@ -428,6 +428,12 @@ describe("createStackSweep", () => {
     delete results[rmLine];
     await sweep.sweep();
     expect(existsSync(join(repo, TRASH))).toBe(false);
+    // The user reopens the watch, and a new run makes the worktree again. Its removal fills the trash again.
+    runs.unshift(run({ id: "r2", watchId: "w1", status: "done", worktree: dir }));
+    await mkdir(dir);
+    results[rmLine] = { exitCode: 1, output: "rm: cannot remove: Directory not empty\n" };
+    await sweep.sweep();
+    expect(log.mock.calls.filter(([m]) => m === FAILED)).toHaveLength(2);
   });
 
   it("logs a failed git worktree prune once, and again after a git worktree prune that succeeds", async () => {
