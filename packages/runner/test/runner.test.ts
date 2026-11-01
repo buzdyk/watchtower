@@ -1,5 +1,8 @@
 import type { HookCallback, McpSdkServerConfigWithInstance, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
@@ -1032,6 +1035,52 @@ describe("wakeups", () => {
     expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
     expect(calls).toHaveLength(0);
     expect(logs.some((l) => l.includes("The worktree /old/.worktrees/wt-12 of the run is gone, and it is not in /repo/.worktrees/"))).toBe(true);
+  });
+
+  // A temp repo for the real-path check of a gone worktree. The tests give the runner the root through a symlink, or
+  // a .worktrees that is a symlink to another directory, and the run has the real path, as git gives it.
+  function resumeWithRealPaths(root: string, worktree: string) {
+    const worktrees = { ...fakeWorktrees(), root };
+    worktrees.present.mockResolvedValue(false);
+    worktrees.ensureWorktree.mockResolvedValue(worktree);
+    const { fake, runner, calls } = setup(
+      async function* () {
+        yield result();
+      },
+      60_000,
+      {},
+      { worktrees },
+    );
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    return { runner, calls, worktrees };
+  }
+
+  it("makes the worktree again when the root of the repo is a symlink and .worktrees is not there", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "runner-real-"));
+    mkdirSync(join(dir, "real", "repo"), { recursive: true });
+    symlinkSync(join(dir, "real"), join(dir, "link"));
+    const { runner, calls, worktrees } = resumeWithRealPaths(
+      join(dir, "link", "repo"),
+      join(dir, "real", "repo", ".worktrees", "wt-12"),
+    );
+    await runner.poll();
+    await runner.idle();
+    expect(worktrees.ensureWorktree).toHaveBeenCalledOnce();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("makes the worktree again when .worktrees is a symlink and the run has the path in its target", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "runner-real-"));
+    mkdirSync(join(dir, "repo"));
+    mkdirSync(join(dir, "disk"));
+    symlinkSync(join(dir, "disk"), join(dir, "repo", ".worktrees"));
+    const { runner, calls, worktrees } = resumeWithRealPaths(join(dir, "repo"), join(dir, "disk", "wt-12"));
+    await runner.poll();
+    await runner.idle();
+    expect(worktrees.ensureWorktree).toHaveBeenCalledOnce();
+    expect(calls).toHaveLength(1);
   });
 
   it("resumes in the worktree of the run with no make worktree when the worktree is there", async () => {

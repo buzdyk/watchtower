@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   createSdkMcpServer,
   type HookCallback,
@@ -2563,10 +2563,15 @@ export function createRunner({
   // is of another repo, for example before a change of WATCHTOWER_REPO: the call fails, and makes no worktree.
   async function liveWorktree(r: Run, worktree: string): Promise<string> {
     if (!r.issue || !r.branch || (await worktrees.present(worktree))) return worktree;
-    // The real paths, because git gives the path in the target when .worktrees is a symlink.
+    // The real paths, because git gives the path in the target when .worktrees is a symlink. The path of the repo can
+    // have a symlink also when .worktrees is not there, so the check compares the parent of .worktrees too.
     const real = (path: string) => realpath(path).catch(() => resolve(path));
     const dir = join(worktrees.root, ".worktrees");
-    if ((await real(dirname(resolve(worktree)))) !== (await real(dir))) {
+    const parent = dirname(resolve(worktree));
+    const inside =
+      (await real(parent)) === (await real(dir)) ||
+      (basename(parent) === ".worktrees" && (await real(dirname(parent))) === (await real(worktrees.root)));
+    if (!inside) {
       throw new Error(`The worktree ${worktree} of the run is gone, and it is not in ${dir}/: make worktree does not make it again.`);
     }
     const made = await ensureWorktree({ key: r.issue, branch: r.branch, ...(r.base ? { base: `origin/${r.base}` } : {}) });
