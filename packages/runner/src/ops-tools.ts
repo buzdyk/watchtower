@@ -1,7 +1,7 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import { type Client, OpsAction, type Run, type RunnerLease, type RunStackService, type UnreadableRunError } from "@watchtower/contract";
+import { type Client, type Run, type RunnerLease, type RunStackService, type UnreadableRunError } from "@watchtower/contract";
 import { z } from "zod";
-import { changesSupervisor, commandText, type CheckoutFacts, type ExecuteResult, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
+import { changesSupervisor, commandText, type SupervisorAction, type CheckoutFacts, type ExecuteResult, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
 import { unreadableLine } from "./runner.ts";
 import { maskStrings } from "./run-env.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
@@ -20,7 +20,7 @@ export const STOP = "stop";
 
 // The longest wait of op_health for a healthy stack after up, and for a new runner lease after runner. The wait
 // starts at the first op_health call after op_execute.
-export const HEALTH_WAIT_MS: Record<OpsAction, number> = { up: 3 * 60_000, runner: 60_000, pull: 0 };
+export const HEALTH_WAIT_MS: Record<SupervisorAction, number> = { up: 3 * 60_000, runner: 60_000, pull: 0 };
 // The time between two reads of op_health while it waits.
 export const HEALTH_POLL_MS = 5_000;
 // The longest wait for an answer of the api in op_health. A read that does not answer is a fact, not an error.
@@ -29,9 +29,9 @@ const PROBE_TIMEOUT_MS = 5_000;
 // The message that the supervisor posts before it runs the command. A later turn of the run finds it, so the
 // command runs at most once in a run, also after a restart of the supervisor. Only the whole text counts: a text
 // of the agent can start with the same words.
-export const executeNote = (action: OpsAction) => `The supervisor runs \`${commandText(action)}\`.`;
+export const executeNote = (action: SupervisorAction) => `The supervisor runs \`${commandText(action)}\`.`;
 
-export type OpsFinish = { status: "done" | "failed"; summary: string; followUp: OpsAction | null };
+export type OpsFinish = { status: "done" | "failed"; summary: string; followUp: SupervisorAction | null };
 
 export type OpsHealth = {
   // null for pull: the pull has no health condition.
@@ -49,12 +49,12 @@ export type OpsToolContext = {
   client: Client;
   // The same api with no retry: op_health reports an api that does not answer.
   probe: Client;
-  run: Run & { opsAction: OpsAction };
+  run: Run & { opsAction: SupervisorAction };
   ops: OpsPort;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   mask?: (text: string) => string;
-  healthWaitMs?: Record<OpsAction, number>;
+  healthWaitMs?: Record<SupervisorAction, number>;
   healthPollMs?: number;
   log?: (line: string) => void;
 };
@@ -310,7 +310,7 @@ export function createOpsTools({
   );
 
   // The facts that the summary of the run always has, also when the text of the agent leaves them out.
-  function facts(status: OpsFinish["status"], followUp: OpsAction | null): string[] {
+  function facts(status: OpsFinish["status"], followUp: SupervisorAction | null): string[] {
     const out: string[] = [];
     if (status === "done") {
       if (action === "pull") {
@@ -351,7 +351,7 @@ export function createOpsTools({
   }
 
   // The follow-up of a pull, with the reason: the files that it changed.
-  function followUpLine(followUp: OpsAction): string {
+  function followUpLine(followUp: SupervisorAction): string {
     return `Follow-up: ${followUp}. ${FOLLOW_UP_WHY[followUp]}`;
   }
 
@@ -368,7 +368,7 @@ export function createOpsTools({
 // make supervisor is not an ops action: the supervisor cannot restart itself in a run. So it is a fact, not a follow-up.
 const SUPERVISOR_LINE = "The pull changed the supervisor. Run `make supervisor` to load the new supervisor.";
 
-const FOLLOW_UP_WHY: Record<OpsAction, string> = {
+const FOLLOW_UP_WHY: Record<SupervisorAction, string> = {
   up: "The pull changed the dependencies or the image of the stack. They take effect after up.",
   runner: "The pull changed the runner. The change and the new dependencies of the runner take effect after runner.",
   pull: "",

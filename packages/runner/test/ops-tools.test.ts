@@ -4,9 +4,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
-import { commandEnv, FETCH_TIMEOUT_MS, KILL_GRACE_MS, OPS_COMMANDS, parseComposePs, pullFollowUp, spawnExec } from "../src/ops.ts";
+import { commandEnv, FETCH_TIMEOUT_MS, KILL_GRACE_MS, OPS_COMMANDS, parseComposePs, pullFollowUp, spawnExec, SupervisorAction } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, run, serveRuns } from "./fakes.ts";
 import { callTool, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
@@ -15,14 +14,14 @@ const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status
 const answered = (optionKey: string, runId = "ops1") =>
   question({ id: `q-${optionKey}`, runId, status: "answered", answer: { optionKey, text: null, answeredBy: "greg", answeredAt: "2026-10-28T10:00:00.000Z" } });
 // The command lines of an action, as the fake exec records them.
-const commandLines = (action: OpsAction) => OPS_COMMANDS[action].map((s) => s.join(" "));
+const commandLines = (action: SupervisorAction) => OPS_COMMANDS[action].map((s) => s.join(" "));
 // The fetch that op_check and op_execute of a pull run before they read the checkout. runner and up fetch nothing.
 const FETCH = "git fetch origin main";
-const fetches = (action: OpsAction) => (action === "pull" ? [FETCH] : []);
+const fetches = (action: SupervisorAction) => (action === "pull" ? [FETCH] : []);
 
 describe("the ops tools", () => {
   it("are only op_check, op_execute, op_health, ask_question and op_finish", async () => {
-    for (const action of OpsAction.options) {
+    for (const action of SupervisorAction.options) {
       const { tools } = await opsSetup(action);
       expect(tools.tools.map((t) => t.name)).toEqual([OP_CHECK, OP_EXECUTE, OP_HEALTH, ASK_QUESTION, OP_FINISH]);
       expect([...OPS_TOOLS]).toEqual([OP_CHECK, OP_EXECUTE, OP_HEALTH, ASK_QUESTION, OP_FINISH]);
@@ -31,7 +30,7 @@ describe("the ops tools", () => {
 
   // Each tool runs only reads, and op_execute runs only the fixed command of the action of the run.
   it("run only the command of the action of the run", async () => {
-    for (const action of OpsAction.options) {
+    for (const action of SupervisorAction.options) {
       const { call, exec } = await opsSetup(action);
       await call(OP_CHECK);
       await call(OP_HEALTH);
@@ -435,7 +434,7 @@ describe("a pull that changes the supervisor", () => {
 
 describe("op_execute once", () => {
   it("refuses a second call in a run, and runs the command once", async () => {
-    for (const action of OpsAction.options) {
+    for (const action of SupervisorAction.options) {
       const { call, exec } = await opsSetup(action);
       expect((await call(OP_EXECUTE)).error).toBe(false);
       const second = await call(OP_EXECUTE);

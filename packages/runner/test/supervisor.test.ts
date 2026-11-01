@@ -219,6 +219,17 @@ describe("the supervisor", () => {
     ]);
   });
 
+  // The steps of a release come with WT-640. Until then the supervisor runs no release step and starts no agent.
+  it("fails a claimed release run as a run with no action", async () => {
+    const s = await setup([]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(0);
+    expect(s.fake.runs.update.mock.calls).toEqual([
+      ["ops1", { status: "failed", error: "The supervisor runs only ops runs with an action.", runner: SUPERVISOR_ID }],
+    ]);
+  });
+
   for (const action of ["runner", "up"] as const) {
     it(`${action}: asks with the list of the running runs, and executes on go-on`, async () => {
       const s = await askThenAnswer(action, GO_ON, async function* ({ call, prompt }) {
