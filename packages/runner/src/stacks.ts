@@ -16,6 +16,10 @@ export type StackSweepPort = {
   sweep: () => Promise<void>;
   // Kills the command that runs. A sweep after stop() does nothing.
   stop: () => void;
+  // The slot of the sweep that runs in the queue of make worktree, or undefined when no slot of the sweep runs. It
+  // resolves at the end of the slot, also when the slot fails. A slot that has not started reads the runs when it
+  // starts.
+  slot: () => Promise<void> | undefined;
 };
 
 // The reads of the api that the sweep needs. runs.listReadable gives the runs newest first.
@@ -156,6 +160,24 @@ export function createStackSweep({
   // The worktrees whose make down exited 0, with the newest run then. A new run makes the worktree due again.
   const down = new Map<string, string>();
   let sweeping: Promise<void> | undefined;
+  // The slot of the sweep that runs, until its end.
+  let current: Promise<void> | undefined;
+
+  // Runs fn in a slot of the serial queue. The slot is current from its start to its end.
+  function inSlot(fn: () => Promise<void>): Promise<void> {
+    return serial(() => {
+      const result = fn();
+      const held = result.then(
+        () => {},
+        () => {},
+      );
+      current = held;
+      void held.then(() => {
+        if (current === held) current = undefined;
+      });
+      return result;
+    });
+  }
 
   function once(key: string, line: string): void {
     if (logged.get(key) === line) return;
@@ -252,7 +274,7 @@ export function createStackSweep({
       }
       // docker compose ls has no container of the project: nothing to stop.
       if (listed && !listed.has(project)) continue;
-      await serial(async () => {
+      await inSlot(async () => {
         // A run can be claimed after the first read. The sweep reads again in the slot: the make worktree of a run
         // that is claimed after this read waits for the end of the make down.
         const fresh = await readRuns();
@@ -279,7 +301,7 @@ export function createStackSweep({
     for (const { name, dir } of projects) {
       if (stopped.signal.aborted) return;
       if (!dir.startsWith(`${root}/`) || existsSync(dir) || kept.has(name)) continue;
-      await serial(async () => {
+      await inSlot(async () => {
         // A make worktree can make the directory again after the first check. The sweep checks again in the slot.
         if (stopped.signal.aborted || existsSync(dir)) return;
         // The cwd has no compose file above it, so compose acts on the containers of the project by its labels.
@@ -304,6 +326,7 @@ export function createStackSweep({
       return sweeping;
     },
     stop: () => stopped.abort(),
+    slot: () => current,
   };
 }
 

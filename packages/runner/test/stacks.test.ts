@@ -368,6 +368,61 @@ describe("createStackSweep", () => {
     ]);
   });
 
+  it("gives the slot that runs from its start to its end, and no slot that waits in the queue", async () => {
+    const repo = await repoWith(["wt-1", "wt-2"]);
+    const events: string[] = [];
+    const { worktrees, release: releaseMake } = queuedWorktrees(repo, events);
+    const { exec, release: releaseDown } = gatedExec(lsOf(repo, ["wt-1", "wt-2"]), events);
+    const runs = ["wt-1", "wt-2"].map((n) => run({ id: n, watchId: "w1", status: "done", worktree: join(repo, ".worktrees", n) }));
+    const { sweep } = sweepWith(repo, runs, [watch("w1", DONE)], exec, [repo], { serial: worktrees.serial });
+    expect(sweep.slot()).toBeUndefined();
+    // A make worktree holds the queue: the slot of the sweep waits, and is not the slot that runs.
+    const making = worktrees.ensureWorktree({ key: "WT-3", branch: "b" });
+    await vi.waitFor(() => expect(events).toEqual(["make worktree wt-3 start"]));
+    const sweeping = sweep.sweep();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sweep.slot()).toBeUndefined();
+    releaseMake();
+    await making;
+    // Two slots in a row: each is the slot that runs in its turn.
+    await vi.waitFor(() => expect(events.at(-1)).toBe("make down start"));
+    const first = sweep.slot();
+    expect(first).toBeDefined();
+    releaseDown();
+    await vi.waitFor(() => expect(events.filter((e) => e === "make down start")).toHaveLength(2));
+    const second = sweep.slot();
+    expect(second).toBeDefined();
+    expect(second).not.toBe(first);
+    await expect(first).resolves.toBeUndefined();
+    expect(sweep.slot()).toBe(second);
+    releaseDown();
+    await sweeping;
+    await expect(second).resolves.toBeUndefined();
+    expect(sweep.slot()).toBeUndefined();
+  });
+
+  it("ends the slot, with no error, when the read in the slot fails", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const { exec, downs } = fakeExec({}, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    let fail!: (err: Error) => void;
+    const { sweep, client, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    client.runs.listReadable
+      .mockResolvedValueOnce({ runs, unreadable: [] })
+      .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    const sweeping = sweep.sweep();
+    await vi.waitFor(() => expect(client.runs.listReadable).toHaveBeenCalledTimes(2));
+    const slot = sweep.slot();
+    expect(slot).toBeDefined();
+    fail(new Error("api down"));
+    await expect(slot).resolves.toBeUndefined();
+    await sweeping;
+    expect(sweep.slot()).toBeUndefined();
+    expect(downs()).toEqual([]);
+    expect(log).toHaveBeenCalledWith("stacks: the sweep failed: api down");
+  });
+
   it("checks again in the slot of the queue that the directory of an orphan is gone before its down -v", async () => {
     const repo = await repoWith([]);
     const events: string[] = [];
@@ -489,7 +544,7 @@ describe("createStackSweep", () => {
     expect(log.mock.calls.filter(([m]) => m.includes("do not parse"))).toEqual([["stacks: the runs r9 do not parse: the sweep stops no stack of a done watch"]]);
   });
 
-  it("kills the command at stop(), and the sweep then resolves", async () => {
+  it("kills the command at stop(), and the slot and the sweep then resolve", async () => {
     const repo = await repoWith(["wt-1"]);
     const dir = join(repo, ".worktrees", "wt-1");
     const { exec, downs } = fakeExec({}, lsOf(repo, ["wt-1"]));
@@ -507,9 +562,13 @@ describe("createStackSweep", () => {
     const sweeping = sweep.sweep();
     await vi.waitFor(() => expect(downs()).toEqual([dir]));
     expect(signal?.aborted).toBe(false);
+    const slot = sweep.slot();
+    expect(slot).toBeDefined();
     sweep.stop();
     expect(signal?.aborted).toBe(true);
+    await expect(slot).resolves.toBeUndefined();
     await expect(sweeping).resolves.toBeUndefined();
+    expect(sweep.slot()).toBeUndefined();
     expect(log).not.toHaveBeenCalled();
   });
 
@@ -643,7 +702,7 @@ describe("the sweep in the runner", () => {
   it("sweeps at the start, then at most once in stackSweepMs", async () => {
     const sweep = vi.fn(async () => {});
     const clock = { t: 1_000_000 };
-    const runner = runnerWith({ sweep, stop: vi.fn() }, clock);
+    const runner = runnerWith({ sweep, stop: vi.fn(), slot: () => undefined }, clock);
     const tick = async () => {
       const signal = new AbortController();
       const serving = runner.serve(signal.signal);
@@ -669,7 +728,7 @@ describe("the sweep in the runner", () => {
 
   it("stops the sweep at stop()", async () => {
     const stop = vi.fn();
-    const runner = runnerWith({ sweep: async () => {}, stop }, { t: 0 });
+    const runner = runnerWith({ sweep: async () => {}, stop, slot: () => undefined }, { t: 0 });
     await runner.stop();
     expect(stop).toHaveBeenCalled();
   });
@@ -677,7 +736,7 @@ describe("the sweep in the runner", () => {
   it("waits at stop() for the sweep that runs", async () => {
     let endSweep!: () => void;
     const sweep = vi.fn(() => new Promise<void>((r) => (endSweep = r)));
-    const runner = runnerWith({ sweep, stop: vi.fn() }, { t: 0 });
+    const runner = runnerWith({ sweep, stop: vi.fn(), slot: () => undefined }, { t: 0 });
     const signal = new AbortController();
     const serving = runner.serve(signal.signal);
     await vi.waitFor(() => expect(sweep).toHaveBeenCalled());

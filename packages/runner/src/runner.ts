@@ -124,7 +124,7 @@ export type RunnerDeps = {
   diskReportMs?: number;
   // Stops the stack of each worktree of a done watch, and each orphan stack (WT-634). Without it, the runner
   // stops no stack. Its make down runs in a slot of the queue of worktrees.serial: a resume in a worktree waits
-  // for the slot that runs.
+  // for the slot of the sweep that runs, not for a make worktree.
   stacks?: StackSweepPort;
   // The least time between two sweeps of the stacks. The first tick sweeps.
   stackSweepMs?: number;
@@ -1302,9 +1302,11 @@ export function createRunner({
         ({ prompt, afterTurn } = await withChangedIssues(r.issue!, r.id, prompt));
       }
       const cwd = r.worktree ?? worktrees.root;
-      // The run is running now, so a later slot of the sweep reads it and runs no make down in its worktree. A slot
-      // that runs now can have read the runs before the resume: the turn waits for the end of that slot.
-      if (r.worktree && stacks) await worktrees.serial(async () => {});
+      // The run is running now, so a slot of the sweep that starts later reads it and runs no make down in its
+      // worktree. A slot that runs now can have read the runs before the change to running: the turn waits for the
+      // end of that slot only, not for a make worktree in the queue.
+      const slot = r.worktree ? stacks?.slot() : undefined;
+      if (slot) await slot;
       // The agent has no GitHub token (ADR 0012), so the runner fetches origin before each resume of an implementation
       // run. The first turn gets fresh refs from the fetch of ensureWorktree.
       if (r.kind === "implementation" && r.worktree) await fetchBeforeTurn(r.id, cwd);
