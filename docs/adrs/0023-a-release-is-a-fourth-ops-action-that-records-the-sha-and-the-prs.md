@@ -23,9 +23,10 @@ supervisor, tools, cwd and env. At most one ops run is active at a time.
 | --------- | ---------------------------------------------------------------------------------------------- |
 | `release` | `git fetch origin main && git merge --ff-only origin/main && make install`, then the follow-up |
 
-The follow-up is `make up` or `make runner`. It comes from the files that the pull changed, with
-the same rule as the follow-up of `pull`. When the pull names no follow-up, the release runs no
-follow-up. After the steps, `op_health` reads the health. A release is `done` only when each step
+The follow-up is `make up` or `make runner`. It comes from the files that changed between the
+previous SHA and HEAD after the pull, with the same rule as the follow-up of `pull`. When the
+previous SHA is null, the follow-up is `make up`. When the rule names no follow-up, the release runs
+no follow-up. After the steps, `op_health` reads the health. A release is `done` only when each step
 exits 0 and the health is healthy.
 
 For `release` only, this changes a rule of ADR 0017: an ops run does not start another action. A
@@ -42,8 +43,10 @@ The record of a release is a row in a `releases` table in the api. The row has:
 
 - the run;
 - the status: `running`, `done` or `failed`;
-- the SHA of HEAD after the steps, and the previous SHA;
-- the failed step and the PRs;
+- the SHA of HEAD at `op_finish`, and the previous SHA;
+- the failed step: the step that did not exit 0, `op_health` when the health is not healthy, or
+  null when `op_execute` did not run;
+- the PRs;
 - the start time and the end time.
 
 `POST /ops` with `release` writes the run and its release in one write. The previous SHA is the SHA
@@ -55,7 +58,7 @@ the issue of the watch that has its PR URL. When the previous SHA is null, the r
 The supervisor reports the release to the api once, at `op_finish`.
 
 A failed release stays where it stopped. The run is `failed`. The release is `failed` with the
-failed step and the SHA of HEAD. The checkout stays as it is. Nothing rolls back. The user reads
+failed step and the SHA of HEAD at `op_finish`. The checkout stays as it is. Nothing rolls back. The user reads
 the failure in the watch of the run and starts the next action.
 
 Rejected:
@@ -63,7 +66,8 @@ Rejected:
 - A new run kind: an ops run already has a watch, a timeline, questions, wakeups and the
   supervisor.
 - A rollback: it needs a reset of the checkout, and ADR 0017 forbids a reset.
-- A git tag or a GitHub release now: the supervisor has no GitHub token.
+- A git tag or a GitHub release now: the ops agent has no GitHub tool and no `GH_TOKEN`, and a
+  write to GitHub from the supervisor is a new kind of action.
 - A Linear record now: the web app and WT-631 read the release record in the api.
 - An automatic start at each merge, on a schedule or by the overseer: the user starts each
   release.
@@ -72,12 +76,14 @@ Rejected:
 
 - The SHA of the newest `done` release is the last SHA that a release put on the live stack with
   a healthy check. After it, a `pull` or a failed release can move the checkout to a later SHA.
-  The api and the web app reload that code at once.
-- A failed release leaves the checkout at a SHA that is possibly not the SHA of the newest `done`
-  release. The next `done` release takes its PRs from the SHA of the newest `done` release, so no
-  PR goes missing.
-- A release does not restart the supervisor. When it changes `packages/runner/src` or
-  `packages/contract`, the summary says to run `make supervisor`, as for a pull.
+  The api and the web app reload that code at once, so they can run code that is later than the
+  SHA of the newest `done` release.
+- A failed release can leave the checkout at a SHA after the SHA of the newest `done` release. The
+  next release takes its PRs and its follow-up from the SHA of the newest `done` release, so no PR
+  and no follow-up goes missing.
+- A release does not restart the supervisor. When the files between the previous SHA and HEAD
+  change `packages/runner/src` or `packages/contract`, the summary says to run `make supervisor`, as
+  for a pull.
 - A supervisor restart in the middle of a release resumes the run as for each ops run. After a
   restart that comes after `op_execute`, the result of the steps is lost, and the release ends
   `failed`.
