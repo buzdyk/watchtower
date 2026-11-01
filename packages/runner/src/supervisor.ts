@@ -408,14 +408,15 @@ export function createSupervisor({
     const finished = tools.finished();
     if (finished) {
       // The report of the release goes out once, at the end of the turn of op_finish, and before the end of the
-      // run. The api answers 409 to a second report: the release ended already.
-      if (finished.release) await reportRelease(r.id, finished.release);
-      await retryPost((o) => client.runs.addMessage(r.id, { text: finished.summary }, o)).catch((err) => log(`message ${r.id}: ${err}`));
+      // run. A report that fails adds a line to the summary.
+      const failure = finished.release ? await reportRelease(r.id, finished.release) : null;
+      const summary = failure ? `${finished.summary}\n\n${failure}` : finished.summary;
+      await retryPost((o) => client.runs.addMessage(r.id, { text: summary }, o)).catch((err) => log(`message ${r.id}: ${err}`));
       await client.runs.update(r.id, {
         status: finished.status,
-        summary: finished.summary,
+        summary,
         opsFollowUp: finished.followUp,
-        error: finished.status === "failed" ? finished.summary : null,
+        error: finished.status === "failed" ? summary : null,
         runner: id,
       });
       log(`ops run ${r.id}: ${r.opsAction} ${finished.status}${finished.followUp ? `, follow-up ${finished.followUp}` : ""}`);
@@ -430,17 +431,32 @@ export function createSupervisor({
       await client.runs.interrupt(r.id, SUPERVISOR_STOPPED, { runner: id }).catch((err) => log(`interrupt ${r.id}: ${err}`));
       return;
     }
-    const reason = mask(error ? `${error.replace(/\.+$/, "")}. ${NO_FINISH}` : NO_FINISH);
+    const lines = [mask(error ? `${error.replace(/\.+$/, "")}. ${NO_FINISH}` : NO_FINISH)];
+    // A release that ends with no op_finish ends failed, so its report goes out now, once, before the end of the run.
+    if (r.opsAction === "release") {
+      const end = await tools.failedRelease();
+      lines.push(...end.lines);
+      const failure = end.release ? await reportRelease(r.id, end.release) : null;
+      if (failure) lines.push(failure);
+    }
+    const reason = lines.join("\n\n");
     await client.runs.update(r.id, { status: "failed", error: reason, summary: reason, runner: id });
   }
 
-  // PUT /runs/:id/release. A failed report does not hold the end of the run: the log has it.
-  async function reportRelease(runId: string, release: PutRelease): Promise<void> {
+  // PUT /runs/:id/release. A failed report does not hold the end of the run: it gives the line for the summary, and
+  // the log has it. A 409 is no failure: the release ended already, for example after a retry of a write that landed.
+  async function reportRelease(runId: string, release: PutRelease): Promise<string | null> {
     try {
       const done = await client.releases.finish(runId, release);
       log(`ops run ${runId}: release ${done.status} at ${done.sha}, ${done.prs.length} PRs`);
+      return null;
     } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 409) {
+        log(`ops run ${runId}: the release has its report already`);
+        return null;
+      }
       log(`ops run ${runId}: the supervisor cannot report the release: ${err}`);
+      return mask(`The supervisor could not record the release: ${err instanceof Error ? err.message : String(err)}`.replace(/\.*$/, "."));
     }
   }
 

@@ -358,13 +358,67 @@ describe("the supervisor", () => {
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
     });
 
-    it("ends the run when the report of the release fails, and logs it", async () => {
+    it("counts a 409 on the report as a report that went out already: no failure in the log or the summary", async () => {
       const s = await setup([releaseTurn("done", "Released.")]);
       s.fake.releases.finish.mockRejectedValueOnce(new ApiRequestError(409, { error: "the release is done" }));
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
+      expect(s.log).not.toHaveBeenCalledWith(expect.stringContaining("cannot report the release"));
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.not.stringContaining("could not record") }));
+    });
+
+    it("ends the run when the report of the release fails, with the failure in the log and in the summary", async () => {
+      const s = await setup([releaseTurn("done", "Released.")]);
+      s.fake.releases.finish.mockRejectedValueOnce(new ApiRequestError(400, { error: "sha: Required" }));
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
       expect(s.log).toHaveBeenCalledWith(expect.stringContaining("ops run ops1: the supervisor cannot report the release:"));
-      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done" }));
+      const line = "The supervisor could not record the release: sha: Required.";
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.stringContaining(line) }));
+      expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: expect.stringContaining(line) }, expect.anything());
+    });
+
+    // The turn runs op_execute, and then ends with no op_finish: with a result, or with an error of the query.
+    for (const [how, end] of [
+      ["with a result", async function* () { yield result(); }],
+      ["with an error", async function* () { throw new Error("the SDK broke"); }],
+    ] as const) {
+      it(`reports a release failed once, before the end of the run, when the turn ends ${how} and no op_finish`, async () => {
+        const s = await setup(
+          [
+            async function* ({ call }) {
+              await call(OP_EXECUTE);
+              yield* end();
+            },
+          ],
+          { exec: { fail: { "make up": { exitCode: 2, output: "boom\n" } } } },
+        );
+        s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+        await tickAndWait(s.supervisor);
+        expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [] }]]);
+        const update = s.fake.runs.update.mock.calls.findIndex(([, u]) => (u as { status?: string }).status === "failed");
+        expect(s.fake.releases.finish.mock.invocationCallOrder[0]!).toBeLessThan(s.fake.runs.update.mock.invocationCallOrder[update]!);
+        expect(s.fake.runs.update.mock.calls[update]![1]).toMatchObject({ status: "failed", summary: expect.stringContaining(NO_FINISH) });
+      });
+    }
+
+    it("says in the summary that it cannot record the release when the turn ends with no op_finish and HEAD cannot be read", async () => {
+      const s = await setup(
+        [
+          async function* ({ call }) {
+            await call(OP_CHECK);
+            yield result();
+          },
+        ],
+        { exec: { fail: { "git rev-parse HEAD": { exitCode: 128, output: "fatal: broken\n" } } } },
+      );
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
+      expect(s.fake.releases.finish).not.toHaveBeenCalled();
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith(
+        "ops1",
+        expect.objectContaining({ status: "failed", summary: expect.stringContaining("The supervisor cannot record the release, and the release stays running: the supervisor cannot read the sha of HEAD:") }),
+      );
     });
 
     it("sends no release report for an ops run of another action", async () => {

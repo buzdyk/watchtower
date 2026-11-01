@@ -68,6 +68,9 @@ export type OpsToolset = {
   finished: () => OpsFinish | null;
   // Resolves when the op_execute in progress ends, at once when none runs.
   executing: () => Promise<void>;
+  // release: the failed report of a turn that ends with no op_finish, with the rule of op_finish, and the summary
+  // lines of its errors. release is null when the supervisor cannot read the sha of HEAD.
+  failedRelease: () => Promise<{ release: PutRelease | null; lines: string[] }>;
 };
 
 // A running run as op_check shows it. unreadable: the contract cannot read the run, and the other fields are the
@@ -348,7 +351,9 @@ export function createOpsTools({
   // empty, with the reason in the summary. With no sha of HEAD there is no report.
   async function releaseEnd(status: OpsFinish["status"]): Promise<ReleaseEnd> {
     const sha = await ops.head().catch((err: Error) => err);
-    if (sha instanceof Error) return { put: null, error: `The supervisor cannot read the sha of HEAD, so the release has no report: ${sha.message}` };
+    if (sha instanceof Error) {
+      return { put: null, error: sentence(`The supervisor cannot record the release, and the release stays running: the supervisor cannot read the sha of HEAD: ${sha.message}`) };
+    }
     let prs: PutRelease["prs"] = [];
     let error: string | null = null;
     // op_execute read the row before the steps. Without op_execute in this process, op_finish reads it.
@@ -461,6 +466,10 @@ export function createOpsTools({
     finished: () => finished,
     executing: async () => {
       while (executing) await executing;
+    },
+    failedRelease: async () => {
+      const end = await releaseEnd("failed");
+      return { release: end.put, lines: end.error ? [mask(end.error)] : [] };
     },
   };
 }

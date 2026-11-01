@@ -609,6 +609,14 @@ describe("a release", () => {
     expect(tools.finished()!.summary).toContain(`The release is at ${HEAD} with 2 PRs: #281, #282.`);
   });
 
+  it("has no report, and says that the release cannot be recorded, when op_finish cannot read the sha of HEAD", async () => {
+    const { call, tools } = await opsSetup("release", { branch: "feature", fail: { "git rev-parse HEAD": { exitCode: 128, output: "fatal: broken\n" } } });
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "failed", summary: "The release cannot run." });
+    expect(tools.finished()!.release).toBeNull();
+    expect(tools.finished()!.summary).toContain("The supervisor cannot record the release, and the release stays running: the supervisor cannot read the sha of HEAD: git rev-parse HEAD exited with 128: fatal: broken");
+  });
+
   it("lists the PRs of a failed release too, and gives an empty list with the reason when git cannot read them", async () => {
     const { call, fake, tools } = await opsSetup("release", { log: LOG, fail: { [`git log --first-parent --reverse --format=%s%x1f%b%x1e ${PREV}..HEAD`]: { exitCode: 128, output: "fatal: bad revision\n" } } });
     fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
