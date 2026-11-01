@@ -12,6 +12,7 @@ import {
 import { type Api, first, type Reader } from "../db/index.ts";
 import { fields, runs, supervisorReport, watches } from "../db/schema.ts";
 import { now, readBody } from "../http.ts";
+import { addRelease } from "./releases.ts";
 import { activeOpsRun, selectRuns, toRun } from "./runs.ts";
 
 // The newest ops run of the action, or null.
@@ -29,12 +30,13 @@ const supervisor = async (store: Reader): Promise<SupervisorReport | null> =>
   (await first(store.select({ pid: supervisorReport.pid, reportedAt: supervisorReport.reportedAt }).from(supervisorReport).limit(1))) ??
   null;
 
-// The ops actions (ADR 0017). Each press of a button makes an ops run in a new watch without an issue. Only the
+// The ops actions (ADR 0017, ADR 0023). Each press of a button makes an ops run in a new watch without an issue. Only the
 // supervisor claims it. At most one ops run is active at a time.
 export function opsRoutes(db: Api) {
   return new Hono()
     // The check and the inserts run in one write (ADR 0014), so two presses run one at a time, and the check of
-    // the second sees the run of the first. 409 with the active ops run.
+    // the second sees the run of the first. 409 with the active ops run. A release run gets its release in the
+    // same write.
     .post("/", async (c) => {
       const { action } = await readBody(c, StartOps);
       const result = await db.write(async (tx) => {
@@ -56,13 +58,19 @@ export function opsRoutes(db: Api) {
             updatedAt: at,
           })
           .returning(fields(runs));
+        if (action === "release") await addRelease(tx, row!.id, at);
         return { run: toRun({ run: row!, stack: null }), started: true };
       });
       return c.json(result.run satisfies Run, result.started ? 201 : 409);
     })
     .get("/", async (c) => {
-      const [runner, pull, up] = await Promise.all([lastOf(db, "runner"), lastOf(db, "pull"), lastOf(db, "up")]);
-      return c.json({ supervisor: await supervisor(db), last: { runner, pull, up } } satisfies OpsState);
+      const [runner, pull, up, release] = await Promise.all([
+        lastOf(db, "runner"),
+        lastOf(db, "pull"),
+        lastOf(db, "up"),
+        lastOf(db, "release"),
+      ]);
+      return c.json({ supervisor: await supervisor(db), last: { runner, pull, up, release } } satisfies OpsState);
     });
 }
 

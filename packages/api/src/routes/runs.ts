@@ -24,12 +24,15 @@ import {
   type RunStack,
   type StartKind,
   type Watch,
+  PutRelease,
+  type Release,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { activeRunStatuses, fields, type Row, runStacks, runs, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate, watchHasActiveRun } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
+import { finishRelease } from "./releases.ts";
 import { addReplyRound } from "./reply-rounds.ts";
 import { addWakeup } from "./wakeups.ts";
 import { doneBlocker, isChat, isOps, requireDevStatus, requireNotDone, requireWatch } from "./watches.ts";
@@ -479,6 +482,12 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         return insertMessage(tx, { watchId: run.watchId, author: "agent", runId: run.id, text, subagent });
       });
       return c.json(row satisfies Message, 201);
+    })
+    // The supervisor reports the end of the release of a release ops run (ADR 0023).
+    .put("/:id/release", async (c) => {
+      const input = await readBody(c, PutRelease);
+      const release = await db.write((tx) => finishRelease(tx, c.req.param("id"), input));
+      return c.json(release satisfies Release);
     })
     // The draft replies of an answer run.
     .post("/:id/reply-rounds", async (c) => {

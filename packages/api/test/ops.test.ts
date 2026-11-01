@@ -178,22 +178,29 @@ describe("ops", () => {
 
   it("gives supervisor null before the first report, and the newest run of each action", async () => {
     const { client } = await setup();
-    expect(await client.ops.get()).toEqual({ supervisor: null, last: { runner: null, pull: null, up: null } } satisfies OpsState);
+    expect(await client.ops.get()).toEqual({ supervisor: null, last: { runner: null, pull: null, up: null, release: null } } satisfies OpsState);
 
     const { run: pull1 } = await client.ops.start({ action: "pull" });
     await client.runs.update(pull1.id, { status: "done" });
     const { run: pull2 } = await client.ops.start({ action: "pull" });
     await client.runs.update(pull2.id, { status: "failed", error: "not on main" });
     const { run: up } = await client.ops.start({ action: "up" });
+    await client.runs.update(up.id, { status: "done" });
+    const { run: release } = await client.ops.start({ action: "release" });
     const state = await client.ops.get();
     expect(state.supervisor).toBeNull();
-    expect(state.last).toEqual({ runner: null, pull: await client.runs.get(pull2.id), up: await client.runs.get(up.id) });
+    expect(state.last).toEqual({
+      runner: null,
+      pull: await client.runs.get(pull2.id),
+      up: await client.runs.get(up.id),
+      release: await client.runs.get(release.id),
+    });
   });
 
   it("does not show other runs in the last ops runs", async () => {
     const { client } = await setup();
     await client.watches.create({ prompt: "Look into the logs" });
-    expect((await client.ops.get()).last).toEqual({ runner: null, pull: null, up: null });
+    expect((await client.ops.get()).last).toEqual({ runner: null, pull: null, up: null, release: null });
   });
 });
 

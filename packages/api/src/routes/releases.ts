@@ -1,0 +1,85 @@
+import { randomUUID } from "node:crypto";
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { Hono } from "hono";
+import type { PutRelease, Release, ReleasePr } from "@watchtower/contract";
+import { type Api, first, type Reader, type Store } from "../db/index.ts";
+import { fields, releases, watches } from "../db/schema.ts";
+import { conflict, notFound, now } from "../http.ts";
+import { requireRun } from "./runs.ts";
+
+// The API leaves seq out of its responses.
+const select = (store: Reader) => store.select(fields(releases)).from(releases);
+
+async function requireRelease(store: Reader, id: string): Promise<Release> {
+  const row = await first(select(store).where(eq(releases.id, id)).limit(1));
+  if (!row) throw notFound("release");
+  return row;
+}
+
+// The release of a new release ops run, in the write of POST /ops (ADR 0023). prevSha: the sha of the newest done
+// release, null for the first release.
+export async function addRelease(tx: Store, runId: string, startedAt: string): Promise<void> {
+  const prev = await first(
+    tx
+      .select({ sha: releases.sha })
+      .from(releases)
+      .where(eq(releases.status, "done"))
+      .orderBy(desc(releases.startedAt), desc(releases.seq))
+      .limit(1),
+  );
+  await tx.insert(releases).values({
+    id: randomUUID(),
+    runId,
+    status: "running",
+    sha: null,
+    prevSha: prev?.sha ?? null,
+    failedStep: null,
+    prs: [],
+    startedAt,
+    finishedAt: null,
+  });
+}
+
+// The issue of each PR: that of the newest watch with the PR URL. Null when no watch has it.
+async function withIssues(store: Reader, prs: Omit<ReleasePr, "issue">[]): Promise<ReleasePr[]> {
+  if (prs.length === 0) return [];
+  const rows = await store
+    .select({ prUrl: watches.prUrl, issue: watches.issue })
+    .from(watches)
+    .where(
+      inArray(
+        watches.prUrl,
+        prs.map((pr) => pr.url),
+      ),
+    )
+    .orderBy(desc(watches.createdAt), desc(watches.seq));
+  return prs.map((pr) => ({ ...pr, issue: rows.find((row) => row.prUrl === pr.url)?.issue ?? null }));
+}
+
+export function releaseRoutes(db: Api) {
+  return new Hono()
+    // Newest first.
+    .get("/", async (c) => {
+      const rows = await select(db).orderBy(desc(releases.startedAt), desc(releases.seq));
+      return c.json(rows satisfies Release[]);
+    })
+    .get("/:id", async (c) => c.json((await requireRelease(db, c.req.param("id"))) satisfies Release));
+}
+
+// PUT /runs/:id/release: the supervisor reports the end of the release of the run, once (ADR 0023). 404 when the
+// run is not a release ops run. 409 when the release is already done or failed.
+export async function finishRelease(tx: Store, runId: string, input: PutRelease): Promise<Release> {
+  const run = await requireRun(tx, runId);
+  const isRelease = run.kind === "ops" && run.opsAction === "release";
+  const release = isRelease ? await first(select(tx).where(eq(releases.runId, run.id)).limit(1)) : undefined;
+  if (!release) throw notFound("release of the run");
+  if (release.status !== "running") throw conflict(`the release is ${release.status}`);
+  const [row] = await tx
+    .update(releases)
+    .set({ ...input, prs: await withIssues(tx, input.prs), finishedAt: now() })
+    .where(and(eq(releases.id, release.id), eq(releases.status, "running")))
+    .returning(fields(releases));
+  // The WHERE is a second protection.
+  if (!row) throw conflict("the release is not running");
+  return row;
+}

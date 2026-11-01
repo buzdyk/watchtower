@@ -37,6 +37,8 @@ import type {
   PublishFailure,
   QuestionOption,
   QuestionStatus,
+  ReleasePr,
+  ReleaseStatus,
   ReplyRoundStatus,
   RunKind,
   RunStackService,
@@ -229,6 +231,26 @@ export const replyRounds = pgTable(
     createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [index("reply_rounds_watch_idx").on(t.watchId)],
+);
+
+// The record of a release ops run (ADR 0023), one for each run. POST /ops writes it with the run.
+export const releases = pgTable(
+  "releases",
+  {
+    seq,
+    id: text("id").primaryKey(),
+    runId: text("run_id")
+      .notNull()
+      .references((): AnyPgColumn => runs.id),
+    status: text("status").$type<ReleaseStatus>().notNull(),
+    sha: text("sha"),
+    prevSha: text("prev_sha"),
+    failedStep: text("failed_step"),
+    prs: jsonb("prs").$type<ReleasePr[]>().notNull(),
+    startedAt: timestamptz("started_at").notNull(),
+    finishedAt: timestamptz("finished_at"),
+  },
+  (t) => [uniqueIndex("releases_run_unique").on(t.runId)],
 );
 
 // The seq keeps the order of the replies in the round.
