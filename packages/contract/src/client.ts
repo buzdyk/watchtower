@@ -232,6 +232,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),
       // Oldest first.
       asks: (watchId: string) => call("GET", `/watches/${id(watchId)}/asks`, z.array(s.Ask)),
+      // The checks that the runs of the watch recorded, and the checks of its check run. Oldest first.
+      checks: (watchId: string) => call("GET", `/watches/${id(watchId)}/checks`, z.array(s.Check)),
       // Newest first.
       replyRounds: (watchId: string) =>
         call("GET", `/watches/${id(watchId)}/reply-rounds`, z.array(s.ReplyRound)),
@@ -243,6 +245,21 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       record: (input: s.RecordAsk) => call("POST", "/asks", s.Ask, input),
       done: (askId: string) => call("POST", `/asks/${id(askId)}/done`, s.Ask),
       dismiss: (askId: string) => call("POST", `/asks/${id(askId)}/dismiss`, s.Ask),
+    },
+    checks: {
+      // A waiting release check on the watch of the run (ADR 0024).
+      record: (input: s.RecordCheck) => call("POST", "/checks", s.Check, input),
+      // The result of the check run. 409 for a check that is not running or not of the run.
+      result: (checkId: string, input: s.RecordCheckResult) =>
+        call("POST", `/checks/${id(checkId)}/result`, s.Check, input),
+    },
+    // A GET on any route of the api, for live_get of a check run. path: a path of the api from its root, such as
+    // "/releases". The body is not parsed.
+    live: {
+      get: (path: string) => {
+        if (!path.startsWith("/") || path.startsWith("//")) throw new Error(`not a path of the api: ${path}`);
+        return request("GET", path);
+      },
     },
     extractions: {
       // The extractions of all the watches, in the order of ExtractionListQuery. With a limit, a page of at most
