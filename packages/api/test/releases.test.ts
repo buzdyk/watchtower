@@ -213,6 +213,10 @@ describe("releases", () => {
       { ...ok, failedStep: undefined },
       { ...ok, prs: [{ ...pr(1), url: "not a url" }] },
       { ...ok, failedStep: "make up" },
+      ...[`${PR(1)}/`, PR(1).replace("https:", "http:"), PR(1).replace("github.com", "www.github.com"), PR(2)].map((url) => ({
+        ...ok,
+        prs: [{ ...pr(1), url }],
+      })),
     ]) {
       expect((await call("PUT", `/runs/${run.id}/release`, body)).status, JSON.stringify(body)).toBe(400);
     }

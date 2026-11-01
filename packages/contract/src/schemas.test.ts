@@ -533,6 +533,23 @@ describe("releases", () => {
     expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], number: 0 }] }).success).toBe(false);
   });
 
+  it("needs the GitHub PR URL of the number of each PR", () => {
+    const url = "https://github.com/o/r/pull/3";
+    for (const bad of [
+      `${url}/`,
+      "http://github.com/o/r/pull/3",
+      "https://www.github.com/o/r/pull/3",
+      "https://x-access-token:ghp_secret@github.com/o/r/pull/3",
+      "ftp://github.com/o/r/pull/3",
+      "https://github.com/o/r/pull/4",
+      "https://github.com/o/r/pull/33",
+      "https://github.com/o/r/issues/3",
+    ]) {
+      expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], url: bad }] }).success, bad).toBe(false);
+    }
+    expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], url }] }).success).toBe(true);
+  });
+
   it("needs failedStep null for a done release", () => {
     expect(PutRelease.safeParse({ ...ok, failedStep: "make up" }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, status: "failed", failedStep: "make up" }).success).toBe(true);

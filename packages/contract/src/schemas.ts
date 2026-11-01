@@ -1085,11 +1085,11 @@ export const OpsState = z.object({
 // --- Releases ----------------------------------------------------------------
 
 // A PR that a release brings (ADR 0023). issue: the issue of the newest watch with this PR URL. Null when no watch
-// has it.
+// has it. The url has the form of the PR URL of a watch, so that the API finds the watch by an exact match.
 export const ReleasePr = z.object({
   number: z.number().int().positive(),
   title: z.string(),
-  url: z.string().url(),
+  url: SetWatchPr.shape.prUrl,
   issue: IssueKey.nullable(),
 });
 
@@ -1120,7 +1120,12 @@ export const PutRelease = z
     status: z.enum(["done", "failed"]),
     sha: Sha,
     failedStep: z.string().nullable(),
-    prs: z.array(ReleasePr.omit({ issue: true }).strict()),
+    // The url of each PR ends in /pull/ and its number.
+    prs: z.array(
+      ReleasePr.omit({ issue: true })
+        .strict()
+        .refine((pr) => pr.url.endsWith(`/pull/${pr.number}`), { message: "the url is not the PR of the number", path: ["url"] }),
+    ),
   })
   .strict()
   .refine((r) => r.status !== "done" || r.failedStep === null, { message: "a done release has no failed step", path: ["failedStep"] });
