@@ -150,6 +150,19 @@ describe("ensureWorktree", () => {
     expect(paths).toEqual([join(repo, ".worktrees", "wt-12"), join(repo, ".worktrees", "wt-12")]);
   });
 
+  it("runs make worktree after the end of an exclusive call, as the removal of the sweep", async () => {
+    const { make, worktrees } = setup();
+    let end!: () => void;
+    const removal = worktrees.exclusive(() => new Promise<void>((resolve) => (end = resolve)));
+    const ensured = worktrees.ensureWorktree({ key: "WT-12", branch: "b" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(make).not.toHaveBeenCalled();
+    end();
+    await removal;
+    await ensured;
+    expect(make).toHaveBeenCalledTimes(1);
+  });
+
   it("reports the stderr of a failed make", async () => {
     const failing = vi.fn<ExecFn>(async () => {
       throw Object.assign(new Error("Command failed"), { stderr: "scripts/worktree: no free ports found.\n" });

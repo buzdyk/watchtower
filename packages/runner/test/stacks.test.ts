@@ -13,6 +13,7 @@ import {
   stackCleanupOn,
   type StackSweepPort,
 } from "../src/stacks.ts";
+import type { Exclusive } from "../src/worktree.ts";
 import { fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, run, TEST_LEASE, watchWithRuns } from "./fakes.ts";
 
 const OK: ExecResult = { exitCode: 0, output: "" };
@@ -34,12 +35,13 @@ async function repoWith(names: string[], { down = true, mainProject = "main" } =
 
 // A stand-in for the commands. It records each command with its cwd, env and timeout. results gives the result of a
 // command line, ls the projects of docker compose ls. By default each worktree is clean and has no commit that is not
-// pushed, so the sweep removes it after make down.
-function fakeExec(results: Record<string, ExecResult> = {}, ls: unknown[] = []) {
+// pushed, so the sweep removes it after make down. on runs before the result of each command.
+function fakeExec(results: Record<string, ExecResult> = {}, ls: unknown[] = [], on: (line: string, cwd: string) => void = () => {}) {
   const calls: { line: string; cwd: string; env: NodeJS.ProcessEnv; timeout?: number }[] = [];
   const exec = vi.fn<Exec>(async (file, args, { cwd, env, timeout }) => {
     const line = [file, ...args].join(" ");
     calls.push({ line, cwd, env, timeout });
+    on(line, cwd);
     if (line === "docker compose ls -a --format json") return results[line] ?? { exitCode: 0, output: JSON.stringify(ls) };
     if (line === UNPUSHED) return results[line] ?? { exitCode: 0, output: "0\n" };
     if (line === TOP) return results[line] ?? { exitCode: 0, output: `${cwd}\n` };
@@ -54,10 +56,10 @@ function watch(id: string, doneAt: string | null): Watch {
   return w;
 }
 
-function sweepWith(repo: string, runs: Run[], watches: Watch[], exec: Exec, keep: string[] = [repo]) {
-  const client = { runs: { list: vi.fn(async () => runs) }, watches: { list: vi.fn(async () => watches) } };
+function sweepWith(repo: string, runs: Run[], watches: Watch[], exec: Exec, keep: string[] = [repo], exclusive?: Exclusive) {
+  const client = { runs: { list: vi.fn(async () => [...runs]) }, watches: { list: vi.fn(async () => [...watches]) } };
   const log = vi.fn<(m: string) => void>();
-  const sweep = createStackSweep({ repo, keep, client, exec, env: { PATH: "/bin", WATCHTOWER_RUN: "1" }, log });
+  const sweep = createStackSweep({ repo, keep, client, exec, env: { PATH: "/bin", WATCHTOWER_RUN: "1" }, log, ...(exclusive && { exclusive }) });
   return { sweep, log, client };
 }
 
@@ -97,6 +99,69 @@ describe("createStackSweep", () => {
     const { sweep } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
     await sweep.sweep();
     expect(lines()).toEqual([`docker compose ls -a --format json @ ${repo}`]);
+  });
+
+  // The user reopens the watch of wt-2 while the sweep runs make down in wt-1, or in wt-2: the watch is open again, and
+  // has a new run.
+  it.each([
+    ["wt-1", "queued", "the new run is queued"],
+    ["wt-1", "running", "the new run is claimed and has no worktree yet"],
+    ["wt-2", "queued", "the user reopens it during its own make down"],
+  ] as const)("does not stop or remove a worktree whose watch the user reopens during the sweep: %s, %s (%s)", async (during, status, _) => {
+    const repo = await repoWith(["wt-1", "wt-2"]);
+    const [a, b] = ["wt-1", "wt-2"].map((n) => join(repo, ".worktrees", n)) as [string, string];
+    const runs = [
+      run({ id: "rb", watchId: "w2", issue: "WT-2", status: "done", worktree: b }),
+      run({ id: "ra", watchId: "w1", issue: "WT-1", status: "done", worktree: a }),
+    ];
+    const watches = [watch("w1", DONE), watch("w2", DONE)];
+    const { exec, lines } = fakeExec({}, [], (line, cwd) => {
+      if (line !== "make down" || cwd !== join(repo, ".worktrees", during) || watches[1]!.doneAt === null) return;
+      watches[1] = watch("w2", null);
+      runs.unshift(run({ id: "rb2", watchId: "w2", issue: "WT-2", status, worktree: status === "queued" ? b : null }));
+    });
+    const { sweep } = sweepWith(repo, runs, watches, exec);
+    await sweep.sweep();
+    expect(lines()).toContain(`git worktree remove ${a} @ ${repo}`);
+    expect(lines().filter((l) => l.endsWith(`@ ${b}`) && l !== `make down @ ${b}`)).toEqual([]);
+    expect(lines()).not.toContain(`git worktree remove ${b} @ ${repo}`);
+    if (during === "wt-1") expect(lines()).not.toContain(`make down @ ${b}`);
+  });
+
+  it("does not stop a worktree when a claimed run on its issue has no worktree yet, in a watch that is not done", async () => {
+    const repo = await repoWith(["wt-2"]);
+    const dir = join(repo, ".worktrees", "wt-2");
+    const runs = [
+      run({ id: "r3", watchId: "w3", issue: "WT-2", status: "running", worktree: null }),
+      run({ id: "r1", watchId: "w1", issue: "WT-2", status: "done", worktree: dir }),
+    ];
+    const { exec, lines } = fakeExec();
+    const { sweep } = sweepWith(repo, runs, [watch("w1", DONE), watch("w3", null)], exec);
+    await sweep.sweep();
+    expect(lines()).toEqual([`docker compose ls -a --format json @ ${repo}`]);
+  });
+
+  it("checks the runs again and removes the worktree in the queue of make worktree", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    let inside = false;
+    const exclusive: Exclusive = async (fn) => {
+      inside = true;
+      try {
+        return await fn();
+      } finally {
+        inside = false;
+      }
+    };
+    const insideAt: Record<string, boolean> = {};
+    const { exec } = fakeExec({}, [], (line) => (insideAt[line] = inside));
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, client } = sweepWith(repo, runs, [watch("w1", DONE)], exec, [repo], exclusive);
+    const reads: boolean[] = [];
+    client.runs.list.mockImplementation(async () => (reads.push(inside), [...runs]));
+    await sweep.sweep();
+    expect(insideAt).toMatchObject({ "make down": false, [STATUS]: true, [UNPUSHED]: true, [`git worktree remove ${dir}`]: true });
+    expect(reads).toEqual([false, false, true]);
   });
 
   it("does nothing for a directory that no run has as its worktree", async () => {

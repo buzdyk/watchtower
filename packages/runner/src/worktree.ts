@@ -22,6 +22,9 @@ export type WorktreePort = {
   ensureWorktree: (input: { key: string; branch: string; base?: string; fetched?: boolean }) => Promise<string>;
 };
 
+// Runs fn in the queue of make worktree: no make worktree runs while fn runs.
+export type Exclusive = <T>(fn: () => Promise<T>) => Promise<T>;
+
 const execFileAsync: ExecFn = promisify(execFile);
 
 // scripts/worktree ends with WORKTREE=<path>: the worktree to use.
@@ -56,10 +59,15 @@ export function createWorktrees({
   exists?: (path: string) => boolean;
   // The runner log. It gets each WARN line of a make worktree that succeeds.
   log?: (message: string) => void;
-}): WorktreePort {
+}): WorktreePort & { exclusive: Exclusive } {
   // scripts/worktree fetches and adds worktrees in one repo, and picks host ports that the other
   // worktrees do not use. Two makes at the same time can collide, so they run in sequence.
   let queue: Promise<unknown> = Promise.resolve();
+  const exclusive: Exclusive = (fn) => {
+    const next = queue.then(fn);
+    queue = next.catch(() => {});
+    return next;
+  };
 
   async function runMake(name: string, path: string, branch: string, from: string, fetched: boolean): Promise<string> {
     let stdout: string;
@@ -88,10 +96,10 @@ export function createWorktrees({
     root: repo,
     ensureWorktree({ key, branch, base: from = base, fetched = false }) {
       const name = key.toLowerCase();
-      const path = join(repo, ".worktrees", name);
-      const next = queue.then(() => runMake(name, path, branch, from, fetched));
-      queue = next.catch(() => {});
-      return next;
+      return exclusive(() => runMake(name, join(repo, ".worktrees", name), branch, from, fetched));
     },
+    // The sweep removes a worktree in the queue, so that a make worktree for a new run waits for the removal and then
+    // makes the worktree again.
+    exclusive,
   };
 }

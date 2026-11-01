@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Run, Watch } from "@watchtower/contract";
 import { commandEnv, type Exec, spawnExec, tail } from "./ops.ts";
+import type { Exclusive } from "./worktree.ts";
 import { pruneWorktrees, removalLine, removeWorktree } from "./worktree-removal.ts";
 
 // The sweep of the stacks of the runner (WT-634): it stops the stack of each worktree of a done watch, and each
@@ -32,6 +33,19 @@ const OUTPUT_TAIL = 500;
 // The statuses of a run that hold the stack of its worktree.
 const ACTIVE = new Set<Run["status"]>(["queued", "running"]);
 
+// The newest run of the worktree dir, when the sweep can stop and remove the worktree: the watch of that run is done,
+// and no run that can use dir is queued or running. A run can use dir when dir is its worktree, when it is in the
+// same watch, or when it has the issue of dir: a claimed run has no worktree until its agent starts.
+export function dueRun(dir: string, runs: Run[], watches: Watch[]): Run | undefined {
+  const doneAt = new Map(watches.map((w) => [w.id, w.doneAt]));
+  const name = basename(dir);
+  const of = (r: Run) => r.worktree !== null && resolve(r.worktree) === dir;
+  const newest = runs.find(of);
+  if (!newest || !doneAt.get(newest.watchId)) return undefined;
+  const uses = (r: Run) => of(r) || r.watchId === newest.watchId || r.issue?.toLowerCase() === name;
+  return runs.some((r) => ACTIVE.has(r.status) && uses(r)) ? undefined : newest;
+}
+
 // False when WATCHTOWER_STACK_CLEANUP is 0: then the runner does not sweep.
 export function stackCleanupOn(env: NodeJS.ProcessEnv): boolean {
   return env[STACK_CLEANUP_ENV]?.trim() !== "0";
@@ -52,6 +66,7 @@ export function createStackSweep({
   exec = spawnExec,
   env = process.env,
   log = console.error,
+  exclusive = (fn) => fn(),
 }: {
   // The main checkout of the target repo. The sweep acts only on the stacks of <repo>/.worktrees/.
   repo: string;
@@ -62,6 +77,9 @@ export function createStackSweep({
   exec?: Exec;
   env?: NodeJS.ProcessEnv;
   log?: (message: string) => void;
+  // The queue of make worktree. The check of the runs and the removal run in it, so that a make worktree for a new run
+  // in the worktree does not run during the removal.
+  exclusive?: Exclusive;
 }): StackSweepPort {
   const root = resolve(repo, ".worktrees");
   const options = { env: commandEnv(env) };
@@ -105,13 +123,16 @@ export function createStackSweep({
       return;
     }
     // Newest first.
-    const [runs, watches] = await Promise.all([client.runs.list(), client.watches.list()]);
-    const doneAt = new Map(watches.map((w) => [w.id, w.doneAt]));
+    const read = () => Promise.all([client.runs.list(), client.watches.list()]);
+    // The runs and the watches change while the sweep works: a watch that the user reopens gets a new run in its
+    // worktree. So the sweep reads them again before make down and before the removal, and skips a worktree whose newest
+    // run is not newest now.
+    const due = async (dir: string, id: string) => dueRun(dir, ...(await read()))?.id === id;
+    const [runs, watches] = await read();
     for (const dir of worktrees) {
       if (stopped.signal.aborted) return;
-      const of = runs.filter((r) => r.worktree !== null && resolve(r.worktree) === dir);
-      const newest = of[0];
-      if (!newest || !doneAt.get(newest.watchId) || of.some((r) => ACTIVE.has(r.status))) {
+      const newest = dueRun(dir, runs, watches);
+      if (!newest) {
         down.delete(dir);
         continue;
       }
@@ -121,14 +142,22 @@ export function createStackSweep({
         once(`kept:${dir}`, `${dir} has the project ${project} of the main checkout or of the stack of the runner: the sweep does not stop it`);
         continue;
       }
+      if (!(await due(dir, newest.id))) {
+        down.delete(dir);
+        continue;
+      }
       const result = await run("make", ["down"], dir, DOWN_TIMEOUT_MS);
       if (stopped.signal.aborted) return;
       if (result.exitCode === 0) {
         // A worktree that stays gets make down on each sweep: the line logs once.
         once(`down:${dir}`, `make down in ${dir} (project ${project}): done`);
-        const removal = await removeWorktree(dir, { exec, repo, env, signal: stopped.signal });
+        const removal = await exclusive(async () =>
+          (await due(dir, newest.id)) ? removeWorktree(dir, { exec, repo, env, signal: stopped.signal }) : undefined,
+        );
         if (stopped.signal.aborted) return;
-        if (removal.status === "removed") {
+        if (!removal) {
+          down.delete(dir);
+        } else if (removal.status === "removed") {
           down.set(dir, newest.id);
           removed += 1;
           logged.delete(`down:${dir}`);
