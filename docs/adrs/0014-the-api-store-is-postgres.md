@@ -56,8 +56,9 @@ Rejected:
 ## Consequences
 
 `make up` starts a Postgres container in each stack. The api starts after the healthcheck of the
-container passes. `localhost:5432` does not reach the store, and `pnpm dev:api` in the
-devcontainer has no `DATABASE_URL` for it.
+container passes. After a restart by the restart policy, the api can start first. It waits at
+most 60 s for the database, then exits with an error that names the database. `localhost:5432`
+does not reach the store, and `pnpm dev:api` in the devcontainer has no `DATABASE_URL` for it.
 
 The live SQLite data of the primary checkout needs a one-time copy into Postgres at the cutover
 (WT-406). Worktrees start empty. A move to another Postgres major changes the image and the PGlite

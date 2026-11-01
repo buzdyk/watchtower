@@ -24,7 +24,7 @@ The browser service, `watchtower-browser`, is a Playwright browser server for sc
 
 ## Postgres
 
-Each stack has a Postgres service, `watchtower-db` (`postgres:18.6-alpine`). It is the store of the api, and the api gets its `DATABASE_URL`. The api opens a pool of four connections. Each write of the api takes one global advisory lock, so the writes run one at a time, also from a second api process. `make up` starts the api only after the healthcheck of `watchtower-db` passes.
+Each stack has a Postgres service, `watchtower-db` (`postgres:18.6-alpine`). It is the store of the api, and the api gets its `DATABASE_URL`. The api opens a pool of four connections. Each write of the api takes one global advisory lock, so the writes run one at a time, also from a second api process. `make up` starts the api only after the healthcheck of `watchtower-db` passes. After a restart by the restart policy, the api can start first. It then waits at most 60 s for the database, and exits with an error that names the database when the database does not accept connections in that time.
 
 The data is in `.data/pg` of the checkout, so each checkout and each worktree has its own database. The database of a new worktree starts empty. `make down` keeps the data. The service runs as the user of `make up`, so the files of `.data/pg` belong to that user. The service has no published port: only the services of the compose network reach it.
 
@@ -51,7 +51,7 @@ Open http://localhost:4800. The web app uses the api of compose (`make up`) by d
 
 When the stack of the primary checkout runs, its web app holds port 4800, and `pnpm dev:web` fails. Stop that web app first: run `docker compose stop watchtower-web` in the primary checkout. A worktree publishes its web app on its own port ([worktrees.md](worktrees.md)).
 
-`pnpm dev:api` needs a `DATABASE_URL` of its own, because the database of the stack has no host port. Give it a Postgres 18 that the devcontainer can reach, for example `DATABASE_URL=postgres://user:password@host:5432/watchtower pnpm dev:api`. Without `DATABASE_URL`, the api stops with an error. The api applies the migrations to an empty database when it starts: see [migrations.md](migrations.md).
+`pnpm dev:api` needs a `DATABASE_URL` of its own, because the database of the stack has no host port. Give it a Postgres 18 that the devcontainer can reach, for example `DATABASE_URL=postgres://user:password@host:5432/watchtower pnpm dev:api`. Without `DATABASE_URL`, the api stops with an error. When the database does not accept connections, the api tries again for at most 60 s. The api applies the migrations to an empty database when it starts: see [migrations.md](migrations.md).
 
 ## API token
 
