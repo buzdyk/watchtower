@@ -20,6 +20,9 @@ export type WorktreePort = {
   // new branch starts from, by default origin/<base> of the runner. An existing branch keeps its base.
   // fetched: the caller fetched origin, so make gets WORKTREE_SKIP_FETCH=1 and does not fetch.
   ensureWorktree: (input: { key: string; branch: string; base?: string; fetched?: boolean }) => Promise<string>;
+  // True when the directory at path exists. It waits in the queue of make worktree, so that a removal of the sweep
+  // that runs ends first.
+  present: (path: string) => Promise<boolean>;
 };
 
 // Runs fn in the queue of make worktree: no make worktree runs while fn runs.
@@ -98,6 +101,7 @@ export function createWorktrees({
       const name = key.toLowerCase();
       return exclusive(() => runMake(name, join(repo, ".worktrees", name), branch, from, fetched));
     },
+    present: (path) => exclusive(async () => exists(path)),
     // The sweep removes a worktree in the queue, so that a make worktree for a new run waits for the removal and then
     // makes the worktree again.
     exclusive,

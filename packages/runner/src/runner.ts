@@ -1049,9 +1049,10 @@ export function createRunner({
     // The end of the send acks the wakeup, so a pending wakeup has its round in sending.
     if (round.status !== "sending") throw new Error(`the reply round is ${round.status}, not sending`);
     if (!r.worktree || !r.branch) return finish("The run of the round has no worktree.");
-    const cwd = r.worktree;
+    let cwd: string;
     let prHead: string;
     try {
+      cwd = await liveWorktree(r, r.worktree);
       const pr = await github.prHead({ cwd, url: `https://github.com/${round.repo}/pull/${round.pr}` });
       // A push for a merged or closed PR moves its branch or makes it again, and the replies go on a closed PR.
       if (pr.state !== "OPEN") return finish(`The PR is ${pr.state.toLowerCase()}. The send posts and resolves nothing more.`);
@@ -1300,10 +1301,12 @@ export function createRunner({
       if (wakeup.reason === "chat-reply" && draftRun) {
         ({ prompt, afterTurn } = await withChangedIssues(r.issue!, r.id, prompt));
       }
-      const cwd = r.worktree ?? worktrees.root;
+      // The run is running now, so the sweep does not remove its worktree from here on.
+      const worktree = r.worktree ? await liveWorktree(r, r.worktree) : null;
+      const cwd = worktree ?? worktrees.root;
       // The agent has no GitHub token (ADR 0012), so the runner fetches origin before each resume of an implementation
       // run. The first turn gets fresh refs from the fetch of ensureWorktree.
-      if (r.kind === "implementation" && r.worktree) await fetchBeforeTurn(r.id, cwd);
+      if (r.kind === "implementation" && worktree) await fetchBeforeTurn(r.id, cwd);
       // The prompt has each wakeup, so a failed ack does not fail the turn: a later poll acks the wakeup and
       // starts no turn. The acks come before the answer logs, so that a resume that runs again does not log
       // an answer again.
@@ -1328,7 +1331,7 @@ export function createRunner({
         if (!given) prompt = withIssueLine(r.issue, prompt);
         if (given === false) onInit = noteAtInit(r.id, note);
       }
-      return await run(r, prompt, cwd, {
+      return await run({ ...r, worktree }, prompt, cwd, {
         resumeId: r.sdkSessionId,
         onStart,
         keepWaiting,
@@ -2548,6 +2551,17 @@ export function createRunner({
     } catch (err) {
       log(`run ${runId}: git fetch origin failed: ${masked(message(err), env)}. The turn starts on the refs that it has.`);
     }
+  }
+
+  // The worktree of a run that resumes or sends a reply round. The sweep removes the worktree of a done watch (WT-635),
+  // and the user can reopen the watch after that. Then make worktree makes it again from the branch, and the run gets
+  // the new path. The check waits in the queue of make worktree, so a removal that runs ends first.
+  async function liveWorktree(r: Run, worktree: string): Promise<string> {
+    if (!r.issue || !r.branch || (await worktrees.present(worktree))) return worktree;
+    const made = await ensureWorktree({ key: r.issue, branch: r.branch, ...(r.base ? { base: `origin/${r.base}` } : {}) });
+    if (made !== worktree) await client.runs.update(r.id, { worktree: made });
+    log(`run ${r.id}: ${worktree} was gone, make worktree made ${made}`);
+    return made;
   }
 
   // make worktree fetches origin outside the queue of the fetches, so the runner fetches in the root through the

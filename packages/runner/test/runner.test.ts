@@ -992,6 +992,46 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
   });
 
+  it("makes the worktree again with make worktree before the turn of a chat reply when the sweep removed it", async () => {
+    const { fake, runner, calls, worktrees, github, logs } = setup(async function* () {
+      yield result();
+    });
+    // The done run of a watch that the user reopened. The sweep removed its worktree, and make worktree makes it
+    // at another path: a worktree of another name has the branch.
+    const branch = "greg/wt-12-store-the-runs";
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch, worktree: "/wt/WT-12" }));
+    worktrees.present.mockResolvedValue(false);
+    worktrees.ensureWorktree.mockResolvedValue("/wt/WT-12-again");
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more change." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(worktrees.present).toHaveBeenCalledWith("/wt/WT-12");
+    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch, fetched: true });
+    // make worktree runs after the run is running, so that the sweep does not remove the worktree again.
+    const running = fake.runs.update.mock.calls.findIndex(([, set]) => (set as { status?: string }).status === "running");
+    expect(fake.runs.update.mock.invocationCallOrder[running]).toBeLessThan(worktrees.ensureWorktree.mock.invocationCallOrder[0]!);
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { worktree: "/wt/WT-12-again" });
+    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/wt/WT-12-again" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.cwd).toBe("/wt/WT-12-again");
+    expect(logs).toContain("run run1: /wt/WT-12 was gone, make worktree made /wt/WT-12-again");
+  });
+
+  it("resumes in the worktree of the run with no make worktree when the worktree is there", async () => {
+    const { fake, runner, calls, worktrees } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt/WT-12" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(worktrees.present).toHaveBeenCalledWith("/wt/WT-12");
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(calls[0]!.options.cwd).toBe("/wt/WT-12");
+  });
+
   it("gives a chat message to the agent when the turn ends", async () => {
     const gate = deferred();
     let turns = 0;

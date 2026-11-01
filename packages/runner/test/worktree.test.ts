@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -161,6 +161,23 @@ describe("ensureWorktree", () => {
     await removal;
     await ensured;
     expect(make).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads present after the end of an exclusive call: a removal that runs ends first", async () => {
+    const { repo, worktrees } = setup();
+    const dir = join(repo, ".worktrees", "wt-12");
+    mkdirSync(dir, { recursive: true });
+    let end!: () => void;
+    const removal = worktrees.exclusive(
+      () => new Promise<void>((resolve) => (end = () => (rmSync(dir, { recursive: true }), resolve()))),
+    );
+    const present = worktrees.present(dir);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    end();
+    await removal;
+    expect(await present).toBe(false);
+    mkdirSync(dir);
+    expect(await worktrees.present(dir)).toBe(true);
   });
 
   it("reports the stderr of a failed make", async () => {

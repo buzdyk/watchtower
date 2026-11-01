@@ -36,6 +36,7 @@ function setup(round: ReplyRound = replyRound(), shared?: ReturnType<typeof fake
     yield result();
   });
   const logs: string[] = [];
+  const worktrees = fakeWorktrees(WORKTREE);
   const runner = createRunner({
     lease: TEST_LEASE,
     client,
@@ -43,7 +44,7 @@ function setup(round: ReplyRound = replyRound(), shared?: ReturnType<typeof fake
     toolset: q.toolset,
     linear: fakeLinear(),
     github,
-    worktrees: fakeWorktrees(WORKTREE),
+    worktrees,
     log: (line) => logs.push(line),
   });
   async function poll(): Promise<void> {
@@ -51,7 +52,7 @@ function setup(round: ReplyRound = replyRound(), shared?: ReturnType<typeof fake
     await runner.poll();
     await runner.idle();
   }
-  return { fake, client, stored, github, runner, logs, calls: q.calls, poll };
+  return { fake, client, stored, github, worktrees, runner, logs, calls: q.calls, poll };
 }
 
 describe("send-replies", () => {
@@ -304,6 +305,47 @@ describe("send-replies", () => {
     github.head.mockResolvedValueOnce(round.pushSha).mockResolvedValue("e".repeat(40));
     await poll();
     expect(github.pushHead).toHaveBeenCalledExactlyOnceWith({ cwd: WORKTREE, branch: BRANCH, sha: round.pushSha });
+    await runner.stop();
+  });
+
+  it("makes the worktree again with make worktree before the send when the sweep removed it, and sends there", async () => {
+    const { fake, github, worktrees, runner, poll } = setup();
+    // The sweep removed the worktree of the done watch, and make worktree makes it at another path.
+    const made = "/repo/.worktrees/wt-12-again";
+    worktrees.present.mockResolvedValue(false);
+    worktrees.ensureWorktree.mockResolvedValue(made);
+    await poll();
+    expect(worktrees.present).toHaveBeenCalledWith(WORKTREE);
+    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch: BRANCH, fetched: true });
+    expect(worktrees.ensureWorktree.mock.invocationCallOrder[0]).toBeLessThan(github.prHead.mock.invocationCallOrder[0]!);
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { worktree: made });
+    expect(github.prHead).toHaveBeenCalledWith({ cwd: made, url: PR_URL });
+    expect(github.pushHead).toHaveBeenCalledWith({ cwd: made, branch: BRANCH, sha: PUSH_SHA });
+    expect(github.replyToThread).toHaveBeenCalledWith({ cwd: made, threadId: "PRRT_1", body: "Fixed in 1." });
+    await runner.stop();
+  });
+
+  it("fails the round and posts nothing when make worktree fails for a worktree that the sweep removed", async () => {
+    const { fake, github, worktrees, runner, poll } = setup();
+    worktrees.present.mockResolvedValue(false);
+    worktrees.ensureWorktree.mockRejectedValue(new Error("make worktree NAME=wt-12 failed: boom"));
+    await poll();
+    expect(github.prHead).not.toHaveBeenCalled();
+    expect(github.replyToThread).not.toHaveBeenCalled();
+    expect(fake.replyRounds.finish).toHaveBeenCalledExactlyOnceWith("rr1", {
+      wakeupId: "wk1",
+      status: "failed",
+      error: "make worktree NAME=wt-12 failed: boom",
+      posted: [],
+    });
+    await runner.stop();
+  });
+
+  it("does not run make worktree before the send when the worktree is there", async () => {
+    const { worktrees, runner, poll } = setup();
+    await poll();
+    expect(worktrees.present).toHaveBeenCalledWith(WORKTREE);
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
     await runner.stop();
   });
 
