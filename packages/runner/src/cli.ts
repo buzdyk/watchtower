@@ -11,7 +11,7 @@ import { jevFromEnv } from "./jev.ts";
 import { createLinear } from "./linear.ts";
 import { createOps, spawnExec } from "./ops.ts";
 import { createRunner, serveUntilStop } from "./runner.ts";
-import { createStackSweep, stackCleanupOn } from "./stacks.ts";
+import { stackSweepFromEnv } from "./stacks.ts";
 import { createSupervisor, patientClient, stopOnSignals } from "./supervisor.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
@@ -87,6 +87,9 @@ async function serve(): Promise<void> {
     repo,
     base: process.env.WATCHTOWER_BASE_REF || "origin/main",
   });
+  // The sweep never stops the stack of the main checkout, or the stack of this cli, whose api the runner uses.
+  // Its make down runs in a slot of the queue of make worktree.
+  const stacks = stackSweepFromEnv({ repo, checkout: cliCheckout(), client, serial: worktrees.serial });
   const runner = createRunner({
     client,
     query,
@@ -98,10 +101,8 @@ async function serve(): Promise<void> {
     checkout: createCheckout({ repo, base: prBase }),
     // make prune runs in the checkout of this cli, as the ops commands of the supervisor do.
     disk: createDisk({ minFree, pruneCwd: cliCheckout() }),
-    // The sweep never stops the stack of the main checkout, or the stack of this cli, whose api the runner uses.
-    ...(stackCleanupOn(process.env) && {
-      stacks: createStackSweep({ repo, keep: [repo, cliCheckout()], client, removal: worktrees.removal }),
-    }),
+    // Only the primary runner sweeps, and WATCHTOWER_STACK_CLEANUP=0 turns the sweep off.
+    ...(stacks && { stacks }),
     maxRuns,
     mergeMain: config.mergeMain,
     handoffAfterDev: config.handoffAfterDev,

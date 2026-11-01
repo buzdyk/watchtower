@@ -11,6 +11,7 @@ import { LinearLastingError } from "../src/linear.ts";
 import { RESTART_PROMPT, USAGE_LIMIT_PROMPT } from "../src/prompts.ts";
 import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps, STOP_ACK_TIMEOUT_MS } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
+import { createWorktrees, type ExecFn } from "../src/worktree.ts";
 import {
   assistant,
   deferred,
@@ -2652,6 +2653,64 @@ describe("restarts", () => {
     ]);
     expect(pending).toEqual([]);
     expect(current).toMatchObject({ status: "done", error: null });
+  });
+
+  it("resumes a run in its worktree after the slot of the sweep that runs in the queue of make worktree", async () => {
+    let current = stored({ kind: "implementation", status: "interrupted", error: STOPPED, branch: "b", worktree: "/wt" });
+    // A slot of the sweep runs: it read the runs before the resume, and its make down waits for endDown.
+    let endDown!: () => void;
+    let slot: Promise<void> | undefined = new Promise<void>((r) => (endDown = r));
+    const { fake, runner, calls } = setup(
+      async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+      60_000,
+      {},
+      { stacks: { sweep: async () => {}, stop: () => {}, slot: () => slot }, worktrees: fakeWorktrees("/wt") },
+    );
+    fake.runs.get.mockImplementation(async () => current);
+    fake.runs.update.mockImplementation(async (_id: string, input: unknown) => (current = { ...current, ...(input as object) }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wr", reason: "runner-restarted", refId: "run1" })]);
+    await runner.poll();
+    await vi.waitFor(() => expect(current.status).toBe("running"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls).toHaveLength(0);
+    endDown();
+    slot = undefined;
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("resumes a run in its worktree while a make worktree of another issue runs", async () => {
+    let current = stored({ kind: "implementation", status: "interrupted", error: STOPPED, branch: "b", worktree: "/repo/.worktrees/wt-1" });
+    // The real queue of make worktree. The make worktree of WT-2 holds it until release.
+    let release!: () => void;
+    const make = vi.fn<ExecFn>(async () => {
+      await new Promise<void>((r) => (release = r));
+      return { stdout: "WORKTREE=/repo/.worktrees/wt-2\n", stderr: "" };
+    });
+    const worktrees = createWorktrees({ repo: "/repo", base: "origin/main", exec: make, exists: () => true, log: () => {} });
+    const making = worktrees.ensureWorktree({ key: "WT-2", branch: "b2" });
+    await vi.waitFor(() => expect(make).toHaveBeenCalled());
+    // No slot of the sweep runs.
+    const { fake, runner, calls } = setup(
+      async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+      60_000,
+      {},
+      { stacks: { sweep: async () => {}, stop: () => {}, slot: () => undefined }, worktrees },
+    );
+    fake.runs.get.mockImplementation(async () => current);
+    fake.runs.update.mockImplementation(async (_id: string, input: unknown) => (current = { ...current, ...(input as object) }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wr", reason: "runner-restarted", refId: "run1" })]);
+    await runner.poll();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    release();
+    await making;
+    await runner.idle();
   });
 
   it("interrupts a running run of no process here whose last heartbeat, else its claim, is older than 3 heartbeats", async () => {

@@ -150,55 +150,26 @@ describe("ensureWorktree", () => {
     expect(paths).toEqual([join(repo, ".worktrees", "wt-12"), join(repo, ".worktrees", "wt-12")]);
   });
 
-  it("runs make worktree after the end of a removal, as the removal of the sweep", async () => {
-    const { repo, make, worktrees } = setup();
+  it("runs make worktree after the end of a slot of serial, as the slot of the sweep", async () => {
+    const { make, worktrees } = setup();
     let end!: () => void;
-    const removal = worktrees.removal(join(repo, ".worktrees", "wt-12"), () => new Promise<void>((resolve) => (end = resolve)));
+    const slot = worktrees.serial(() => new Promise<void>((resolve) => (end = resolve)));
     const ensured = worktrees.ensureWorktree({ key: "WT-12", branch: "b" });
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(make).not.toHaveBeenCalled();
     end();
-    await removal;
+    await slot;
     await ensured;
     expect(make).toHaveBeenCalledTimes(1);
   });
 
-  it("present waits for a removal that runs", async () => {
+  it("present does not wait for a slot of serial: a resume waits for the slot of the sweep before present", async () => {
     const { repo, worktrees } = setup();
     const dir = join(repo, ".worktrees", "wt-12");
     mkdirSync(dir, { recursive: true });
-    let end!: () => void;
-    const removal = worktrees.removal(
-      dir,
-      () => new Promise<void>((resolve) => (end = () => (rmSync(dir, { recursive: true }), resolve()))),
-    );
-    const present = worktrees.present(`${dir}/`);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    end();
-    await removal;
-    expect(await present).toBe(false);
-    mkdirSync(dir);
-    expect(await worktrees.present(dir)).toBe(true);
-  });
-
-  it("present waits for a removal that waits in the queue behind a make worktree", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
-    const make = fakeMake(repo);
-    let release!: () => void;
-    const exec = vi.fn<ExecFn>(async (file, args, options) => {
-      await new Promise<void>((resolve) => (release = resolve));
-      return make(file, args, options);
-    });
-    const worktrees = createWorktrees({ repo, base: "origin/main", exec });
-    const dir = join(repo, ".worktrees", "wt-12");
-    mkdirSync(dir, { recursive: true });
-    const ensured = worktrees.ensureWorktree({ key: "WT-13", branch: "b" });
-    const removal = worktrees.removal(dir, async () => rmSync(dir, { recursive: true }));
-    const present = worktrees.present(dir);
-    await vi.waitFor(() => expect(exec).toHaveBeenCalled());
-    release();
-    await Promise.all([ensured, removal]);
-    expect(await present).toBe(false);
+    void worktrees.serial(() => new Promise<void>(() => {}));
+    const timeout = new Promise((resolve) => setTimeout(() => resolve("waits"), 200));
+    expect(await Promise.race([worktrees.present(dir), timeout])).toBe(true);
   });
 
   it("present resolves while a make worktree of another key is still running", async () => {

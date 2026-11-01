@@ -125,7 +125,8 @@ export type RunnerDeps = {
   // errors reports at once.
   diskReportMs?: number;
   // Stops the stack of each worktree of a done watch, and each orphan stack (WT-634). Without it, the runner
-  // stops no stack.
+  // stops no stack. Its make down runs in a slot of the queue of worktrees.serial: a resume in a worktree waits
+  // for the slot of the sweep that runs, not for a make worktree.
   stacks?: StackSweepPort;
   // The least time between two sweeps of the stacks. The first tick sweeps.
   stackSweepMs?: number;
@@ -1303,7 +1304,8 @@ export function createRunner({
       if (wakeup.reason === "chat-reply" && draftRun) {
         ({ prompt, afterTurn } = await withChangedIssues(r.issue!, r.id, prompt));
       }
-      // The run is running now, so the sweep does not remove its worktree from here on.
+      // The run is running now. liveWorktree waits for the slot of the sweep that runs, and makes the worktree again
+      // when the sweep removed it (WT-635).
       const worktree = r.worktree ? await liveWorktree(r, r.worktree) : null;
       const cwd = worktree ?? worktrees.root;
       // The agent has no GitHub token (ADR 0012), so the runner fetches origin before each resume of an implementation
@@ -2557,11 +2559,17 @@ export function createRunner({
 
   // The worktree of a run that resumes or sends a reply round. The sweep removes the worktree of a done watch (WT-635),
   // and the user can reopen the watch after that. Then make worktree makes it again from the branch, and the run gets
-  // the new path. The check waits for a removal and a make worktree of that worktree, not for a make worktree of
-  // other worktrees.
+  // the new path, which is the same path when make worktree finds no other worktree of the branch. The check waits for
+  // the slot of the sweep that runs and for a make worktree of that worktree, not for a make worktree of other
+  // worktrees.
   // make worktree makes a worktree only in .worktrees/ of the repo of the runner. A gone worktree in another directory
   // is of another repo, for example before a change of WATCHTOWER_REPO: the call fails, and makes no worktree.
   async function liveWorktree(r: Run, worktree: string): Promise<string> {
+    // A slot of the sweep that starts later reads the run as running, or its watch as open, and runs no make down and
+    // no removal in the worktree. A slot that runs now can have read the runs before that change: the call waits for
+    // the end of that slot only, not for a make worktree of another worktree in the queue.
+    const slot = stacks?.slot();
+    if (slot) await slot;
     if (!r.issue || !r.branch || (await worktrees.present(worktree))) return worktree;
     // The real paths, because git gives the path in the target when .worktrees is a symlink. The path of the repo can
     // have a symlink also when .worktrees is not there, so the check compares the parent of .worktrees too.
@@ -2593,6 +2601,7 @@ export function createRunner({
       log(`make worktree NAME=${input.key.toLowerCase()}: WARN: git fetch origin failed: ${fetchError}`);
     }
     try {
+      // make worktree waits for the slot of the sweep that runs. A later slot reads this claimed run.
       return await worktrees.ensureWorktree({ ...input, fetched: true });
     } catch (err) {
       if (fetchError === undefined) throw err;
