@@ -2549,6 +2549,32 @@ describe("restarts", () => {
     expect(current).toMatchObject({ status: "done", error: null });
   });
 
+  it("resumes a run in its worktree after the make down of the sweep there", async () => {
+    let current = stored({ kind: "implementation", status: "interrupted", error: STOPPED, branch: "b", worktree: "/wt" });
+    let endDown!: () => void;
+    const down = new Promise<void>((r) => (endDown = r));
+    const wait = vi.fn((dir: string) => (dir === "/wt" ? down : Promise.resolve()));
+    const { fake, runner, calls } = setup(
+      async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+      60_000,
+      {},
+      { stacks: { sweep: async () => {}, wait, stop: () => {} } },
+    );
+    fake.runs.get.mockImplementation(async () => current);
+    fake.runs.update.mockImplementation(async (_id: string, input: unknown) => (current = { ...current, ...(input as object) }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wr", reason: "runner-restarted", refId: "run1" })]);
+    await runner.poll();
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledWith("/wt"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls).toHaveLength(0);
+    endDown();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+  });
+
   it("interrupts a running run of no process here whose last heartbeat, else its claim, is older than 3 heartbeats", async () => {
     const { fake, runner, clock } = setup(async function* () {
       yield result();

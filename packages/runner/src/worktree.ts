@@ -30,6 +30,11 @@ function reportedPath(stdout: string): string | undefined {
   return lines?.at(-1)?.slice("WORKTREE=".length).trim();
 }
 
+// The name of the directory in .worktrees/ of the worktree of an issue: WT-5 gives wt-5.
+export function worktreeName(key: string): string {
+  return key.toLowerCase();
+}
+
 // The main checkout, also when the runner runs from a worktree.
 export async function repoRoot(
   exec: ExecFn = execFileAsync,
@@ -87,7 +92,7 @@ export function createWorktrees({
   return {
     root: repo,
     ensureWorktree({ key, branch, base: from = base, fetched = false }) {
-      const name = key.toLowerCase();
+      const name = worktreeName(key);
       const path = join(repo, ".worktrees", name);
       const next = queue.then(() => runMake(name, path, branch, from, fetched));
       queue = next.catch(() => {});
