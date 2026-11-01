@@ -32,7 +32,7 @@ function setup(name = "wt-1", link?: string) {
   const repo = join(dir, "repo");
   git(dir, "init", "--quiet", "--bare", "--initial-branch=main", origin);
   git(dir, "clone", "--quiet", origin, repo);
-  writeFileSync(join(repo, ".gitignore"), "/.worktrees/\n.env\n.data/\nnode_modules/\n");
+  writeFileSync(join(repo, ".gitignore"), "/.worktrees\n.env\n.data/\nnode_modules/\n");
   writeFileSync(join(repo, "Makefile"), `worktree:\n\t${SCRIPT}\ndown:\n\ttrue\n`);
   writeFileSync(join(repo, "README.md"), "first\n");
   git(repo, "add", ".");
@@ -257,6 +257,33 @@ describe("scripts/worktree and the trash", () => {
     expect(avoid).not.toContain("42221");
     expect(avoid).not.toContain("42222");
   }, 60_000);
+
+  it("takes the ports of a .env in a worktree when .worktrees is a symlink", () => {
+    const { path, repo } = setup("wt-1", mkdtempSync(join(tmpdir(), "runner-removal-link-")));
+    writeFileSync(join(path, ".env"), "WATCHTOWER_API_PORT=43331\nWATCHTOWER_WEB_PORT=43332\n");
+    const bin = mkdtempSync(join(tmpdir(), "runner-node-"));
+    const log = join(bin, "avoid.log");
+    const node = execFileSync("sh", ["-c", "command -v node"], { encoding: "utf8" }).trim();
+    writeFileSync(
+      join(bin, "node"),
+      `#!/usr/bin/env bash\nif [[ "$1" == -e ]]; then printf '%s\\n' "\${@:3}" >> ${log}; fi\nexec ${node} "$@"\n`,
+      { mode: 0o755 },
+    );
+    const result = make(repo, { NAME: "wt-2", PATH: `${bin}:${process.env.PATH}` });
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(log, "utf8").split("\n")).toEqual(expect.arrayContaining(["43331", "43332"]));
+  }, 60_000);
+});
+
+describe("the .gitignore of the repo", () => {
+  it("ignores .worktrees when it is a symlink to another directory", () => {
+    const dir = mkdtempSync(join(tmpdir(), "runner-ignore-"));
+    const repo = join(dir, "repo");
+    git(dir, "init", "--quiet", repo);
+    writeFileSync(join(repo, ".gitignore"), readFileSync(resolve(import.meta.dirname, "../../../.gitignore"), "utf8"));
+    symlinkSync(mkdtempSync(join(tmpdir(), "runner-ignore-link-")), join(repo, ".worktrees"));
+    expect(git(repo, "status", "--porcelain", "--untracked-files=all")).toBe("?? .gitignore");
+  });
 });
 
 const STATUS = "git status --porcelain --untracked-files=all --ignore-submodules=none";
