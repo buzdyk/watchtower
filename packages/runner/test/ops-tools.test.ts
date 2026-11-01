@@ -693,6 +693,33 @@ describe("a release", () => {
     expect(tools.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: "op_health", prs: [] });
   });
 
+  it("refuses failed after each step exited 0 until op_health ran, and after a healthy op_health", async () => {
+    const services = HEALTHY.map((x) => (x.name === "watchtower-api" ? { ...x, state: "exited", health: null } : x));
+    const { call, exec, tools } = await opsSetup("release", { services });
+    await call(OP_EXECUTE);
+    expect(await call(OP_FINISH, { status: "failed", summary: "Failed." })).toMatchObject({
+      error: true,
+      text: "Each step exited 0. Call op_health before failed: a failed release after the steps needs a health that is not healthy.",
+    });
+    expect(tools.finished()).toBeNull();
+    await call(OP_HEALTH);
+    expect((await call(OP_FINISH, { status: "failed", summary: "The api is down." })).error).toBe(false);
+    expect(tools.finished()!.release).toMatchObject({ failedStep: "op_health" });
+    expect(exec.lines()).toContain("make up");
+  });
+
+  it("refuses failed after a healthy op_health, and says to finish done", async () => {
+    const { call, tools } = await opsSetup("release");
+    await call(OP_EXECUTE);
+    await call(OP_HEALTH);
+    expect(await call(OP_FINISH, { status: "failed", summary: "Failed." })).toMatchObject({
+      error: true,
+      text: "Each step exited 0 and op_health is healthy, so the release is done. Call op_finish with status done.",
+    });
+    expect((await call(OP_FINISH, { status: "done", summary: "Released." })).error).toBe(false);
+    expect(tools.finished()!.release).toMatchObject({ status: "done", failedStep: null });
+  });
+
   it("after the follow-up runner, is healthy only with a new runner lease", async () => {
     const { call, lease, clock, cwd } = await since(["packages/runner/src/ops.ts"]);
     await mkdir(join(cwd, ".data"));
@@ -733,6 +760,12 @@ describe("a release", () => {
     const before = exec.lines().length;
     expect((await callTool(after, OP_EXECUTE)).error).toBe(true);
     expect(exec.lines().slice(before).filter((l) => !isRead(l))).toEqual([]);
+    // The steps have no result in the new toolset, so done is refused.
+    expect(await callTool(after, OP_FINISH, { status: "done", summary: "Released." })).toMatchObject({
+      error: true,
+      text: "done needs a result of op_execute in this turn. Call op_finish with status failed and the reason.",
+    });
+    expect(after.finished()).toBeNull();
     await callTool(after, OP_FINISH, { status: "failed", summary: "The supervisor stopped during the release." });
     expect(after.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: null, prs: [] });
   });

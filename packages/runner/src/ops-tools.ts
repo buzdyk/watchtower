@@ -330,6 +330,12 @@ export function createOpsTools({
           return refuse(lastHealth ? `done needs a healthy op_health. ${lastHealth.problem} Use status failed.` : "Call op_health before done.");
         }
       }
+      // A release after each step exited 0 fails only on a health that op_health read and that is not healthy: the
+      // report then names op_health as the failed step.
+      if (status === "failed" && action === "release" && executed?.exitCode === 0) {
+        if (!lastHealth) return refuse("Each step exited 0. Call op_health before failed: a failed release after the steps needs a health that is not healthy.");
+        if (lastHealth.healthy === true) return refuse("Each step exited 0 and op_health is healthy, so the release is done. Call op_finish with status done.");
+      }
       // Only a pull names a follow-up, from the files of its fast-forward (ADR 0017, ADR 0023).
       const followUp = finishFollowUp();
       const release = action === "release" ? await releaseEnd(status) : undefined;
