@@ -1,0 +1,120 @@
+import { ApiRequestError, createClient } from "@watchtower/contract";
+import { describe, expect, it, vi } from "vitest";
+import { createToolset, LIVE_GET_MAX } from "../src/tools.ts";
+import { fakeClient } from "./fakes.ts";
+
+function setup(kind: Parameters<typeof createToolset>[0]["kind"], issue: string | null = "WT-12") {
+  const { fake, client } = fakeClient();
+  const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue, kind });
+  const find = (name: string) => toolset.tools.find((t) => t.name === name);
+  const call = (name: string, args: Record<string, unknown>, extra: unknown = {}) => find(name)!.handler(args, extra);
+  const json = (res: Awaited<ReturnType<typeof call>>) => JSON.parse((res.content[0] as { text: string }).text);
+  return { fake, toolset, find, call, json };
+}
+
+// ADR 0024: an agent records a check that needs main with record_check, and a check run gives its results.
+describe("record_check", () => {
+  it.each(["implementation", "scoping", "handoff", "merge", "answer", null] as const)(
+    "is a tool of a %s run, and records a waiting check with the run ID and the tool call ID of the runner",
+    async (kind) => {
+      const { fake, find, call, json } = setup(kind);
+      expect(Object.keys(find("record_check")!.inputSchema)).toEqual(["title", "body"]);
+      const res = await call(
+        "record_check",
+        { title: "The Asks page lists the asks", body: "GET /asks gives 200.", runId: "evil", toolCallId: "evil" },
+        { _meta: { "claudecode/toolUseId": "toolu_3" } },
+      );
+      expect(res.isError).toBeUndefined();
+      expect(fake.checks.record).toHaveBeenCalledWith({
+        runId: "run1",
+        title: "The Asks page lists the asks",
+        body: "GET /asks gives 200.",
+        toolCallId: "toolu_3",
+      });
+      expect(json(res)).toEqual({ checkId: "c1", status: "waiting" });
+    },
+  );
+
+  it("does not pause the run, and refuses a check with no body without a request", async () => {
+    const { fake, toolset, call } = setup("implementation");
+    const res = await call("record_check", { title: "A check", body: " " });
+    expect(res.isError).toBe(true);
+    expect(fake.checks.record).not.toHaveBeenCalled();
+    expect(toolset.asked()).toBe(false);
+  });
+
+  it("is not a tool of a chat", () => {
+    const { find } = setup("chat", null);
+    expect(find("record_check")).toBeUndefined();
+    expect(find("record_check_result")).toBeUndefined();
+    expect(find("record_ask")).toBeDefined();
+  });
+
+  it("gives a 409 of the api back to the agent as a tool error", async () => {
+    const { fake, call } = setup("implementation");
+    fake.checks.record.mockRejectedValueOnce(new ApiRequestError(409, { error: "the watch is done" }));
+    const res = await call("record_check", { title: "A check", body: "GET /asks gives 200." });
+    expect(res.isError).toBe(true);
+    expect((res.content[0] as { text: string }).text).toContain("the watch is done");
+  });
+});
+
+describe("the tools of a check run", () => {
+  it("are only ask_question, record_extraction, record_ask, record_check_result and live_get", () => {
+    const { toolset } = setup("check", null);
+    expect(toolset.tools.map((t) => t.name)).toEqual(["ask_question", "record_extraction", "record_ask", "record_check_result", "live_get"]);
+  });
+
+  it.each(["passed", "failed", "needs-user"] as const)("record_check_result sends %s with the run ID of the runner", async (result) => {
+    const { fake, find, call, json } = setup("check", null);
+    expect(Object.keys(find("record_check_result")!.inputSchema)).toEqual(["checkId", "result", "body"]);
+    const res = await call("record_check_result", { checkId: "c1", result, body: "GET /asks gave 200.", runId: "evil" });
+    expect(res.isError).toBeUndefined();
+    expect(fake.checks.result).toHaveBeenCalledWith("c1", { runId: "run1", result, body: "GET /asks gave 200." });
+    expect(json(res)).toEqual({ checkId: "c1", status: result });
+  });
+
+  it("record_check_result refuses another result without a request, and gives the 409 of a second result back", async () => {
+    const { fake, call } = setup("check", null);
+    expect((await call("record_check_result", { checkId: "c1", result: "skipped", body: "x" })).isError).toBe(true);
+    expect(fake.checks.result).not.toHaveBeenCalled();
+    fake.checks.result.mockRejectedValueOnce(new ApiRequestError(409, { error: "the check is already passed" }));
+    const res = await call("record_check_result", { checkId: "c1", result: "failed", body: "No." });
+    expect(res.isError).toBe(true);
+    expect((res.content[0] as { text: string }).text).toContain("the check is already passed");
+  });
+
+  it("live_get sends a GET on the path to the api, and gives the body", async () => {
+    const { fake, call, json } = setup("check", null);
+    fake.live.get.mockResolvedValueOnce([{ id: "r1" }]);
+    const res = await call("live_get", { path: "/releases" });
+    expect(res.isError).toBeUndefined();
+    expect(fake.live.get).toHaveBeenCalledWith("/releases");
+    expect(json(res)).toEqual([{ id: "r1" }]);
+  });
+
+  it("live_get refuses a path that is not a path of the api, without a request", async () => {
+    const { fake, call } = setup("check", null);
+    for (const path of ["releases", "//evil.example/x", "https://evil.example/x", "@evil.example/x"]) {
+      expect((await call("live_get", { path })).isError, path).toBe(true);
+    }
+    expect(fake.live.get).not.toHaveBeenCalled();
+  });
+
+  it("live_get cuts a long body", async () => {
+    const { fake, call } = setup("check", null);
+    fake.live.get.mockResolvedValueOnce({ text: "x".repeat(LIVE_GET_MAX * 2) });
+    const text = JSON.parse(((await call("live_get", { path: "/asks" })).content[0] as { text: string }).text) as string;
+    expect(text.length).toBeLessThan(LIVE_GET_MAX + 100);
+    expect(text).toContain(`[cut at ${LIVE_GET_MAX} characters]`);
+  });
+
+  it("the client sends live.get as a GET with the token on the api, and refuses a path that leaves it", async () => {
+    const fetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const client = createClient({ baseUrl: "http://api.test/", token: "t", fetch: fetch as typeof globalThis.fetch });
+    expect(await client.live.get("/health")).toEqual({ ok: true });
+    expect(fetch).toHaveBeenCalledWith("http://api.test/health", expect.objectContaining({ method: "GET", headers: { authorization: "Bearer t" } }));
+    expect(() => client.live.get("//evil.example")).toThrow("not a path of the api");
+    expect(() => client.live.get("@evil.example/x")).toThrow("not a path of the api");
+  });
+});

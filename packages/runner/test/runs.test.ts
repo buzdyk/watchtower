@@ -15,6 +15,7 @@ import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import type { ExecFn } from "../src/worktree.ts";
 import {
   assistant,
+  check as checkOf,
   deferred,
   draft,
   extraction,
@@ -6566,5 +6567,91 @@ describe("serve on the changes of the store", () => {
     await stream.open;
     await vi.waitFor(() => expect(fake.runs.claim.mock.calls.length).toBeGreaterThanOrEqual(3));
     await end();
+  });
+});
+
+// A check run: the api makes it when a release with the PR of a waiting check is live. It does the checks of the
+// release in the primary checkout, and only reads (ADR 0024).
+describe("check runs", () => {
+  const append = (options: Options) => (options.systemPrompt as { append: string }).append;
+  const checkRun = (over: Partial<Run> = {}) => run({ id: "cr1", watchId: "wc1", issue: null, kind: "check", prompt: "", ...over });
+  const env = { GH_TOKEN: "gh-secret-123", LINEAR_TOKEN: "lin-secret", WATCHTOWER_TOKEN: "wt-secret", PATH: "/bin" };
+  const PR = "https://github.com/buzdyk/watchtower/pull/7";
+  const passAll: Script = async function* ({ call }) {
+    yield init("sdk-1");
+    await call("record_check_result", { checkId: "c1", result: "passed", body: "GET /asks gave 200." });
+    yield result();
+  };
+  // The check run has one check of watch w1 with PR 7, and release rel1 with MAIN_SHA.
+  const withChecks = (fake: ReturnType<typeof setup>["fake"]) => {
+    fake.watches.checks.mockResolvedValue([checkOf({ id: "c1", watchId: "w1", status: "running", releaseId: "rel1", checkRunId: "cr1" })]);
+    fake.watches.get.mockImplementation(async (id: string) => watchWithRuns({ id, prUrl: id === "w1" ? PR : null }));
+  };
+
+  it("updates the checkout, then works in the repo root on a prompt with the release sha and each check, and ends done", async () => {
+    const checkout = fakeCheckout();
+    const { fake, runner, calls, linear, worktrees, runUpdates } = setup({ queue: [checkRun()], checkout, env, script: passAll });
+    withChecks(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(checkout.update).toHaveBeenCalledTimes(1);
+    expect(linear.getIssue).not.toHaveBeenCalled();
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(fake.watches.checks).toHaveBeenCalledWith("wc1");
+    expect(fake.releases.get).toHaveBeenCalledWith("rel1");
+    const { prompt, options } = calls[0]!;
+    expect(options.cwd).toBe("/repo");
+    expect(prompt).toContain(`Do the release checks of release ${MAIN_SHA}.`);
+    expect(prompt).toContain("## The Asks page lists the asks");
+    expect(prompt).toContain("Check ID: c1");
+    expect(prompt).toContain(`PR: ${PR}`);
+    expect(prompt).toContain("GET /asks gives 200.");
+    expect(fake.checks.result).toHaveBeenCalledWith("c1", { runId: "cr1", result: "passed", body: "GET /asks gave 200." });
+    expect(runUpdates()).toEqual([
+      ["cr1", { worktree: null, branch: null }],
+      ["cr1", { sdkSessionId: "sdk-1" }],
+      ["cr1", { status: "done", runner: RUNNER_ID }],
+    ]);
+  });
+
+  it("gives the session only Read, Glob and Grep, the check tools, no token, and the check lines", async () => {
+    const { fake, runner, calls } = setup({ queue: [checkRun()], env, script: passAll });
+    withChecks(fake);
+    await runner.claim();
+    await runner.idle();
+    const { options } = calls[0]!;
+    expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
+    expect(options.disallowedTools).toEqual(["Agent", "Bash", "Edit", "Write", "NotebookEdit"]);
+    expect(options.permissionMode).toBeUndefined();
+    expect(options.strictMcpConfig).toBe(true);
+    expect(options.allowedTools).toEqual([
+      "Read",
+      "Glob",
+      "Grep",
+      ...["ask_question", "record_extraction", "record_ask", "record_check_result", "live_get"].map((t) => `mcp__watchtower__${t}`),
+    ]);
+    expect(options.env).not.toHaveProperty("GH_TOKEN");
+    expect(options.env).not.toHaveProperty("LINEAR_TOKEN");
+    expect(options.env).not.toHaveProperty("WATCHTOWER_TOKEN");
+    expect(append(options)).toContain("This is a check run.");
+    expect(append(options)).toContain("Call record_check_result once for each check");
+    expect(append(options)).not.toContain("call record_check with");
+    expect(append(options)).not.toContain("record_decision");
+  });
+
+  it("fails a check run with no checks, and starts no agent", async () => {
+    const { runner, calls, runUpdates } = setup({ queue: [checkRun()], env, script: passAll });
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toEqual([]);
+    expect(runUpdates().at(-1)).toEqual(["cr1", { status: "failed", error: "The check run has no checks.", runner: RUNNER_ID }]);
+  });
+
+  it("tells the other runs to call record_check, not record_ask, for a check that needs main", async () => {
+    const { runner, calls } = setup({ env });
+    await runner.claim();
+    await runner.idle();
+    expect(append(calls[0]!.options)).toContain("When a check can be done only after the change is on main and live, call record_check");
+    expect(append(calls[0]!.options)).toContain("Do not call record_ask for it");
   });
 });
