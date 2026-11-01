@@ -453,7 +453,6 @@ a {
   margin-bottom: var(--space-4);
 }
 
-/* The releases of the Ops page come after the cards, with space between. */
 .ops-releases {
   margin-top: var(--space-5);
 }

@@ -18,7 +18,6 @@ export const OPS_ACTIONS: Record<OpsAction, string> = {
   release: "Release",
 };
 
-// The order of the cards.
 const CARDS: OpsAction[] = ["runner", "pull", "up", "release"];
 
 // The list shows the newest releases, up to this number.
@@ -38,8 +37,9 @@ const pendingFollowUp = (state: OpsState, run: Run | null): OpsAction | null => 
   return later && Date.parse(later.createdAt) > Date.parse(run.createdAt) ? null : followUp;
 };
 
-// The four fixed ops actions (ADR 0017, ADR 0023), and the list of the releases. Each button starts an ops run, which the supervisor runs. The buttons are
-// disabled when the supervisor has no current report, and while an op is active.
+// The four fixed ops actions (ADR 0017, ADR 0023), and the list of the releases. Each button starts an ops run,
+// which the supervisor runs. The buttons are disabled when the supervisor has no current report, and while an op
+// is active.
 export function OpsPage() {
   const client = useClient();
   const state = useLive(() => client.ops.get(), topicsOf("ops"));
@@ -151,7 +151,7 @@ export function OpsPage() {
   );
 }
 
-// The releases, newest first (ADR 0023): which sha is live, and the PRs that each release brought.
+// The releases, newest first (ADR 0023), with the SHA and the PRs of each.
 function Releases({ releases, loading, error }: { releases?: Release[]; loading: boolean; error?: Error }) {
   const id = useId();
   return (
