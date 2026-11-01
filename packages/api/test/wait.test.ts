@@ -134,6 +134,21 @@ describe("the wait for the store at the start of the api", () => {
     }
   });
 
+  it("ends by the deadline when the startup of a try completes late and the query gets no answer", async () => {
+    // The startup completes 350 ms after the connection, a little before the try timeout of 400 ms ends.
+    const { server, port, connects } = await fakePg({ startupOkAfterMs: 350 });
+    const started = Date.now();
+    try {
+      await expect(
+        waitForStore(`postgres://x:y@127.0.0.1:${port}/x`, { timeoutMs: 1_200, intervalMs: 50, tryTimeoutMs: 400, log: () => {} }),
+      ).rejects.toThrow(`store: postgres 127.0.0.1:${port}/x did not accept connections in 1.2 s`);
+      expect(Date.now() - started).toBeLessThan(1_300);
+      expect(connects()).toBeGreaterThanOrEqual(2);
+    } finally {
+      server.close();
+    }
+  });
+
   it("tries again on a real refused connection, then fails after the timeout", async () => {
     const lines: string[] = [];
     const started = Date.now();

@@ -38,13 +38,18 @@ export type WaitOptions = {
 };
 
 async function check(url: string, timeoutMs: number): Promise<void> {
-  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: timeoutMs, query_timeout: timeoutMs });
+  // The connect and the query share one end time, so the try ends in timeoutMs. The timeout of the query is the
+  // time that the connect leaves, and at least 1 ms, because pg reads 0 as no timeout.
+  const end = Date.now() + timeoutMs;
+  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: timeoutMs });
   // When the socket closes during the query, pg rejects the query and also emits 'error'. Without a listener,
   // the 'error' event stops the process.
   client.on("error", () => {});
   try {
     await client.connect();
-    await client.query("SELECT 1");
+    // pg reads query_timeout from the query config. The types of pg do not have the field.
+    const query: pg.QueryConfig & { query_timeout: number } = { text: "SELECT 1", query_timeout: Math.max(1, end - Date.now()) };
+    await client.query(query);
   } finally {
     await client.end().catch(() => {});
   }

@@ -21,7 +21,8 @@ const startupOk = Buffer.concat([
 // - "silent": it accepts the connection and never sends data.
 // - "closeOnQuery": it completes the startup, then closes the socket when the query arrives, as a database
 //   that stops during the query.
-export type FakePgMode = { code: string; message: string } | "silent" | "closeOnQuery";
+// - { startupOkAfterMs }: it completes the startup after `startupOkAfterMs`, then never answers the query.
+export type FakePgMode = { code: string; message: string } | { startupOkAfterMs: number } | "silent" | "closeOnQuery";
 
 // A TCP server on 127.0.0.1 that answers each connection as `mode` says. Settles to the server, its port on
 // 127.0.0.1 and the count of connections.
@@ -35,6 +36,14 @@ export async function fakePg(mode: FakePgMode): Promise<{ server: Server; port: 
       socket.once("data", () => {
         socket.write(startupOk);
         socket.once("data", () => socket.destroy());
+      });
+      return;
+    }
+    if ("startupOkAfterMs" in mode) {
+      const { startupOkAfterMs } = mode;
+      socket.once("data", () => {
+        const timer = setTimeout(() => socket.write(startupOk), startupOkAfterMs);
+        socket.once("close", () => clearTimeout(timer));
       });
       return;
     }
