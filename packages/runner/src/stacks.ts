@@ -93,11 +93,13 @@ export function createStackSweep({
   // The worktrees whose make down exited 0 and that the sweep removed, with the newest run then. A new run makes the
   // worktree due again.
   const down = new Map<string, string>();
-  // The worktrees that stay for work that is not pushed, after a make down for the newest run then. The next sweeps
-  // run only the checks there, and make down and the removal when the checks pass. So a stack that a person starts
-  // there runs on. A failed make down or a failed check is not in it: the next sweep tries all again.
+  // The worktrees that stay after a make down for the newest run then: for work that is not pushed, a lock, or a
+  // directory that is not a worktree. Only a person changes that. The next sweeps run only the checks there, and make
+  // down and the removal when the checks pass. So a stack that a person starts there runs on. A failed make down or a
+  // failed check is not in it: the next sweep tries all again. outside does not come here, because each directory of
+  // the sweep is in .worktrees/, but it holds too: only a person changes it.
   const held = new Map<string, string>();
-  const holds = (kept: Kept) => kept.reason === "changes" || kept.reason === "unpushed";
+  const holds = (kept: Kept) => kept.reason !== "failed";
   let sweeping: Promise<void> | undefined;
 
   function once(key: string, line: string): void {

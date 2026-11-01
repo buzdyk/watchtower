@@ -319,6 +319,26 @@ describe("createStackSweep", () => {
     expect(log.mock.calls.at(-1)).toEqual([`stacks: remove ${dir}: done`]);
   });
 
+  it.each([
+    ["locked", "it is a locked git worktree. Unlock it with git worktree unlock"],
+    ["not-a-worktree", "it is not a git worktree, git in it finds /repo. Remove it by hand"],
+  ])("a %s worktree gets one make down, and only the checks on the next sweep", async (reason, line) => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const results: Record<string, ExecResult> = {};
+    if (reason === "locked") await mkdir(join(dir, ".git", "locked"), { recursive: true });
+    else results[TOP] = { exitCode: 0, output: "/repo\n/repo/.git\n" };
+    const { exec, lines } = fakeExec(results);
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    await sweep.sweep();
+    expect(lines().filter((l) => l.startsWith("make down"))).toHaveLength(1);
+    expect(lines().filter((l) => l.startsWith(TOP))).toHaveLength(2);
+    expect(existsSync(dir)).toBe(true);
+    expect(log.mock.calls).toEqual([[`stacks: make down in ${dir} (project wt-wt-1): done`], [`stacks: ${dir} stays: ${line}`]]);
+  });
+
   it("runs make down and the checks again on the next sweep after a check fails", async () => {
     const repo = await repoWith(["wt-1"]);
     const dir = join(repo, ".worktrees", "wt-1");
