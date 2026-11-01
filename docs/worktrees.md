@@ -42,7 +42,7 @@ This applies in a worktree. A chat runs in the primary checkout of the runner an
 
 The runner removes the worktrees in `.worktrees/` of its target repo. When a watch is done, a sweep of the runner stops the stack and removes the worktree. A worktree with work that is not pushed stays, and the runner log gives the reason. See [ADR 0022](adrs/0022-the-runner-stops-the-stack-and-removes-the-worktree-of-a-done-watch.md).
 
-A person removes the worktrees in `.worktrees/` of the primary checkout:
+A person removes the worktrees in `.worktrees/` of the checkout that runs the runner:
 
 1. Run `make down` in the worktree.
 2. Run `git worktree remove --force .worktrees/<name>`, or `rm -rf .worktrees/<name>`.
