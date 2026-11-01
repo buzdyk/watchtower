@@ -2557,7 +2557,8 @@ export function createRunner({
 
   // The worktree of a run that resumes or sends a reply round. The sweep removes the worktree of a done watch (WT-635),
   // and the user can reopen the watch after that. Then make worktree makes it again from the branch, and the run gets
-  // the new path. The check waits for a removal of the worktree that runs, not for the make worktree of other runs.
+  // the new path. The check waits for a removal and a make worktree of that worktree, not for a make worktree of
+  // other worktrees.
   // make worktree makes a worktree only in .worktrees/ of the repo of the runner. A gone worktree in another directory
   // is of another repo, for example before a change of WATCHTOWER_REPO: the call fails, and makes no worktree.
   async function liveWorktree(r: Run, worktree: string): Promise<string> {

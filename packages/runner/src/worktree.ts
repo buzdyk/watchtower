@@ -20,8 +20,8 @@ export type WorktreePort = {
   // new branch starts from, by default origin/<base> of the runner. An existing branch keeps its base.
   // fetched: the caller fetched origin, so make gets WORKTREE_SKIP_FETCH=1 and does not fetch.
   ensureWorktree: (input: { key: string; branch: string; base?: string; fetched?: boolean }) => Promise<string>;
-  // True when the directory at path exists. When the sweep removes the worktree at path, it waits for the end of
-  // that removal. It does not wait for a make worktree.
+  // True when the directory at path exists. It waits for the end of each removal and each make worktree of the
+  // worktree at path, also while they wait in the queue. It does not wait for a make worktree of another path.
   present: (path: string) => Promise<boolean>;
 };
 
@@ -72,15 +72,16 @@ export function createWorktrees({
     queue = next.catch(() => {});
     return next;
   };
-  // The removals of the sweep that wait in the queue or run, by the path of the worktree.
-  const removals = new Map<string, Promise<unknown>>();
-  const removal: Removal = (path, fn) => {
+  // The removals and the makes that wait in the queue or run, by the path of the worktree. The queue runs them in
+  // sequence, so the last one of a path ends after the others of that path.
+  const pending = new Map<string, Promise<unknown>>();
+  const byPath = <T>(path: string, fn: () => Promise<T>): Promise<T> => {
     const key = resolve(path);
     const next = exclusive(fn);
     const end = next.catch(() => {});
-    removals.set(key, end);
+    pending.set(key, end);
     void end.then(() => {
-      if (removals.get(key) === end) removals.delete(key);
+      if (pending.get(key) === end) pending.delete(key);
     });
     return next;
   };
@@ -112,15 +113,17 @@ export function createWorktrees({
     root: repo,
     ensureWorktree({ key, branch, base: from = base, fetched = false }) {
       const name = key.toLowerCase();
-      return exclusive(() => runMake(name, join(repo, ".worktrees", name), branch, from, fetched));
+      const path = join(repo, ".worktrees", name);
+      // present(path) waits for the make: git makes the directory before the make copies the env and installs.
+      return byPath(path, () => runMake(name, path, branch, from, fetched));
     },
     // A resume or a send does not wait for the make worktree of other runs, for example for its pnpm install.
     present: async (path) => {
-      await removals.get(resolve(path));
+      await pending.get(resolve(path));
       return exists(path);
     },
     // The sweep removes a worktree in the queue, so that a make worktree for a new run waits for the removal and then
     // makes the worktree again.
-    removal,
+    removal: byPath,
   };
 }

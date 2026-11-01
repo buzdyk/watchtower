@@ -213,6 +213,20 @@ describe("ensureWorktree", () => {
     expect(await Promise.race([worktrees.present(dir), timeout])).toBe(true);
   });
 
+  it("present waits for a make worktree of the same key, also when git made the directory", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const dir = join(repo, ".worktrees", "wt-12");
+    const exec = vi.fn<ExecFn>(() => {
+      mkdirSync(dir, { recursive: true });
+      return new Promise(() => {});
+    });
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec });
+    void worktrees.ensureWorktree({ key: "WT-12", branch: "b" });
+    await vi.waitFor(() => expect(exec).toHaveBeenCalled());
+    const timeout = new Promise((resolve) => setTimeout(() => resolve("waits"), 200));
+    expect(await Promise.race([worktrees.present(dir), timeout])).toBe("waits");
+  });
+
   it("reports the stderr of a failed make", async () => {
     const failing = vi.fn<ExecFn>(async () => {
       throw Object.assign(new Error("Command failed"), { stderr: "scripts/worktree: no free ports found.\n" });
