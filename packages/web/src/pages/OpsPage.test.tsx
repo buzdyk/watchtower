@@ -464,19 +464,21 @@ describe("ops page", () => {
     expect(within(row).queryByText("No SHA yet")).not.toBeInTheDocument();
   });
 
-  it("tells a first release with no PR list from a release with no PRs", async () => {
+  it("tells a first release with no PR list from a release with an empty PR list, and does not say that it has no PRs", async () => {
     const releases = [
       release({ id: "r3", runId: "op3", status: "running", sha: null, finishedAt: null, prevSha: SHA }),
-      release({ id: "r2", runId: "op2", prevSha: SHA }),
+      release({ id: "r2", runId: "op2", prevSha: SHA, prs: [] }),
       release({ prevSha: null }),
     ];
     renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
     const [running, none, first] = within(await releaseList()).getAllByRole("article") as [HTMLElement, HTMLElement, HTMLElement];
+    const emptyList = "No PRs listed. The watch says why when the list could not be read.";
     expect(within(first).getByText("First release: no PR list.")).toBeInTheDocument();
-    expect(within(first).queryByText("No PRs.")).not.toBeInTheDocument();
-    expect(within(none).getByText("No PRs.")).toBeInTheDocument();
+    expect(within(first).queryByText(emptyList)).not.toBeInTheDocument();
+    expect(within(none).getByText(emptyList)).toBeInTheDocument();
+    expect(within(none).queryByText("No PRs.")).not.toBeInTheDocument();
     expect(within(none).queryByText("First release: no PR list.")).not.toBeInTheDocument();
-    expect(within(running).queryByText(/^(No PRs\.|First release: no PR list\.)$/)).not.toBeInTheDocument();
+    expect(within(running).queryByText(/^(No PRs listed\.|First release: no PR list\.)/)).not.toBeInTheDocument();
   });
 
   it("says that the releases could not load, and does not say that there is no release", async () => {
