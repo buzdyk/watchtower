@@ -1,7 +1,6 @@
-import type { Client, Finding, FindingAnswer, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
+import type { Client, Finding, FindingAnswer, OpsAction, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
 import { DISK_PATHS } from "./disk.ts";
 import type { LinearIssue } from "./linear.ts";
-import type { SupervisorAction } from "./ops.ts";
 
 // record_decision does not stop the run. It logs a choice that the agent took without asking.
 const RECORD_BAR =
@@ -426,7 +425,7 @@ export function opsSystemPrompt(): string {
   ].join("\n");
 }
 
-const OPS_STEPS: Record<SupervisorAction, string[]> = {
+const OPS_STEPS: Record<OpsAction, string[]> = {
   runner: [
     "The action is runner. The command is `make runner`. It restarts the runner of this checkout.",
     ...stopsRunsSteps("The restart stops the turns of these runs. They resume after the restart."),
@@ -449,6 +448,21 @@ const OPS_STEPS: Record<SupervisorAction, string[]> = {
     "   Do not ask the user to reset, stash or force. The pull never does that.",
     "5. When op_execute gives exit code 0, call op_finish with status done.",
   ],
+  release: [
+    "The action is release. The command is `git fetch origin main && git merge --ff-only origin/main && make install`,",
+    "then `make up` or `make runner` when the files of the pull name it as the follow-up. The supervisor picks the follow-up, not you.",
+    "It brings the checkout to origin/main and the stack to that code. The supervisor reports the release, its sha and its PRs, at op_finish.",
+    "1. Call op_check.",
+    "2. When op_check gives pullBlockers, call op_finish with status failed and the blockers as the reason. Do not ask. Do not call op_execute.",
+    "3. When op_check lists running runs, call ask_question. Put the list of the runs in the context. The follow-up stops the turns of these runs. They resume after the restart.",
+    '   Give two options: key "go-on" with the label "Go on", and key "stop" with the label "Stop". Recommend "stop".',
+    "   When op_check lists no running runs, do not ask.",
+    '4. On the answer "go-on", or with no running runs, call op_execute.',
+    '   On the answer "stop", call op_finish with status failed and the summary "Stopped by the user." Do not call op_execute.',
+    "5. Call op_health. It waits up to 3 minutes for each service to be healthy, and after the follow-up runner for a new runner lease.",
+    "6. Call op_finish. Use status done when op_execute gave exit code 0 and op_health gave healthy true. Else use status failed, and say which step failed or what is not healthy.",
+    "   Do not ask the user to reset, stash, force or roll back. A release never does that. The checkout stays where the release stopped.",
+  ],
 };
 
 function stopsRunsSteps(why: string): string[] {
@@ -463,7 +477,7 @@ function stopsRunsSteps(why: string): string[] {
 }
 
 // The first message of an ops run.
-export function opsPrompt(action: SupervisorAction): string {
+export function opsPrompt(action: OpsAction): string {
   return [...OPS_STEPS[action], "Do the steps in this order."].join("\n");
 }
 

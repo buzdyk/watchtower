@@ -1,7 +1,7 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import { type Client, type Run, type RunnerLease, type RunStackService, type UnreadableRunError } from "@watchtower/contract";
+import { type Client, type OpsAction, type PutRelease, type Run, type RunnerLease, type RunStackService, type UnreadableRunError } from "@watchtower/contract";
 import { z } from "zod";
-import { changesSupervisor, commandText, type SupervisorAction, type CheckoutFacts, type ExecuteResult, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
+import { changesSupervisor, commandText, type CheckoutFacts, type ExecuteResult, type FollowUp, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
 import { unreadableLine } from "./runner.ts";
 import { maskStrings } from "./run-env.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
@@ -18,9 +18,9 @@ export const OPS_TOOLS = [OP_CHECK, OP_EXECUTE, OP_HEALTH, ASK_QUESTION, OP_FINI
 export const GO_ON = "go-on";
 export const STOP = "stop";
 
-// The longest wait of op_health for a healthy stack after up, and for a new runner lease after runner. The wait
-// starts at the first op_health call after op_execute.
-export const HEALTH_WAIT_MS: Record<SupervisorAction, number> = { up: 3 * 60_000, runner: 60_000, pull: 0 };
+// The longest wait of op_health for a healthy stack after up, and for a new runner lease after runner. A release
+// waits as long as up. The wait starts at the first op_health call after op_execute.
+export const HEALTH_WAIT_MS: Record<OpsAction, number> = { up: 3 * 60_000, runner: 60_000, pull: 0, release: 3 * 60_000 };
 // The time between two reads of op_health while it waits.
 export const HEALTH_POLL_MS = 5_000;
 // The longest wait for an answer of the api in op_health. A read that does not answer is a fact, not an error.
@@ -29,12 +29,14 @@ const PROBE_TIMEOUT_MS = 5_000;
 // The message that the supervisor posts before it runs the command. A later turn of the run finds it, so the
 // command runs at most once in a run, also after a restart of the supervisor. Only the whole text counts: a text
 // of the agent can start with the same words.
-export const executeNote = (action: SupervisorAction) => `The supervisor runs \`${commandText(action)}\`.`;
+export const executeNote = (action: OpsAction) => `The supervisor runs \`${commandText(action)}\`.`;
 
-export type OpsFinish = { status: "done" | "failed"; summary: string; followUp: SupervisorAction | null };
+// release: the end of the release, for PUT /runs/:id/release. Null when the supervisor cannot read the sha of HEAD.
+export type OpsFinish = { status: "done" | "failed"; summary: string; followUp: FollowUp | null; release?: PutRelease | null };
 
 export type OpsHealth = {
-  // null for pull: the pull has no health condition.
+  // null for pull: the pull has no health condition. A release is healthy as up, and after the follow-up runner
+  // also with a new runner lease.
   healthy: boolean | null;
   problem: string | null;
   services: RunStackService[] | { error: string };
@@ -49,12 +51,12 @@ export type OpsToolContext = {
   client: Client;
   // The same api with no retry: op_health reports an api that does not answer.
   probe: Client;
-  run: Run & { opsAction: SupervisorAction };
+  run: Run & { opsAction: OpsAction };
   ops: OpsPort;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   mask?: (text: string) => string;
-  healthWaitMs?: Record<SupervisorAction, number>;
+  healthWaitMs?: Record<OpsAction, number>;
   healthPollMs?: number;
   log?: (line: string) => void;
 };
@@ -143,6 +145,7 @@ export function createOpsTools({
 
   // Why the pull must not run: another branch, changed tracked files, or commits that origin/main does not have.
   // fetched false: the fetch failed, so ahead counts against an old origin/main, and no blocker comes from it.
+  const pulls = action === "pull" || action === "release";
   const pullBlockers = (c: CheckoutFacts, fetched = true): string[] => [
     ...(c.branch !== "main" ? [`The checkout is on ${c.branch}, not on main.`] : []),
     ...(c.changedFiles.length ? [`The checkout has changes to tracked files: ${c.changedFiles.join(", ")}.`] : []),
@@ -159,18 +162,18 @@ export function createOpsTools({
 
   const check = tool(
     OP_CHECK,
-    action === "pull"
-      ? "Fetch origin main, then read the state for the pull action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes no file."
+    pulls
+      ? `Fetch origin main, then read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes no file.`
       : `Read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes nothing.`,
     {},
     async () => {
       const running = await runningRuns();
       // A pull counts the commits ahead against the origin/main of now, not of the last fetch.
-      const fetchError = action === "pull" ? await ops.fetch().then(() => null, (err: Error) => err.message) : null;
+      const fetchError = pulls ? await ops.fetch().then(() => null, (err: Error) => err.message) : null;
       const checkout = await ops.checkout().catch((err: Error) => ({ error: err.message }));
       const services = await ops.services().catch((err: Error) => ({ error: err.message }));
       const blockers =
-        action === "pull"
+        pulls
           ? [
               ...(fetchError !== null ? [fetchReason(fetchError)] : []),
               ...("error" in checkout ? [checkoutReason(checkout.error)] : pullBlockers(checkout, fetchError === null)),
@@ -184,7 +187,7 @@ export function createOpsTools({
         checkout,
         services,
         runnerPid: await ops.runnerPid(),
-        ...(action === "pull" ? { pullBlockers: blockers } : {}),
+        ...(pulls ? { pullBlockers: blockers } : {}),
       });
     },
   );
@@ -201,24 +204,27 @@ export function createOpsTools({
       executing = new Promise((resolve) => (done = resolve));
       try {
         if (await ranBefore()) return refuse(ONCE);
-        if (action === "pull") {
+        // A release has the conditions of pull, then those of runner and up.
+        if (pulls) {
+          const name = action === "pull" ? "The pull" : "The release";
           const fetchError = await ops.fetch().then(() => null, (err: Error) => err.message);
           // lastCheck gets the reason too, so that the summary of op_finish has it.
           if (fetchError !== null) {
             lastCheck = { blockers: [fetchReason(fetchError)] };
-            return refuse(`The pull does not run: ${fetchReason(fetchError)} Nothing ran.`);
+            return refuse(`${name} does not run: ${fetchReason(fetchError)} Nothing ran.`);
           }
           const checkout = await ops.checkout().catch((err: Error) => err);
           if (checkout instanceof Error) {
             lastCheck = { blockers: [checkoutReason(checkout.message)] };
-            return refuse(`The pull does not run: ${checkoutReason(checkout.message)} Nothing ran.`);
+            return refuse(`${name} does not run: ${checkoutReason(checkout.message)} Nothing ran.`);
           }
           const blockers = pullBlockers(checkout);
           if (blockers.length) {
             lastCheck = { blockers };
-            return refuse(`The pull does not run. ${blockers.join(" ")} Nothing ran.`);
+            return refuse(`${name} does not run. ${blockers.join(" ")} Nothing ran.`);
           }
-        } else {
+        }
+        if (action !== "pull") {
           const running = await runningRuns();
           if (running.length && !(await approved())) {
             const list = running.map((x) => `${x.id ?? "a run without an ID"} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"}${x.unreadable ? ", unreadable" : ""})`).join(", ");
@@ -226,7 +232,7 @@ export function createOpsTools({
               `${commandText(action)} does not run: these runs are running: ${list}. Ask the user with the options ${GO_ON} and ${STOP} first. Nothing ran.`,
             );
           }
-          if (action === "runner") leaseBefore = (await client.runner.get()).lease;
+          if (action === "runner" || action === "release") leaseBefore = (await client.runner.get()).lease;
         }
         await client.runs.addMessage(r.id, { text: executeNote(action) });
         executed = await ops.execute(action);
@@ -251,21 +257,26 @@ export function createOpsTools({
       () => null,
     );
     const runnerPid = await ops.runnerPid();
-    let problem: string | null = null;
-    if (action === "up") {
-      problem = Array.isArray(services)
+    const stackProblem = () =>
+      Array.isArray(services)
         ? services.map(serviceProblem).find((p) => p !== null) ?? (api === "answers" ? null : "The api does not answer GET /health.")
         : `docker compose ps failed: ${services.error}`;
-    } else if (action === "runner") {
+    const leaseProblem = () => {
       const live = lease && Date.parse(lease.expiresAt) > now() && lease.runner !== leaseBefore?.runner;
-      problem = live ? null : api === "answers" ? "No new runner holds the runner lease." : "The api does not answer, so the runner lease is not known.";
-    }
+      return live ? null : api === "answers" ? "No new runner holds the runner lease." : "The api does not answer, so the runner lease is not known.";
+    };
+    let problem: string | null = null;
+    if (action === "up") problem = stackProblem();
+    else if (action === "runner") problem = leaseProblem();
+    else if (action === "release") problem = stackProblem() ?? (executed?.followUp === "runner" ? leaseProblem() : null);
     return { healthy: action === "pull" ? null : problem === null, problem, services, api, lease, runnerPid };
   }
 
   const health = tool(
     OP_HEALTH,
-    `Read the health of the compose services, of the api (GET /health) and of the runner (the runner lease). After op_execute of up it waits up to ${healthWaitMs.up / 60_000} minutes for each service to be healthy. After op_execute of runner it waits up to ${healthWaitMs.runner / 60_000} minute for a new runner lease.`,
+    action === "release"
+      ? `Read the health of the compose services, of the api (GET /health) and of the runner (the runner lease). After op_execute it waits up to ${healthWaitMs.release / 60_000} minutes for each service to be healthy, and after the follow-up runner also for a new runner lease.`
+      : `Read the health of the compose services, of the api (GET /health) and of the runner (the runner lease). After op_execute of up it waits up to ${healthWaitMs.up / 60_000} minutes for each service to be healthy. After op_execute of runner it waits up to ${healthWaitMs.runner / 60_000} minute for a new runner lease.`,
     {},
     async () => {
       // A call before op_execute does not start the wait, and its read does not count for op_finish.
@@ -277,7 +288,8 @@ export function createOpsTools({
         await sleep(healthPollMs);
         read = await readHealth();
       }
-      if (read.healthy === false && action === "runner") read = { ...read, runnerLogTail: await ops.runnerLogTail() };
+      const runnerRan = action === "runner" || (action === "release" && after?.followUp === "runner");
+      if (read.healthy === false && runnerRan) read = { ...read, runnerLogTail: await ops.runnerLogTail() };
       if (after) lastHealth = read;
       return ok(read);
     },
@@ -299,30 +311,77 @@ export function createOpsTools({
           return refuse(lastHealth ? `done needs a healthy op_health. ${lastHealth.problem} Use status failed.` : "Call op_health before done.");
         }
       }
-      // Only a pull names a follow-up, from the files of the fast-forward. A failed pull that did not move HEAD
-      // names none. After a fast-forward, a later pull is a no-op that names no follow-up, so this run names it.
+      // Only a pull and a release name a follow-up, from the files of the fast-forward. A failed pull that did not
+      // move HEAD names none. After a fast-forward, a later pull is a no-op that names no follow-up, so this run
+      // names it. A release names it only when a step failed after the fast-forward: else it ran the follow-up.
       // runner and up name none: the agent does not name a follow-up.
-      const followUp =
-        action === "pull" && executed && (executed.exitCode === 0 || executed.fastForwarded) ? pullFollowUp(executed.changedFiles ?? []) : null;
-      finished = { status, summary: mask([summary, ...facts(status, followUp)].join("\n\n")), followUp };
+      const followUp = finishFollowUp();
+      const release = action === "release" ? await releaseEnd(status) : undefined;
+      const lines = [summary, ...facts(status, followUp), ...(release !== undefined ? releaseFacts(release) : [])];
+      finished = { status, summary: mask(lines.join("\n\n")), followUp, ...(release !== undefined ? { release: release.put } : {}) };
       return ok({ status, followUp, result: "The run ends now." });
     },
   );
 
+  function finishFollowUp(): FollowUp | null {
+    if (!executed || !(executed.exitCode === 0 || executed.fastForwarded)) return null;
+    if (action === "pull") return pullFollowUp(executed.changedFiles ?? []);
+    return action === "release" && executed.exitCode !== 0 ? pullFollowUp(executed.changedFiles ?? []) : null;
+  }
+
+  type ReleaseEnd = { put: PutRelease | null; error: string | null };
+
+  // The end of the release for PUT /runs/:id/release (ADR 0023): the sha of HEAD, the failed step and the PRs
+  // from the sha of the release before. The supervisor sends it after the turn. A PR list that git cannot read is
+  // empty, with the reason in the summary. With no sha of HEAD there is no report.
+  async function releaseEnd(status: OpsFinish["status"]): Promise<ReleaseEnd> {
+    const sha = await ops.head().catch((err: Error) => err);
+    if (sha instanceof Error) return { put: null, error: `The supervisor cannot read the sha of HEAD, so the release has no report: ${sha.message}` };
+    let prs: PutRelease["prs"] = [];
+    let error: string | null = null;
+    const prevSha = await client.releases.list().then(
+      (all) => all.find((x) => x.runId === r.id)?.prevSha ?? null,
+      (err: Error) => {
+        error = sentence(`The release has no PR list: the supervisor cannot read the release of the run: ${err.message}`);
+        return null;
+      },
+    );
+    if (prevSha) {
+      try {
+        prs = await ops.mergedPrs(prevSha);
+      } catch (err) {
+        error = sentence(`The release has no PR list: git cannot read the PRs since ${prevSha.slice(0, 12)}: ${(err as Error).message}`);
+      }
+    }
+    // op_health: each step exited 0, and the health was not healthy. Null: no step result in this process.
+    const failedStep =
+      status === "done" ? null : executed && executed.exitCode !== 0 ? executed.failedStep : executed && lastHealth?.healthy !== true ? "op_health" : null;
+    return { put: { status, sha, failedStep, prs }, error };
+  }
+
+  function releaseFacts({ put, error }: ReleaseEnd): string[] {
+    const out = error ? [error] : [];
+    if (!put) return out;
+    const prs = put.prs.length ? `${put.prs.length} PRs: ${put.prs.map((pr) => `#${pr.number}`).join(", ")}` : "no PRs";
+    out.push(put.status === "done" ? `The release is at ${put.sha} with ${prs}.` : `The checkout stays at ${put.sha}. Nothing rolled back.`);
+    return out;
+  }
+
   // The facts that the summary of the run always has, also when the text of the agent leaves them out.
-  function facts(status: OpsFinish["status"], followUp: SupervisorAction | null): string[] {
+  function facts(status: OpsFinish["status"], followUp: FollowUp | null): string[] {
     const out: string[] = [];
     if (status === "done") {
-      if (action === "pull") {
+      if (pulls) {
         const n = executed?.changedFiles?.length ?? 0;
         out.push(n ? `The fast-forward changed ${n} files.` : "The checkout was at origin/main already.");
       }
+      if (action === "release" && executed?.followUp) out.push(`The release ran ${executed.followUp}, the follow-up of the pull. ${FOLLOW_UP_WHY[executed.followUp]}`);
       if (followUp) out.push(followUpLine(followUp));
       if (supervisorChanged()) out.push(SUPERVISOR_LINE);
       return out;
     }
     if (!executed) {
-      if (action === "pull" && lastCheck?.blockers.length) out.push(`The pull did not run. ${lastCheck.blockers.join(" ")}`);
+      if (pulls && lastCheck?.blockers.length) out.push(`The ${action} did not run. ${lastCheck.blockers.join(" ")}`);
       return out;
     }
     if (executed.exitCode !== 0) {
@@ -331,7 +390,17 @@ export function createOpsTools({
         out.push("The fast-forward to origin/main happened, and make install failed. Nothing was reset. A new pull runs the install again.");
         if (followUp) out.push(`After the install succeeds, run ${followUp}. ${FOLLOW_UP_WHY[followUp]}`);
         if (supervisorChanged()) out.push(SUPERVISOR_LINE);
-      } else if (action === "pull") {
+      } else if (action === "release" && executed.fastForwarded) {
+        const followUpFailed = !!executed.followUp && executed.failedStep === commandText(executed.followUp);
+        out.push(
+          followUpFailed
+            ? `The fast-forward to origin/main and make install happened, and the follow-up ${executed.followUp} failed. Nothing was reset or rolled back.`
+            : "The fast-forward to origin/main happened, and make install failed. Nothing was reset or rolled back.",
+        );
+        // A new release after a failed install is a no-op pull that names no follow-up, so this run names it.
+        if (followUp) out.push(`After the fix, run ${followUpFailed ? "" : "pull, then "}${followUp}. ${FOLLOW_UP_WHY[followUp]}`);
+        if (supervisorChanged()) out.push(SUPERVISOR_LINE);
+      } else if (pulls) {
         out.push("Nothing was reset, stashed or forced.");
       }
       out.push(block("The end of the output", executed.outputTail));
@@ -342,16 +411,17 @@ export function createOpsTools({
       if (lastHealth.runnerLogTail) out.push(block("The end of .data/runner.log", lastHealth.runnerLogTail));
     }
     if (followUp) out.push(followUpLine(followUp));
+    if (action === "release" && supervisorChanged()) out.push(SUPERVISOR_LINE);
     return out;
   }
 
   // True when the fast-forward of this run changed the code that the supervisor loads.
   function supervisorChanged(): boolean {
-    return action === "pull" && !!executed?.fastForwarded && changesSupervisor(executed.changedFiles ?? []);
+    return pulls && !!executed?.fastForwarded && changesSupervisor(executed.changedFiles ?? []);
   }
 
   // The follow-up of a pull, with the reason: the files that it changed.
-  function followUpLine(followUp: SupervisorAction): string {
+  function followUpLine(followUp: FollowUp): string {
     return `Follow-up: ${followUp}. ${FOLLOW_UP_WHY[followUp]}`;
   }
 
@@ -368,10 +438,9 @@ export function createOpsTools({
 // make supervisor is not an ops action: the supervisor cannot restart itself in a run. So it is a fact, not a follow-up.
 const SUPERVISOR_LINE = "The pull changed the supervisor. Run `make supervisor` to load the new supervisor.";
 
-const FOLLOW_UP_WHY: Record<SupervisorAction, string> = {
+const FOLLOW_UP_WHY: Record<FollowUp, string> = {
   up: "The pull changed the dependencies or the image of the stack. They take effect after up.",
   runner: "The pull changed the runner. The change and the new dependencies of the runner take effect after runner.",
-  pull: "",
 };
 
 function block(title: string, text: string): string {

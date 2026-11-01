@@ -1,10 +1,10 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { RunStackService } from "@watchtower/contract";
+import type { OpsAction, RunStackService } from "@watchtower/contract";
 import { vi } from "vitest";
 import { createOpsTools, type OpsToolContext, type OpsToolset } from "../src/ops-tools.ts";
-import { createOps, type Exec, type ExecResult, SERVICES, type SupervisorAction } from "../src/ops.ts";
+import { createOps, type Exec, type ExecResult, SERVICES } from "../src/ops.ts";
 import { fakeClient, run } from "./fakes.ts";
 
 export const HEALTHY: RunStackService[] = SERVICES.map((name) => ({
@@ -25,6 +25,9 @@ export type ExecState = {
   services: RunStackService[];
   // The result of a command line that fails, by its line.
   fail: Record<string, ExecResult>;
+  // The URL of origin, and the output of git log --first-parent of a release.
+  origin: string;
+  log: string;
   // The state that git fetch origin main gives, as origin/main moves: for example ahead 0 after the fetch.
   fetched: Partial<Omit<ExecState, "fetched" | "fail">>;
 };
@@ -40,6 +43,8 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     files: ["packages/api/src/app.ts"],
     services: HEALTHY,
     fail: {},
+    origin: "git@github.com:buzdyk/watchtower.git",
+    log: "",
     fetched: {},
     ...over,
   };
@@ -64,6 +69,8 @@ export function fakeExec(over: Partial<ExecState> = {}) {
       state.behind = 0;
       return out("Fast-forward\n");
     }
+    if (line === "git remote get-url origin") return out(`${state.origin}\n`);
+    if (line.startsWith("git log --first-parent ")) return out(state.log);
     if (line.startsWith("git diff --name-only ")) return out(state.files.map((f) => `${f}\n`).join(""));
     if (line.startsWith("docker compose ")) {
       return out(state.services.map((s) => JSON.stringify({ Service: s.name, State: s.state, Health: s.health ?? "" })).join("\n"));
@@ -80,15 +87,17 @@ export const READS = [
   "git status --porcelain --untracked-files=no",
   "git rev-list --left-right --count HEAD...origin/main",
   "git rev-parse HEAD",
+  "git remote get-url origin",
 ];
-export const isRead = (line: string) => READS.includes(line) || line.startsWith("git diff --name-only ") || line.startsWith("docker compose ps ");
+export const isRead = (line: string) =>
+  READS.includes(line) || line.startsWith("git diff --name-only ") || line.startsWith("git log --first-parent ") || line.startsWith("docker compose ps ");
 
 export async function tempCheckout(): Promise<string> {
   return mkdtemp(join(tmpdir(), "ops-"));
 }
 
 // The ops tools of an ops run of the action, on a fake client and a fake exec, with a clock that sleep moves.
-export async function opsSetup(action: SupervisorAction, over: Partial<ExecState> = {}, context: Partial<OpsToolContext> = {}) {
+export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {}, context: Partial<OpsToolContext> = {}) {
   const { fake, client, lease } = fakeClient();
   const exec = fakeExec(over);
   const cwd = await tempCheckout();
