@@ -311,14 +311,49 @@ describe("createStackSweep", () => {
     expect(lines().filter((l) => l.startsWith("git worktree prune"))).toHaveLength(1);
   });
 
-  it("logs a failed git worktree prune once", async () => {
+  it("logs a failed git worktree prune once, and again after a git worktree prune that succeeds", async () => {
     const repo = await repoWith(["wt-1"]);
     const dir = join(repo, ".worktrees", "wt-1");
-    const { exec } = fakeExec({ "git worktree prune": { exitCode: 1, output: "error: cannot lock\n" } });
+    const results: Record<string, ExecResult> = { "git worktree prune": { exitCode: 1, output: "error: cannot lock\n" } };
+    const { exec, lines } = fakeExec(results);
     const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
     const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    const PRUNE_FAILED = "stacks: git worktree prune exited with 1: error: cannot lock";
+    // Each new run of the worktree makes it due again: the sweep removes it, and prunes.
+    const sweepAfterRun = async (id: string) => {
+      runs.unshift(run({ id, watchId: "w1", status: "done", worktree: dir }));
+      await sweep.sweep();
+    };
     await sweep.sweep();
-    expect(log.mock.calls.at(-1)).toEqual(["stacks: git worktree prune exited with 1: error: cannot lock"]);
+    await sweepAfterRun("r2");
+    expect(lines().filter((l) => l.startsWith("git worktree prune"))).toHaveLength(2);
+    expect(log.mock.calls.filter(([m]) => m === PRUNE_FAILED)).toHaveLength(1);
+    delete results["git worktree prune"];
+    await sweepAfterRun("r3");
+    results["git worktree prune"] = { exitCode: 1, output: "error: cannot lock\n" };
+    await sweepAfterRun("r4");
+    expect(lines().filter((l) => l.startsWith("git worktree prune"))).toHaveLength(4);
+    expect(log.mock.calls.filter(([m]) => m === PRUNE_FAILED)).toHaveLength(2);
+  });
+
+  it("logs the reason that a worktree stays again after a removal of the worktree", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const changed = { exitCode: 0, output: "?? notes.md\n" };
+    const results: Record<string, ExecResult> = { [STATUS]: changed };
+    const { exec } = fakeExec(results);
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    const STAYS = `stacks: ${dir} stays: it has 1 changed or untracked files (notes.md)`;
+    await sweep.sweep();
+    delete results[STATUS];
+    await sweep.sweep();
+    expect(log.mock.calls.at(-1)).toEqual([`stacks: git worktree remove ${dir}: done`]);
+    // The user reopens the watch, a new run makes the worktree again, and leaves a file in it.
+    runs.unshift(run({ id: "r2", watchId: "w1", status: "done", worktree: dir }));
+    results[STATUS] = changed;
+    await sweep.sweep();
+    expect(log.mock.calls.filter(([m]) => m === STAYS)).toHaveLength(2);
   });
 
   it("runs docker compose down -v for a project whose working directory in .worktrees/ is gone", async () => {
