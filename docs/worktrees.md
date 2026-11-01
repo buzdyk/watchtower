@@ -44,6 +44,26 @@ The runner stops the stack of each worktree of `WATCHTOWER_REPO` whose watch is 
 
 ## Remove a worktree
 
+The runner removes the worktrees of its repo (`repos/<repo>/.worktrees/`). A person removes the worktrees of the primary checkout.
+
+### The runner
+
+The sweep of the runner stops the stack of each done watch with `make down`. When `make down` exits 0, the sweep removes the worktree of that watch (`packages/runner/src/worktree-removal.ts`):
+
+| Case | Result |
+| -- | -- |
+| The worktree is clean, and each commit of its branch is on a branch of origin, for example `origin/<branch>` or `origin/main` | `git worktree remove`. The ignored files (`.env`, `.data/`, `node_modules`) go with the worktree. One log line. |
+| `git status --porcelain` shows a change to a tracked file, or an untracked file that is not ignored | The worktree stays. One log line with the reason. The same line logs once. |
+| The branch has commits that are on no branch of origin | The worktree stays. One log line with the reason and the count of commits. |
+| `make down` failed in this sweep | The worktree stays. The next sweep tries again. |
+| `git worktree remove` fails | One log line with the output of git. The next sweep tries again. |
+
+The check of the commits uses the refs of origin from the last fetch. A commit that the fetch did not see yet keeps the worktree until a later sweep.
+
+After the removals of a sweep, `git worktree prune` runs once, so that git forgets the removed directories. The local branch stays. When the user reopens the watch, its next run makes the worktree again with `make worktree`, from the pushed branch.
+
+### A person
+
 1. Run `make down` in the worktree.
 2. Run `git worktree remove --force .worktrees/<name>`, or `rm -rf .worktrees/<name>`.
 
