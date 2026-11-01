@@ -17,6 +17,7 @@ import { fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, run, TEST_LEASE, wat
 
 const OK: ExecResult = { exitCode: 0, output: "" };
 const UNPUSHED = "git rev-list --count HEAD --not --remotes=origin";
+const STATUS = "git status --porcelain --untracked-files=all --ignore-submodules=none";
 
 // A repo with a Makefile and a worktree for each name, each with its own compose project.
 async function repoWith(names: string[], { down = true, mainProject = "main" } = {}) {
@@ -178,7 +179,7 @@ describe("createStackSweep", () => {
     expect(lines()).toEqual([
       ...dirs.flatMap((dir) => [
         `make down @ ${dir}`,
-        `git status --porcelain @ ${dir}`,
+        `${STATUS} @ ${dir}`,
         `${UNPUSHED} @ ${dir}`,
         `git worktree remove ${dir} @ ${repo}`,
       ]),
@@ -206,8 +207,8 @@ describe("createStackSweep", () => {
   });
 
   it.each([
-    ["a change to a tracked file", { "git status --porcelain": { exitCode: 0, output: " M README.md\n" } }, "it has 1 changed or untracked files (README.md)"],
-    ["an untracked file that is not ignored", { "git status --porcelain": { exitCode: 0, output: "?? notes.md\n" } }, "it has 1 changed or untracked files (notes.md)"],
+    ["a change to a tracked file", { [STATUS]: { exitCode: 0, output: " M README.md\n" } }, "it has 1 changed or untracked files (README.md)"],
+    ["an untracked file that is not ignored", { [STATUS]: { exitCode: 0, output: "?? notes.md\n" } }, "it has 1 changed or untracked files (notes.md)"],
     ["commits on no branch of origin", { [UNPUSHED]: { exitCode: 0, output: "3\n" } }, "3 commits of its branch are on no branch of origin"],
   ])("keeps a worktree with %s, logs the reason once, and checks again on each sweep", async (_, results, reason) => {
     const repo = await repoWith(["wt-1"]);

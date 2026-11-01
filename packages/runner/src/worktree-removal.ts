@@ -34,8 +34,9 @@ export async function removeWorktree(
   const git = (cwd: string, ...args: string[]) => exec("git", args, { ...options, cwd });
 
   // A change to a tracked file, or an untracked file that is not ignored. The ignored files (.env, .data/,
-  // node_modules) are not in the output: they go with the worktree.
-  const status = await git(path, "status", "--porcelain");
+  // node_modules) are not in the output: they go with the worktree. The two options override the config of the repo:
+  // with status.showUntrackedFiles=no, git status does not show the untracked files that git worktree remove deletes.
+  const status = await git(path, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none");
   if (status.exitCode !== 0) return failed(status.output);
   const files = status.output.split("\n").filter((l) => l.trim() !== "").map((l) => l.slice(3));
   if (files.length > 0) return { status: "kept", reason: "changes", files };

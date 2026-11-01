@@ -86,6 +86,14 @@ describe("removeWorktree in a real repo", () => {
     expect(existsSync(path)).toBe(true);
   }, 60_000);
 
+  it("keeps a worktree with an untracked file when the config of the repo hides the untracked files", async () => {
+    const { repo, path } = setup();
+    git(repo, "config", "status.showUntrackedFiles", "no");
+    writeFileSync(join(path, "notes.md"), "notes\n");
+    expect(await removeWorktree(path, { exec: spawnExec, repo, env })).toEqual({ status: "kept", reason: "changes", files: ["notes.md"] });
+    expect(existsSync(join(path, "notes.md"))).toBe(true);
+  }, 60_000);
+
   it("keeps a worktree whose branch has commits on no branch of origin, with the count", async () => {
     const { repo, path } = setup();
     for (const n of [1, 2]) git(path, "commit", "--quiet", "--allow-empty", "-m", `local ${n}`);
@@ -126,6 +134,8 @@ describe("removeWorktree in a real repo", () => {
   }, 60_000);
 });
 
+const STATUS = "git status --porcelain --untracked-files=all --ignore-submodules=none";
+
 describe("removeWorktree with a fake exec", () => {
   const repo = "/repo";
   const path = "/repo/.worktrees/wt-1";
@@ -137,7 +147,7 @@ describe("removeWorktree with a fake exec", () => {
     const exec = fake({ [`git rev-list --count HEAD --not --remotes=origin`]: { exitCode: 0, output: "0\n" } });
     expect(await removeWorktree(path, { exec, repo, env: { WATCHTOWER_RUN: "r1", PATH: "/bin" } })).toEqual({ status: "removed" });
     expect(exec.mock.calls.map(([file, args, { cwd }]) => [[file, ...args].join(" "), cwd])).toEqual([
-      ["git status --porcelain", path],
+      ["git status --porcelain --untracked-files=all --ignore-submodules=none", path],
       ["git rev-list --count HEAD --not --remotes=origin", path],
       [`git worktree remove ${path}`, repo],
     ]);
@@ -166,7 +176,7 @@ describe("removeWorktree with a fake exec", () => {
   });
 
   it("keeps the worktree and does not remove it when a check fails", async () => {
-    const exec = fake({ "git status --porcelain": { exitCode: 128, output: "fatal: not a git repository\n" } });
+    const exec = fake({ [STATUS]: { exitCode: 128, output: "fatal: not a git repository\n" } });
     expect(await removeWorktree(path, { exec, repo, env })).toEqual({ status: "kept", reason: "failed", output: "fatal: not a git repository" });
     expect(exec).toHaveBeenCalledTimes(1);
   });
