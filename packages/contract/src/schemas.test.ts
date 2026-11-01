@@ -11,6 +11,7 @@ import {
   CreateRun,
   CreateWatch,
   OpsState,
+  PutRelease,
   StartOps,
   StartWatchRun,
   DoneRow,
@@ -508,7 +509,19 @@ describe("ops", () => {
   });
 
   it("needs each action in the last ops runs of OpsState", () => {
-    expect(OpsState.safeParse({ supervisor: null, last: { runner: null, pull: null, up: null } }).success).toBe(true);
-    expect(OpsState.safeParse({ supervisor: null, last: { runner: null, pull: null } }).success).toBe(false);
+    expect(OpsState.safeParse({ supervisor: null, last: { runner: null, pull: null, up: null, release: null } }).success).toBe(true);
+    expect(OpsState.safeParse({ supervisor: null, last: { runner: null, pull: null, up: null } }).success).toBe(false);
+  });
+});
+
+describe("releases", () => {
+  const ok = { status: "done", sha: "a".repeat(40), failedStep: null, prs: [{ number: 3, title: "t", url: "https://github.com/o/r/pull/3" }] };
+
+  it("takes the end of a release, and no other field in it or in a PR", () => {
+    expect(PutRelease.parse(ok)).toEqual(ok);
+    expect(PutRelease.safeParse({ ...ok, finishedAt: "2026-11-01T00:00:00.000Z" }).success).toBe(false);
+    expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], issue: "WT-1" }] }).success).toBe(false);
+    expect(PutRelease.safeParse({ ...ok, status: "running" }).success).toBe(false);
+    expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], number: 0 }] }).success).toBe(false);
   });
 });

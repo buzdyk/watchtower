@@ -446,6 +446,14 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // The last report of the supervisor, and the newest ops run of each action.
       get: () => call("GET", "/ops", s.OpsState),
     },
+    releases: {
+      // The releases, newest first (ADR 0023).
+      list: () => call("GET", "/releases", z.array(s.Release)),
+      get: (releaseId: string) => call("GET", `/releases/${id(releaseId)}`, s.Release),
+      // The supervisor reports the end of the release of the run. 404 when the run is not a release ops run, 409
+      // when the release already ended.
+      finish: (runId: string, input: s.PutRelease) => call("PUT", `/runs/${id(runId)}/release`, s.Release, input),
+    },
     supervisor: {
       // The API keeps only the last report of the supervisor, and stamps the time.
       report: (input: s.PutSupervisor) => call("PUT", "/supervisor", s.SupervisorReport, input),
