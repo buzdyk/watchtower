@@ -22,7 +22,7 @@ When an entry of `node_modules/.bin` at the root of the worktree or in a `packag
 
 ## The stack of a worktree
 
-`make up` in the worktree runs beside the primary stack, with no runner. `make up WORKTREE_RUNNER=1` or `make runner` starts one. That runner uses the api of the worktree, also when the shell has another `WATCHTOWER_API_URL`. `make up WORKTREE_RUNNER=1` also starts a supervisor when none runs: see [supervisor.md](supervisor.md). Each worktree has its own database: see [stack.md](stack.md).
+`make up` in the worktree runs beside the primary stack, with no runner. `make up WORKTREE_RUNNER=1` or `make runner` starts one. That runner uses the api of the worktree, also when the shell has another `WATCHTOWER_API_URL`. `make up WORKTREE_RUNNER=1` also starts a supervisor when none runs: see [supervisor.md](supervisor.md). Each worktree has its own database: see [stack.md](stack.md). A runner in a worktree does not sweep: it stops no stack and removes no worktree. See [Remove a worktree](#remove-a-worktree).
 
 The port of the primary api is `WATCHTOWER_API_PORT` of the `.env` of the primary checkout, else 8100. In a worktree, no runner starts when the port of the runner URL is empty or is the port of the primary api. Examples: a worktree `.env` without `WATCHTOWER_API_PORT`, a copy of the primary `.env`, or the port of the primary api in `WATCHTOWER_API_PORT` on the command line.
 
@@ -40,7 +40,7 @@ This applies in a worktree. A chat runs in the primary checkout of the runner an
 
 ## Remove a worktree
 
-The runner removes the worktrees in `.worktrees/` of its target repo. When a watch is done, a sweep of the runner stops the stack and removes the worktree. A worktree with work that is not pushed stays, and the runner log gives the reason. See [ADR 0022](adrs/0022-the-runner-stops-the-stack-and-removes-the-worktree-of-a-done-watch.md).
+The runner removes the worktrees in `.worktrees/` of its target repo. When a watch is done, a sweep of the runner stops the stack and removes the worktree. A worktree with work that is not pushed stays, and the runner log gives the reason. Only a runner in the main checkout sweeps. A runner in a worktree does not sweep, because it can have the same target repo as the primary runner and remove a worktree that a run of the primary runner uses. See [ADR 0022](adrs/0022-the-runner-stops-the-stack-and-removes-the-worktree-of-a-done-watch.md).
 
 A person removes the worktrees in `.worktrees/` of the checkout that runs the runner:
 

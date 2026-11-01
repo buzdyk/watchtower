@@ -6,10 +6,10 @@ Date: 2026-11-01
 ## Context
 
 The runner makes a worktree in `.worktrees/` of the target repo for each issue, with
-`make worktree NAME=<issue key>`. The runs of the issue use the same worktree. The agent of a run
-starts a compose stack there for its proof. The stack and the worktree stay after the watch is
-done. The compose services have `restart: unless-stopped`, so a restart of the devcontainer
-starts each old stack again.
+`make worktree NAME=<name>`. The name is the issue key in lowercase, e.g. `.worktrees/wt-123`.
+The runs of the issue use the same worktree. The agent of a run starts a compose stack there for
+its proof. The stack and the worktree stay after the watch is done. The compose services have
+`restart: unless-stopped`, so a restart of the devcontainer starts each old stack again.
 
 [ADR 0010](0010-the-runner-reports-the-stacks-of-its-runs.md) says that nothing in Watch Tower
 starts, stops or removes a stack, and that the runner only reads Docker.
@@ -24,22 +24,29 @@ The runner stops the stack and removes the worktree of a done watch, in a sweep.
 | -- | -- |
 | Who acts | The runner, in a sweep. No route of the api or action of the web app acts on a stack. |
 | Trigger | The newest run of the worktree belongs to a done watch, and no run of that worktree is queued or running. |
-| Stack | `make down` in the worktree (in Watch Tower: `docker compose down -v`). The database in `.data/` stays until the worktree goes. When the target repo has no `down` target, the sweep skips the stack, logs it, and continues to the worktree. |
+| Stack | `make down` in the worktree, with `WATCHTOWER_RUN=1` in its env. In Watch Tower, `make down` without `WATCHTOWER_RUN` also stops a runner of that checkout. With it, `make down` stops only the stack (`docker compose down -v`). The database in `.data/` stays until the worktree goes. When the target repo has no `down` target, the sweep skips the stack, logs it, and continues to the worktree. |
 | Orphan stack | A compose project whose working directory is in `<repo>/.worktrees/` and is gone: `docker compose -p <project> down -v`. The runner can list projects only to find these. |
 | Worktree | Removed after its stack, or after the sweep skips the stack, only when it holds no work that is not pushed. Else it stays, and the runner logs the reason. |
-| Never | The project of `<repo>`, the stack that the runner uses, the worktrees of `.worktrees/` in the checkout that runs the runner. When `<repo>` is the checkout that runs the runner, this rule wins: the sweep does nothing. |
+| Never | The project of `<repo>`, the stack that the runner uses, the worktrees of `.worktrees/` in the checkout that runs the runner. When `<repo>` is the checkout that runs the runner, this rule wins: the sweep does nothing. A runner that runs from a git worktree does not sweep. Its checkout is a worktree when its git dir is not the common git dir: the same test as `WORKTREE` in the Makefile. |
 | Off switch | An env var turns the sweep off. |
-| A reopened watch | Its next run, or the next resume of a run (a chat message, an answer to a question, an answer to a review), makes the worktree again with `make worktree` at the same path, from the pushed branch, before the turn. |
+| A reopened watch | Its next run, or the next resume of a run (a chat message, an answer to a question, an answer to a review), makes the worktree again with `make worktree` at the same path, from the local branch, fast-forwarded to `origin/<branch>`, before the turn. |
 
 `<repo>` is the target repo of the runner (`WATCHTOWER_REPO`). The sweep acts only in
-`<repo>/.worktrees/`. When `WATCHTOWER_REPO` is not set, `<repo>` is the checkout that runs the
-runner, and the sweep does nothing.
+`<repo>/.worktrees/`. When `WATCHTOWER_REPO` is not set, `<repo>` is the main checkout of the repo
+that runs the runner, also when the runner runs from a worktree. A runner in the main checkout then
+has `<repo>` as the checkout that runs it, and the sweep does nothing.
+
+A worktree runner (`make up WORKTREE_RUNNER=1`) has its own api, its own database and its own
+serial queue. It can have the same `<repo>` as the primary runner: the devcontainer sets
+`WATCHTOWER_REPO` for each process. Its sweep could then remove a worktree that a run of the
+primary runner uses. For this reason, a runner in a worktree does not sweep.
 
 The sweep and `make worktree` do not run at the same time on the same worktree. The sweep reads
-the trigger and the pushed check again just before `git worktree remove`, in the same serial
-queue that the runner uses for `make worktree`. For an orphan stack, the sweep checks again in
-that queue that the working directory is gone, just before `down -v`. A run that the runner
-claims between the first read and the removal keeps its worktree.
+the trigger again just before `make down`, and the trigger and the pushed check again just before
+`git worktree remove`. Both reads are in the same serial queue that the runner uses for
+`make worktree`. For an orphan stack, the sweep checks again in that queue that the working
+directory is gone, just before `down -v`. A run that the runner claims between the first read and
+the removal keeps its worktree.
 
 The runner stops the stack before it removes the worktree. A stack without a worktree has no run
 and no report ([ADR 0010](0010-the-runner-reports-the-stacks-of-its-runs.md)).
@@ -74,6 +81,7 @@ Rejected:
   the run continues. WT-635 tests it with a chat-reply resume after the removal.
 - WT-634 and WT-635 test a claim between the read of the trigger and the removal: the worktree
   stays.
+- WT-634 and WT-635 test that a runner in a worktree does not sweep.
 - A person removes the worktrees and stacks of `.worktrees/` in the checkout that runs the runner.
 
 ## Related
