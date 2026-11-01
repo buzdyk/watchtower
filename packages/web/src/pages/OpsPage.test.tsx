@@ -446,4 +446,51 @@ describe("ops page", () => {
     await act(async () => changes.change("releases"));
     expect(await within(await releaseList()).findByText("done")).toBeInTheDocument();
   });
+
+  it("a failed release with no failed step says that it failed before the steps ran", async () => {
+    const releases = [release({ status: "failed", failedStep: null })];
+    renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const row = within(await releaseList()).getByRole("article");
+    expect(within(row).getByText("Failed before the steps ran.")).toHaveClass("run-error");
+    expect(within(row).queryByText(/Failed step/)).not.toBeInTheDocument();
+  });
+
+  it("says No SHA, and not No SHA yet, for a release that ended with no SHA", async () => {
+    const releases = [release({ status: "failed", sha: null, failedStep: null })];
+    renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const row = within(await releaseList()).getByRole("article");
+    expect(within(row).getByText("No SHA")).toBeInTheDocument();
+    expect(within(row).queryByText("No SHA yet")).not.toBeInTheDocument();
+  });
+
+  it("tells a first release with no PR list from a release with no PRs", async () => {
+    const releases = [
+      release({ id: "r3", runId: "op3", status: "running", sha: null, finishedAt: null, prevSha: SHA }),
+      release({ id: "r2", runId: "op2", prevSha: SHA }),
+      release({ prevSha: null }),
+    ];
+    renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const [running, none, first] = within(await releaseList()).getAllByRole("article") as [HTMLElement, HTMLElement, HTMLElement];
+    expect(within(first).getByText("First release: no PR list.")).toBeInTheDocument();
+    expect(within(first).queryByText("No PRs.")).not.toBeInTheDocument();
+    expect(within(none).getByText("No PRs.")).toBeInTheDocument();
+    expect(within(none).queryByText("First release: no PR list.")).not.toBeInTheDocument();
+    expect(within(running).queryByText(/^(No PRs\.|First release: no PR list\.)$/)).not.toBeInTheDocument();
+  });
+
+  it("says that the releases could not load, and does not say that there is no release", async () => {
+    renderApp(fakeClient({ ops: async () => ops(), releases: () => Promise.reject(new Error("api down")) }), "/ops");
+    expect(await within(page()).findByText("Could not load the releases: api down")).toHaveAttribute("role", "alert");
+    expect(within(page()).queryByText("No release yet.")).not.toBeInTheDocument();
+  });
+
+  it("keeps the releases and says that they could not refresh", async () => {
+    let load = (): Promise<Release[]> => Promise.resolve([release({})]);
+    renderApp(fakeClient({ ops: async () => ops(), releases: () => load() }), "/ops");
+    expect(await within(await releaseList()).findByText("a1b2c3d")).toBeInTheDocument();
+    load = () => Promise.reject(new Error("api down"));
+    await act(async () => changes.change("releases"));
+    expect(await within(page()).findByText("Could not refresh the releases. Showing the last data.")).toHaveAttribute("role", "alert");
+    expect(within(await releaseList()).getByText("a1b2c3d")).toBeInTheDocument();
+  });
 });

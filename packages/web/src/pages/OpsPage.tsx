@@ -189,7 +189,11 @@ function ReleaseRow({ release }: { release: Release }) {
     <article className="card" aria-labelledby={`${id}-title`}>
       <p id={`${id}-title`} className="card-meta">
         <span className={`badge badge-${release.status}`}>{release.status}</span>
-        {release.sha ? <code title={release.sha}>{release.sha.slice(0, 7)}</code> : <span>No SHA yet</span>}
+        {release.sha ? (
+          <code title={release.sha}>{release.sha.slice(0, 7)}</code>
+        ) : (
+          <span>{release.status === "running" ? "No SHA yet" : "No SHA"}</span>
+        )}
         <span>
           Started <time dateTime={release.startedAt}>{formatDate(release.startedAt)}</time>
         </span>
@@ -200,6 +204,12 @@ function ReleaseRow({ release }: { release: Release }) {
         )}
       </p>
       {release.failedStep && <p className="run-error">Failed step: {release.failedStep}</p>}
+      {/* The failed step is null when op_execute did not run (ADR 0023). */}
+      {release.status === "failed" && !release.failedStep && <p className="run-error">Failed before the steps ran.</p>}
+      {/* A first release has no previous SHA, so it has no PR list (ADR 0023). */}
+      {release.prs.length === 0 && release.status !== "running" && (
+        <p className="state">{release.prevSha === null ? "First release: no PR list." : "No PRs."}</p>
+      )}
       {release.prs.length > 0 && (
         <ul className="release-prs" aria-label="PRs">
           {release.prs.map((pr) => (
