@@ -614,7 +614,7 @@ describe("a release", () => {
     await call(OP_EXECUTE);
     await call(OP_FINISH, { status: "failed", summary: "The release cannot run." });
     expect(tools.finished()!.release).toBeNull();
-    expect(tools.finished()!.summary).toContain("The supervisor cannot record the release, and the release stays running: the supervisor cannot read the sha of HEAD: git rev-parse HEAD exited with 128: fatal: broken");
+    expect(tools.finished()!.summary).toContain("The supervisor cannot record the release: it cannot read the sha of HEAD: git rev-parse HEAD exited with 128: fatal: broken. The api ends the release failed, with no sha and no failed step.");
   });
 
   it("lists the PRs of a failed release too, and gives an empty list with the reason when git cannot read them", async () => {

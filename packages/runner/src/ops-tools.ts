@@ -354,11 +354,11 @@ export function createOpsTools({
 
   // The end of the release for PUT /runs/:id/release (ADR 0023): the sha of HEAD, the failed step and the PRs
   // from the sha of the release before. A PR list that git cannot read is empty, with the reason in the summary.
-  // With no sha of HEAD there is no report.
+  // With no sha of HEAD there is no report, and the api ends the release failed at the end of the run.
   async function releaseEnd(status: OpsFinish["status"]): Promise<ReleaseEnd> {
     const sha = await ops.head().catch((err: Error) => err);
     if (sha instanceof Error) {
-      return { put: null, error: sentence(`The supervisor cannot record the release, and the release stays running: the supervisor cannot read the sha of HEAD: ${sha.message}`) };
+      return { put: null, error: `${sentence(`The supervisor cannot record the release: it cannot read the sha of HEAD: ${sha.message}`)} The api ends the release failed, with no sha and no failed step.` };
     }
     let prs: PutRelease["prs"] = [];
     let error: string | null = null;

@@ -471,7 +471,7 @@ describe("the supervisor", () => {
       expect(s.fake.releases.finish).not.toHaveBeenCalled();
       expect(s.fake.runs.update).toHaveBeenLastCalledWith(
         "ops1",
-        expect.objectContaining({ status: "failed", summary: expect.stringContaining("The supervisor cannot record the release, and the release stays running: the supervisor cannot read the sha of HEAD:") }),
+        expect.objectContaining({ status: "failed", summary: expect.stringMatching(/The supervisor cannot record the release: it cannot read the sha of HEAD: .*\. The api ends the release failed, with no sha and no failed step\./) }),
       );
     });
 
