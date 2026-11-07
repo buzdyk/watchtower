@@ -475,6 +475,25 @@ describe("the supervisor", () => {
       );
     });
 
+    it("ends the run failed, with the reason in the summary, when the turn ends with no op_execute and the messages of the watch cannot be read", async () => {
+      const s = await setup([
+        async function* () {
+          yield result();
+        },
+      ]);
+      s.fake.watches.messages.mockRejectedValue(new Error("the api is down"));
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
+      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: "a".repeat(40), failedStep: null, prs: [] }]]);
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith(
+        "ops1",
+        expect.objectContaining({
+          status: "failed",
+          summary: expect.stringContaining("The release has no failed step: the supervisor cannot tell whether op_execute ran: the api is down."),
+        }),
+      );
+    });
+
     it("sends no release report for an ops run of another action", async () => {
       const s = await setup([releaseTurn("done", "Pulled.")]);
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));

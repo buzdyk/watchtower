@@ -434,12 +434,18 @@ export function createSupervisor({
     const lines = [mask(error ? `${error.replace(/\.+$/, "")}. ${NO_FINISH}` : NO_FINISH)];
     // A release that ends with no op_finish ends failed, so its report goes out now, once, before the end of the run.
     // A query that throws can leave op_execute running: the report waits for the result of the steps, as stop() does.
+    // An error here does not hold the end of the run: the summary has it, and the run ends failed.
     if (r.opsAction === "release") {
-      await tools.executing();
-      const end = await tools.failedRelease();
-      lines.push(...end.lines);
-      const failure = end.release ? await reportRelease(r.id, end.release) : null;
-      if (failure) lines.push(failure);
+      try {
+        await tools.executing();
+        const end = await tools.failedRelease();
+        lines.push(...end.lines);
+        const failure = end.release ? await reportRelease(r.id, end.release) : null;
+        if (failure) lines.push(failure);
+      } catch (err) {
+        log(`ops run ${r.id}: the supervisor cannot report the release: ${err}`);
+        lines.push(notRecorded(err));
+      }
     }
     const reason = lines.join("\n\n");
     await client.runs.update(r.id, { status: "failed", error: reason, summary: reason, runner: id });
@@ -458,9 +464,12 @@ export function createSupervisor({
         return null;
       }
       log(`ops run ${runId}: the supervisor cannot report the release: ${err}`);
-      return mask(`The supervisor could not record the release: ${err instanceof Error ? err.message : String(err)}`.replace(/\.*$/, "."));
+      return notRecorded(err);
     }
   }
+
+  const notRecorded = (err: unknown) =>
+    mask(`The supervisor could not record the release: ${err instanceof Error ? err.message : String(err)}`.replace(/\.*$/, "."));
 
   // A heartbeat of the run each heartbeatMs, until the signal. One beat at a time: a beat that waits for the api
   // does not stack up.

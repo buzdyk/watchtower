@@ -350,7 +350,8 @@ export function createOpsTools({
     return pullFollowUp(executed.changedFiles ?? []);
   }
 
-  type ReleaseEnd = { put: PutRelease | null; error: string | null };
+  // errors: the lines for the summary of what the supervisor cannot read.
+  type ReleaseEnd = { put: PutRelease | null; errors: string[] };
 
   // The end of the release for PUT /runs/:id/release (ADR 0023): the sha of HEAD, the failed step and the PRs
   // from the sha of the release before. A PR list that git cannot read is empty, with the reason in the summary.
@@ -358,7 +359,7 @@ export function createOpsTools({
   async function releaseEnd(status: OpsFinish["status"]): Promise<ReleaseEnd> {
     const sha = await ops.head().catch((err: Error) => err);
     if (sha instanceof Error) {
-      return { put: null, error: `${sentence(`The supervisor cannot record the release: it cannot read the sha of HEAD: ${sha.message}`)} The api ends the release failed, with no sha and no failed step.` };
+      return { put: null, errors: [`${sentence(`The supervisor cannot record the release: it cannot read the sha of HEAD: ${sha.message}`)} The api ends the release failed, with no sha and no failed step.`] };
     }
     let prs: PutRelease["prs"] = [];
     let error: string | null = null;
@@ -379,24 +380,34 @@ export function createOpsTools({
         error = sentence(`The release has no PR list: git cannot read the PRs since ${prevSha.slice(0, 12)}: ${(err as Error).message}`);
       }
     }
-    const failedStep = status === "done" ? null : await failedStepOf();
-    return { put: { status, sha, failedStep, prs }, error };
+    const errors = error ? [error] : [];
+    let failedStep: string | null = null;
+    if (status === "failed") {
+      const step = await failedStepOf();
+      failedStep = step.step;
+      if (step.error) errors.push(step.error);
+    }
+    return { put: { status, sha, failedStep, prs }, errors };
   }
 
   // The failed step of a failed release (ADR 0023): the step that did not exit 0. op_health: each step exited 0, and
   // the health was not healthy. op_finish: each step exited 0, the health was healthy or not read, and the turn
-  // ended with no op_finish. op_execute: a restart of the supervisor lost the result of the steps. Null only when
-  // op_execute did not run.
-  async function failedStepOf(): Promise<string | null> {
+  // ended with no op_finish. op_execute: a restart of the supervisor lost the result of the steps. Null when
+  // op_execute did not run. When the messages of the watch cannot be read, the step is null, and error has the reason.
+  async function failedStepOf(): Promise<{ step: string | null; error?: string }> {
     if (executed) {
-      if (executed.exitCode !== 0) return executed.failedStep;
-      return lastHealth && lastHealth.healthy !== true ? "op_health" : "op_finish";
+      if (executed.exitCode !== 0) return { step: executed.failedStep };
+      return { step: lastHealth && lastHealth.healthy !== true ? "op_health" : "op_finish" };
     }
-    return (await ranBefore()) ? "op_execute" : null;
+    try {
+      return { step: (await ranBefore()) ? "op_execute" : null };
+    } catch (err) {
+      return { step: null, error: sentence(`The release has no failed step: the supervisor cannot tell whether op_execute ran: ${(err as Error).message}`) };
+    }
   }
 
-  function releaseFacts({ put, error }: ReleaseEnd): string[] {
-    const out = error ? [error] : [];
+  function releaseFacts({ put, errors }: ReleaseEnd): string[] {
+    const out = [...errors];
     if (!put) return out;
     const prs = put.prs.length ? `${put.prs.length} PRs: ${put.prs.map((pr) => `#${pr.number}`).join(", ")}` : "no PRs";
     out.push(put.status === "done" ? `The release is at ${put.sha} with ${prs}.` : `The checkout stays at ${put.sha}. Nothing rolled back.`);
@@ -485,7 +496,7 @@ export function createOpsTools({
     },
     failedRelease: async () => {
       const end = await releaseEnd("failed");
-      return { release: end.put, lines: end.error ? [mask(end.error)] : [] };
+      return { release: end.put, lines: end.errors.map(mask) };
     },
   };
 }
