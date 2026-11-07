@@ -26,7 +26,7 @@ current name of each origin (`gh repo view`). After a move or a rename of a repo
 old name still works, and the PR URLs have the new name. When the two are not the same, for example
 on a product repo, the run has no `record_check`, and its prompt tells the agent to call
 `record_ask` for a check that needs `main`. When the runner cannot read an origin, or GitHub cannot
-give its name, no run has `record_check`, and the runner logs one line.
+give its name, no run has `record_check`, and the runner logs one line with the reason.
 
 The `checks` table of the api holds the checks. A check has a status:
 

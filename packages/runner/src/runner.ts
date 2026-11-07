@@ -426,7 +426,9 @@ export function createRunner({
         : "WATCHTOWER_REPO";
     // Without the repo of Watch Tower, the merged-PR poll cannot compare a PR with it, and drops no check for its repo.
     const poll = repos.watchtower === null ? ", and the poll drops no check of another repo" : "";
-    log(`release checks: the runner cannot read the GitHub repo of the origin of ${which}, so no run gets record_check${poll}`);
+    const reasons = [repos.why?.watchtower, repos.why?.target].filter(Boolean).join("; ");
+    const because = reasons ? ` (${reasons})` : "";
+    log(`release checks: the runner cannot read the GitHub repo of the origin of ${which}${because}, so no run gets record_check${poll}`);
   }
   const active = new Map<string, Promise<Outcome>>();
   const controllers = new Set<AbortController>();

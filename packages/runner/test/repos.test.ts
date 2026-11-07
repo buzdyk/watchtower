@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { originRepo, prRepo, recordsChecks, runnerRepos } from "../src/repos.ts";
+import { originRepo, prRepo, readOrigin, recordsChecks, runnerRepos } from "../src/repos.ts";
 
 describe("originRepo", () => {
   // An exec whose git gives the origin URL, and whose gh gives the current name of the repo.
@@ -40,6 +40,42 @@ describe("originRepo", () => {
   });
 });
 
+describe("readOrigin", () => {
+  it.each([
+    [
+      "git fails",
+      async () => Promise.reject(Object.assign(new Error("exit 2"), { stderr: "error: No such remote 'origin'\n" })),
+      "git remote get-url origin: error: No such remote 'origin'",
+    ],
+    ["the origin is not on GitHub", async () => ({ stdout: "https://user:secret@gitlab.com/o/r.git", stderr: "" }), "the origin is not a GitHub URL"],
+    [
+      "gh fails",
+      async (cmd: string) => {
+        if (cmd === "gh") throw Object.assign(new Error("exit 1"), { stderr: "HTTP 401: Bad credentials (https://api.github.com/graphql)\nmore\n" });
+        return { stdout: "https://github.com/buzdyk/watchtower.git", stderr: "" };
+      },
+      "gh repo view buzdyk/watchtower: HTTP 401: Bad credentials (https://api.github.com/graphql)",
+    ],
+    [
+      "gh times out, with no stderr",
+      async (cmd: string) => {
+        if (cmd === "gh") throw new Error("Command failed: gh repo view buzdyk/watchtower");
+        return { stdout: "https://github.com/buzdyk/watchtower.git", stderr: "" };
+      },
+      "gh repo view buzdyk/watchtower: Command failed: gh repo view buzdyk/watchtower",
+    ],
+    [
+      "gh gives no name",
+      async (cmd: string) => ({ stdout: cmd === "gh" ? "\n" : "https://github.com/buzdyk/watchtower.git", stderr: "" }),
+      'gh repo view buzdyk/watchtower gave the name ""',
+    ],
+  ])("gives the reason when %s, with no origin URL in it", async (_case, exec, why) => {
+    const read = await readOrigin("/repo", exec as never);
+    expect(read).toEqual({ repo: null, why });
+    expect(read.why).not.toContain("secret");
+  });
+});
+
 describe("runnerRepos", () => {
   it("reads the cli checkout as watchtower and WATCHTOWER_REPO as target", async () => {
     const origins: Record<string, string> = { "/cli": "https://github.com/buzdyk/watchtower.git", "/repo": "git@github.com:buzdyk/hapsland.git" };
@@ -48,6 +84,18 @@ describe("runnerRepos", () => {
       stderr: "",
     }));
     expect(await runnerRepos({ cliCheckout: "/cli", repo: "/repo" }, exec)).toEqual({ watchtower: "buzdyk/watchtower", target: "buzdyk/hapsland" });
+  });
+
+  it("keeps the reason of each origin that the runner cannot read", async () => {
+    const exec = vi.fn(async (cmd: string, _args: string[], { cwd }: { cwd: string }) => {
+      if (cwd === "/repo") throw Object.assign(new Error("exit 2"), { stderr: "fatal: not a git repository\n" });
+      return { stdout: cmd === "git" ? "https://github.com/buzdyk/watchtower.git" : "buzdyk/watchtower", stderr: "" };
+    });
+    expect(await runnerRepos({ cliCheckout: "/cli", repo: "/repo" }, exec)).toEqual({
+      watchtower: "buzdyk/watchtower",
+      target: null,
+      why: { target: "git remote get-url origin: fatal: not a git repository" },
+    });
   });
 });
 

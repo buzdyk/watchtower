@@ -6901,6 +6901,16 @@ describe("check runs", () => {
       expect(lines.filter((l) => l.startsWith("release checks"))).toEqual([]);
     });
 
+    it("names the reason of each origin that the runner cannot read in the line", async () => {
+      const lines: string[] = [];
+      const repos = { watchtower: null, target: null, why: { watchtower: "gh repo view buzdyk/watchtower: HTTP 401", target: "the origin is not a GitHub URL" } };
+      setup({ env, repos, log: (l) => lines.push(l) });
+      expect(lines.filter((l) => l.startsWith("release checks"))).toEqual([
+        "release checks: the runner cannot read the GitHub repo of the origin of the cli checkout and WATCHTOWER_REPO " +
+          "(gh repo view buzdyk/watchtower: HTTP 401; the origin is not a GitHub URL), so no run gets record_check, and the poll drops no check of another repo",
+      ]);
+    });
+
     it("gives no record_check, and the line of record_ask, when the target repo is another repo", async () => {
       const { runner, calls } = setup({ env, repos: { watchtower: "buzdyk/watchtower", target: "buzdyk/hapsland" } });
       await runner.claim();
