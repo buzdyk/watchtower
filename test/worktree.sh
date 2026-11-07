@@ -538,13 +538,16 @@ check "no TMPDIR, a fetch that fails: exit 0, the worktree, a WARN with no paren
   '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/tmpdir-fail" ] && [[ $out == *"WARN: git fetch origin failed; the script uses the refs that it has."* ]]'
 
 # WORKTREE_SKIP_FETCH=1: the caller fetched. The script runs no fetch.
-out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" GIT_STUB_HANG_FETCH=1 WORKTREE_SKIP_FETCH=1 mw NAME=nofetch 2>&1); rc=$?
+# The stderr of the two runs goes to files: a fetch that succeeds with no output adds nothing to
+# stderr, also no empty line.
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" GIT_STUB_HANG_FETCH=1 WORKTREE_SKIP_FETCH=1 mw NAME=nofetch 2>"$tmp/nofetch.err"); rc=$?
 check "WORKTREE_SKIP_FETCH=1: no git fetch, no warning, and the worktree" \
-  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/nofetch" ] && [ ! -e "$tmp/fetches" ] && [[ $out != *WARN* ]]'
+  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/nofetch" ] && [ ! -e "$tmp/fetches" ] && ! grep -q WARN "$tmp/nofetch.err"'
 rm -f "$tmp/fetches"
-out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" mw NAME=withfetch 2>&1); rc=$?
-check "no WORKTREE_SKIP_FETCH: one git fetch and no warning" \
-  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/withfetch" ] && [ "$(cat "$tmp/fetches" 2>/dev/null)" = fetch ] && [[ $out != *WARN* ]]'
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" mw NAME=withfetch 2>"$tmp/withfetch.err"); rc=$?
+check "no WORKTREE_SKIP_FETCH: one git fetch, and the fetch adds nothing to stderr" \
+  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/withfetch" ] && [ "$(cat "$tmp/fetches" 2>/dev/null)" = fetch ] &&
+   cmp -s <(sed s/withfetch/NAME/g "$tmp/withfetch.err") <(sed s/nofetch/NAME/g "$tmp/nofetch.err")'
 rm -f "$tmp/fetches"
 git clone -q "$repo" "$tmp/noorigin" 2>/dev/null
 git -C "$tmp/noorigin" remote remove origin
