@@ -68,6 +68,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     summary: null,
     opsFollowUp: null,
     heldBy: [],
+    fromSighting: false,
     ...overrides,
   });
 }

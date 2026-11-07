@@ -364,7 +364,8 @@ export function linearNote(status: string | null): string | null {
 }
 // Each Linear note: a run gets at most one Linear note, also when the status changes between turns.
 const LINEAR_NOTES = [...LINEAR_FIXES.keys()].map((status) => linearNote(status)!);
-const DEV_RUN_STATUSES = [...new Set([...SIGHTING_DEV_STATUSES, ...DEV_STATUSES])];
+// The live statuses in which the dev run of Dev on a sighting starts: the sighting statuses, and DEV_STATUSES.
+const SIGHTING_DEV_RUN_STATUSES = [...new Set([...SIGHTING_DEV_STATUSES, ...DEV_STATUSES])];
 const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
   Scoping: "scoping",
   [SCOPED_STATUS]: "implementation",
@@ -717,10 +718,12 @@ export function createRunner({
         await startRun(r, { kind, prompt, cwd: worktrees.root, branch: null, worktree: null, epic }, stopBeats);
         return;
       }
-      // The API gates a dev run on its issue store, which can be up to one sync old. The live status decides:
-      // DEV_STATUSES for a dev run that starts in a watch, and SIGHTING_DEV_STATUSES for Dev on a sighting.
-      if (kind === "implementation" && !DEV_RUN_STATUSES.includes(issue.status)) {
-        throw new Error(`${issue.key} has status ${issue.status || "unknown"}. A dev run needs ${DEV_RUN_STATUSES.join(", ")}.`);
+      // The API gates a dev run on its issue store, which can be up to one sync old. The live status decides.
+      // fromSighting picks the statuses: only the dev run of Dev on a sighting also accepts Backlog.
+      // Each other dev run needs DEV_STATUSES (ADR 0003).
+      const devStatuses = r.fromSighting ? SIGHTING_DEV_RUN_STATUSES : DEV_STATUSES;
+      if (kind === "implementation" && !devStatuses.includes(issue.status)) {
+        throw new Error(`${issue.key} has status ${issue.status || "unknown"}. A dev run needs ${devStatuses.join(", ")}.`);
       }
       const { base, heldBy } = await order.of(r, { atClaim: true });
       if (heldBy.length) {

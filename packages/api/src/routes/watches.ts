@@ -124,7 +124,7 @@ async function hasRunOfKind(store: Reader, watchId: string, kind: "chat" | "ops"
 // prompt as its message. More than one chat can be open (ADR 0019).
 export async function startWatch(
   store: Store,
-  input: { issue: string | null; kind: StartKind; prompt: string },
+  input: { issue: string | null; kind: StartKind; prompt: string; fromSighting: boolean },
 ): Promise<StartedWatch> {
   if (input.issue) await requireNoOpenWatch(store, input.issue);
   const at = now();
@@ -132,7 +132,7 @@ export async function startWatch(
     .insert(watches)
     .values({ id: randomUUID(), issue: input.issue, createdAt: at })
     .returning(fields(watches));
-  const run = await insertRun(store, watch!, input.kind, input.prompt);
+  const run = await insertRun(store, watch!, input.kind, input.prompt, { fromSighting: input.fromSighting });
   if (input.issue) {
     await store
       .update(sightings)
@@ -351,7 +351,7 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
     if (!watch.issue) throw conflict("a dev run needs a watch with an issue");
     await requireDevStatus(store, watch.issue);
   }
-  return insertRun(store, watch, input.kind, input.prompt);
+  return insertRun(store, watch, input.kind, input.prompt, { fromSighting: false });
 }
 
 // The runs of the watch and its questions without an issue take the issue. An open sighting of the
@@ -420,7 +420,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
       const input = await readBody(c, CreateWatch);
       const started = await db.write(async (tx) => {
         if (input.kind === "implementation" && input.issue) await requireDevStatus(tx, input.issue);
-        return startWatch(tx, input);
+        return startWatch(tx, { ...input, fromSighting: false });
       });
       return c.json(started satisfies StartedWatch, 201);
     })

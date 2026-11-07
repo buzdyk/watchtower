@@ -263,7 +263,7 @@ describe("sightings", () => {
     expect(decided).toMatchObject({ status: "watched", message: "Look at the API first.", decidedAt: expect.any(String) });
     const watch = await client.watches.get(decided.watchId!);
     expect(watch.issue).toBe("WT-2");
-    expect(watch.runs).toMatchObject([{ kind: "scoping", prompt: "Look at the API first.", status: "queued" }]);
+    expect(watch.runs).toMatchObject([{ kind: "scoping", prompt: "Look at the API first.", status: "queued", fromSighting: false }]);
     expect(await client.sightings.list({ status: "open" })).toEqual([]);
   });
 
@@ -293,7 +293,7 @@ describe("sightings", () => {
     const decided = await client.sightings.decide(sighting!.id, { action: "dev", message: "Keep it small." });
     expect(decided).toMatchObject({ status: "watched", message: "Keep it small." });
     const watch = await client.watches.get(decided.watchId!);
-    expect(watch.runs).toMatchObject([{ kind: "implementation", prompt: "Keep it small.", status: "queued" }]);
+    expect(watch.runs).toMatchObject([{ kind: "implementation", prompt: "Keep it small.", status: "queued", fromSighting: true }]);
   });
 
   it("starts a watch with a dev run on dev, for an issue in Backlog", async () => {
@@ -304,7 +304,7 @@ describe("sightings", () => {
     const decided = await client.sightings.decide(sighting!.id, { action: "dev" });
     expect(decided).toMatchObject({ status: "watched" });
     const watch = await client.watches.get(decided.watchId!);
-    expect(watch.runs).toMatchObject([{ kind: "implementation", status: "queued" }]);
+    expect(watch.runs).toMatchObject([{ kind: "implementation", status: "queued", fromSighting: true }]);
   });
 
   it("returns 409 on dev for an issue in Scoping, and starts no watch", async () => {
