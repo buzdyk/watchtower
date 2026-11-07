@@ -414,13 +414,16 @@ check "setup, colima version not readable: fails with the output of colima versi
   '[ $rc -ne 0 ] && [[ $out == *"colima: unknown version"* ]]'
 check "setup, colima version not readable: no change" \
   '! called "colima start" && ! called "colima ssh" && ! called "launchctl bootstrap"'
+# version_line <version>: an ok or do line of $out has the word version or <version>.
+version_line() { grep -E '^(ok|do) ' <<<"$out" | grep -qiF -e version -e "$1"; }
 echo "colima version v0.10.0" >"$STATE/version"
 run setup tok
 check "setup, colima 0.10.0: goes on, with no ok or do line for the version" \
-  '[ $rc -eq 0 ] && called "colima version" && ! grep -qi "version" <<<"$out"'
+  '[ $rc -eq 0 ] && called "colima version" && ! version_line 0.10.0'
 echo "colima version 1.2.3" >"$STATE/version"
 run setup
-check "setup, colima 1.2.3: goes on" '[ $rc -eq 0 ]'
+check "setup, colima 1.2.3: goes on, with no ok or do line for the version" \
+  '[ $rc -eq 0 ] && ! version_line 1.2.3'
 
 # The tools of the CI job in the VM.
 reset
