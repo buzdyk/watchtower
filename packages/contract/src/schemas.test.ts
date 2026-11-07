@@ -11,7 +11,9 @@ import {
   CreateRun,
   CreateWatch,
   OpsState,
+  PutPublish,
   PutRelease,
+  Release,
   RELEASE_IS,
   releaseIs,
   StartOps,
@@ -556,6 +558,52 @@ describe("releases", () => {
     expect(PutRelease.safeParse({ ...ok, failedStep: "make up" }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, status: "failed", failedStep: "make up" }).success).toBe(true);
     expect(PutRelease.safeParse({ ...ok, status: "failed", failedStep: null }).success).toBe(true);
+  });
+
+  describe("PutPublish", () => {
+    const url = "https://github.com/o/r/releases/tag/release-1";
+    const publish = { tag: "release-1", githubUrl: url, commentedIssues: ["WT-1"], done: true, error: null };
+
+    it("takes a done publish with the tag and the GitHub release URL of the tag", () => {
+      expect(PutPublish.parse(publish)).toEqual(publish);
+      expect(PutPublish.safeParse({ ...publish, done: false, error: "e", tag: null, githubUrl: null }).success).toBe(true);
+    });
+
+    it("needs a GitHub release URL, in the body and in a release", () => {
+      for (const bad of [
+        "javascript:alert(1)",
+        "http://github.com/o/r/releases/tag/release-1",
+        "https://x-access-token:ghp_x@github.com/o/r/releases/tag/release-1",
+        `${url}/`,
+        "https://github.com/o/r/pull/3",
+        "https://github.com/o/r/releases/tag/v1",
+      ]) {
+        expect(PutPublish.safeParse({ ...publish, githubUrl: bad }).success, bad).toBe(false);
+        expect(Release.shape.githubUrl.safeParse(bad).success, bad).toBe(false);
+      }
+    });
+
+    it("needs a GitHub URL that ends in the tag", () => {
+      for (const other of ["https://github.com/o/r/releases/tag/release-2", "https://github.com/o/r/releases/tag/release-11"]) {
+        expect(PutPublish.safeParse({ ...publish, githubUrl: other }).success, other).toBe(false);
+        expect(PutPublish.safeParse({ ...publish, githubUrl: other, tag: null, done: false }).success, other).toBe(true);
+      }
+    });
+
+    it("needs a tag release-<number>", () => {
+      for (const bad of ["v1", "release-0", "release-01", "release-1 ", "release-"]) {
+        expect(PutPublish.safeParse({ ...publish, tag: bad, done: false }).success, bad).toBe(false);
+        expect(Release.shape.tag.safeParse(bad).success, bad).toBe(false);
+      }
+    });
+
+    it("needs no error, a tag and a GitHub URL for a done publish", () => {
+      expect(PutPublish.safeParse({ ...publish, error: "e" }).success).toBe(false);
+      expect(PutPublish.safeParse({ ...publish, tag: null }).success).toBe(false);
+      expect(PutPublish.safeParse({ ...publish, githubUrl: null }).success).toBe(false);
+      expect(PutPublish.safeParse({ ...publish, done: false, tag: null }).success).toBe(true);
+      expect(PutPublish.safeParse({ ...publish, done: false, githubUrl: null, error: "e" }).success).toBe(true);
+    });
   });
 
   // The supervisor reads the status of the stored release from the text of the 409. A running supervisor can be older

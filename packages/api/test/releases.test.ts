@@ -7,6 +7,7 @@ const SHA2 = "2".repeat(40);
 const SHA3 = "3".repeat(40);
 const PR = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
 const pr = (n: number) => ({ number: n, title: `PR ${n}`, url: PR(n) });
+const TAG_URL = (n: number) => `https://github.com/buzdyk/watchtower/releases/tag/release-${n}`;
 
 // A release run that the supervisor claimed, with its release.
 async function startRelease(client: Client) {
@@ -294,7 +295,7 @@ describe("releases", () => {
     const fourth = await startRelease(client);
     const three = await endRelease(client, fourth.run.id, "done", SHA3);
     await startRelease(client);
-    await client.releases.publish(two.id, { tag: "release-2", githubUrl: null, commentedIssues: [], done: true, error: null });
+    await client.releases.publish(two.id, { tag: "release-2", githubUrl: TAG_URL(2), commentedIssues: [], done: true, error: null });
     expect((await client.releases.unpublished()).map((r) => r.id)).toEqual([one.id, three.id]);
     expect((await call("GET", "/releases?unpublished=1")).body).toEqual(await client.releases.unpublished());
     // Without the filter: each release.
@@ -362,7 +363,7 @@ describe("releases", () => {
 
   it("PUT /releases/:id/publish gives 409 on a release that is not done or is already published, and 404 on an unknown one", async () => {
     const { call, client } = await setup();
-    const body = { tag: null, githubUrl: null, commentedIssues: [], done: true, error: null };
+    const body = { tag: "release-1", githubUrl: TAG_URL(1), commentedIssues: [], done: true, error: null };
     const first = await startRelease(client);
     const failed = await endRelease(client, first.run.id, "failed", SHA1);
     const second = await startRelease(client);
@@ -380,15 +381,43 @@ describe("releases", () => {
     expect((await call("PUT", "/releases/nope/publish", body)).status).toBe(404);
   });
 
+  it("PUT /releases/:id/publish gives 409 for a tag or a GitHub URL that is not of the number, and keeps the release", async () => {
+    const { call, client } = await setup();
+    const { run } = await startRelease(client);
+    const done = await endRelease(client, run.id, "done", SHA1);
+    const ok = { tag: "release-1", githubUrl: TAG_URL(1), commentedIssues: [], done: false, error: null };
+    for (const body of [
+      { ...ok, tag: "release-2", githubUrl: TAG_URL(2) },
+      { ...ok, tag: "release-2", githubUrl: null },
+      { ...ok, tag: null, githubUrl: TAG_URL(2) },
+      { ...ok, tag: "release-11", githubUrl: TAG_URL(11), done: true },
+    ]) {
+      expect(await call("PUT", `/releases/${done.id}/publish`, body), JSON.stringify(body)).toEqual({
+        status: 409,
+        body: { error: "the tag of the release is release-1" },
+      });
+    }
+    expect(await client.releases.get(done.id)).toEqual(done);
+    expect((await call("PUT", `/releases/${done.id}/publish`, ok)).status).toBe(200);
+  });
+
   it("PUT /releases/:id/publish gives 400 for an unknown field or a bad body, and keeps the release", async () => {
     const { call, client } = await setup();
     const { run } = await startRelease(client);
     const done = await endRelease(client, run.id, "done", SHA1);
-    const ok = { tag: "release-1", githubUrl: null, commentedIssues: [], done: false, error: null };
+    const ok = { tag: "release-1", githubUrl: TAG_URL(1), commentedIssues: [], done: false, error: null };
     for (const body of [
       { ...ok, publishedAt: "2026-11-01T00:00:00.000Z" },
       { ...ok, number: 2 },
       { ...ok, githubUrl: "not a url" },
+      { ...ok, githubUrl: "javascript:alert(1)" },
+      { ...ok, githubUrl: "https://x-access-token:ghp_x@github.com/o/r/releases/tag/release-1" },
+      { ...ok, githubUrl: "https://github.com/o/r/pull/3" },
+      { ...ok, githubUrl: TAG_URL(2) },
+      { ...ok, tag: "v1" },
+      { ...ok, done: true, error: "e" },
+      { ...ok, done: true, tag: null },
+      { ...ok, done: true, githubUrl: null },
       { ...ok, commentedIssues: ["not a key"] },
       { ...ok, done: undefined },
       { ...ok, error: undefined },

@@ -1105,6 +1105,14 @@ export const ReleasePr = z.object({
 
 export const ReleaseStatus = z.enum(["running", "done", "failed"]);
 
+// The tag of the GitHub release of a done release: "release-<number>" (ADR 0026).
+export const ReleaseTag = z.string().regex(/^release-[1-9]\d*$/, "not a release tag");
+
+// The URL of a GitHub release with a release tag. It has no user, query or fragment, as SetWatchPr.prUrl.
+export const GithubReleaseUrl = z
+  .string()
+  .regex(/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/releases\/tag\/release-[1-9]\d*$/, "not a GitHub release URL");
+
 // The record of a release ops run (ADR 0023). POST /ops with release makes it with the run. The supervisor
 // reports its end once, with PUT /runs/:id/release.
 export const Release = z.object({
@@ -1126,8 +1134,8 @@ export const Release = z.object({
   // for a running or failed release.
   number: z.number().int().positive().nullable(),
   // "release-<number>" after the GitHub release exists.
-  tag: z.string().nullable(),
-  githubUrl: z.string().url().nullable(),
+  tag: ReleaseTag.nullable(),
+  githubUrl: GithubReleaseUrl.nullable(),
   // The issues that got the Linear comment of the release.
   commentedIssues: z.array(IssueKey),
   // Set when the GitHub release and each comment exist.
@@ -1157,16 +1165,26 @@ export const ReleaseListQuery = z.object({ unpublished: z.literal("1").optional(
 
 // The body of PUT /releases/:id/publish: the publish check of the runner reports each step (ADR 0026). A null tag or
 // githubUrl keeps the stored value. The API adds commentedIssues to the stored list. done: each step succeeded, and
-// the API sets publishedAt and clears publishError. Strict: any other field gives 400.
+// the API sets publishedAt and clears publishError. A done body has the tag and the GitHub URL. The tag and the
+// GitHub URL have the number of the release, else 409. Strict: any other field gives 400.
 export const PutPublish = z
   .object({
-    tag: z.string().nullable(),
-    githubUrl: z.string().url().nullable(),
+    tag: ReleaseTag.nullable(),
+    githubUrl: GithubReleaseUrl.nullable(),
     commentedIssues: z.array(IssueKey),
     done: z.boolean(),
     error: z.string().nullable(),
   })
-  .strict();
+  .strict()
+  .refine((p) => p.tag === null || p.githubUrl === null || p.githubUrl.endsWith(`/releases/tag/${p.tag}`), {
+    message: "the GitHub URL is not the release of the tag",
+    path: ["githubUrl"],
+  })
+  .refine((p) => !p.done || p.error === null, { message: "a done publish has no error", path: ["error"] })
+  .refine((p) => !p.done || (p.tag !== null && p.githubUrl !== null), {
+    message: "a done publish has a tag and a GitHub URL",
+    path: ["tag"],
+  });
 
 // --- In progress -------------------------------------------------------------
 

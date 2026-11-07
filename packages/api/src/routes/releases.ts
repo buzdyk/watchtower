@@ -82,6 +82,12 @@ async function publishRelease(tx: Store, id: string, input: PutPublish): Promise
   const release = await requireRelease(tx, id);
   if (release.status !== "done") throw conflict(releaseIs(release.status));
   if (release.publishedAt !== null) throw conflict(releaseIs("published"));
+  // The tag and the GitHub URL have the number of the release.
+  const tag = `release-${release.number}`;
+  const otherTag = input.tag !== null && input.tag !== tag;
+  if (otherTag || (input.githubUrl !== null && !input.githubUrl.endsWith(`/releases/tag/${tag}`))) {
+    throw conflict(`the tag of the release is ${tag}`);
+  }
   const [row] = await tx
     .update(releases)
     .set({
