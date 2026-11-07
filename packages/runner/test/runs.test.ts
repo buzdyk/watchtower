@@ -2987,6 +2987,10 @@ describe("answer runs", () => {
     expect(await reason(gateInput("mcp__watchtower__ask_question", {}, "sub-1"))).toContain("QUESTIONS — PR #9");
     expect(await reason(gateInput("mcp__watchtower__save_replies", {}))).toBeUndefined();
     expect(await reason(gateInput("Bash", { command: "git commit -m fix" }))).toBeUndefined();
+    // An answer run has no save_issue_document, so the reason does not name it.
+    const linearWrite = await reason(gateInput("mcp__linear__save_document", {}));
+    expect(linearWrite).toContain("Linear save_document is blocked");
+    expect(linearWrite).not.toContain("save_issue_document");
   });
 
   it("save the replies as a draft round with the repo, the PR and the HEAD of the worktree, and end done", async () => {
@@ -3268,6 +3272,14 @@ describe("merge runs", () => {
     expect(await deny("gh pr edit 9 --body x")).toBe(
       "gh pr edit is blocked. A merge run does not change the PR. Merge the base, commit, then call push_branch.",
     );
+    // A merge run has no save_issue_document, so the reason does not name it.
+    const linearWrite = ((await hook(
+      { hook_event_name: "PreToolUse", tool_name: "mcp__linear__save_document", tool_input: {} } as never,
+      undefined,
+      { signal: new AbortController().signal },
+    )) as { hookSpecificOutput: { permissionDecisionReason: string } }).hookSpecificOutput.permissionDecisionReason;
+    expect(linearWrite).toContain("Linear save_document is blocked");
+    expect(linearWrite).not.toContain("save_issue_document");
   });
 
   it("give a watch with no PR the open PR of the branch, and merge into it", async () => {
