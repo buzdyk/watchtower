@@ -64,6 +64,12 @@ export type GitHubPort = {
   prMergeInput: (input: { cwd: string; url: string }) => Promise<PrMergeInput>;
   // Merges the PR with a merge commit, only while its head is headSha. A moved head throws HeadMovedError.
   mergePr: (input: { cwd: string; url: string; headSha: string }) => Promise<void>;
+  // The commit of the tag in the repo of cwd on GitHub, also of an annotated tag. Null when the repo has no such tag.
+  tagCommit: (input: { cwd: string; tag: string }) => Promise<string | null>;
+  // The URL of the GitHub release of the tag in the repo of cwd. Null when the tag has no release.
+  findRelease: (input: { cwd: string; tag: string }) => Promise<string | null>;
+  // Makes the GitHub release and the tag on the sha in the repo of cwd, and returns the URL of the release.
+  createRelease: (input: { cwd: string; tag: string; sha: string; notes: string }) => Promise<string>;
 };
 
 export type PrMergeInput = MergeInput["pr"] & Pick<MergeInput, "checks" | "files">;
@@ -213,6 +219,9 @@ const RESOLVE_MUTATION =
 
 // The time that the GitHub port keeps the default branch of a repo.
 const DEFAULT_BRANCH_TTL_MS = 60 * 60_000;
+
+// What gh api prints when the resource does not exist.
+const NOT_FOUND = /HTTP 404/;
 
 // What gh pr view prints when the branch has no PR.
 const NO_PR = /no pull requests found/i;
@@ -533,6 +542,55 @@ export function createGitHub({
         if (HEAD_MOVED.test(text)) throw new HeadMovedError(`the head of ${url} is not ${headSha}: ${text}`);
         throw new Error(`gh pr merge failed: ${text}`);
       }
+    },
+
+    // {owner}/{repo}: gh takes the repo of cwd. matching-refs gives each ref that starts with the name, and an empty
+    // list when there is none, so release-1 also gives release-12.
+    async tagCommit({ cwd, tag }) {
+      const out = await run(
+        "gh",
+        ["api", `repos/{owner}/{repo}/git/matching-refs/tags/${tag}`, "--jq", `.[] | select(.ref == "refs/tags/${tag}") | [.object.type, .object.sha]`],
+        cwd,
+        { timeout: FETCH_TIMEOUT_MS },
+      );
+      const line = out.split("\n").find((l) => l.trim());
+      if (!line) return null;
+      const [type, sha] = JSON.parse(line) as [unknown, unknown];
+      if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) throw new Error(`gh api gave the object ${JSON.stringify(sha)} for the tag ${tag}`);
+      if (type === "commit") return sha;
+      if (type !== "tag") throw new Error(`gh api gave the object type ${JSON.stringify(type)} for the tag ${tag}`);
+      // An annotated tag points to a tag object, and the tag object to the commit.
+      const commit = (await run("gh", ["api", `repos/{owner}/{repo}/git/tags/${sha}`, "--jq", ".object.sha"], cwd, { timeout: FETCH_TIMEOUT_MS })).trim();
+      if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error(`gh api gave the commit ${JSON.stringify(commit)} for the tag ${tag}`);
+      return commit;
+    },
+
+    async findRelease({ cwd, tag }) {
+      try {
+        const { stdout } = await exec("gh", ["api", `repos/{owner}/{repo}/releases/tags/${tag}`, "--jq", ".html_url"], {
+          cwd,
+          env,
+          timeout: FETCH_TIMEOUT_MS,
+        });
+        const url = stdout.trim();
+        if (!url) throw new Error(`gh api gave no URL for the release of ${tag}`);
+        return url;
+      } catch (err) {
+        const stderr = (err as { stderr?: string }).stderr?.trim();
+        const text = stderr || (err instanceof Error ? err.message : String(err));
+        if (NOT_FOUND.test(text)) return null;
+        throw new Error(`gh api failed: ${text}`);
+      }
+    },
+
+    // The title is the tag. gh prints the URL of the release on its last line.
+    async createRelease({ cwd, tag, sha, notes }) {
+      const out = await run("gh", ["release", "create", tag, "--target", sha, "--title", tag, "--notes", notes], cwd, {
+        timeout: FETCH_TIMEOUT_MS,
+      });
+      const url = out.trim().split("\n").at(-1)?.trim();
+      if (!url) throw new Error("gh release create did not print the release URL.");
+      return url;
     },
 
     async openDraftPr({ cwd, branch, base, title, body }) {

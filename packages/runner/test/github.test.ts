@@ -610,3 +610,67 @@ describe("mergePr", () => {
     expect((other as Error).message).toBe("gh pr merge failed: Pull request is not mergeable: the base branch policy prohibits the merge.");
   });
 });
+
+describe("the GitHub release", () => {
+  const sha = "a".repeat(40);
+  const url = "https://github.com/o/r/releases/tag/release-3";
+  const fails = (stderr: string) =>
+    vi.fn<ExecFn>(async () => {
+      throw Object.assign(new Error("exit 1"), { stderr });
+    });
+
+  it("gives the commit of a lightweight tag, in the repo of cwd, with only the exact ref", async () => {
+    const exec = vi.fn<ExecFn>(async () => ({ stdout: `["commit","${sha}"]\n`, stderr: "" }));
+    expect(await createGitHub({ env, exec }).tagCommit({ cwd: "/cli", tag: "release-3" })).toBe(sha);
+    expect(exec).toHaveBeenCalledWith(
+      "gh",
+      ["api", "repos/{owner}/{repo}/git/matching-refs/tags/release-3", "--jq", '.[] | select(.ref == "refs/tags/release-3") | [.object.type, .object.sha]'],
+      { cwd: "/cli", env, timeout: 60_000 },
+    );
+  });
+
+  it("gives the commit of an annotated tag from its tag object", async () => {
+    const tagObject = "e".repeat(40);
+    const exec = vi.fn<ExecFn>(async (_file, args) =>
+      args[1]!.includes("matching-refs") ? { stdout: `["tag","${tagObject}"]\n`, stderr: "" } : { stdout: `${sha}\n`, stderr: "" },
+    );
+    expect(await createGitHub({ env, exec }).tagCommit({ cwd: "/cli", tag: "release-3" })).toBe(sha);
+    expect(exec).toHaveBeenLastCalledWith("gh", ["api", `repos/{owner}/{repo}/git/tags/${tagObject}`, "--jq", ".object.sha"], {
+      cwd: "/cli",
+      env,
+      timeout: 60_000,
+    });
+  });
+
+  it("gives null for no tag, and throws when gh fails", async () => {
+    const none = vi.fn<ExecFn>(async () => ({ stdout: "", stderr: "" }));
+    expect(await createGitHub({ env, exec: none }).tagCommit({ cwd: "/cli", tag: "release-3" })).toBeNull();
+    await expect(createGitHub({ env, exec: fails("HTTP 401: Bad credentials") }).tagCommit({ cwd: "/cli", tag: "release-3" })).rejects.toThrow(
+      "gh api failed: HTTP 401: Bad credentials",
+    );
+  });
+
+  it("finds the URL of the release of the tag, gives null on 404, and throws on another failure", async () => {
+    const found = vi.fn<ExecFn>(async () => ({ stdout: `${url}\n`, stderr: "" }));
+    expect(await createGitHub({ env, exec: found }).findRelease({ cwd: "/cli", tag: "release-3" })).toBe(url);
+    expect(found).toHaveBeenCalledWith("gh", ["api", "repos/{owner}/{repo}/releases/tags/release-3", "--jq", ".html_url"], { cwd: "/cli", env, timeout: 60_000 });
+    expect(await createGitHub({ env, exec: fails("gh: Not Found (HTTP 404)") }).findRelease({ cwd: "/cli", tag: "release-3" })).toBeNull();
+    await expect(createGitHub({ env, exec: fails("HTTP 403: Forbidden") }).findRelease({ cwd: "/cli", tag: "release-3" })).rejects.toThrow(
+      "gh api failed: HTTP 403: Forbidden",
+    );
+  });
+
+  it("creates the release with the tag as its title on the sha, and gives the URL that gh prints", async () => {
+    const exec = vi.fn<ExecFn>(async () => ({ stdout: `${url}\n`, stderr: "" }));
+    const notes = "- #9 Store the runs (WT-12)";
+    expect(await createGitHub({ env, exec }).createRelease({ cwd: "/cli", tag: "release-3", sha, notes })).toBe(url);
+    expect(exec).toHaveBeenCalledWith("gh", ["release", "create", "release-3", "--target", sha, "--title", "release-3", "--notes", notes], {
+      cwd: "/cli",
+      env,
+      timeout: 60_000,
+    });
+    await expect(createGitHub({ env, exec: fails("HTTP 422: Validation Failed") }).createRelease({ cwd: "/cli", tag: "release-3", sha, notes })).rejects.toThrow(
+      "gh release failed: HTTP 422: Validation Failed",
+    );
+  });
+});

@@ -120,6 +120,8 @@ export type LinearPort = {
   // after the move.
   setStatus: (key: string, stateName: string) => Promise<string>;
   comment: (key: string, body: string) => Promise<void>;
+  // The body of each comment of the issue, of all the pages, in no fixed order.
+  comments: (key: string) => Promise<string[]>;
   // Replaces the description of the issue with this Markdown, and the title when it is given. Returns the
   // issue after the change: its updatedAt, and the title and the description that Linear stored. Linear can
   // store a description that is not the same as the Markdown it got.
@@ -298,6 +300,21 @@ const CHILDREN_QUERY = `
     }
   }
 `;
+
+const COMMENTS_QUERY = `
+  query WatchtowerComments($key: String!, $after: String) {
+    issue(id: $key) {
+      comments(first: 250, after: $after) {
+        nodes { body }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+`;
+
+type CommentsData = {
+  issue: { comments: { nodes: { body: string }[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } } | null;
+};
 
 type ChildrenData = {
   issue: {
@@ -591,6 +608,19 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       const found = await issue(key);
       const res = await sdk.createComment({ issueId: found.id, body });
       if (!res.success) throw new Error(`Linear did not add the comment to ${key}.`);
+    },
+
+    async comments(key) {
+      const bodies: string[] = [];
+      let after: string | null = null;
+      do {
+        const data: CommentsData | undefined = await request<CommentsData>(COMMENTS_QUERY, { key, after }, `get the comments of ${key}`);
+        if (!data?.issue) throw new Error(`Linear sent no issue ${key}.`);
+        const page: CommentsData["issue"] & {} = data.issue;
+        bodies.push(...page.comments.nodes.map((n) => n.body));
+        after = page.comments.pageInfo.hasNextPage ? page.comments.pageInfo.endCursor : null;
+      } while (after);
+      return bodies;
     },
 
     async setDescription(key, markdown, title) {

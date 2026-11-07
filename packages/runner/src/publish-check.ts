@@ -1,0 +1,137 @@
+import { type Client, GithubReleaseUrl, type PutPublish, type Release } from "@watchtower/contract";
+import type { GitHubPort } from "./github.ts";
+import type { LinearPort } from "./linear.ts";
+
+// The publish check (ADR 0026): for each done release with no publishedAt, oldest first, the runner makes the GitHub
+// release with the tag release-<number> on the sha of the release, and then one Linear comment on each distinct issue
+// of its PRs. It reports each step with PUT /releases/:id/publish. gh runs in the checkout of the runner process with
+// its GH_TOKEN, and Linear gets the LINEAR_TOKEN of the runner. No agent publishes.
+export function createPublishCheck({
+  client,
+  github,
+  linear,
+  root,
+  stopped,
+  log,
+}: {
+  client: Client;
+  github: GitHubPort;
+  linear: LinearPort;
+  // The checkout of the runner process, not WATCHTOWER_REPO: the GitHub release goes to its repo.
+  root: string;
+  stopped: () => boolean;
+  log: (message: string) => void;
+}) {
+  // The last error line of each release. The same line logs once.
+  const lines = new Map<string, string>();
+
+  // One pass over the unpublished releases. An error on one release does not stop the pass, and the next pass tries
+  // again.
+  async function check(): Promise<void> {
+    const releases = await client.releases.unpublished();
+    const ids = new Set(releases.map((r) => r.id));
+    for (const id of lines.keys()) if (!ids.has(id)) lines.delete(id);
+    for (const r of releases) {
+      if (stopped()) return;
+      let line: string | null;
+      try {
+        line = await publish(r);
+      } catch (err) {
+        line = `publish release ${r.id}: ${err}`;
+      }
+      if (line && lines.get(r.id) !== line) log(line);
+      if (line) lines.set(r.id, line);
+      else lines.delete(r.id);
+    }
+  }
+
+  // The line to log when the publish failed, else null. A stop between two steps returns null: the next pass goes on.
+  async function publish(r: Release): Promise<string | null> {
+    // The API lists only a release with a number. A tag release-null is never made.
+    if (r.number === null || r.sha === null) {
+      const error = r.number === null ? "the release has no number" : "the release has no SHA";
+      if (r.publishError !== error) await report(r, { tag: null, githubUrl: null, commentedIssues: [], done: false, error });
+      return `publish release ${r.id}: ${error}`;
+    }
+    const tag = `release-${r.number}`;
+    const sha = r.sha;
+    const name = `publish ${tag}`;
+
+    // The GitHub release. A stored tag and URL say that it exists.
+    let githubUrl = r.tag === tag ? r.githubUrl : null;
+    if (githubUrl === null) {
+      let url: string;
+      try {
+        url = await githubRelease(tag, sha, r.prs);
+      } catch (err) {
+        // No comment goes out without the GitHub release.
+        const error = err instanceof Error ? err.message : String(err);
+        await report(r, { tag: null, githubUrl: null, commentedIssues: [], done: false, error });
+        return `${name}: ${error}`;
+      }
+      githubUrl = url;
+      if (stopped()) return null;
+      await report(r, { tag, githubUrl, commentedIssues: [], done: false, error: null });
+    }
+
+    // One comment on each distinct issue of the PRs that has none. A PR with no issue gets no comment.
+    const issues = new Map<string, number[]>();
+    for (const pr of r.prs) if (pr.issue) issues.set(pr.issue, [...(issues.get(pr.issue) ?? []), pr.number]);
+    const commented = new Set(r.commentedIssues);
+    const errors: string[] = [];
+    for (const [key, prs] of issues) {
+      if (commented.has(key)) continue;
+      if (stopped()) return null;
+      try {
+        await commentOnce(key, tag, `Live in ${tag} (\`${sha.slice(0, 7)}\`): ${githubUrl}. PRs: ${prs.map((n) => `#${n}`).join(", ")}`);
+      } catch (err) {
+        errors.push(`${key}: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+      commented.add(key);
+      await report(r, { tag, githubUrl, commentedIssues: [key], done: false, error: null });
+    }
+    if (stopped()) return null;
+    if (errors.length) {
+      const error = `the comment failed on ${errors.join("; ")}`;
+      await report(r, { tag, githubUrl, commentedIssues: [], done: false, error });
+      return `${name}: ${error}`;
+    }
+    await report(r, { tag, githubUrl, commentedIssues: [...commented], done: true, error: null });
+    log(`${name}: published ${githubUrl}`);
+    return null;
+  }
+
+  // The URL of the GitHub release of the tag on the sha. A tag on the sha keeps its release, or gets one. A tag on
+  // another sha throws: a person removes the cause.
+  async function githubRelease(tag: string, sha: string, prs: Release["prs"]): Promise<string> {
+    const at = await github.tagCommit({ cwd: root, tag });
+    if (at !== null && at !== sha) throw new Error(`the tag ${tag} is on ${at.slice(0, 7)}, not on ${sha.slice(0, 7)}`);
+    const existing = at === null ? null : await github.findRelease({ cwd: root, tag });
+    const url = existing ?? (await github.createRelease({ cwd: root, tag, sha, notes: releaseNotes(prs) }));
+    if (!GithubReleaseUrl.safeParse(url).success || !url.endsWith(`/releases/tag/${tag}`)) {
+      throw new Error(`gh gave the release URL ${JSON.stringify(url)} for ${tag}`);
+    }
+    return url;
+  }
+
+  // A comment that starts with "Live in <tag> (" is the comment of the release: the issue gets no second one. The
+  // match takes the whole tag, so release-1 does not match release-12.
+  async function commentOnce(key: string, tag: string, body: string): Promise<void> {
+    const bodies = await linear.comments(key);
+    if (bodies.some((b) => b.startsWith(`Live in ${tag} (`))) return;
+    await linear.comment(key, body);
+  }
+
+  async function report(r: Release, input: PutPublish): Promise<void> {
+    await client.releases.publish(r.id, input);
+  }
+
+  return { check };
+}
+
+// The notes of the GitHub release: one line for each PR, "#N title (ISSUE-KEY)", with no key for a PR with no issue.
+export function releaseNotes(prs: Release["prs"]): string {
+  if (!prs.length) return "No merged PRs.";
+  return prs.map((pr) => `- #${pr.number} ${pr.title}${pr.issue ? ` (${pr.issue})` : ""}`).join("\n");
+}
