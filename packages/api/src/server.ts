@@ -40,9 +40,10 @@ try {
   db = await openDb(databaseUrl);
   await changes.start();
 } catch (err) {
-  // The database can stop after the wait, for example on `docker compose restart watchtower-db`. Then the next
-  // start waits for it again. Another error, for example a bad migration, crashes the api, and `tsx watch` waits
-  // for a change to a file.
+  // The database can stop after the wait, for example on `docker compose restart watchtower-db`. When it then
+  // does not accept a new connection of the start (the migrations or the change feed), the api exits here, and
+  // the next start waits for it again. A stop while a transaction of the migrations is open is not caught here.
+  // Another error, for example a bad migration, crashes the api, and `tsx watch` waits for a change to a file.
   if (!notUp(err)) throw err;
   exitAtStart(`store: ${store} stopped during the start of the api: ${(err as Error).message}`);
 }
