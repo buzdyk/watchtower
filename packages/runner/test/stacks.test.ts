@@ -1114,6 +1114,7 @@ describe("createStackSweep with the repo through a symlink", () => {
     await sweep.sweep();
     expect(lines()).toEqual([`docker compose ls -a --format json @ ${link}`]);
   });
+
   // worktreeOf reads the file system. With many runs, a call for each run and each worktree blocks the event loop.
   it("reads the real path of each worktree path of the runs once for each read, not once for each worktree", async () => {
     const calls = async (worktrees: number) => {
