@@ -436,12 +436,13 @@ function decode(bytes: Uint8Array, contentType: string | null, html: boolean): s
   }
 }
 
-// The charset of <meta charset="..."> or of <meta http-equiv="content-type" content="...; charset=...">.
+// The charset of <meta charset="..."> or of <meta http-equiv="content-type" content="...; charset=...">. As in HTML,
+// a meta tag that says UTF-16 gives UTF-8: a page that the tag can be read in is not UTF-16.
 function metaCharset(bytes: Uint8Array): string | undefined {
   const head = new TextDecoder("latin1").decode(bytes.subarray(0, 1024));
   for (const tag of head.match(/<meta\b[^>]*>/gi) ?? []) {
     const charset = /\bcharset\s*=\s*["']?\s*([\w-]+)/i.exec(tag)?.[1];
-    if (charset) return charset;
+    if (charset) return /^utf-16(le|be)?$/i.test(charset) ? "utf-8" : charset;
   }
   return undefined;
 }

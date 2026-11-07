@@ -330,6 +330,21 @@ describe("fetch", () => {
     expect(text).toBe("Привет");
   });
 
+  it("reads a page whose meta tag says UTF-16 as UTF-8", async () => {
+    let text = "";
+    const page = "https://example.com/utf16";
+    const { search } = harness(
+      steps(async ({ search: web, call }) => {
+        await web("q", [page]);
+        text = JSON.parse((await call("fetch", { url: page })).text).text;
+      }),
+      {},
+      { [page]: () => ({ status: 200, location: null, contentType: "text/html", body: chunks('<meta charset="utf-16"><p>Plain café</p>') }) },
+    );
+    await search.ask("run1", QUESTION);
+    expect(text).toBe("Plain café");
+  });
+
   it("refuses a host that resolves to a blocked address in the socket lookup of the GET", async () => {
     await expect(nodeGet(new URL("http://localhost:9/"), new AbortController().signal)).rejects.toThrow(/blocked address/);
   });
@@ -403,6 +418,32 @@ describe("record_findings", () => {
     const own = recordWith({ ...FINDINGS, sources: [{ ...FINDINGS.sources[0], title: "Rate limiting & quotas" }] });
     await own.search.ask("run1", QUESTION);
     expect(own.out[0]).toEqual({ text: "recorded", isError: false });
+  });
+
+  it("takes a long page title that the page text also has", async () => {
+    const long = "https://example.com/long-title";
+    const title = "How the Linear API counts each request and the cost of each query for the limit of a team";
+    const out: { text: string; isError: boolean }[] = [];
+    const { search } = harness(
+      async function* ({ search: web, call }) {
+        await web("q", [long]);
+        await call("fetch", { url: long });
+        out.push(await call("record_findings", { ...FINDINGS, sources: [{ url: long, title, overview: "A guide to the limits." }] }));
+        yield result();
+      },
+      {},
+      { [long]: html(`<title>${title}</title><h1>${title}</h1><p>Body.</p>`) },
+    );
+    await search.ask("run1", QUESTION);
+    expect(out[0]).toEqual({ text: "recorded", isError: false });
+  });
+
+  it("posts a lone surrogate in a source title or overview as U+FFFD", async () => {
+    const { search, fake } = recordWith({ ...FINDINGS, sources: [{ url: DOCS, title: "Rate\ud800", overview: "Docs \udc00 of the limits." }] });
+    await search.ask("run1", QUESTION);
+    const posted = fake.searches.record.mock.calls[0]![0];
+    expect(posted.sources[0]).toEqual({ url: DOCS, title: "Rate\ufffd", overview: "Docs \ufffd of the limits." });
+    expect(RecordSearch.safeParse(posted).success).toBe(true);
   });
 
   it("takes a run of 11 words", () => {
