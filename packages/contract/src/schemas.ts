@@ -1451,7 +1451,7 @@ export const WaitingChecks = z.object({
 export const DropReason = z.enum(["closed", "other-repo"]);
 
 // The body of POST /watches/:id/checks/drop. prUrl: the PR that the runner read. The API drops only while it is the
-// PR of the watch (samePr). It drops for closed only on a done watch: the user can reopen the PR of an open watch.
+// PR of the watch, in the same repo. It drops for closed only on a done watch: the user can reopen the PR of an open watch.
 export const DropChecks = z.object({ prUrl: SetWatchPr.shape.prUrl, reason: DropReason });
 
 // --- Sighting hints ----------------------------------------------------------

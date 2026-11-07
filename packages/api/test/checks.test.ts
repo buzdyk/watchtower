@@ -449,6 +449,15 @@ describe("the poll of waiting checks", () => {
     expect((await call("POST", "/watches/missing/checks/drop", { prUrl: PR(7), reason: "closed" })).status).toBe(404);
   });
 
+  it("keeps the waiting checks when prUrl is a PR of another repo with the same number: the watch got a new PR", async () => {
+    const { client } = await setup();
+    const { run, recorded } = await waiting(client, "WT-1", 12, { done: true });
+    const old = "https://github.com/buzdyk/hapsland/pull/12";
+    expect(await client.watches.dropChecks(run.watchId, { prUrl: old, reason: "other-repo" })).toEqual([]);
+    expect(await client.watches.dropChecks(run.watchId, { prUrl: old, reason: "closed" })).toEqual([]);
+    expect(await client.watches.checks(run.watchId)).toEqual([recorded]);
+  });
+
   it("the merge of the PR of a done watch sets prMergedAt, the watch stays done, and the next release starts its check", async () => {
     const { client } = await setup();
     const { run, recorded } = await waiting(client, "WT-1", 7, { done: true });

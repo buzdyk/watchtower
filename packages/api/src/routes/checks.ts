@@ -7,7 +7,6 @@ import {
   RecordCheck,
   RecordCheckResult,
   type Release,
-  samePr,
   Team,
   type WaitingChecks,
   type Watch,
@@ -116,8 +115,10 @@ export async function dropChecks(tx: Store, watch: Watch): Promise<void> {
 // The runner drops the waiting checks of the watch (ADR 0024). other-repo: the PR is in another repo than Watch Tower.
 // closed: the PR of a done watch closed without a merge. An open watch keeps them, because the user can reopen the PR.
 // When prUrl is not the PR of the watch, the watch got a new PR after the runner read the list: nothing changes.
+// samePrOfRepo, not samePr: a new PR in another repo with the same number keeps its checks. A new URL of the same PR
+// after a rename also changes nothing, and the next poll sends the new URL.
 export async function dropChecksOfPr(tx: Store, watch: Watch, prUrl: string, reason: DropReason): Promise<Check[]> {
-  if (!watch.prUrl || !samePr(watch.prUrl, prUrl)) return [];
+  if (!watch.prUrl || !samePrOfRepo(watch.prUrl, prUrl)) return [];
   if (reason === "closed" && !watch.doneAt) return [];
   return drop(tx, watch.id, reason);
 }
