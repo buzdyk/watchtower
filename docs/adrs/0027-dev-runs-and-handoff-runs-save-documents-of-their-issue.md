@@ -43,8 +43,7 @@ row: an issue is also In Review with a document of the issue and no PR.
 Rejected: a separate run kind for document tasks. A dev run already has the issue, the worktree and
 the tools. Only the end check differs.
 
-Rejected: a patch of a part of the document body. A whole body in each call keeps the tool simple,
-and the spec puts a patch out of scope.
+Rejected: a patch of a part of the document body. A whole body in each call keeps the tool simple.
 
 ## Consequences
 
