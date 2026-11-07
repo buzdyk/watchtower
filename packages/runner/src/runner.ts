@@ -1843,7 +1843,7 @@ export function createRunner({
               type: "preset",
               preset: "claude_code",
               append: checkRun
-                ? checkSystemAppend(withLinear, checkRun && testPr ? testPr.pr : null)
+                ? checkSystemAppend(withLinear, testPr ? testPr.pr : null)
                 : systemAppend(
                     withLinear,
                     r.issue !== null,
