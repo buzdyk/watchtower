@@ -628,6 +628,9 @@ describe("a release", () => {
     expect(finished).toMatchObject({ status: "failed", release: null });
     expect(finished.summary).toContain("The supervisor cannot record the release: it cannot read the sha of HEAD: git rev-parse HEAD exited with 128: fatal: broken.");
     expect(finished.summary).toContain("The run ends failed, not done: a done release needs the sha of HEAD.");
+    // The summary is that of a failed release: the line for a new release, and no line of a done release.
+    expect(finished.summary).toContain("After the fix, start a new release.");
+    expect(finished.summary).not.toMatch(/The release ran \w+, the follow-up of these files\./);
   });
 
   it("lists the PRs of a failed release too, and gives an empty list with the reason when git cannot read them", async () => {

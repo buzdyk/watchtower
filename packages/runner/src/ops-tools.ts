@@ -339,10 +339,10 @@ export function createOpsTools({
       // Only a pull names a follow-up, from the files of its fast-forward (ADR 0017, ADR 0023).
       const followUp = finishFollowUp();
       const release = action === "release" ? await releaseEnd(status) : undefined;
-      const lines = [summary, ...facts(status, followUp), ...(release !== undefined ? releaseFacts(release) : [])];
       // A done release has a sha (ADR 0023). With no sha of HEAD there is no report, and the api ends the release
-      // failed, so the run ends failed too.
+      // failed, so the run ends failed too, with the facts of a failed release.
       const end = status === "done" && release?.put === null ? "failed" : status;
+      const lines = [summary, ...facts(end, followUp), ...(release !== undefined ? releaseFacts(release) : [])];
       if (end !== status) lines.push(NO_SHA_FAILED);
       finished = { status: end, summary: mask(lines.join("\n\n")), followUp, ...(release !== undefined ? { release: release.put } : {}) };
       return ok({ status: end, followUp, result: "The run ends now." });
