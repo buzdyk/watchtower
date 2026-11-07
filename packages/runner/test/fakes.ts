@@ -726,7 +726,7 @@ export function fakeClient() {
       ),
     },
     searches: {
-      record: vi.fn(async (input: RecordSearch): Promise<Search> => ({ id: "s1", watchId: "w1", createdAt: now, ...input })),
+      record: vi.fn(async (input: RecordSearch): Promise<Search> => ({ id: "s1", watchId: "w1", createdAt: now, ...input, injection: input.injection ?? null })),
     },
     // list and finish: the release of the ops run ops1, running, the first release by default. get: a done release
     // at MAIN_SHA, for the release checks.

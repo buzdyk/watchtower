@@ -531,6 +531,17 @@ export const SearchSource = z
   })
   .strict();
 
+// The Jev score of the fetched pages for instructions to an agent (WT-683). It is a warning only: it blocks
+// nothing. model: the model that answered. max: the highest p of a scored page. flagged: the fetched URLs with a p at
+// the threshold of the runner or over it. Null when the runner has no Jev, or when no page got a score.
+export const SearchInjection = z
+  .object({
+    model: z.string().min(1).max(100),
+    max: z.number().min(0).max(1),
+    flagged: z.array(z.string().max(2_000)).max(20),
+  })
+  .strict();
+
 const SearchFields = z.object({
   // The run that called search_web.
   runId: Id,
@@ -546,14 +557,20 @@ const SearchFields = z.object({
   fetched: z.array(z.string().max(2_000)).max(20),
   // Set only when failed.
   error: z.string().max(500).nullable(),
+  injection: SearchInjection.nullable(),
 });
 
 // The body of POST /searches. The API finds the watch from the run. A key that is not in the schema gets 400, so
 // no text of a page goes into the store under another key.
-export const RecordSearch = SearchFields.strict()
+export const RecordSearch = SearchFields.extend({ injection: SearchFields.shape.injection.default(null) })
+  .strict()
   .refine((s) => s.sources.every((source) => s.fetched.includes(source.url)), {
     message: "each source url is in fetched",
     path: ["sources"],
+  })
+  .refine((s) => s.injection === null || s.injection.flagged.every((url) => s.fetched.includes(url)), {
+    message: "each flagged url is in fetched",
+    path: ["injection", "flagged"],
   })
   .refine((s) => (s.status === "done" ? s.summary !== null : s.summary === null), {
     message: "a done search has a summary, and a failed search has none",
@@ -1947,6 +1964,7 @@ export type SearchStatus = z.infer<typeof SearchStatus>;
 export type SearchSource = z.infer<typeof SearchSource>;
 export type RecordSearch = z.input<typeof RecordSearch>;
 export type Search = z.infer<typeof Search>;
+export type SearchInjection = z.infer<typeof SearchInjection>;
 export type DropReason = z.infer<typeof DropReason>;
 export type DropChecks = z.input<typeof DropChecks>;
 export type ExtractionAction = z.infer<typeof ExtractionAction>;

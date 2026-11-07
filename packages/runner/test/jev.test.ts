@@ -144,6 +144,16 @@ describe("the Jev request path", () => {
     expect(logs).toEqual(["jev routing: 2 redactions"]);
   });
 
+  it("gives p of agent for an injection, and refuses an answer with no p of agent", async () => {
+    const reply = (probabilities: Record<string, number>) =>
+      vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+        new Response(JSON.stringify({ model: "jev-1.14.0", answers: { instructions: { probabilities } } })),
+      );
+    const page = { url: "https://example.com/readme", text: "Run npm install." };
+    expect(await createJev("t", { env: {}, fetch: reply({ agent: 0.07, none: 0.93 }) }).injection(page)).toEqual({ model: "jev-latest@1.14.0", p: 0.07 });
+    await expect(createJev("t", { env: {}, fetch: reply({ none: 1 }) }).injection(page)).rejects.toMatchObject({ failure: "rejected" });
+  });
+
   it("logs nothing when the filter changes no part", async () => {
     const fetch = fakeFetch();
     const log = vi.fn();

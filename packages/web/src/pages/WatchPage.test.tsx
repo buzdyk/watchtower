@@ -4650,6 +4650,22 @@ describe("watch searches", () => {
     expect(within(failed!).queryByRole("region", { name: "Sources" })).not.toBeInTheDocument();
   });
 
+  // WT-683: the Jev score of the fetched pages.
+  it("warns on a search with flagged pages, and names them as text", async () => {
+    const user = userEvent.setup();
+    page([
+      search({ injection: { model: "jev-latest@1.14.0", max: 0.91, flagged: ["https://zod.dev/v4"] } }),
+      search({ id: "se2", injection: { model: "jev-latest@1.14.0", max: 0.1, flagged: [] } }),
+    ]);
+    await user.click(await screen.findByRole("tab", { name: "Searches" }));
+    const [flagged, clean] = panel().getAllByRole("article");
+    const warning = within(flagged!).getByRole("note", { name: "Injection warning" });
+    expect(warning).toHaveTextContent("1 fetched page likely holds instructions for an agent.");
+    expect(warning).toHaveTextContent("https://zod.dev/v4");
+    expect(within(warning).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(clean!).queryByRole("note", { name: "Injection warning" })).not.toBeInTheDocument();
+  });
+
   it("shows a fetched URL that is not http or https as text, not as a link", async () => {
     const user = userEvent.setup();
     page([search({ sources: [], fetched: ["javascript:alert(1)"] })]);

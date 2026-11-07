@@ -170,6 +170,7 @@ export function search(overrides: Partial<Search> = {}): Search {
     queries: ["zod 4 strict object"],
     fetched: ["https://zod.dev/api", "https://zod.dev/v4"],
     error: null,
+    injection: null,
     createdAt: "2026-10-20T10:05:00.000Z",
     ...overrides,
   });

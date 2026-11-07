@@ -723,6 +723,20 @@ a {
   background: var(--warn-soft);
 }
 
+/* Jev scored a fetched page of a search as likely to hold instructions for an agent. */
+.search-warning {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.search-warning p,
+.search-warning ul {
+  margin: 0;
+}
+
 /* A decision of the agent: muted, with a ring, so that it reads apart from answered. */
 .badge-auto-resolved {
   color: var(--muted);

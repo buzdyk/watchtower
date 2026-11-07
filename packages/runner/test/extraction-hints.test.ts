@@ -191,7 +191,7 @@ describe("branch files", () => {
 });
 
 describe("extraction hints", () => {
-  const jevWith = (extractionFn: JevPort["extraction"]) => ({ routing: vi.fn(), extraction: vi.fn(extractionFn) });
+  const jevWith = (extractionFn: JevPort["extraction"]) => ({ injection: vi.fn(), routing: vi.fn(), extraction: vi.fn(extractionFn) });
 
   it("asks Jev about each pending extraction with the branch files of its worktree, and stores the hint for the question", async () => {
     const { fake, client } = fakeClient();
@@ -417,7 +417,7 @@ describe("serve", () => {
   }
 
   it("gives the pending extractions a hint on a tick", async () => {
-    const jev = { routing: vi.fn(), extraction: vi.fn(async () => ({ model: MODEL, probabilities })) };
+    const jev = { injection: vi.fn(), routing: vi.fn(), extraction: vi.fn(async () => ({ model: MODEL, probabilities })) };
     const { fake, runner } = setup(jev);
     // A worktree that does not exist has no branch files.
     fake.extractions.pendingHints.mockResolvedValue([pending({ worktree: "/nowhere/wt-440" })]);
@@ -441,7 +441,7 @@ describe("serve", () => {
     git("add", ".");
     git("commit", "-q", "-m", "b");
 
-    const jev = { routing: vi.fn(), extraction: vi.fn(async () => ({ model: MODEL, probabilities })) };
+    const jev = { injection: vi.fn(), routing: vi.fn(), extraction: vi.fn(async () => ({ model: MODEL, probabilities })) };
     const { fake, runner } = setup(jev, "develop");
     fake.extractions.pendingHints.mockResolvedValue([pending({ worktree: dir })]);
     await serveUntil(runner, () => fake.extractions.addHint.mock.calls.length > 0);

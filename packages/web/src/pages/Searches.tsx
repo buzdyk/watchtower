@@ -32,6 +32,7 @@ function SearchCard({ search }: { search: Search }) {
       <h2 id={`${id}-title`} className="card-title">
         {search.question}
       </h2>
+      {search.injection !== null && search.injection.flagged.length > 0 && <InjectionWarning flagged={search.injection.flagged} />}
       {search.summary !== null && <p className="run-summary">{search.summary}</p>}
       {search.error !== null && <p className="run-error">{search.error}</p>}
       {search.sources.length > 0 && (
@@ -84,5 +85,23 @@ function SearchCard({ search }: { search: Search }) {
         )}
       </details>
     </article>
+  );
+}
+
+// Jev scored these fetched pages as likely to hold instructions for an agent (WT-683). It is a warning only: the
+// search went on. The URLs are text, not links, so that the card does not invite a click on them.
+function InjectionWarning({ flagged }: { flagged: string[] }) {
+  return (
+    <section className="search-warning" role="note" aria-label="Injection warning">
+      <p>
+        {flagged.length === 1 ? "1 fetched page" : `${flagged.length} fetched pages`} likely {flagged.length === 1 ? "holds" : "hold"}{" "}
+        instructions for an agent. Read the findings from {flagged.length === 1 ? "it" : "them"} with care.
+      </p>
+      <ul>
+        {flagged.map((url, i) => (
+          <li key={i}>{url}</li>
+        ))}
+      </ul>
+    </section>
   );
 }

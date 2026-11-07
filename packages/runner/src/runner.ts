@@ -429,7 +429,7 @@ export function createRunner({
 }: RunnerDeps) {
   // True when the runs get record_check: the target repo is the repo of Watch Tower (ADR 0024).
   const checks = !repos || recordsChecks(repos);
-  const search = webSearch ?? createWebSearch({ query, client, env, log });
+  const search = webSearch ?? createWebSearch({ query, client, env, log, jev });
   if (repos && (repos.watchtower === null || repos.target === null)) {
     const which =
       repos.watchtower === null

@@ -45,6 +45,7 @@ import type {
   RunKind,
   RunStackService,
   RunStatus,
+  SearchInjection,
   SearchSource,
   SearchStatus,
   Severity,
@@ -621,6 +622,8 @@ export const searches = pgTable(
     queries: jsonb("queries").$type<string[]>().notNull(),
     fetched: jsonb("fetched").$type<string[]>().notNull(),
     error: text("error"),
+    // The Jev score of the fetched pages (WT-683). Null with no score.
+    injection: jsonb("injection").$type<SearchInjection>(),
     createdAt: timestamptz("created_at").notNull(),
   },
   (t) => [index("searches_watch_idx").on(t.watchId)],
