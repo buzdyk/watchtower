@@ -49,7 +49,7 @@ import type {
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
-import { ApiRequestError, CreateActivity, CreateReplyRound, FinishReplyRound, PostedReply, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, CreateActivity, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { vi } from "vitest";
 import type {
   CreateIssueInput,
@@ -242,6 +242,7 @@ export function fakeLinear(found: LinearIssue = issue()) {
     children: vi.fn(async (_key: string): Promise<LinearIssue[]> => []),
     setStatus: vi.fn(async (_key: string, _state: string) => now),
     comment: vi.fn(async (_key: string, _body: string) => {}),
+    comments: vi.fn(async (_key: string): Promise<string[]> => []),
     setDescription: vi.fn(
       async (_key: string, markdown: string, title?: string): Promise<WrittenIssue> => ({
         updatedAt: now,
@@ -305,6 +306,10 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     })),
     replyToThread: vi.fn(async (_input: { cwd: string; threadId: string; body: string }) => {}),
     resolveThread: vi.fn(async (_input: { cwd: string; threadId: string }) => {}),
+    commentPr: vi.fn(async (input: { cwd: string; url: string; body: string }) => `${input.url}#issuecomment-1`),
+    reviewComment: vi.fn(
+      async (input: { cwd: string; url: string; commitId: string; path: string; line: number; body: string }) => `${input.url}#discussion_r1`,
+    ),
     // An open PR that passes each row of the merge rule but the review round.
     prMergeInput: vi.fn(
       async (_input: { cwd: string; url: string }): Promise<PrMergeInput> => ({
@@ -319,6 +324,13 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
       }),
     ),
     mergePr: vi.fn(async (_input: { cwd: string; url: string; headSha: string }) => {}),
+    // The repo has no tag and no release, so no Latest release: createRelease makes the release of the tag in buzdyk/watchtower.
+    tagCommit: vi.fn(async (_input: { cwd: string; tag: string }): Promise<string | null> => null),
+    findRelease: vi.fn(async (_input: { cwd: string; tag: string }): Promise<string | null> => null),
+    latestRelease: vi.fn(async (_input: { cwd: string }): Promise<string | null> => null),
+    createRelease: vi.fn(
+      async (input: { cwd: string; tag: string; sha: string; notes: string; latest: boolean }) => `https://github.com/buzdyk/watchtower/releases/tag/${input.tag}`,
+    ),
   };
 }
 
@@ -477,6 +489,12 @@ export function release(over: Partial<Release> = {}): Release {
     prs: [],
     startedAt: "2026-10-28T10:00:00.000Z",
     finishedAt: null,
+    number: null,
+    tag: null,
+    githubUrl: null,
+    commentedIssues: [],
+    publishedAt: null,
+    publishError: null,
     ...over,
   };
 }
@@ -487,6 +505,8 @@ export function fakeClient() {
   // The postedAt of each reply, by reply ID, as the API stores it from replyRounds.posted and finish. stored(round)
   // gives the round with each stored postedAt.
   const postedAt = new Map<string, string>();
+  // The highest number of a done release, as the API keeps it.
+  let highest = 0;
   const stored = (round: ReplyRound): ReplyRound => ({
     ...round,
     replies: round.replies.map((reply) => ({ ...reply, postedAt: reply.postedAt ?? postedAt.get(reply.id) ?? null })),
@@ -736,10 +756,12 @@ export function fakeClient() {
     // at MAIN_SHA, for the release checks.
     releases: {
       list: vi.fn(async (): Promise<Release[]> => [release()]),
-      // The rule of the API: the input parses, and the issue of each PR is null.
+      // The rule of the API: the input parses, the issue of each PR is null, and a done release gets the highest
+      // number + 1. A failed release has no number.
       finish: vi.fn(async (runId: string, input: PutRelease): Promise<Release> => {
         const f = PutRelease.parse(input);
-        return release({ runId, ...f, prs: f.prs.map((pr) => ({ ...pr, issue: null })), finishedAt: now });
+        const number = f.status === "done" ? ++highest : null;
+        return release({ runId, ...f, prs: f.prs.map((pr) => ({ ...pr, issue: null })), finishedAt: now, number });
       }),
       get: vi.fn(async (id: string): Promise<Release> => ({
         id,
@@ -751,7 +773,30 @@ export function fakeClient() {
         prs: [],
         startedAt: now,
         finishedAt: now,
+        number: 1,
+        tag: null,
+        githubUrl: null,
+        commentedIssues: [],
+        publishedAt: null,
+        publishError: null,
       })),
+      // No done release waits for its publish.
+      unpublished: vi.fn(async (): Promise<Release[]> => []),
+      // The input parses, and done sets publishedAt. Unlike the API, the fake keeps no stored tag, githubUrl or commentedIssues.
+      publish: vi.fn(async (id: string, input: PutPublish): Promise<Release> => {
+        const p = PutPublish.parse(input);
+        return release({
+          id,
+          status: "done",
+          sha: MAIN_SHA,
+          number: 1,
+          tag: p.tag,
+          githubUrl: p.githubUrl,
+          commentedIssues: p.commentedIssues,
+          publishedAt: p.done ? now : null,
+          publishError: p.error,
+        });
+      }),
     },
     live: {
       get: vi.fn(async (_path: string): Promise<unknown> => ({ ok: true })),

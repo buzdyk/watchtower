@@ -389,7 +389,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // The runner reports the stack of the worktree of the run. The report replaces the last one. 409 when
       // the run has no worktree.
       putStack: (runId: string, report: s.PutRunStack) => call("PUT", `/runs/${id(runId)}/stack`, s.Run, report),
-      // The runner records a Linear document that the run created or updated. A second save of the same document
+      // Records a Linear document that the run created or updated. A second save of the same document
       // changes its title, url and updatedAt, and keeps its action. 404 when the run does not exist.
       putDocument: (runId: string, documentId: string, input: s.PutRunDocument) =>
         call("PUT", `/runs/${id(runId)}/documents/${id(documentId)}`, s.RunDocument, input),
@@ -500,11 +500,18 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
     releases: {
       // The releases, newest first (ADR 0023).
       list: () => call("GET", "/releases", z.array(s.Release)),
+      // The done releases with no publishedAt, oldest first: the work of the publish check (ADR 0026).
+      unpublished: () => call("GET", `/releases${query({ unpublished: "1" })}`, z.array(s.Release)),
       get: (releaseId: string) => call("GET", `/releases/${id(releaseId)}`, s.Release),
       // The supervisor reports the end of the release of the run. 404 when the run is not a release ops run. 409
       // when the run or the release already ended, unless the body is the same as the stored release.
       finish: (runId: string, input: s.PutRelease, options?: RequestOptions) =>
         call("PUT", `/runs/${id(runId)}/release`, s.Release, input, options),
+      // The publish check of the runner reports each step of the publish. A retry with the body of the stored
+      // publish gets the stored release. 409 when the release is not done; when it is already published and the body
+      // is not the same as the stored publish; and when the tag or the GitHub URL is not release-<number>.
+      publish: (releaseId: string, input: s.PutPublish, options?: RequestOptions) =>
+        call("PUT", `/releases/${id(releaseId)}/publish`, s.Release, input, options),
     },
     supervisor: {
       // The API keeps only the last report of the supervisor, and stamps the time.

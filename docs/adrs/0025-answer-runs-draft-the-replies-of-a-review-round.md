@@ -3,6 +3,8 @@
 Status: accepted
 Date: 2026-10-31
 
+[ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) lets a check run start an answer run and send a reply round on the test PR of `release_test_pr`, through the runner. On another PR, the user still starts the run and sends the round.
+
 ## Context
 
 `/answer-pr` works a review round on a PR. It pulls the open threads, triages each one as fix,

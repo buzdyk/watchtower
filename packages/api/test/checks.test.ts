@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Check, type Client } from "@watchtower/contract";
-import { agentRun, setup } from "./helpers.ts";
+import { agentRun, setup, startRun } from "./helpers.ts";
 
 const SHA = "a".repeat(40);
 const PR = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
@@ -356,6 +356,35 @@ describe("release checks", () => {
       { key: "WT-9", team: "WT", title: "T", status: "Todo", parent: null, labels: [], description: "", prs: [], closedAt: null, updatedAt: "2026-10-01T00:00:00.000Z", createdAt: "2026-10-01T00:00:00.000Z" },
     ]);
     expect(await call("POST", `/watches/${checkRun.watchId}/issue`, { issue: "WT-9" })).toEqual({ status: 409, body: { error: "a check watch takes no issue" } });
+  });
+
+  // The check runs share the one test watch of release_test_pr (ADR 0027): one check run at a time.
+  it("the claim skips a queued check run while another check run is running, waiting or interrupted, and gives it after the end", async () => {
+    const { client } = await setup();
+    for (const n of [7, 8]) {
+      const source = await runWithPr(client, `WT-${n}`, n);
+      await client.checks.record({ runId: source.id, ...check });
+      await client.runs.update(source.id, { status: "done" });
+      await release(client, "done", [n]);
+    }
+    // The list gives the newest run first.
+    const [second, first] = await checkRuns(client);
+    expect([first!.status, second!.status]).toEqual(["queued", "queued"]);
+
+    expect(await client.runs.claim()).toMatchObject({ id: first!.id, status: "running" });
+    // The second check run stays in the queue, and the claim gives the other runs.
+    const dev = await startRun(client, "WT-9");
+    expect(await client.runs.claim()).toMatchObject({ id: dev.id, status: "running" });
+    expect(await client.runs.claim()).toBeNull();
+    await client.runs.update(first!.id, { status: "waiting" });
+    expect(await client.runs.claim()).toBeNull();
+    await client.runs.update(first!.id, { status: "running" });
+    await client.runs.interrupt(first!.id, "The runner stopped.");
+    expect(await client.runs.claim()).toBeNull();
+    expect((await client.runs.get(second!.id)).status).toBe("queued");
+
+    await client.runs.update(first!.id, { status: "failed", error: "Stopped." });
+    expect(await client.runs.claim()).toMatchObject({ id: second!.id, status: "running" });
   });
 });
 

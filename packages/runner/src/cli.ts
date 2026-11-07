@@ -8,6 +8,7 @@ import { createDisk, minFreeFromEnv } from "./disk.ts";
 import { sseChanges } from "./events.ts";
 import { createGitHub } from "./github.ts";
 import { jevFromEnv } from "./jev.ts";
+import { publishCwdFromCheckout } from "./publish-check.ts";
 import { createLinear } from "./linear.ts";
 import { createOps, spawnExec } from "./ops.ts";
 import { runnerRepos } from "./repos.ts";
@@ -112,6 +113,9 @@ async function serve(): Promise<void> {
     devAfterScoping: config.devAfterScoping,
     autoMerge: config.autoMerge,
     mergeHoldPaths: config.mergeHoldPaths,
+    // Only the primary runner publishes.
+    publishCwd: publishCwdFromCheckout(cliCheckout()),
+    releaseTestPr: config.releaseTestPr,
     jev: jevFromEnv(process.env),
     changes: sseChanges(api),
     pollMs: FALLBACK_POLL_MS,

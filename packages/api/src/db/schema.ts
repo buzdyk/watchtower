@@ -252,8 +252,16 @@ export const releases = pgTable(
     prs: jsonb("prs").$type<ReleasePr[]>().notNull(),
     startedAt: timestamptz("started_at").notNull(),
     finishedAt: timestamptz("finished_at"),
+    // The publish of the release (ADR 0026). number: the highest number + 1 when the release becomes done, not a
+    // serial column, which numbers each row. The unique index allows many nulls.
+    number: integer("number"),
+    tag: text("tag"),
+    githubUrl: text("github_url"),
+    commentedIssues: jsonb("commented_issues").$type<string[]>().notNull().default([]),
+    publishedAt: timestamptz("published_at"),
+    publishError: text("publish_error"),
   },
-  (t) => [uniqueIndex("releases_run_unique").on(t.runId)],
+  (t) => [uniqueIndex("releases_run_unique").on(t.runId), uniqueIndex("releases_number_unique").on(t.number)],
 );
 
 // The seq keeps the order of the replies in the round.
@@ -411,8 +419,8 @@ export const runStacks = pgTable("run_stacks", {
   reportedAt: timestamptz("reported_at").notNull(),
 });
 
-// A Linear document that a run created or updated: one row for each run and document. The runner sends what Linear
-// returned. action is the action of the first save.
+// A Linear document that a run created or updated. One row for each run and document. action is the action of the
+// first save.
 export const runDocuments = pgTable(
   "run_documents",
   {

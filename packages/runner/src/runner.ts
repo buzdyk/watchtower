@@ -73,6 +73,7 @@ import {
 } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./run-env.ts";
 import { createMergeCheck } from "./merge-check.ts";
+import { createPublishCheck } from "./publish-check.ts";
 import { ACTIVE, branchFilesOf, createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
 import { prRepo, recordsChecks, type RunnerRepos } from "./repos.ts";
@@ -155,10 +156,16 @@ export type RunnerDeps = {
   // Whether the runner queues a dev run for each published issue in Todo when a publish ends a scoping run done:
   // dev_after_scoping of watchtower.yaml (DevAfterScoping in config.ts).
   devAfterScoping?: DevAfterScoping;
+  // The checkout that gh of the publish check runs in: the checkout of the runner cli, not WATCHTOWER_REPO (ADR 0026).
+  // Without it, the runner publishes no release.
+  publishCwd?: string;
   // Whether the merge check merges a PR that the merge rule gives merge, and the hold paths of the rule:
   // auto_merge and merge_hold_paths of watchtower.yaml (ADR 0021).
   autoMerge?: AutoMerge;
   mergeHoldPaths?: string[];
+  // The number of the test PR in WATCHTOWER_REPO: release_test_pr of watchtower.yaml. A check run then gets the test
+  // tools, which write only to this PR and its watch (ADR 0027). They need the target repo of repos.
+  releaseTestPr?: number | null;
   // The time in milliseconds, as Date.now gives it.
   now?: () => number;
   log?: (message: string) => void;
@@ -413,6 +420,8 @@ export function createRunner({
   devAfterScoping = DEFAULT_CONFIG.devAfterScoping,
   autoMerge = DEFAULT_CONFIG.autoMerge,
   mergeHoldPaths = DEFAULT_CONFIG.mergeHoldPaths,
+  publishCwd,
+  releaseTestPr = DEFAULT_CONFIG.releaseTestPr,
   now = Date.now,
   log = console.error,
   lease = { runner: randomUUID(), pid: process.pid },
@@ -431,6 +440,12 @@ export function createRunner({
     const reasons = [repos.why?.watchtower, repos.why?.target].filter(Boolean).join("; ");
     const because = reasons ? ` (${reasons})` : "";
     log(`release checks: the runner cannot read the GitHub repo of the origin of ${which}${because}, so no run gets record_check${poll}`);
+  }
+  // The test PR of the check runs, in the target repo (ADR 0027). Without the target repo, the gate cannot tell the
+  // test PR from a PR of another repo, so a check run gets no test tools.
+  const testPr = releaseTestPr !== null && repos?.target ? { pr: releaseTestPr, repo: repos.target } : null;
+  if (releaseTestPr !== null && !testPr) {
+    log(`release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #${releaseTestPr}`);
   }
   const active = new Map<string, Promise<Outcome>>();
   const controllers = new Set<AbortController>();
@@ -591,9 +606,20 @@ export function createRunner({
     root: worktrees.root,
     autoMerge,
     holdPaths: mergeHoldPaths,
+    // Without the target repo, the check holds each PR with the number of the test PR: a hold is the safe side.
+    testPr: releaseTestPr === null ? null : { pr: releaseTestPr, repo: repos?.target ?? null },
     stopped: () => mergeStopped,
     log,
   });
+  // The publish check that runs, and when the last one started.
+  let publishing: Promise<void> | undefined;
+  let lastPublishCheckAt = -Infinity;
+  // The publish check also stops after the abort deadline of the lease, and after a lost lease: another runner can
+  // then hold the lease and publish the same release.
+  const publishCheck =
+    publishCwd === undefined
+      ? undefined
+      : createPublishCheck({ client, github, linear, root: publishCwd, stopped: () => mergeStopped || leaseLapsed || leaseLost, log });
   // The last error line of the filing of each leftover extraction. The same line logs once.
   const fileLines = new Map<string, string>();
   // The fetches and pushes of the runner and the updates and checks of the checkout run one at a time, in one
@@ -1746,6 +1772,8 @@ export function createRunner({
       mask: (text) => masked(text, env),
       kind: r.kind,
       checks,
+      // Only a check run gets the test tools (ADR 0027). The runner posts with its own token, in the primary checkout.
+      ...(checkRun && testPr ? { test: { ...testPr, github, cwd: worktrees.root } } : {}),
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
     });
@@ -1855,7 +1883,7 @@ export function createRunner({
               type: "preset",
               preset: "claude_code",
               append: checkRun
-                ? checkSystemAppend(withLinear)
+                ? checkSystemAppend(withLinear, testPr ? testPr.pr : null)
                 : systemAppend(
                     withLinear,
                     r.issue !== null,
@@ -2010,7 +2038,7 @@ export function createRunner({
     }
     // The chat turn did not fix the failed run: it opened no PR, did not hand back and saved no document. A failed
     // open_pr call gives its own error below. A save that Linear refused or that the api did not record does not
-    // count. A document of the turn ends the run as at the end of a first turn: missingPr decides (ADR 0027). A
+    // count. A document of the turn ends the run as at the end of a first turn: missingPr decides (ADR 0028). A
     // document counts only for a run with no PR: a PR of the run needs the open_pr call that pushes the branch, so a
     // document does not clear its earlier error. A chat turn does not fix a failed handoff or merge run. It fixes a
     // failed answer run when its last save_replies call saved the round.
@@ -2231,7 +2259,7 @@ export function createRunner({
     if (pr) return prUrl && (!pr.opened || samePr(prUrl, pr.opened)) ? null : masked(pr.error, env);
     if (prUrl) return null;
     // A dev run with no open_pr call and no PR that saved a document of its issue, and whose branch has no work, delivers
-    // the document (ADR 0027): it ends done, and the issue moves to In Review. A failed move logs, and the run stays
+    // the document (ADR 0028): it ends done, and the issue moves to In Review. A failed move logs, and the run stays
     // done. A read that the api does not answer is tried again: the document is in Linear, and one lost read must not
     // fail the run.
     let documents: number;
@@ -2873,6 +2901,18 @@ export function createRunner({
     return checkingVerdicts;
   }
 
+  // Publishes the done releases to GitHub and Linear in the background, at most once each mergeMs (publish-check.ts,
+  // ADR 0026). At most one check at a time.
+  function checkPublishes(): Promise<void> {
+    if (!publishCheck || mergeStopped || publishing || now() - lastPublishCheckAt < mergeMs) return Promise.resolve();
+    lastPublishCheckAt = now();
+    publishing = publishCheck
+      .check()
+      .catch((err) => log(`publish: ${err}`))
+      .finally(() => (publishing = undefined));
+    return publishing;
+  }
+
   // Each open watch with a PR, also a watch without an issue. The merge marks a watch done once: a watch with
   // mergeDoneAt that the user reopened stays open. A failure for one watch logs, and the next check tries again.
   async function endMergedWatches(): Promise<void> {
@@ -3252,6 +3292,7 @@ export function createRunner({
         void queueMerges();
         void checkMergedPrs();
         void checkMergeVerdicts();
+        void checkPublishes();
         sweepStacks();
         await renewDuring(async () => {
           await poll().catch((err) => log(`poll: ${err}`));
@@ -3298,7 +3339,7 @@ export function createRunner({
     // A SIGTERM runs stop() two times. The acks start at the first stop only, so that a failed ack is sent
     // and logged once.
     stopAcks ??= ackAtStop();
-    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, checkingVerdicts, diskChecking, stackSweeping, stopAcks]);
+    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, checkingVerdicts, publishing, diskChecking, stackSweeping, stopAcks]);
     await Promise.all([reporting, diskReporting]);
     clearTimeout(leaseDeadline);
   }
@@ -3315,7 +3356,7 @@ export function createRunner({
     await Promise.all([acks, ackAll([...delivered.values()].filter((w) => !acked.has(w.id)))]);
   }
 
-  return { startRun, poll, claim, serve, idle, stop, release, updateCheckout, queueMerges, checkMergedPrs, checkMergeVerdicts };
+  return { startRun, poll, claim, serve, idle, stop, release, updateCheckout, queueMerges, checkMergedPrs, checkMergeVerdicts, checkPublishes };
 }
 
 // Serves until the signal or a lost lease, then stops the runner. After a clean stop it releases the lease.

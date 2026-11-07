@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { CheckConclusion, MergeInput } from "@watchtower/contract";
+import { githubRepo } from "./ops.ts";
 import type { ExecFn } from "./worktree.ts";
 
 export type GitHubPort = {
@@ -59,11 +60,26 @@ export type GitHubPort = {
   replyToThread: (input: { cwd: string; threadId: string; body: string }) => Promise<void>;
   // Resolves the review thread, with GraphQL resolveReviewThread.
   resolveThread: (input: { cwd: string; threadId: string }) => Promise<void>;
+  // Posts a comment on the PR, and gives the URL of the comment.
+  commentPr: (input: { cwd: string; url: string; body: string }) => Promise<string>;
+  // Posts a review thread on a line of a file of the PR at the commit, on the side of the new code, and gives the URL
+  // of its comment.
+  reviewComment: (input: { cwd: string; url: string; commitId: string; path: string; line: number; body: string }) => Promise<string>;
   // The facts of the PR that the merge rule reads (MergeInput in the contract), and the default branch of its repo.
   // A failed read throws: the runner never leaves out a check or a file that it cannot read.
   prMergeInput: (input: { cwd: string; url: string }) => Promise<PrMergeInput>;
   // Merges the PR with a merge commit, only while its head is headSha. A moved head throws HeadMovedError.
   mergePr: (input: { cwd: string; url: string; headSha: string }) => Promise<void>;
+  // The commit of the tag in the GitHub repo of origin of cwd, also of an annotated tag. Null when the repo has no such
+  // tag.
+  tagCommit: (input: { cwd: string; tag: string }) => Promise<string | null>;
+  // The URL of the GitHub release of the tag in the GitHub repo of origin of cwd. Null when the tag has no release.
+  findRelease: (input: { cwd: string; tag: string }) => Promise<string | null>;
+  // The tag of the Latest release in the GitHub repo of origin of cwd. Null when the repo has no Latest release.
+  latestRelease: (input: { cwd: string }) => Promise<string | null>;
+  // Makes the GitHub release and the tag on the sha in the GitHub repo of origin of cwd, and returns the URL of the
+  // release. With latest false, the release does not become Latest on GitHub.
+  createRelease: (input: { cwd: string; tag: string; sha: string; notes: string; latest: boolean }) => Promise<string>;
 };
 
 export type PrMergeInput = MergeInput["pr"] & Pick<MergeInput, "checks" | "files">;
@@ -198,6 +214,13 @@ function prPath(url: string): { repo: string; number: string } {
   return { repo: match[1]!, number: match[2]! };
 }
 
+// The URL of a new comment, as gh api --jq .html_url gives it.
+function commentUrl(out: string, cmd: string): string {
+  const url = out.trim();
+  if (!/^https:\/\/github\.com\/\S+$/.test(url)) throw new Error(`${cmd} gave the URL ${JSON.stringify(url)}`);
+  return url;
+}
+
 const execFileAsync: ExecFn = promisify(execFile);
 // A fetch stops after this time.
 const FETCH_TIMEOUT_MS = 60_000;
@@ -213,6 +236,9 @@ const RESOLVE_MUTATION =
 
 // The time that the GitHub port keeps the default branch of a repo.
 const DEFAULT_BRANCH_TTL_MS = 60 * 60_000;
+
+// What gh api prints when the resource does not exist.
+const NOT_FOUND = /HTTP 404/;
 
 // What gh pr view prints when the branch has no PR.
 const NO_PR = /no pull requests found/i;
@@ -254,6 +280,26 @@ export function createGitHub({
         throw new Error(`${file} ${args[0]} timed out after ${options.timeout / 1000} s`);
       }
       throw new Error(`${file} ${args[0]} failed: ${stderr?.trim() || String(err)}`);
+    }
+  }
+
+  // The owner/name of the GitHub repo of origin in cwd. `gh` picks the repo of a checkout by its own choice of remote,
+  // for example upstream before origin. The error does not give the URL, which can hold a token.
+  async function originRepo(cwd: string): Promise<string> {
+    const repo = githubRepo(await run("git", ["remote", "get-url", "origin"], cwd));
+    if (!repo) throw new Error(`the origin of ${cwd} is not a GitHub repo`);
+    return repo;
+  }
+
+  // The output of gh api for the path, or null when GitHub gives 404. Another failure throws.
+  async function apiOrNull(path: string, jq: string, cwd: string): Promise<string | null> {
+    try {
+      return (await exec("gh", ["api", path, "--jq", jq], { cwd, env, timeout: FETCH_TIMEOUT_MS })).stdout.trim();
+    } catch (err) {
+      const stderr = (err as { stderr?: string }).stderr?.trim();
+      const text = stderr || (err instanceof Error ? err.message : String(err));
+      if (NOT_FOUND.test(text)) return null;
+      throw new Error(`gh api failed: ${text}`);
     }
   }
 
@@ -446,6 +492,42 @@ export function createGitHub({
       });
     },
 
+    // -f sends each value as a string: gh reads no file for a value that starts with @. Only the line goes with -F,
+    // as a number.
+    async commentPr({ cwd, url, body }) {
+      const { repo, number } = prPath(url);
+      const out = await run("gh", ["api", `repos/${repo}/issues/${number}/comments`, "-f", `body=${body}`, "--jq", ".html_url"], cwd, {
+        timeout: FETCH_TIMEOUT_MS,
+      });
+      return commentUrl(out, "gh api issues comments");
+    },
+
+    async reviewComment({ cwd, url, commitId, path, line, body }) {
+      const { repo, number } = prPath(url);
+      const out = await run(
+        "gh",
+        [
+          "api",
+          `repos/${repo}/pulls/${number}/comments`,
+          "-f",
+          `body=${body}`,
+          "-f",
+          `commit_id=${commitId}`,
+          "-f",
+          `path=${path}`,
+          "-F",
+          `line=${line}`,
+          "-f",
+          "side=RIGHT",
+          "--jq",
+          ".html_url",
+        ],
+        cwd,
+        { timeout: FETCH_TIMEOUT_MS },
+      );
+      return commentUrl(out, "gh api pulls comments");
+    },
+
     // The head comes first, and the files after it. A push between the two reads gives the files of a newer head,
     // and the merge at the old head then fails: the runner never merges other files than the files that the
     // rule read.
@@ -533,6 +615,53 @@ export function createGitHub({
         if (HEAD_MOVED.test(text)) throw new HeadMovedError(`the head of ${url} is not ${headSha}: ${text}`);
         throw new Error(`gh pr merge failed: ${text}`);
       }
+    },
+
+    // matching-refs gives each ref that starts with the name, and an empty list when there is none, so release-1 also
+    // gives release-12.
+    async tagCommit({ cwd, tag }) {
+      const repo = await originRepo(cwd);
+      const out = await run(
+        "gh",
+        ["api", `repos/${repo}/git/matching-refs/tags/${tag}`, "--jq", `.[] | select(.ref == "refs/tags/${tag}") | [.object.type, .object.sha]`],
+        cwd,
+        { timeout: FETCH_TIMEOUT_MS },
+      );
+      const line = out.split("\n").find((l) => l.trim());
+      if (!line) return null;
+      const [type, sha] = JSON.parse(line) as [unknown, unknown];
+      if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) throw new Error(`gh api gave the object ${JSON.stringify(sha)} for the tag ${tag}`);
+      if (type === "commit") return sha;
+      if (type !== "tag") throw new Error(`gh api gave the object type ${JSON.stringify(type)} for the tag ${tag}`);
+      // An annotated tag points to a tag object, and the tag object to the commit.
+      const commit = (await run("gh", ["api", `repos/${repo}/git/tags/${sha}`, "--jq", ".object.sha"], cwd, { timeout: FETCH_TIMEOUT_MS })).trim();
+      if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error(`gh api gave the commit ${JSON.stringify(commit)} for the tag ${tag}`);
+      return commit;
+    },
+
+    async findRelease({ cwd, tag }) {
+      const url = await apiOrNull(`repos/${await originRepo(cwd)}/releases/tags/${tag}`, ".html_url", cwd);
+      if (url === "") throw new Error(`gh api gave no URL for the release of ${tag}`);
+      return url;
+    },
+
+    // GitHub gives 404 when the repo has no Latest release.
+    async latestRelease({ cwd }) {
+      const tag = await apiOrNull(`repos/${await originRepo(cwd)}/releases/latest`, ".tag_name", cwd);
+      if (tag === "") throw new Error("gh api gave no tag for the Latest release");
+      return tag;
+    },
+
+    // The title is the tag. gh prints the URL of the release on its last line.
+    async createRelease({ cwd, tag, sha, notes, latest }) {
+      const repo = await originRepo(cwd);
+      const args = ["release", "create", tag, "--repo", repo, "--target", sha, "--title", tag, "--notes", notes, ...(latest ? [] : ["--latest=false"])];
+      const out = await run("gh", args, cwd, {
+        timeout: FETCH_TIMEOUT_MS,
+      });
+      const url = out.trim().split("\n").at(-1)?.trim();
+      if (!url) throw new Error("gh release create did not print the release URL.");
+      return url;
     },
 
     async openDraftPr({ cwd, branch, base, title, body }) {
