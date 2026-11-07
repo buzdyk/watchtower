@@ -21,12 +21,12 @@ export function CheckList({ checks, watchId }: { checks: Check[]; watchId: strin
 
 // What each status tells the user.
 const STATUS_TEXT: Record<Check["status"], string> = {
-  waiting: "Waits for the first release with the PR of the watch.",
+  waiting: "Waits for a release of Watch Tower that brings the PR of the watch, or that starts after its merge. A release of Watch Tower does not run a check of a PR in another repo.",
   running: "A check run of a release does it now.",
   passed: "The check passed on the live stack.",
   failed: "The check failed. Its extraction is on the watch of the check run.",
   "needs-user": "Only you can do the check. Its ask is on the watch of the check run.",
-  dropped: "The watch closed with no merged PR, so no release runs the check.",
+  dropped: "The watch closed with no PR, so no release runs the check.",
 };
 
 function CheckCard({ check, other }: { check: Check; other: boolean }) {
