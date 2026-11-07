@@ -457,13 +457,14 @@ export function createSupervisor({
     await client.runs.update(r.id, { status: "failed", error: reason, summary: reason, runner: id });
   }
 
-  // PUT /runs/:id/release, once. The line goes in the summary, and the log has the error. A 409 RELEASE_IS is the
+  // PUT /runs/:id/release, with a timeout on each try (retryPost): the api answers a retry of a PUT that it wrote with
+  // the stored release. The line goes in the summary, and the log has the error. A 409 RELEASE_IS is the
   // report from before a restart: a stored status that is not the status of the report gives a line, "not running"
   // (the race of the write) gives none. A 409 "the run is …" is a failure. notDone is true when the api has no done
   // release after the report: a failure, or a 409 of a failed release.
   async function reportRelease(runId: string, release: PutRelease): Promise<{ line: string | null; notDone: boolean }> {
     try {
-      const done = await client.releases.finish(runId, release);
+      const done = await retryPost((o) => client.releases.finish(runId, release, o));
       log(`ops run ${runId}: release ${done.status} at ${done.sha}, ${done.prs.length} PRs`);
       return { line: null, notDone: done.status !== "done" };
     } catch (err) {
