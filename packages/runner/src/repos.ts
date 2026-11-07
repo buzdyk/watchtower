@@ -21,6 +21,11 @@ export async function originRepo(cwd: string, exec: ExecFn = execFileAsync): Pro
   }
 }
 
+// The repos of the runner: the origin of the cli checkout is watchtower, and the origin of WATCHTOWER_REPO is target.
+export async function runnerRepos(cliCheckout: string, repo: string, exec: ExecFn = execFileAsync): Promise<RunnerRepos> {
+  return { watchtower: await originRepo(cliCheckout, exec), target: await originRepo(repo, exec) };
+}
+
 // The owner/repo of a GitHub PR URL in lower case. Null for a URL that is not a GitHub PR.
 export function prRepo(url: string): string | null {
   const m = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/\d+/.exec(url);

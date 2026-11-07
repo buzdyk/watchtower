@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { originRepo, prRepo, recordsChecks } from "../src/repos.ts";
+import { originRepo, prRepo, recordsChecks, runnerRepos } from "../src/repos.ts";
 
 describe("originRepo", () => {
   it.each([
@@ -14,6 +14,14 @@ describe("originRepo", () => {
 
   it("gives null when git fails, for example with no origin", async () => {
     expect(await originRepo("/repo", async () => Promise.reject(new Error("No such remote 'origin'")))).toBeNull();
+  });
+});
+
+describe("runnerRepos", () => {
+  it("reads the cli checkout as watchtower and WATCHTOWER_REPO as target", async () => {
+    const origins: Record<string, string> = { "/cli": "https://github.com/buzdyk/watchtower.git", "/repo": "git@github.com:buzdyk/hapsland.git" };
+    const exec = vi.fn(async (_cmd: string, _args: string[], { cwd }: { cwd: string }) => ({ stdout: origins[cwd]!, stderr: "" }));
+    expect(await runnerRepos("/cli", "/repo", exec)).toEqual({ watchtower: "buzdyk/watchtower", target: "buzdyk/hapsland" });
   });
 });
 
