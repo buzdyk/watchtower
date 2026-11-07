@@ -1224,3 +1224,72 @@ describe("the status gate of a dev run", () => {
     expect((await client.watches.create({ prompt: "Look", kind: "chat" })).run).toMatchObject({ kind: "chat" });
   });
 });
+
+describe("the closed gate of a scoping run", () => {
+  const closed = { status: 409, body: { error: "issue WT-1 is closed" } };
+  // The closed issues: a status in CLOSED_STATUSES, or a close time.
+  const closings = [
+    ["Done", { status: "Done", closedAt: "2026-10-02T00:00:00.000Z" }],
+    ["Canceled", { status: "Canceled", closedAt: null }],
+    ["Duplicate", { status: "Duplicate", closedAt: null }],
+    ["a close time", { status: "Scoping", closedAt: "2026-10-02T00:00:00.000Z" }],
+  ] as const;
+
+  for (const [name, closing] of closings) {
+    it(`POST /watches returns 409 for a scoping run on an issue that is closed by ${name}, and writes no watch and no run`, async () => {
+      const { call, client } = await setup();
+      await client.issues.upsert([issueInput(closing)]);
+      expect(await call("POST", "/watches", { issue: "WT-1", kind: "scoping" })).toEqual(closed);
+      // The default kind of a watch with an issue is scoping.
+      expect(await call("POST", "/watches", { issue: "WT-1" })).toEqual(closed);
+      expect(await client.watches.list()).toEqual([]);
+      expect(await client.runs.list()).toEqual([]);
+    });
+  }
+
+  for (const [status, shown] of [["Scoping", "open"], [null, "not synced"]] as const) {
+    it(`POST /watches starts a scoping run on an issue that is ${shown}`, async () => {
+      const { call, client } = await setup();
+      if (status !== null) await client.issues.upsert([issueInput({ status })]);
+      expect(await call("POST", "/watches", { issue: "WT-1", kind: "scoping" })).toMatchObject({
+        status: 201,
+        body: { watch: { issue: "WT-1" }, run: { kind: "scoping", status: "queued" } },
+      });
+    });
+  }
+
+  // A watch on WT-1 whose scoping run ended. The sync then writes the issue with the closing, or the issue is not
+  // synced for null.
+  async function scopedWatch(closing: { status: string; closedAt: string | null } | "open" | null) {
+    const ctx = await setup();
+    if (closing !== null) await ctx.client.issues.upsert([issueInput({ status: "Scoping" })]);
+    const { watch, run } = await ctx.client.watches.create({ issue: "WT-1", kind: "scoping" });
+    await ctx.client.runs.update(run.id, { status: "done" });
+    if (closing !== null && closing !== "open") {
+      await ctx.client.issues.upsert([issueInput({ ...closing, updatedAt: "2026-10-03T00:00:00.000Z" })]);
+    }
+    return { ...ctx, watch };
+  }
+
+  for (const route of ["POST /watches/:id/runs", "POST /runs"] as const) {
+    const start = (call: Awaited<ReturnType<typeof setup>>["call"], watchId: string) =>
+      route === "POST /runs"
+        ? call("POST", "/runs", { watchId, kind: "scoping", prompt: "Again" })
+        : call("POST", `/watches/${watchId}/runs`, { kind: "scoping", prompt: "Again" });
+
+    for (const [name, closing] of closings) {
+      it(`${route} returns 409 for a scoping run on an issue that is closed by ${name}, and writes no run`, async () => {
+        const { call, client, watch } = await scopedWatch(closing);
+        expect(await start(call, watch.id)).toEqual(closed);
+        expect((await client.watches.get(watch.id)).runs.map((r) => r.status)).toEqual(["done"]);
+      });
+    }
+
+    for (const [closing, shown] of [["open", "open"], [null, "not synced"]] as const) {
+      it(`${route} queues a scoping run on an issue that is ${shown}`, async () => {
+        const { call, watch } = await scopedWatch(closing);
+        expect(await start(call, watch.id)).toMatchObject({ status: 201, body: { kind: "scoping", status: "queued" } });
+      });
+    }
+  }
+});

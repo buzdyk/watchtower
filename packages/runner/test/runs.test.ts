@@ -159,6 +159,33 @@ describe("claim", () => {
     expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
+  // The store of the api can be one sync old: the live issue decides.
+  it.each([
+    ["Done", issue({ status: "Done", closedAt: "2026-10-22T10:00:00.000Z" }), "WT-12 is Done."],
+    ["Canceled", issue({ status: "Canceled" }), "WT-12 is Canceled."],
+    ["Duplicate", issue({ status: "Duplicate" }), "WT-12 is Duplicate."],
+    ["a close time", issue({ status: "Scoping", closedAt: "2026-10-22T10:00:00.000Z" }), "WT-12 is Scoping."],
+  ])("fails a scoping run on an issue that is closed by %s, with no turn and no draft", async (_name, found, is) => {
+    const { fake, runner, calls, linear, runUpdates } = setup({ queue: [run({ kind: "scoping" })], found });
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toEqual([]);
+    expect(fake.runs.heartbeat).not.toHaveBeenCalled();
+    expect(fake.drafts.open).not.toHaveBeenCalled();
+    expect(linear.children).not.toHaveBeenCalled();
+    expect(runUpdates()).toEqual([
+      ["run1", { status: "failed", error: `${is} A scoping run needs an open issue.`, runner: RUNNER_ID }],
+    ]);
+  });
+
+  it("starts a scoping run on an open issue in any status", async () => {
+    const { fake, runner, calls } = setup({ queue: [run({ kind: "scoping" })], found: issue({ status: "In Review" }) });
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(fake.drafts.open).toHaveBeenCalledWith("WT-12", expect.objectContaining({ runId: "run1" }));
+  });
+
   it("uses the kind of the run before the status", async () => {
     const { runner, linear, calls } = setup({
       queue: [run({ kind: "implementation" })],

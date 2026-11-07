@@ -36,7 +36,16 @@ import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { failRunningRelease, finishRelease } from "./releases.ts";
 import { addReplyRound } from "./reply-rounds.ts";
 import { addWakeup } from "./wakeups.ts";
-import { doneBlocker, isChat, isCheck, isOps, requireDevStatus, requireNotDone, requireWatch } from "./watches.ts";
+import {
+  doneBlocker,
+  isChat,
+  isCheck,
+  isOps,
+  requireDevStatus,
+  requireNotDone,
+  requireOpenIssue,
+  requireWatch,
+} from "./watches.ts";
 
 // The statuses of an active run. See activeRunStatuses.
 export const active = activeRunStatuses;
@@ -266,7 +275,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     .post("/", async (c) => {
       const input = await readBody(c, CreateRun);
       // A dev run needs an issue in DEV_STATUSES. The checks of a done watch and of a chat come first, as in
-      // startRun. A watch without an issue gets the 400 of insertRun.
+      // startRun. A watch without an issue gets the 400 of insertRun. A scoping run needs an issue that is not
+      // closed in the store.
       const row = await db.write(async (tx) => {
         const watch = await requireWatch(tx, input.watchId);
         if (input.kind === "implementation" && watch.issue) {
@@ -274,6 +284,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           await requireChatFits(tx, watch, input.kind);
           await requireDevStatus(tx, watch.issue);
         }
+        if (input.kind === "scoping" && watch.issue) await requireOpenIssue(tx, watch.issue);
         return insertRun(tx, watch, input.kind, input.prompt, input.baseSha);
       });
       return c.json(row satisfies Run, 201);

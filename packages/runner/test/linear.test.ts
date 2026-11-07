@@ -684,7 +684,17 @@ describe("getIssue", () => {
       branch: "b",
       updatedAt: at,
       archived,
+      closedAt: null,
     });
+  });
+
+  it.each([
+    ["a done issue", { completedAt: "2026-10-08T00:00:00.000Z", canceledAt: null }, "2026-10-08T00:00:00.000Z"],
+    ["a canceled issue", { completedAt: null, canceledAt: "2026-10-09T00:00:00.000Z" }, "2026-10-09T00:00:00.000Z"],
+    ["an open issue", { completedAt: null, canceledAt: null }, null],
+  ])("getIssue gives the close time of %s", async (_name, over, closedAt) => {
+    stubIssue(over);
+    expect((await createLinear("lin_api_test").getIssue("WT-7")).closedAt).toBe(closedAt);
   });
 });
 
@@ -697,6 +707,8 @@ describe("children", () => {
       updatedAt: "2026-10-07T00:00:00Z",
       archivedAt: null,
       trashed: null,
+      completedAt: null,
+      canceledAt: null,
       branchName: "greg/wt-6-store-it",
       state: { name: "Scoping" },
       team: { key: "WT" },
@@ -714,6 +726,7 @@ describe("children", () => {
         branch: "greg/wt-6-store-it",
         updatedAt: "2026-10-07T00:00:00.000Z",
         archived: false,
+        closedAt: null,
       },
     ]);
     expect(requests).toHaveLength(1);

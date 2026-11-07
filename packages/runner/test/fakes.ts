@@ -222,6 +222,7 @@ export function issue(over: Partial<LinearIssue> = {}): LinearIssue {
     branch: "greg/wt-12-store-the-runs",
     updatedAt: "2026-10-22T09:00:00.000Z",
     archived: false,
+    closedAt: null,
     ...over,
   };
 }

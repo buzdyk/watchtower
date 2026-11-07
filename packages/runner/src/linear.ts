@@ -37,6 +37,8 @@ export type LinearIssue = {
   updatedAt: string;
   // archivedAt or trashed is set in Linear.
   archived: boolean;
+  // completedAt or canceledAt in Linear, as the sync stores it.
+  closedAt: string | null;
 };
 
 // An issue after a write: the text that Linear stored, which the drift check of the next publish reads.
@@ -290,7 +292,7 @@ const CHILDREN_QUERY = `
   query WatchtowerChildren($key: String!) {
     issue(id: $key) {
       children(first: 250) {
-        nodes { identifier title description updatedAt archivedAt trashed branchName state { name } team { key } }
+        nodes { identifier title description updatedAt archivedAt trashed completedAt canceledAt branchName state { name } team { key } }
         pageInfo { hasNextPage }
       }
     }
@@ -309,6 +311,8 @@ type ChildrenData = {
         // Linear archives a deleted issue and sets trashed. The check reads trashed too, so it does not
         // depend on archivedAt.
         trashed: boolean | null;
+        completedAt: string | null;
+        canceledAt: string | null;
         branchName: string;
         state: { name: string } | null;
         team: { key: string } | null;
@@ -552,6 +556,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
         branch: found.branchName,
         updatedAt: found.updatedAt.toISOString(),
         archived: Boolean(found.archivedAt || found.trashed),
+        closedAt: (found.completedAt ?? found.canceledAt)?.toISOString() ?? null,
       };
     },
 
@@ -568,6 +573,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
         branch: n.branchName,
         updatedAt: new Date(n.updatedAt).toISOString(),
         archived: Boolean(n.archivedAt || n.trashed),
+        closedAt: n.completedAt ?? n.canceledAt ?? null,
       }));
     },
 
