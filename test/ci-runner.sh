@@ -7,6 +7,7 @@
 #   sshfail        each colima ssh fails with 255.
 #   sshflaky       each colima ssh fails with 255, but "colima ssh -- true" passes.
 #   depsfail       the next installdependencies.sh fails, one time.
+#   configfail     the next config.sh --unattended fails, one time.
 #   realdl         the download runs its real body, with the stub curl of $tmp/vmbin.
 #   vm/<path>      the files of the VM. "test -f", "test -x" and the "sh -c" file probe look here.
 #   groups         the groups of the VM user.
@@ -70,6 +71,7 @@ ssh)
       "sudo ./bin/installdependencies.sh")
         if [ -e "$s/depsfail" ]; then rm "$s/depsfail"; echo "installdependencies fails" >&2; exit 1; fi ;;
       "./config.sh --unattended"*) # Like the real one: it fails when the VM has a local registration.
+        if [ -e "$s/configfail" ]; then rm "$s/configfail"; echo "Http response code: NotFound" >&2; exit 1; fi
         all="$*"; name=${all##*--name }; mkdir -p "$s/github"
         if [ -e "$d/.runner" ] || [ -e "$d/.runner_migrated" ]; then
           echo "Cannot configure the runner because it is already configured" >&2; exit 1
@@ -275,6 +277,16 @@ check "setup, only .runner_migrated and a token: registers again and deletes the
 RUNNER_VERSION=2.339.0 run setup tokv
 check "setup, a new runner version and a token: stops the service, downloads, registers again, starts it" \
   '[ $rc -eq 0 ] && in_order "sudo ./svc.sh stop" "sudo install" "rm -f .runner" "--token tokv" "sudo ./svc.sh start"'
+
+# config.sh fails after the delete of the local registration: a new token registers the runner.
+touch "$STATE/configfail"
+run setup tokbad
+check "setup, local registration and config.sh fails: exits non-zero, with no local registration" \
+  '[ $rc -ne 0 ] && [ ! -e "$rd/.runner" ]'
+run setup toknew
+check "setup after a failed config.sh, a new token: registers the runner and starts the service" \
+  '[ $rc -eq 0 ] && [[ $out == *"do  register the runner mini"* ]] && [ -f "$rd/.runner" ] &&
+   [ -e "$STATE/github/mini" ] && [ -e "$STATE/active/actions.runner.svc" ]'
 
 # The VM is lost: the profile runs again with an empty VM. GitHub keeps the registration.
 rm -rf "$STATE/vm" "$STATE/active" "$STATE/groups"

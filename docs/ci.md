@@ -118,6 +118,9 @@ To recover:
    runner with the same name and starts the service.
 3. Check: the runner is Idle on Settings > Actions > Runners.
 
+When `config.sh` fails, the VM has no local registration. Get a new token and run the script
+again.
+
 ### The manual steps
 
 The script does these steps. Use them as a reference, or when the script fails.
