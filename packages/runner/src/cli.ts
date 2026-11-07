@@ -106,7 +106,7 @@ async function serve(): Promise<void> {
     ...(stacks && { stacks }),
     maxRuns,
     // Only a run in the repo of Watch Tower gets record_check (ADR 0024).
-    repos: await runnerRepos(cliCheckout(), repo),
+    repos: await runnerRepos({ cliCheckout: cliCheckout(), repo }),
     mergeMain: config.mergeMain,
     handoffAfterDev: config.handoffAfterDev,
     devAfterScoping: config.devAfterScoping,
