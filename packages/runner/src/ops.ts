@@ -15,8 +15,6 @@ export type Exec = (
   options: { cwd: string; env: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal },
 ) => Promise<ExecResult>;
 
-// The follow-up of a pull: the action that makes the change of the pull take effect.
-
 type Step = readonly [string, ...string[]];
 
 const PULL_STEPS: readonly Step[] = [
