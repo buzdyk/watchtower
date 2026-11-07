@@ -485,6 +485,7 @@ export function release(over: Partial<Release> = {}): Release {
     commentedIssues: [],
     publishedAt: null,
     publishError: null,
+    prsError: null,
     ...over,
   };
 }
@@ -741,6 +742,7 @@ export function fakeClient() {
         prevSha: null,
         failedStep: null,
         prs: [],
+        prsError: null,
         startedAt: now,
         finishedAt: now,
         number: 1,

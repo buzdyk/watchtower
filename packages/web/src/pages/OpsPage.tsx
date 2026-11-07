@@ -208,15 +208,21 @@ function ReleaseRow({ release }: { release: Release }) {
       {release.status === "failed" && !release.failedStep && (
         <p className="run-error">No failed step recorded. Open the watch for the cause.</p>
       )}
-      {/* A first release has no previous SHA, so it has no PR list (ADR 0023). An empty list can also
-          mean that the PR list could not be read: the run summary has the error. */}
-      {release.prs.length === 0 && release.status !== "running" && (
-        <p className="state">
-          {release.prevSha === null
-            ? "First release: no PR list."
-            : "No PRs listed. The watch says why when the list could not be read."}
-        </p>
-      )}
+      {/* prsError: the supervisor could not read the PR list. A release with no sha ended with no report of the
+          supervisor. A first release has no previous SHA, so it has no PR list (ADR 0023). */}
+      {release.prs.length === 0 &&
+        release.status !== "running" &&
+        (release.prsError !== null ? (
+          <p className="run-error">{release.prsError}</p>
+        ) : (
+          <p className="state">
+            {release.sha === null
+              ? "No report from the supervisor: no PR list."
+              : release.prevSha === null
+                ? "First release: no PR list."
+                : "No PRs."}
+          </p>
+        ))}
       {release.prs.length > 0 && (
         <ul className="release-prs" aria-label="PRs">
           {release.prs.map((pr) => (

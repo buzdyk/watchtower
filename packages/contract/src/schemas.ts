@@ -1128,6 +1128,9 @@ export const Release = z.object({
   // restart or the end of the run with no PUT lost the result.
   failedStep: z.string().nullable(),
   prs: z.array(ReleasePr),
+  // Why the supervisor could not read the PR list, the line that the run summary has. Then prs is empty. Null when
+  // the supervisor read the list, for a first release, while running, and when the release ended with no PUT.
+  prsError: z.string().nullable(),
   startedAt: Timestamp,
   finishedAt: Timestamp.nullable(),
   // The publish of the release (ADR 0026). number: set when the release becomes done, the highest number + 1. Null
@@ -1144,7 +1147,8 @@ export const Release = z.object({
 });
 
 // The body of PUT /runs/:id/release: the end of the release. The API fills the issue of each PR from the watches.
-// Strict: any other field gives 400.
+// prsError: why the PR list could not be read, with no PRs. A body with no prsError, from a supervisor before the
+// field, gets null. Strict: any other field gives 400.
 export const PutRelease = z
   .object({
     status: z.enum(["done", "failed"]),
@@ -1156,9 +1160,11 @@ export const PutRelease = z
         .strict()
         .refine((pr) => pr.url.endsWith(`/pull/${pr.number}`), { message: "the url is not the PR of the number", path: ["url"] }),
     ),
+    prsError: z.string().min(1).nullable().default(null),
   })
   .strict()
-  .refine((r) => r.status !== "done" || r.failedStep === null, { message: "a done release has no failed step", path: ["failedStep"] });
+  .refine((r) => r.status !== "done" || r.failedStep === null, { message: "a done release has no failed step", path: ["failedStep"] })
+  .refine((r) => r.prsError === null || r.prs.length === 0, { message: "a release with prsError has no PRs", path: ["prsError"] });
 
 // GET /releases?unpublished=1: only the done releases with no publishedAt, oldest first.
 export const ReleaseListQuery = z.object({ unpublished: z.literal("1").optional() });

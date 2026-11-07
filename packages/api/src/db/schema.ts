@@ -249,6 +249,7 @@ export const releases = pgTable(
     prevSha: text("prev_sha"),
     failedStep: text("failed_step"),
     prs: jsonb("prs").$type<ReleasePr[]>().notNull(),
+    prsError: text("prs_error"),
     startedAt: timestamptz("started_at").notNull(),
     finishedAt: timestamptz("finished_at"),
     // The publish of the release (ADR 0026). number: the highest number + 1 when the release becomes done, not a

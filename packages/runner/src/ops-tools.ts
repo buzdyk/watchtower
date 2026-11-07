@@ -360,8 +360,9 @@ export function createOpsTools({
   type ReleaseEnd = { put: PutRelease | null; errors: string[] };
 
   // The end of the release for PUT /runs/:id/release (ADR 0023): the sha of HEAD, the failed step and the PRs
-  // from the sha of the release before. A PR list that git cannot read is empty, with the reason in the summary.
-  // With no sha of HEAD there is no report, and the api ends the release failed at the end of the run.
+  // from the sha of the release before. A PR list that the supervisor cannot read is empty, with the reason in the
+  // summary and in prsError, masked as the summary. With no sha of HEAD there is no report, and the api ends the
+  // release failed at the end of the run.
   async function releaseEnd(status: OpsFinish["status"]): Promise<ReleaseEnd> {
     const sha = await ops.head().catch((err: Error) => err);
     if (sha instanceof Error) {
@@ -393,7 +394,7 @@ export function createOpsTools({
       failedStep = step.step;
       if (step.error) errors.push(step.error);
     }
-    return { put: { status, sha, failedStep, prs }, errors };
+    return { put: { status, sha, failedStep, prs, prsError: error ? mask(error) : null }, errors };
   }
 
   // The failed step of a failed release (ADR 0023): the step that did not exit 0. op_health: each step exited 0, and

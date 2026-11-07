@@ -36,6 +36,7 @@ export async function addRelease(tx: Store, runId: string, startedAt: string): P
     prevSha: prev?.sha ?? null,
     failedStep: null,
     prs: [],
+    prsError: null,
     startedAt,
     finishedAt: null,
   });
@@ -137,12 +138,14 @@ export async function failRunningRelease(tx: Store, runId: string, at: string): 
     .where(and(eq(releases.runId, runId), eq(releases.status, "running")));
 }
 
-// True when the release ended with the body of the PUT: the same status, sha, failedStep and PRs, in the same order.
+// True when the release ended with the body of the PUT: the same status, sha, failedStep, prsError and PRs, in the
+// same order.
 function isSameEnd(release: Release, input: PutRelease): boolean {
   return (
     release.status === input.status &&
     release.sha === input.sha &&
     release.failedStep === input.failedStep &&
+    release.prsError === (input.prsError ?? null) &&
     release.prs.length === input.prs.length &&
     release.prs.every((pr, i) => {
       const other = input.prs[i]!;
