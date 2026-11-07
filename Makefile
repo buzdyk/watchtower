@@ -176,10 +176,9 @@ logs:
 	@mkdir -p $(DATA) && touch $(LOG)
 	tail -f $(LOG)
 
-## The compose services with their health, the runner pid of the pid file, and each runner process of
-## the checkout with its session. "runner: not running" when there is none. The same for the
-## supervisor. A pid file line needs the check of runner_pid_file for the runner, and of
-## supervisor_pid_file for the supervisor.
+## The compose services with their health, the pid of the runner pid file when that process is the
+## runner, and each runner process of the checkout with its session. "runner: not running" when there is
+## none. The same for the supervisor.
 status:
 	@$(COMPOSE) ps $(SERVICES)
 	@pid=$$($(runner_pid_file)); pids=$$($(runner_pids)); \
@@ -189,8 +188,7 @@ status:
 		echo "runner process: $$p, session $$(ps -o sid= -p "$$p" | tr -d ' '): $$(tr '\0' ' ' <"/proc/$$p/cmdline" 2>/dev/null)"; \
 	done
 	@pid=$$($(supervisor_pid_file)); pids=$$($(supervisor_pids)); \
-	if [ -n "$$pid" ]; then \
-		echo "supervisor: $$pid (pid file)"; \
+	if [ -n "$$pid" ]; then echo "supervisor: $$pid (pid file)"; \
 	elif [ -z "$$pids" ]; then echo "supervisor: not running"; fi; \
 	for p in $$pids; do \
 		echo "supervisor process: $$p, session $$(ps -o sid= -p "$$p" | tr -d ' '): $$(tr '\0' ' ' <"/proc/$$p/cmdline" 2>/dev/null)"; \
@@ -436,9 +434,9 @@ for p in $(PROC)/[0-9]*; do \
 done
 endef
 
-# The pid of the runner pid file, when that process is alive and started at or before the write of the
-# file plus 1 s (field 22 of /proc/<pid>/stat). Else nothing: after an exit, the system can give the pid
-# to a new process (WT-495).
+# The pid of the runner pid file, when that process is alive and its start time (field 22 of
+# /proc/<pid>/stat) is at or before the mtime of the file plus 1 s. Else nothing: after an exit, the
+# system can give the pid to a new process (WT-495).
 define runner_pid_file
 p=$$(cat $(PID) 2>/dev/null); s=$$(sed 's/^.*) //' "/proc/$$p/stat" 2>/dev/null | cut -d' ' -f20); \
 if [ -n "$$p" ] && [ -n "$$s" ] && kill -0 "$$p" 2>/dev/null && \
@@ -447,7 +445,7 @@ if [ -n "$$p" ] && [ -n "$$s" ] && kill -0 "$$p" 2>/dev/null && \
 endef
 
 # The pid of the supervisor pid file, when that process is alive and its session has a "cli.ts supervise"
-# process. Else nothing: after an exit, the system can give the pid to a new process (WT-521).
+# process. Else nothing: after an exit, the system can give the pid to a new process.
 define supervisor_pid_file
 p=$$(cat $(SUPERVISOR_PID) 2>/dev/null); \
 if [ -n "$$p" ] && kill -0 "$$p" 2>/dev/null && pgrep -s "$$p" -f "cli.ts supervise" >/dev/null; then echo "$$p"; fi
