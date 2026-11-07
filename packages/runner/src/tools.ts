@@ -62,7 +62,7 @@ export type ToolContext = {
   // (ADR 0027). Another run ignores it.
   test?: Omit<TestToolContext, "client">;
   // search_web: the fence with the findings of a search session (ADR 0028). Only a scoping run and a chat get the
-  // tool, also when another run gives it.
+  // tool, also when the context of another run has `search`.
   search?: (question: string, signal?: AbortSignal) => Promise<string>;
 };
 

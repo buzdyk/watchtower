@@ -239,7 +239,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           },
         ]
       : []),
-    // Only a watch with searches of the web has the tab. They come with the watch, so they fail with it.
+    // Only a watch with searches has the tab. The searches come in the watch read, so the panel has no load state of its own.
     ...(state.data?.watch.searches.length ? [{ key: "searches" as const, label: "Searches" }] : []),
     {
       key: "activity",

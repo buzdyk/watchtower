@@ -49,6 +49,7 @@ const MAX_REDIRECTS = 5;
 const URL_MAX = 2_000;
 const QUERY_MAX = 300;
 const ERROR_MAX = 500;
+const STOPPED = "The run stopped the search.";
 
 export const SearchQuestion = z.string().min(1).max(500);
 
@@ -73,7 +74,8 @@ export type HttpGet = (url: URL, signal: AbortSignal) => Promise<HttpResponse>;
 // The addresses of a host name.
 export type Lookup = (host: string) => Promise<string[]>;
 
-// What the session saw. The fetched text stays in the process, for the quote check, and is dropped at the end.
+// What the session saw. The fetched text and the text of the WebSearch results stay in the process, for the quote
+// check, and are dropped at the end.
 export type SessionState = {
   // The URLs that fetch can read: the links of the WebSearch results, the URLs of the question and the links on
   // the fetched pages.
@@ -81,6 +83,10 @@ export type SessionState = {
   queries: string[];
   fetched: string[];
   pages: string[];
+  // The titles and the snippets of the WebSearch results, and the text that the tool gives with them.
+  results: string[];
+  // The title of each fetched page, by URL.
+  titles: Map<string, string | null>;
   webSearches: number;
   fetches: number;
   findings: Findings | null;
@@ -127,6 +133,8 @@ export function createWebSearch({
 
   async function ask(runId: string, question: string, signal?: AbortSignal): Promise<string> {
     const asked = SearchQuestion.parse(question);
+    // A run that already stopped starts no session and uses no search. Like the 6th call, it posts no record.
+    if (signal?.aborted) throw new Error(STOPPED);
     const count = counts.get(runId) ?? 0;
     if (count >= MAX_SEARCHES_PER_RUN) {
       throw new Error(`This run has used its ${MAX_SEARCHES_PER_RUN} searches. Work with the findings that you have.`);
@@ -136,7 +144,7 @@ export function createWebSearch({
     const state = newSessionState(asked);
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(new Error(`The search stopped after ${timeoutMs / 60_000} minutes.`)), timeoutMs);
-    const stop = () => abort.abort(new Error("The run stopped the search."));
+    const stop = () => abort.abort(new Error(STOPPED));
     signal?.addEventListener("abort", stop, { once: true });
     let error: string | null = null;
     let cwd: string | null = null;
@@ -174,7 +182,8 @@ export function createWebSearch({
       }
       if (abort.signal.aborted) error = reason(abort.signal);
     } catch (err) {
-      error = abort.signal.aborted ? reason(abort.signal) : describe(err);
+      // An error with no message still fails the search: the store needs an error text.
+      error = abort.signal.aborted ? reason(abort.signal) : describe(err) || "The search agent failed.";
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", stop);
@@ -186,12 +195,12 @@ export function createWebSearch({
     const base = {
       runId,
       question: asked,
-      queries: state.queries.slice(0, MAX_WEB_SEARCHES).map((q) => q.slice(0, QUERY_MAX)),
+      queries: state.queries.slice(0, MAX_WEB_SEARCHES).map((q) => cut(q, QUERY_MAX)),
       fetched: state.fetched,
       injection,
     };
     if (error || !state.findings) {
-      const text = (error ?? "").slice(0, ERROR_MAX);
+      const text = cut(error ?? "", ERROR_MAX);
       logFlagged(await store({ ...base, status: "failed", summary: null, sources: [], error: text }), injection);
       throw new Error(`The search failed: ${text}`);
     }
@@ -199,6 +208,7 @@ export function createWebSearch({
     logFlagged(id, injection);
     // The fetched text goes no further.
     state.pages.length = 0;
+    state.results.length = 0;
     return fence(id, state.findings, injection?.flagged ?? []);
   }
 
@@ -269,7 +279,8 @@ export function searchPrompt(question: string): string {
 }
 
 // PreToolUse: only WebSearch and the tools of the search server, and at most MAX_WEB_SEARCHES searches.
-// PostToolUse on WebSearch: the links of its results become URLs that fetch can read.
+// PostToolUse on WebSearch: the links of its results become URLs that fetch can read, and the text of its results
+// goes to the quote check.
 export function searchHooks(state: SessionState): NonNullable<Options["hooks"]> {
   const gate: HookCallback = async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {};
@@ -294,6 +305,7 @@ export function searchHooks(state: SessionState): NonNullable<Options["hooks"]> 
   const results: HookCallback = async (input) => {
     if (input.hook_event_name !== "PostToolUse" || input.tool_name !== WEB_SEARCH) return {};
     for (const url of resultLinks(input.tool_response)) state.allowed.add(url);
+    state.results.push(...resultTexts(input.tool_response));
     return {};
   };
   return {
@@ -333,6 +345,21 @@ export function injectionOf(scores: (PageScore | null)[]): Injection | null {
   return { model: scored[0]!.model, max: Math.max(...scored.map((s) => s.p)), flagged, scored };
 }
 
+// Each text of a WebSearch result that is not a URL, an ID or the query: the titles, the snippets and the text
+// that the tool gives with them.
+function resultTexts(response: unknown): string[] {
+  const found: string[] = [];
+  const walk = (value: unknown) => {
+    if (typeof value === "string") found.push(value);
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === "object") {
+      for (const [key, v] of Object.entries(value)) if (key !== "url" && key !== "tool_use_id" && key !== "query") walk(v);
+    }
+  };
+  walk(response);
+  return found;
+}
+
 type FetchDeps = {
   httpGet: HttpGet;
   lookup: Lookup;
@@ -361,7 +388,17 @@ export function searchTools(state: SessionState, deps: FetchDeps): SdkMcpToolDef
 }
 
 export function newSessionState(question = ""): SessionState {
-  return { allowed: new Set(urlsIn(question)), queries: [], fetched: [], pages: [], webSearches: 0, fetches: 0, findings: null };
+  return {
+    allowed: new Set(urlsIn(question)),
+    queries: [],
+    fetched: [],
+    pages: [],
+    results: [],
+    titles: new Map(),
+    webSearches: 0,
+    fetches: 0,
+    findings: null,
+  };
 }
 
 async function fetchPage(state: SessionState, raw: string, deps: FetchDeps) {
@@ -383,6 +420,7 @@ async function fetchPage(state: SessionState, raw: string, deps: FetchDeps) {
   });
   for (const link of page.links) state.allowed.add(link);
   if (!state.fetched.includes(url)) state.fetched.push(url);
+  state.titles.set(url, page.title);
   const text = page.text.length > FETCH_TEXT_MAX ? page.text.slice(0, FETCH_TEXT_MAX) : page.text;
   state.pages.push(text);
   deps.onPage?.(url, text);
@@ -415,7 +453,7 @@ async function getText(start: URL, { httpGet, lookup }: FetchDeps, signal: Abort
       throw new Error(`${url.href} is ${type || "of no content type"}, not text or HTML.`);
     }
     const bytes = await readCapped(res, FETCH_MAX_BYTES);
-    const body = decode(bytes, res.contentType);
+    const body = decode(bytes, res.contentType, html);
     return html ? fromHtml(body, url) : { title: null, text: body.trim(), links: urlsIn(body) };
   }
 }
@@ -440,13 +478,25 @@ async function readCapped(res: HttpResponse, max: number): Promise<Uint8Array> {
   return out;
 }
 
-function decode(bytes: Uint8Array, contentType: string | null): string {
-  const charset = /charset=["']?([\w-]+)/i.exec(contentType ?? "")?.[1];
+// The charset of the Content-Type, else for HTML the charset of a meta tag in the first 1024 bytes, else UTF-8.
+// An unknown charset is read as UTF-8.
+function decode(bytes: Uint8Array, contentType: string | null, html: boolean): string {
+  const charset = /charset=["']?([\w-]+)/i.exec(contentType ?? "")?.[1] ?? (html ? metaCharset(bytes) : undefined);
   try {
     return new TextDecoder(charset ?? "utf-8").decode(bytes);
   } catch {
     return new TextDecoder("utf-8").decode(bytes);
   }
+}
+
+// The charset of <meta charset="..."> or of <meta http-equiv="content-type" content="...; charset=...">.
+function metaCharset(bytes: Uint8Array): string | undefined {
+  const head = new TextDecoder("latin1").decode(bytes.subarray(0, 1024));
+  for (const tag of head.match(/<meta\b[^>]*>/gi) ?? []) {
+    const charset = /\bcharset\s*=\s*["']?\s*([\w-]+)/i.exec(tag)?.[1];
+    if (charset) return charset;
+  }
+  return undefined;
 }
 
 function recordFindings(state: SessionState, args: unknown): string {
@@ -458,15 +508,23 @@ function recordFindings(state: SessionState, args: unknown): string {
   const sources = parsed.data.sources.map((s) => {
     const url = normalUrl(s.url);
     if (!url || !state.fetched.includes(url)) throw new Error(`${s.url} is not a URL that this search fetched. Cite only fetched pages.`);
-    return { ...s, url };
+    return { url, title: wellFormed(s.title), overview: wellFormed(s.overview) };
   });
+  const read = [...state.pages, ...state.results];
   const texts = [parsed.data.summary, ...sources.map((s) => s.overview)];
-  if (texts.some((t) => sharesRun(t, state.pages))) {
+  if (texts.some((t) => sharesRun(t, read))) {
     throw new Error(
-      `The findings copy a run of ${QUOTE_WORDS} or more words from a fetched page. Write the summary and each overview in your own words.`,
+      `The findings copy a run of ${QUOTE_WORDS} or more words from a fetched page or a ${WEB_SEARCH} result. Write the summary and each overview in your own words.`,
     );
   }
-  state.findings = { summary: parsed.data.summary, sources };
+  // A title is the title of its fetched page, or it shares no run of QUOTE_WORDS words with the text that the session read.
+  const copied = sources.find((s) => s.title !== state.titles.get(s.url) && sharesRun(s.title, read));
+  if (copied) {
+    throw new Error(
+      `The title of ${copied.url} copies a run of ${QUOTE_WORDS} or more words from a fetched page or a ${WEB_SEARCH} result. Use the title of the page, or your own words.`,
+    );
+  }
+  state.findings = { summary: wellFormed(parsed.data.summary), sources };
   return "recorded";
 }
 
@@ -485,6 +543,20 @@ export function sharesRun(text: string, pages: string[], n = QUOTE_WORDS): boole
 
 function wordsOf(text: string): string[] {
   return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+// The text with each lone surrogate as U+FFFD, in the same length. The jsonb of the store refuses a lone surrogate.
+export function wellFormed(text: string): string {
+  return text.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd");
+}
+
+// The text cut at max UTF-16 units, at a code point: the cut keeps no half of a surrogate pair. A lone surrogate
+// becomes U+FFFD.
+export function cut(text: string, max: number): string {
+  const whole = wellFormed(text);
+  if (whole.length <= max) return whole;
+  const end = /[\ud800-\udbff]/.test(whole[max - 1] ?? "") ? max - 1 : max;
+  return whole.slice(0, end);
 }
 
 // The fence around the findings that the caller gets. A < in the JSON is escaped, so the text cannot close the fence.
@@ -533,7 +605,8 @@ function entities(text: string): string {
   return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, code: string) => {
     if (code[0] === "#") {
       const n = code[1] === "x" || code[1] === "X" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
-      return Number.isFinite(n) && n <= 0x10ffff ? String.fromCodePoint(n) : all;
+      // As in HTML: code point 0, a surrogate and a value over U+10FFFF become U+FFFD.
+      return Number.isFinite(n) && n > 0 && n <= 0x10ffff && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : "\ufffd";
     }
     return named[code.toLowerCase()] ?? all;
   });
@@ -556,6 +629,9 @@ export function normalUrl(raw: string): string | null {
   }
 }
 
+// The kinds of address that fetch refuses. 0.0.0.0/8 is unspecified, 100.64.0.0/10 is shared, 224.0.0.0/3 is
+// multicast and reserved.
+const BLOCKED_KINDS = "a loopback, private, shared, link-local, unique-local, unspecified, multicast or reserved address";
 const BLOCKED = new BlockList();
 for (const [net, prefix] of [
   ["0.0.0.0", 8],
@@ -579,8 +655,8 @@ for (const [net, prefix] of [
   BLOCKED.addSubnet(net, prefix, "ipv6");
 }
 
-// True for a loopback, private, link-local, unique-local, unspecified or multicast address. An IPv4 address mapped
-// in IPv6 is checked as IPv4.
+// True for a loopback, private, shared, link-local, unique-local, unspecified, multicast or reserved address. An
+// IPv4 address mapped in IPv6 is checked as IPv4.
 export function blockedAddress(address: string): boolean {
   const ip = address.replace(/^\[|\]$/g, "").replace(/%.*$/, "");
   const family = isIP(ip);
@@ -600,7 +676,7 @@ async function checkHost(url: URL, lookup: Lookup): Promise<void> {
   const addresses = isIP(host) ? [host] : await lookup(host);
   if (addresses.length === 0) throw new Error(`${host} has no address.`);
   const bad = addresses.find(blockedAddress);
-  if (bad) throw new Error(`${host} resolves to ${bad}, a loopback, private, link-local or unique-local address. The fetch is refused.`);
+  if (bad) throw new Error(`${host} resolves to ${bad}, ${BLOCKED_KINDS}. The fetch is refused.`);
 }
 
 function dnsAddresses(host: string): Promise<string[]> {
@@ -619,7 +695,7 @@ function safeLookup(
   dnsLookup(hostname, { all: true, verbatim: true }, (err, addresses) => {
     if (err) return callback(err, []);
     const bad = addresses.find((a) => blockedAddress(a.address));
-    if (bad) return callback(new Error(`${hostname} resolves to ${bad.address}, a blocked address. The fetch is refused.`), []);
+    if (bad) return callback(new Error(`${hostname} resolves to ${bad.address}, a blocked address: ${BLOCKED_KINDS}. The fetch is refused.`), []);
     if (options.all) return callback(null, addresses);
     const first = addresses[0];
     if (!first) return callback(new Error(`${hostname} has no address.`), []);
