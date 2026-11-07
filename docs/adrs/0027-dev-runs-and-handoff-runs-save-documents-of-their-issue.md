@@ -39,6 +39,9 @@ row: an issue is also In Review with a document of the issue and no PR.
   run stays done. No handoff run follows: the run has no PR.
 - A failed `open_pr` call in the turn still decides the end of the run. A document does not make
   that run done.
+- A chat turn on a failed dev run that saves a document in that turn ends the run as above: done,
+  with the issue in In Review, when the turn has no `open_pr` call and the run has no PR. Only a
+  save that Linear accepted and the api recorded counts.
 
 Rejected: a separate run kind for document tasks. A dev run already has the issue, the worktree and
 the tools. Only the end check differs.
@@ -51,8 +54,9 @@ Rejected: a patch of a part of the document body. A whole body in each call keep
   reads the document on the issue and moves the issue to Done.
 - The proof document of `/proof-pr` in a handoff run uses `save_issue_document`. The api also
   records it.
-- A chat turn on a failed dev run that saves a document does not make the run done. The run needs a
-  PR or a hand back in that turn.
+- A chat turn can fix a dev run that failed with "The agent ended without a PR.": the agent saves the
+  document, and the run ends done. A chat turn with no save, no `open_pr` call and no hand back
+  leaves the run failed.
 - A run cannot write a project document, and a dev run cannot call `upload_proof`.
 
 ## Related
