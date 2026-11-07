@@ -747,7 +747,7 @@ const ISSUE_RUNS = [
   { kind: "handoff", label: "Hand off", noun: "the handoff" },
   // merge: merges main into the branch of the PR, and pushes it (ADR 0013).
   { kind: "merge", label: "Merge main", noun: "the merge" },
-  // answer: /answer-pr on the PR. It saves the draft replies to the review threads, and pushes nothing (ADR 0021).
+  // answer: /answer-pr on the PR. It saves the draft replies to the review threads, and pushes nothing (ADR 0025).
   { kind: "answer", label: "Answer review", noun: "the answer" },
 ] as const satisfies readonly { kind: StartKind; label: string; noun: string }[];
 

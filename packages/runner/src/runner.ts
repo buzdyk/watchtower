@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { realpath } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   createSdkMcpServer,
   type HookCallback,
@@ -73,6 +75,7 @@ import { retryPost } from "./post.ts";
 import { createSync } from "./sync.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
+import type { StackSweepPort } from "./stacks.ts";
 import type { WorktreePort } from "./worktree.ts";
 
 export type QueryFn = (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
@@ -121,6 +124,12 @@ export type RunnerDeps = {
   // The most time between two reports of the disks to the API. A change of the low disks or of the read
   // errors reports at once.
   diskReportMs?: number;
+  // Stops the stack of each worktree of a done watch, and each orphan stack (WT-634). Without it, the runner
+  // stops no stack. Its make down runs in a slot of the queue of worktrees.serial: a resume in a worktree waits
+  // for the slot of the sweep that runs, not for a make worktree.
+  stacks?: StackSweepPort;
+  // The least time between two sweeps of the stacks. The first tick sweeps.
+  stackSweepMs?: number;
   // The wait after a claim stops on a run with no readable ID, before the runner claims again. Each stop in
   // a row doubles the wait, up to CLAIM_RETRY_MAX_MS.
   claimRetryMs?: number;
@@ -299,7 +308,7 @@ const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 // A handoff run starts subagents and runs the skills of /handoff-pr (ADR 0009).
 const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
-// An answer run has the tools of a handoff run, and only the skills of /answer-pr (ADR 0021).
+// An answer run has the tools of a handoff run, and only the skills of /answer-pr (ADR 0025).
 const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
 // The statuses of a reply round whose fix commits are not on origin yet. A sent or superseded round lets a merge
 // run go on, and so does a failed round with each reply posted (unsent()).
@@ -384,6 +393,8 @@ export function createRunner({
   checkoutMs = 60_000,
   disk,
   diskReportMs = 60_000,
+  stacks,
+  stackSweepMs = 5 * 60_000,
   claimRetryMs = 60_000,
   mergeMs = 60_000,
   maxMergeRuns = 2,
@@ -492,6 +503,10 @@ export function createRunner({
   // The fetch and the count of a skip that the local blockers gave, after the update returned. No run waits for it.
   let skipping: Promise<void> | undefined;
   let lastCheckoutAt = -Infinity;
+  // The sweep of the stacks that runs, and the start of the last one.
+  let stackSweeping: Promise<void> | undefined;
+  let lastStackSweepAt = -Infinity;
+  let stacksStopped = false;
   // The last result that the runner logged. A skip with the same reason logs once, not on each tick.
   let lastCheckoutLog = "";
   let checkoutStopped = false;
@@ -608,40 +623,43 @@ export function createRunner({
         return;
       }
       const issue = await linear.getIssue(r.issue);
+      // Linear derives the branch name from the title, so a new title after the dev run gives another name. The
+      // branch of the newest run of the watch that has one wins: the dev run made it, and its PR is on it.
+      const branch = (await client.watches.get(r.watchId)).runs.findLast((run) => run.branch)?.branch ?? issue.branch;
       if (r.kind === "handoff") {
         // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
         // The runner fetches origin for it: step 0 of /handoff-pr compares origin/main with origin/<base>.
-        const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch });
-        const { url: prUrl } = await watchPr(r.watchId, cwd, issue.branch);
+        const cwd = await ensureWorktree({ key: issue.key, branch: branch });
+        const { url: prUrl } = await watchPr(r.watchId, cwd, branch);
         await fetchOrigin(cwd);
         const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);
-        await startRun(r, { kind: "handoff", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl }, stopBeats);
+        await startRun(r, { kind: "handoff", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
         return;
       }
       if (r.kind === "answer") {
         // The run answers the review threads of the PR of the watch, in the worktree of the issue, as a handoff
-        // run does (ADR 0021). The runner fetches origin for it and moves the branch to origin/<branch>, so that
+        // run does (ADR 0025). The runner fetches origin for it and moves the branch to origin/<branch>, so that
         // /answer-pr pins the head of the PR. A branch that is only ahead keeps its commits: the fix commits of an
         // earlier round that the user did not send. The issue keeps its status.
-        const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch });
-        const { url: prUrl } = await watchPr(r.watchId, cwd, issue.branch);
+        const cwd = await ensureWorktree({ key: issue.key, branch: branch });
+        const { url: prUrl } = await watchPr(r.watchId, cwd, branch);
         await fetchOrigin(cwd);
-        const { ahead, behind } = await github.fastForward({ cwd, branch: issue.branch });
+        const { ahead, behind } = await github.fastForward({ cwd, branch: branch });
         if (ahead > 0 && behind > 0) {
           throw new Error(
-            `${issue.branch} and origin/${issue.branch} diverged: ${ahead} local commits are not on origin, and ` +
+            `${branch} and origin/${branch} diverged: ${ahead} local commits are not on origin, and ` +
               `origin has ${behind} commits that the branch does not have. Merge or rebase the branch in ${cwd}, then start the run again.`,
           );
         }
         const prompt = withUserMessage(answerPrompt(prNumber(prUrl)), r.prompt);
-        await startRun(r, { kind: "answer", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl }, stopBeats);
+        await startRun(r, { kind: "answer", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
         return;
       }
       if (r.kind === "merge") {
         // The run merges the base into the PR of the watch, in the worktree of the issue (ADR 0013).
         // The agent has no token, so the runner fetches the base for it. The issue stays in its status.
-        const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch });
-        const open = await watchPr(r.watchId, cwd, issue.branch);
+        const cwd = await ensureWorktree({ key: issue.key, branch: branch });
+        const open = await watchPr(r.watchId, cwd, branch);
         const baseError = mergeBaseError(open);
         if (baseError) throw new Error(baseError);
         const prUrl = open.url;
@@ -649,7 +667,7 @@ export function createRunner({
         // The runner queues no second merge run on this commit.
         const baseSha = (await github.head({ cwd, ref: `origin/${prBase}` })) ?? undefined;
         const prompt = withUserMessage(mergePrompt(prNumber(prUrl), prBase), r.prompt);
-        await startRun(r, { kind: "merge", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl, baseSha }, stopBeats);
+        await startRun(r, { kind: "merge", prompt, cwd, branch: branch, worktree: cwd, prUrl, baseSha }, stopBeats);
         return;
       }
       const kind = r.kind ?? KIND_FOR_STATUS[issue.status];
@@ -683,12 +701,12 @@ export function createRunner({
       const prompt = withUserMessage(issuePrompt(kind, issue), r.prompt);
       // The run keeps its branch and its base before make worktree makes the branch. make does not move an existing
       // branch to a new base, so a later dev run of the issue takes this base also when this run fails.
-      await client.runs.update(r.id, { branch: issue.branch, base });
+      await client.runs.update(r.id, { branch: branch, base });
       // A run with one open blocker that has a branch is stacked on that branch. Its PR goes into that branch.
       const from = base ? { base: `origin/${base}` } : {};
-      const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch, ...from });
+      const cwd = await ensureWorktree({ key: issue.key, branch: branch, ...from });
       if (issue.status !== "In Progress") await linear.setStatus(issue.key, "In Progress");
-      await startRun(r, { kind, prompt, cwd, branch: issue.branch, worktree: cwd, ...(base ? { base } : {}) }, stopBeats);
+      await startRun(r, { kind, prompt, cwd, branch: branch, worktree: cwd, ...(base ? { base } : {}) }, stopBeats);
     } catch (err) {
       // The error of gh can hold a secret value, as the other run errors can.
       await client.runs.update(r.id, { status: "failed", error: masked(message(err), env), runner: lease.runner });
@@ -995,7 +1013,7 @@ export function createRunner({
     return true;
   }
 
-  // Sends the reply round of a send-replies wakeup, with no model call (ADR 0021). The PR must be open, its head must be
+  // Sends the reply round of a send-replies wakeup, with no model call (ADR 0025). The PR must be open, its head must be
   // the pinned head or the push sha, and the worktree HEAD must be the push sha. The runner pushes the push sha, posts
   // each reply that is not posted, and resolves each thread with resolve. The API gets each post before the next. A
   // failed check or push posts nothing. A failed post, resolve or record of a post stops the send, and the round fails
@@ -1037,9 +1055,10 @@ export function createRunner({
     // The end of the send acks the wakeup, so a pending wakeup has its round in sending.
     if (round.status !== "sending") throw new Error(`the reply round is ${round.status}, not sending`);
     if (!r.worktree || !r.branch) return finish("The run of the round has no worktree.");
-    const cwd = r.worktree;
+    let cwd: string;
     let prHead: string;
     try {
+      cwd = await liveWorktree(r, r.worktree);
       const pr = await github.prHead({ cwd, url: `https://github.com/${round.repo}/pull/${round.pr}` });
       // A push for a merged or closed PR moves its branch or makes it again, and the replies go on a closed PR.
       if (pr.state !== "OPEN") return finish(`The PR is ${pr.state.toLowerCase()}. The send posts and resolves nothing more.`);
@@ -1288,10 +1307,13 @@ export function createRunner({
       if (wakeup.reason === "chat-reply" && draftRun) {
         ({ prompt, afterTurn } = await withChangedIssues(r.issue!, r.id, prompt));
       }
-      const cwd = r.worktree ?? worktrees.root;
+      // The run is running now. liveWorktree waits for the slot of the sweep that runs, and makes the worktree again
+      // when the sweep removed it (WT-635).
+      const worktree = r.worktree ? await liveWorktree(r, r.worktree) : null;
+      const cwd = worktree ?? worktrees.root;
       // The agent has no GitHub token (ADR 0012), so the runner fetches origin before each resume of an implementation
       // run. The first turn gets fresh refs from the fetch of ensureWorktree.
-      if (r.kind === "implementation" && r.worktree) await fetchBeforeTurn(r.id, cwd);
+      if (r.kind === "implementation" && worktree) await fetchBeforeTurn(r.id, cwd);
       // The prompt has each wakeup, so a failed ack does not fail the turn: a later poll acks the wakeup and
       // starts no turn. The acks come before the answer logs, so that a resume that runs again does not log
       // an answer again.
@@ -1316,7 +1338,7 @@ export function createRunner({
         if (!given) prompt = withIssueLine(r.issue, prompt);
         if (given === false) onInit = noteAtInit(r.id, note);
       }
-      return await run(r, prompt, cwd, {
+      return await run({ ...r, worktree }, prompt, cwd, {
         resumeId: r.sdkSessionId,
         onStart,
         keepWaiting,
@@ -1604,7 +1626,7 @@ export function createRunner({
     // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
     const chatRun = r.kind === "chat";
     // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013). An answer run works on
-    // its PR with save_replies, and pushes nothing (ADR 0021).
+    // its PR with save_replies, and pushes nothing (ADR 0025).
     const onPr = r.kind === "handoff" || r.kind === "merge" || r.kind === "answer";
     // stop() aborts the controllers, and its flag aborts a resume turn that begins later. A first turn after
     // stop() runs, and stop() waits for it. runPr gives a first turn the PR of its start at once. After the
@@ -2322,6 +2344,13 @@ export function createRunner({
       .finally(() => (hinting = undefined));
   }
 
+  // Sweeps the stacks in the background, at most once each stackSweepMs. One sweep at a time.
+  function sweepStacks(): void {
+    if (!stacks || stacksStopped || stackSweeping || now() - lastStackSweepAt < stackSweepMs) return;
+    lastStackSweepAt = now();
+    stackSweeping = stacks.sweep().finally(() => (stackSweeping = undefined));
+  }
+
   // Fast-forwards the primary checkout in the background, at most once each checkoutMs. force skips the wait,
   // for a run that starts there. At most one update at a time, and none during a turn there: then the runner
   // only checks the checkout. A failed update leaves the checkout as it is. The update reads the local blockers
@@ -2531,6 +2560,37 @@ export function createRunner({
     }
   }
 
+  // The worktree of a run that resumes or sends a reply round. The sweep removes the worktree of a done watch (WT-635),
+  // and the user can reopen the watch after that. Then make worktree makes it again from the branch, and the run gets
+  // the new path, which is the same path when make worktree finds no other worktree of the branch. The check waits for
+  // the slot of the sweep that runs and for a make worktree of that worktree, not for a make worktree of other
+  // worktrees.
+  // make worktree makes a worktree only in .worktrees/ of the repo of the runner. A gone worktree in another directory
+  // is of another repo, for example before a change of WATCHTOWER_REPO: the call fails, and makes no worktree.
+  async function liveWorktree(r: Run, worktree: string): Promise<string> {
+    // A slot of the sweep that starts later reads the run as running, or its watch as open, and runs no make down and
+    // no removal in the worktree. A slot that runs now can have read the runs before that change: the call waits for
+    // the end of that slot only, not for a make worktree of another worktree in the queue.
+    const slot = stacks?.slot();
+    if (slot) await slot;
+    if (!r.issue || !r.branch || (await worktrees.present(worktree))) return worktree;
+    // The real paths, because git gives the path in the target when .worktrees is a symlink. The path of the repo can
+    // have a symlink also when .worktrees is not there, so the check compares the parent of .worktrees too.
+    const real = (path: string) => realpath(path).catch(() => resolve(path));
+    const dir = join(worktrees.root, ".worktrees");
+    const parent = dirname(resolve(worktree));
+    const inside =
+      (await real(parent)) === (await real(dir)) ||
+      (basename(parent) === ".worktrees" && (await real(dirname(parent))) === (await real(worktrees.root)));
+    if (!inside) {
+      throw new Error(`The worktree ${worktree} of the run is gone, and it is not in ${dir}/: make worktree does not make it again.`);
+    }
+    const made = await ensureWorktree({ key: r.issue, branch: r.branch, ...(r.base ? { base: `origin/${r.base}` } : {}) });
+    if (made !== worktree) await client.runs.update(r.id, { worktree: made });
+    log(`run ${r.id}: ${worktree} was gone, make worktree made ${made}`);
+    return made;
+  }
+
   // make worktree fetches origin outside the queue of the fetches, so the runner fetches in the root through the
   // queue first, and make skips its fetch. Only the fetch waits in the queue, not the install. A fetch that fails
   // logs as the WARN line of the script, and make runs on the refs that it has. When make then fails, its error
@@ -2544,6 +2604,7 @@ export function createRunner({
       log(`make worktree NAME=${input.key.toLowerCase()}: WARN: git fetch origin failed: ${fetchError}`);
     }
     try {
+      // make worktree waits for the slot of the sweep that runs. A later slot reads this claimed run.
       return await worktrees.ensureWorktree({ ...input, fetched: true });
     } catch (err) {
       if (fetchError === undefined) throw err;
@@ -2613,7 +2674,7 @@ export function createRunner({
     if (noOpenPr.get(issue)?.commits === commits || noConflicts.get(issue) === commits) return false;
     const { runs } = await client.watches.get(w.id);
     if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
-    // The fix commits of an answer run stay local until the user sends its round (ADR 0021). A merge run pushes
+    // The fix commits of an answer run stay local until the user sends its round (ADR 0025). A merge run pushes
     // them, so it waits while the newest round is a draft, sends, or failed before each reply went out. Only an
     // answer run saves a round.
     if (runs.some((r) => r.kind === "answer")) {
@@ -2993,6 +3054,7 @@ export function createRunner({
         void queueMerges();
         void checkMergedPrs();
         void checkMergeVerdicts();
+        sweepStacks();
         await renewDuring(async () => {
           await poll().catch((err) => log(`poll: ${err}`));
           // The renews of the poll can fail, and then another runner can hold the lease: this runner does not
@@ -3033,10 +3095,12 @@ export function createRunner({
     hintStop.abort();
     diskStopped = true;
     disk?.stop?.();
+    stacksStopped = true;
+    stacks?.stop();
     // A SIGTERM runs stop() two times. The acks start at the first stop only, so that a failed ack is sent
     // and logged once.
     stopAcks ??= ackAtStop();
-    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, checkingVerdicts, diskChecking, stopAcks]);
+    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, checkingVerdicts, diskChecking, stackSweeping, stopAcks]);
     await Promise.all([reporting, diskReporting]);
     clearTimeout(leaseDeadline);
   }

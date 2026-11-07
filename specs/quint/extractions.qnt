@@ -36,7 +36,7 @@
 //                   lookup that finds the issue links it. Else the error, and the ack of the wakeup.
 //   userStartsWatch the user starts a watch on the new Linear issue before the link (startWatch in
 //                   packages/api/src/routes/watches.ts).
-//   startAnswer     "Answer review" on the watch page (ADR 0021): an answer run is the latest run of the watch. Fix
+//   startAnswer     "Answer review" on the watch page (ADR 0025): an answer run is the latest run of the watch. Fix
 //                   here does not count its worktree (fixHereBlock).
 //   resumeFix       the runner resumes the latest run with the chat-reply wakeup of the Fix here message.
 //   agentFixed      POST /extractions/:id/fixed (fix_extraction in packages/runner/src/tools.ts): a run of the
@@ -74,7 +74,7 @@ module extractions {
   def ext(e: int): Extraction = w.extractions.get(e)
 
   // startRun in runner.ts stores the worktree of an implementation, handoff or merge run at its start. An
-  // answer run also has a worktree, but it does not push (ADR 0021), so Fix here does not count it
+  // answer run also has a worktree, but it does not push (ADR 0025), so Fix here does not count it
   // (fixHereBlock in packages/api/src/routes/extractions.ts).
   pure def worktreeIn(x: World, r: int): bool =
     if (r == 0) false

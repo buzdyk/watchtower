@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -148,6 +148,54 @@ describe("ensureWorktree", () => {
     expect(exec).toHaveBeenCalledTimes(2);
     expect(overlap).toBe(false);
     expect(paths).toEqual([join(repo, ".worktrees", "wt-12"), join(repo, ".worktrees", "wt-12")]);
+  });
+
+  it("runs make worktree after the end of a slot of serial, as the slot of the sweep", async () => {
+    const { make, worktrees } = setup();
+    let end!: () => void;
+    const slot = worktrees.serial(() => new Promise<void>((resolve) => (end = resolve)));
+    const ensured = worktrees.ensureWorktree({ key: "WT-12", branch: "b" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(make).not.toHaveBeenCalled();
+    end();
+    await slot;
+    await ensured;
+    expect(make).toHaveBeenCalledTimes(1);
+  });
+
+  it("present does not wait for a slot of serial: a resume waits for the slot of the sweep before present", async () => {
+    const { repo, worktrees } = setup();
+    const dir = join(repo, ".worktrees", "wt-12");
+    mkdirSync(dir, { recursive: true });
+    void worktrees.serial(() => new Promise<void>(() => {}));
+    const timeout = new Promise((resolve) => setTimeout(() => resolve("waits"), 200));
+    expect(await Promise.race([worktrees.present(dir), timeout])).toBe(true);
+  });
+
+  it("present resolves while a make worktree of another key is still running", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const exec = vi.fn<ExecFn>(() => new Promise(() => {}));
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec });
+    const dir = join(repo, ".worktrees", "wt-12");
+    mkdirSync(dir, { recursive: true });
+    void worktrees.ensureWorktree({ key: "WT-13", branch: "b" });
+    await vi.waitFor(() => expect(exec).toHaveBeenCalled());
+    const timeout = new Promise((resolve) => setTimeout(() => resolve("waits"), 200));
+    expect(await Promise.race([worktrees.present(dir), timeout])).toBe(true);
+  });
+
+  it("present waits for a make worktree of the same key, also when git made the directory", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const dir = join(repo, ".worktrees", "wt-12");
+    const exec = vi.fn<ExecFn>(() => {
+      mkdirSync(dir, { recursive: true });
+      return new Promise(() => {});
+    });
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec });
+    void worktrees.ensureWorktree({ key: "WT-12", branch: "b" });
+    await vi.waitFor(() => expect(exec).toHaveBeenCalled());
+    const timeout = new Promise((resolve) => setTimeout(() => resolve("waits"), 200));
+    expect(await Promise.race([worktrees.present(dir), timeout])).toBe("waits");
   });
 
   it("reports the stderr of a failed make", async () => {

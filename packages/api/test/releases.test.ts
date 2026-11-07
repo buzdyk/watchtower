@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Client, INTERRUPT_LIMIT, Release, Run } from "@watchtower/contract";
+import { type Client, INTERRUPT_LIMIT, type PutRelease, Release, Run } from "@watchtower/contract";
 import { setup } from "./helpers.ts";
 
 const SHA1 = "1".repeat(40);
@@ -145,6 +145,34 @@ describe("releases", () => {
       expect(await client.releases.get(ended.id)).toEqual(ended);
       await client.runs.update(run.id, { status });
     }
+  });
+
+  it("gives the stored release with 200 on a retry with the same body, also after the run ended, and 409 on another body", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { call, client } = await setup();
+    const { run } = await startRelease(client);
+    const body: PutRelease = { status: "failed", sha: SHA2, failedStep: "make up", prs: [pr(7), pr(8)] };
+    vi.setSystemTime(new Date("2026-11-01T10:01:00.000Z"));
+    const ended = await client.releases.finish(run.id, body);
+    vi.setSystemTime(new Date("2026-11-01T10:02:00.000Z"));
+    expect(await call("PUT", `/runs/${run.id}/release`, body)).toEqual({ status: 200, body: ended });
+    expect(ended.finishedAt).toBe("2026-11-01T10:01:00.000Z");
+    for (const other of [
+      { ...body, sha: SHA3 },
+      { ...body, failedStep: "make install" },
+      { ...body, prs: [pr(8), pr(7)] },
+      { ...body, prs: [{ ...pr(7), title: "Other" }, pr(8)] },
+    ]) {
+      expect(await call("PUT", `/runs/${run.id}/release`, other), JSON.stringify(other)).toEqual({
+        status: 409,
+        body: { error: "the release is failed" },
+      });
+    }
+    await client.runs.update(run.id, { status: "done" });
+    vi.setSystemTime(new Date("2026-11-01T10:03:00.000Z"));
+    expect(await call("PUT", `/runs/${run.id}/release`, body)).toEqual({ status: 200, body: ended });
+    expect((await call("PUT", `/runs/${run.id}/release`, { ...body, sha: SHA3 })).status).toBe(409);
+    expect(await client.releases.get(ended.id)).toEqual(ended);
   });
 
   it("fails the running release in the write that ends the run with no PUT, for each ended status", async () => {

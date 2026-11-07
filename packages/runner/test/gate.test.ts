@@ -266,7 +266,7 @@ describe("push gate: answer run", () => {
   const bash = (command: string) => checkToolUse("Bash", { command }, ctx);
   const sendsFromWatch = expect.stringContaining("The user sends the replies from the watch.");
 
-  // An answer run pushes and posts nothing: the user sends its replies from the watch (ADR 0021).
+  // An answer run pushes and posts nothing: the user sends its replies from the watch (ADR 0025).
   it.each([
     "git push",
     "git push --force origin HEAD",

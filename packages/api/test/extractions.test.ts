@@ -542,7 +542,7 @@ describe("fix here", () => {
   const userMessages = async (client: Client, watchId: string) =>
     (await client.watches.messages(watchId)).filter((m) => m.author === "user");
 
-  it("refuses Fix here when the latest run of the watch is an answer run, which does not push (ADR 0021)", async () => {
+  it("refuses Fix here when the latest run of the watch is an answer run, which does not push (ADR 0025)", async () => {
     const { call, client, db, run, e } = await inWorktree();
     await db.update(runs).set({ kind: "answer" }).where(eq(runs.id, run.id));
     const { status, body } = await call("POST", `/extractions/${e.id}/fix-here`);

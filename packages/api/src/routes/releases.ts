@@ -67,7 +67,7 @@ export function releaseRoutes(db: Api) {
 }
 
 // The end of a release ops run with no PUT /runs/:id/release: its running release becomes failed, with no sha
-// and no failed step. The write that ends the run calls it. A release that is done or failed stays as it is.
+// and no failed step. A release that is done or failed stays as it is.
 export async function failRunningRelease(tx: Store, runId: string, at: string): Promise<void> {
   await tx
     .update(releases)
@@ -75,14 +75,30 @@ export async function failRunningRelease(tx: Store, runId: string, at: string): 
     .where(and(eq(releases.runId, runId), eq(releases.status, "running")));
 }
 
+// True when the release ended with the body of the PUT: the same status, sha, failedStep and PRs, in the same order.
+function isSameEnd(release: Release, input: PutRelease): boolean {
+  return (
+    release.status === input.status &&
+    release.sha === input.sha &&
+    release.failedStep === input.failedStep &&
+    release.prs.length === input.prs.length &&
+    release.prs.every((pr, i) => {
+      const other = input.prs[i]!;
+      return pr.number === other.number && pr.title === other.title && pr.url === other.url;
+    })
+  );
+}
+
 // PUT /runs/:id/release: the supervisor reports the end of the release of the run, once (ADR 0023). 404 when the
-// run is not a release ops run. 409 when the run is done or failed, and when the release is already done or
-// failed. A late PUT on an ended run does not change its release, so the prevSha of the next release stays.
+// run is not a release ops run. A retry with the body of the stored end gets the stored release, also after the
+// run ended. Else 409 when the run is done or failed, and when the release is already done or failed. A late PUT
+// on an ended run does not change its release, so the prevSha of the next release stays.
 export async function finishRelease(tx: Store, runId: string, input: PutRelease): Promise<Release> {
   const run = await requireRun(tx, runId);
   const isRelease = run.kind === "ops" && run.opsAction === "release";
   const release = isRelease ? await first(select(tx).where(eq(releases.runId, run.id)).limit(1)) : undefined;
   if (!release) throw notFound("release of the run");
+  if (release.status !== "running" && isSameEnd(release, input)) return release;
   if (isEnded(run.status)) throw conflict(`the run is ${run.status}`);
   if (release.status !== "running") throw conflict(`the release is ${release.status}`);
   const [row] = await tx

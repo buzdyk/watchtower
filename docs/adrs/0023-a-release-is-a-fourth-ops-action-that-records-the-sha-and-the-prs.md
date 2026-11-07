@@ -26,11 +26,25 @@ supervisor, tools, cwd and env. At most one ops run is active at a time.
 The follow-up is `make up` or `make runner`. It comes from the files that changed between the
 previous SHA and HEAD after the pull, with the same rule as the follow-up of `pull`. When the
 previous SHA is null, the follow-up is `make up`. When the rule names no follow-up, the release runs
-no follow-up. After the steps, `op_health` reads the health. A release is `done` only when each step
-exits 0 and the health is healthy.
+no follow-up.
 
-For `release` only, this changes a rule of ADR 0017: an ops run does not start another action. A
-release runs the command of its follow-up in its own run, and it names no follow-up.
+After the steps, `op_health` reads the health of the follow-up:
+
+- after `make up`, the health of `up`: each compose service is running and healthy, or running
+  with no healthcheck, and the api answers `GET /health`;
+- after `make runner`, the health of `runner`: a new runner holds the runner lease, that is, a
+  lease that has not expired, of a runner other than the runner before the steps;
+- with no follow-up, the health of `up`.
+
+A release is `done` only when each step exits 0 and the health is healthy.
+
+For `release` only, ADR 0023 changes a rule of ADR 0017: an ops run does not start another
+action. A release runs the command of its follow-up in its own run, and it names no follow-up.
+
+A `done` release also clears the follow-up of each earlier `pull`. The follow-up of a release
+comes from the files since the previous SHA, so it includes the files of each earlier pull. The
+web app shows the follow-up of a pull only when no `done` release is newer than the pull. A
+`failed` release does not clear it.
 
 `op_execute` refuses `release`:
 
@@ -44,11 +58,15 @@ The record of a release is a row in a `releases` table in the api. The row has:
 - the run;
 - the status: `running`, `done` or `failed`;
 - the SHA of HEAD at `op_finish`, and the previous SHA;
-- the failed step of a failed release: the step that did not exit 0, `op_health` when the health is
-  not healthy, `op_finish` when the turn ended without `op_finish` after the steps, when the health
-  was healthy or not read, or `op_execute` when a restart of the supervisor lost the result of the
-  steps. It is null when `op_execute` did not run, and when the supervisor cannot tell whether
-  `op_execute` ran;
+- the failed step, null for a `done` release. For a `failed` release:
+  - the step that did not exit 0;
+  - `op_health` when each step exited 0 and the health is not healthy;
+  - `op_finish` when each step exited 0, the health was healthy or not read, and the turn ended
+    without `op_finish`;
+  - `op_execute` when a restart of the supervisor lost the result of the steps;
+  - null when `op_execute` did not run, and when the supervisor cannot tell whether `op_execute`
+    ran;
+  - null when the run ends `failed` with no report;
 - the PRs;
 - the start time and the end time.
 
@@ -58,13 +76,15 @@ of the newest `done` release. It is null for the first release.
 The PRs of a release are the merge commits `Merge pull request #N from …` in
 `git log --first-parent <previous SHA>..HEAD`. Each PR has its number, its title and its URL, and
 the issue of the watch that has its PR URL. When the previous SHA is null, the release has no PRs.
-The supervisor reports the release to the api once, at `op_finish`. A turn that ends without
-`op_finish` also reports the release once, as `failed`. When a release run ends with no report, the
-api sets the release `failed`, with no SHA and no failed step.
+The supervisor reports the release to the api once, at `op_finish`, before it ends the run. A turn
+that ends without `op_finish` also reports the release once, as `failed`. When the report fails, the
+run does not end `done`. When the run of a release ends `failed` with no report, the api sets the
+release to `failed` in the same write as the run. Its SHA and its failed step stay null.
 
-A failed release stays where it stopped. The run is `failed`. The release is `failed` with the
-failed step and the SHA of HEAD at `op_finish`. The checkout stays as it is. Nothing rolls back. The user reads
-the failure in the watch of the run and starts the next action.
+A failed release stays where it stopped. The run is `failed`, and the release is `failed`. After
+`op_finish`, the release has the failed step and the SHA of HEAD at `op_finish`. The checkout stays
+as it is. Nothing rolls back. The user reads the failure in the watch of the run and starts the
+next action.
 
 Rejected:
 
@@ -86,12 +106,14 @@ Rejected:
 - A failed release can leave the checkout at a SHA after the SHA of the newest `done` release. The
   next release takes its PRs and its follow-up from the SHA of the newest `done` release, so no PR
   and no follow-up goes missing.
-- A release does not restart the supervisor. When the files between the previous SHA and HEAD
-  change `packages/runner/src` or `packages/contract`, the summary says to run `make supervisor`, as
-  for a pull.
+- A release does not restart the supervisor. When the previous SHA is null, or the files between
+  the previous SHA and HEAD change `packages/runner/src` or `packages/contract`, the summary says
+  to run `make supervisor`, as for a pull.
 - A supervisor restart in the middle of a release resumes the run as for each ops run. After a
   restart that comes after `op_execute`, the result of the steps is lost, and the release ends
   `failed` with the failed step `op_execute`.
+- No release stays `running` after its run ends. The report at `op_finish` or the write of the
+  failed run ends it.
 - A tag, a GitHub release and a Linear record of a release need a new ADR.
 
 ## Related

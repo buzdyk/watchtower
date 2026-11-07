@@ -77,8 +77,7 @@ const turnEnds: ReadonlySet<RunRow["status"]> = new Set(["waiting", "done", "fai
 // fails, for example when a user message waits, the watch stays open, and the end of the next turn ends it.
 // Only a change from an active status to done or failed ends the watch: a write to an ended run does not end
 // a watch that the user opened again (WT-556).
-// The same write ends a running release of a release ops run as failed: a run that ends with no
-// PUT /runs/:id/release does not keep its release running (ADR 0023).
+// It also fails a running release of a release run (ADR 0023).
 async function endOpsWatch(tx: Store, before: RunRow, row: RunRow) {
   if (row.kind !== "ops" || isEnded(before.status) || !isEnded(row.status)) return;
   if (row.opsAction === "release") await failRunningRelease(tx, row.id, row.updatedAt);

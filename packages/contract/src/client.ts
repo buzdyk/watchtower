@@ -450,9 +450,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       // The releases, newest first (ADR 0023).
       list: () => call("GET", "/releases", z.array(s.Release)),
       get: (releaseId: string) => call("GET", `/releases/${id(releaseId)}`, s.Release),
-      // The supervisor reports the end of the release of the run. 404 when the run is not a release ops run, 409
-      // when the release already ended.
-      finish: (runId: string, input: s.PutRelease) => call("PUT", `/runs/${id(runId)}/release`, s.Release, input),
+      // The supervisor reports the end of the release of the run. 404 when the run is not a release ops run. 409
+      // when the run or the release already ended, unless the body is the same as the stored release.
+      finish: (runId: string, input: s.PutRelease, options?: RequestOptions) =>
+        call("PUT", `/runs/${id(runId)}/release`, s.Release, input, options),
     },
     supervisor: {
       // The API keeps only the last report of the supervisor, and stamps the time.
