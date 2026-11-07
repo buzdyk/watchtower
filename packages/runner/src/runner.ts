@@ -2018,9 +2018,13 @@ export function createRunner({
     let documented =
       r.kind === "implementation" && failed !== undefined && tools.documented() && !tools.handedBack() && tools.pr() === null;
     if (documented) {
-      // After a failed read, missingPr reads the PR again, and fails the run with the error of its read.
-      const prUrl = await client.runs.get(r.id).then((run) => run.prUrl, () => null);
-      if (prUrl) documented = false;
+      // A failed read fails the turn: it does not show that the run has no PR. missingPr does not read the PR again,
+      // because a later read that succeeds can end a run with a PR done.
+      try {
+        if ((await client.runs.get(r.id)).prUrl) documented = false;
+      } catch (err) {
+        error ??= masked(`The agent ended, and the runner could not read the PR of the run: ${message(err)}`, env);
+      }
     }
     const fixed =
       (r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null || documented)) ||
@@ -2045,8 +2049,9 @@ export function createRunner({
     // turn that fixes a failed run with a document gets the checks of a first turn.
     if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, cwd, chat && !documented);
     if (error && !tools.handedBack()) {
-      // A chat turn that saved a document and did not end the run done: the user sees the new error in the chat.
-      if (documented) {
+      // A chat turn on a failed run that ends with a new error: the user sees the new error in the chat. For example,
+      // the turn saved a document and its branch has work, or its open_pr call failed.
+      if (failed && (r.kind === "implementation" || onPr)) {
         const said = error.replace(/\.+$/, "");
         log(`turn of run ${r.id}: ${said}. The run stays failed.`);
         const text = masked(`${failedTurn(replied)}: ${said}.`, env);

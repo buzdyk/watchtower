@@ -1987,6 +1987,41 @@ describe("implementation runs", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
+  // Only the read after the save fails. A later read that succeeds must not end the run with a PR done.
+  it("leave a failed run failed after a chat turn that saves a document when the run has a PR and the read of the PR fails once", async () => {
+    let fake!: ReturnType<typeof setup>["fake"];
+    const s = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
+        fake.runs.get.mockRejectedValueOnce(new Error("api down"));
+        yield result();
+      },
+    });
+    fake = s.fake;
+    s.github.ahead.mockResolvedValue(0);
+    fake.runs.get.mockResolvedValue(
+      s.stored({
+        kind: "implementation",
+        status: "failed",
+        error: "push failed",
+        prUrl: "https://github.com/o/r/pull/7",
+        branch: "greg/wt-12",
+        worktree: "/wt",
+      }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await s.runner.poll();
+    await s.runner.idle();
+    const error = "The agent ended, and the runner could not read the PR of the run: api down";
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID }]);
+    expect(fake.runs.addMessage.mock.calls).toEqual([["run1", { text: `The agent could not reply: ${error}.` }, { timeoutMs: POST_TIMEOUT_MS }]]);
+    expect(s.linear.setStatus).not.toHaveBeenCalled();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
   it("fail the run with the error of a chat turn that saves a document and then fails, and tell the user in the chat", async () => {
     const { fake, runner, github, linear, runUpdates, stored } = setup({
       queue: [],
@@ -2145,6 +2180,60 @@ describe("implementation runs", () => {
     await runner.poll();
     await runner.idle();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected", runner: RUNNER_ID }]);
+  });
+
+  it("fail a failed run on a chat turn whose open_pr fails, and tell the user in the chat", async () => {
+    const logs: string[] = [];
+    const { fake, runner, github, runUpdates, stored } = setup({
+      queue: [],
+      log: (line) => logs.push(line),
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    github.ahead.mockResolvedValue(0);
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Open the PR." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    const error = "The branch has no commits ahead of origin/main. Commit the change, then call open_pr again.";
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID }]);
+    expect(fake.runs.addMessage.mock.calls).toEqual([
+      ["run1", { text: `The agent could not reply: ${error.replace(/\.$/, "")}.` }, { timeoutMs: POST_TIMEOUT_MS }],
+    ]);
+    expect(logs).toEqual([`turn of run run1: ${error.replace(/\.$/, "")}. The run stays failed.`]);
+  });
+
+  it("post the open_pr error once in the chat after a chat turn on a failed run that saves a document and whose open_pr fails", async () => {
+    const { fake, runner, github, linear, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    github.ahead.mockResolvedValue(0);
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    const error = "The branch has no commits ahead of origin/main. Commit the change, then call open_pr again.";
+    expect(linear.saveDocument).toHaveBeenCalledTimes(1);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID }]);
+    expect(fake.runs.addMessage.mock.calls).toEqual([
+      ["run1", { text: `The agent could not reply: ${error.replace(/\.$/, "")}.` }, { timeoutMs: POST_TIMEOUT_MS }],
+    ]);
+    expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
   it("get the issue tools again after a restart, from the run", async () => {
