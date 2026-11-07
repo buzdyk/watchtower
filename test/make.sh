@@ -4,7 +4,13 @@
 set -u
 # The test runs in a session of its own, so a signal of the stop to a group or a session of the test
 # cannot get to the shell that called it (WT-495).
-[ "$(ps -o sid= -p $$ | tr -d ' ')" = "$$" ] || exec setsid -w bash "$0" "$@"
+# setsid forks when the caller is a group leader, so a signal of the caller, such as a timeout, gets
+# only to setsid. The shell of the caller sends the signal on to the test: its trap stops the stubs.
+if [ "$(ps -o sid= -p $$ | tr -d ' ')" != "$$" ]; then
+  setsid -w bash "$0" "$@" & test=$!
+  trap 'kill -TERM "$test" 2>/dev/null' INT TERM HUP
+  while :; do wait "$test"; rc=$?; kill -0 "$test" 2>/dev/null || exit $rc; done
+fi
 cd "$(dirname "$0")/.."
 # A run of the runner has WATCHTOWER_RUN in its env, and with it no runner starts. The checks
 # below set it only where they test it. pnpm test runs this file with the marker.
@@ -58,6 +64,8 @@ cleanup() {
   rm -rf "$tmp"
 }
 trap cleanup EXIT
+# Bash does not run the EXIT trap when a signal stops it: a timeout of the run then leaves the stubs.
+trap 'exit 130' INT; trap 'exit 143' TERM HUP
 
 # The runner package of the checkout of the test, and of a worktree of it. RUNNER_CWD points the stop at
 # the first, so the test does not stop a runner of this checkout. The stubs run their child in STUB_CWD.
@@ -466,9 +474,16 @@ check "up WORKTREE_RUNNER=1 in a worktree without a port runs compose, starts no
 
 # A worktree runner never uses the port of the primary api: the port of the primary .env, else 8100.
 # refused <name> <message>: the last make failed with the message and started no runner.
+# When the check fails, it stops the runner that the make started. Then the next check starts clean,
+# and one failure does not make each later check fail.
 refused() {
-  msg=$2
+  msg=$2 before=$fails
   check "$1" '[ $rc -ne 0 ] && [[ $out == *"$msg"* ]] && [ ! -e "$tmp/runner.pid" ] && [ "$(stubs)" -eq 0 ] && [ ! -s "$tmp/runner.log" ]'
+  [ $fails -eq $before ] && return
+  pid=$(cat "$tmp/runner.pid" 2>/dev/null) && pkill -KILL -s "$pid" 2>/dev/null
+  kill_stubs
+  for _ in $(seq 30); do [ "$(stubs)" -eq 0 ] && break; sleep 0.1; done
+  rm -f "$tmp/runner.pid"; : > "$tmp/runner.log"
 }
 primary="port 8100 is the port of the primary api"
 : > "$tmp/runner.log"
