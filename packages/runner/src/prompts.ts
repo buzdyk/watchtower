@@ -41,9 +41,12 @@ const ASK_LINES = [
 ];
 
 // A check that needs the change on main and live waits for a release with record_check, and is no ask (ADR 0024). A
-// chat has no record_check.
+// chat has no record_check. A run in another repo than Watch Tower has none too: no release runs its check, so it is
+// an ask.
 const CHECK_LINE =
   "When a check can be done only after the change is on main and live, call record_check with a short title, what to check and what shows that it passed. Do not call record_ask for it: the first release that brings the PR, or that starts after its merge, runs the check.";
+const CHECK_ASK_LINE =
+  "When a check can be done only after the change is on main and live, call record_ask with a short title, what to check and what shows that it passed.";
 
 // The lines of a check run: it does the release checks of a live release, and only reads (ADR 0024).
 const CHECK_RUN_LINES = [
@@ -107,18 +110,20 @@ function answerLines(pr: number): string[] {
 // `chat` is true for a chat run. Its linear server is the server of .mcp.json with LINEAR_TOKEN of the
 // devcontainer, not the read proxy.
 // `key` is the issue of a chat run. Only a chat run gets its line.
+// `checks` is false when the run has no record_check, because its repo is not the repo of Watch Tower.
 export function systemAppend(
   linear = false,
   issue = true,
   handoff?: { pr: number; merge?: boolean; answer?: boolean },
   chat = false,
   key: string | null = null,
+  checks = true,
 ): string {
   const decide = [
     ...DECIDE_LINES,
     RECORD_BAR,
     ...ASK_LINES,
-    ...(chat ? [] : [CHECK_LINE]),
+    ...(chat ? [] : [checks ? CHECK_LINE : CHECK_ASK_LINE]),
     ENOSPC_LINE,
     ...(!issue && linear ? [SUGGEST_LINE] : []),
   ];

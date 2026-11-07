@@ -10,6 +10,7 @@ import { createGitHub } from "./github.ts";
 import { jevFromEnv } from "./jev.ts";
 import { createLinear } from "./linear.ts";
 import { createOps, spawnExec } from "./ops.ts";
+import { originRepo } from "./repos.ts";
 import { createRunner, serveUntilStop } from "./runner.ts";
 import { stackSweepFromEnv } from "./stacks.ts";
 import { createSupervisor, patientClient, stopOnSignals } from "./supervisor.ts";
@@ -104,6 +105,8 @@ async function serve(): Promise<void> {
     // Only the primary runner sweeps, and WATCHTOWER_STACK_CLEANUP=0 turns the sweep off.
     ...(stacks && { stacks }),
     maxRuns,
+    // Only a run in the repo of Watch Tower gets record_check (ADR 0024).
+    repos: { watchtower: await originRepo(cliCheckout()), target: await originRepo(repo) },
     mergeMain: config.mergeMain,
     handoffAfterDev: config.handoffAfterDev,
     devAfterScoping: config.devAfterScoping,

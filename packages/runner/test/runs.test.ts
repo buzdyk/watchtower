@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, type InProgressWatch, type ReplyRound, type ReplyRoundStatus, Run, UnreadableBodyError, UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, type InProgressWatch, type ReplyRound, type ReplyRoundStatus, Run, UnreadableBodyError, UnreadableRunError, type WaitingChecks } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
@@ -66,6 +66,7 @@ function setup({
   heartbeatMs,
   log = () => {},
   shared,
+  repos,
 }: {
   script?: Script;
   found?: LinearIssue;
@@ -85,6 +86,7 @@ function setup({
   log?: (message: string) => void;
   // The fake api of another setup, for a second runner on the same api.
   shared?: Pick<ReturnType<typeof fakeClient>, "fake" | "client">;
+  repos?: RunnerDeps["repos"];
 } = {}) {
   const { fake, client } = shared ?? fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
@@ -113,6 +115,7 @@ function setup({
     now,
     heartbeatMs,
     log,
+    repos,
   });
   const runUpdates = () => fake.runs.update.mock.calls;
   // A stored run that the runner resumes, as the API gives it back.
@@ -3868,10 +3871,10 @@ describe("watches that the merge of their PR ends", () => {
     ...over,
   });
   // A runner with a clock that the test moves. mergeMain is never, so the check of merged PRs runs alone.
-  function open(rows: InProgressWatch[]) {
+  function open(rows: InProgressWatch[], repos?: RunnerDeps["repos"]) {
     let at = 0;
     const lines: string[] = [];
-    const ctx = setup({ queue: [], now: () => at, mergeMain: "never", log: (line) => lines.push(line) });
+    const ctx = setup({ queue: [], now: () => at, mergeMain: "never", log: (line) => lines.push(line), repos });
     ctx.fake.inProgress.list.mockResolvedValue(rows);
     const later = () => (at += 60_000);
     return { ...ctx, lines, later };
@@ -4514,6 +4517,132 @@ describe("watches that the merge of their PR ends", () => {
         await runner.checkMergedPrs();
         expect(github.retargetPr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, base: "main" });
       });
+    });
+  });
+
+  // ADR 0024: the poll also covers each watch with waiting checks (WT-656).
+  describe("with waiting checks", () => {
+    const repos = { watchtower: "buzdyk/watchtower", target: "buzdyk/watchtower" };
+    const doneAt = "2026-10-28T08:00:00.000Z";
+    const waiting = (over: Partial<WaitingChecks> = {}): WaitingChecks => ({ watchId: "w5", prUrl, doneAt, prMergedAt: null, ...over });
+    const dropped = (reason: string) => [checkOf({ watchId: "w5", status: "dropped", resultBody: reason })];
+    // A poll with no open watch, and these watches with waiting checks.
+    function poll(items: WaitingChecks[], r: RunnerDeps["repos"] = repos) {
+      const ctx = open([], r);
+      ctx.fake.checks.waiting.mockResolvedValue(items);
+      return ctx;
+    }
+
+    it("drop the checks of a PR in another repo than Watch Tower, open or done, with no call to GitHub", async () => {
+      const other = "https://github.com/Buzdyk/Hapsland/pull/3";
+      const { fake, runner, github, lines } = poll([waiting({ prUrl: other }), waiting({ watchId: "w6", prUrl: other, doneAt: null })], {
+        watchtower: "buzdyk/watchtower",
+        target: "buzdyk/hapsland",
+      });
+      fake.watches.dropChecks.mockResolvedValueOnce(dropped("other"));
+      await runner.checkMergedPrs();
+      expect(github.prState).not.toHaveBeenCalled();
+      expect(fake.watches.dropChecks.mock.calls).toEqual([
+        ["w5", { prUrl: other, reason: "other-repo" }],
+        ["w6", { prUrl: other, reason: "other-repo" }],
+      ]);
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([`merged check watch w5: ${other} is in another repo than Watch Tower, so the runner dropped 1 waiting release check`]);
+    });
+
+    it("drop nothing for another repo when the runner cannot read the repo of Watch Tower", async () => {
+      const other = "https://github.com/buzdyk/hapsland/pull/3";
+      const { fake, runner } = poll([waiting({ prUrl: other, doneAt: null })], { watchtower: null, target: "buzdyk/hapsland" });
+      await runner.checkMergedPrs();
+      expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+    });
+
+    it("drop the checks of a done watch whose PR closed", async () => {
+      const { fake, runner, github, lines } = poll([waiting()]);
+      github.prState.mockResolvedValue({ state: "CLOSED", mergedAt: null, base: "main" });
+      fake.watches.dropChecks.mockResolvedValueOnce(dropped("closed"));
+      await runner.checkMergedPrs();
+      expect(github.prState).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl });
+      expect(fake.watches.dropChecks).toHaveBeenCalledWith("w5", { prUrl, reason: "closed" });
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([`merged check watch w5: ${prUrl} closed without a merge, so the runner dropped 1 waiting release check`]);
+    });
+
+    it("drop nothing for an open watch whose PR closed: the user can reopen the PR", async () => {
+      const { fake, runner, github } = poll([waiting({ doneAt: null })]);
+      github.prState.mockResolvedValue({ state: "CLOSED", mergedAt: null, base: "main" });
+      await runner.checkMergedPrs();
+      expect(github.prState).not.toHaveBeenCalled();
+      expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+    });
+
+    it("set prMergedAt of a done watch whose PR merged into the base, and the watch stays done", async () => {
+      const { fake, runner, github, lines } = poll([waiting()]);
+      github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
+      fake.watches.merged.mockImplementation(async (id, input) => ({
+        watch: { id, issue: "WT-12", createdAt: doneAt, doneAt, prUrl, prOpenedAt: doneAt, prMergedAt: input.mergedAt, mergeDoneAt: null, mergeVerdict: null },
+        blocked: null,
+      }));
+      await runner.checkMergedPrs();
+      expect(fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl, mergedAt });
+      expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+      expect(fake.watches.done).not.toHaveBeenCalled();
+      expect(lines).toEqual([`merged check watch w5: ${prUrl} of the done watch merged, so a release after the merge starts its release checks`]);
+    });
+
+    it("set prMergedAt of a done watch whose stacked PR landed through its chain, with the time of the landing", async () => {
+      const landedAt = "2026-10-28T10:00:00.000Z";
+      const { fake, runner, github } = poll([waiting()]);
+      github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "greg/wt-11" });
+      github.branchPrs.mockImplementation(async ({ branch }) =>
+        branch === "greg/wt-11" ? [{ url: "https://github.com/buzdyk/watchtower/pull/8", state: "MERGED", mergedAt: landedAt, base: "main" }] : [],
+      );
+      await runner.checkMergedPrs();
+      expect(github.branchPrs).toHaveBeenCalledWith({ cwd: "/repo", branch: "greg/wt-11" });
+      expect(fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl, mergedAt: landedAt });
+    });
+
+    it("set nothing for a stacked PR whose chain did not land, and log the reason once", async () => {
+      const { fake, runner, github, lines, later } = poll([waiting()]);
+      github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "greg/wt-11" });
+      await runner.checkMergedPrs();
+      later();
+      await runner.checkMergedPrs();
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([`merged check watch w5: ${prUrl} merged into greg/wt-11, but its release checks wait: greg/wt-11 has no PR`]);
+    });
+
+    it("do nothing for a done watch whose PR is open, also on another base: no retarget", async () => {
+      const { fake, runner, github, lines } = poll([waiting(), waiting({ watchId: "w6" })]);
+      github.prState.mockResolvedValueOnce({ state: "OPEN", mergedAt: null, base: "main" });
+      github.prState.mockResolvedValueOnce({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+      await runner.checkMergedPrs();
+      expect(github.prState).toHaveBeenCalledTimes(2);
+      expect(github.branchPrs).not.toHaveBeenCalled();
+      expect(github.retargetPr).not.toHaveBeenCalled();
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+      expect(lines).toEqual([]);
+    });
+
+    it("ask GitHub nothing for a done watch whose merge the API has, or an open watch in the repo of Watch Tower", async () => {
+      const { fake, runner, github } = poll([waiting({ prMergedAt: mergedAt }), waiting({ watchId: "w6", doneAt: null }), waiting({ watchId: "w7", prUrl: null })]);
+      await runner.checkMergedPrs();
+      expect(github.prState).not.toHaveBeenCalled();
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(fake.watches.dropChecks).not.toHaveBeenCalled();
+    });
+
+    it("poll the waiting checks after the open watches, also when the list of open watches fails, and log a failure", async () => {
+      const { fake, runner, github, lines, later } = poll([waiting()]);
+      fake.inProgress.list.mockRejectedValueOnce(new Error("503"));
+      github.prState.mockRejectedValueOnce(new Error("gh pr view failed: HTTP 502"));
+      await runner.checkMergedPrs();
+      expect(lines).toEqual(["merged check: Error: 503", "merged check watch w5: Error: gh pr view failed: HTTP 502"]);
+      fake.checks.waiting.mockRejectedValueOnce(new Error("500"));
+      later();
+      await runner.checkMergedPrs();
+      expect(lines.at(-1)).toBe("merged check of waiting checks: Error: 500");
     });
   });
 });
@@ -6683,5 +6812,48 @@ describe("check runs", () => {
     await runner.idle();
     expect(append(calls[0]!.options)).toContain("When a check can be done only after the change is on main and live, call record_check");
     expect(append(calls[0]!.options)).toContain("Do not call record_ask for it");
+  });
+
+  describe("by the target repo (WT-656)", () => {
+    const CHECK = "mcp__watchtower__record_check";
+    const ASK_LINE = "When a check can be done only after the change is on main and live, call record_ask";
+
+    it("gives record_check and its line when the target repo is the repo of Watch Tower", async () => {
+      const lines: string[] = [];
+      const { runner, calls } = setup({ env, repos: { watchtower: "buzdyk/watchtower", target: "buzdyk/watchtower" }, log: (l) => lines.push(l) });
+      await runner.claim();
+      await runner.idle();
+      expect(calls[0]!.options.allowedTools).toContain(CHECK);
+      expect(append(calls[0]!.options)).toContain("call record_check with a short title");
+      expect(append(calls[0]!.options)).not.toContain(ASK_LINE);
+      expect(lines.filter((l) => l.startsWith("release checks"))).toEqual([]);
+    });
+
+    it("gives no record_check, and the line of record_ask, when the target repo is another repo", async () => {
+      const { runner, calls } = setup({ env, repos: { watchtower: "buzdyk/watchtower", target: "buzdyk/hapsland" } });
+      await runner.claim();
+      await runner.idle();
+      expect(calls[0]!.options.allowedTools).not.toContain(CHECK);
+      expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__record_ask");
+      expect(append(calls[0]!.options)).toContain(ASK_LINE);
+      expect(append(calls[0]!.options)).not.toContain("call record_check");
+    });
+
+    it.each([
+      [{ watchtower: null, target: "buzdyk/watchtower" }, "the cli checkout"],
+      [{ watchtower: "buzdyk/watchtower", target: null }, "WATCHTOWER_REPO"],
+    ] as const)("gives no record_check, with one log line, when the runner cannot read an origin (%o)", async (repos, which) => {
+      const lines: string[] = [];
+      const { runner, calls } = setup({ env, queue: [run(), run({ id: "r2", issue: "WT-13" })], repos, log: (l) => lines.push(l) });
+      await runner.claim();
+      await runner.claim();
+      await runner.idle();
+      expect(calls).toHaveLength(2);
+      for (const c of calls) expect(c.options.allowedTools).not.toContain(CHECK);
+      expect(append(calls[0]!.options)).toContain(ASK_LINE);
+      expect(lines.filter((l) => l.startsWith("release checks"))).toEqual([
+        `release checks: the runner cannot read the GitHub repo of the origin of ${which}, so no run gets record_check`,
+      ]);
+    });
   });
 });

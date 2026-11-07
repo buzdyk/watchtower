@@ -9,6 +9,7 @@ import {
   LinkWatch,
   DEV_STATUSES,
   DONE_WAITS,
+  DropChecks,
   MergedWatch,
   PutMergeVerdict,
   SetWatchPr,
@@ -48,7 +49,7 @@ import {
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
-import { dropChecks, listChecks } from "./checks.ts";
+import { dropChecks, dropChecksOfPr, listChecks } from "./checks.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { listReplyRounds } from "./reply-rounds.ts";
@@ -270,7 +271,7 @@ export async function draftWaitRun(store: Reader, watchId: string): Promise<stri
 
 // The user ends the watch, after the checks of doneBlocker. A done watch stays as it is. A run that waits only for
 // the publish of its draft (draftWaitRun) ends done with the watch, and the draft stays unpublished. A watch with no
-// PR drops its waiting checks (ADR 0024).
+// PR drops its waiting checks (ADR 0024). A watch with a PR keeps them for the merged-PR poll of the runner.
 async function markDone(store: Store, id: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.doneAt) return watch;
@@ -494,6 +495,12 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     .get("/:id/checks", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));
       return c.json((await listChecks(db, watch.id)) satisfies Check[]);
+    })
+    // The runner drops the waiting checks of the watch (ADR 0024): see dropChecksOfPr.
+    .post("/:id/checks/drop", async (c) => {
+      const { prUrl, reason } = await readBody(c, DropChecks);
+      const dropped = await db.write(async (tx) => dropChecksOfPr(tx, await requireWatch(tx, c.req.param("id")), prUrl, reason));
+      return c.json(dropped satisfies Check[]);
     })
     .get("/:id/reply-rounds", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));

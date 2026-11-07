@@ -1388,7 +1388,8 @@ export const RecordAsk = z.object({
 // with record_check, and the run goes on. It waits for the first done release that brings the PR of its watch,
 // or that starts after the merge of the PR. That release starts one check run, which does each check of the
 // release and records a result for each. waiting: no done release started it yet. running: a check run has it.
-// passed, failed, needs-user: the result of the check run. dropped: the watch closed with no PR.
+// passed, failed, needs-user: the result of the check run. dropped: no release can bring the PR: the watch closed
+// with no PR, the PR closed without a merge, or the PR is in another repo than Watch Tower. resultBody says why.
 export const CheckStatus = z.enum(["waiting", "running", "passed", "failed", "needs-user", "dropped"]);
 
 // The result that a check run gives for a check.
@@ -1407,7 +1408,7 @@ export const Check = z.object({
   releaseId: Id.nullable(),
   // The check run of the release. Null while waiting, and for a dropped check.
   checkRunId: Id.nullable(),
-  // What the agent of the check run saw. Null until the result.
+  // What the agent of the check run saw. Null until the result. For a dropped check: why no release runs it.
   resultBody: z.string().nullable(),
   // The extraction of a failed check, on the watch of the check run.
   extractionId: Id.nullable(),
@@ -1435,6 +1436,23 @@ export const RecordCheckResult = z.object({
   // What the agent saw. For needs-user: the steps of the user.
   body: z.string().trim().min(1),
 });
+
+// One item of GET /checks/waiting: a watch with a PR and at least one waiting check. The merged-PR poll of the
+// runner reads it (ADR 0024). A waiting check of a watch with no PR is not in the list: Mark done drops it.
+export const WaitingChecks = z.object({
+  watchId: Id,
+  prUrl: z.string().nullable(),
+  doneAt: Timestamp.nullable(),
+  prMergedAt: Timestamp.nullable(),
+});
+
+// Why the runner drops the waiting checks of a watch. closed: the PR of the done watch closed without a merge.
+// other-repo: the PR is in another repo than Watch Tower, and only a release of Watch Tower runs a check.
+export const DropReason = z.enum(["closed", "other-repo"]);
+
+// The body of POST /watches/:id/checks/drop. prUrl: the PR that the runner read. The API drops only while it is the
+// PR of the watch (samePr). It drops for closed only on a done watch: the user can reopen the PR of an open watch.
+export const DropChecks = z.object({ prUrl: SetWatchPr.shape.prUrl, reason: DropReason });
 
 // --- Sighting hints ----------------------------------------------------------
 
@@ -1812,6 +1830,9 @@ export type CheckResultKind = z.infer<typeof CheckResultKind>;
 export type Check = z.infer<typeof Check>;
 export type RecordCheck = z.input<typeof RecordCheck>;
 export type RecordCheckResult = z.input<typeof RecordCheckResult>;
+export type WaitingChecks = z.infer<typeof WaitingChecks>;
+export type DropReason = z.infer<typeof DropReason>;
+export type DropChecks = z.input<typeof DropChecks>;
 export type ExtractionAction = z.infer<typeof ExtractionAction>;
 export type ExtractionHint = z.infer<typeof ExtractionHint>;
 export type CreateExtractionHint = z.input<typeof CreateExtractionHint>;

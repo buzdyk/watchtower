@@ -162,7 +162,12 @@ describe("release checks", () => {
     await client.runs.update(run.id, { status: "done" });
     await client.watches.done(run.watchId);
     const [dropped] = await client.watches.checks(run.watchId);
-    expect(dropped).toMatchObject({ id: recorded.id, status: "dropped", doneAt: expect.any(String) });
+    expect(dropped).toMatchObject({
+      id: recorded.id,
+      status: "dropped",
+      resultBody: "The watch closed with no PR, so no release brings it.",
+      doneAt: expect.any(String),
+    });
   });
 
   it("keeps the waiting checks when a watch with a PR closes with no known merge, and the release with the PR starts them", async () => {
@@ -351,5 +356,110 @@ describe("release checks", () => {
       { key: "WT-9", team: "WT", title: "T", status: "Todo", parent: null, labels: [], description: "", prs: [], closedAt: null, updatedAt: "2026-10-01T00:00:00.000Z", createdAt: "2026-10-01T00:00:00.000Z" },
     ]);
     expect(await call("POST", `/watches/${checkRun.watchId}/issue`, { issue: "WT-9" })).toEqual({ status: 409, body: { error: "a check watch takes no issue" } });
+  });
+});
+
+// The merged-PR poll of the runner reads the watches with waiting checks, and drops them for a closed PR or a PR in
+// another repo (ADR 0024).
+describe("the poll of waiting checks", () => {
+  // A watch with PR n and one waiting check. done: its run ends and the user marks it done.
+  async function waiting(client: Client, issue: string, n: number, { done = false, url = PR(n) } = {}) {
+    const run = await runWithPr(client, issue, n, url);
+    const recorded = await client.checks.record({ runId: run.id, ...check });
+    if (done) {
+      await client.runs.update(run.id, { status: "done" });
+      await client.watches.done(run.watchId);
+    }
+    return { run, recorded };
+  }
+
+  it("GET /checks/waiting lists each watch with a PR and a waiting check once, open or done, and no watch without a PR", async () => {
+    const { client } = await setup();
+    const open = await waiting(client, "WT-1", 7);
+    await client.checks.record({ runId: open.run.id, ...check, title: "Second" });
+    const done = await waiting(client, "WT-2", 8, { done: true });
+    const noPr = await agentRun(client, "WT-3");
+    await client.checks.record({ runId: noPr.id, ...check });
+    // A watch whose checks all run is not in the list.
+    await waiting(client, "WT-4", 9);
+    await release(client, "done", [9]);
+    const doneWatch = await client.watches.get(done.run.watchId);
+    expect(await client.checks.waiting()).toEqual([
+      { watchId: open.run.watchId, prUrl: PR(7), doneAt: null, prMergedAt: null },
+      { watchId: done.run.watchId, prUrl: PR(8), doneAt: doneWatch.doneAt, prMergedAt: null },
+    ]);
+  });
+
+  it("drops the waiting checks of a done watch whose PR closed, with the reason, and the watch leaves the list", async () => {
+    const { call, client } = await setup();
+    const { run, recorded } = await waiting(client, "WT-1", 7, { done: true });
+    const res = await call("POST", `/watches/${run.watchId}/checks/drop`, { prUrl: PR(7), reason: "closed" });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([
+      {
+        ...recorded,
+        status: "dropped",
+        resultBody: "The PR of the watch closed without a merge, so no release brings it.",
+        doneAt: expect.any(String),
+      },
+    ]);
+    expect(await client.watches.checks(run.watchId)).toEqual(res.body);
+    expect(await client.checks.waiting()).toEqual([]);
+    // A release with the PR starts nothing.
+    await release(client, "done", [7]);
+    expect(await checkRuns(client)).toEqual([]);
+  });
+
+  it("drops the waiting checks of a PR in another repo, also on an open watch, and leaves the running checks", async () => {
+    const { client } = await setup();
+    const url = "https://github.com/buzdyk/hapsland/pull/7";
+    const { run, recorded } = await waiting(client, "WT-1", 7, { url });
+    const other = await waiting(client, "WT-2", 8);
+    await release(client, "done", [8]);
+    const dropped = await client.watches.dropChecks(run.watchId, { prUrl: url, reason: "other-repo" });
+    expect(dropped).toEqual([
+      {
+        ...recorded,
+        status: "dropped",
+        resultBody: "The PR of the watch is in another repo than Watch Tower. Only a release of Watch Tower runs a check.",
+        doneAt: expect.any(String),
+      },
+    ]);
+    expect(await client.watches.dropChecks(other.run.watchId, { prUrl: PR(8), reason: "other-repo" })).toEqual([]);
+    expect((await client.watches.checks(other.run.watchId))[0]!.status).toBe("running");
+  });
+
+  it("keeps the waiting checks of an open watch whose PR closed: the user can reopen the PR", async () => {
+    const { client } = await setup();
+    const { run, recorded } = await waiting(client, "WT-1", 7);
+    expect(await client.watches.dropChecks(run.watchId, { prUrl: PR(7), reason: "closed" })).toEqual([]);
+    expect(await client.watches.checks(run.watchId)).toEqual([recorded]);
+  });
+
+  it("writes nothing and returns [] for a prUrl that is not the PR of the watch, or a watch with no waiting check", async () => {
+    const { call, client } = await setup();
+    const { run, recorded } = await waiting(client, "WT-1", 7, { done: true });
+    expect(await client.watches.dropChecks(run.watchId, { prUrl: PR(8), reason: "closed" })).toEqual([]);
+    expect(await client.watches.checks(run.watchId)).toEqual([recorded]);
+    expect(await client.watches.dropChecks(run.watchId, { prUrl: PR(7), reason: "closed" })).toHaveLength(1);
+    expect(await client.watches.dropChecks(run.watchId, { prUrl: PR(7), reason: "closed" })).toEqual([]);
+    const noPr = await agentRun(client, "WT-2");
+    expect(await client.watches.dropChecks(noPr.watchId, { prUrl: PR(9), reason: "other-repo" })).toEqual([]);
+    expect((await call("POST", `/watches/${run.watchId}/checks/drop`, { prUrl: PR(7), reason: "open" })).status).toBe(400);
+    expect((await call("POST", "/watches/missing/checks/drop", { prUrl: PR(7), reason: "closed" })).status).toBe(404);
+  });
+
+  it("the merge of the PR of a done watch sets prMergedAt, the watch stays done, and the next release starts its check", async () => {
+    const { client } = await setup();
+    const { run, recorded } = await waiting(client, "WT-1", 7, { done: true });
+    const before = await client.watches.get(run.watchId);
+    const mergedAt = new Date().toISOString();
+    const { watch, blocked } = await client.watches.merged(run.watchId, { prUrl: PR(7), mergedAt });
+    expect(blocked).toBeNull();
+    expect(watch).toMatchObject({ doneAt: before.doneAt, prMergedAt: mergedAt, mergeDoneAt: null });
+    expect(await client.checks.waiting()).toEqual([{ watchId: run.watchId, prUrl: PR(7), doneAt: before.doneAt, prMergedAt: mergedAt }]);
+    // A stacked PR: the release does not list it, and it starts after the merge.
+    const rel = await release(client, "done", [9]);
+    expect((await client.watches.checks(run.watchId))[0]).toMatchObject({ id: recorded.id, status: "running", releaseId: rel.id });
   });
 });

@@ -4,6 +4,7 @@ import type {
   Ask,
   Activity,
   Check,
+  WaitingChecks,
   Client,
   CreateExtractionHint,
   CreateSightingHint,
@@ -622,6 +623,8 @@ export function fakeClient() {
       extractions: vi.fn(async (_watchId: string): Promise<Extraction[]> => []),
       // Oldest first.
       checks: vi.fn(async (_watchId: string): Promise<Check[]> => []),
+      // No waiting check to drop.
+      dropChecks: vi.fn(async (_watchId: string, _input: { prUrl: string; reason: "closed" | "other-repo" }): Promise<Check[]> => []),
       // Newest first.
       replyRounds: vi.fn(async (_watchId: string): Promise<ReplyRound[]> => []),
       suggest: vi.fn(
@@ -697,6 +700,8 @@ export function fakeClient() {
       })),
     },
     checks: {
+      // No watch with waiting checks.
+      waiting: vi.fn(async (): Promise<WaitingChecks[]> => []),
       record: vi.fn(async (input: { runId: string; title: string; body: string }): Promise<Check> => check({ runId: input.runId, title: input.title, body: input.body })),
       result: vi.fn(async (id: string, input: { runId: string; result: Check["status"]; body: string }): Promise<Check> =>
         check({ id, status: input.result, checkRunId: input.runId, resultBody: input.body }),
