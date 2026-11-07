@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Release } from "@watchtower/contract";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { publishCwdFromCheckout } from "../src/publish-check.ts";
 import { createRunner } from "../src/runner.ts";
 import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, MAIN_SHA, release, type Script } from "./fakes.ts";
@@ -232,6 +232,52 @@ describe("the publish check", () => {
     expect(github.createRelease).toHaveBeenCalledOnce();
     expect(linear.comment).not.toHaveBeenCalled();
     expect(fake.releases.publish).not.toHaveBeenCalled();
+  });
+
+  // A stop while the check reads the comments of an issue. The check ends that issue, and then stops.
+  async function stopDuringComments(waitOn: string) {
+    const s = setup([done({ prs: [pr(9, "WT-12"), pr(10, "WT-13")] })]);
+    const read = deferred();
+    s.linear.comments.mockImplementation(async (key) => {
+      if (key === waitOn) await read.promise;
+      return [];
+    });
+    const checking = s.runner.checkPublishes();
+    await vi.waitFor(() => expect(s.linear.comments).toHaveBeenCalledWith(waitOn));
+    const stopping = s.runner.stop();
+    read.resolve();
+    await Promise.all([checking, stopping]);
+    return s;
+  }
+
+  it("stops before the comment of the next issue when the runner stops during a comment", async () => {
+    const { linear, bodies } = await stopDuringComments("WT-12");
+    expect(linear.comments.mock.calls.map(([key]) => key)).toEqual(["WT-12"]);
+    expect(linear.comment.mock.calls.map(([key]) => key)).toEqual(["WT-12"]);
+    expect(bodies().map((b) => b.commentedIssues)).toEqual([[], ["WT-12"]]);
+    expect(bodies().some((b) => b.done)).toBe(false);
+  });
+
+  it("sends no done report when the runner stops during the last comment", async () => {
+    const { linear, bodies } = await stopDuringComments("WT-13");
+    expect(linear.comment.mock.calls.map(([key]) => key)).toEqual(["WT-12", "WT-13"]);
+    expect(bodies().map((b) => b.commentedIssues)).toEqual([[], ["WT-12"], ["WT-13"]]);
+    expect(bodies().some((b) => b.done)).toBe(false);
+  });
+
+  it("makes no tag for a release with a null sha, and sets publishError once", async () => {
+    const { fake, github, linear, runner, bodies, lines, later } = setup([done({ sha: null })]);
+    await runner.checkPublishes();
+    expect(github.tagCommit).not.toHaveBeenCalled();
+    expect(github.createRelease).not.toHaveBeenCalled();
+    expect(linear.comment).not.toHaveBeenCalled();
+    expect(bodies()).toEqual([{ id: "rel3", tag: null, githubUrl: null, commentedIssues: [], done: false, error: "the release has no SHA" }]);
+    expect(lines).toEqual(["publish release rel3: the release has no SHA"]);
+    fake.releases.unpublished.mockResolvedValue([done({ sha: null, publishError: "the release has no SHA" })]);
+    later();
+    await runner.checkPublishes();
+    expect(fake.releases.publish).toHaveBeenCalledOnce();
+    expect(lines).toHaveLength(1);
   });
 
   it("makes no tag release-null for a release with a null number, and sets publishError once", async () => {
