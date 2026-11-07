@@ -54,7 +54,7 @@ describe("exitAtStart", () => {
     expect(() => exitAtStart("the store is down", d)).toThrow(new Exit(1));
     expect(calls).toEqual([
       "error the store is down",
-      "error The parent of the api changed from pid 4242 to pid 1: it is not tsx watch, so the api does not stop it.",
+      "error The parent of the api changed from pid 4242 to pid 1, so the api does not signal it.",
     ]);
   });
 
@@ -64,7 +64,7 @@ describe("exitAtStart", () => {
     expect(() => exitAtStart("the store is down", d)).toThrow(new Exit(1));
     expect(calls).toEqual([
       "error the store is down",
-      "error The parent of the api is pid 1: it is not tsx watch, so the api does not stop it.",
+      "error The parent of the api is pid 1, so the api does not signal it.",
     ]);
   });
 });

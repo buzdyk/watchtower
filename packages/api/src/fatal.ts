@@ -32,10 +32,10 @@ export function exitAtStart(message: string, deps: FatalDeps = processDeps()): n
   if (deps.env.WATCHTOWER_API_WATCH === "1") {
     if (deps.ppid !== deps.startPpid) {
       deps.error(
-        `The parent of the api changed from pid ${deps.startPpid} to pid ${deps.ppid}: it is not tsx watch, so the api does not stop it.`,
+        `The parent of the api changed from pid ${deps.startPpid} to pid ${deps.ppid}, so the api does not signal it.`,
       );
     } else if (deps.ppid === 1) {
-      deps.error("The parent of the api is pid 1: it is not tsx watch, so the api does not stop it.");
+      deps.error("The parent of the api is pid 1, so the api does not signal it.");
     } else {
       // `tsx watch` sends the SIGTERM back to the api. With a listener, the signal does not kill the api
       // before the exit below, so the api exits 1, not by the signal.
