@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { RunDocument } from "@watchtower/contract";
 import { agentRun, setup } from "./helpers.ts";
 
@@ -8,6 +8,8 @@ const doc = (n: number) => ({ issue: "WT-1", url: `https://linear.app/wt/documen
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
 describe("run documents", () => {
+  afterEach(() => vi.useRealTimers());
+
   it("the first PUT for the run and the document makes a row with the action of the body", async () => {
     const { call, client } = await setup();
     const run = await agentRun(client);
@@ -29,12 +31,17 @@ describe("run documents", () => {
     expect(await client.runs.documents(run.id)).toEqual([res.body]);
   });
 
-  it("a second PUT for the same run and document changes title, url and updatedAt, and keeps the action", async () => {
+  it("a second PUT for the same run and document changes title, url and updatedAt, and keeps the action and the issue", async () => {
     const { client } = await setup();
     const run = await agentRun(client);
     const first = await client.runs.putDocument(run.id, "doc-1", doc(1));
     await tick();
-    const second = await client.runs.putDocument(run.id, "doc-1", { ...doc(1), url: "https://linear.app/wt/document/plan-new", title: "Plan new", action: "updated" });
+    const second = await client.runs.putDocument(run.id, "doc-1", {
+      issue: "WT-2",
+      url: "https://linear.app/wt/document/plan-new",
+      title: "Plan new",
+      action: "updated",
+    });
     expect(second).toEqual({
       ...first,
       url: "https://linear.app/wt/document/plan-new",
@@ -70,6 +77,7 @@ describe("run documents", () => {
     ["an empty URL", { url: "" }],
     ["a URL that is not a URL", { url: "plan" }],
     ["a URL that is not http or https", { url: "data:text/html,hi" }],
+    ["an issue that is not an issue key", { issue: "wt 1" }],
     ["an action that is not created or updated", { action: "deleted" }],
   ])("a PUT with %s gets 400 and writes nothing", async (_, over) => {
     const { call, client } = await setup();
@@ -98,5 +106,17 @@ describe("run documents", () => {
     const one = await client.runs.putDocument(run.id, "doc-1", { ...doc(1), title: "Plan 1 b" });
     expect(await client.runs.documents(run.id)).toEqual([one, two]);
     expect(await client.watches.documents(run.watchId)).toEqual([one, two]);
+  });
+
+  it("GET lists the later save first when two saves have the same updatedAt", async () => {
+    const { client } = await setup();
+    const run = await agentRun(client);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-07T12:00:00.000Z"));
+    const one = await client.runs.putDocument(run.id, "doc-1", doc(1));
+    const two = await client.runs.putDocument(run.id, "doc-2", doc(2));
+    expect(two.updatedAt).toBe(one.updatedAt);
+    expect(await client.runs.documents(run.id)).toEqual([two, one]);
+    expect(await client.watches.documents(run.watchId)).toEqual([two, one]);
   });
 });
