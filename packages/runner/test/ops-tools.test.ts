@@ -617,6 +617,19 @@ describe("a release", () => {
     expect(tools.finished()!.summary).toContain("The supervisor cannot record the release: it cannot read the sha of HEAD: git rev-parse HEAD exited with 128: fatal: broken. The api ends the release failed, with no sha and no failed step.");
   });
 
+  it("ends failed, not done, with no report when op_finish done cannot read the sha of HEAD", async () => {
+    const { call, exec, tools } = await opsSetup("release", { files: ["docs/x.md"] });
+    expect((await call(OP_EXECUTE)).error).toBe(false);
+    expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true });
+    exec.state.fail = { "git rev-parse HEAD": { exitCode: 128, output: "fatal: broken\n" } };
+    const res = await call(OP_FINISH, { status: "done", summary: "Released." });
+    expect(res.json).toMatchObject({ status: "failed" });
+    const finished = tools.finished()!;
+    expect(finished).toMatchObject({ status: "failed", release: null });
+    expect(finished.summary).toContain("The supervisor cannot record the release: it cannot read the sha of HEAD: git rev-parse HEAD exited with 128: fatal: broken.");
+    expect(finished.summary).toContain("The run ends failed, not done: a done release needs the sha of HEAD.");
+  });
+
   it("lists the PRs of a failed release too, and gives an empty list with the reason when git cannot read them", async () => {
     const { call, fake, tools } = await opsSetup("release", { log: LOG, fail: { [`git log --first-parent --reverse --format=%s%x1f%b%x1e ${PREV}..HEAD`]: { exitCode: 128, output: "fatal: bad revision\n" } } });
     fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
@@ -714,7 +727,7 @@ describe("a release", () => {
     await call(OP_HEALTH);
     expect(await call(OP_FINISH, { status: "failed", summary: "Failed." })).toMatchObject({
       error: true,
-      text: "Each step exited 0 and op_health is healthy, so the release is done. Call op_finish with status done.",
+      text: "Each step exited 0 and op_health is healthy, so the release succeeded. Call op_finish with status done.",
     });
     expect((await call(OP_FINISH, { status: "done", summary: "Released." })).error).toBe(false);
     expect(tools.finished()!.release).toMatchObject({ status: "done", failedStep: null });

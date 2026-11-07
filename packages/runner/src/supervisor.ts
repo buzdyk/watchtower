@@ -6,6 +6,7 @@ import {
   type Client,
   OpsAction,
   type PutRelease,
+  RELEASE_IS,
   type Run,
   UnreadableRunError,
   type Wakeup,
@@ -452,18 +453,21 @@ export function createSupervisor({
   }
 
   // PUT /runs/:id/release. A failed report does not hold the end of the run: it gives the line for the summary, and
-  // the log has it. The api answers 409 for two causes. "the release is …": the release has its report already, for
-  // example from the supervisor before a restart. That 409 is no failure. "the run is …": the run ended already, and
-  // the report did not go out. That 409 is a failure.
+  // the log has it. The api answers 409 for two causes. RELEASE_IS: the release has its report already, for example
+  // from the supervisor before a restart. That 409 is no failure. When the status of the stored release is not the
+  // status of the report, the line says it, so the run and its release do not disagree with no word. "not running"
+  // is the race of the write in the api, with no status. "the run is …": the run ended already, and the report did
+  // not go out. That 409 is a failure.
   async function reportRelease(runId: string, release: PutRelease): Promise<string | null> {
     try {
       const done = await client.releases.finish(runId, release);
       log(`ops run ${runId}: release ${done.status} at ${done.sha}, ${done.prs.length} PRs`);
       return null;
     } catch (err) {
-      if (err instanceof ApiRequestError && err.status === 409 && err.message.startsWith("the release is ")) {
-        log(`ops run ${runId}: the release has its report already`);
-        return null;
+      if (err instanceof ApiRequestError && err.status === 409 && err.message.startsWith(RELEASE_IS)) {
+        const status = err.message.slice(RELEASE_IS.length);
+        log(`ops run ${runId}: the release has its report already: it is ${status}`);
+        return (status === "done" || status === "failed") && status !== release.status ? `The release has its report already: it is ${status}.` : null;
       }
       log(`ops run ${runId}: the supervisor cannot report the release: ${err}`);
       return notRecorded(err);

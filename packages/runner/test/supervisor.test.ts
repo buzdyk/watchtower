@@ -6,6 +6,7 @@ import {
   type Client,
   createClient,
   type Question,
+  releaseIs,
   RUN_IS_NOT_RUNNING,
   RUN_TURN_OF_OTHER_RUNNER,
   type Run,
@@ -359,13 +360,88 @@ describe("the supervisor", () => {
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
     });
 
-    it("counts a 409 on the report as a report that went out already: no failure in the log or the summary", async () => {
-      const s = await setup([releaseTurn("done", "Released.")]);
-      s.fake.releases.finish.mockRejectedValueOnce(new ApiRequestError(409, { error: "the release is done" }));
+    // A 409 of a release that is not running: the report went out already. No failure in the log or the summary, and
+    // a line only when the release is not the status of the report.
+    for (const error of [releaseIs("done"), releaseIs("not running")]) {
+      it(`counts a 409 "${error}" on a done report as a report that went out already, with no added line`, async () => {
+        const s = await setup([releaseTurn("done", "Released.")]);
+        s.fake.releases.finish.mockRejectedValueOnce(new ApiRequestError(409, { error }));
+        s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+        await tickAndWait(s.supervisor);
+        expect(s.log).not.toHaveBeenCalledWith(expect.stringContaining("cannot report the release"));
+        const end = s.fake.runs.update.mock.calls.at(-1)![1] as { status: string; summary: string };
+        expect(end.status).toBe("done");
+        expect(end.summary).not.toContain("could not record");
+        expect(end.summary).not.toContain("has its report already");
+      });
+    }
+
+    it(`counts a 409 "${releaseIs("not running")}" on a failed report as a report that went out already, with no added line`, async () => {
+      const s = await setup([releaseTurn("failed", "The stack is not healthy.")], { exec: { services: [{ name: "watchtower-db", state: "exited", health: null }] } });
+      s.fake.releases.finish.mockRejectedValueOnce(new ApiRequestError(409, { error: releaseIs("not running") }));
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
+      const end = s.fake.runs.update.mock.calls.at(-1)![1] as { status: string; summary: string };
+      expect(end.status).toBe("failed");
+      expect(end.summary).not.toContain("could not record");
+      expect(end.summary).not.toContain("has its report already");
+    });
+
+    it("says in the summary that the release is done when a failed report gets the 409 of a done release, and ends the run failed", async () => {
+      const s = await setup([releaseTurn("failed", "The stack is not healthy.")], { exec: { services: [{ name: "watchtower-db", state: "exited", health: null }] } });
+      s.fake.releases.finish.mockRejectedValueOnce(new ApiRequestError(409, { error: releaseIs("done") }));
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
       expect(s.log).not.toHaveBeenCalledWith(expect.stringContaining("cannot report the release"));
-      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.not.stringContaining("could not record") }));
+      const line = "The release has its report already: it is done.";
+      const end = s.fake.runs.update.mock.calls.at(-1)![1] as { status: string; summary: string };
+      expect(end.status).toBe("failed");
+      expect(end.summary).toContain(line);
+      expect(end.summary).not.toContain("could not record");
+      expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: expect.stringContaining(line) }, expect.anything());
+    });
+
+    it("ends the run failed with no report when op_finish done cannot read the sha of HEAD", async () => {
+      let finish: { error: boolean; json: unknown } | undefined;
+      const s = await setup([
+        async function* ({ call }) {
+          await call(OP_CHECK);
+          expect((await call(OP_EXECUTE)).error).toBe(false);
+          expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true });
+          s.exec.state.fail = { "git rev-parse HEAD": { exitCode: 128, output: "fatal: broken\n" } };
+          finish = await call(OP_FINISH, { status: "done", summary: "Released." });
+          yield result();
+        },
+      ]);
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
+      expect(finish).toMatchObject({ error: false, json: { status: "failed" } });
+      expect(s.fake.releases.finish).not.toHaveBeenCalled();
+      const end = s.fake.runs.update.mock.calls.at(-1)![1] as { status: string; summary: string; error: string };
+      expect(end.status).toBe("failed");
+      expect(end.summary).toContain("The supervisor cannot record the release: it cannot read the sha of HEAD: git rev-parse HEAD exited with 128: fatal: broken.");
+      expect(end.summary).toContain("The run ends failed, not done: a done release needs the sha of HEAD.");
+      expect(end.summary).not.toContain(NO_FINISH);
+      expect(end.error).toBe(end.summary);
+    });
+
+    it("ends the run failed with the line of the release when the release block throws after a turn with no op_finish", async () => {
+      const s = await setup([
+        async function* () {
+          yield result();
+        },
+      ]);
+      s.fake.releases.list.mockImplementation(() => {
+        throw new Error("x");
+      });
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
+      expect(s.fake.releases.finish).not.toHaveBeenCalled();
+      expect(s.log).toHaveBeenCalledWith(expect.stringContaining("ops run ops1: the supervisor cannot report the release:"));
+      const end = s.fake.runs.update.mock.calls.at(-1)![1] as { status: string; summary: string };
+      expect(end.status).toBe("failed");
+      expect(end.summary).toContain(NO_FINISH);
+      expect(end.summary).toContain("The supervisor could not record the release: x.");
     });
 
     it("counts a 409 on the report for a run that ended as a failure: the summary has the line", async () => {

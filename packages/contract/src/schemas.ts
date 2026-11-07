@@ -841,6 +841,10 @@ export const RUN_IS_RUNNING = "the run is running";
 // The error of the 409 of a change to waiting on a run that is not running. An ended or interrupted run does
 // not become waiting. A waiting run stays waiting, with no 409.
 export const RUN_IS_NOT_RUNNING = "the run is not running";
+// The prefix of the error of the 409 of PUT /runs/:id/release on a release that is not running: the release has
+// its report already. releaseIs("not running") is the 409 of the race of the WHERE of the write.
+export const RELEASE_IS = "the release is ";
+export const releaseIs = (status: string) => `${RELEASE_IS}${status}`;
 // The error of the 409 of a change to running whose wakeupId is not a pending wakeup of the run.
 export const WAKEUP_NOT_PENDING = "the wakeup is not pending";
 // The error of the 409 of an interrupt or a change to waiting, done or failed whose runner is not the runner

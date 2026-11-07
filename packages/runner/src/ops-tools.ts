@@ -334,14 +334,18 @@ export function createOpsTools({
       // report then names op_health as the failed step.
       if (status === "failed" && action === "release" && executed?.exitCode === 0) {
         if (!lastHealth) return refuse("Each step exited 0. Call op_health before failed: a failed release after the steps needs a health that is not healthy.");
-        if (lastHealth.healthy === true) return refuse("Each step exited 0 and op_health is healthy, so the release is done. Call op_finish with status done.");
+        if (lastHealth.healthy === true) return refuse("Each step exited 0 and op_health is healthy, so the release succeeded. Call op_finish with status done.");
       }
       // Only a pull names a follow-up, from the files of its fast-forward (ADR 0017, ADR 0023).
       const followUp = finishFollowUp();
       const release = action === "release" ? await releaseEnd(status) : undefined;
       const lines = [summary, ...facts(status, followUp), ...(release !== undefined ? releaseFacts(release) : [])];
-      finished = { status, summary: mask(lines.join("\n\n")), followUp, ...(release !== undefined ? { release: release.put } : {}) };
-      return ok({ status, followUp, result: "The run ends now." });
+      // A done release has a sha (ADR 0023). With no sha of HEAD there is no report, and the api ends the release
+      // failed, so the run ends failed too.
+      const end = status === "done" && release?.put === null ? "failed" : status;
+      if (end !== status) lines.push(NO_SHA_FAILED);
+      finished = { status: end, summary: mask(lines.join("\n\n")), followUp, ...(release !== undefined ? { release: release.put } : {}) };
+      return ok({ status: end, followUp, result: "The run ends now." });
     },
   );
 
@@ -506,6 +510,7 @@ const SUPERVISOR_LINE = "The pull changed the supervisor. Run `make supervisor` 
 const RELEASE_SUPERVISOR_LINE = "The files since the previous release change the supervisor. Run `make supervisor` to load the new supervisor.";
 // A release names no follow-up (ADR 0023). The next release takes its follow-up from the newest done release.
 const NEW_RELEASE_LINE = "After the fix, start a new release. It takes its follow-up and its PRs from the newest done release.";
+const NO_SHA_FAILED = "The run ends failed, not done: a done release needs the sha of HEAD.";
 const RELEASE_SUPERVISOR_UNKNOWN = "The files since the previous release are not known. Run `make supervisor` to load the new supervisor.";
 
 const FOLLOW_UP_WHY: Record<OpsFollowUp, string> = {
