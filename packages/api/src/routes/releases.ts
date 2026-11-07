@@ -67,7 +67,7 @@ export function releaseRoutes(db: Api) {
 }
 
 // The end of a release ops run with no PUT /runs/:id/release: its running release becomes failed, with no sha
-// and no failed step. The write that ends the run calls it. A release that is done or failed stays as it is.
+// and no failed step. A release that is done or failed stays as it is.
 export async function failRunningRelease(tx: Store, runId: string, at: string): Promise<void> {
   await tx
     .update(releases)

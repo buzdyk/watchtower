@@ -551,7 +551,7 @@ export const Watch = z.object({
 
 // --- Runs --------------------------------------------------------------------
 
-// The fixed ops actions (ADR 0017). Each has one fixed command, which the supervisor runs. release: ADR 0023.
+// The fixed ops actions (ADR 0017, ADR 0023). Each has one fixed command.
 export const OpsAction = z.enum(["runner", "pull", "up", "release"]);
 // The actions that an ops run can name as its follow-up. A pull names up or runner. A release runs its follow-up
 // in its own run and names none (ADR 0023).
@@ -1105,8 +1105,9 @@ export const Release = z.object({
   sha: Sha.nullable(),
   // The sha of the newest done release when the release started. Null for the first release.
   prevSha: Sha.nullable(),
-  // The step that did not exit 0, or op_health when the health is not healthy. Null while running, for a done
-  // release, when op_execute did not run, and when the run ended with no op_finish.
+  // The step that did not exit 0, or op_health when each step exited 0 and the health was not healthy. Null while
+  // running, for a done release, and when the supervisor has no result of op_execute: op_execute did not run, or a
+  // restart or the end of the run with no PUT lost the result.
   failedStep: z.string().nullable(),
   prs: z.array(ReleasePr),
   startedAt: Timestamp,
