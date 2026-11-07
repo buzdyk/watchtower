@@ -515,13 +515,10 @@ start=$SECONDS
 out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_HANG_FETCH=1 WORKTREE_FETCH_TIMEOUT=1 mw NAME=slow 2>&1); rc=$?
 check "a fetch that hangs: a warning and the worktree, in less than 15 s" \
   '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/slow" ] && [[ $out == *"WARN: git fetch origin took longer than 1 s; the script uses the refs that it has."* ]] && [ $((SECONDS - start)) -lt 15 ]'
-# A fetch that hangs after a message: the message goes in the WARN line.
 start=$SECONDS
 out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH=fail GIT_STUB_HANG_FETCH=1 WORKTREE_FETCH_TIMEOUT=1 mw NAME=slow-msg 2>&1); rc=$?
 check "a fetch that hangs after a message: the message in the WARN line, in less than 15 s" \
   '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/slow-msg" ] && [[ $out == *"WARN: git fetch origin took longer than 1 s (fatal: unable to access origin Could not resolve host); the script uses the refs that it has."* ]] && [ $((SECONDS - start)) -lt 15 ]'
-# A fetch that fails with a message on two lines: the message is on the WARN line, and no line
-# of it is out of the WARN line.
 out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH=fail mw NAME=fetch-fail 2>&1); rc=$?
 check "a fetch that fails with a message: the reason on one WARN line, no raw git lines" \
   '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/fetch-fail" ] && [[ $out == *"WARN: git fetch origin failed (fatal: unable to access origin Could not resolve host); the script uses the refs that it has."* ]] && ! printf "%s\n" "$out" | grep -v "^WARN:" | grep -q "unable to access\|Could not resolve"'
@@ -543,7 +540,6 @@ rm -f "$tmp/fetches"
 out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" mw NAME=withfetch 2>&1); rc=$?
 check "no WORKTREE_SKIP_FETCH: one git fetch and no warning" \
   '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/withfetch" ] && [ "$(cat "$tmp/fetches" 2>/dev/null)" = fetch ] && [[ $out != *WARN* ]]'
-# No remote origin: the script runs no fetch and does not warn.
 rm -f "$tmp/fetches"
 git clone -q "$repo" "$tmp/noorigin" 2>/dev/null
 git -C "$tmp/noorigin" remote remove origin
