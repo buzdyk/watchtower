@@ -25,8 +25,8 @@ export type WorktreePort = {
   serial: <T>(fn: () => Promise<T>) => Promise<T>;
   // True when the directory at path exists. It waits for the end of each make worktree of the worktree at path, also
   // while it waits in the queue: git makes the directory before the make copies the env and installs. It does not
-  // wait for a make worktree of another worktree. A path in .worktrees/ of the repo, of its real path or of the real
-  // path of .worktrees, is the worktree of its name. A resume waits for the slot of the sweep before it calls present.
+  // wait for a make worktree of another worktree. A path in .worktrees/ of the repo, also through a symlink of the repo
+  // or of .worktrees, is the worktree of its name. A resume waits for the slot of the sweep before it calls present.
   present: (path: string) => Promise<boolean>;
 };
 
@@ -65,6 +65,17 @@ function realDir(dir: string): string {
   }
 }
 
+// True when the directory at path is in .worktrees/ of the repo at root. The check compares real paths: root can be a
+// symlink, .worktrees can be a symlink, and git gives the path in the target. When .worktrees is not there, the check
+// compares the parent of .worktrees too.
+export function inWorktrees(root: string, path: string): boolean {
+  const parent = dirname(resolve(path));
+  return (
+    realDir(parent) === realDir(join(root, ".worktrees")) ||
+    (basename(parent) === ".worktrees" && realDir(dirname(parent)) === realDir(root))
+  );
+}
+
 export function createWorktrees({
   repo,
   base,
@@ -90,13 +101,11 @@ export function createWorktrees({
   // The makes that wait in the queue or run, by the name of the worktree. The queue runs them in sequence, so the last
   // one of a worktree ends after the others of that worktree.
   const pending = new Map<string, Promise<unknown>>();
-  // The key of the worktree at path: its name when its parent is .worktrees/ of the repo, else its resolved path.
+  // The key of the worktree at path: its name when it is in .worktrees/ of the repo, else its resolved path.
   // repo can be a symlink, and scripts/worktree reports the real path, so the key of a path in .worktrees/ is its name.
   const keyOf = (path: string): string => {
     const full = resolve(path);
-    const parent = dirname(full);
-    const dirs = [resolve(repo, ".worktrees"), join(realDir(repo), ".worktrees"), realDir(join(repo, ".worktrees"))];
-    return dirs.includes(parent) ? basename(full) : full;
+    return inWorktrees(repo, full) ? basename(full) : full;
   };
   const byPath = <T>(path: string, fn: () => Promise<T>): Promise<T> => {
     const key = keyOf(path);
