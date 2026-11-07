@@ -178,8 +178,8 @@ logs:
 
 ## The compose services with their health, the runner pid of the pid file, and each runner process of
 ## the checkout with its session. "runner: not running" when there is none. The same for the
-## supervisor. The pid file line needs the check of the stop: a start time before the write of the
-## file for the runner, a "cli.ts supervise" process in its session for the supervisor.
+## supervisor. A pid file line needs the check of runner_pid_file for the runner, and of
+## supervisor_pid_file for the supervisor.
 status:
 	@$(COMPOSE) ps $(SERVICES)
 	@pid=$$($(runner_pid_file)); pids=$$($(runner_pids)); \
@@ -438,7 +438,7 @@ endef
 
 # The pid of the runner pid file, when that process is alive and started at or before the write of the
 # file plus 1 s (field 22 of /proc/<pid>/stat). Else nothing: after an exit, the system can give the pid
-# to a new process (WT-495, WT-521).
+# to a new process (WT-495).
 define runner_pid_file
 p=$$(cat $(PID) 2>/dev/null); s=$$(sed 's/^.*) //' "/proc/$$p/stat" 2>/dev/null | cut -d' ' -f20); \
 if [ -n "$$p" ] && [ -n "$$s" ] && kill -0 "$$p" 2>/dev/null && \
