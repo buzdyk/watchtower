@@ -78,12 +78,12 @@ export type ExecuteResult = {
   // The step that failed, as one line. Null when each step exited 0.
   failedStep: string | null;
   // pull: the files that the fast-forward changed. Empty for a fast-forward that was a no-op. None when git cannot
-  // read HEAD or the diff after a merge that failed: then the files are not known. release: the files
-  // that changed between the previous SHA and HEAD after the pull (ADR 0023). A release has none when the previous
-  // SHA is null, when git cannot read the diff, or when the merge failed.
+  // read HEAD or the diff after the merge, also after a merge that exited 0: then the files are not known. release:
+  // the files that changed between the previous SHA and HEAD after the pull (ADR 0023). A release has none when the
+  // previous SHA is null, when git cannot read the diff, or when the merge failed.
   changedFiles?: string[];
   // pull and release: true when the merge moved HEAD, also when the merge then timed out. None when git cannot read
-  // HEAD after a merge that failed: then the merge can have moved HEAD.
+  // HEAD after the merge: then the merge can have moved HEAD.
   fastForwarded?: boolean;
   // release: the previous SHA, the SHA of the newest done release. Null for the first release.
   prevSha?: string | null;
@@ -191,10 +191,10 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     const before = pulls ? await git("rev-parse", "HEAD") : null;
     let output = "";
     // HEAD after the merge, whatever its exit code: a merge that timed out can have moved HEAD. Null when the merge
-    // did not run, or when git cannot read HEAD after a merge that failed.
+    // did not run, or when git cannot read HEAD after the merge.
     let after: string | null = null;
     let merged = false;
-    // True when git cannot read HEAD after a merge that failed.
+    // True when git cannot read HEAD after the merge.
     let headUnknown = false;
     let followUp: OpsFollowUp | null = null;
     const steps = async (list: readonly Step[]): Promise<ExecResult & { step: string | null }> => {
@@ -204,14 +204,13 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
         output += `$ ${step}\n${result.output}`;
         if (pulls && step === "git merge --ff-only origin/main") {
           merged = result.exitCode === 0;
-          // After a merge that failed, an error of git does not hide the exit code of the merge: it goes in the output.
-          after = merged
-            ? await git("rev-parse", "HEAD")
-            : await git("rev-parse", "HEAD").catch((err: Error) => {
-                output += `${err.message}\n`;
-                headUnknown = true;
-                return null;
-              });
+          // An error of git does not hide the exit code of the merge, and does not stop the steps: it goes in the
+          // output. Then the facts of the pull are not known (ADR 0017).
+          after = await git("rev-parse", "HEAD").catch((err: Error) => {
+            output += `${err.message}\n`;
+            headUnknown = true;
+            return null;
+          });
         }
         if (result.exitCode !== 0) return { ...result, step };
       }
@@ -238,10 +237,10 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       // The merge can have moved HEAD, so neither the fast-forward nor its files are known.
       if (headUnknown) return {};
       if (after === null) return { changedFiles: [], fastForwarded: false };
-      // After a merge that failed, an error of git does not hide the exit code of the merge: it goes in the output.
-      // Then the files are not known.
+      // A release takes its files from the previous SHA, not from the fast-forward.
+      if (action === "release") return { fastForwarded: before !== after };
+      // An error of git goes in the output, as for HEAD. Then the files are not known.
       const diff = before === after ? "" : await git("diff", "--name-only", before, after).catch((err: Error) => {
-        if (merged) throw err;
         output += `${err.message}\n`;
         return null;
       });

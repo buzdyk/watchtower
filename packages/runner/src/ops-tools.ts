@@ -424,8 +424,9 @@ export function createOpsTools({
   function facts(status: OpsFinish["status"], followUp: OpsFollowUp | null): string[] {
     const out: string[] = [];
     if (status === "done") {
-      if (action === "pull") {
-        const n = executed?.changedFiles?.length ?? 0;
+      // When git cannot read the files of the pull, the line of the follow-up says so.
+      if (action === "pull" && executed?.changedFiles) {
+        const n = executed.changedFiles.length;
         out.push(n ? `The fast-forward changed ${n} files.` : "The checkout was at origin/main already.");
       }
       if (action === "release" && executed) out.push(releaseFilesLine(executed));
@@ -440,21 +441,32 @@ export function createOpsTools({
     }
     if (executed.exitCode !== 0) {
       out.push(`\`${executed.failedStep}\` exited with ${executed.exitCode}.`);
-      if (action === "pull" && executed.fastForwarded !== false) {
+      // git merge --ff-only updates the index and the work tree before it moves HEAD. So a merge that timed out can
+      // leave changes to tracked files, also when HEAD did not move (ADR 0017).
+      const leftChanges = `When the stopped merge left changes to tracked files, the new ${action} refuses until a person cleans them.`;
+      if (pulls && executed.failedStep === MERGE && executed.fastForwarded !== false) {
         // A merge that timed out can have moved HEAD (ADR 0017). Then git can fail to read HEAD or the diff after it.
-        const stopped = `Nothing was reset. A new pull runs make install. When the stopped merge left changes to tracked files, the new pull refuses until a person cleans them.`;
         out.push(
-          executed.failedStep === "make install"
-            ? "The fast-forward to origin/main happened, and make install failed. Nothing was reset. A new pull runs the install again."
-            : executed.fastForwarded === undefined
-              ? `git cannot read HEAD after \`${executed.failedStep}\` stopped, so the fast-forward to origin/main can have happened. ${stopped}`
-              : `The fast-forward to origin/main happened before \`${executed.failedStep}\` stopped. ${stopped}`,
+          executed.fastForwarded === undefined
+            ? `git cannot read HEAD after \`${MERGE}\` stopped, so the fast-forward to origin/main can have happened. Nothing was reset. A new ${action} runs make install. ${leftChanges}`
+            : `The fast-forward to origin/main happened before \`${MERGE}\` stopped. Nothing was reset. A new ${action} runs make install. ${leftChanges}`,
         );
+        if (action === "pull" && followUp) out.push(`After the install succeeds, run ${followUp}. ${executed.changedFiles ? FOLLOW_UP_WHY[followUp] : PULL_FILES_UNKNOWN}`);
+        out.push(...maybe(supervisorLine()));
+      } else if (action === "pull" && executed.fastForwarded !== false) {
+        // The merge exited 0, so the fast-forward happened, also when git cannot read HEAD after it.
+        out.push("The fast-forward to origin/main happened, and make install failed. Nothing was reset. A new pull runs the install again.");
         if (followUp) out.push(`After the install succeeds, run ${followUp}. ${executed.changedFiles ? FOLLOW_UP_WHY[followUp] : PULL_FILES_UNKNOWN}`);
         out.push(...maybe(supervisorLine()));
       } else if (action === "release" && merged(executed)) {
         const followUpFailed = !!executed.followUp && executed.failedStep === commandText(executed.followUp);
-        const pull = executed.fastForwarded ? "The fast-forward to origin/main" : "The merge, a no-op at origin/main,";
+        // fastForwarded is none when git cannot read HEAD after the merge. The merge exited 0, so HEAD is at origin/main.
+        const pull =
+          executed.fastForwarded === undefined
+            ? "The merge to origin/main"
+            : executed.fastForwarded
+              ? "The fast-forward to origin/main"
+              : "The merge, a no-op at origin/main,";
         out.push(
           followUpFailed
             ? `${pull} and make install happened, and the follow-up ${executed.followUp} failed. Nothing was reset or rolled back.`
@@ -463,6 +475,7 @@ export function createOpsTools({
         out.push(...maybe(supervisorLine()));
       } else if (pulls) {
         out.push("Nothing was reset, stashed or forced.");
+        if (executed.failedStep === MERGE && executed.exitCode === 124) out.push(leftChanges);
       }
       if (action === "release") out.push(NEW_RELEASE_LINE);
       out.push(block("The end of the output", executed.outputTail));
@@ -478,15 +491,19 @@ export function createOpsTools({
   }
 
   // The line that says to run make supervisor, or null. pull: when the fast-forward of this run changed the code
-  // that the supervisor loads, or when its files are not known after the merge. release: when the files since the previous SHA change it, or when they are not known
-  // after the merge.
+  // that the supervisor loads, or when its files are not known after the merge. release: when the files since the
+  // previous SHA change it, or when they are not known after the merge.
   function supervisorLine(): string | null {
     if (action === "pull") {
       if (!executed || executed.fastForwarded === false) return null;
       if (!executed.changedFiles) return PULL_SUPERVISOR_UNKNOWN;
       return changesSupervisor(executed.changedFiles) ? SUPERVISOR_LINE : null;
     }
-    if (action !== "release" || !executed || !merged(executed)) return null;
+    if (action !== "release" || !executed) return null;
+    // A merge that failed after it moved HEAD, or that can have moved HEAD: the files since the previous SHA are not
+    // read, so they are not known.
+    if (executed.failedStep === MERGE && executed.fastForwarded !== false) return RELEASE_SUPERVISOR_UNKNOWN;
+    if (!merged(executed)) return null;
     if (!executed.changedFiles) return RELEASE_SUPERVISOR_UNKNOWN;
     return changesSupervisor(executed.changedFiles) ? RELEASE_SUPERVISOR_LINE : null;
   }
@@ -500,9 +517,9 @@ export function createOpsTools({
       : `No file changed since the previous release at ${e.prevSha.slice(0, 12)}.`;
   }
 
-  // The follow-up of a pull, with the reason: the files that it changed.
+  // The follow-up of a pull, with the reason: the files that it changed, or that they are not known.
   function followUpLine(followUp: OpsFollowUp): string {
-    return `Follow-up: ${followUp}. ${FOLLOW_UP_WHY[followUp]}`;
+    return `Follow-up: ${followUp}. ${executed && !executed.changedFiles ? PULL_FILES_UNKNOWN : FOLLOW_UP_WHY[followUp]}`;
   }
 
   return {
@@ -538,9 +555,11 @@ function block(title: string, text: string): string {
   return `${title}:\n\`\`\`\n${text.replaceAll("```", "'''")}\n\`\`\``;
 }
 
+const MERGE = "git merge --ff-only origin/main";
+
 // True when the merge of a pull or a release exited 0: no step before it or at it failed.
 function merged(e: ExecuteResult): boolean {
-  return e.failedStep !== "git fetch origin main" && e.failedStep !== "git merge --ff-only origin/main";
+  return e.failedStep !== "git fetch origin main" && e.failedStep !== MERGE;
 }
 
 // The line in a list, or an empty list for null.

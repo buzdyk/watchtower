@@ -295,13 +295,16 @@ describe("the timeouts of the pull steps", () => {
         await call(OP_FINISH, { status: "failed", summary: "Timed out." });
         const fastForward = "The fast-forward to origin/main happened, and make install failed. Nothing was reset.";
         if (action === "pull") expect(tools.finished()!.summary.includes(fastForward)).toBe(step === "make install");
+        // The merge updates the work tree before it moves HEAD, so a timeout can leave changes with HEAD at its place.
+        const leftChanges = `When the stopped merge left changes to tracked files, the new ${action} refuses until a person cleans them.`;
+        expect(tools.finished()!.summary.includes(leftChanges)).toBe(step === MERGE);
       });
     }
   }
 
-  // A merge that the timeout stops after it moved HEAD: the facts of the pull come from HEAD (ADR 0017).
-  // fails: the read of git that fails after the merge.
-  const movesAndTimesOut = (exec: ReturnType<typeof vi.fn<Exec>>, fails: "rev-parse" | "diff" | null = null) => {
+  // A merge that moves HEAD and then exits with exitCode: 124 for a merge that the timeout stops after it moved
+  // HEAD. The facts of the pull come from HEAD (ADR 0017). fails: the read of git that fails after the merge.
+  const movesAndExits = (exec: ReturnType<typeof vi.fn<Exec>>, exitCode: number, fails: "rev-parse" | "diff" | null) => {
     const fake = exec.getMockImplementation()!;
     let merged = false;
     exec.mockImplementation(async (file, args, options) => {
@@ -311,9 +314,10 @@ describe("the timeouts of the pull steps", () => {
       const result = await fake(file, args, options);
       if (line !== MERGE) return result;
       merged = true;
-      return { exitCode: 124, output: `${result.output}${MERGE} timed out after 60 s\n` };
+      return exitCode === 124 ? { exitCode, output: `${result.output}${MERGE} timed out after 60 s\n` } : result;
     });
   };
+  const movesAndTimesOut = (exec: ReturnType<typeof vi.fn<Exec>>, fails: "rev-parse" | "diff" | null = null) => movesAndExits(exec, 124, fails);
 
   it("pull: a merge that moved HEAD and timed out gives the fast-forward, its files and its follow-up", async () => {
     const files = ["packages/runner/src/ops.ts"];
@@ -370,13 +374,90 @@ describe("the timeouts of the pull steps", () => {
   // The files of a release come from a merge that exited 0 only (ADR 0023).
   it("release: a merge that moved HEAD and timed out gives the fast-forward, and no files", async () => {
     const prev = "c".repeat(40);
-    const { call, exec, fake } = await opsSetup("release", { files: ["docs/x.md"] });
+    const { call, exec, fake, tools } = await opsSetup("release", { files: ["docs/x.md"] });
     fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: prev }), release({ prevSha: prev })]);
     movesAndTimesOut(exec.exec);
     const res = await call(OP_EXECUTE);
     expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, fastForwarded: true, prevSha: prev });
     expect(res.json.changedFiles).toBeUndefined();
     expect(exec.lines()).not.toContain(`git diff --name-only ${prev} HEAD`);
+    // A release reads no diff of the fast-forward: its files come from the previous SHA.
+    expect(exec.lines().filter((l) => l.startsWith("git diff --name-only "))).toEqual([]);
+    await call(OP_FINISH, { status: "failed", summary: "The merge timed out." });
+    const { summary } = tools.finished()!;
+    expect(summary).toContain(
+      `The fast-forward to origin/main happened before \`${MERGE}\` stopped. Nothing was reset. A new release runs make install. When the stopped merge left changes to tracked files, the new release refuses until a person cleans them.`,
+    );
+    expect(summary).toContain("The files since the previous release are not known. Run `make supervisor` to load the new supervisor.");
+    expect(summary).not.toContain("Nothing was reset, stashed or forced.");
+  });
+
+  it("release: a merge that timed out, when git cannot read HEAD after it, says that the fast-forward can have happened", async () => {
+    const prev = "c".repeat(40);
+    const { call, exec, fake, tools } = await opsSetup("release", { files: ["docs/x.md"] });
+    fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: prev }), release({ prevSha: prev })]);
+    movesAndTimesOut(exec.exec, "rev-parse");
+    const res = await call(OP_EXECUTE);
+    expect(res.error).toBe(false);
+    expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, prevSha: prev });
+    expect(res.json.fastForwarded).toBeUndefined();
+    expect(res.json.outputTail).toContain("fatal: cannot read HEAD");
+    await call(OP_FINISH, { status: "failed", summary: "The merge timed out." });
+    const { summary } = tools.finished()!;
+    expect(summary).toContain(`git cannot read HEAD after \`${MERGE}\` stopped, so the fast-forward to origin/main can have happened.`);
+    expect(summary).toContain("Run `make supervisor`");
+  });
+
+  // A merge that exited 0 and a read of git after it that fails: the steps go on, and the exit code stays 0. The
+  // files are not known, so the follow-up is up and the summary says to run make supervisor (ADR 0017).
+  it("pull: a merge that exited 0 keeps exit 0 when git cannot read the diff after it, and the follow-up is up", async () => {
+    const { call, exec, tools } = await opsSetup("pull", { files: ["docs/x.md"] });
+    movesAndExits(exec.exec, 0, "diff");
+    const res = await call(OP_EXECUTE);
+    expect(res.error).toBe(false);
+    expect(res.json).toMatchObject({ exitCode: 0, failedStep: null, fastForwarded: true, followUp: "up" });
+    expect(res.json.changedFiles).toBeUndefined();
+    expect(res.json.outputTail).toContain("fatal: bad object");
+    expect(exec.lines()).toContain("make install");
+    await call(OP_FINISH, { status: "done", summary: "Pulled." });
+    const finished = tools.finished()!;
+    expect(finished).toMatchObject({ status: "done", followUp: "up" });
+    expect(finished.summary).toContain("Follow-up: up. git cannot read the files of the fast-forward, so the follow-up is up.");
+    expect(finished.summary).not.toContain("The checkout was at origin/main already.");
+    expect(finished.summary).toContain("Run `make supervisor`");
+  });
+
+  it("pull: a merge that exited 0 keeps exit 0 when git cannot read HEAD after it, and the follow-up is up", async () => {
+    const { call, exec, tools } = await opsSetup("pull", { files: ["docs/x.md"] });
+    movesAndExits(exec.exec, 0, "rev-parse");
+    const res = await call(OP_EXECUTE);
+    expect(res.error).toBe(false);
+    expect(res.json).toMatchObject({ exitCode: 0, failedStep: null, followUp: "up" });
+    expect(res.json.fastForwarded).toBeUndefined();
+    expect(res.json.changedFiles).toBeUndefined();
+    expect(res.json.outputTail).toContain("fatal: cannot read HEAD");
+    expect(exec.lines()).toContain("make install");
+    await call(OP_FINISH, { status: "done", summary: "Pulled." });
+    const finished = tools.finished()!;
+    expect(finished).toMatchObject({ status: "done", followUp: "up" });
+    expect(finished.summary).toContain("Run `make supervisor`");
+  });
+
+  // The files of a release come from the previous SHA, so only fastForwarded is not known.
+  it("release: a merge that exited 0 keeps exit 0 when git cannot read HEAD after it, and a failed install names the merge", async () => {
+    const prev = "c".repeat(40);
+    const { call, exec, fake, tools } = await opsSetup("release", { files: ["docs/x.md"], fail: { "make install": { exitCode: 1, output: "ERR\n" } } });
+    fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: prev }), release({ prevSha: prev })]);
+    movesAndExits(exec.exec, 0, "rev-parse");
+    const res = await call(OP_EXECUTE);
+    expect(res.error).toBe(false);
+    expect(res.json).toMatchObject({ exitCode: 1, failedStep: "make install", prevSha: prev });
+    expect(res.json.fastForwarded).toBeUndefined();
+    expect(res.json.outputTail).toContain("fatal: cannot read HEAD");
+    await call(OP_FINISH, { status: "failed", summary: "make install failed." });
+    const { summary } = tools.finished()!;
+    expect(summary).toContain("The merge to origin/main happened, and make install failed. Nothing was reset or rolled back.");
+    expect(summary).not.toContain("a no-op");
   });
 });
 
