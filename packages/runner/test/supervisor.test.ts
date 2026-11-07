@@ -1616,6 +1616,36 @@ describe("patientClient", () => {
     }
   });
 
+  // A fetch that never answers the first fails calls, then answers with the run. It stops like a real fetch when the
+  // signal aborts.
+  function hangingFetch(fails: number) {
+    return vi.fn((_url: string | URL | Request, init?: RequestInit) =>
+      fails-- > 0
+        ? new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)))
+        : Promise.resolve(Response.json(opsRun())),
+    );
+  }
+
+  it("tries again a call with no timeoutMs that gets the default timeout, until the api answers", async () => {
+    const fetch = hangingFetch(2);
+    const log = vi.fn();
+    const api = createClient({ baseUrl: "http://api", fetch: fetch as typeof globalThis.fetch, timeoutMs: 20 });
+    const client = patientClient(api, { retryMs: 1, log });
+    expect(await client.runs.heartbeat("ops1")).toMatchObject({ id: "ops1" });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(log.mock.calls.map(([l]) => l)).toEqual([expect.stringContaining("the API did not answer in 0.02 s"), "api: the api answers again."]);
+  });
+
+  it("throws the timeout of a call with a timeoutMs, with no new try", async () => {
+    const fetch = hangingFetch(1);
+    const api = createClient({ baseUrl: "http://api", fetch: fetch as typeof globalThis.fetch });
+    const client = patientClient(api, { retryMs: 1, log: () => {} });
+    const err = await client.runs.addMessage("ops1", { text: "Hi." }, { timeoutMs: 20 }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiTimeoutError);
+    expect((err as ApiTimeoutError).timeoutMs).toBe(20);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("counts no connection, a timeout and a 502, 503 or 504 as no answer", () => {
     expect(noAnswer(new TypeError("fetch failed"))).toBe(true);
     expect(noAnswer(new ApiTimeoutError(5000))).toBe(true);
