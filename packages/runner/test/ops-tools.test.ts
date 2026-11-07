@@ -443,6 +443,23 @@ describe("the timeouts of the pull steps", () => {
     expect(finished.summary).toContain("Run `make supervisor`");
   });
 
+  // The merge exited 0, so the fast-forward happened, also when git cannot read HEAD after it.
+  it("pull: a merge that exited 0, git cannot read HEAD after it, and make install fails: the follow-up is up", async () => {
+    const { call, exec, tools } = await opsSetup("pull", { files: ["docs/x.md"], fail: { "make install": { exitCode: 1, output: "ERR\n" } } });
+    movesAndExits(exec.exec, 0, "rev-parse");
+    const res = await call(OP_EXECUTE);
+    expect(res.json).toMatchObject({ exitCode: 1, failedStep: "make install", followUp: "up" });
+    expect(res.json.fastForwarded).toBeUndefined();
+    expect(res.json.changedFiles).toBeUndefined();
+    await call(OP_FINISH, { status: "failed", summary: "make install failed." });
+    const finished = tools.finished()!;
+    expect(finished.followUp).toBe("up");
+    expect(finished.summary).toContain("The fast-forward to origin/main happened, and make install failed.");
+    expect(finished.summary).not.toContain("can have happened");
+    expect(finished.summary).toContain("After the install succeeds, run up. git cannot read the files of the fast-forward, so the follow-up is up.");
+    expect(finished.summary).toContain("Run `make supervisor`");
+  });
+
   // The files of a release come from the previous SHA, so only fastForwarded is not known.
   it("release: a merge that exited 0 keeps exit 0 when git cannot read HEAD after it, and a failed install names the merge", async () => {
     const prev = "c".repeat(40);

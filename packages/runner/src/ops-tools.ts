@@ -349,8 +349,8 @@ export function createOpsTools({
     },
   );
 
-  // pull: the follow-up of the files of the fast-forward. When the files are not known after a merge that failed,
-  // the follow-up is up, as for a release (ADR 0017). Null when no fast-forward happened.
+  // pull: the follow-up of the files of the fast-forward. When git cannot read the files after the merge, whatever
+  // its exit code, the follow-up is up, as for a release (ADR 0017). Null when no fast-forward happened.
   function finishFollowUp(): OpsFollowUp | null {
     if (action !== "pull" || !executed || !(executed.exitCode === 0 || executed.fastForwarded !== false)) return null;
     return executed.changedFiles ? pullFollowUp(executed.changedFiles) : "up";

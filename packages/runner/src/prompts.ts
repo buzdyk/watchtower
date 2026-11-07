@@ -492,7 +492,7 @@ const OPS_STEPS: Record<OpsAction, string[]> = {
     "2. When op_check gives pullBlockers, call op_finish with status failed and the blockers as the reason. Do not ask. Do not call op_execute.",
     "3. Call op_execute.",
     "4. When op_execute gives an exit code that is not 0, call op_finish with status failed. Say which step failed. When fastForwarded is true, say that the fast-forward happened before the step failed.",
-    "   When op_execute gives no fastForwarded, git cannot read HEAD after the merge: say that the fast-forward can have happened.",
+    "   When the merge failed and op_execute gives no fastForwarded, git cannot read HEAD after the merge: say that the fast-forward can have happened. When the merge exited 0, the fast-forward happened.",
     "   Do not ask the user to reset, stash or force. The pull never does that.",
     "5. When op_execute gives exit code 0, call op_finish with status done.",
   ],
