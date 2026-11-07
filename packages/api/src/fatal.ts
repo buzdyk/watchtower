@@ -1,7 +1,6 @@
-// The dev script sets WATCHTOWER_API_WATCH=1: the parent of the api is then `tsx watch`. After an exit of
-// the api, `tsx watch` waits for a change to a file, so the container of compose stays up and unhealthy, and
-// its restart policy does not apply. A fatal start error therefore also stops `tsx watch`: on a SIGTERM
-// it exits non-zero (with the exit code of the api, or 143 when the api exited first).
+// Under `tsx watch` (WATCHTOWER_API_WATCH=1, the dev script), a fatal start error also sends SIGTERM to
+// `tsx watch`. The command then exits non-zero (the exit code of the api, or 143 when the api exited first),
+// and compose restarts the container. Without the signal, `tsx watch` waits for a change to a file.
 export type FatalDeps = {
   env: NodeJS.ProcessEnv;
   // The parent at the start of the api, and the parent now. The wait for the store can take 60 s. When
