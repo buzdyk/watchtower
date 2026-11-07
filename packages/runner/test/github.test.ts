@@ -641,64 +641,79 @@ describe("mergePr", () => {
 
 describe("the GitHub release", () => {
   const sha = "a".repeat(40);
-  const url = "https://github.com/o/r/releases/tag/release-3";
-  const fails = (stderr: string) =>
-    vi.fn<ExecFn>(async () => {
-      throw Object.assign(new Error("exit 1"), { stderr });
+  const url = "https://github.com/buzdyk/watchtower/releases/tag/release-3";
+  const opts = { cwd: "/cli", env, timeout: 60_000 };
+  // origin is buzdyk/watchtower. gh gives the output of answer, or throws with stderr.
+  const withOrigin = (answer: (args: string[]) => string | { stderr: string }, origin = "git@github.com:buzdyk/watchtower.git") =>
+    vi.fn<ExecFn>(async (file, args) => {
+      if (file === "git") return { stdout: `${origin}\n`, stderr: "" };
+      const out = answer(args);
+      if (typeof out !== "string") throw Object.assign(new Error("exit 1"), out);
+      return { stdout: out, stderr: "" };
     });
+  const fails = (stderr: string) => withOrigin(() => ({ stderr }));
 
-  it("gives the commit of a lightweight tag, in the repo of cwd, with only the exact ref", async () => {
-    const exec = vi.fn<ExecFn>(async () => ({ stdout: `["commit","${sha}"]\n`, stderr: "" }));
+  it("gives the commit of a lightweight tag, in the GitHub repo of origin of cwd, with only the exact ref", async () => {
+    const exec = withOrigin(() => `["commit","${sha}"]\n`);
     expect(await createGitHub({ env, exec }).tagCommit({ cwd: "/cli", tag: "release-3" })).toBe(sha);
+    expect(exec).toHaveBeenCalledWith("git", ["remote", "get-url", "origin"], { cwd: "/cli", env });
     expect(exec).toHaveBeenCalledWith(
       "gh",
-      ["api", "repos/{owner}/{repo}/git/matching-refs/tags/release-3", "--jq", '.[] | select(.ref == "refs/tags/release-3") | [.object.type, .object.sha]'],
-      { cwd: "/cli", env, timeout: 60_000 },
+      ["api", "repos/buzdyk/watchtower/git/matching-refs/tags/release-3", "--jq", '.[] | select(.ref == "refs/tags/release-3") | [.object.type, .object.sha]'],
+      opts,
     );
   });
 
   it("gives the commit of an annotated tag from its tag object", async () => {
     const tagObject = "e".repeat(40);
-    const exec = vi.fn<ExecFn>(async (_file, args) =>
-      args[1]!.includes("matching-refs") ? { stdout: `["tag","${tagObject}"]\n`, stderr: "" } : { stdout: `${sha}\n`, stderr: "" },
-    );
+    const exec = withOrigin((args) => (args[1]!.includes("matching-refs") ? `["tag","${tagObject}"]\n` : `${sha}\n`));
     expect(await createGitHub({ env, exec }).tagCommit({ cwd: "/cli", tag: "release-3" })).toBe(sha);
-    expect(exec).toHaveBeenLastCalledWith("gh", ["api", `repos/{owner}/{repo}/git/tags/${tagObject}`, "--jq", ".object.sha"], {
-      cwd: "/cli",
-      env,
-      timeout: 60_000,
-    });
+    expect(exec).toHaveBeenLastCalledWith("gh", ["api", `repos/buzdyk/watchtower/git/tags/${tagObject}`, "--jq", ".object.sha"], opts);
   });
 
   it("gives null for no tag, and throws when gh fails", async () => {
-    const none = vi.fn<ExecFn>(async () => ({ stdout: "", stderr: "" }));
-    expect(await createGitHub({ env, exec: none }).tagCommit({ cwd: "/cli", tag: "release-3" })).toBeNull();
+    expect(await createGitHub({ env, exec: withOrigin(() => "") }).tagCommit({ cwd: "/cli", tag: "release-3" })).toBeNull();
     await expect(createGitHub({ env, exec: fails("HTTP 401: Bad credentials") }).tagCommit({ cwd: "/cli", tag: "release-3" })).rejects.toThrow(
       "gh api failed: HTTP 401: Bad credentials",
     );
   });
 
   it("finds the URL of the release of the tag, gives null on 404, and throws on another failure", async () => {
-    const found = vi.fn<ExecFn>(async () => ({ stdout: `${url}\n`, stderr: "" }));
+    const found = withOrigin(() => `${url}\n`);
     expect(await createGitHub({ env, exec: found }).findRelease({ cwd: "/cli", tag: "release-3" })).toBe(url);
-    expect(found).toHaveBeenCalledWith("gh", ["api", "repos/{owner}/{repo}/releases/tags/release-3", "--jq", ".html_url"], { cwd: "/cli", env, timeout: 60_000 });
+    expect(found).toHaveBeenCalledWith("gh", ["api", "repos/buzdyk/watchtower/releases/tags/release-3", "--jq", ".html_url"], opts);
     expect(await createGitHub({ env, exec: fails("gh: Not Found (HTTP 404)") }).findRelease({ cwd: "/cli", tag: "release-3" })).toBeNull();
     await expect(createGitHub({ env, exec: fails("HTTP 403: Forbidden") }).findRelease({ cwd: "/cli", tag: "release-3" })).rejects.toThrow(
       "gh api failed: HTTP 403: Forbidden",
     );
   });
 
-  it("creates the release with the tag as its title on the sha, and gives the URL that gh prints", async () => {
-    const exec = vi.fn<ExecFn>(async () => ({ stdout: `${url}\n`, stderr: "" }));
+  it("creates the release in the GitHub repo of origin with the tag as its title on the sha, and gives the URL that gh prints", async () => {
+    const exec = withOrigin(() => `${url}\n`);
     const notes = "- #9 Store the runs (WT-12)";
     expect(await createGitHub({ env, exec }).createRelease({ cwd: "/cli", tag: "release-3", sha, notes })).toBe(url);
-    expect(exec).toHaveBeenCalledWith("gh", ["release", "create", "release-3", "--target", sha, "--title", "release-3", "--notes", notes], {
-      cwd: "/cli",
-      env,
-      timeout: 60_000,
-    });
+    expect(exec).toHaveBeenCalledWith(
+      "gh",
+      ["release", "create", "release-3", "--repo", "buzdyk/watchtower", "--target", sha, "--title", "release-3", "--notes", notes],
+      opts,
+    );
     await expect(createGitHub({ env, exec: fails("HTTP 422: Validation Failed") }).createRelease({ cwd: "/cli", tag: "release-3", sha, notes })).rejects.toThrow(
       "gh release failed: HTTP 422: Validation Failed",
     );
+  });
+
+  it("names the repo of origin, not the repo that gh picks, and calls no gh when origin is not on GitHub", async () => {
+    const exec = withOrigin(() => `${url}\n`, "https://x-access-token:secret@github.com/buzdyk/watchtower.git");
+    await createGitHub({ env, exec }).findRelease({ cwd: "/cli", tag: "release-3" });
+    expect(exec).toHaveBeenLastCalledWith("gh", ["api", "repos/buzdyk/watchtower/releases/tags/release-3", "--jq", ".html_url"], opts);
+    const other = withOrigin(() => `${url}\n`, "https://gitlab.com/buzdyk/watchtower.git");
+    for (const call of [
+      () => createGitHub({ env, exec: other }).tagCommit({ cwd: "/cli", tag: "release-3" }),
+      () => createGitHub({ env, exec: other }).findRelease({ cwd: "/cli", tag: "release-3" }),
+      () => createGitHub({ env, exec: other }).createRelease({ cwd: "/cli", tag: "release-3", sha, notes: "n" }),
+    ]) {
+      await expect(call()).rejects.toThrow("the origin of /cli is not a GitHub repo");
+    }
+    expect(other.mock.calls.every(([file]) => file === "git")).toBe(true);
   });
 });

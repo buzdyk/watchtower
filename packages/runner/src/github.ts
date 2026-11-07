@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { CheckConclusion, MergeInput } from "@watchtower/contract";
+import { githubRepo } from "./ops.ts";
 import type { ExecFn } from "./worktree.ts";
 
 export type GitHubPort = {
@@ -69,11 +70,13 @@ export type GitHubPort = {
   prMergeInput: (input: { cwd: string; url: string }) => Promise<PrMergeInput>;
   // Merges the PR with a merge commit, only while its head is headSha. A moved head throws HeadMovedError.
   mergePr: (input: { cwd: string; url: string; headSha: string }) => Promise<void>;
-  // The commit of the tag in the repo of cwd on GitHub, also of an annotated tag. Null when the repo has no such tag.
+  // The commit of the tag in the GitHub repo of origin of cwd, also of an annotated tag. Null when the repo has no such
+  // tag.
   tagCommit: (input: { cwd: string; tag: string }) => Promise<string | null>;
-  // The URL of the GitHub release of the tag in the repo of cwd. Null when the tag has no release.
+  // The URL of the GitHub release of the tag in the GitHub repo of origin of cwd. Null when the tag has no release.
   findRelease: (input: { cwd: string; tag: string }) => Promise<string | null>;
-  // Makes the GitHub release and the tag on the sha in the repo of cwd, and returns the URL of the release.
+  // Makes the GitHub release and the tag on the sha in the GitHub repo of origin of cwd, and returns the URL of the
+  // release.
   createRelease: (input: { cwd: string; tag: string; sha: string; notes: string }) => Promise<string>;
 };
 
@@ -276,6 +279,15 @@ export function createGitHub({
       }
       throw new Error(`${file} ${args[0]} failed: ${stderr?.trim() || String(err)}`);
     }
+  }
+
+  // The owner/name of the GitHub repo of origin in cwd. The release calls name it: gh picks the repo of a checkout by
+  // its own choice of remote, for example upstream before origin. The error does not give the URL, which can hold a
+  // token.
+  async function originRepo(cwd: string): Promise<string> {
+    const repo = githubRepo(await run("git", ["remote", "get-url", "origin"], cwd));
+    if (!repo) throw new Error(`the origin of ${cwd} is not a GitHub repo`);
+    return repo;
   }
 
   // The open time goes into the API as the time of the PR, so a time that Date.parse cannot read is an error.
@@ -592,12 +604,13 @@ export function createGitHub({
       }
     },
 
-    // {owner}/{repo}: gh takes the repo of cwd. matching-refs gives each ref that starts with the name, and an empty
-    // list when there is none, so release-1 also gives release-12.
+    // matching-refs gives each ref that starts with the name, and an empty list when there is none, so release-1 also
+    // gives release-12.
     async tagCommit({ cwd, tag }) {
+      const repo = await originRepo(cwd);
       const out = await run(
         "gh",
-        ["api", `repos/{owner}/{repo}/git/matching-refs/tags/${tag}`, "--jq", `.[] | select(.ref == "refs/tags/${tag}") | [.object.type, .object.sha]`],
+        ["api", `repos/${repo}/git/matching-refs/tags/${tag}`, "--jq", `.[] | select(.ref == "refs/tags/${tag}") | [.object.type, .object.sha]`],
         cwd,
         { timeout: FETCH_TIMEOUT_MS },
       );
@@ -608,14 +621,15 @@ export function createGitHub({
       if (type === "commit") return sha;
       if (type !== "tag") throw new Error(`gh api gave the object type ${JSON.stringify(type)} for the tag ${tag}`);
       // An annotated tag points to a tag object, and the tag object to the commit.
-      const commit = (await run("gh", ["api", `repos/{owner}/{repo}/git/tags/${sha}`, "--jq", ".object.sha"], cwd, { timeout: FETCH_TIMEOUT_MS })).trim();
+      const commit = (await run("gh", ["api", `repos/${repo}/git/tags/${sha}`, "--jq", ".object.sha"], cwd, { timeout: FETCH_TIMEOUT_MS })).trim();
       if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error(`gh api gave the commit ${JSON.stringify(commit)} for the tag ${tag}`);
       return commit;
     },
 
     async findRelease({ cwd, tag }) {
+      const repo = await originRepo(cwd);
       try {
-        const { stdout } = await exec("gh", ["api", `repos/{owner}/{repo}/releases/tags/${tag}`, "--jq", ".html_url"], {
+        const { stdout } = await exec("gh", ["api", `repos/${repo}/releases/tags/${tag}`, "--jq", ".html_url"], {
           cwd,
           env,
           timeout: FETCH_TIMEOUT_MS,
@@ -633,7 +647,8 @@ export function createGitHub({
 
     // The title is the tag. gh prints the URL of the release on its last line.
     async createRelease({ cwd, tag, sha, notes }) {
-      const out = await run("gh", ["release", "create", tag, "--target", sha, "--title", tag, "--notes", notes], cwd, {
+      const repo = await originRepo(cwd);
+      const out = await run("gh", ["release", "create", tag, "--repo", repo, "--target", sha, "--title", tag, "--notes", notes], cwd, {
         timeout: FETCH_TIMEOUT_MS,
       });
       const url = out.trim().split("\n").at(-1)?.trim();
