@@ -41,9 +41,9 @@ try {
   await changes.start();
 } catch (err) {
   // The database can stop after the wait, for example on `docker compose restart watchtower-db`. Then the next
-  // start waits for it again. drizzle gives the error of a query as the cause of a DrizzleQueryError. Another
-  // error, for example a bad migration, crashes the api, and `tsx watch` waits for a change to a file.
-  if (!notUp(err) && !notUp((err as { cause?: unknown } | null)?.cause)) throw err;
+  // start waits for it again. Another error, for example a bad migration, crashes the api, and `tsx watch` waits
+  // for a change to a file.
+  if (!notUp(err)) throw err;
   exitAtStart(`store: ${store} stopped during the start of the api: ${(err as Error).message}`);
 }
 // serve gives an HTTP/1 server: the options have no createServer of http2.
