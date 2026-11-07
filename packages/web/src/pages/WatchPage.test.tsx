@@ -4601,7 +4601,7 @@ describe("watch checks", () => {
   });
 });
 
-// WT-678: the Linear documents that the runs of a watch saved show under the header, as the PR does.
+// The Linear documents that the runs of a watch saved show under the header on each tab.
 describe("watch documents", () => {
   const block = () => within(screen.getByRole("region", { name: "Documents" }));
 
@@ -4665,5 +4665,38 @@ describe("watch documents", () => {
   it("shows the error when the documents do not load", async () => {
     documents(() => Promise.reject(new Error("HTTP 500")));
     expect(await screen.findByText("Could not load the documents: HTTP 500")).toBeInTheDocument();
+  });
+
+  it("shows only the error of the watch when the watch does not load", async () => {
+    const notFound = () => Promise.reject(new ApiRequestError(404, { error: "watch not found" }));
+    const client = fakeClient({ getWatch: notFound, documents: notFound });
+    renderApp(client, "/watches/w1");
+    await waitFor(() => expect(client.watches.documents).toHaveBeenCalledWith("w1"));
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent("Could not load: watch not found");
+  });
+
+  it("keeps the list and shows no error when a later load fails", async () => {
+    let fail = false;
+    const client = documents(() => (fail ? Promise.reject(new Error("HTTP 500")) : Promise.resolve([runDocument()])));
+    await screen.findByRole("region", { name: "Documents" });
+    fail = true;
+    await act(async () => changes.change("run_documents"));
+    await waitFor(() => expect(client.watches.documents).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(screen.queryByText(/Could not load the documents/)).not.toBeInTheDocument();
+    expect(block().getByRole("link", { name: "Plan" })).toBeInTheDocument();
+  });
+
+  it("shows updated for a document that each run only updated", async () => {
+    documents(async () => [
+      runDocument({ runId: "r2", action: "updated", updatedAt: "2026-10-20T12:00:00.000Z" }),
+      runDocument({ runId: "r1", action: "updated", updatedAt: "2026-10-20T10:05:00.000Z" }),
+    ]);
+    await screen.findByRole("region", { name: "Documents" });
+    const items = block().getAllByRole("listitem");
+    expect(items).toHaveLength(1);
+    expect(items[0]).toHaveTextContent(`Planupdated${formatDate("2026-10-20T12:00:00.000Z")}`);
   });
 });

@@ -18,8 +18,8 @@ export function watchDocuments(rows: RunDocument[]): WatchDocument[] {
   return [...byId.values()];
 }
 
-// The Linear documents that the runs of the watch saved. It shows on each tab, as the PR does. A watch with no
-// document shows no block. A failed load shows its error only when no earlier load gave the list.
+// The Linear documents that the runs of the watch saved. A watch with no document shows no block. A failed load shows
+// its error only when no earlier load gave the list.
 export function DocumentList({ documents, error }: { documents: RunDocument[] | null; error: Error | null }) {
   if (!documents && error) {
     return (

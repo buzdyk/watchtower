@@ -389,8 +389,8 @@ function WatchChat({ watchId }: { watchId: string }) {
       <div role="status">{state.data && !state.data.watch.doneAt && <DiskHold />}</div>
       {/* The verdict of the merge rule on the PR shows on each tab, as the PR does. */}
       {state.data && <MergeVerdict watch={state.data.watch} running={state.data.watch.runs.some(isActive)} />}
-      {/* The Linear documents of the runs show on each tab, as the PR does. */}
-      <DocumentList documents={documents.data ?? null} error={documents.error ?? null} />
+      {/* The Linear documents of the runs show on each tab, as the PR does. A watch that does not load shows only its own error. */}
+      {state.data && <DocumentList documents={documents.data ?? null} error={documents.error ?? null} />}
       <div className="tabs" role="tablist" aria-label="Watch" onKeyDown={onKeyDown}>
         {tabs.map((t) => (
           <button
