@@ -19,6 +19,13 @@ what shows that it passed. Each run has the tool, except a chat, an ops run and 
 check is `waiting` on the watch of the run, and the run goes on. The agent does not record an ask
 for it.
 
+Only a release of Watch Tower runs a check, so only a run in the repo of Watch Tower has
+`record_check`. The runner compares two repos, each the GitHub owner/repo of an origin in lower
+case: the repo of Watch Tower is the origin of the cli checkout, and the target repo is the origin
+of `WATCHTOWER_REPO`. When the two are not the same, for example on a product repo, the run has no
+`record_check`, and its prompt tells the agent to call `record_ask` for a check that needs `main`.
+When the runner cannot read an origin, no run has `record_check`, and the runner logs one line.
+
 The `checks` table of the api holds the checks. A check has a status:
 
 | Status       | Meaning                                                              |
@@ -28,7 +35,7 @@ The `checks` table of the api holds the checks. A check has a status:
 | `passed`     | The check run saw that the check passed. Nothing goes to the user.   |
 | `failed`     | The check run saw that the check failed.                             |
 | `needs-user` | Only the user can do the check, or the check run gave no result.     |
-| `dropped`    | The watch closed with no PR.                                         |
+| `dropped`    | No release can bring the PR. The `resultBody` of the check says why. |
 
 The write of `PUT /runs/:id/release` with `done` also starts the checks. Each `waiting` check whose
 watch has a PR in the release becomes `running`. One new watch without an issue gets one queued run
@@ -38,8 +45,7 @@ A check whose PR is not in the release stays `waiting` for a later release.
 A release also starts a `waiting` check when the PR of its watch merged before the release started.
 A stacked PR merges into the branch of its base PR, so no release lists it.
 The PR of the check and the PRs of the release must be in the same repo, with no case in the owner
-and the repo. Only a release of Watch Tower runs a check, so a check of a PR in another repo stays
-`waiting`.
+and the repo.
 A release with no PRs has no repo, so it starts no check. A merged check waits for the next release with a PR.
 
 Only the api makes a check run. `StartKind` has no `check`. A check watch takes no other run and
@@ -71,7 +77,23 @@ check run then closes the check watch as the end of an ops run closes its watch:
 extraction keeps it open.
 
 Mark done of a watch with no PR drops its `waiting` checks. A watch with a PR keeps them: the merge
-poll of the runner can be late, and it does not poll a done watch.
+poll of the runner can be late.
+
+The merged-PR poll of the runner also reads `GET /checks/waiting`: each watch with a PR and at least
+one `waiting` check, open or done. For each of them:
+
+| Case                                                       | Result                                                         |
+| ---------------------------------------------------------- | -------------------------------------------------------------- |
+| The PR is in another repo than Watch Tower                 | Drop with `other-repo`. No call to GitHub.                     |
+| A done watch, and its PR is `CLOSED`                       | Drop with `closed`.                                            |
+| An open watch, and its PR is `CLOSED`                      | Nothing: the user can reopen the PR.                           |
+| A done watch, and its PR merged into the base, or a stacked PR whose chain landed | `POST /watches/:id/merged` sets `prMergedAt`. The watch stays done. |
+| A done watch, and its PR is `OPEN`                         | Nothing. No retarget.                                          |
+
+`POST /watches/:id/checks/drop { prUrl, reason }` drops the `waiting` checks of the watch, with the
+reason in their `resultBody`. When `prUrl` is not the PR of the watch, it writes nothing. It drops
+for `closed` only on a done watch. A stacked PR that lands after Mark done thus gets `prMergedAt`, and
+the next release starts its checks.
 
 Rejected:
 
@@ -81,6 +103,10 @@ Rejected:
 - A check run in a worktree at the release SHA: the primary checkout is on `main`, and a check
   reads the live stack more than the code.
 - A start of the check run by the supervisor: the supervisor runs only the ops runs (ADR 0017).
+- A `waiting` check of a PR in another repo: no release of Watch Tower brings it, so it waits
+  forever. A release of a product repo is a different change.
+- A drop of the checks of an open watch whose PR closed: the user can reopen the PR, and Mark done
+  keeps its rule.
 
 ## Consequences
 
@@ -96,4 +122,4 @@ Rejected:
   [0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md),
   [0019](0019-chats-are-read-only.md),
   [0023](0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md).
-- Issues: WT-631, WT-630.
+- Issues: WT-631, WT-630, WT-656.
