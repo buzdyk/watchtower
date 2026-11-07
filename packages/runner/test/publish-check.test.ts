@@ -1,5 +1,9 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Release } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
+import { publishCwdFromCheckout } from "../src/publish-check.ts";
 import { createRunner } from "../src/runner.ts";
 import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, MAIN_SHA, release, type Script } from "./fakes.ts";
 
@@ -230,5 +234,25 @@ describe("the publish check", () => {
     fake.releases.unpublished.mockRejectedValue(new Error("HTTP 502"));
     await runner.checkPublishes();
     expect(lines).toEqual(["publish: Error: HTTP 502"]);
+  });
+});
+
+describe("publishCwdFromCheckout", () => {
+  it("gives no checkout and logs one line for a runner in a git worktree, and gives the checkout of a primary runner", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "publish-"));
+    try {
+      const worktree = join(dir, "wt");
+      const primary = join(dir, "primary");
+      await mkdir(worktree);
+      await mkdir(primary);
+      await writeFile(join(worktree, ".git"), `gitdir: ${join(primary, ".git", "worktrees", "x")}\n`);
+      const lines: string[] = [];
+      expect(publishCwdFromCheckout(worktree, (line) => lines.push(line))).toBeUndefined();
+      expect(lines).toEqual([`publish: the runner runs from the worktree ${worktree}: it publishes no release. Only the primary runner publishes.`]);
+      expect(publishCwdFromCheckout(primary, (line) => lines.push(line))).toBe(primary);
+      expect(lines).toHaveLength(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

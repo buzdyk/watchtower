@@ -1,6 +1,16 @@
 import { type Client, GithubReleaseUrl, type PutPublish, type Release } from "@watchtower/contract";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
+import { isWorktreeCheckout } from "./stacks.ts";
+
+// The checkout that gh of the publish check runs in, or undefined: no publish. A runner that runs from a git worktree
+// has its own database, so its releases are not the releases of the primary runner. It publishes no release, and
+// logs one line.
+export function publishCwdFromCheckout(checkout: string, log: (message: string) => void = console.error): string | undefined {
+  if (!isWorktreeCheckout(checkout)) return checkout;
+  log(`publish: the runner runs from the worktree ${checkout}: it publishes no release. Only the primary runner publishes.`);
+  return undefined;
+}
 
 // The publish check (ADR 0026): for each done release with no publishedAt, oldest first, the runner makes the GitHub
 // release with the tag release-<number> on the sha of the release, and then one Linear comment on each distinct issue
