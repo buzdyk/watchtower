@@ -87,5 +87,24 @@ describe("the api server", () => {
         db.close();
       }
     }, 60_000);
+
+    // The database passes the wait, then stops before the migrations, for example on `docker compose restart
+    // watchtower-db`.
+    it("exits non-zero when the database stops after the wait", async () => {
+      const { server: db, port, connects } = await fakePg({ upOnce: { code: "57P03", message: "the database system is shutting down" } });
+      try {
+        const { exited, out } = watch({ ...process.env, DATABASE_URL: `postgres://watchtower:secret@127.0.0.1:${port}/watchtower` });
+        const { code, signal } = await exited;
+        expect(signal).toBeNull();
+        expect(code).not.toBe(0);
+        expect(code).not.toBeNull();
+        expect(connects()).toBeGreaterThan(1);
+        expect(out().stderr).toContain(`store: postgres 127.0.0.1:${port}/watchtower stopped during the start of the api`);
+        expect(out().stderr).not.toContain("secret");
+        expect(out().stdout).not.toContain("Watch Tower API on");
+      } finally {
+        db.close();
+      }
+    }, 60_000);
   });
 });

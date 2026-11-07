@@ -3,7 +3,7 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
 import { ChangeFeed, pgListen } from "./changes.ts";
 import { openDb, storeLabel } from "./db/index.ts";
-import { waitForStore } from "./db/wait.ts";
+import { notUp, waitForStore } from "./db/wait.ts";
 import { exitAtStart } from "./fatal.ts";
 import { parseRetentionDays } from "./routes/activity.ts";
 import { parseExtractionAuto } from "./routes/extractions.ts";
@@ -32,11 +32,20 @@ try {
 } catch (err) {
   exitAtStart((err as Error).message);
 }
-const db = await openDb(databaseUrl);
+const store = storeLabel(databaseUrl);
 // One LISTEN connection for the process, outside the pool: GET /events sends each change of the store.
 const changes = new ChangeFeed(pgListen(databaseUrl));
-await changes.start();
-const store = storeLabel(databaseUrl);
+let db: Awaited<ReturnType<typeof openDb>>;
+try {
+  db = await openDb(databaseUrl);
+  await changes.start();
+} catch (err) {
+  // The database can stop after the wait, for example on `docker compose restart watchtower-db`. Then the next
+  // start waits for it again. drizzle gives the error of a query as the cause of a DrizzleQueryError. Another
+  // error, for example a bad migration, crashes the api, and `tsx watch` waits for a change to a file.
+  if (!notUp(err) && !notUp((err as { cause?: unknown } | null)?.cause)) throw err;
+  exitAtStart(`store: ${store} stopped during the start of the api: ${(err as Error).message}`);
+}
 // serve gives an HTTP/1 server: the options have no createServer of http2.
 const server = serve({ fetch: createApp({ db, changes, token, activityRetentionDays, extractionAuto }).fetch, port }, (info) => {
   console.log(
