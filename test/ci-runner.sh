@@ -472,6 +472,13 @@ check "remove, colima ssh fails after the check: exits non-zero and does not del
 run setup
 check "setup with no token, colima ssh fails after the check: says that colima ssh fails" \
   '[ $rc -ne 0 ] && [[ $out == *"colima ssh --profile ci fails"* ]] && [[ $out != *"no runner"* ]]'
+reset
+touch "$STATE/running"
+run setup tok
+touch "$STATE/sshflaky"
+run setup tok
+check "setup with a token, colima ssh fails at the tools probe: says that colima ssh fails, with no ok line for the tools" \
+  '[ $rc -ne 0 ] && [[ $out == *"colima ssh --profile ci fails"* ]] && [[ $out != *"ok  the VM has"* ]]'
 
 # installdependencies.sh fails one time.
 reset
