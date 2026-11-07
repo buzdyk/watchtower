@@ -62,6 +62,11 @@ message: the ops agent reads only the answers to its questions.
 The pull uses `git merge --ff-only` only. It never merges, resets, stashes or forces. After the
 fast-forward, `make install` installs the dependencies of the checkout. The runner and the
 supervisor run in the devcontainer, and no other action installs their dependencies.
+Each step of the pull has a timeout: 60 s for `git fetch origin main` and for
+`git merge --ff-only origin/main`, 10 min for `make install`. A step that runs longer gets SIGTERM,
+then SIGKILL, and exits 124. The steps after it do not run. After a timeout of `make install`, the
+fast-forward stays, and a new pull runs the install again. `make up` and `make runner` have no
+timeout.
 `op_execute` refuses the pull when the checkout is not on `main`, has changes to tracked files,
 or has commits that `origin/main` does not have.
 
