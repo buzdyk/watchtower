@@ -1,6 +1,7 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import { CreateReplyRound, type Client } from "@watchtower/contract";
 import type { GitHubPort } from "./github.ts";
+import { prOf } from "./pr-url.ts";
 
 // The tool of an answer run (ADR 0025). The run pushes and posts nothing: it saves its draft replies as a reply
 // round of the watch, and the user sends them from the watch.
@@ -17,13 +18,6 @@ type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 type Run = (send: () => Promise<unknown>) => Promise<CallToolResult>;
 
 export const SAVE_REPLIES = "save_replies";
-
-// The repo (owner/name) and the number of a GitHub PR URL.
-export function prOf(url: string): { repo: string; pr: number } {
-  const found = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/.exec(url);
-  if (!found) throw new Error(`${url} is not the URL of a GitHub PR.`);
-  return { repo: found[1]!, pr: Number(found[2]) };
-}
 
 // The model gives the pinned head and the replies. The runner adds the repo, the PR and the HEAD of the worktree.
 const { headSha, replies } = CreateReplyRound.shape;

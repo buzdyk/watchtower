@@ -114,6 +114,7 @@ async function serve(): Promise<void> {
     mergeHoldPaths: config.mergeHoldPaths,
     // The GitHub release goes to the repo of the checkout of this cli, not of WATCHTOWER_REPO (ADR 0026).
     publishCwd: cliCheckout(),
+    releaseTestPr: config.releaseTestPr,
     jev: jevFromEnv(process.env),
     changes: sseChanges(api),
     pollMs: FALLBACK_POLL_MS,

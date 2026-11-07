@@ -333,6 +333,34 @@ describe("createGitHub", () => {
     expect(args.find((a) => a.startsWith("query="))).toContain("addPullRequestReviewThreadReply");
   });
 
+  // ADR 0027: the test tools of a check run post with the token of the runner.
+  it("posts a PR comment with gh api, the body as a raw string, and gives its URL", async () => {
+    const { exec, github } = setup(new Error("none"));
+    exec.mockResolvedValueOnce({ stdout: "https://github.com/o/r/pull/4#issuecomment-7\n", stderr: "" });
+    const url = await github.commentPr({ cwd: "/repo", url: "https://github.com/o/r/pull/4", body: "@file A comment." });
+    expect(url).toBe("https://github.com/o/r/pull/4#issuecomment-7");
+    expect(exec).toHaveBeenCalledWith(
+      "gh",
+      ["api", "repos/o/r/issues/4/comments", "-f", "body=@file A comment.", "--jq", ".html_url"],
+      { cwd: "/repo", env, timeout: 60_000 },
+    );
+  });
+
+  it("posts a review thread on a line at the commit with gh api, and gives its URL", async () => {
+    const { exec, github } = setup(new Error("none"));
+    const sha = "a".repeat(40);
+    exec.mockResolvedValueOnce({ stdout: "https://github.com/o/r/pull/4#discussion_r9\n", stderr: "" });
+    const url = await github.reviewComment({ cwd: "/repo", url: "https://github.com/o/r/pull/4", commitId: sha, path: "src/a.ts", line: 12, body: "A thread." });
+    expect(url).toBe("https://github.com/o/r/pull/4#discussion_r9");
+    expect(exec).toHaveBeenCalledWith(
+      "gh",
+      ["api", "repos/o/r/pulls/4/comments", "-f", "body=A thread.", "-f", `commit_id=${sha}`, "-f", "path=src/a.ts", "-F", "line=12", "-f", "side=RIGHT", "--jq", ".html_url"],
+      { cwd: "/repo", env, timeout: 60_000 },
+    );
+    exec.mockResolvedValueOnce({ stdout: "\n", stderr: "" });
+    await expect(github.commentPr({ cwd: "/repo", url: "https://github.com/o/r/pull/4", body: "x" })).rejects.toThrow("gave the URL");
+  });
+
   it("resolves a review thread with a GraphQL mutation", async () => {
     const { exec, github } = setup(new Error("none"));
     await github.resolveThread({ cwd: "/wt", threadId: "PRRT_1" });

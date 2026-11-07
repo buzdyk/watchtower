@@ -163,6 +163,9 @@ export type RunnerDeps = {
   // auto_merge and merge_hold_paths of watchtower.yaml (ADR 0021).
   autoMerge?: AutoMerge;
   mergeHoldPaths?: string[];
+  // The number of the test PR in WATCHTOWER_REPO: release_test_pr of watchtower.yaml. A check run then gets the test
+  // tools, which write only to this PR and its watch (ADR 0027). They need the target repo of repos.
+  releaseTestPr?: number | null;
   // The time in milliseconds, as Date.now gives it.
   now?: () => number;
   log?: (message: string) => void;
@@ -418,6 +421,7 @@ export function createRunner({
   autoMerge = DEFAULT_CONFIG.autoMerge,
   mergeHoldPaths = DEFAULT_CONFIG.mergeHoldPaths,
   publishCwd,
+  releaseTestPr = DEFAULT_CONFIG.releaseTestPr,
   now = Date.now,
   log = console.error,
   lease = { runner: randomUUID(), pid: process.pid },
@@ -436,6 +440,12 @@ export function createRunner({
     const reasons = [repos.why?.watchtower, repos.why?.target].filter(Boolean).join("; ");
     const because = reasons ? ` (${reasons})` : "";
     log(`release checks: the runner cannot read the GitHub repo of the origin of ${which}${because}, so no run gets record_check${poll}`);
+  }
+  // The test PR of the check runs, in the target repo (ADR 0027). Without the target repo, the gate cannot tell the
+  // test PR from a PR of another repo, so a check run gets no test tools.
+  const testPr = releaseTestPr !== null && repos?.target ? { pr: releaseTestPr, repo: repos.target } : null;
+  if (releaseTestPr !== null && !testPr) {
+    log(`release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #${releaseTestPr}`);
   }
   const active = new Map<string, Promise<Outcome>>();
   const controllers = new Set<AbortController>();
@@ -592,6 +602,8 @@ export function createRunner({
     root: worktrees.root,
     autoMerge,
     holdPaths: mergeHoldPaths,
+    // Without the target repo, the check holds each PR with the number of the test PR: a hold is the safe side.
+    testPr: releaseTestPr === null ? null : { pr: releaseTestPr, repo: repos?.target ?? null },
     stopped: () => mergeStopped,
     log,
   });
@@ -1733,6 +1745,8 @@ export function createRunner({
       mask: (text) => masked(text, env),
       kind: r.kind,
       checks,
+      // Only a check run gets the test tools (ADR 0027). The runner posts with its own token, in the primary checkout.
+      ...(checkRun && testPr ? { test: { ...testPr, github, cwd: worktrees.root } } : {}),
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
     });
@@ -1842,7 +1856,7 @@ export function createRunner({
               type: "preset",
               preset: "claude_code",
               append: checkRun
-                ? checkSystemAppend(withLinear)
+                ? checkSystemAppend(withLinear, testPr ? testPr.pr : null)
                 : systemAppend(
                     withLinear,
                     r.issue !== null,

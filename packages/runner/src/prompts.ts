@@ -48,13 +48,20 @@ const CHECK_LINE =
 const CHECK_ASK_LINE =
   "When a check can be done only after the change is on main and live, call record_ask with a short title, what to check and what shows that it passed.";
 
-// The lines of a check run: it does the release checks of a live release, and only reads (ADR 0024).
-const CHECK_RUN_LINES = [
-  "This is a check run. It does the release checks of a release that is live, and it only reads.",
-  "You have Read, Glob and Grep on the primary checkout of the runner, live_get for a GET on the live Watch Tower api, and the Linear read tools. You have no Bash, Edit, Write or Agent, and no GitHub token. Do not try to change the live stack.",
-  "Call record_check_result once for each check: passed when what you saw shows that it passed, failed when it does not, and needs-user when only the user can do the check, for example because it needs a write or a browser. The body says what you saw. For needs-user, the body gives the steps of the user.",
-  "A failed check becomes an extraction and a needs-user check becomes an ask, with the check and the PR. Do not also call record_extraction or record_ask for them.",
-];
+// The lines of a check run: it does the release checks of a live release, and only reads (ADR 0024). With the test
+// tools, it also writes to the test PR (ADR 0027).
+const CHECK_RUN_LINE = "This is a check run. It does the release checks of a release that is live, and it only reads.";
+const CHECK_RUN_TEST_LINE =
+  "This is a check run. It does the release checks of a release that is live. It reads, and it writes only through the test tools.";
+// testTools: the run has the test tools. A write that they cover is then not a reason for needs-user.
+function checkRunLines(testTools: boolean): string[] {
+  const write = testTools ? "a write that the test tools do not cover, or a browser" : "a write or a browser";
+  return [
+    "You have Read, Glob and Grep on the primary checkout of the runner, live_get for a GET on the live Watch Tower api, and the Linear read tools. You have no Bash, Edit, Write or Agent, and no GitHub token. Do not try to change the live stack.",
+    `Call record_check_result once for each check: passed when what you saw shows that it passed, failed when it does not, and needs-user when only the user can do the check, for example because it needs ${write}. The body says what you saw. For needs-user, the body gives the steps of the user.`,
+    "A failed check becomes an extraction and a needs-user check becomes an ask, with the check and the PR. Do not also call record_extraction or record_ask for them.",
+  ];
+}
 
 // A full disk stops the step. The agent does not work around it with files of other runs.
 const DF_COMMAND = `df -h ${DISK_PATHS.join(" ")}`;
@@ -149,14 +156,28 @@ const LINEAR_READ_LINES = [
   "Linear is read-only for you. The mcp__linear__ tools only read.",
 ];
 
+// The lines of a check run with the test tools of the test PR with this number (ADR 0027).
+function testPrLines(pr: number): string[] {
+  return [
+    `You also have the test tools of the test PR #${pr}: test_start_run, test_post, test_send_replies and test_wait. A write goes only to the test PR #${pr} and its watch. The runner does each write with its own token.`,
+    "Each test tool names its target, and refuses another PR, or a run or a round of another watch. Nothing is written then.",
+    "A check that needs a write that the test tools do not cover is still needs-user. When a test tool refuses because no open watch with an issue has the test PR, or the test PR is not open, record needs-user with the reason.",
+    "A run that test_start_run starts goes on after this run ends. Wait for it with test_wait before you record the result. When test_wait gives status waiting, the run waits for the user: record needs-user.",
+    "test_start_run gives 409 when another run is active on the test watch or its issue, for example a merge run that the runner started. The check did not fail: record needs-user with the reason, not failed.",
+  ];
+}
+
 // The system prompt of a check run (ADR 0024). It has no record_decision and no record_check, and it writes no file.
-export function checkSystemAppend(linear: boolean): string {
+// testPr: the number of the test PR when the run has the test tools (ADR 0027).
+export function checkSystemAppend(linear: boolean, testPr: number | null = null): string {
   return [
     "You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.",
     ...DECIDE_LINES,
     ...ASK_LINES,
     ...EXTRACTION_LINES,
-    ...CHECK_RUN_LINES,
+    testPr !== null ? CHECK_RUN_TEST_LINE : CHECK_RUN_LINE,
+    ...checkRunLines(testPr !== null),
+    ...(testPr !== null ? testPrLines(testPr) : []),
     ...(linear ? LINEAR_READ_LINES : []),
   ].join("\n");
 }
