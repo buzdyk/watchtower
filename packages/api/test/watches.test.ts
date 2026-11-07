@@ -1292,4 +1292,27 @@ describe("the closed gate of a scoping run", () => {
       });
     }
   }
+
+  // The checks of a done watch and of a chat come before the closed check, on both routes.
+  it("POST /runs and POST /watches/:id/runs return 409 'the watch is done' for a scoping run on a done watch whose issue is Done", async () => {
+    const { call, client, watch } = await scopedWatch({ status: "Done", closedAt: "2026-10-02T00:00:00.000Z" });
+    await client.watches.done(watch.id);
+    const done = { status: 409, body: { error: "the watch is done" } };
+    expect(await call("POST", "/runs", { watchId: watch.id, kind: "scoping", prompt: "Again" })).toEqual(done);
+    expect(await call("POST", `/watches/${watch.id}/runs`, { kind: "scoping", prompt: "Again" })).toEqual(done);
+  });
+
+  it("POST /runs and POST /watches/:id/runs return 400 for a scoping run in a chat whose issue is Done", async () => {
+    const { call, client } = await setup();
+    await client.issues.upsert([issueInput({ status: "Scoping" })]);
+    const { watch, run } = await client.watches.create({ prompt: "Look", kind: "chat" });
+    await client.runs.update(run.id, { status: "done" });
+    await client.watches.link(watch.id, { issue: "WT-1" });
+    await client.issues.upsert([
+      issueInput({ status: "Done", closedAt: "2026-10-02T00:00:00.000Z", updatedAt: "2026-10-03T00:00:00.000Z" }),
+    ]);
+    const chatOnly = { status: 400, body: { error: "a chat takes only chat runs, not a scoping run" } };
+    expect(await call("POST", "/runs", { watchId: watch.id, kind: "scoping", prompt: "Again" })).toMatchObject(chatOnly);
+    expect(await call("POST", `/watches/${watch.id}/runs`, { kind: "scoping", prompt: "Again" })).toMatchObject(chatOnly);
+  });
 });
