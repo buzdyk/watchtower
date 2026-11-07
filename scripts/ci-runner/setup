@@ -18,9 +18,10 @@
 #      moves .runner, .runner_migrated, .credentials, .credentials_migrated and
 #      .credentials_rsaparams to $RUNNER_DIR/.registration-backup, and runs config.sh. When
 #      config.sh fails, setup puts the files back and starts the service again. When it passes,
-#      setup deletes the backup. Use it when the runner logs "The runner
-#      registration has been deleted from the server" (GitHub deletes a runner that is offline
-#      for 14 days). config.sh --replace replaces a registration with the same name on GitHub.
+#      setup deletes the backup. Use a token when the runner logs
+#      "The runner registration has been deleted from the server" (GitHub deletes a runner that
+#      is offline for 14 days). config.sh --replace replaces a registration with the same name on
+#      GitHub.
 #   4. A weekly systemd timer in the VM: docker system prune -af --filter until=168h.
 # Each step prints a line that starts with "ok" (no change) or "do" (a change).
 # No mounts: the VM cannot read or write the files of the Mac.
