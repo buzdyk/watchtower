@@ -5,6 +5,7 @@ import { fakePg } from "./fake-pg.ts";
 
 const server = fileURLToPath(new URL("../src/server.ts", import.meta.url));
 const tsx = fileURLToPath(new URL("../node_modules/.bin/tsx", import.meta.url));
+const apiDir = fileURLToPath(new URL("..", import.meta.url));
 
 describe("the api server", () => {
   // `pnpm dev:api` has no DATABASE_URL: the database of the stack has no host port.
@@ -40,14 +41,19 @@ describe("the api server", () => {
   // In compose the api runs under `tsx watch` (the dev script). A fatal start error stops `tsx watch` too, so
   // the command exits non-zero and the restart policy of compose restarts the container.
   describe("under tsx watch, as the dev script runs it", () => {
+    // `pnpm run dev` runs the dev script of package.json. The env has no WATCHTOWER_API_WATCH, so the
+    // dev script must set it.
     function watch(env: NodeJS.ProcessEnv) {
-      const child = spawn(tsx, ["watch", server], { env: { ...env, PORT: "0", WATCHTOWER_API_WATCH: "1" } });
+      const { WATCHTOWER_API_WATCH: _, ...rest } = env;
+      // detached: the child is the leader of a new process group, so the timer can kill `tsx watch` too.
+      const child = spawn("pnpm", ["run", "dev"], { cwd: apiDir, env: { ...rest, PORT: "0" }, detached: true });
       let stdout = "";
       let stderr = "";
       child.stdout.on("data", (chunk) => (stdout += chunk));
       child.stderr.on("data", (chunk) => (stderr += chunk));
-      // Without the stop, `tsx watch` waits for a change to a file: the timer kills it, and the test fails.
-      const timer = setTimeout(() => child.kill("SIGKILL"), 50_000);
+      // Without the stop, `tsx watch` waits for a change to a file: the timer kills the process group, and the
+      // test fails.
+      const timer = setTimeout(() => process.kill(-(child.pid as number), "SIGKILL"), 50_000);
       const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
         child.on("exit", (code, signal) => {
           clearTimeout(timer);
