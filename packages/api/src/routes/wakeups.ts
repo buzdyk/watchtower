@@ -21,9 +21,9 @@ const columns = {
 // then: only a file-extraction wakeup has it. dueAt: only a usage-limit wakeup has it.
 export async function addWakeup(
   store: Store,
-  wakeup: { reason: WakeupReason; runId: string; refId: string; then?: FileThen | null; dueAt?: string | null },
+  wakeup: { reason: WakeupReason; runId: string; refId: string; then?: FileThen | null; dueAt?: string | null; answerSeq?: number | null },
 ) {
-  await store.insert(wakeups).values({ id: randomUUID(), then: null, dueAt: null, ...wakeup, createdAt: now() });
+  await store.insert(wakeups).values({ id: randomUUID(), then: null, dueAt: null, answerSeq: null, ...wakeup, createdAt: now() });
 }
 
 export function wakeupRoutes(db: Api) {
