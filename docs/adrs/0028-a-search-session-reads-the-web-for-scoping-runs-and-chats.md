@@ -25,6 +25,7 @@ The search session has:
   sources })`. `strictMcpConfig` is set. It has no other server.
 - `settingSources: []`, so no settings, `CLAUDE.md`, hooks or servers of the user or the repo.
 - A new empty temp dir as its cwd. The runner removes the dir at the end.
+- `persistSession: false`, so no transcript of the session stays in `~/.claude/projects`.
 - The env of a run with no secret and no `WATCHTOWER_API_URL`.
 - The permission mode `dontAsk`: a tool that the list does not allow is denied.
 

@@ -121,7 +121,7 @@ const goodAgent = async function* ({ search, call }: Agent): AsyncGenerator<SDKM
 };
 
 describe("the search session", () => {
-  it("has only WebSearch as a built-in tool, an empty temp dir out of the repo, no settings, only its own server and no secret", async () => {
+  it("has only WebSearch as a built-in tool, an empty temp dir out of the repo, no settings, only its own server, no secret and no transcript", async () => {
     const { search, sessions, tempRoot } = harness(goodAgent, {}, { [DOCS]: html(DOCS_HTML) });
     await search.ask("run1", QUESTION);
     const options = sessions[0]!;
@@ -131,6 +131,7 @@ describe("the search session", () => {
     expect(options.permissionMode).toBe("dontAsk");
     expect(options.settingSources).toEqual([]);
     expect(options.strictMcpConfig).toBe(true);
+    expect(options.persistSession).toBe(false);
     expect(Object.keys(options.mcpServers!)).toEqual(["search"]);
     expect(options.env).toEqual({ PATH: "/bin", HOME: "/home/greg", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
     expect(options.systemPrompt).toEqual(expect.any(String));

@@ -229,6 +229,8 @@ export function searchOptions({
     mcpServers: { [SEARCH_SERVER]: server },
     systemPrompt: SEARCH_SYSTEM,
     hooks,
+    // No transcript in ~/.claude/projects: it would keep the text of each fetched page and WebSearch result.
+    persistSession: false,
   };
 }
 
