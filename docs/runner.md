@@ -129,7 +129,7 @@ The runner also reads the newest review round of the PR and the open questions o
 - A failed read from GitHub or the API logs one line and keeps the stored verdict. A check that the token cannot read (403) is a failed read: it never counts as no checks.
 - With `auto_merge: never`, the check stores the verdict, and nothing merges.
 
-The token of the runner needs read access to Checks and Commit statuses, and write access to Pull requests and Contents for the merge.
+The token of the runner needs read access to Actions and Commit statuses, and write access to Pull requests and Contents for the merge. The merge check reads the runs of GitHub Actions and the commit statuses of the head of the PR with REST. A fine-grained token has no Checks permission, so the check does not read the check runs of `statusCheckRollup`.
 
 ## Dev runs after scoping
 
