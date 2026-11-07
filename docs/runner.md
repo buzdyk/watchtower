@@ -13,7 +13,7 @@ pnpm dev:runner run WT-12 --prompt "..."  # start a watch with a scoping run; th
 
 ## Detach and pid
 
-The runner of make runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the runs that are running. The command prints them. For a worktree and a run of the runner, see [worktrees.md](worktrees.md).
+The runner of make runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the runs that are running. The command prints them. It claims at most `MAX_RUNS` runs at a time, 5 by default. For a worktree and a run of the runner, see [worktrees.md](worktrees.md).
 
 ## The stop
 
