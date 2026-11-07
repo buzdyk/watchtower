@@ -32,7 +32,7 @@ The runner enforces each limit in its hooks and tools, not in the prompt:
 
 | Limit | Value |
 | --- | --- |
-| `search_web` calls in one run | 5. The 6th gets a tool error and starts no session. |
+| `search_web` calls in one run | 5. The 6th gets a tool error and starts no session. The runner process keeps the count in memory: a restart of the runner starts the count again. |
 | Time of a session | 5 minutes. The runner then aborts the session. |
 | `WebSearch` calls in a session | 10. The hook denies the 11th. |
 | `fetch` calls in a session | 20. The 21st gets a tool error. |
@@ -45,21 +45,26 @@ or a link on a page that the session fetched. The runner reads the result links 
 call in a PostToolUse hook. A URL from elsewhere gets a tool error, and no request goes out.
 
 `fetch` reads only `http` and `https`. It refuses a host that resolves to a loopback, private,
-link-local, unique-local, unspecified or multicast address, also after a redirect. The socket of
+shared, link-local, unique-local, unspecified, multicast or reserved address, also after a redirect. The socket of
 the GET checks the address again, so a DNS answer that changes after the check does not reach such
 an address.
 
 `record_findings` refuses a source URL that the session did not fetch. It refuses a summary or an
-overview that shares a run of 12 or more words with the fetched text, compared in lower case and
-with words only. The error tells the agent to use its own words.
+overview that shares a run of 12 or more words with the fetched text or with the text of a
+`WebSearch` result, compared in lower case and with words only. The title of a source is the title
+of its fetched page, or it shares no such run. The error tells the agent to use its own words.
 
 At the end of the session:
 
 - With findings: the runner POSTs a done search to the store with the question, the queries and
-  the fetched URLs, and returns the findings to the caller. The fetched text is dropped.
+  the fetched URLs, and returns the findings to the caller. The fetched text and the text of the
+  `WebSearch` results are dropped.
 - With no findings, a failure or the time limit: the runner POSTs a failed search with the error,
   and `search_web` gives a tool error.
-- When the POST fails, `search_web` still returns the findings, and the runner logs the error.
+- When the POST fails, `search_web` still returns the findings, with `search="not stored"` in the
+  fence, and the runner logs the error.
+- When the run stops before the call starts a session, `search_web` gives a tool error, posts no
+  search and uses none of the 5 calls.
 
 The caller gets the findings in a fence:
 
@@ -92,6 +97,10 @@ Rejected:
 - A chat can still write to Linear through the `linear` server
   ([ADR 0019](0019-chats-are-read-only.md)). A chat that read findings can put them in Linear when
   the person asks.
+- A run with `Bash` can still read the web through a command such as `curl`. The gate does not
+  block it.
+- A chat loads the servers of the user settings ([ADR 0019](0019-chats-are-read-only.md)). A server
+  there that reads the web still gives the text of a page to the chat.
 - The quote check covers runs of 12 words. A shorter quote or a paraphrase of a page can still leave
   the session.
 - A new tool in the search session, or a new run kind with `search_web`, needs a change to this ADR.
