@@ -610,8 +610,12 @@ export function createRunner({
   // The publish check that runs, and when the last one started.
   let publishing: Promise<void> | undefined;
   let lastPublishCheckAt = -Infinity;
+  // The publish check also stops after the abort deadline of the lease, and after a lost lease: another runner can
+  // then hold the lease and publish the same release.
   const publishCheck =
-    publishCwd === undefined ? undefined : createPublishCheck({ client, github, linear, root: publishCwd, stopped: () => mergeStopped, log });
+    publishCwd === undefined
+      ? undefined
+      : createPublishCheck({ client, github, linear, root: publishCwd, stopped: () => mergeStopped || leaseLapsed || leaseLost, log });
   // The last error line of the filing of each leftover extraction. The same line logs once.
   const fileLines = new Map<string, string>();
   // The fetches and pushes of the runner and the updates and checks of the checkout run one at a time, in one
