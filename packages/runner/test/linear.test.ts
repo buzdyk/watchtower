@@ -848,7 +848,27 @@ describe("saveDocument", () => {
     expect(graphql).toHaveLength(2);
   });
 
-  it("refuses to update an unknown document", async () => {
+  it("refuses to update an unknown document with the error of Linear", async () => {
+    // Linear answers an unknown id with a GraphQL error.
+    const notFound = {
+      data: null,
+      errors: [
+        {
+          message: "Entity not found: Document",
+          path: ["document"],
+          extensions: { type: "invalid input", code: "INVALID_INPUT", userPresentableMessage: "Could not find referenced Document." },
+        },
+      ],
+    };
+    const { graphql } = stubRoutes([issueId, notFound]);
+    await expect(
+      createLinear("lin_api_test").saveDocument({ issue: "WT-5", title: "T", content: "C", id: "nope" }),
+    ).rejects.toThrow(/could not get the document nope: .*Entity not found: Document/);
+    expect(graphql).toHaveLength(2);
+  });
+
+  // Defensive: Linear answers an unknown id with an error, as above, and not with a null document.
+  it("refuses to update a document that Linear sends as null", async () => {
     const { graphql } = stubRoutes([issueId, { data: { document: null } }]);
     await expect(
       createLinear("lin_api_test").saveDocument({ issue: "WT-5", title: "T", content: "C", id: "nope" }),
