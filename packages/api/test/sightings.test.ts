@@ -319,8 +319,8 @@ describe("sightings", () => {
     expect((await client.sightings.list()).map((s) => s.status)).toEqual(["open"]);
   });
 
-  // The test writes the store directly: the store has the issue closed, and the sighting stays open. The sync also
-  // keeps a sighting open for a waiting status with a close time.
+  // A sync of a closed status deletes the open sighting, so the test writes the store directly. A sync of a
+  // waiting status with a close time keeps the sighting open.
   for (const [name, closing] of [
     ["Canceled", { status: "Canceled", closedAt: null }],
     ["a close time", { status: "Scoping", closedAt: LATER_SYNC }],

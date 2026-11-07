@@ -465,8 +465,8 @@ describe("scope and dev", () => {
     expect(open).toEqual([expect.objectContaining({ id: other.watch.id })]);
   });
 
-  // The sync stores the new issue closed before a late link of the runner. The link stores the issue and skips
-  // the scoping start: a 409 rolls back the link, and the runner then links again with no end.
+  // The sync stores the new issue closed before the runner links it. The link files the extraction and starts no
+  // watch: a 409 would roll back the link, and the runner would link again with no end.
   it.each([
     ["Canceled", { status: "Canceled", closedAt: null }],
     ["a close time", { status: "Scoping", closedAt: "2026-10-02T00:00:00.000Z" }],
