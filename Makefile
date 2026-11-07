@@ -8,8 +8,12 @@
 # without it, a worktree takes over the containers of the primary checkout.
 # The test points ENV_FILE at a temp file.
 ENV_FILE ?= .env
-# The last line of a key wins, as with docker --env-file and compose.
-env_of = $(shell sed -n 's/^$(2)=//p' $(1) 2>/dev/null | tail -n 1)
+# $(call env_of,<file>,<key>) is the value of the key in the file, empty when the file or the key
+# is missing. The last line of a key wins, as with docker --env-file and compose. As with compose,
+# a line can start with export, can have spaces around =, and one pair of matching quotes around
+# the value is not part of the value. Inline comments, escapes and ${OTHER} are not parsed.
+env_of = $(shell sed -n -E 's/^(export[[:space:]]+)?$(2)[[:space:]]*=[[:space:]]*//p' '$(1)' 2>/dev/null | tail -n 1 | \
+	sed -E "s/^\"(.*)\"$$|^'(.*)'$$/\1\2/")
 env = $(call env_of,$(ENV_FILE),$(1))
 # make host-check reads the host service URLs from this file when the shell has none.
 # The test points HOST_ENV_FILE at a temp file.
@@ -100,7 +104,7 @@ URL_PORT := $(if $(findstring :,$(URL_HOST)),$(call digits,$(lastword $(subst :,
 nozero = $(if $(filter 0%,$(1)),$(if $(filter 0,$(1)),0,$(call nozero,$(patsubst 0%,%,$(1)))),$(1))
 nozeros = $(foreach w,$(1),$(call nozero,$(w)))
 ifneq ($(WORKTREE),)
-PRIMARY_PORT := $(call nozeros,$(or $(foreach w,$(shell sed -n 's/^WATCHTOWER_API_PORT=//p' '$(PRIMARY_ENV_FILE)' 2>/dev/null),$(call digits,$(w))),8100))
+PRIMARY_PORT := $(call nozeros,$(or $(foreach w,$(call env_of,$(PRIMARY_ENV_FILE),WATCHTOWER_API_PORT),$(call digits,$(w))),8100))
 NO_RUNNER_PORT := $(if $(and $(SET_PORT),$(URL_PORT)),,1)
 PRIMARY_RUNNER_PORT := $(if $(NO_RUNNER_PORT),,$(filter $(PRIMARY_PORT),$(call nozeros,$(URL_PORT))))
 endif

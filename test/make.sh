@@ -359,6 +359,30 @@ out=$(env -u WATCHTOWER_API_URL COMPOSE_PROJECT_NAME=primary WATCHTOWER_API_PORT
 check "the port of .env wins over the shell" '[ "$out" = "10100 http://localhost:10100" ]'
 out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE= print <<<'print: ; @echo $$WATCHTOWER_API_URL')
 check "the primary checkout keeps the API URL of the shell" '[ "$out" = "http://localhost:8100" ]'
+printf 'COMPOSE_PROJECT_NAME=wt-test\nWATCHTOWER_API_PORT="10100"\n' > "$tmp/quoted-env"
+out=$(env -u WATCHTOWER_API_URL make -s -f Makefile -f - ENV_FILE="$tmp/quoted-env" WORKTREE= print <<<'print: ; @echo $$WATCHTOWER_API_URL')
+check "in the primary checkout, a quoted .env port gives the API URL of the port" '[ "$out" = "http://localhost:10100" ]'
+
+# env_of reads a value as compose does: export, spaces around = and one pair of matching quotes.
+# env_value <name> <expected> <line>...: the lines are the file, and KEY has the expected value.
+env_value() {
+  name=$1 want=$2; shift 2
+  printf '%s\n' "$@" > "$tmp/env-of"
+  got=$(make -s -f Makefile -f - WORKTREE= print <<<'print: ; $(info [$(call env_of,$(ENV_OF),KEY)])@:' ENV_OF="$tmp/env-of")
+  check "env_of: $name" '[ "$got" = "[$want]" ]'
+}
+env_value "KEY=10100 is 10100" 10100 'KEY=10100'
+env_value "KEY=\"10100\" is 10100" 10100 'KEY="10100"'
+env_value "KEY='10100' is 10100" 10100 "KEY='10100'"
+env_value "export KEY=10100 is 10100" 10100 'export KEY=10100'
+env_value "KEY = 10100 is 10100" 10100 'KEY = 10100'
+env_value "export KEY = \"10100\" is 10100" 10100 'export KEY = "10100"'
+env_value "KEY=\"10100 without a closing quote is unchanged" '"10100' 'KEY="10100'
+env_value "quotes that do not match are unchanged" "'10100\"" "KEY='10100\""
+env_value "OTHERKEY and a comment of KEY do not match" '' 'OTHERKEY=1' '# KEY=1'
+env_value "two lines of KEY give the value of the last line" 2 'KEY=1' 'export KEY="2"'
+got=$(make -s -f Makefile -f - WORKTREE= print <<<'print: ; $(info [$(call env_of,$(ENV_OF),KEY)])@:' ENV_OF="$tmp/no-such-env")
+check "env_of: a missing file gives an empty value" '[ "$got" = "[]" ]'
 
 # The worktree check: a temp repo and a worktree of it, with the Makefile of this checkout.
 git init -q "$tmp/repo" && git -C "$tmp/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
@@ -385,9 +409,10 @@ check "a checkout with a .git file to a separate git dir is not a worktree" '[ "
 # The .env port is the port of the fake API, and the shell has the URL of a primary api.
 # WPORT= gives the worktree a .env without WATCHTOWER_API_PORT, WPORT=<port> a .env with that port.
 # The .env of the primary checkout is $tmp/primary-env, with the port 8100 unless PPORT is set.
+# PLINE=<line> gives the primary .env that line in place of the port line.
 w() {
   if [ -n "${WPORT-$port}" ]; then printf 'WATCHTOWER_API_PORT=%s\n' "${WPORT-$port}" > "$tmp/wt-env"; else : > "$tmp/wt-env"; fi
-  printf 'WATCHTOWER_API_PORT=%s\n' "${PPORT:-8100}" > "$tmp/primary-env"
+  printf '%s\n' "${PLINE:-WATCHTOWER_API_PORT=${PPORT:-8100}}" > "$tmp/primary-env"
   WATCHTOWER_API_URL=http://localhost:8100 make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" ENV_FILE="$tmp/wt-env" \
     PRIMARY_ENV_FILE="${PRIMARY_ENV:-$tmp/primary-env}" \
     WORKTREE=1 DOCKER="sh test/stub-docker.sh $tmp/docker" COMPOSE="sh $tmp/compose" RUNNER="sh test/stub-runner.sh $tmp" \
@@ -443,6 +468,11 @@ out=$(WPORT=8100 w runner 2>&1); rc=$?
 refused "runner in a worktree with the port of the primary api fails, names the port and starts no runner" "$primary"
 out=$(PPORT=$port w runner 2>&1); rc=$?
 refused "runner in a worktree with the port of the primary .env fails, names the port and starts no runner" "port $port is the port of the primary api"
+# The primary .env can quote the port or export it, as compose allows.
+out=$(PLINE="WATCHTOWER_API_PORT=\"$port\"" w runner 2>&1); rc=$?
+refused "runner in a worktree with a quoted port in the primary .env fails, names the port and starts no runner" "port $port is the port of the primary api"
+out=$(PLINE="export WATCHTOWER_API_PORT=$port" w runner 2>&1); rc=$?
+refused "runner in a worktree with an export port in the primary .env fails, names the port and starts no runner" "port $port is the port of the primary api"
 out=$(w runner WATCHTOWER_API_PORT=8100 2>&1); rc=$?
 refused "runner in a worktree with the primary port on the command line fails and starts no runner" "$primary"
 # A URL with userinfo or an IPv6 host on the command line: the port is after the last : of the host.
