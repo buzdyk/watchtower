@@ -88,9 +88,12 @@ describe("the merge check", () => {
   });
 
   it("holds each PR with the number of the test PR when the runner cannot read the target repo", async () => {
-    const { github, runner } = setup([watchRow()], { releaseTestPr: 9, repos: { watchtower: null, target: null } });
+    const { fake, github, runner } = setup([watchRow()], { releaseTestPr: 9, repos: { watchtower: null, target: null } });
     await runner.checkMergeVerdicts();
     expect(github.mergePr).not.toHaveBeenCalled();
+    // The PR can be of another repo: the reason does not say that it is the test PR.
+    const reason = "the runner cannot read the target repo, so it does not merge a PR with the number of the test PR #9 of release_test_pr (ADR 0027)";
+    expect(fake.watches.mergeVerdict).toHaveBeenCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: HEAD_SHA });
   });
 
   it("merges a PR with the number of the test PR in another repo", async () => {

@@ -69,10 +69,11 @@ export function createMergeCheck({
     // The hold of a failed merge is for an open PR. A closed PR gets the hold of the rule, also at the same head.
     if (pr.state !== "OPEN" || failedMerges.get(w.id)?.headSha !== pr.headSha) failedMerges.delete(w.id);
     const failed = failedMerges.get(w.id);
-    // The test PR of release_test_pr gets a hold, also when the rule gives merge (ADR 0027).
+    // The test PR of release_test_pr gets a hold, also when the rule gives merge (ADR 0027). Without the target repo,
+    // the PR can be of another repo: the reason does not say that it is the test PR.
     const verdict =
       testPr && isTestPrUrl(prUrl, testPr.pr, testPr.repo)
-        ? { decision: "hold" as const, reasons: [`PR #${testPr.pr} is the test PR of release_test_pr: the runner does not merge it (ADR 0027)`] }
+        ? { decision: "hold" as const, reasons: [testHold(testPr)] }
       : failed
         ? { decision: "hold" as const, reasons: [failed.reason] }
         : await ruleVerdict(w, prUrl, pr);
@@ -133,4 +134,11 @@ function sameVerdict(stored: InProgressWatch["mergeVerdict"], verdict: MergeVerd
     stored.reasons.length === verdict.reasons.length &&
     stored.reasons.every((reason, i) => reason === verdict.reasons[i])
   );
+}
+
+// The reason of the hold of the test PR (ADR 0027).
+function testHold({ pr, repo }: { pr: number; repo: string | null }): string {
+  return repo === null
+    ? `the runner cannot read the target repo, so it does not merge a PR with the number of the test PR #${pr} of release_test_pr (ADR 0027)`
+    : `PR #${pr} is the test PR of release_test_pr: the runner does not merge it (ADR 0027)`;
 }
