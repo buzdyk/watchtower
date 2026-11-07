@@ -333,9 +333,17 @@ real_git=$(command -v git)
 cat >"$tmp/gitbin/git" <<STUB
 #!/bin/sh
 case "\$1" in
-  # GIT_STUB_FETCH_LOG=<file>: each fetch writes a line in the file.
+  # GIT_STUB_FETCH_LOG=<file>: each fetch writes a line in the file. GIT_STUB_FETCH=fail writes
+  # a message on two lines to stderr and exits 1, =silent exits 1 with no message, =output
+  # writes a line to stderr and succeeds. GIT_STUB_HANG_FETCH=1 hangs, after the message of fail.
   fetch)
     [ -z "\${GIT_STUB_FETCH_LOG:-}" ] || echo fetch >>"\$GIT_STUB_FETCH_LOG"
+    case "\${GIT_STUB_FETCH:-}" in
+      fail) printf 'fatal: unable to access origin\\n  Could not resolve host\\n' >&2
+        [ -n "\${GIT_STUB_HANG_FETCH:-}" ] || exit 1 ;;
+      silent) exit 1 ;;
+      output) echo 'remote: fetch note' >&2; exit 0 ;;
+    esac
     [ -n "\${GIT_STUB_HANG_FETCH:-}" ] && exec sleep 30 ;;
   worktree) case " \${GIT_STUB_FAIL:-} " in *" \$2 "*) exit 1 ;; esac ;;
 esac
@@ -506,16 +514,46 @@ check "a failed run keeps a branch that it did not make" \
 start=$SECONDS
 out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_HANG_FETCH=1 WORKTREE_FETCH_TIMEOUT=1 mw NAME=slow 2>&1); rc=$?
 check "a fetch that hangs: a warning and the worktree, in less than 15 s" \
-  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/slow" ] && [[ $out == *"WARN: git fetch origin"* ]] && [ $((SECONDS - start)) -lt 15 ]'
+  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/slow" ] && [[ $out == *"WARN: git fetch origin took longer than 1 s; the script uses the refs that it has."* ]] && [ $((SECONDS - start)) -lt 15 ]'
+start=$SECONDS
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH=fail GIT_STUB_HANG_FETCH=1 WORKTREE_FETCH_TIMEOUT=1 mw NAME=slow-msg 2>&1); rc=$?
+check "a fetch that hangs after a message: the message in the WARN line, in less than 15 s" \
+  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/slow-msg" ] && [[ $out == *"WARN: git fetch origin took longer than 1 s (fatal: unable to access origin Could not resolve host); the script uses the refs that it has."* ]] && [ $((SECONDS - start)) -lt 15 ]'
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH=fail mw NAME=fetch-fail 2>&1); rc=$?
+check "a fetch that fails with a message: the reason on one WARN line, no raw git lines" \
+  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/fetch-fail" ] && [[ $out == *"WARN: git fetch origin failed (fatal: unable to access origin Could not resolve host); the script uses the refs that it has."* ]] && ! printf "%s\n" "$out" | grep -v "^WARN:" | grep -q "unable to access\|Could not resolve"'
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH=silent mw NAME=fetch-silent 2>&1); rc=$?
+check "a fetch that fails with no message: a WARN with no parentheses" \
+  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/fetch-silent" ] && [[ $out == *"WARN: git fetch origin failed; the script uses the refs that it has."* ]]'
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH=output mw NAME=fetch-output 2>&1); rc=$?
+check "a fetch that succeeds with output: the output, raw, and no WARN" \
+  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/fetch-output" ] && printf "%s\n" "$out" | grep -qx "remote: fetch note" && [[ $out != *WARN* ]]'
+rm -f "$tmp/fetches"
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" TMPDIR="$tmp/none" mw NAME=tmpdir 2>&1); rc=$?
+check "no TMPDIR: one git fetch, exit 0 and the worktree" \
+  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/tmpdir" ] && [ "$(cat "$tmp/fetches" 2>/dev/null)" = fetch ]'
+rm -f "$tmp/fetches"
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH=fail TMPDIR="$tmp/none" mw NAME=tmpdir-fail 2>&1); rc=$?
+check "no TMPDIR, a fetch that fails: exit 0, the worktree, a WARN with no parentheses" \
+  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/tmpdir-fail" ] && [[ $out == *"WARN: git fetch origin failed; the script uses the refs that it has."* ]]'
 
 # WORKTREE_SKIP_FETCH=1: the caller fetched. The script runs no fetch.
-out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" GIT_STUB_HANG_FETCH=1 WORKTREE_SKIP_FETCH=1 mw NAME=nofetch 2>&1); rc=$?
+# The stderr of the two runs goes to files: a fetch that succeeds with no output adds nothing to
+# stderr, also no empty line.
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" GIT_STUB_HANG_FETCH=1 WORKTREE_SKIP_FETCH=1 mw NAME=nofetch 2>"$tmp/nofetch.err"); rc=$?
 check "WORKTREE_SKIP_FETCH=1: no git fetch, no warning, and the worktree" \
-  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/nofetch" ] && [ ! -e "$tmp/fetches" ] && [[ $out != *WARN* ]]'
+  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/nofetch" ] && [ ! -e "$tmp/fetches" ] && ! grep -q WARN "$tmp/nofetch.err"'
 rm -f "$tmp/fetches"
-out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" mw NAME=withfetch 2>&1); rc=$?
-check "no WORKTREE_SKIP_FETCH: one git fetch" \
-  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/withfetch" ] && [ "$(cat "$tmp/fetches" 2>/dev/null)" = fetch ]'
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" mw NAME=withfetch 2>"$tmp/withfetch.err"); rc=$?
+check "no WORKTREE_SKIP_FETCH: one git fetch, and the fetch adds nothing to stderr" \
+  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/withfetch" ] && [ "$(cat "$tmp/fetches" 2>/dev/null)" = fetch ] &&
+   cmp -s <(sed s/withfetch/NAME/g "$tmp/withfetch.err") <(sed s/nofetch/NAME/g "$tmp/nofetch.err")'
+rm -f "$tmp/fetches"
+git clone -q "$repo" "$tmp/noorigin" 2>/dev/null
+git -C "$tmp/noorigin" remote remove origin
+out=$(cd "$tmp/noorigin" && PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" GIT_STUB_FETCH=fail make --no-print-directory worktree NAME=lone BASE=main 2>&1); rc=$?
+check "no remote origin: no git fetch, no warning, and the worktree" \
+  '[ $rc -eq 0 ] && [ -d "$tmp/noorigin/.worktrees/lone" ] && [ ! -e "$tmp/fetches" ] && [[ $out != *WARN* ]]'
 
 # A quote or a backtick in BRANCH does not go into the shell text of the recipe.
 out=$(cd "$repo" && NAME=quoted BRANCH='q"b`x' make --no-print-directory worktree 2>&1); rc=$?

@@ -86,8 +86,13 @@ directory with the name `none`.
 The script does each step only when its result is not there. Each step prints a line that
 starts with `ok` (no change) or `do` (a change). A second run changes nothing. A VM with a local
 registration (the file `.runner`) needs no token: `scripts/ci-runner/setup` with no argument
-starts the profile and makes sure that the service runs. When the VM is lost, run the script
-again with a new token. `config.sh --replace` replaces the old registration with the same name.
+starts the profile and makes sure that the service runs. A token always registers the runner
+again. When the VM has `.runner` or `.runner_migrated`, the script stops the service when it
+is installed, moves `.runner`, `.runner_migrated`, `.credentials`, `.credentials_migrated` and
+`.credentials_rsaparams` to the dir `.registration-backup`, registers the runner, and starts the
+service again. When the registration passes, the script deletes the backup.
+When the VM is lost, run the script again with a new token. `config.sh --replace` replaces the
+old registration with the same name.
 The resources are variables at the start of the script.
 
 To remove the runner, get a removal token: on Settings > Actions > Runners, open the runner and
@@ -95,6 +100,37 @@ select Remove. Run `scripts/ci-runner/remove <removal-token>`. It starts the pro
 does not run, stops the service, removes the registration and the LaunchDaemon, and deletes the
 profile `ci` with its container data. When no profile exists, the script cannot remove the
 registration: a line that starts with `you` tells you to remove the runner on the page by hand.
+
+### The runner registration was deleted
+
+GitHub deletes a self-hosted runner that does not connect for 14 days. The runner then stays
+offline, the jobs stay in the queue, and the log of the service in the VM shows the line below.
+To see the log, run this command on the Mac mini:
+`(cd / && colima ssh --profile ci -- sudo journalctl -u 'actions.runner.*')`. `colima ssh`
+changes to the current dir of the Mac in the VM, and fails when that dir is not in the VM. The
+VM has no mounts, so the command runs from `/`.
+
+```
+The runner registration has been deleted from the server, please re-configure.
+```
+
+To recover:
+
+1. Get a new registration token (step 1 of the setup).
+2. Run `scripts/ci-runner/setup <registration-token>`. The script prints
+   `do  register the runner <name> again`, moves the old local registration to a backup,
+   registers the runner with the same name and starts the service.
+3. Check: the runner is Idle on Settings > Actions > Runners.
+
+When `config.sh` fails, for example with an expired token, the script puts the old local
+registration back, starts the service again, and exits with an error. Get a new token and run
+the script again.
+
+When a run stops before the end of `config.sh` (for example Ctrl-C, or a lost `colima ssh`),
+the old registration stays in `/opt/actions-runner/.registration-backup`. The next run uses it
+as the local registration. With a token, the script registers the runner again and deletes the
+backup. With no token, the script puts the files back and starts the service when the backup has
+`.runner` and the VM has no `.runner_migrated`. Otherwise it asks for a token.
 
 ### The manual steps
 
@@ -109,11 +145,14 @@ The script does these steps. Use them as a reference, or when the script fails.
    `colima`. `AbandonProcessGroup` keeps the VM running after `colima start` exits.
    Load it: `sudo launchctl bootstrap system <plist>`.
 3. In the VM (`colima ssh --profile ci`), make the dir of the runner:
-   `sudo install -d -o $USER /opt/actions-runner`. Download the runner for `linux-arm64` to it.
+   `sudo install -d -o $USER /opt/actions-runner`. When the VM has a local registration, first
+   run `sudo ./svc.sh stop` in that dir. Download the runner for `linux-arm64` to it.
    Check its SHA-256 with the value on the release page. Run `sudo ./bin/installdependencies.sh`.
 4. Register the runner: `./config.sh --unattended --replace --url
    https://github.com/buzdyk/watchtower --token <token> --labels self-hosted,linux,arm64
-   --name <name>`.
+   --name <name>`. When the VM has a local registration, first move each of `.runner`,
+   `.runner_migrated`, `.credentials`, `.credentials_migrated` and `.credentials_rsaparams` that
+   exists to a backup dir. When `config.sh` fails, move them back and run `sudo ./svc.sh start`.
 5. Add the VM user to the group `docker`: `sudo usermod -aG docker $USER`.
 6. Install and start the service: `sudo ./svc.sh install $USER`, then `sudo ./svc.sh start`.
 7. Install a weekly systemd timer that runs `docker system prune -af --filter until=168h`. The

@@ -13,6 +13,10 @@
 #   WORKTREE_SKIP_FETCH=1    no git fetch origin: the caller fetched.
 #   WORKTREE_FETCH_TIMEOUT   the seconds that git fetch can take. Default: 60.
 #
+# When git fetch origin fails or takes too long, the script warns on one line with git's reason
+# and uses the refs that it has. With no temp file, e.g. TMPDIR is missing, the WARN line has no
+# reason.
+#
 # The install: scripts/install-deps, in the dir of this script. It holds the install lock of the
 # pnpm store. Each filesystem has its own store and lock. See its header.
 #
@@ -159,8 +163,34 @@ trap undo EXIT
 
 if [[ "${WORKTREE_SKIP_FETCH:-}" != 1 ]] && git remote get-url origin >/dev/null 2>&1; then
   # No password prompt, and a time limit: a fetch that waits must not stop the runner.
-  GIT_TERMINAL_PROMPT=0 timeout "${WORKTREE_FETCH_TIMEOUT:-60}" git fetch --quiet origin ||
-    echo "WARN: git fetch origin failed or took too long; the script uses the refs that it has." >&2
+  # The output goes to a file, not to $(...): a child of git that the timeout does not kill,
+  # e.g. ssh, can keep a pipe open after the limit.
+  # The fetch is best effort: with no temp file, e.g. TMPDIR is missing, git writes to stderr
+  # and the WARN line has no reason. Only the `if` path reads $fetch_log.
+  fetch_rc=0
+  fetch_out=
+  if fetch_log=$(mktemp 2>/dev/null); then
+    GIT_TERMINAL_PROMPT=0 timeout "${WORKTREE_FETCH_TIMEOUT:-60}" git fetch --quiet origin >"$fetch_log" 2>&1 ||
+      fetch_rc=$?
+    fetch_out=$(<"$fetch_log")
+    rm -f "$fetch_log"
+  else
+    GIT_TERMINAL_PROMPT=0 timeout "${WORKTREE_FETCH_TIMEOUT:-60}" git fetch --quiet origin >&2 ||
+      fetch_rc=$?
+  fi
+  if [[ $fetch_rc -eq 0 ]]; then
+    [[ -z "$fetch_out" ]] || printf '%s\n' "$fetch_out" >&2
+  else
+    reason=$(printf '%s' "$fetch_out" | tr -s '[:space:]' ' ')
+    reason="${reason# }"
+    reason="${reason% }"
+    # One line: a reader of only the WARN lines still sees the reason of git.
+    if [[ $fetch_rc -eq 124 ]]; then
+      echo "WARN: git fetch origin took longer than ${WORKTREE_FETCH_TIMEOUT:-60} s${reason:+ ($reason)}; the script uses the refs that it has." >&2
+    else
+      echo "WARN: git fetch origin failed${reason:+ ($reason)}; the script uses the refs that it has." >&2
+    fi
+  fi
 fi
 
 if git show-ref --verify --quiet "refs/heads/$BRANCH"; then

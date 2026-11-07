@@ -342,6 +342,12 @@ check "stop removes the pid file and the runner" '[ ! -e "$tmp/runner.pid" ] && 
 
 out=$(m status 2>/dev/null)
 check "status without a runner says not running" '[[ $out == *"runner: not running"* ]]'
+# A reused pid (WT-521): the stand-in started after the write of the pid file.
+standin; echo "$q" > "$tmp/runner.pid"; touch -d "@$(( $(date +%s) - 60 ))" "$tmp/runner.pid"
+out=$(m status 2>/dev/null)
+check "status with the pid of a process that started after the write of the pid file: no pid file line" \
+  '[[ $out != *"runner: $q (pid file)"* && $out == *"runner: not running"* ]] && intact'
+pkill -KILL -s "$q"; rm -f "$tmp/runner.pid"
 
 # The fake compose records whether the runner still runs when compose starts.
 printf '#!/bin/sh\nif [ -e "%s/runner.pid" ]; then echo "compose with runner"; else echo "compose without runner"; fi >> "%s/calls"\n' "$tmp" "$tmp" > "$tmp/compose"
@@ -741,6 +747,22 @@ check "the supervisor of a worktree gets WORKTREE_RUNNER=1 and no state of make 
 out=$(WORKTREE_RUNNER=1 w up 2>&1)
 check "make up with the env of a worktree supervisor keeps a runner alive" 'alive "$(cat "$tmp/runner.pid")" && [ "$(stubs)" -eq 1 ]'
 m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
+# A reused pid (WT-521): the stand-in is alive, and its session has no "cli.ts supervise" process.
+standin; echo "$q" > "$tmp/supervisor.pid"
+out=$(m status 2>/dev/null)
+check "status with the pid of a process whose session has no supervisor: no pid file line" \
+  '[[ $out != *"supervisor: $q (pid file)"* && $out == *"supervisor: not running"* ]] && intact'
+out=$(m COMPOSE=true up)
+check "up with the pid of a process whose session has no supervisor: starts a supervisor, the process stays" \
+  '[[ $out != *"supervisor: $q runs, not restarted"* ]] && intact && [ "$(cat "$tmp/supervisor.pid")" != "$q" ] && [ "$(sups)" -eq 1 ]'
+m COMPOSE=true down >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"
+for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
+echo "$q" > "$tmp/supervisor.pid"
+out=$(m supervisor)
+check "supervisor with the pid of a process whose session has no supervisor: no stop of it, one new supervisor" \
+  '[[ $out != *"supervisor: stopping $q"* ]] && intact && [ "$(cat "$tmp/supervisor.pid")" != "$q" ] && [ "$(sups)" -eq 1 ]'
+pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
+pkill -KILL -s "$q"; rm -f "$tmp/supervisor.pid"
 
 # Make exports each variable of its command line to its commands. The runner and the supervisor get none
 # of them, also not one that the Makefile does not read (FOO), and no MAKE_ name of the state of make.

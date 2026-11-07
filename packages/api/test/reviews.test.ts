@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { runs } from "../src/db/schema.ts";
+import { asc, max } from "drizzle-orm";
+import { findingAnswers, runs, wakeups } from "../src/db/schema.ts";
 import { agentRun, answerInput, findingInput, reviewInput, setup } from "./helpers.ts";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 // The author opened the PR in its run and ended. The reviewer is a run of kind review in the same watch.
 // No route starts a review run yet, so the test writes it to the store.
@@ -391,8 +396,6 @@ describe("verdicts and close", () => {
     expect(await answered()).toHaveLength(1);
   });
 
-  // The times of the store are in milliseconds. The wait puts the new answer in a later millisecond than the first
-  // wakeup, as the time of a later request is.
   it("wakes the reviewer again when another run answers a new finding after the first wakeup", async () => {
     const { call, review, reviewer, author } = await withReview();
     const answered = async () => (await call("GET", "/wakeups")).body.filter((w: { reason: string }) => w.reason === "review-answered");
@@ -401,11 +404,45 @@ describe("verdicts and close", () => {
     expect(await answered()).toHaveLength(1);
 
     const n2 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N2"))).body;
-    await new Promise((resolve) => setTimeout(resolve, 5));
     await call("POST", `/findings/${n2.id}/answers`, answerInput(author.id));
     expect(await answered()).toEqual([
       expect.objectContaining({ runId: reviewer.id, refId: review.id }),
       expect.objectContaining({ runId: reviewer.id, refId: review.id }),
+    ]);
+  });
+
+  // The answer of the second wakeup has the same millisecond as the first wakeup. Its seq is higher, so it counts.
+  it("wakes the reviewer again on an answer in the same millisecond as the first wakeup", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-07T10:00:00.000Z"));
+    const { call, review, author, db } = await withReview();
+    const b1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
+    await call("POST", `/findings/${b1.id}/answers`, answerInput(author.id));
+    const n2 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N2"))).body;
+    await call("POST", `/findings/${n2.id}/answers`, answerInput(author.id));
+
+    const sent = await db
+      .select({ createdAt: wakeups.createdAt, answerSeq: wakeups.answerSeq })
+      .from(wakeups)
+      .orderBy(asc(wakeups.seq));
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.createdAt).toBe(sent[0]!.createdAt);
+    expect(sent[1]!.answerSeq).toBeGreaterThan(sent[0]!.answerSeq!);
+  });
+
+  it("keeps the highest answer seq of the review on a review-answered wakeup, and null on the other wakeups", async () => {
+    const { call, review, reviewer, author, db } = await withReview();
+    const b1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).body;
+    const n1 = (await call("POST", `/reviews/${review.id}/findings`, findingInput("N1"))).body;
+    await call("POST", `/findings/${b1.id}/answers`, answerInput(author.id));
+    await call("POST", `/findings/${b1.id}/answers`, answerInput(author.id));
+    await call("POST", `/findings/${n1.id}/answers`, answerInput(author.id));
+    await call("POST", `/findings/${b1.id}/verdicts`, verdict("disputed", reviewer.id));
+
+    const [highest] = await db.select({ seq: max(findingAnswers.seq) }).from(findingAnswers);
+    expect(await db.select({ reason: wakeups.reason, answerSeq: wakeups.answerSeq }).from(wakeups).orderBy(asc(wakeups.seq))).toEqual([
+      { reason: "review-answered", answerSeq: highest!.seq },
+      { reason: "review-disputed", answerSeq: null },
     ]);
   });
 });

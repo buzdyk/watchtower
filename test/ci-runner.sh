@@ -7,11 +7,13 @@
 #   sshfail        each colima ssh fails with 255.
 #   sshflaky       each colima ssh fails with 255, but "colima ssh -- true" passes.
 #   depsfail       the next installdependencies.sh fails, one time.
+#   configfail     the next config.sh --unattended fails, one time.
 #   realdl         the download runs its real body, with the stub curl of $tmp/vmbin.
 #   vm/<path>      the files of the VM. "test -f", "test -x" and the "sh -c" file probe look here.
 #   groups         the groups of the VM user.
 #   active/<unit>  the systemd units that run.
-#   github/<name>  the registrations on GitHub. They stay when the VM goes.
+#   github/<name>  the registrations on GitHub. They stay when the VM goes. Delete one to mark
+#                  the registration as deleted by GitHub, with .runner still in the VM.
 # The stub launchctl keeps the loaded LaunchDaemons in $STATE/loaded/<label>.
 # The stub sudo writes "sudo <command>" to $STATE/calls and runs the command, but not chown.
 set -u
@@ -68,13 +70,21 @@ ssh)
       case "$*" in
       "sudo ./bin/installdependencies.sh")
         if [ -e "$s/depsfail" ]; then rm "$s/depsfail"; echo "installdependencies fails" >&2; exit 1; fi ;;
-      "./config.sh --unattended"*)
+      "./config.sh --unattended"*) # Like the real one: it fails when the VM has a local registration.
+        if [ -e "$s/configfail" ]; then rm "$s/configfail"; echo "Http response code: NotFound" >&2; exit 1; fi
         all="$*"; name=${all##*--name }; mkdir -p "$s/github"
+        if [ -e "$d/.runner" ] || [ -e "$d/.runner_migrated" ]; then
+          echo "Cannot configure the runner because it is already configured" >&2; exit 1
+        fi
         if [ -e "$s/github/$name" ] && [[ " $* " != *" --replace "* ]]; then
           echo "A runner exists with the same name" >&2; exit 1
         fi
-        touch "$s/github/$name"; echo "$name" >"$d/.runner" ;;
-      "./config.sh remove"*) rm -f "$s/github/$(cat "$d/.runner")" "$d/.runner" ;;
+        touch "$s/github/$name" "$d/.credentials" "$d/.credentials_rsaparams"; echo "$name" >"$d/.runner" ;;
+      "rm -"*|"sh -c "*) (cd "$d" && "$@") ;; # rm, and the move of the registration files.
+      "./config.sh remove"*)
+        # Like the real one: it reads .runner only, and fails without it.
+        [ -f "$d/.runner" ] || { echo "Not configured" >&2; exit 1; }
+        rm -f "$s/github/$(cat "$d/.runner")" "$d/.runner" ;;
       "sudo ./svc.sh install"*) echo actions.runner.svc >"$d/.service" ;;
       "sudo ./svc.sh uninstall") rm -f "$d/.service" ;;
       "sudo ./svc.sh start") touch "$s/active/actions.runner.svc" ;;
@@ -220,9 +230,115 @@ check "setup, cleanup: a changed unit file is written again and systemd reloads 
   '[ $rc -eq 0 ] && grep -qx "ExecStart=/usr/bin/docker system prune -af --filter until=168h" "$unit" &&
    in_order "sudo systemctl daemon-reload" "sudo systemctl enable --now docker-prune.timer"'
 
+# GitHub deleted the registration (14 days offline). The VM keeps .runner and .credentials*.
+rd="$STATE/vm/opt/actions-runner"
+rm "$STATE/github/mini"
+check "setup, before the run again: .runner and .credentials* in the VM, no registration on GitHub" \
+  '[ -f "$rd/.runner" ] && [ -f "$rd/.credentials" ] && [ -f "$rd/.credentials_rsaparams" ] && [ ! -e "$STATE/github/mini" ] &&
+   [ -e "$STATE/active/actions.runner.svc" ]'
 run setup tok3
-check "setup, local registration and a token: says that the token is not used" \
-  '[ $rc -eq 0 ] && [[ $out == *"local registration of the runner: the token is not used"* ]] && ! called "config.sh"'
+check "setup, local registration and a token: exits 0 and registers again" \
+  '[ $rc -eq 0 ] && [[ $out == *"do  register the runner mini again"* ]]'
+check "setup, local registration and a token: stops the service, moves the five files to the backup, then config.sh" \
+  'in_order "sudo ./svc.sh stop" ".registration-backup .runner .runner_migrated .credentials .credentials_migrated .credentials_rsaparams" "./config.sh --unattended"'
+check "setup, local registration and a token: config.sh gets --replace and the new token" \
+  'called "./config.sh --unattended --replace --url https://github.com/buzdyk/watchtower --token tok3 --labels self-hosted,linux,arm64 --name mini"'
+check "setup, local registration and a token: the registration is on GitHub and the service runs" \
+  '[ -e "$STATE/github/mini" ] && [ -e "$STATE/active/actions.runner.svc" ] && in_order "./config.sh --unattended" "sudo ./svc.sh start"'
+check "setup, local registration and a token: config.sh passes, the backup is deleted" \
+  'in_order "./config.sh --unattended" "rm -rf .registration-backup" && [ ! -e "$rd/.registration-backup" ]'
+check "setup, local registration and a token: no download" '! called "sudo install" && ! called "installdependencies"'
+run setup
+check "setup, second run with no token after the registration again: changes nothing" \
+  '[ $rc -eq 0 ] && ! grep -q "^do" <<<"$out" && ! called "config.sh"'
+check "setup, local registration and no token: says ok, no config.sh" \
+  '[[ $out == *"ok  the VM has a local registration of the runner"* ]] && ! called "config.sh"'
+
+rm "$STATE/active/actions.runner.svc"
+run setup tok4
+check "setup, local registration, a token and the service stopped: stops it, registers, starts it" \
+  '[ $rc -eq 0 ] && in_order "sudo ./svc.sh stop" ".registration-backup .runner" "--token tok4" "sudo ./svc.sh start"'
+
+# The runner writes .runner_migrated and .credentials_migrated next to .runner and .credentials.
+# config.sh does not configure over .runner_migrated. The service reads .runner only.
+cp "$rd/.runner" "$rd/.runner_migrated" && cp "$rd/.credentials" "$rd/.credentials_migrated"
+rm "$STATE/github/mini"
+run setup tok5
+check "setup, .runner_migrated and a token: registers again and deletes the migrated files" \
+  '[ $rc -eq 0 ] && [ -e "$STATE/github/mini" ] && [ -e "$STATE/active/actions.runner.svc" ] &&
+   [ ! -e "$rd/.runner_migrated" ] && [ ! -e "$rd/.credentials_migrated" ]'
+mv "$rd/.runner" "$rd/.runner_migrated" && mv "$rd/.credentials" "$rd/.credentials_migrated"
+run setup
+check "setup, only .runner_migrated and no token: no local registration, fails with the token page" \
+  '[ $rc -ne 0 ] && [[ $out != *"ok  the VM has a local registration"* ]] && [[ $out == *"$token_page"* ]] &&
+   ! called "config.sh" && ! called "launchctl bootstrap"'
+run setup tok6
+check "setup, only .runner_migrated and a token: registers again and deletes the migrated files" \
+  '[ $rc -eq 0 ] && [[ $out == *"do  register the runner mini again"* ]] && [ -f "$rd/.runner" ] &&
+   [ ! -e "$rd/.runner_migrated" ] && [ ! -e "$rd/.credentials_migrated" ]'
+
+# A new version of the runner, a token, and the download fails: the service runs again.
+touch "$STATE/depsfail"
+RUNNER_VERSION=2.339.0 run setup tokdl
+check "setup, local registration, a token and the download fails: exits non-zero, keeps the registration, the service runs" \
+  '[ $rc -ne 0 ] && [[ $out == *"the install of the runner 2.339.0 fails"* ]] && [ -f "$rd/.runner" ] &&
+   [ -e "$STATE/active/actions.runner.svc" ] && ! called "config.sh --unattended"'
+
+# A new version of the runner and a token: the service stops before the download.
+RUNNER_VERSION=2.339.0 run setup tokv
+check "setup, a new runner version and a token: stops the service, downloads, registers again, starts it" \
+  '[ $rc -eq 0 ] && in_order "sudo ./svc.sh stop" "sudo install" ".registration-backup .runner" "--token tokv" "sudo ./svc.sh start"'
+
+# A bad or expired token: config.sh fails after the move of the local registration.
+touch "$STATE/configfail"
+run setup tokbad
+check "setup, local registration and config.sh fails: exits non-zero, puts the registration back, the service runs" \
+  '[ $rc -ne 0 ] && [[ $out == *"config.sh fails"* ]] && [ -f "$rd/.runner" ] && [ -f "$rd/.credentials" ] &&
+   [ ! -e "$rd/.registration-backup" ] && [ -e "$STATE/active/actions.runner.svc" ] &&
+   in_order "./config.sh --unattended" "sudo ./svc.sh start"'
+run setup toknew
+check "setup after a failed config.sh, a new token: registers the runner again and starts the service" \
+  '[ $rc -eq 0 ] && [[ $out == *"do  register the runner mini again"* ]] && [ -f "$rd/.runner" ] &&
+   [ ! -e "$rd/.registration-backup" ] && [ -e "$STATE/github/mini" ] && [ -e "$STATE/active/actions.runner.svc" ]'
+
+# A run stopped between the move to the backup and the end of config.sh (Ctrl-C, or a lost
+# colima ssh): the registration is only in the backup, and the service is stopped.
+interrupt() {
+  mkdir "$rd/.registration-backup" && mv "$rd/.runner" "$rd/.credentials" "$rd/.credentials_rsaparams" "$rd/.registration-backup/" &&
+    rm "$STATE/active/actions.runner.svc"
+}
+interrupt
+touch "$STATE/configfail"
+run setup tokbad2
+check "setup, registration only in the backup and config.sh fails: puts the registration back, the service runs" \
+  '[ $rc -ne 0 ] && [ -f "$rd/.runner" ] && [ -f "$rd/.credentials" ] && [ ! -e "$rd/.registration-backup" ] &&
+   [ -e "$STATE/active/actions.runner.svc" ]'
+interrupt
+run setup tokgood
+check "setup, registration only in the backup and a good token: registers again and deletes the backup" \
+  '[ $rc -eq 0 ] && [[ $out == *"do  register the runner mini again"* ]] && [ -f "$rd/.runner" ] &&
+   [ ! -e "$rd/.registration-backup" ] && [ -e "$STATE/active/actions.runner.svc" ] && called "--token tokgood"'
+interrupt
+run setup
+check "setup, registration only in the backup and no token: puts it back and starts the service, no config.sh" \
+  '[ $rc -eq 0 ] && [[ $out == *"do  put the local registration back"* ]] && [ -f "$rd/.runner" ] &&
+   [ -f "$rd/.credentials" ] && [ ! -e "$rd/.registration-backup" ] && [ -e "$STATE/active/actions.runner.svc" ] &&
+   ! called "config.sh"'
+interrupt
+touch "$STATE/depsfail"
+RUNNER_VERSION=2.340.0 run setup tokdl2
+check "setup, registration only in the backup, a token and the download fails: puts the registration back, the service runs" \
+  '[ $rc -ne 0 ] && [[ $out == *"the install of the runner 2.340.0 fails"* ]] && [ -f "$rd/.runner" ] &&
+   [ -f "$rd/.credentials" ] && [ ! -e "$rd/.registration-backup" ] && [ -e "$STATE/active/actions.runner.svc" ] &&
+   ! called "config.sh"'
+# A restore that stopped: .runner is back, .credentials and .credentials_rsaparams are only in the backup.
+interrupt
+mv "$rd/.registration-backup/.runner" "$rd/"
+touch "$STATE/configfail"
+run setup tokbad3
+check "setup, a restore that stopped, a token and config.sh fails: keeps the files of the old backup" \
+  '[ $rc -ne 0 ] && [ -f "$rd/.runner" ] && [ -f "$rd/.credentials" ] && [ -f "$rd/.credentials_rsaparams" ] &&
+   [ ! -e "$rd/.registration-backup" ] && [ -e "$STATE/active/actions.runner.svc" ]'
 
 # The VM is lost: the profile runs again with an empty VM. GitHub keeps the registration.
 rm -rf "$STATE/vm" "$STATE/active" "$STATE/groups"
@@ -250,6 +366,14 @@ rm -f "$STATE/running"
 run remove rtok
 check "remove with the profile stopped: starts it, removes the runner, then deletes the profile" \
   '[ $rc -eq 0 ] && in_order "colima start --profile ci" "./config.sh remove --token rtok" "colima delete"'
+
+# remove with only .runner_migrated: config.sh remove reads .runner only, so it does not run.
+reset
+run setup tok
+mv "$STATE/vm/opt/actions-runner/.runner" "$STATE/vm/opt/actions-runner/.runner_migrated"
+run remove rtok
+check "remove with only .runner_migrated: no config.sh remove, deletes the profile" \
+  '[ $rc -eq 0 ] && ! called "config.sh remove" && called "colima delete"'
 
 # No profile.
 reset
