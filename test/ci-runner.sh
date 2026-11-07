@@ -234,7 +234,6 @@ rm "$STATE/github/mini"
 check "setup, before the run again: .runner and .credentials* in the VM, no registration on GitHub" \
   '[ -f "$rd/.runner" ] && [ -f "$rd/.credentials" ] && [ -f "$rd/.credentials_rsaparams" ] && [ ! -e "$STATE/github/mini" ] &&
    [ -e "$STATE/active/actions.runner.svc" ]'
-# The stub config.sh fails when .runner is still in the VM, like the real one.
 run setup tok3
 check "setup, local registration and a token: exits 0 and registers again" \
   '[ $rc -eq 0 ] && [[ $out == *"do  register the runner mini again"* ]]'
@@ -249,7 +248,7 @@ run setup
 check "setup, second run with no token after the registration again: changes nothing" \
   '[ $rc -eq 0 ] && ! grep -q "^do" <<<"$out" && ! called "config.sh"'
 check "setup, local registration and no token: says ok, no config.sh" \
-  '[[ $out == *"ok  the VM has a local registration of the runner"* ]]'
+  '[[ $out == *"ok  the VM has a local registration of the runner"* ]] && ! called "config.sh"'
 
 rm "$STATE/active/actions.runner.svc"
 run setup tok4
