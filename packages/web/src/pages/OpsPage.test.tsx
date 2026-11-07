@@ -18,7 +18,7 @@ const op = (overrides: Partial<Run>): Run =>
 
 const ops = (overrides: Partial<OpsState> = {}): OpsState => ({
   supervisor: { pid: 42, reportedAt: ago(30_000) },
-  last: { runner: null, pull: null, up: null },
+  last: { runner: null, pull: null, up: null, release: null },
   ...overrides,
 });
 
@@ -90,38 +90,38 @@ describe("ops page", () => {
   });
 
   it.each(["queued", "running", "waiting", "interrupted"] as const)("disables all buttons while an op is %s", async (status) => {
-    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status }), up: null } }) }), "/ops");
+    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status }), up: null, release: null } }) }), "/ops");
     for (const button of await buttons()) expect(button).toBeDisabled();
   });
 
   it.each(["done", "failed"] as const)("enables all buttons when the last op is %s", async (status) => {
-    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status }), up: null } }) }), "/ops");
+    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status }), up: null, release: null } }) }), "/ops");
     for (const button of await buttons()) expect(button).toBeEnabled();
   });
 
   it("disables the button of the follow-up when the supervisor has no report", async () => {
-    renderApp(fakeClient({ ops: async () => ops({ supervisor: null, last: { runner: null, pull: op({ opsFollowUp: "up" }), up: null } }) }), "/ops");
+    renderApp(fakeClient({ ops: async () => ops({ supervisor: null, last: { runner: null, pull: op({ opsFollowUp: "up" }), up: null, release: null } }) }), "/ops");
     await buttons();
     expect(within(card("Pull main")).getByRole("button", { name: "Follow-up: Docker up" })).toBeDisabled();
   });
 
   it("loads again on a change of the runs, and enables the buttons when the op ends", async () => {
-    let state = ops({ last: { runner: null, pull: op({ status: "running" }), up: null } });
+    let state = ops({ last: { runner: null, pull: op({ status: "running" }), up: null, release: null } });
     renderApp(fakeClient({ ops: async () => state }), "/ops");
     for (const button of await buttons()) expect(button).toBeDisabled();
-    state = ops({ last: { runner: null, pull: op({ status: "done" }), up: null } });
+    state = ops({ last: { runner: null, pull: op({ status: "done" }), up: null, release: null } });
     await act(async () => changes.change("runs"));
     expect(await within(card("Docker up")).findByRole("button", { name: "Docker up" })).toBeEnabled();
   });
 
   it("disables all buttons while an op is active, and shows its status", async () => {
-    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "running" }), up: null } }) }), "/ops");
+    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "running" }), up: null, release: null } }) }), "/ops");
     for (const button of await buttons()) expect(button).toBeDisabled();
     expect(within(card("Pull main")).getByText("running")).toHaveClass("badge-running");
   });
 
   it("shows the status, the summary and a link to the watch of the last op", async () => {
-    renderApp(fakeClient({ ops: async () => ops({ last: { runner: op({ opsAction: "runner", summary: "The runner restarted." }), pull: null, up: null } }) }), "/ops");
+    renderApp(fakeClient({ ops: async () => ops({ last: { runner: op({ opsAction: "runner", summary: "The runner restarted." }), pull: null, up: null, release: null } }) }), "/ops");
     await buttons();
     const runner = card("Restart the runner");
     expect(within(runner).getByText("done")).toHaveClass("badge-done");
@@ -132,7 +132,7 @@ describe("ops page", () => {
 
   it("keeps the paragraphs of the summary", async () => {
     const summary = "The runner restarted.\n\nThe runner reports again.";
-    renderApp(fakeClient({ ops: async () => ops({ last: { runner: op({ opsAction: "runner", summary }), pull: null, up: null } }) }), "/ops");
+    renderApp(fakeClient({ ops: async () => ops({ last: { runner: op({ opsAction: "runner", summary }), pull: null, up: null, release: null } }) }), "/ops");
     await buttons();
     // jsdom applies no CSS: the class holds the white-space rule that keeps the paragraphs.
     const text = within(card("Restart the runner")).getByText((_, el) => el?.textContent === summary && el.tagName === "P");
@@ -141,7 +141,7 @@ describe("ops page", () => {
 
   it("shows the error of a failed op once when the summary is the error", async () => {
     const error = "git pull failed: the branch diverged.";
-    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "failed", summary: error, error }), up: null } }) }), "/ops");
+    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "failed", summary: error, error }), up: null, release: null } }) }), "/ops");
     await buttons();
     expect(within(card("Pull main")).getAllByText(error)).toHaveLength(1);
     expect(within(card("Pull main")).getByText(error)).toHaveClass("run-error");
@@ -149,7 +149,7 @@ describe("ops page", () => {
 
   it("shows the reason of an interrupted op once, as the reason, when the summary is the reason", async () => {
     const error = "The supervisor stopped.";
-    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "interrupted", summary: error, error }), up: null } }) }), "/ops");
+    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "interrupted", summary: error, error }), up: null, release: null } }) }), "/ops");
     await buttons();
     expect(within(card("Pull main")).getAllByText(error)).toHaveLength(1);
     expect(within(card("Pull main")).getByText(error)).toHaveClass("run-reason");
@@ -158,7 +158,7 @@ describe("ops page", () => {
   it("names the follow-up of the last op, and its button starts that action", async () => {
     const user = userEvent.setup();
     const client = fakeClient({
-      ops: async () => ops({ last: { runner: null, pull: op({ summary: "Pulled 3 commits.", opsFollowUp: "up" }), up: null } }),
+      ops: async () => ops({ last: { runner: null, pull: op({ summary: "Pulled 3 commits.", opsFollowUp: "up" }), up: null, release: null } }),
       startOps: async () => ({ started: true, run: op({ id: "op2", opsAction: "up", status: "queued" }) }),
     });
     renderApp(client, "/ops");
@@ -172,7 +172,7 @@ describe("ops page", () => {
   it("does not name the follow-up when an op of the follow-up started after the last op", async () => {
     const pull = op({ opsFollowUp: "up", createdAt: "2026-10-20T10:00:00.000Z" });
     const up = op({ id: "op2", opsAction: "up", createdAt: "2026-10-20T10:05:00.000Z" });
-    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull, up } }) }), "/ops");
+    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull, up, release: null } }) }), "/ops");
     await buttons();
     expect(within(card("Pull main")).queryByText("Follow-up: Docker up.")).not.toBeInTheDocument();
     expect(within(card("Pull main")).queryByRole("button", { name: "Follow-up: Docker up" })).not.toBeInTheDocument();
@@ -207,7 +207,7 @@ describe("ops page", () => {
     renderApp(client, "/ops");
     await user.click((await buttons())[0]!);
     expect(await within(page()).findByText("Restart the runner started.")).toHaveAttribute("role", "status");
-    state = ops({ last: { runner: op({ opsAction: "runner", status: "done" }), pull: null, up: null } });
+    state = ops({ last: { runner: op({ opsAction: "runner", status: "done" }), pull: null, up: null, release: null } });
     await act(async () => changes.change("runs"));
     expect(await within(card("Restart the runner")).findByText("done")).toBeInTheDocument();
     await user.click((await buttons())[0]!);
@@ -254,12 +254,12 @@ describe("ops page", () => {
 
   it("removes the error of a failed start when a load shows an op of that action made after the press", async () => {
     const user = userEvent.setup();
-    let state = ops({ last: { runner: op({ opsAction: "runner", createdAt: ago(60_000) }), pull: null, up: null } });
+    let state = ops({ last: { runner: op({ opsAction: "runner", createdAt: ago(60_000) }), pull: null, up: null, release: null } });
     renderApp(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), "/ops");
     const [runner] = await buttons();
     await user.click(runner!);
     expect(await within(page()).findByRole("alert")).toHaveTextContent("Could not start the op: network down");
-    state = ops({ last: { runner: op({ id: "op2", opsAction: "runner", status: "running", createdAt: new Date(Date.now() + 1_000).toISOString() }), pull: null, up: null } });
+    state = ops({ last: { runner: op({ id: "op2", opsAction: "runner", status: "running", createdAt: new Date(Date.now() + 1_000).toISOString() }), pull: null, up: null, release: null } });
     await act(async () => changes.change("runs"));
     expect(await within(card("Restart the runner")).findByText("running")).toBeInTheDocument();
     expect(within(page()).queryByRole("alert")).not.toBeInTheDocument();
@@ -268,12 +268,12 @@ describe("ops page", () => {
   it("keeps the error of a failed start when a load shows only the op from before the press", async () => {
     const user = userEvent.setup();
     const createdAt = ago(60_000);
-    let state = ops({ last: { runner: op({ opsAction: "runner", createdAt }), pull: null, up: null } });
+    let state = ops({ last: { runner: op({ opsAction: "runner", createdAt }), pull: null, up: null, release: null } });
     renderApp(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), "/ops");
     const [runner] = await buttons();
     await user.click(runner!);
     expect(await within(page()).findByRole("alert")).toHaveTextContent("Could not start the op: network down");
-    state = ops({ last: { runner: op({ opsAction: "runner", summary: "Loaded again.", createdAt }), pull: null, up: null } });
+    state = ops({ last: { runner: op({ opsAction: "runner", summary: "Loaded again.", createdAt }), pull: null, up: null, release: null } });
     await act(async () => changes.change("runs"));
     expect(await within(card("Restart the runner")).findByText("Loaded again.")).toBeInTheDocument();
     expect(within(page()).getByRole("alert")).toHaveTextContent("Could not start the op: network down");
@@ -286,7 +286,7 @@ describe("ops page", () => {
     const [runner] = await buttons();
     await user.click(runner!);
     expect(await within(page()).findByRole("alert")).toHaveTextContent("Could not start the op: network down");
-    state = ops({ last: { runner: null, pull: op({ summary: "Loaded again." }), up: null } });
+    state = ops({ last: { runner: null, pull: op({ summary: "Loaded again." }), up: null, release: null } });
     await act(async () => changes.change("runs"));
     expect(await within(card("Pull main")).findByText("Loaded again.")).toBeInTheDocument();
     expect(within(card("Restart the runner")).getByText("No op yet.")).toBeInTheDocument();
@@ -301,7 +301,7 @@ describe("ops page", () => {
     await user.click(runner!);
     expect(await within(page()).findByRole("alert")).toHaveTextContent("Could not start the op: network down");
     // The server time of the op is before the browser time of the press: the check does not use the browser clock.
-    state = ops({ last: { runner: op({ opsAction: "runner", status: "running", createdAt: ago(60_000) }), pull: null, up: null } });
+    state = ops({ last: { runner: op({ opsAction: "runner", status: "running", createdAt: ago(60_000) }), pull: null, up: null, release: null } });
     await act(async () => changes.change("runs"));
     expect(await within(card("Restart the runner")).findByText("running")).toBeInTheDocument();
     expect(within(page()).queryByRole("alert")).not.toBeInTheDocument();
@@ -318,17 +318,17 @@ describe("ops page", () => {
     // The supervisor staleness check uses the browser clock, so the report time comes from that clock.
     const supervisor = { pid: 42, reportedAt: ago(30_000) };
     const shown = op({ opsAction: "runner", createdAt: new Date(server - 60_000).toISOString() });
-    let state = ops({ supervisor, last: { runner: shown, pull: null, up: null } });
+    let state = ops({ supervisor, last: { runner: shown, pull: null, up: null, release: null } });
     renderApp(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), "/ops");
     const [runner] = await buttons();
     await user.click(runner!);
     expect(await within(page()).findByRole("alert")).toHaveTextContent("Could not start the op: network down");
-    state = ops({ supervisor, last: { runner: { ...shown, summary: "Loaded again." }, pull: null, up: null } });
+    state = ops({ supervisor, last: { runner: { ...shown, summary: "Loaded again." }, pull: null, up: null, release: null } });
     await act(async () => changes.change("runs"));
     expect(await within(card("Restart the runner")).findByText("Loaded again.")).toBeInTheDocument();
     expect(within(page()).getByRole("alert")).toHaveTextContent("Could not start the op: network down");
     const next = op({ id: "op2", opsAction: "runner", status: "running", createdAt: new Date(server).toISOString() });
-    state = ops({ supervisor, last: { runner: next, pull: null, up: null } });
+    state = ops({ supervisor, last: { runner: next, pull: null, up: null, release: null } });
     await act(async () => changes.change("runs"));
     expect(await within(card("Restart the runner")).findByText("running")).toBeInTheDocument();
     expect(within(page()).queryByRole("alert")).not.toBeInTheDocument();

@@ -18,6 +18,7 @@ export const CHANGE_TOPICS = [
   "issues",
   "messages",
   "questions",
+  "releases",
   "replies",
   "reply_rounds",
   "reviews",

@@ -4,7 +4,6 @@ import {
   ApiRequestError,
   ApiTimeoutError,
   type Client,
-  OpsAction,
   type Run,
   UnreadableRunError,
   type Wakeup,
@@ -12,7 +11,7 @@ import {
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { contractReader } from "./contract-check.ts";
 import { createOpsTools, OP_FINISH, OPS_TOOLS, type OpsToolset } from "./ops-tools.ts";
-import type { OpsPort } from "./ops.ts";
+import { type OpsPort, SupervisorAction } from "./ops.ts";
 import { noAnswer, retryPost } from "./post.ts";
 import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from "./prompts.ts";
 import { ACTIVITY_FLUSH_MS, type QueryFn, rawKind, unreadableLine } from "./runner.ts";
@@ -65,7 +64,7 @@ export type SupervisorDeps = {
   opsTools?: typeof createOpsTools;
 };
 
-type OpsRun = Run & { opsAction: OpsAction };
+type OpsRun = Run & { opsAction: SupervisorAction };
 
 // The supervisor claims the ops runs and their wakeups, one run at a time, and runs the ops agent (ADR 0017).
 export function createSupervisor({
@@ -248,7 +247,7 @@ export function createSupervisor({
   }
 
   async function start(claimed: Run): Promise<void> {
-    const action = OpsAction.safeParse(claimed.opsAction);
+    const action = SupervisorAction.safeParse(claimed.opsAction);
     if (claimed.kind !== "ops" || !action.success) {
       await client.runs.update(claimed.id, { status: "failed", error: "The supervisor runs only ops runs with an action.", runner: id });
       return;
@@ -269,7 +268,7 @@ export function createSupervisor({
       unreadableSkipped.add(w.runId);
       return;
     }
-    const action = OpsAction.safeParse(found.opsAction);
+    const action = SupervisorAction.safeParse(found.opsAction);
     const restart = w.reason === "runner-restarted";
     // One turn gets each pending answer of the run, and at least the answer of this wakeup. A restart turn also
     // gets them: nextWakeup gives it first, and an answer can come while the run is running with no turn, for

@@ -44,6 +44,8 @@ The session has no built-in tools and no settings, and a hook denies each other 
 
 `op_finish` refuses `done` when the command did not exit 0, and for `runner` and `up` when the last `op_health` after `op_execute` did not give a healthy result. The supervisor adds the facts to the summary: the failed step, the end of the output, the end of `.data/runner.log`, and the follow-up. The run gets the summary in `summary`, the follow-up of a pull in `opsFollowUp`, and on a failure the summary in `error`. Only a pull names a follow-up: `runner` and `up` name none. The summary also goes in the chat of the watch.
 
+The supervisor reports the release of a release run with `reportRelease` (`src/release.ts`, [ADR 0023](adrs/0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md)) before it ends the run. The write that ends a release run fails its running release, and a PUT after that write gets 409. Each try has a timeout, and the api answers a retry of a PUT that it wrote with 200. A 409 is final: the release already ended, for example when an ops run resumes after its end. The supervisor runs the `release` action from WT-640.
+
 ## The follow-up of a pull
 
 | The pull changed | Follow-up |

@@ -418,6 +418,16 @@ describe("runs", () => {
     expect((await client.ops.get()).last.pull).toEqual(done);
   });
 
+  it("gives 400 for a follow-up that is not up or runner", async () => {
+    const { call, client } = await setup();
+    const { run } = await client.ops.start({ action: "pull" });
+    await client.runs.claim({ kind: "ops" });
+    for (const opsFollowUp of ["release", "pull"]) {
+      expect((await call("PATCH", `/runs/${run.id}`, { opsFollowUp })).status, opsFollowUp).toBe(400);
+    }
+    expect(await client.runs.get(run.id)).toMatchObject({ opsFollowUp: null });
+  });
+
   it("updates the worktree, branch, SDK session ID, PR URL and status", async () => {
     const { client } = await setup();
     const run = await startRun(client, "WT-1");

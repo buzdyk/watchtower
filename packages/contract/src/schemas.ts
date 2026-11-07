@@ -551,8 +551,11 @@ export const Watch = z.object({
 
 // --- Runs --------------------------------------------------------------------
 
-// The fixed ops actions (ADR 0017). Each has one fixed command, which the supervisor runs.
-export const OpsAction = z.enum(["runner", "pull", "up"]);
+// The fixed ops actions (ADR 0017, ADR 0023). Each has one fixed command.
+export const OpsAction = z.enum(["runner", "pull", "up", "release"]);
+// The actions that an ops run can name as its follow-up. A pull names up or runner. A release runs its follow-up
+// in its own run and names none (ADR 0023).
+export const OpsFollowUp = OpsAction.extract(["runner", "up"]);
 
 // A run is one agent conversation inside a watch, from the claim to its end, and each resume after it.
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
@@ -654,7 +657,7 @@ export const Run = z.object({
   summary: z.string().nullable(),
   // The action that the ops run names as the next step, for example up after a pull that changes the lockfile.
   // The user presses its button: an ops run does not start another action (ADR 0017). Null for no next step.
-  opsFollowUp: OpsAction.nullable(),
+  opsFollowUp: OpsFollowUp.nullable(),
   // The open blockers that hold a queued dev run. Empty when the run is not held. The claim skips a held run.
   heldBy: z.array(IssueKey),
 });
@@ -801,7 +804,7 @@ export const UpdateRun = z
     heldBy: z.array(IssueKey),
     // Only on an ops run. The API drops them on the other kinds.
     summary: z.string().min(1).nullable(),
-    opsFollowUp: OpsAction.nullable(),
+    opsFollowUp: OpsFollowUp.nullable(),
     // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
     // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
     wakeupId: Id,
@@ -1078,6 +1081,55 @@ export const OpsState = z.object({
   // The newest ops run of each action. Null when the action has no run.
   last: z.record(OpsAction, Run.nullable()),
 });
+
+// --- Releases ----------------------------------------------------------------
+
+// A PR that a release brings (ADR 0023). issue: the issue of the newest watch with this PR URL. Null when no watch
+// has it. The url has the form of the PR URL of a watch, so that the API finds the watch by an exact match.
+export const ReleasePr = z.object({
+  number: z.number().int().positive(),
+  title: z.string(),
+  url: SetWatchPr.shape.prUrl,
+  issue: IssueKey.nullable(),
+});
+
+export const ReleaseStatus = z.enum(["running", "done", "failed"]);
+
+// The record of a release ops run (ADR 0023). POST /ops with release makes it with the run. The supervisor
+// reports its end once, with PUT /runs/:id/release.
+export const Release = z.object({
+  id: Id,
+  runId: Id,
+  status: ReleaseStatus,
+  // The SHA of HEAD at op_finish. Null while running, and when the run ended with no op_finish.
+  sha: Sha.nullable(),
+  // The sha of the newest done release when the release started. Null for the first release.
+  prevSha: Sha.nullable(),
+  // The step that did not exit 0, or op_health when each step exited 0 and the health was not healthy. Null while
+  // running, for a done release, and when the supervisor has no result of op_execute: op_execute did not run, or a
+  // restart or the end of the run with no PUT lost the result.
+  failedStep: z.string().nullable(),
+  prs: z.array(ReleasePr),
+  startedAt: Timestamp,
+  finishedAt: Timestamp.nullable(),
+});
+
+// The body of PUT /runs/:id/release: the end of the release. The API fills the issue of each PR from the watches.
+// Strict: any other field gives 400.
+export const PutRelease = z
+  .object({
+    status: z.enum(["done", "failed"]),
+    sha: Sha,
+    failedStep: z.string().nullable(),
+    // The url of each PR ends in /pull/ and its number.
+    prs: z.array(
+      ReleasePr.omit({ issue: true })
+        .strict()
+        .refine((pr) => pr.url.endsWith(`/pull/${pr.number}`), { message: "the url is not the PR of the number", path: ["url"] }),
+    ),
+  })
+  .strict()
+  .refine((r) => r.status !== "done" || r.failedStep === null, { message: "a done release has no failed step", path: ["failedStep"] });
 
 // --- In progress -------------------------------------------------------------
 
@@ -1637,11 +1689,16 @@ export type PutRunStack = z.input<typeof PutRunStack>;
 export type RunKind = z.infer<typeof RunKind>;
 export type StartKind = z.infer<typeof StartKind>;
 export type OpsAction = z.infer<typeof OpsAction>;
+export type OpsFollowUp = z.infer<typeof OpsFollowUp>;
 export type ClaimQuery = z.input<typeof ClaimQuery>;
 export type StartOps = z.input<typeof StartOps>;
 export type PutSupervisor = z.input<typeof PutSupervisor>;
 export type SupervisorReport = z.infer<typeof SupervisorReport>;
 export type OpsState = z.infer<typeof OpsState>;
+export type ReleasePr = z.infer<typeof ReleasePr>;
+export type ReleaseStatus = z.infer<typeof ReleaseStatus>;
+export type Release = z.infer<typeof Release>;
+export type PutRelease = z.input<typeof PutRelease>;
 // The result of ops.start in the client. POST /ops answers only the run: 201 when it starts, 409 when another
 // ops run is active. started: false on the 409, and run is the active ops run.
 export type OpsStartResult = { started: boolean; run: Run };

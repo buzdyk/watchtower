@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { OpsAction, RunStackService } from "@watchtower/contract";
+import { OpsAction, type OpsFollowUp, type RunStackService } from "@watchtower/contract";
+import type { z } from "zod";
 import { MAKE_STATE } from "./run-env.ts";
 
 // The result of a command: its exit code, and its stdout and stderr in the order that they came.
@@ -16,9 +17,14 @@ export type Exec = (
   options: { cwd: string; env: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal; whole?: boolean },
 ) => Promise<ExecResult>;
 
+// The ops actions that this supervisor runs. release (ADR 0023) is not one yet: the supervisor fails a release run as
+// a run with no action.
+export const SupervisorAction = OpsAction.exclude(["release"]);
+export type SupervisorAction = z.infer<typeof SupervisorAction>;
+
 // The fixed command of each ops action (ADR 0017), as steps. A step runs only when the step before it exits 0, as
 // with && in a shell. No input of the agent or of a route goes into a step.
-export const OPS_COMMANDS: Record<OpsAction, readonly (readonly [string, ...string[]])[]> = {
+export const OPS_COMMANDS: Record<SupervisorAction, readonly (readonly [string, ...string[]])[]> = {
   runner: [["make", "runner"]],
   pull: [
     ["git", "fetch", "origin", "main"],
@@ -29,7 +35,7 @@ export const OPS_COMMANDS: Record<OpsAction, readonly (readonly [string, ...stri
 };
 
 // The command of the action as one line, for the prompt and the messages.
-export function commandText(action: OpsAction): string {
+export function commandText(action: SupervisorAction): string {
   return OPS_COMMANDS[action].map((step) => step.join(" ")).join(" && ");
 }
 
@@ -154,7 +160,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
   }
 
   // Runs the fixed command of the action, step by step. Only pull reads git around its steps.
-  async function execute(action: OpsAction): Promise<ExecuteResult> {
+  async function execute(action: SupervisorAction): Promise<ExecuteResult> {
     const before = action === "pull" ? await git("rev-parse", "HEAD") : null;
     let output = "";
     let after: string | null = null;
@@ -181,7 +187,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
 // dependencies of the stack takes effect after up. A change to the runner (and the contract that it loads)
 // takes effect after runner: the pull installed the dependencies of the runner. The api and the web app reload
 // the rest on their own.
-export function pullFollowUp(files: string[]): OpsAction | null {
+export function pullFollowUp(files: string[]): OpsFollowUp | null {
   const up = (f: string) => {
     const base = f.split("/").at(-1)!;
     if (base === "package.json") return !f.startsWith("packages/runner/");

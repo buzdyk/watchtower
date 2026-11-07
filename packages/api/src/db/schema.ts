@@ -34,9 +34,12 @@ import type {
   IssuePr,
   MessageAuthor,
   OpsAction,
+  OpsFollowUp,
   PublishFailure,
   QuestionOption,
   QuestionStatus,
+  ReleasePr,
+  ReleaseStatus,
   ReplyRoundStatus,
   RunKind,
   RunStackService,
@@ -231,6 +234,26 @@ export const replyRounds = pgTable(
   (t) => [index("reply_rounds_watch_idx").on(t.watchId)],
 );
 
+// The record of a release ops run (ADR 0023), one for each release run.
+export const releases = pgTable(
+  "releases",
+  {
+    seq,
+    id: text("id").primaryKey(),
+    runId: text("run_id")
+      .notNull()
+      .references((): AnyPgColumn => runs.id),
+    status: text("status").$type<ReleaseStatus>().notNull(),
+    sha: text("sha"),
+    prevSha: text("prev_sha"),
+    failedStep: text("failed_step"),
+    prs: jsonb("prs").$type<ReleasePr[]>().notNull(),
+    startedAt: timestamptz("started_at").notNull(),
+    finishedAt: timestamptz("finished_at"),
+  },
+  (t) => [uniqueIndex("releases_run_unique").on(t.runId)],
+);
+
 // The seq keeps the order of the replies in the round.
 export const replies = pgTable(
   "replies",
@@ -340,7 +363,7 @@ export const runs = pgTable(
     // The report of an ops run (ADR 0017). Only an ops run sets it.
     summary: text("summary"),
     // The follow-up action of an ops run. Null for no follow-up and for the other kinds.
-    opsFollowUp: text("ops_follow_up").$type<OpsAction>(),
+    opsFollowUp: text("ops_follow_up").$type<OpsFollowUp>(),
     sdkSessionId: text("sdk_session_id"),
     // Null until the runner starts the agent.
     lastHeartbeatAt: timestamptz("last_heartbeat_at"),

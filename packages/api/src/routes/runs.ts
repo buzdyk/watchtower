@@ -24,12 +24,15 @@ import {
   type RunStack,
   type StartKind,
   type Watch,
+  PutRelease,
+  type Release,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { activeRunStatuses, fields, type Row, runStacks, runs, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate, watchHasActiveRun } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
+import { failRunningRelease, finishRelease } from "./releases.ts";
 import { addReplyRound } from "./reply-rounds.ts";
 import { addWakeup } from "./wakeups.ts";
 import { doneBlocker, isChat, isOps, requireDevStatus, requireNotDone, requireWatch } from "./watches.ts";
@@ -54,7 +57,7 @@ type StackRow = typeof runStacks.$inferSelect;
 const turnGate = (status: RunRow["status"] | undefined) =>
   status === "running" ? ne(runs.status, "running") : status === "waiting" ? eq(runs.status, "running") : undefined;
 
-const isEnded = (status: RunRow["status"]) => status === "done" || status === "failed";
+export const isEnded = (status: RunRow["status"]) => status === "done" || status === "failed";
 
 // Throws 409 RUN_TURN_OF_OTHER_RUNNER when the call carries a runner and the turn of the run is of another
 // runner: a late end or interrupt of a turn that the api gave to another runner since then (WT-589). An
@@ -74,8 +77,10 @@ const turnEnds: ReadonlySet<RunRow["status"]> = new Set(["waiting", "done", "fai
 // fails, for example when a user message waits, the watch stays open, and the end of the next turn ends it.
 // Only a change from an active status to done or failed ends the watch: a write to an ended run does not end
 // a watch that the user opened again (WT-556).
+// It also fails a running release of a release run (ADR 0023).
 async function endOpsWatch(tx: Store, before: RunRow, row: RunRow) {
   if (row.kind !== "ops" || isEnded(before.status) || !isEnded(row.status)) return;
+  if (row.opsAction === "release") await failRunningRelease(tx, row.id, row.updatedAt);
   await closeOpsWatch(tx, row);
 }
 
@@ -479,6 +484,12 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         return insertMessage(tx, { watchId: run.watchId, author: "agent", runId: run.id, text, subagent });
       });
       return c.json(row satisfies Message, 201);
+    })
+    // The supervisor reports the end of the release of a release ops run (ADR 0023).
+    .put("/:id/release", async (c) => {
+      const input = await readBody(c, PutRelease);
+      const release = await db.write((tx) => finishRelease(tx, c.req.param("id"), input));
+      return c.json(release satisfies Release);
     })
     // The draft replies of an answer run.
     .post("/:id/reply-rounds", async (c) => {
