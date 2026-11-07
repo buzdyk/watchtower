@@ -204,8 +204,8 @@ export function createToolset({
       }),
   );
 
-  // A check run does the checks of a live release and only reads (ADR 0024). It gets no other watchtower tool, but
-  // the test tools of the test PR when release_test_pr is set (ADR 0027).
+  // A check run does the checks of a live release (ADR 0024). It gets no other watchtower tool, but the test tools of
+  // the test PR when release_test_pr is set (ADR 0027).
   if (kind === "check") {
     const tools = [
       askQuestionTool(client, runId, () => (asked = true)),

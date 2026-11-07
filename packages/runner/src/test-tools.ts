@@ -42,6 +42,20 @@ export const TEST_POLL_MS = 10_000;
 
 // The statuses of a run that has ended.
 const ENDED: readonly RunStatus[] = ["done", "failed"];
+// A waiting run waits for an answer of the user, and does not end on its own: test_wait returns at once. An interrupted
+// run is not here: its wakeup resumes it.
+const WAITS_FOR_USER: readonly RunStatus[] = ["waiting"];
+
+// True when url is the URL of PR pr in repo. repo is the owner/repo in lower case. With repo null, the number only.
+export function isTestPrUrl(url: string | null, pr: number, repo: string | null): boolean {
+  if (!url) return false;
+  try {
+    const of = prOf(url);
+    return of.pr === pr && (repo === null || of.repo.toLowerCase() === repo);
+  } catch {
+    return false;
+  }
+}
 
 const PrNumber = z.number().int().positive();
 
@@ -83,20 +97,12 @@ export function createTestTools(
     if (given !== pr) throw new Error(`PR #${given} is not the test PR. The test tools write only to the test PR #${pr} and its watch. ${nothing}`);
   };
 
-  const isTestPr = (url: string | null): boolean => {
-    if (!url) return false;
-    try {
-      const of = prOf(url);
-      return of.pr === pr && of.repo.toLowerCase() === repo;
-    } catch {
-      return false;
-    }
-  };
-
-  // The test watch: the newest open watch whose PR is the test PR.
+  // The test watch: the newest open watch with an issue whose PR is the test PR. A handoff and an answer run need a
+  // watch with an issue (the api gives 400 else). A watch without an issue gets no run of test_start_run and no reply
+  // round, so test_post, test_send_replies and test_wait use the same watch.
   async function testWatch(): Promise<Watch & { prUrl: string }> {
-    const watch = (await client.watches.list()).find((w) => w.doneAt === null && isTestPr(w.prUrl));
-    if (!watch) throw new Error(`No open watch has the test PR #${pr}. ${nothing}`);
+    const watch = (await client.watches.list()).find((w) => w.doneAt === null && w.issue !== null && isTestPrUrl(w.prUrl, pr, repo));
+    if (!watch) throw new Error(`No open watch with an issue has the test PR #${pr}. ${nothing}`);
     return watch as Watch & { prUrl: string };
   }
 
@@ -117,7 +123,7 @@ export function createTestTools(
   return [
     tool(
       TEST_START_RUN,
-      `Start a handoff or an answer run on the test watch, as the Hand off or the Answer review button does. pr must be the test PR #${pr}. Refused while a run of the test watch is queued, running or waiting. Gives the runId for test_wait.`,
+      `Start a handoff or an answer run on the test watch, as the Hand off or the Answer review button does. pr must be the test PR #${pr}. The api refuses it while the test watch has an active run (queued, running, waiting or interrupted), or while the issue of the test watch has an active run on another watch. Gives the runId for test_wait.`,
       StartRun.shape,
       (args) =>
         call(StartRun, args, async ({ pr: given, kind }) => {
@@ -129,17 +135,24 @@ export function createTestTools(
     ),
     tool(
       TEST_POST,
-      `Post on the test PR #${pr} with the token of the runner. With path and line: a review thread on that line of the file at the current PR head. Without them: a PR comment. Gives the URL.`,
+      `Post on the test PR #${pr} with the token of the runner. With path and line: a review thread on that line of the file at the current PR head. The line must be an added or unchanged line in the PR diff, else GitHub refuses it. Without them: a PR comment. Gives the URL.`,
       { pr: PrNumber, body: z.string(), path: z.string().optional(), line: z.number().int().positive().optional() },
       (args) =>
         call(Post, args, async ({ pr: given, body, path, line }) => {
           requireTestPr(given);
           const { watch, head } = await openTestWatch();
-          const url =
-            path !== undefined && line !== undefined
-              ? await github.reviewComment({ cwd, url: watch.prUrl, commitId: head, path, line, body })
-              : await github.commentPr({ cwd, url: watch.prUrl, body });
-          return { url };
+          // After the gate, a failed write can be a timeout after GitHub stored the post: the error says so.
+          try {
+            const url =
+              path !== undefined && line !== undefined
+                ? await github.reviewComment({ cwd, url: watch.prUrl, commitId: head, path, line, body })
+                : await github.commentPr({ cwd, url: watch.prUrl, body });
+            return { url };
+          } catch (err) {
+            throw new Error(
+              `The post to the test PR #${pr} failed: ${err instanceof Error ? err.message : String(err)}. The post may already be on the PR: read the PR before a retry.`,
+            );
+          }
         }),
     ),
     tool(
@@ -156,7 +169,7 @@ export function createTestTools(
     ),
     tool(
       TEST_WAIT,
-      `Wait for a run or a reply round of the test watch: give runId or roundId. Returns when the run ends (done or failed), or when the round leaves sending. After timeoutMin minutes (default ${TEST_WAIT_DEFAULT_MIN}, at most ${TEST_WAIT_MAX_MIN}), returns with timedOut true.`,
+      `Wait for a run or a reply round of the test watch: give runId or roundId. Returns when the run ends (done or failed), or when the round leaves sending. A run in waiting waits for the user and does not end on its own: test_wait returns at once with status waiting, and the check is needs-user. After timeoutMin minutes (default ${TEST_WAIT_DEFAULT_MIN}, at most ${TEST_WAIT_MAX_MIN}), returns with timedOut true.`,
       { runId: Id.optional(), roundId: Id.optional(), timeoutMin: z.number().positive().max(TEST_WAIT_MAX_MIN).optional() },
       (args, extra) =>
         call(Wait, args, async ({ runId, roundId, timeoutMin = TEST_WAIT_DEFAULT_MIN }) => {
@@ -167,7 +180,7 @@ export function createTestTools(
             if (runId !== undefined) {
               const run = await client.runs.get(runId);
               if (run.watchId !== watch.id) throw new Error(`The run ${runId} is not a run of the test watch of PR #${pr}.`);
-              return { status: run.status, ended: ENDED.includes(run.status) };
+              return { status: run.status, ended: ENDED.includes(run.status) || WAITS_FOR_USER.includes(run.status) };
             }
             const round = await requireRoundOf(watch, roundId!);
             return { status: round.status, ended: round.status !== "sending" };

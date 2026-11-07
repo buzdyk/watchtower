@@ -28,7 +28,8 @@ dev_after_scoping: auto
 # With either value, the runner stores the verdict of the rule on the watch, and the watch page shows it.
 auto_merge: never
 
-# The test PR of the release checks (ADR 0027): the number of an open PR in WATCHTOWER_REPO that has an open watch.
+# The test PR of the release checks (ADR 0027): the number of an open PR in WATCHTOWER_REPO that has an open watch
+# with an issue. The api refuses a new run while that watch or its issue has an active run. The runner never merges it.
 # A check run gets four test tools that write only to this PR and its watch: they start a handoff or an answer run,
 # post a comment or a review thread, send a reply round, and wait for the result. The runner writes with its own token.
 # Not set: a check run only reads, and a check that needs a write ends needs-user.

@@ -115,6 +115,7 @@ describe("the test tools of a check run", () => {
       ["no watch has the test PR", []],
       ["the watch of the test PR is done", [watchWithRuns({ id: "wt", prUrl: TEST_URL, doneAt: "2026-11-01T00:00:00.000Z" })]],
       ["only a watch of PR 123 in another repo is open", [watchWithRuns({ id: "wx", prUrl: "https://github.com/buzdyk/hapsland/pull/123" })]],
+      ["the open watch of the test PR has no issue", [watchWithRuns({ id: "wn", issue: null, prUrl: TEST_URL })]],
     ])("refuses each tool that writes when %s, with that reason", async (_case, watches) => {
       const { fake, call, text, writes } = setup({ watches });
       fake.watches.replyRounds.mockResolvedValue([replyRound({ id: "rr1", watchId: "wt" })]);
@@ -125,7 +126,7 @@ describe("the test tools of a check run", () => {
       ] as const) {
         const res = await call(name, args);
         expect(res.isError, name).toBe(true);
-        expect(text(res)).toContain(`No open watch has the test PR #${TEST_PR}.`);
+        expect(text(res)).toContain(`No open watch with an issue has the test PR #${TEST_PR}.`);
         expect(text(res)).toContain("A check that needs it is needs-user.");
       }
       expect(writes()).toEqual([]);
@@ -158,7 +159,20 @@ describe("the test tools of a check run", () => {
       expect(json(res)).toEqual({ runId: "run9" });
     });
 
-    it("gives the 409 of the api back while a run of the test watch is queued, running or waiting", async () => {
+    it("starts the run on the newest open watch of the test PR", async () => {
+      const { fake, call } = setup({ watches: [watchWithRuns({ id: "new", prUrl: TEST_URL }), watchWithRuns({ id: "old", prUrl: TEST_URL })] });
+      await call("test_start_run", { pr: TEST_PR, kind: "handoff" });
+      expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "new", kind: "handoff" });
+    });
+
+    it("skips an open watch of the test PR without an issue: a handoff or an answer run needs an issue", async () => {
+      const { fake, call } = setup({ watches: [watchWithRuns({ id: "no-issue", issue: null, prUrl: TEST_URL }), watchWithRuns({ id: "wt", prUrl: TEST_URL })] });
+      const res = await call("test_start_run", { pr: TEST_PR, kind: "answer" });
+      expect(res.isError).toBeUndefined();
+      expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "wt", kind: "answer" });
+    });
+
+    it("gives the 409 of the api back when the test watch has an active run", async () => {
       const { fake, call, text } = setup();
       fake.runs.create.mockRejectedValueOnce(new ApiRequestError(409, { error: "the watch has an active run" }));
       const res = await call("test_start_run", { pr: TEST_PR, kind: "answer" });
@@ -190,6 +204,23 @@ describe("the test tools of a check run", () => {
       expect(github.commentPr).toHaveBeenCalledWith({ cwd: "/repo", url: TEST_URL, body: "A comment." });
       expect(github.reviewComment).not.toHaveBeenCalled();
       expect(json(res)).toEqual({ url: `${TEST_URL}#issuecomment-1` });
+    });
+
+    it.each(["reviewComment", "commentPr"] as const)("says that the post may already be on the PR when the %s write fails", async (write) => {
+      const { github, call, text } = setup();
+      github[write].mockRejectedValueOnce(new Error("gh api timed out after 30000 ms"));
+      const args = write === "reviewComment" ? { path: "src/a.ts", line: 3 } : {};
+      const res = await call("test_post", { pr: TEST_PR, body: "A post.", ...args });
+      expect(res.isError).toBe(true);
+      expect(text(res)).toContain("gh api timed out");
+      expect(text(res)).toContain("may already be on the PR");
+      expect(text(res)).toContain("read the PR before a retry");
+      expect(text(res)).not.toContain(NOTHING);
+    });
+
+    it("says that the line must be in the PR diff", () => {
+      const { find } = setup();
+      expect(find("test_post")!.description).toContain("in the PR diff");
     });
 
     it("refuses a path without a line, a line without a path, and an empty body, without a request", async () => {
@@ -233,13 +264,30 @@ describe("the test tools of a check run", () => {
       expect(json(await call("test_wait", { roundId: "rr1" }))).toEqual({ status: "sent", timedOut: false });
     });
 
+    it("returns at once when the run is waiting for the user", async () => {
+      const { fake, call, json, sleep, find } = setup();
+      fake.runs.get.mockResolvedValue(run({ id: "r7", watchId: "wt", status: "waiting" }));
+      expect(json(await call("test_wait", { runId: "r7" }))).toEqual({ status: "waiting", timedOut: false });
+      expect(sleep).not.toHaveBeenCalled();
+      expect(find("test_wait")!.description).toContain("waits for the user");
+    });
+
+    it("waits for an interrupted run: its wakeup resumes it", async () => {
+      const { fake, call, json, sleep } = setup();
+      fake.runs.get
+        .mockResolvedValueOnce(run({ id: "r7", watchId: "wt", status: "interrupted" }))
+        .mockResolvedValueOnce(run({ id: "r7", watchId: "wt", status: "done" }));
+      expect(json(await call("test_wait", { runId: "r7" }))).toEqual({ status: "done", timedOut: false });
+      expect(sleep).toHaveBeenCalledTimes(1);
+    });
+
     it("returns timedOut after timeoutMin, and after 60 minutes by default", async () => {
       const { fake, call, json, sleep } = setup();
-      fake.runs.get.mockResolvedValue(run({ id: "r7", watchId: "wt", status: "waiting" }));
-      expect(json(await call("test_wait", { runId: "r7", timeoutMin: 2 }))).toEqual({ status: "waiting", timedOut: true });
+      fake.runs.get.mockResolvedValue(run({ id: "r7", watchId: "wt", status: "running" }));
+      expect(json(await call("test_wait", { runId: "r7", timeoutMin: 2 }))).toEqual({ status: "running", timedOut: true });
       expect(sleep.mock.calls.reduce((sum, [ms]) => sum + ms, 0)).toBe(2 * 60_000);
       sleep.mockClear();
-      expect(json(await call("test_wait", { runId: "r7" }))).toEqual({ status: "waiting", timedOut: true });
+      expect(json(await call("test_wait", { runId: "r7" }))).toEqual({ status: "running", timedOut: true });
       expect(sleep.mock.calls.reduce((sum, [ms]) => sum + ms, 0)).toBe(60 * 60_000);
     });
 
