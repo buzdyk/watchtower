@@ -663,6 +663,9 @@ export const Run = z.object({
   opsFollowUp: OpsFollowUp.nullable(),
   // The open blockers that hold a queued dev run. Empty when the run is not held. The claim skips a held run.
   heldBy: z.array(IssueKey),
+  // True only for the dev run that Dev on a sighting starts (POST /sightings/:id/decision, action dev).
+  // The runner then accepts the live status in SIGHTING_DEV_STATUSES also. False for each other run.
+  fromSighting: z.boolean(),
 });
 
 export const CreateRun = z

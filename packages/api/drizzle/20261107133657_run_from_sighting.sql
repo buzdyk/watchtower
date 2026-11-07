@@ -1,0 +1,1 @@
+ALTER TABLE "runs" ADD COLUMN "from_sighting" boolean DEFAULT false NOT NULL;

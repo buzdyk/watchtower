@@ -183,6 +183,13 @@
       "when": 1793520933630,
       "tag": "20261101081533_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1794058617892,
+      "tag": "20261107133657_run_from_sighting",
+      "breakpoints": true
     }
   ]
 }

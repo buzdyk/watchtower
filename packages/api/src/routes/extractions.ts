@@ -547,7 +547,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         // error rolls back the link.
         const started =
           then && (await canStartWatch(tx, issue))
-            ? await startIfNoActiveRun(tx, { issue, kind: then === "scope" ? "scoping" : "implementation", prompt: "" })
+            ? await startIfNoActiveRun(tx, { issue, kind: then === "scope" ? "scoping" : "implementation", prompt: "", fromSighting: false })
             : null;
         const [row] = await tx
           .update(extractions)

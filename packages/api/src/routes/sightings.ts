@@ -135,7 +135,7 @@ export function sightingRoutes(db: Api) {
             );
           }
           const kind = input.action === "dev" ? "implementation" : "scoping";
-          await startWatch(tx, { issue: sighting.issue, kind, prompt: input.message ?? "" });
+          await startWatch(tx, { issue: sighting.issue, kind, prompt: input.message ?? "", fromSighting: kind === "implementation" });
         }
         return requireSighting(tx, id);
       });

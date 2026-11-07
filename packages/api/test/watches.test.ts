@@ -103,7 +103,7 @@ describe("watches", () => {
     const { call, client } = await setup();
     await syncTodo(client);
     const { run } = await client.watches.create({ issue: "WT-1", kind: "implementation" });
-    expect(run).toMatchObject({ issue: "WT-1", kind: "implementation" });
+    expect(run).toMatchObject({ issue: "WT-1", kind: "implementation", fromSighting: false });
 
     const { status, body } = await call("POST", "/watches", { prompt: "Build it", kind: "implementation" });
     expect(status).toBe(400);
@@ -118,6 +118,8 @@ describe("watches", () => {
     await client.runs.update(run.id, { status: "done" });
     await syncTodo(client);
     const dev = await client.runs.create({ watchId: watch.id, kind: "implementation" });
+    // Only Dev on a sighting gives fromSighting true, not POST /runs.
+    expect(dev.fromSighting).toBe(false);
     await client.runs.update(dev.id, { status: "running" });
     const beat = await client.runs.heartbeat(dev.id);
     expect((await client.watches.get(watch.id)).runs.map((r) => [r.status, r.lastHeartbeatAt])).toEqual([
@@ -1038,7 +1040,14 @@ describe("start a run in a watch", () => {
     const { call, client, watch } = await scoped();
     const { status, body } = await call("POST", `/watches/${watch.id}/runs`, { kind: "implementation", prompt: "Keep it small" });
     expect(status).toBe(201);
-    expect(body).toMatchObject({ watchId: watch.id, issue: "WT-1", kind: "implementation", prompt: "Keep it small", status: "queued" });
+    expect(body).toMatchObject({
+      watchId: watch.id,
+      issue: "WT-1",
+      kind: "implementation",
+      prompt: "Keep it small",
+      status: "queued",
+      fromSighting: false,
+    });
     const got = await client.watches.get(watch.id);
     expect(got.issueStatus).toBe("Todo");
     expect(got.runs.map((r) => r.kind)).toEqual(["scoping", "implementation"]);
