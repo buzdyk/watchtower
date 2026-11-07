@@ -319,7 +319,8 @@ describe("sightings", () => {
     expect((await client.sightings.list()).map((s) => s.status)).toEqual(["open"]);
   });
 
-  // The sync did not open or close the sighting yet: the store has the issue closed, with the sighting still open.
+  // The test writes the store directly: the store has the issue closed, and the sighting stays open. The sync also
+  // keeps a sighting open for a waiting status with a close time.
   for (const [name, closing] of [
     ["Canceled", { status: "Canceled", closedAt: null }],
     ["a close time", { status: "Scoping", closedAt: LATER_SYNC }],

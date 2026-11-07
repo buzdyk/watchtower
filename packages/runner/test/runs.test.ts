@@ -178,8 +178,8 @@ describe("claim", () => {
     ]);
   });
 
-  it("starts a scoping run on an open issue in any status", async () => {
-    const { fake, runner, calls } = setup({ queue: [run({ kind: "scoping" })], found: issue({ status: "In Review" }) });
+  it.each(["Backlog", "Scoping", "Todo", "In Progress", "In Review"])("starts a scoping run on an open issue in %s", async (status) => {
+    const { fake, runner, calls } = setup({ queue: [run({ kind: "scoping" })], found: issue({ status }) });
     await runner.claim();
     await runner.idle();
     expect(calls).toHaveLength(1);
