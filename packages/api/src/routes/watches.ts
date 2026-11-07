@@ -343,11 +343,16 @@ export async function requireDevStatus(store: Reader, issue: string): Promise<vo
   }
 }
 
-// Throws 409 when the issue is closed in the store, the same check as linkIssue. An issue that is not in the
-// store passes: the runner reads the live status at the claim.
-export async function requireOpenIssue(store: Reader, issue: string): Promise<void> {
+// True when the issue is closed in the store, the same check as linkIssue. An issue that is not in the store
+// is not closed: the runner reads the live status at the claim.
+export async function closedInStore(store: Reader, issue: string): Promise<boolean> {
   const row = await first(store.select().from(issues).where(eq(issues.key, issue)).limit(1));
-  if (row && isClosed(row)) throw conflict(`issue ${issue} is closed`);
+  return row !== undefined && isClosed(row);
+}
+
+// Throws 409 when the issue is closed in the store (closedInStore).
+export async function requireOpenIssue(store: Reader, issue: string): Promise<void> {
+  if (await closedInStore(store, issue)) throw conflict(`issue ${issue} is closed`);
 }
 
 // A run that the user starts in the watch. A dev run needs an issue in DEV_STATUSES (requireDevStatus), and a

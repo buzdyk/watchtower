@@ -20,6 +20,7 @@ import {
   Timestamp,
   type FileThen,
   type StartedWatch,
+  type StartKind,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { extractionHints, extractions, fields, issues, messages, type Row, runs, sightings, wakeups, watches } from "../db/schema.ts";
@@ -27,7 +28,7 @@ import { conflict, HttpError, notFound, now, readBody, uniqueConflict, validate 
 import { addUserMessage, latestRun } from "./messages.ts";
 import { active, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
-import { requireNotDone, requireWatch, startWatch } from "./watches.ts";
+import { closedInStore, requireNotDone, requireWatch, startWatch } from "./watches.ts";
 
 type ExtractionRow = Row<typeof extractions>;
 
@@ -111,8 +112,10 @@ async function pendingThen(store: Reader, id: string): Promise<FileThen | null> 
 }
 
 // True when a new watch can start on the issue: the issue has no queued, running, waiting or interrupted
-// run, and no watch that is not done. Else startWatch throws 409.
-async function canStartWatch(store: Reader, issue: string): Promise<boolean> {
+// run, and no watch that is not done. A scoping run also needs an issue that is not closed in the store
+// (closedInStore). Else startWatch throws 409.
+async function canStartWatch(store: Reader, issue: string, kind: StartKind): Promise<boolean> {
+  if (kind === "scoping" && (await closedInStore(store, issue))) return false;
   const run = await first(
     store.select({ id: runs.id }).from(runs).where(and(eq(runs.issue, issue), inArray(runs.status, active))).limit(1),
   );
@@ -544,11 +547,10 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         // then filed with no watch. The user works in the open watch of the issue, or starts one. The check skips
         // the start when the issue has an active run or an open watch. A rival can still come in the transaction
         // after the check, so the start runs in a savepoint: its conflict rolls back only the start. Any other
-        // error rolls back the link.
+        // error rolls back the link. The check also skips a scoping start when the issue is closed in the store.
+        const kind = then === "scope" ? "scoping" : "implementation";
         const started =
-          then && (await canStartWatch(tx, issue))
-            ? await startIfNoActiveRun(tx, { issue, kind: then === "scope" ? "scoping" : "implementation", prompt: "" })
-            : null;
+          then && (await canStartWatch(tx, issue, kind)) ? await startIfNoActiveRun(tx, { issue, kind, prompt: "" }) : null;
         const [row] = await tx
           .update(extractions)
           .set({ status: "filed", issue, error: null, startedWatchId: started?.watch.id ?? null, decidedAt: now() })

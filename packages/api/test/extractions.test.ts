@@ -465,6 +465,24 @@ describe("scope and dev", () => {
     expect(open).toEqual([expect.objectContaining({ id: other.watch.id })]);
   });
 
+  // The sync stores the new issue closed before a late link of the runner. The link stores the issue and skips
+  // the scoping start: a 409 rolls back the link, and the runner then links again with no end.
+  it.each([
+    ["Canceled", { status: "Canceled", closedAt: null }],
+    ["a close time", { status: "Scoping", closedAt: "2026-10-02T00:00:00.000Z" }],
+  ])("Scope: the link files the extraction and starts no watch when the issue is closed in the store (%s)", async (_, closing) => {
+    const { client, run } = await running();
+    const e = await client.extractions.record({ runId: run.id, ...extraction });
+    await client.extractions.file(e.id, { then: "scope" });
+    await client.issues.upsert([issueInput({ key: "WT-200", ...closing })]);
+    expect(await client.extractions.link(e.id, { issue: "WT-200" })).toMatchObject({
+      status: "filed",
+      issue: "WT-200",
+      startedWatchId: null,
+    });
+    expect(await startedOn(client)).toEqual({ watches: [], runs: [] });
+  });
+
   // A trigger inserts a rival active run when the link inserts its run, after the check for an active run.
   // The rival is in a watch with no issue. The default rival has the issue of the run and breaks only
   // runs_active_issue_unique. A rival with id "NEW.id" and issue "NULL" breaks only runs_pkey.
