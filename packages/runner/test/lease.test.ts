@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, type Client, type InProgressWatch, LEASE_TTL_MS, RUN_TURN_OF_OTHER_RUNNER } from "@watchtower/contract";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import { createRunner, LEASE_LAPSED, LEASE_RENEW_MS, serveUntilStop } from "../src/runner.ts";
-import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, result, run, settled, type Script, wakeup } from "./fakes.ts";
+import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, MAIN_SHA, release, result, run, settled, type Script, wakeup } from "./fakes.ts";
 
 const A = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
 const B = { runner: "5d1f7c7e-8b0e-4f6e-b3a4-2d8f6a9c4b02", pid: 202 };
@@ -23,7 +23,7 @@ function runnerOn(
   client: Client,
   lease: { runner: string; pid: number },
   script: Script = done,
-  { pollMs = 5, changes }: { pollMs?: number; changes?: ChangeStream } = {},
+  { pollMs = 5, changes, publishCwd }: { pollMs?: number; changes?: ChangeStream; publishCwd?: string } = {},
 ) {
   const logs: string[] = [];
   const linear = fakeLinear();
@@ -37,6 +37,7 @@ function runnerOn(
     pollMs,
     changes,
     lease,
+    ...(publishCwd && { publishCwd }),
     log: (line) => logs.push(line),
   });
   return { runner, logs, linear, github };
@@ -526,6 +527,74 @@ describe("the runner lease", () => {
       expect(s.fake.runs.interrupt).not.toHaveBeenCalled();
       expect(s.a.logs.filter((l) => l.includes("no held renew"))).toEqual([]);
       await s.end();
+    });
+
+    // The publish check writes to GitHub and Linear with the tokens of this runner. After the deadline, another runner
+    // can hold the lease and publish the same release.
+    it("stops the publish check between two steps when the deadline passes during the GitHub release", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+      const { fake, client } = fakeClient();
+      const take = fake.runner.lease.getMockImplementation()!;
+      let apiDown = false;
+      fake.runner.lease.mockImplementation(async (input, options) => {
+        if (apiDown) throw new ApiTimeoutError(10_000);
+        return take(input, options);
+      });
+      const pr = { number: 9, title: "PR 9", url: "https://github.com/buzdyk/watchtower/pull/9", issue: "WT-12" };
+      fake.releases.unpublished.mockResolvedValue([release({ id: "rel3", status: "done", sha: MAIN_SHA, number: 3, prs: [pr] })]);
+      const a = runnerOn(client, A, done, { pollMs: 30_000, publishCwd: "/cli" });
+      const created = deferred();
+      a.github.createRelease.mockImplementation(async ({ tag }) => {
+        await created.promise;
+        return `https://github.com/buzdyk/watchtower/releases/tag/${tag}`;
+      });
+      const stop = new AbortController();
+      const serving = a.runner.serve(stop.signal);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(a.github.createRelease).toHaveBeenCalledOnce();
+      apiDown = true;
+      await vi.advanceTimersByTimeAsync(LEASE_TTL_MS);
+      expect(a.logs.some((l) => l.includes("no held renew"))).toBe(true);
+      created.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(a.linear.comments).not.toHaveBeenCalled();
+      expect(a.linear.comment).not.toHaveBeenCalled();
+      expect(fake.releases.publish).not.toHaveBeenCalled();
+      stop.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      await serving;
+      await a.runner.stop();
+    });
+
+    // After a lost lease, the other runner can publish the same release: A stops its publish check.
+    it("stops the publish check between two steps when another runner takes the lease during the GitHub release", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+      const { fake, client, lease } = fakeClient();
+      const pr = { number: 9, title: "PR 9", url: "https://github.com/buzdyk/watchtower/pull/9", issue: "WT-12" };
+      fake.releases.unpublished.mockResolvedValue([release({ id: "rel3", status: "done", sha: MAIN_SHA, number: 3, prs: [pr] })]);
+      const a = runnerOn(client, A, done, { pollMs: 30_000, publishCwd: "/cli" });
+      const created = deferred();
+      a.github.createRelease.mockImplementation(async ({ tag }) => {
+        await created.promise;
+        return `https://github.com/buzdyk/watchtower/releases/tag/${tag}`;
+      });
+      const stop = new AbortController();
+      const serving = a.runner.serve(stop.signal);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(a.github.createRelease).toHaveBeenCalledOnce();
+      // B takes the lease: the next renew of A does not hold it.
+      lease.holder = { ...B, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+      await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
+      expect(a.logs).toContain("lease: the runner with pid 202 took the runner lease. This runner stops.");
+      created.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(a.linear.comments).not.toHaveBeenCalled();
+      expect(a.linear.comment).not.toHaveBeenCalled();
+      expect(fake.releases.publish).not.toHaveBeenCalled();
+      stop.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      await serving;
+      await a.runner.stop();
     });
 
     // A jump of the wall clock is not time without a renew: the deadline runs on the monotonic clock.

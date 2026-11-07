@@ -23,7 +23,7 @@ The runner process publishes each `done` release to GitHub and Linear, in a publ
 | Which release | Only a `done` release. A `running` or `failed` release gets no number, no tag, no GitHub release and no Linear comment. |
 | Number | A release gets the next serial `number` when it becomes `done`. The number starts at 1 and does not change. |
 | Older releases | The migration that adds `number` gives each `done` release that exists before it a number, in the order of `finishedAt`, then `startedAt`, then `id`, and sets its `publishedAt`. It numbers only `done` rows: `number` is not a plain serial or identity column, which numbers each row in no fixed order. The sequence then starts after the largest number. A migration test pins this. These releases get no tag, no GitHub release and no Linear comment. |
-| GitHub | One GitHub release with the tag `release-<number>` on the SHA of the release, in the repo of the checkout that runs the runner, not of `WATCHTOWER_REPO`. These repos can be different. The notes are the list of the PRs of the release. |
+| GitHub | One GitHub release with the tag `release-<number>` on the SHA of the release, in the GitHub repo of `origin` of the checkout that runs the runner, not of `WATCHTOWER_REPO`. These repos can be different. The notes are the list of the PRs of the release. |
 | Linear | One comment on each distinct issue that the release brings: the issue of the watch of each PR of the release. A PR with no issue gets no comment. |
 | Publisher | The publish check of the runner process. It runs `gh` in the checkout that runs the runner. It uses the `GH_TOKEN` and the `LINEAR_TOKEN` of the runner process, as the merge check uses its own token. |
 | Order | Each pass publishes the `done` releases that have no `publishedAt`, oldest first. An error on one release does not stop the pass: the pass goes on to the next release. |
@@ -69,8 +69,11 @@ Rejected:
   [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md), in the default list and
   in `merge_hold_paths` of `watchtower.yaml`, as `merge-check.ts` is. It writes to GitHub and
   Linear with the tokens of the runner process, so a person merges a change to it.
-- A runner with no `GH_TOKEN` cannot write the GitHub release. The release keeps `publishError`,
+- A runner with no `GH_TOKEN` writes the GitHub release with the token that `gh` finds next:
+  `GITHUB_TOKEN`, or the stored login of `gh`. With no token, the release keeps `publishError`
   and gets no Linear comment. The runner does not start with no `LINEAR_TOKEN`.
+- Only the primary runner publishes. A runner that runs from a git worktree has its own database,
+  and publishes no release.
 
 ## Related
 

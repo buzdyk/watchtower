@@ -47,7 +47,7 @@ import type {
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
-import { CreateActivity, CreateReplyRound, FinishReplyRound, PostedReply, PutRelease, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { CreateActivity, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { vi } from "vitest";
 import type {
   CreateIssueInput,
@@ -240,6 +240,7 @@ export function fakeLinear(found: LinearIssue = issue()) {
     children: vi.fn(async (_key: string): Promise<LinearIssue[]> => []),
     setStatus: vi.fn(async (_key: string, _state: string) => now),
     comment: vi.fn(async (_key: string, _body: string) => {}),
+    comments: vi.fn(async (_key: string): Promise<string[]> => []),
     setDescription: vi.fn(
       async (_key: string, markdown: string, title?: string): Promise<WrittenIssue> => ({
         updatedAt: now,
@@ -321,6 +322,13 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
       }),
     ),
     mergePr: vi.fn(async (_input: { cwd: string; url: string; headSha: string }) => {}),
+    // The repo has no tag and no release, so no Latest release: createRelease makes the release of the tag in buzdyk/watchtower.
+    tagCommit: vi.fn(async (_input: { cwd: string; tag: string }): Promise<string | null> => null),
+    findRelease: vi.fn(async (_input: { cwd: string; tag: string }): Promise<string | null> => null),
+    latestRelease: vi.fn(async (_input: { cwd: string }): Promise<string | null> => null),
+    createRelease: vi.fn(
+      async (input: { cwd: string; tag: string; sha: string; notes: string; latest: boolean }) => `https://github.com/buzdyk/watchtower/releases/tag/${input.tag}`,
+    ),
   };
 }
 
@@ -750,6 +758,23 @@ export function fakeClient() {
         publishedAt: null,
         publishError: null,
       })),
+      // No done release waits for its publish.
+      unpublished: vi.fn(async (): Promise<Release[]> => []),
+      // The input parses, and done sets publishedAt. Unlike the API, the fake keeps no stored tag, githubUrl or commentedIssues.
+      publish: vi.fn(async (id: string, input: PutPublish): Promise<Release> => {
+        const p = PutPublish.parse(input);
+        return release({
+          id,
+          status: "done",
+          sha: MAIN_SHA,
+          number: 1,
+          tag: p.tag,
+          githubUrl: p.githubUrl,
+          commentedIssues: p.commentedIssues,
+          publishedAt: p.done ? now : null,
+          publishError: p.error,
+        });
+      }),
     },
     live: {
       get: vi.fn(async (_path: string): Promise<unknown> => ({ ok: true })),

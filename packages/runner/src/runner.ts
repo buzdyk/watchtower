@@ -73,6 +73,7 @@ import {
 } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./run-env.ts";
 import { createMergeCheck } from "./merge-check.ts";
+import { createPublishCheck } from "./publish-check.ts";
 import { ACTIVE, branchFilesOf, createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
 import { prRepo, recordsChecks, type RunnerRepos } from "./repos.ts";
@@ -155,6 +156,9 @@ export type RunnerDeps = {
   // Whether the runner queues a dev run for each published issue in Todo when a publish ends a scoping run done:
   // dev_after_scoping of watchtower.yaml (DevAfterScoping in config.ts).
   devAfterScoping?: DevAfterScoping;
+  // The checkout that gh of the publish check runs in: the checkout of the runner cli, not WATCHTOWER_REPO (ADR 0026).
+  // Without it, the runner publishes no release.
+  publishCwd?: string;
   // Whether the merge check merges a PR that the merge rule gives merge, and the hold paths of the rule:
   // auto_merge and merge_hold_paths of watchtower.yaml (ADR 0021).
   autoMerge?: AutoMerge;
@@ -416,6 +420,7 @@ export function createRunner({
   devAfterScoping = DEFAULT_CONFIG.devAfterScoping,
   autoMerge = DEFAULT_CONFIG.autoMerge,
   mergeHoldPaths = DEFAULT_CONFIG.mergeHoldPaths,
+  publishCwd,
   releaseTestPr = DEFAULT_CONFIG.releaseTestPr,
   now = Date.now,
   log = console.error,
@@ -602,6 +607,15 @@ export function createRunner({
     stopped: () => mergeStopped,
     log,
   });
+  // The publish check that runs, and when the last one started.
+  let publishing: Promise<void> | undefined;
+  let lastPublishCheckAt = -Infinity;
+  // The publish check also stops after the abort deadline of the lease, and after a lost lease: another runner can
+  // then hold the lease and publish the same release.
+  const publishCheck =
+    publishCwd === undefined
+      ? undefined
+      : createPublishCheck({ client, github, linear, root: publishCwd, stopped: () => mergeStopped || leaseLapsed || leaseLost, log });
   // The last error line of the filing of each leftover extraction. The same line logs once.
   const fileLines = new Map<string, string>();
   // The fetches and pushes of the runner and the updates and checks of the checkout run one at a time, in one
@@ -2807,6 +2821,18 @@ export function createRunner({
     return checkingVerdicts;
   }
 
+  // Publishes the done releases to GitHub and Linear in the background, at most once each mergeMs (publish-check.ts,
+  // ADR 0026). At most one check at a time.
+  function checkPublishes(): Promise<void> {
+    if (!publishCheck || mergeStopped || publishing || now() - lastPublishCheckAt < mergeMs) return Promise.resolve();
+    lastPublishCheckAt = now();
+    publishing = publishCheck
+      .check()
+      .catch((err) => log(`publish: ${err}`))
+      .finally(() => (publishing = undefined));
+    return publishing;
+  }
+
   // Each open watch with a PR, also a watch without an issue. The merge marks a watch done once: a watch with
   // mergeDoneAt that the user reopened stays open. A failure for one watch logs, and the next check tries again.
   async function endMergedWatches(): Promise<void> {
@@ -3186,6 +3212,7 @@ export function createRunner({
         void queueMerges();
         void checkMergedPrs();
         void checkMergeVerdicts();
+        void checkPublishes();
         sweepStacks();
         await renewDuring(async () => {
           await poll().catch((err) => log(`poll: ${err}`));
@@ -3232,7 +3259,7 @@ export function createRunner({
     // A SIGTERM runs stop() two times. The acks start at the first stop only, so that a failed ack is sent
     // and logged once.
     stopAcks ??= ackAtStop();
-    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, checkingVerdicts, diskChecking, stackSweeping, stopAcks]);
+    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, checkingVerdicts, publishing, diskChecking, stackSweeping, stopAcks]);
     await Promise.all([reporting, diskReporting]);
     clearTimeout(leaseDeadline);
   }
@@ -3249,7 +3276,7 @@ export function createRunner({
     await Promise.all([acks, ackAll([...delivered.values()].filter((w) => !acked.has(w.id)))]);
   }
 
-  return { startRun, poll, claim, serve, idle, stop, release, updateCheckout, queueMerges, checkMergedPrs, checkMergeVerdicts };
+  return { startRun, poll, claim, serve, idle, stop, release, updateCheckout, queueMerges, checkMergedPrs, checkMergeVerdicts, checkPublishes };
 }
 
 // Serves until the signal or a lost lease, then stops the runner. After a clean stop it releases the lease.
