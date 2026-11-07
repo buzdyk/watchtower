@@ -38,6 +38,9 @@ finds a comment that starts with `Live in release-<number> (` on an issue writes
 second comment, and adds the issue to `commentedIssues`. The match uses the whole tag:
 `release-1` does not match `release-12`.
 
+The publish check is not a release check of
+[ADR 0024](0024-a-release-runs-the-release-checks-in-a-read-only-check-run.md).
+
 No agent and no session publishes. No session gets a new token. The ops agent keeps the tools of
 [ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md).
 
@@ -51,17 +54,18 @@ Rejected:
 ## Consequences
 
 - A GitHub release and a Linear comment exist only for a release that put its SHA on the live
-  stack with a healthy check.
+  stack, and that `op_health` found healthy.
 - A failed publish stays on the release with its error, and the next pass tries again. The web app
   shows the publish state.
 - A comment goes to an issue at most once for each release, also after a retry.
 - The numbers of the releases have no gaps: a `failed` release gets no number.
-- A release that was `done` before the migration that adds `number` keeps its number and is not
-  published. A Linear comment goes out only for a release that is `done` after that migration.
+- A release that was `done` before the migration that adds `number` gets its number from that
+  migration and is not published. A Linear comment goes out only for a release that is `done`
+  after that migration.
 - An error that a retry cannot fix, such as a tag on another SHA or a token with no write access,
   stays on the release until a person removes the cause. Later releases still publish, so a release
   can publish before an older one.
-- The file of the publish check, `packages/runner/src/release-check.ts`, is a hold path of
+- The file of the publish check, `packages/runner/src/publish-check.ts`, is a hold path of
   [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md), in the default list and
   in `merge_hold_paths` of `watchtower.yaml`, as `merge-check.ts` is. It writes to GitHub and
   Linear with the tokens of the runner process, so a person merges a change to it.
@@ -73,5 +77,6 @@ Rejected:
 - ADRs: [0012](0012-handoff-runs-and-chats-get-the-github-token.md),
   [0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md),
   [0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md),
-  [0023](0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md).
+  [0023](0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md),
+  [0024](0024-a-release-runs-the-release-checks-in-a-read-only-check-run.md).
 - Issues: WT-637 (epic), WT-647 (ADR).
