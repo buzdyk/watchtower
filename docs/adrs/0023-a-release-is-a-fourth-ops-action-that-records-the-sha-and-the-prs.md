@@ -60,8 +60,7 @@ The record of a release is a row in a `releases` table in the api. The row has:
 - the SHA of HEAD at `op_finish`, and the previous SHA;
 - the failed step:
   - the step that did not exit 0;
-  - `op_health` when each step exited 0 and no `op_health` after `op_execute` read a healthy
-    health;
+  - `op_health` when each step exited 0;
   - null when the supervisor has no result of `op_execute`, because `op_execute` did not run or a
     restart lost its result;
   - null when the run ends `failed` with no report;
@@ -74,13 +73,15 @@ of the newest `done` release. It is null for the first release.
 The PRs of a release are the merge commits `Merge pull request #N from …` in
 `git log --first-parent <previous SHA>..HEAD`. Each PR has its number, its title and its URL, and
 the issue of the watch that has its PR URL. When the previous SHA is null, the release has no PRs.
-The supervisor reports the release to the api once, at `op_finish`. When the run of a release ends
-`failed` with no report, the api sets the release to `failed` in the same write as the run. Its SHA
-and its failed step stay null.
+The supervisor reports the release to the api once, at `op_finish`, before it ends the run. When
+the report fails, the run does not end `done`. When the run of a release ends `failed` with no
+report, the api sets the release to `failed` in the same write as the run. Its SHA and its failed
+step stay null.
 
-A failed release stays where it stopped. The run is `failed`. The release is `failed` with the
-failed step and the SHA of HEAD at `op_finish`. The checkout stays as it is. Nothing rolls back.
-The user reads the failure in the watch of the run and starts the next action.
+A failed release stays where it stopped. The run is `failed`, and the release is `failed`. After
+`op_finish`, the release has the failed step and the SHA of HEAD at `op_finish`. The checkout stays
+as it is. Nothing rolls back. The user reads the failure in the watch of the run and starts the
+next action.
 
 Rejected:
 
