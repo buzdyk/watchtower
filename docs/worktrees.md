@@ -22,7 +22,7 @@ When an entry of `node_modules/.bin` at the root of the worktree or in a `packag
 
 ## The stack of a worktree
 
-`make up` in the worktree runs beside the primary stack, with no runner. `make up WORKTREE_RUNNER=1` or `make runner` starts one. That runner uses the api of the worktree, also when the shell has another `WATCHTOWER_API_URL`. `make up WORKTREE_RUNNER=1` also starts a supervisor when none runs: see [supervisor.md](supervisor.md). Each worktree has its own database: see [stack.md](stack.md).
+`make up` in the worktree runs beside the primary stack, with no runner. `make up WORKTREE_RUNNER=1` or `make runner` starts one. That runner uses the api of the worktree, also when the shell has another `WATCHTOWER_API_URL`. `make up WORKTREE_RUNNER=1` also starts a supervisor when none runs: see [supervisor.md](supervisor.md). Each worktree has its own database: see [stack.md](stack.md). A runner in a worktree does not sweep: it stops no stack and removes no worktree. See [The sweep of the runner](#the-sweep-of-the-runner).
 
 The port of the primary api is `WATCHTOWER_API_PORT` of the `.env` of the primary checkout, else 8100. In a worktree, no runner starts when the port of the runner URL is empty or is the port of the primary api. Examples: a worktree `.env` without `WATCHTOWER_API_PORT`, a copy of the primary `.env`, or the port of the primary api in `WATCHTOWER_API_PORT` on the command line.
 
@@ -40,7 +40,7 @@ This applies in a worktree. A chat runs in the primary checkout of the runner an
 
 ## The sweep of the runner
 
-The runner stops the stack of each worktree of `WATCHTOWER_REPO` whose watch is done, and each orphan stack: a compose project whose worktree directory in `.worktrees/` is gone. The containers go, so a restart of the devcontainer does not start them again. Then the sweep removes the worktree, when it holds no work that is not pushed: see [Remove a worktree](#remove-a-worktree). `make down` runs with `WATCHTOWER_RUN=1`, so it does not stop a runner that a person started in the worktree. The sweep runs each `make down` and each removal in a slot of the serial queue of `make worktree`: a new run in the worktree waits for the end of the slot. Only the primary runner sweeps: a worktree runner does not. When `WATCHTOWER_REPO` is the checkout of the runner, the runner does not sweep. `WATCHTOWER_STACK_CLEANUP=0` turns the sweep off. See [runner.md](runner.md#the-sweep-of-the-stacks).
+The runner stops the stack of each worktree of `WATCHTOWER_REPO` whose watch is done, and each orphan stack: a compose project whose worktree directory in `.worktrees/` is gone. The containers go, so a restart of the devcontainer does not start them again. Then the sweep removes the worktree, when it holds no work that is not pushed: see [Remove a worktree](#remove-a-worktree). `make down` runs with `WATCHTOWER_RUN=1`, so it does not stop a runner that a person started in the worktree. The sweep runs each `make down` and each removal in a slot of the serial queue of `make worktree`: a new run in the worktree waits for the end of the slot. Only the primary runner sweeps: a worktree runner does not. When `WATCHTOWER_REPO` is the checkout of the runner, the runner does not sweep. `WATCHTOWER_STACK_CLEANUP=0` turns the sweep off. See [runner.md](runner.md#the-sweep-of-the-stacks) and [ADR 0022](adrs/0022-the-runner-stops-the-stack-and-removes-the-worktree-of-a-done-watch.md).
 
 ## Remove a worktree
 
