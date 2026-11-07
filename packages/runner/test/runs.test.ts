@@ -6921,6 +6921,7 @@ describe("check runs", () => {
       const { options } = calls[0]!;
       expect(options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp(BASE)]);
       expect(append(options)).toContain("and it only reads.");
+      expect(append(options)).toContain("for example because it needs a write or a browser.");
       expect(append(options)).not.toContain("test_post");
     });
 
@@ -6939,6 +6940,8 @@ describe("check runs", () => {
       expect(append(options)).toContain("It reads, and it writes only through the test tools.");
       expect(append(options)).toContain("A write goes only to the test PR #123 and its watch.");
       expect(append(options)).toContain("A check that needs a write that the test tools do not cover is still needs-user.");
+      expect(append(options)).toContain("for example because it needs a write that the test tools do not cover, or a browser.");
+      expect(append(options)).not.toContain("because it needs a write or a browser");
       expect(append(options)).not.toContain("and it only reads.");
     });
 

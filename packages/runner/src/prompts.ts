@@ -53,11 +53,15 @@ const CHECK_ASK_LINE =
 const CHECK_RUN_LINE = "This is a check run. It does the release checks of a release that is live, and it only reads.";
 const CHECK_RUN_TEST_LINE =
   "This is a check run. It does the release checks of a release that is live. It reads, and it writes only through the test tools.";
-const CHECK_RUN_LINES = [
-  "You have Read, Glob and Grep on the primary checkout of the runner, live_get for a GET on the live Watch Tower api, and the Linear read tools. You have no Bash, Edit, Write or Agent, and no GitHub token. Do not try to change the live stack.",
-  "Call record_check_result once for each check: passed when what you saw shows that it passed, failed when it does not, and needs-user when only the user can do the check, for example because it needs a write or a browser. The body says what you saw. For needs-user, the body gives the steps of the user.",
-  "A failed check becomes an extraction and a needs-user check becomes an ask, with the check and the PR. Do not also call record_extraction or record_ask for them.",
-];
+// testTools: the run has the test tools. A write that they cover is then not a reason for needs-user.
+function checkRunLines(testTools: boolean): string[] {
+  const write = testTools ? "a write that the test tools do not cover, or a browser" : "a write or a browser";
+  return [
+    "You have Read, Glob and Grep on the primary checkout of the runner, live_get for a GET on the live Watch Tower api, and the Linear read tools. You have no Bash, Edit, Write or Agent, and no GitHub token. Do not try to change the live stack.",
+    `Call record_check_result once for each check: passed when what you saw shows that it passed, failed when it does not, and needs-user when only the user can do the check, for example because it needs ${write}. The body says what you saw. For needs-user, the body gives the steps of the user.`,
+    "A failed check becomes an extraction and a needs-user check becomes an ask, with the check and the PR. Do not also call record_extraction or record_ask for them.",
+  ];
+}
 
 // A full disk stops the step. The agent does not work around it with files of other runs.
 const DF_COMMAND = `df -h ${DISK_PATHS.join(" ")}`;
@@ -171,7 +175,7 @@ export function checkSystemAppend(linear: boolean, testPr: number | null = null)
     ...ASK_LINES,
     ...EXTRACTION_LINES,
     testPr !== null ? CHECK_RUN_TEST_LINE : CHECK_RUN_LINE,
-    ...CHECK_RUN_LINES,
+    ...checkRunLines(testPr !== null),
     ...(testPr !== null ? testPrLines(testPr) : []),
     ...(linear ? LINEAR_READ_LINES : []),
   ].join("\n");
