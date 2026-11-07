@@ -164,12 +164,19 @@ if [[ "${WORKTREE_SKIP_FETCH:-}" != 1 ]] && git remote get-url origin >/dev/null
   # No password prompt, and a time limit: a fetch that waits must not stop the runner.
   # The output goes to a file, not to $(...): a child of git that the timeout does not kill,
   # e.g. ssh, can keep a pipe open after the limit.
-  fetch_log=$(mktemp)
+  # The fetch is best effort: with no temp file, e.g. TMPDIR is missing, git writes to stderr
+  # and the WARN line has no reason. Only this branch reads $fetch_log.
   fetch_rc=0
-  GIT_TERMINAL_PROMPT=0 timeout "${WORKTREE_FETCH_TIMEOUT:-60}" git fetch --quiet origin >"$fetch_log" 2>&1 ||
-    fetch_rc=$?
-  fetch_out=$(<"$fetch_log")
-  rm -f "$fetch_log"
+  fetch_out=
+  if fetch_log=$(mktemp 2>/dev/null); then
+    GIT_TERMINAL_PROMPT=0 timeout "${WORKTREE_FETCH_TIMEOUT:-60}" git fetch --quiet origin >"$fetch_log" 2>&1 ||
+      fetch_rc=$?
+    fetch_out=$(<"$fetch_log")
+    rm -f "$fetch_log"
+  else
+    GIT_TERMINAL_PROMPT=0 timeout "${WORKTREE_FETCH_TIMEOUT:-60}" git fetch --quiet origin >&2 ||
+      fetch_rc=$?
+  fi
   if [[ $fetch_rc -eq 0 ]]; then
     [[ -z "$fetch_out" ]] || printf '%s\n' "$fetch_out" >&2
   else
