@@ -363,7 +363,8 @@ printf 'COMPOSE_PROJECT_NAME=wt-test\nWATCHTOWER_API_PORT="10100"\n' > "$tmp/quo
 out=$(env -u WATCHTOWER_API_URL make -s -f Makefile -f - ENV_FILE="$tmp/quoted-env" WORKTREE= print <<<'print: ; @echo $$WATCHTOWER_API_URL')
 check "in the primary checkout, a quoted .env port gives the API URL of the port" '[ "$out" = "http://localhost:10100" ]'
 
-# env_of reads a value as compose does: export, spaces around = and one pair of matching quotes.
+# env_of reads a value as compose does: export, spaces around =, spaces at the end and one pair of
+# matching quotes.
 # env_value <name> <expected> <line>...: the lines are the file, and KEY has the expected value.
 env_value() {
   name=$1 want=$2; shift 2
@@ -381,6 +382,10 @@ env_value "KEY=\"10100 without a closing quote is unchanged" '"10100' 'KEY="1010
 env_value "quotes that do not match are unchanged" "'10100\"" "KEY='10100\""
 env_value "OTHERKEY and a comment of KEY do not match" '' 'OTHERKEY=1' '# KEY=1'
 env_value "two lines of KEY give the value of the last line" 2 'KEY=1' 'export KEY="2"'
+env_value "KEY=\"10100\" and a space is 10100" 10100 'KEY="10100" '
+env_value "KEY=\"10100\" and a CR at the end of the line is 10100" 10100 $'KEY="10100"\r'
+env_value "KEY=10100 and a space is 10100" 10100 'KEY=10100 '
+env_value "KEY=\" 10100 \" and a space keeps the spaces in the quotes" ' 10100 ' 'KEY=" 10100 " '
 got=$(make -s -f Makefile -f - WORKTREE= print <<<'print: ; $(info [$(call env_of,$(ENV_OF),KEY)])@:' ENV_OF="$tmp/no-such-env")
 check "env_of: a missing file gives an empty value" '[ "$got" = "[]" ]'
 
@@ -473,6 +478,8 @@ out=$(PLINE="WATCHTOWER_API_PORT=\"$port\"" w runner 2>&1); rc=$?
 refused "runner in a worktree with a quoted port in the primary .env fails, names the port and starts no runner" "port $port is the port of the primary api"
 out=$(PLINE="export WATCHTOWER_API_PORT=$port" w runner 2>&1); rc=$?
 refused "runner in a worktree with an export port in the primary .env fails, names the port and starts no runner" "port $port is the port of the primary api"
+out=$(PLINE="WATCHTOWER_API_PORT=\"$port\" " w runner 2>&1); rc=$?
+refused "runner in a worktree with a quoted port and a space in the primary .env fails, names the port and starts no runner" "port $port is the port of the primary api"
 out=$(w runner WATCHTOWER_API_PORT=8100 2>&1); rc=$?
 refused "runner in a worktree with the primary port on the command line fails and starts no runner" "$primary"
 # A URL with userinfo or an IPv6 host on the command line: the port is after the last : of the host.
