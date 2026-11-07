@@ -105,14 +105,10 @@ export function findingRoutes(db: Api) {
     });
 }
 
-// Sends one wakeup to the reviewer when no finding of the review is left without an answer, and another run wrote
-// an answer of the review after the last review-answered wakeup of the review. With no earlier wakeup, each answer
-// of the review counts. When the reviewer run wrote each of these answers, as in a handoff run, no wakeup goes: that
-// run answers in its turn, so it has the answers already. An answer of another run wakes the reviewer, also when the
-// reviewer run wrote the last answer.
-// The order is by seq: the wakeup keeps the highest answer seq of the review in answer_seq, and an answer with a
-// higher seq is after the wakeup. The write lock runs the writes one at a time, so a later answer has a higher seq,
-// also in the same millisecond as the wakeup.
+// Sends one wakeup to the reviewer when each finding of the review has an answer, and another run wrote an answer
+// with a seq higher than answer_seq of the last review-answered wakeup (with no earlier wakeup, each answer counts).
+// No wakeup goes when the reviewer run wrote each of these answers, as in a handoff run: it has them already. The
+// write lock runs the writes one at a time, so a later answer has a higher seq, also in the same millisecond.
 async function wakeIfReviewAnswered(store: Store, reviewId: string) {
   const open = await first(
     store
