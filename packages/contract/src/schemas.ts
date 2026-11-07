@@ -1168,7 +1168,8 @@ export const Release = z.object({
   githubUrl: GithubReleaseUrl.nullable(),
   // The issues that got the Linear comment of the release.
   commentedIssues: z.array(IssueKey),
-  // Set when the GitHub release and each comment exist.
+  // Set when the GitHub release and each comment exist, or by the migration that adds number: then tag is null and
+  // the release was not published (ADR 0026).
   publishedAt: Timestamp.nullable(),
   publishError: z.string().nullable(),
 });
