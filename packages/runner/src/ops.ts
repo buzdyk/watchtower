@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { OpsAction, ReleasePr, RunStackService } from "@watchtower/contract";
+import type { OpsAction, OpsFollowUp, ReleasePr, RunStackService } from "@watchtower/contract";
 import { MAKE_STATE } from "./run-env.ts";
 
 // The result of a command: its exit code, and its stdout and stderr in the order that they came.
@@ -16,7 +16,6 @@ export type Exec = (
 ) => Promise<ExecResult>;
 
 // The follow-up of a pull: the action that makes the change of the pull take effect.
-export type FollowUp = "up" | "runner";
 
 type Step = readonly [string, ...string[]];
 
@@ -76,7 +75,7 @@ export type ExecuteResult = {
   prevSha?: string | null;
   // release: the follow-up of the files since the previous SHA, up when the files are not known, null for none. It
   // ran when each step before it exited 0.
-  followUp?: FollowUp | null;
+  followUp?: OpsFollowUp | null;
 };
 
 export type OpsPort = ReturnType<typeof createOps>;
@@ -178,7 +177,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     const before = pulls ? await git("rev-parse", "HEAD") : null;
     let output = "";
     let after: string | null = null;
-    let followUp: FollowUp | null = null;
+    let followUp: OpsFollowUp | null = null;
     const steps = async (list: readonly Step[]): Promise<ExecResult & { step: string | null }> => {
       for (const [file, ...args] of list) {
         const step = [file, ...args].join(" ");
@@ -243,7 +242,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
 // dependencies of the stack takes effect after up. A change to the runner (and the contract that it loads)
 // takes effect after runner: the pull installed the dependencies of the runner. The api and the web app reload
 // the rest on their own.
-export function pullFollowUp(files: string[]): FollowUp | null {
+export function pullFollowUp(files: string[]): OpsFollowUp | null {
   const up = (f: string) => {
     const base = f.split("/").at(-1)!;
     if (base === "package.json") return !f.startsWith("packages/runner/");

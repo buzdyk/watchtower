@@ -1,7 +1,7 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import { type Client, type OpsAction, type PutRelease, type Run, type RunnerLease, type RunStackService, type UnreadableRunError } from "@watchtower/contract";
+import { type Client, type OpsAction, type OpsFollowUp, type PutRelease, type Run, type RunnerLease, type RunStackService, type UnreadableRunError } from "@watchtower/contract";
 import { z } from "zod";
-import { changesSupervisor, commandText, type CheckoutFacts, type ExecuteResult, type FollowUp, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
+import { changesSupervisor, commandText, type CheckoutFacts, type ExecuteResult, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
 import { unreadableLine } from "./runner.ts";
 import { maskStrings } from "./run-env.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
@@ -32,7 +32,7 @@ const PROBE_TIMEOUT_MS = 5_000;
 export const executeNote = (action: OpsAction) => `The supervisor runs \`${commandText(action)}\`.`;
 
 // release: the end of the release, for PUT /runs/:id/release. Null when the supervisor cannot read the sha of HEAD.
-export type OpsFinish = { status: "done" | "failed"; summary: string; followUp: FollowUp | null; release?: PutRelease | null };
+export type OpsFinish = { status: "done" | "failed"; summary: string; followUp: OpsFollowUp | null; release?: PutRelease | null };
 
 export type OpsHealth = {
   // null for pull: the pull has no health condition. A release is healthy as up, and after the follow-up runner
@@ -345,7 +345,7 @@ export function createOpsTools({
     },
   );
 
-  function finishFollowUp(): FollowUp | null {
+  function finishFollowUp(): OpsFollowUp | null {
     if (action !== "pull" || !executed || !(executed.exitCode === 0 || executed.fastForwarded)) return null;
     return pullFollowUp(executed.changedFiles ?? []);
   }
@@ -394,7 +394,7 @@ export function createOpsTools({
   }
 
   // The facts that the summary of the run always has, also when the text of the agent leaves them out.
-  function facts(status: OpsFinish["status"], followUp: FollowUp | null): string[] {
+  function facts(status: OpsFinish["status"], followUp: OpsFollowUp | null): string[] {
     const out: string[] = [];
     if (status === "done") {
       if (action === "pull") {
@@ -462,7 +462,7 @@ export function createOpsTools({
   }
 
   // The follow-up of a pull, with the reason: the files that it changed.
-  function followUpLine(followUp: FollowUp): string {
+  function followUpLine(followUp: OpsFollowUp): string {
     return `Follow-up: ${followUp}. ${FOLLOW_UP_WHY[followUp]}`;
   }
 
@@ -487,7 +487,7 @@ const RELEASE_SUPERVISOR_LINE = "The files since the previous release change the
 const NEW_RELEASE_LINE = "After the fix, start a new release. It takes its follow-up and its PRs from the newest done release.";
 const RELEASE_SUPERVISOR_UNKNOWN = "The files since the previous release are not known. Run `make supervisor` to load the new supervisor.";
 
-const FOLLOW_UP_WHY: Record<FollowUp, string> = {
+const FOLLOW_UP_WHY: Record<OpsFollowUp, string> = {
   up: "The pull changed the dependencies or the image of the stack. They take effect after up.",
   runner: "The pull changed the runner. The change and the new dependencies of the runner take effect after runner.",
 };
