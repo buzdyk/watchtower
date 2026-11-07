@@ -203,6 +203,7 @@ function ReleaseRow({ release }: { release: Release }) {
           </span>
         )}
       </p>
+      {release.status === "done" && <ReleasePublish release={release} />}
       {release.failedStep && <p className="run-error">Failed step: {release.failedStep}</p>}
       {/* The failed step is null when op_execute did not run, or when a restart lost its result (ADR 0023). */}
       {release.status === "failed" && !release.failedStep && (
@@ -234,6 +235,34 @@ function ReleaseRow({ release }: { release: Release }) {
         <Link to={`/runs/${encodeURIComponent(release.runId)}`}>Open the watch</Link>
       </p>
     </article>
+  );
+}
+
+// The publish of a done release (ADR 0026): the tag, a link to the GitHub release, and the state. The publish check
+// tries a failed publish again by itself, so the row has no button to publish again.
+function ReleasePublish({ release }: { release: Release }) {
+  const tag = release.tag ?? (release.number !== null ? `release-${release.number}` : null);
+  const state = release.publishedAt ? "published" : release.publishError ? "publish failed" : "publishing";
+  return (
+    <>
+      <p className="card-meta">
+        {tag &&
+          (release.githubUrl ? (
+            <a href={release.githubUrl} target="_blank" rel="noreferrer">
+              {tag}
+            </a>
+          ) : (
+            <span>{tag}</span>
+          ))}
+        <span className={`badge badge-${state.replace(" ", "-")}`}>{state}</span>
+        {release.publishedAt && (
+          <span>
+            Published <time dateTime={release.publishedAt}>{formatDate(release.publishedAt)}</time>
+          </span>
+        )}
+      </p>
+      {!release.publishedAt && release.publishError && <p className="run-error">{release.publishError}</p>}
+    </>
   );
 }
 

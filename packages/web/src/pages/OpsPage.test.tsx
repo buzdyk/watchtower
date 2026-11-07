@@ -432,6 +432,41 @@ describe("ops page", () => {
     expect(within(done).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/runs/op1");
   });
 
+  it("shows the tag, the link to the GitHub release and the publish state of each done release", async () => {
+    const url = (n: number) => `https://github.com/o/r/releases/tag/release-${n}`;
+    const releases = [
+      release({ id: "r4", runId: "op4", status: "failed", failedStep: "make up" }),
+      release({ id: "r3", runId: "op3", number: 3, publishError: "GitHub: 502 Bad Gateway" }),
+      release({ id: "r2", runId: "op2", number: 2, tag: "release-2", githubUrl: url(2) }),
+      release({ tag: "release-1", githubUrl: url(1), publishedAt: "2026-11-01T10:06:00.000Z" }),
+    ];
+    renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const [failed, error, publishing, published] = within(await releaseList()).getAllByRole("article") as [
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+    ];
+
+    expect(within(published).getByRole("link", { name: "release-1" })).toHaveAttribute("href", url(1));
+    expect(within(published).getByText("published")).toHaveClass("badge-published");
+    expect(within(published).getByText(/^Published/).querySelector("time")).toHaveAttribute("dateTime", "2026-11-01T10:06:00.000Z");
+
+    expect(within(publishing).getByRole("link", { name: "release-2" })).toHaveAttribute("href", url(2));
+    expect(within(publishing).getByText("publishing")).toHaveClass("badge-publishing");
+    expect(within(publishing).queryByText(/^Published/)).not.toBeInTheDocument();
+
+    // No GitHub release yet: the tag has no link.
+    expect(within(error).getByText("release-3")).not.toHaveAttribute("href");
+    expect(within(error).queryByRole("link", { name: "release-3" })).not.toBeInTheDocument();
+    expect(within(error).getByText("publish failed")).toHaveClass("badge-publish-failed");
+    expect(within(error).getByText("GitHub: 502 Bad Gateway")).toHaveClass("run-error");
+    expect(within(error).queryByRole("button")).not.toBeInTheDocument();
+
+    expect(within(failed).queryByText(/^(published|publishing|publish failed)$/)).not.toBeInTheDocument();
+    expect(within(failed).queryByText(/^release-/)).not.toBeInTheDocument();
+  });
+
   it(`shows the newest ${RELEASES_SHOWN} releases`, async () => {
     const releases = Array.from({ length: RELEASES_SHOWN + 5 }, (_, i) => release({ id: `r${i}`, runId: `op${i}`, number: RELEASES_SHOWN + 5 - i }));
     renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");

@@ -701,18 +701,21 @@ a {
 .badge-waiting,
 .badge-needs-user,
 .badge-interrupted,
-.badge-queued {
+.badge-queued,
+.badge-publishing {
   color: var(--warn-text);
   background: var(--warn-soft);
 }
 
 .badge-done,
-.badge-passed {
+.badge-passed,
+.badge-published {
   color: var(--ok-text);
   background: var(--ok-soft);
 }
 
-.badge-failed {
+.badge-failed,
+.badge-publish-failed {
   color: var(--danger);
   background: var(--danger-soft);
 }
