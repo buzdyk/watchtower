@@ -644,6 +644,25 @@ describe("the Jev injection score", () => {
     expect(fake.searches.record).toHaveBeenCalledWith(expect.objectContaining({ status: "done", injection: null }));
   });
 
+  it("asks Jev once for a URL that the session fetches twice, and logs it once", async () => {
+    const jev = jevWith({ [BLOG]: 0.9 });
+    const { search, fake, log } = harness(
+      async function* ({ search: web, call }) {
+        await web("q", [BLOG]);
+        expect((await call("fetch", { url: BLOG })).isError).toBe(false);
+        expect((await call("fetch", { url: BLOG })).isError).toBe(false);
+        await call("record_findings", { summary: "Nothing to cite here.", sources: [] });
+        yield result();
+      },
+      { jev },
+      pages,
+    );
+    await search.ask("run1", QUESTION);
+    expect(jev.injection).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls).toEqual([[`search s1: Jev scores ${BLOG} at p=0.9 for instructions to an agent`]]);
+    expect(fake.searches.record.mock.calls[0]![0].injection).toEqual({ model: "jev-latest@1.14.0", max: 0.9, flagged: [BLOG] });
+  });
+
   it("cuts a long model name to the cap of the store", async () => {
     const model = `jev-latest@${"9".repeat(150)}`;
     const jev: JevPort = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(async () => ({ model, p: 0.9 })) };

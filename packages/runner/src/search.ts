@@ -152,10 +152,14 @@ export function createWebSearch({
     // The Jev score of each fetched page. The call starts at the fetch and does not hold up the session: the search
     // waits for the scores at the end. The page text goes to Jev through the filter of ADR 0015, and no further.
     // A stop of the run stops the calls, so that the search stops at once. The time limit of the session does not
-    // stop them: the search waits for the scores and stores them.
+    // stop them: the search waits for the scores and stores them. A URL that the session fetches again gets no second
+    // call, so the log has one line for each flagged page.
     const scores: Promise<PageScore | null>[] = [];
+    const scoredUrls = new Set<string>();
     const onPage = jev
-      ? (url: string, text: string) =>
+      ? (url: string, text: string) => {
+          if (scoredUrls.has(url)) return;
+          scoredUrls.add(url);
           scores.push(
             jev.injection({ url, text }, signal).then(
               (answer) => ({ url, ...answer }),
@@ -164,7 +168,8 @@ export function createWebSearch({
                 return null;
               },
             ),
-          )
+          );
+        }
       : undefined;
     try {
       cwd = await mkdtemp(join(tempRoot, "watchtower-search-"));
