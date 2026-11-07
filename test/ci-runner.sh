@@ -301,6 +301,30 @@ check "setup after a failed config.sh, a new token: registers the runner again a
   '[ $rc -eq 0 ] && [[ $out == *"do  register the runner mini again"* ]] && [ -f "$rd/.runner" ] &&
    [ ! -e "$rd/.registration-backup" ] && [ -e "$STATE/github/mini" ] && [ -e "$STATE/active/actions.runner.svc" ]'
 
+# A run stopped between the move to the backup and the end of config.sh (Ctrl-C, or a lost
+# colima ssh): the registration is only in the backup, and the service is stopped.
+interrupt() {
+  mkdir "$rd/.registration-backup" && mv "$rd/.runner" "$rd/.credentials" "$rd/.credentials_rsaparams" "$rd/.registration-backup/" &&
+    rm "$STATE/active/actions.runner.svc"
+}
+interrupt
+touch "$STATE/configfail"
+run setup tokbad2
+check "setup, registration only in the backup and config.sh fails: puts the registration back, the service runs" \
+  '[ $rc -ne 0 ] && [ -f "$rd/.runner" ] && [ -f "$rd/.credentials" ] && [ ! -e "$rd/.registration-backup" ] &&
+   [ -e "$STATE/active/actions.runner.svc" ]'
+interrupt
+run setup tokgood
+check "setup, registration only in the backup and a good token: registers again and deletes the backup" \
+  '[ $rc -eq 0 ] && [[ $out == *"do  register the runner mini again"* ]] && [ -f "$rd/.runner" ] &&
+   [ ! -e "$rd/.registration-backup" ] && [ -e "$STATE/active/actions.runner.svc" ] && called "--token tokgood"'
+interrupt
+run setup
+check "setup, registration only in the backup and no token: puts it back and starts the service, no config.sh" \
+  '[ $rc -eq 0 ] && [[ $out == *"do  put the local registration back"* ]] && [ -f "$rd/.runner" ] &&
+   [ -f "$rd/.credentials" ] && [ ! -e "$rd/.registration-backup" ] && [ -e "$STATE/active/actions.runner.svc" ] &&
+   ! called "config.sh"'
+
 # The VM is lost: the profile runs again with an empty VM. GitHub keeps the registration.
 rm -rf "$STATE/vm" "$STATE/active" "$STATE/groups"
 run setup tok2

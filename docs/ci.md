@@ -123,6 +123,11 @@ When `config.sh` fails, for example with an expired token, the script puts the o
 registration back, starts the service again, and exits with an error. Get a new token and run
 the script again.
 
+When a run stops before the end of `config.sh` (for example Ctrl-C, or a lost `colima ssh`),
+the old registration stays in `/opt/actions-runner/.registration-backup`. The next run uses it
+as the local registration. With a token, the script registers the runner again and deletes the
+backup. With no token, the script puts the files back and starts the service.
+
 ### The manual steps
 
 The script does these steps. Use them as a reference, or when the script fails.

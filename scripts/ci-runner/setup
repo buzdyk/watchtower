@@ -18,7 +18,9 @@
 #      moves .runner, .runner_migrated, .credentials, .credentials_migrated and
 #      .credentials_rsaparams to $RUNNER_DIR/.registration-backup, and runs config.sh. When
 #      config.sh fails, setup puts the files back and starts the service again. When it passes,
-#      setup deletes the backup. Use a token when the runner logs
+#      setup deletes the backup. A run that stops before the end of config.sh leaves the
+#      registration in the backup: the next run uses the backup as the local registration.
+#      Use a token when the runner logs
 #      "The runner registration has been deleted from the server" (GitHub deletes a runner that
 #      is offline for 14 days). config.sh --replace replaces a registration with the same name on
 #      GitHub.
@@ -72,9 +74,22 @@ stopped)
   colima start --profile "$PROFILE" "${make_flags[@]}" ;;
 esac
 need_vm
+# The registration files. The backup dir keeps them until config.sh passes.
+reg_files=(.runner .runner_migrated .credentials .credentials_migrated .credentials_rsaparams)
+backup=.registration-backup
+restore_registration() {
+  in_runner sh -c 'set -e; for f in "$@"; do if [ -e "$0/$f" ]; then mv -f "$0/$f" .; fi; done
+    rmdir "$0"' "$backup" "${reg_files[@]}"
+}
 # Without a token, the runner must be registered. Find that out before the LaunchDaemon and the runner.
+# A run that stops before the end of config.sh leaves .runner in the backup: put it back.
 if [ -z "$token" ] && ! vm_has "$RUNNER_DIR/.runner"; then
-  die "no token, and no runner in the profile $PROFILE. Get a token on $TOKEN_PAGE"
+  if ! vm_has "$RUNNER_DIR/.runner_migrated" && vm_has "$RUNNER_DIR/$backup/.runner"; then
+    say do "put the local registration back from $RUNNER_DIR/$backup"
+    restore_registration
+  else
+    die "no token, and no runner in the profile $PROFILE. Get a token on $TOKEN_PAGE"
+  fi
 fi
 
 # 2. The LaunchDaemon. It runs as this user (UserName) with HOME set, so colima finds the profile
@@ -148,14 +163,19 @@ if [ -z "$token" ]; then
   say ok "the VM has a local registration of the runner"
 else
   # config.sh does not configure over .runner or over .runner_migrated: each one counts here.
+  # registered=backup: an earlier run stopped before the end of config.sh, with the files in
+  # the backup.
   registered=0
-  if vm_has "$RUNNER_DIR/.runner" || vm_has "$RUNNER_DIR/.runner_migrated"; then registered=1; fi
+  if vm_has "$RUNNER_DIR/.runner" || vm_has "$RUNNER_DIR/.runner_migrated"; then registered=1
+  elif vm_has "$RUNNER_DIR/$backup/.runner" || vm_has "$RUNNER_DIR/$backup/.runner_migrated"; then
+    registered=backup
+  fi
   # config.sh does not configure over a local registration: stop the service, then move the
   # registration to the backup. The service step below starts the service again. The stop comes
   # before the download, which changes the files of the service. No is-active check: a failed
   # colima ssh skips the stop.
   stopped=0
-  if [ "$registered" = 1 ] && vm_has "$RUNNER_DIR/.service"; then
+  if [ "$registered" != 0 ] && vm_has "$RUNNER_DIR/.service"; then
     say do "stop the runner service"
     in_runner sudo ./svc.sh stop
     stopped=1
@@ -179,15 +199,14 @@ else
       die "the download or the install of the runner $RUNNER_VERSION fails"
     fi
   fi
-  # The registration files. The backup dir keeps them until config.sh passes.
-  reg_files=(.runner .runner_migrated .credentials .credentials_migrated .credentials_rsaparams)
-  backup=.registration-backup
   if [ "$registered" = 1 ]; then
     # The move comes after the download: when the download or the SHA-256 check fails, the
     # local registration stays and the service runs again.
     say do "register the runner $RUNNER_NAME again"
     in_runner sh -c 'set -e; rm -rf "$0"; mkdir "$0"
       for f in "$@"; do if [ -e "$f" ]; then mv "$f" "$0/"; fi; done' "$backup" "${reg_files[@]}"
+  elif [ "$registered" = backup ]; then
+    say do "register the runner $RUNNER_NAME again, the local registration is in $RUNNER_DIR/$backup"
   else
     say do "register the runner $RUNNER_NAME"
   fi
@@ -196,10 +215,9 @@ else
   if ! in_runner ./config.sh --unattended --replace --url "$REPO_URL" --token "$token" \
     --labels "$RUNNER_LABELS" --name "$RUNNER_NAME"; then
     # A bad or expired token: put the old registration back, so that the runner stays online.
-    if [ "$registered" = 1 ]; then
+    if [ "$registered" != 0 ]; then
       say do "put the local registration back"
-      in_runner sh -c 'set -e; for f in "$@"; do if [ -e "$0/$f" ]; then mv -f "$0/$f" .; fi; done
-        rmdir "$0"' "$backup" "${reg_files[@]}"
+      restore_registration
     fi
     if [ "$stopped" = 1 ]; then
       say do "start the runner service"
@@ -207,7 +225,8 @@ else
     fi
     die "config.sh fails. Check the token, or get a new one on $TOKEN_PAGE"
   fi
-  if [ "$registered" = 1 ]; then in_runner rm -rf "$backup"; fi
+  # The new registration is in place: delete the backup, also the backup of an earlier run.
+  in_runner rm -rf "$backup"
 fi
 # The service reads the groups of the user when it starts: add the group before the start.
 case " $(vm id -nG "$vm_user") " in
