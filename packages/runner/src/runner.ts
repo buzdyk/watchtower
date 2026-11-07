@@ -596,6 +596,8 @@ export function createRunner({
     root: worktrees.root,
     autoMerge,
     holdPaths: mergeHoldPaths,
+    // Without the target repo, the check holds each PR with the number of the test PR: a hold is the safe side.
+    testPr: releaseTestPr === null ? null : { pr: releaseTestPr, repo: repos?.target ?? null },
     stopped: () => mergeStopped,
     log,
   });

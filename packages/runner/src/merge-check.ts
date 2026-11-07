@@ -2,6 +2,7 @@ import { type Client, type InProgressWatch, mergeVerdict, type MergeVerdict, typ
 import type { AutoMerge } from "./config.ts";
 import { type GitHubPort, HeadMovedError, type PrMergeInput } from "./github.ts";
 import { ACTIVE } from "./order.ts";
+import { isTestPrUrl } from "./test-tools.ts";
 
 // The merge check (ADR 0021): for each open watch with a PR that is not merged and no active run, the runner gathers
 // the input of the merge rule, stores the verdict on the watch and merges on merge. A closed PR gets a hold. Agents
@@ -13,6 +14,7 @@ export function createMergeCheck({
   root,
   autoMerge,
   holdPaths,
+  testPr = null,
   stopped,
   log,
 }: {
@@ -22,6 +24,9 @@ export function createMergeCheck({
   root: string;
   autoMerge: AutoMerge;
   holdPaths: string[];
+  // The test PR of release_test_pr (ADR 0027), with its owner/repo in lower case, or null for the number only. The
+  // check holds it: a check run starts handoff runs on it, and a merge changes the base.
+  testPr?: { pr: number; repo: string | null } | null;
   stopped: () => boolean;
   log: (message: string) => void;
 }) {
@@ -64,7 +69,13 @@ export function createMergeCheck({
     // The hold of a failed merge is for an open PR. A closed PR gets the hold of the rule, also at the same head.
     if (pr.state !== "OPEN" || failedMerges.get(w.id)?.headSha !== pr.headSha) failedMerges.delete(w.id);
     const failed = failedMerges.get(w.id);
-    const verdict = failed ? { decision: "hold" as const, reasons: [failed.reason] } : await ruleVerdict(w, prUrl, pr);
+    // The test PR of release_test_pr gets a hold, also when the rule gives merge (ADR 0027).
+    const verdict =
+      testPr && isTestPrUrl(prUrl, testPr.pr, testPr.repo)
+        ? { decision: "hold" as const, reasons: [`PR #${testPr.pr} is the test PR of release_test_pr: the runner does not merge it (ADR 0027)`] }
+      : failed
+        ? { decision: "hold" as const, reasons: [failed.reason] }
+        : await ruleVerdict(w, prUrl, pr);
     // The verdict is stored before the merge: a merge always has its verdict on the watch.
     if (!sameVerdict(w.mergeVerdict, verdict, pr.headSha)) {
       const stored = await client.watches.mergeVerdict(w.id, { prUrl, ...verdict, headSha: pr.headSha });
