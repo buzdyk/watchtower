@@ -2884,7 +2884,7 @@ export function createRunner({
     let mergedAt = pr.mergedAt;
     const repo = prRepo(prUrl);
     const at =
-      repos && repo && repo !== repos.target ? { base: await github.defaultBranch({ cwd: worktrees.root, repo }), repo } : { base: prBase };
+      repos?.target && repo && repo !== repos.target ? { base: await github.defaultBranch({ cwd: worktrees.root, repo }), repo } : { base: prBase };
     if (pr.base !== at.base) {
       const chain = await landing(pr.base, { url: prUrl, mergedAt: pr.mergedAt }, at);
       if (!chain.landed) return chain.line && `merged check ${name}: ${prUrl} merged into ${pr.base}, but its release checks wait: ${chain.line}`;

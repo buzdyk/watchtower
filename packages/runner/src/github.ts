@@ -225,15 +225,17 @@ export function createGitHub({
 }: { env?: NodeJS.ProcessEnv; exec?: ExecFn; now?: () => number } = {}): GitHubPort {
   // The default branch of each repo, and the time of its read. The merge check reads each PR each minute, and the
   // default branch almost never changes: one read each hour keeps the REST calls of the token low. A failed merge
-  // clears the entry of its repo, so the next check reads the default branch again.
+  // clears the entry of its repo, so the next check reads the default branch again. The key is the repo in lower case:
+  // GitHub ignores the case of owner/repo.
   const defaultBranches = new Map<string, { branch: string; at: number }>();
 
   async function defaultBranch(repo: string, cwd: string): Promise<string> {
-    const cached = defaultBranches.get(repo);
+    const key = repo.toLowerCase();
+    const cached = defaultBranches.get(key);
     if (cached && now() - cached.at < DEFAULT_BRANCH_TTL_MS) return cached.branch;
     const branch = (await run("gh", ["api", `repos/${repo}`, "--jq", ".default_branch"], cwd)).trim();
     if (!branch) throw new Error(`gh api gave no default branch for ${repo}`);
-    defaultBranches.set(repo, { branch, at: now() });
+    defaultBranches.set(key, { branch, at: now() });
     return branch;
   }
 
@@ -525,7 +527,7 @@ export function createGitHub({
         await exec("gh", ["pr", "merge", url, "--merge", "--match-head-commit", headSha], { cwd, env });
       } catch (err) {
         // A base that is no longer the default branch can fail the merge: the next check reads the default branch again.
-        for (const repo of defaultBranches.keys()) if (url.startsWith(`https://github.com/${repo}/pull/`)) defaultBranches.delete(repo);
+        for (const repo of defaultBranches.keys()) if (url.toLowerCase().startsWith(`https://github.com/${repo}/pull/`)) defaultBranches.delete(repo);
         const stderr = (err as { stderr?: string }).stderr?.trim();
         const text = stderr || (err instanceof Error ? err.message : String(err));
         if (HEAD_MOVED.test(text)) throw new HeadMovedError(`the head of ${url} is not ${headSha}: ${text}`);

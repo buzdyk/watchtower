@@ -405,8 +405,8 @@ describe("prMergeInput", () => {
 
   it("gives the default branch of a repo from the same hourly read as the merge facts", async () => {
     const { exec, github } = setupInput();
-    const repoReads = () => exec.mock.calls.filter(([, args]) => args[0] === "api" && args[1] === "repos/o/r").length;
-    expect(await github.defaultBranch({ cwd: "/repo", repo: "o/r" })).toBe("main");
+    const repoReads = () => exec.mock.calls.filter(([, args]) => args[0] === "api" && String(args[1]).toLowerCase() === "repos/o/r").length;
+    expect(await github.defaultBranch({ cwd: "/repo", repo: "O/R" })).toBe("main");
     await github.prMergeInput({ cwd: "/repo", url });
     expect(repoReads()).toBe(1);
   });

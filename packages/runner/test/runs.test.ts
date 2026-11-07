@@ -4636,6 +4636,16 @@ describe("watches that the merge of their PR ends", () => {
       expect(fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl, mergedAt: landedAt });
     });
 
+    it("compare with prBase when the runner cannot read the target repo", async () => {
+      const ctx = setup({ queue: [], mergeMain: "never", repos: { watchtower: "buzdyk/watchtower", target: null }, prBase: "develop" });
+      ctx.fake.inProgress.list.mockResolvedValue([]);
+      ctx.fake.checks.waiting.mockResolvedValue([waiting()]);
+      ctx.github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "develop" });
+      await ctx.runner.checkMergedPrs();
+      expect(ctx.github.defaultBranch).not.toHaveBeenCalled();
+      expect(ctx.fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl, mergedAt });
+    });
+
     it("ask GitHub for no default branch for a PR of the target repo: its base is prBase", async () => {
       const { runner, github } = poll([waiting()]);
       github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
