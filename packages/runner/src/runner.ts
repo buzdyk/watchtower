@@ -424,7 +424,9 @@ export function createRunner({
           ? "the cli checkout and WATCHTOWER_REPO"
           : "the cli checkout"
         : "WATCHTOWER_REPO";
-    log(`release checks: the runner cannot read the GitHub repo of the origin of ${which}, so no run gets record_check`);
+    // Without the repo of Watch Tower, the merged-PR poll cannot compare a PR with it, and drops no check.
+    const poll = repos.watchtower === null ? ", and the poll drops no check of another repo" : "";
+    log(`release checks: the runner cannot read the GitHub repo of the origin of ${which}, so no run gets record_check${poll}`);
   }
   const active = new Map<string, Promise<Outcome>>();
   const controllers = new Set<AbortController>();

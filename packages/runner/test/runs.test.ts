@@ -6861,10 +6861,10 @@ describe("check runs", () => {
     });
 
     it.each([
-      [{ watchtower: null, target: "buzdyk/watchtower" }, "the cli checkout"],
-      [{ watchtower: "buzdyk/watchtower", target: null }, "WATCHTOWER_REPO"],
-      [{ watchtower: null, target: null }, "the cli checkout and WATCHTOWER_REPO"],
-    ] as const)("gives no record_check, with one log line, when the runner cannot read an origin (%o)", async (repos, which) => {
+      [{ watchtower: null, target: "buzdyk/watchtower" }, "the cli checkout", ", and the poll drops no check of another repo"],
+      [{ watchtower: "buzdyk/watchtower", target: null }, "WATCHTOWER_REPO", ""],
+      [{ watchtower: null, target: null }, "the cli checkout and WATCHTOWER_REPO", ", and the poll drops no check of another repo"],
+    ] as const)("gives no record_check, with one log line, when the runner cannot read an origin (%o)", async (repos, which, poll) => {
       const lines: string[] = [];
       const { runner, calls } = setup({ env, queue: [run(), run({ id: "r2", issue: "WT-13" })], repos, log: (l) => lines.push(l) });
       await runner.claim();
@@ -6874,7 +6874,7 @@ describe("check runs", () => {
       for (const c of calls) expect(c.options.allowedTools).not.toContain(CHECK);
       expect(append(calls[0]!.options)).toContain(ASK_LINE);
       expect(lines.filter((l) => l.startsWith("release checks"))).toEqual([
-        `release checks: the runner cannot read the GitHub repo of the origin of ${which}, so no run gets record_check`,
+        `release checks: the runner cannot read the GitHub repo of the origin of ${which}, so no run gets record_check${poll}`,
       ]);
     });
   });
