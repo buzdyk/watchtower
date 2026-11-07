@@ -139,7 +139,7 @@ export function createIssueTools(
     ),
     tool(
       SAVE_ISSUE_DOCUMENT,
-      `Create a document on ${issue}, or update the document of ${issue} with the id: the title and the content replace the old ones. Returns its id and URL. A dev run that saves a document and opens no PR ends done, and the issue moves to In Review.`,
+      `Create a document on ${issue}, or update the document of ${issue} with the id: the title and the content replace the old ones. Returns its id and URL.`,
       documentShape,
       (args) =>
         run(async () => {
