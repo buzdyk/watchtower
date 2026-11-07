@@ -22,7 +22,7 @@ The runner process publishes each `done` release to GitHub and Linear, in a publ
 | -- | -- |
 | Which release | Only a `done` release. A `running` or `failed` release gets no number, no tag, no GitHub release and no Linear comment. |
 | Number | A release gets the next serial `number` when it becomes `done`. The number starts at 1 and does not change. |
-| GitHub | One GitHub release with the tag `release-<number>` on the SHA of the release, in the repo of the checkout that runs the runner. This is not the repo of `WATCHTOWER_REPO`. The notes are the list of the PRs of the release. |
+| GitHub | One GitHub release with the tag `release-<number>` on the SHA of the release, in the repo of the checkout that runs the runner, not of `WATCHTOWER_REPO`. These repos can be different. The notes are the list of the PRs of the release. |
 | Linear | One comment on each distinct issue that the release brings: the issue of the watch of each PR of the release. A PR with no issue gets no comment. |
 | Publisher | The publish check of the runner process. It runs `gh` in the checkout that runs the runner. It uses the `GH_TOKEN` and the `LINEAR_TOKEN` of the runner process, as the merge check uses its own token. |
 | Order | Each pass publishes the `done` releases that have no `publishedAt`, oldest first. An error on one release does not stop the pass: the pass goes on to the next release. |
@@ -33,7 +33,7 @@ The runner process publishes each `done` release to GitHub and Linear, in a publ
 The release records `tag` and `githubUrl` after the GitHub release exists. A pass that finds a
 GitHub release with the tag of the release on the SHA of the release uses it, and does not make a
 second one. A tag on another SHA sets `publishError`, and the check writes no comment. A pass that
-finds a comment of the check that starts with `Live in release-<number> (` on an issue writes no
+finds a comment that starts with `Live in release-<number> (` on an issue writes no
 second comment, and adds the issue to `commentedIssues`. The match uses the whole tag:
 `release-1` does not match `release-12`.
 
@@ -58,8 +58,9 @@ Rejected:
 - An error that a retry cannot fix, such as a tag on another SHA or a token with no write access,
   stays on the release until a person removes the cause. Later releases still publish, so a release
   can publish before an older one.
-- The file of the publish check is a default hold path of
-  [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md): it writes to GitHub and
+- The file of the publish check, `packages/runner/src/release-check.ts`, is a hold path of
+  [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md), in the default list and
+  in `merge_hold_paths` of `watchtower.yaml`, as `merge-check.ts` is. It writes to GitHub and
   Linear with the tokens of the runner process, so a person merges a change to it.
 - A runner with no `GH_TOKEN` cannot write the GitHub release. The release keeps `publishError`,
   and gets no Linear comment. The runner does not start with no `LINEAR_TOKEN`.
