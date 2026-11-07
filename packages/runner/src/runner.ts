@@ -623,14 +623,17 @@ export function createRunner({
         return;
       }
       const issue = await linear.getIssue(r.issue);
+      // Linear derives the branch name from the title, so a new title after the dev run gives another name. The
+      // branch of the newest run of the watch that has one wins: the dev run made it, and its PR is on it.
+      const branch = (await client.watches.get(r.watchId)).runs.findLast((run) => run.branch)?.branch ?? issue.branch;
       if (r.kind === "handoff") {
         // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
         // The runner fetches origin for it: step 0 of /handoff-pr compares origin/main with origin/<base>.
-        const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch });
-        const { url: prUrl } = await watchPr(r.watchId, cwd, issue.branch);
+        const cwd = await ensureWorktree({ key: issue.key, branch: branch });
+        const { url: prUrl } = await watchPr(r.watchId, cwd, branch);
         await fetchOrigin(cwd);
         const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);
-        await startRun(r, { kind: "handoff", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl }, stopBeats);
+        await startRun(r, { kind: "handoff", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
         return;
       }
       if (r.kind === "answer") {
@@ -638,25 +641,25 @@ export function createRunner({
         // run does (ADR 0025). The runner fetches origin for it and moves the branch to origin/<branch>, so that
         // /answer-pr pins the head of the PR. A branch that is only ahead keeps its commits: the fix commits of an
         // earlier round that the user did not send. The issue keeps its status.
-        const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch });
-        const { url: prUrl } = await watchPr(r.watchId, cwd, issue.branch);
+        const cwd = await ensureWorktree({ key: issue.key, branch: branch });
+        const { url: prUrl } = await watchPr(r.watchId, cwd, branch);
         await fetchOrigin(cwd);
-        const { ahead, behind } = await github.fastForward({ cwd, branch: issue.branch });
+        const { ahead, behind } = await github.fastForward({ cwd, branch: branch });
         if (ahead > 0 && behind > 0) {
           throw new Error(
-            `${issue.branch} and origin/${issue.branch} diverged: ${ahead} local commits are not on origin, and ` +
+            `${branch} and origin/${branch} diverged: ${ahead} local commits are not on origin, and ` +
               `origin has ${behind} commits that the branch does not have. Merge or rebase the branch in ${cwd}, then start the run again.`,
           );
         }
         const prompt = withUserMessage(answerPrompt(prNumber(prUrl)), r.prompt);
-        await startRun(r, { kind: "answer", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl }, stopBeats);
+        await startRun(r, { kind: "answer", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
         return;
       }
       if (r.kind === "merge") {
         // The run merges the base into the PR of the watch, in the worktree of the issue (ADR 0013).
         // The agent has no token, so the runner fetches the base for it. The issue stays in its status.
-        const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch });
-        const open = await watchPr(r.watchId, cwd, issue.branch);
+        const cwd = await ensureWorktree({ key: issue.key, branch: branch });
+        const open = await watchPr(r.watchId, cwd, branch);
         const baseError = mergeBaseError(open);
         if (baseError) throw new Error(baseError);
         const prUrl = open.url;
@@ -664,7 +667,7 @@ export function createRunner({
         // The runner queues no second merge run on this commit.
         const baseSha = (await github.head({ cwd, ref: `origin/${prBase}` })) ?? undefined;
         const prompt = withUserMessage(mergePrompt(prNumber(prUrl), prBase), r.prompt);
-        await startRun(r, { kind: "merge", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl, baseSha }, stopBeats);
+        await startRun(r, { kind: "merge", prompt, cwd, branch: branch, worktree: cwd, prUrl, baseSha }, stopBeats);
         return;
       }
       const kind = r.kind ?? KIND_FOR_STATUS[issue.status];
@@ -698,12 +701,12 @@ export function createRunner({
       const prompt = withUserMessage(issuePrompt(kind, issue), r.prompt);
       // The run keeps its branch and its base before make worktree makes the branch. make does not move an existing
       // branch to a new base, so a later dev run of the issue takes this base also when this run fails.
-      await client.runs.update(r.id, { branch: issue.branch, base });
+      await client.runs.update(r.id, { branch: branch, base });
       // A run with one open blocker that has a branch is stacked on that branch. Its PR goes into that branch.
       const from = base ? { base: `origin/${base}` } : {};
-      const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch, ...from });
+      const cwd = await ensureWorktree({ key: issue.key, branch: branch, ...from });
       if (issue.status !== "In Progress") await linear.setStatus(issue.key, "In Progress");
-      await startRun(r, { kind, prompt, cwd, branch: issue.branch, worktree: cwd, ...(base ? { base } : {}) }, stopBeats);
+      await startRun(r, { kind, prompt, cwd, branch: branch, worktree: cwd, ...(base ? { base } : {}) }, stopBeats);
     } catch (err) {
       // The error of gh can hold a secret value, as the other run errors can.
       await client.runs.update(r.id, { status: "failed", error: masked(message(err), env), runner: lease.runner });
