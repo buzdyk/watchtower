@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
-import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, watch } from "../test/fixtures.ts";
+import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
@@ -4598,5 +4598,72 @@ describe("watch checks", () => {
     );
     expect(within(closed!).queryByRole("region", { name: "Result" })).not.toBeInTheDocument();
     expect(within(older!).getByRole("region", { name: "Reason" })).toHaveTextContent("The watch closed with no PR, so no release brings it.");
+  });
+});
+
+// WT-678: the Linear documents that the runs of a watch saved show under the header, as the PR does.
+describe("watch documents", () => {
+  const block = () => within(screen.getByRole("region", { name: "Documents" }));
+
+  function documents(list: () => Promise<ReturnType<typeof runDocument>[]>) {
+    const client = fakeClient({ getWatch: async () => withRuns(started), documents: list });
+    renderApp(client, "/watches/w1");
+    return client;
+  }
+
+  it("lists each document with its title as a link, its action and the time of its last save, newest first", async () => {
+    documents(async () => [
+      runDocument({ documentId: "d2", title: "Spec", url: "https://linear.app/wt/document/spec-d2", action: "updated", updatedAt: "2026-10-20T11:00:00.000Z" }),
+      runDocument({ documentId: "d1", title: "Plan", updatedAt: "2026-10-20T10:05:00.000Z" }),
+    ]);
+    await screen.findByRole("region", { name: "Documents" });
+    const [spec, plan] = block().getAllByRole("listitem");
+    expect(within(spec!).getByRole("link", { name: "Spec" })).toHaveAttribute("href", "https://linear.app/wt/document/spec-d2");
+    expect(spec).toHaveTextContent(`Specupdated${formatDate("2026-10-20T11:00:00.000Z")}`);
+    expect(within(plan!).getByRole("link", { name: "Plan" })).toHaveAttribute("href", "https://linear.app/wt/document/plan-d1");
+    expect(plan).toHaveTextContent(`Plancreated${formatDate("2026-10-20T10:05:00.000Z")}`);
+  });
+
+  it("shows the block on each tab", async () => {
+    const user = userEvent.setup();
+    documents(async () => [runDocument()]);
+    await screen.findByRole("region", { name: "Documents" });
+    await user.click(screen.getByRole("tab", { name: "Actions" }));
+    expect(screen.getByRole("region", { name: "Documents" })).toBeVisible();
+  });
+
+  it("shows a document that two runs saved on one line, with the last save, created when a run created it", async () => {
+    documents(async () => [
+      runDocument({ runId: "r2", title: "Plan b", url: "https://linear.app/wt/document/plan-b", action: "updated", updatedAt: "2026-10-20T12:00:00.000Z" }),
+      runDocument({ runId: "r1", title: "Plan", action: "created", updatedAt: "2026-10-20T10:05:00.000Z" }),
+    ]);
+    await screen.findByRole("region", { name: "Documents" });
+    const items = block().getAllByRole("listitem");
+    expect(items).toHaveLength(1);
+    expect(within(items[0]!).getByRole("link", { name: "Plan b" })).toHaveAttribute("href", "https://linear.app/wt/document/plan-b");
+    expect(items[0]).toHaveTextContent(`Plan bcreated${formatDate("2026-10-20T12:00:00.000Z")}`);
+  });
+
+  it("has no Documents block when the watch has no run documents", async () => {
+    const client = documents(async () => []);
+    await screen.findByRole("log", { name: "Messages" });
+    await waitFor(() => expect(client.watches.documents).toHaveBeenCalledWith("w1"));
+    expect(screen.queryByRole("region", { name: "Documents" })).not.toBeInTheDocument();
+  });
+
+  it("shows a document that a run saves while the page is open after the next change of run_documents", async () => {
+    let list: ReturnType<typeof runDocument>[] = [];
+    const client = documents(async () => list);
+    await waitFor(() => expect(client.watches.documents).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("region", { name: "Documents" })).not.toBeInTheDocument();
+    list = [runDocument({ title: "Plan" })];
+    await act(async () => changes.change("run_documents"));
+    const region = await screen.findByRole("region", { name: "Documents" });
+    expect(within(region).getByRole("link", { name: "Plan" })).toBeInTheDocument();
+  });
+
+  it("shows the error when the documents do not load", async () => {
+    documents(() => Promise.reject(new Error("HTTP 500")));
+    expect(await screen.findByText("Could not load the documents: HTTP 500")).toBeInTheDocument();
   });
 });
