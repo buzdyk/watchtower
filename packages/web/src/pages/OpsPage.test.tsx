@@ -29,6 +29,7 @@ const buttons = async () => {
 
 const SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
 
+// A done release has number 1 by default. A running or failed release has no number.
 const release = (overrides: Partial<Release>): Release => ({
   id: "r1",
   runId: "op1",
@@ -39,6 +40,12 @@ const release = (overrides: Partial<Release>): Release => ({
   prs: [],
   startedAt: "2026-11-01T10:00:00.000Z",
   finishedAt: "2026-11-01T10:05:00.000Z",
+  number: (overrides.status ?? "done") === "done" ? 1 : null,
+  tag: null,
+  githubUrl: null,
+  commentedIssues: [],
+  publishedAt: null,
+  publishError: null,
   ...overrides,
 });
 
@@ -426,7 +433,7 @@ describe("ops page", () => {
   });
 
   it(`shows the newest ${RELEASES_SHOWN} releases`, async () => {
-    const releases = Array.from({ length: RELEASES_SHOWN + 5 }, (_, i) => release({ id: `r${i}`, runId: `op${i}` }));
+    const releases = Array.from({ length: RELEASES_SHOWN + 5 }, (_, i) => release({ id: `r${i}`, runId: `op${i}`, number: RELEASES_SHOWN + 5 - i }));
     renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
     const links = within(await releaseList()).getAllByRole("link", { name: "Open the watch" });
     expect(links).toHaveLength(RELEASES_SHOWN);
@@ -467,7 +474,7 @@ describe("ops page", () => {
   it("tells a first release with no PR list from a release with an empty PR list, and does not say that it has no PRs", async () => {
     const releases = [
       release({ id: "r3", runId: "op3", status: "running", sha: null, finishedAt: null, prevSha: SHA }),
-      release({ id: "r2", runId: "op2", prevSha: SHA, prs: [] }),
+      release({ id: "r2", runId: "op2", prevSha: SHA, prs: [], number: 2 }),
       release({ prevSha: null }),
     ];
     renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");

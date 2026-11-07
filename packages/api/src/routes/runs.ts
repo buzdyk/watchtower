@@ -324,16 +324,31 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     })
     // The write lock comes before the select of the oldest queued run, so two claims never get the same run.
     // The WHERE also checks that the run is still queued, as a second check on the claim. A held run waits for
-    // its blockers: the claim skips it until the runner clears heldBy. The claim gives the turn to the runner of
-    // the query.
+    // its blockers: the claim skips it until the runner clears heldBy. A queued check run waits while another
+    // check run is running, waiting or interrupted: the check runs share the one test watch (ADR 0027). The claim
+    // gives the turn to the runner of the query.
     .post("/claim", async (c) => {
       const { kind, runner = null } = validate(ClaimQuery, c.req.query());
       const run = await db.write(async (tx) => {
         const at = now();
+        const checkBusy = await first(
+          tx
+            .select({ id: runs.id })
+            .from(runs)
+            .where(and(eq(runs.kind, "check"), inArray(runs.status, active.filter((s) => s !== "queued"))))
+            .limit(1),
+        );
         const oldest = tx
           .select({ id: runs.id })
           .from(runs)
-          .where(and(eq(runs.status, "queued"), sql`${runs.heldBy} = '[]'::jsonb`, ofClaimer(kind)))
+          .where(
+            and(
+              eq(runs.status, "queued"),
+              sql`${runs.heldBy} = '[]'::jsonb`,
+              ofClaimer(kind),
+              checkBusy ? sql`${runs.kind} is distinct from 'check'` : undefined,
+            ),
+          )
           .orderBy(asc(runs.createdAt), asc(runs.seq))
           .limit(1);
         const [row] = await tx

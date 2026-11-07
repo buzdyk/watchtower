@@ -112,6 +112,7 @@ async function serve(): Promise<void> {
     devAfterScoping: config.devAfterScoping,
     autoMerge: config.autoMerge,
     mergeHoldPaths: config.mergeHoldPaths,
+    releaseTestPr: config.releaseTestPr,
     jev: jevFromEnv(process.env),
     changes: sseChanges(api),
     pollMs: FALLBACK_POLL_MS,

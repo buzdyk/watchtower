@@ -360,6 +360,30 @@ describe("runs.addActivity and runs.addMessage", () => {
   });
 });
 
+describe("releases.finish and releases.publish", () => {
+  // A fetch that never answers. It stops like a real fetch when the signal aborts.
+  const silent = vi.fn(
+    (_url: string, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+      }),
+  );
+  const api = createClient({ baseUrl: "http://api", fetch: silent as unknown as typeof globalThis.fetch });
+
+  it("stops the put and throws ApiTimeoutError with the timeoutMs of the call", async () => {
+    const puts = [
+      api.releases.finish("run1", { status: "failed", sha: "a".repeat(40), failedStep: null, prs: [] }, { timeoutMs: 20 }),
+      api.releases.publish("rel1", { tag: null, githubUrl: null, commentedIssues: [], done: false, error: "e" }, { timeoutMs: 20 }),
+    ];
+    for (const put of puts) {
+      const err = await put.catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ApiTimeoutError);
+      expect((err as ApiTimeoutError).timeoutMs).toBe(20);
+    }
+    expect(silent.mock.calls.map(([url]) => url)).toEqual(["http://api/runs/run1/release", "http://api/releases/rel1/publish"]);
+  });
+});
+
 describe("extractions.list", () => {
   const page = { items: [], next: null };
   const url = (c: ReturnType<typeof client>) => c.fetch.mock.calls[0]![0];

@@ -59,6 +59,11 @@ export type GitHubPort = {
   replyToThread: (input: { cwd: string; threadId: string; body: string }) => Promise<void>;
   // Resolves the review thread, with GraphQL resolveReviewThread.
   resolveThread: (input: { cwd: string; threadId: string }) => Promise<void>;
+  // Posts a comment on the PR, and gives the URL of the comment.
+  commentPr: (input: { cwd: string; url: string; body: string }) => Promise<string>;
+  // Posts a review thread on a line of a file of the PR at the commit, on the side of the new code, and gives the URL
+  // of its comment.
+  reviewComment: (input: { cwd: string; url: string; commitId: string; path: string; line: number; body: string }) => Promise<string>;
   // The facts of the PR that the merge rule reads (MergeInput in the contract), and the default branch of its repo.
   // A failed read throws: the runner never leaves out a check or a file that it cannot read.
   prMergeInput: (input: { cwd: string; url: string }) => Promise<PrMergeInput>;
@@ -196,6 +201,13 @@ function prPath(url: string): { repo: string; number: string } {
   const match = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/([1-9]\d*)$/.exec(url);
   if (!match) throw new Error(`${url} is not a GitHub pull request URL`);
   return { repo: match[1]!, number: match[2]! };
+}
+
+// The URL of a new comment, as gh api --jq .html_url gives it.
+function commentUrl(out: string, cmd: string): string {
+  const url = out.trim();
+  if (!/^https:\/\/github\.com\/\S+$/.test(url)) throw new Error(`${cmd} gave the URL ${JSON.stringify(url)}`);
+  return url;
 }
 
 const execFileAsync: ExecFn = promisify(execFile);
@@ -444,6 +456,42 @@ export function createGitHub({
       await run("gh", ["api", "graphql", "-f", `query=${RESOLVE_MUTATION}`, "-f", `threadId=${threadId}`], cwd, {
         timeout: FETCH_TIMEOUT_MS,
       });
+    },
+
+    // -f sends each value as a string: gh reads no file for a value that starts with @. Only the line goes with -F,
+    // as a number.
+    async commentPr({ cwd, url, body }) {
+      const { repo, number } = prPath(url);
+      const out = await run("gh", ["api", `repos/${repo}/issues/${number}/comments`, "-f", `body=${body}`, "--jq", ".html_url"], cwd, {
+        timeout: FETCH_TIMEOUT_MS,
+      });
+      return commentUrl(out, "gh api issues comments");
+    },
+
+    async reviewComment({ cwd, url, commitId, path, line, body }) {
+      const { repo, number } = prPath(url);
+      const out = await run(
+        "gh",
+        [
+          "api",
+          `repos/${repo}/pulls/${number}/comments`,
+          "-f",
+          `body=${body}`,
+          "-f",
+          `commit_id=${commitId}`,
+          "-f",
+          `path=${path}`,
+          "-F",
+          `line=${line}`,
+          "-f",
+          "side=RIGHT",
+          "--jq",
+          ".html_url",
+        ],
+        cwd,
+        { timeout: FETCH_TIMEOUT_MS },
+      );
+      return commentUrl(out, "gh api pulls comments");
     },
 
     // The head comes first, and the files after it. A push between the two reads gives the files of a newer head,
