@@ -7,11 +7,12 @@ class Exit extends Error {
   }
 }
 
-function deps(env: NodeJS.ProcessEnv, kill: FatalDeps["kill"] = () => {}) {
+function deps(env: NodeJS.ProcessEnv, kill: FatalDeps["kill"] = () => {}, ppid = 4242) {
   const calls: string[] = [];
   const d: FatalDeps = {
     env,
-    ppid: 4242,
+    startPpid: 4242,
+    ppid,
     error: (message) => calls.push(`error ${message}`),
     on: (signal) => calls.push(`on ${signal}`),
     kill: (pid, signal) => {
@@ -45,5 +46,25 @@ describe("exitAtStart", () => {
     });
     expect(() => exitAtStart("the store is down", d)).toThrow(new Exit(1));
     expect(calls).toContain("error The api cannot stop its tsx watch (pid 4242): kill ESRCH");
+  });
+
+  // `tsx watch` died before the fatal error (SIGKILL, OOM): the new parent is PID 1 or a subreaper.
+  it("does not signal a new parent, and still exits 1", () => {
+    const { d, calls } = deps({ WATCHTOWER_API_WATCH: "1" }, () => {}, 1);
+    expect(() => exitAtStart("the store is down", d)).toThrow(new Exit(1));
+    expect(calls).toEqual([
+      "error the store is down",
+      "error The parent of the api changed from pid 4242 to pid 1: it is not tsx watch, so the api does not stop it.",
+    ]);
+  });
+
+  it("does not signal PID 1, also when it was the parent at the start", () => {
+    const { d, calls } = deps({ WATCHTOWER_API_WATCH: "1" }, () => {}, 1);
+    d.startPpid = 1;
+    expect(() => exitAtStart("the store is down", d)).toThrow(new Exit(1));
+    expect(calls).toEqual([
+      "error the store is down",
+      "error The parent of the api is pid 1: it is not tsx watch, so the api does not stop it.",
+    ]);
   });
 });
