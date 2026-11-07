@@ -78,6 +78,7 @@ import { retryPost } from "./post.ts";
 import { prRepo, recordsChecks, type RunnerRepos } from "./repos.ts";
 import { createSync } from "./sync.ts";
 import { activityLog } from "./tool-activity.ts";
+import { createWebSearch, type WebSearch } from "./search.ts";
 import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
 import type { StackSweepPort } from "./stacks.ts";
 import { inWorktrees, type WorktreePort } from "./worktree.ts";
@@ -105,6 +106,9 @@ export type RunnerDeps = {
   // run gets record_check and the poll drops no check of another repo.
   repos?: RunnerRepos;
   toolset?: typeof createToolset;
+  // The search sessions of search_web in a scoping run or a chat (ADR 0028). Without it, the runner makes one with
+  // query, client and env.
+  webSearch?: WebSearch;
   heartbeatMs?: number;
   // The most time between two ticks of the serve loop. With changes, a tick also starts at once on a
   // ready of the stream and on a change of WAKE_TOPICS, so the poll is only the fallback.
@@ -337,7 +341,8 @@ function unsent(round: ReplyRound): boolean {
 const PRUNE_LOG_LINES = 10;
 // A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list is a second guard on the tools list.
 const CHAT_TOOLS = BASE_TOOLS;
-const CHAT_DISALLOWED = ["Agent", "Bash", "Edit", "Write", "NotebookEdit"];
+// A chat reads the web only through search_web (ADR 0028).
+const CHAT_DISALLOWED = ["Agent", "Bash", "Edit", "Write", "NotebookEdit", "WebSearch", "WebFetch"];
 // A chat loads the setup of a normal Claude Code session (ADR 0011).
 const CHAT_SETTINGS: NonNullable<Options["settingSources"]> = ["user", "project", "local"];
 
@@ -395,6 +400,7 @@ export function createRunner({
   maxRuns = 8,
   repos,
   toolset = createToolset,
+  webSearch,
   heartbeatMs = 30_000,
   pollMs = 5_000,
   changes,
@@ -423,6 +429,7 @@ export function createRunner({
 }: RunnerDeps) {
   // True when the runs get record_check: the target repo is the repo of Watch Tower (ADR 0024).
   const checks = !repos || recordsChecks(repos);
+  const search = webSearch ?? createWebSearch({ query, client, env, log });
   if (repos && (repos.watchtower === null || repos.target === null)) {
     const which =
       repos.watchtower === null
@@ -1739,6 +1746,8 @@ export function createRunner({
       ...(checkRun && testPr ? { test: { ...testPr, github, cwd: worktrees.root } } : {}),
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
+      // A scoping run and a chat search the web through a search session (ADR 0028).
+      ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask(r.id, question, signal) } : {}),
     });
 
     // The hooks record the tool calls, the ends of the turns and the subagents of the run. They also run for
@@ -1797,7 +1806,7 @@ export function createRunner({
             systemPrompt: {
               type: "preset",
               preset: "claude_code",
-              append: systemAppend(true, r.issue !== null, undefined, true, r.issue),
+              append: systemAppend(true, r.issue !== null, undefined, true, r.issue, true, true),
             },
             // The activity hooks and the stop after ask_question. No push gate. The hooks of the settings
             // run too.
@@ -1854,6 +1863,7 @@ export function createRunner({
                     false,
                     null,
                     checks,
+                    scoping,
                   ),
             },
             hooks: {

@@ -358,3 +358,18 @@ describe("push gate: subagents", () => {
     expect(await call()).toEqual({});
   });
 });
+
+describe("push gate: the web tools", () => {
+  it.each([
+    [{}],
+    [{ handoff: { pr: 9 } }],
+    [{ handoff: { pr: 9, merge: true } }],
+    [{ handoff: { pr: 9, answer: true } }],
+    [{ subagent: true }],
+  ])("denies WebSearch and WebFetch in each run of the gate, and names search_web (%o)", (ctx) => {
+    for (const name of ["WebSearch", "WebFetch"]) {
+      const decision = checkToolUse(name, { query: "x", url: "https://example.com" }, { worktree, ...ctx });
+      expect(decision).toEqual({ allow: false, reason: expect.stringContaining("only through search_web") });
+    }
+  });
+});

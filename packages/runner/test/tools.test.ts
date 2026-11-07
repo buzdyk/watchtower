@@ -768,3 +768,31 @@ describe("secret masking", () => {
     expect(sent()).toContain(out);
   });
 });
+
+describe("search_web", () => {
+  const FENCE = '<untrusted-web-data search="s1">\n{}\n</untrusted-web-data>';
+  const toolset = (kind: "scoping" | "chat" | "implementation" | "handoff" | "answer" | "merge" | "check", search = async (_q: string) => FENCE) => {
+    const { client } = fakeClient();
+    return createToolset({ client, runId: "run1", watchId: "w1", issue: kind === "chat" ? null : "WT-12", kind, search, mask: (t) => t.replaceAll("lin-secret", "[redacted]") });
+  };
+  const names = (kind: Parameters<typeof toolset>[0]) => toolset(kind).tools.map((t) => t.name);
+
+  it("is in the tools of a scoping run and a chat only, also when another run gets a search", () => {
+    expect(names("scoping")).toContain("search_web");
+    expect(names("chat")).toContain("search_web");
+    for (const kind of ["implementation", "handoff", "answer", "merge", "check"] as const) expect(names(kind)).not.toContain("search_web");
+  });
+
+  it("returns the fence as text, sends the question masked, and gives a tool error when the search fails", async () => {
+    const asked: string[] = [];
+    const ok = toolset("scoping", async (q) => (asked.push(q), FENCE));
+    const call = (t: ReturnType<typeof toolset>, args: Record<string, unknown>) => t.tools.find((x) => x.name === "search_web")!.handler(args, {});
+    expect(await call(ok, { question: "Why does lin-secret fail?" })).toEqual({ content: [{ type: "text", text: FENCE }] });
+    expect(asked).toEqual(["Why does [redacted] fail?"]);
+    const failing = toolset("chat", async () => {
+      throw new Error("The search failed: no findings");
+    });
+    expect(await call(failing, { question: "Q" })).toEqual({ content: [{ type: "text", text: "The search failed: no findings" }], isError: true });
+    expect(await call(ok, { question: "x".repeat(501) })).toMatchObject({ isError: true });
+  });
+});

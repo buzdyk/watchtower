@@ -68,6 +68,7 @@ function setup({
   shared,
   repos,
   releaseTestPr,
+  webSearch,
 }: {
   script?: Script;
   found?: LinearIssue;
@@ -89,6 +90,7 @@ function setup({
   shared?: Pick<ReturnType<typeof fakeClient>, "fake" | "client">;
   repos?: RunnerDeps["repos"];
   releaseTestPr?: number | null;
+  webSearch?: RunnerDeps["webSearch"];
 } = {}) {
   const { fake, client } = shared ?? fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
@@ -119,6 +121,7 @@ function setup({
     log,
     repos,
     releaseTestPr,
+    webSearch,
   });
   const runUpdates = () => fake.runs.update.mock.calls;
   // A stored run that the runner resumes, as the API gives it back.
@@ -6100,7 +6103,7 @@ describe("chats", () => {
     // The linear server of .mcp.json applies as it is.
     expect(Object.keys(options.mcpServers!)).toEqual(["watchtower"]);
     expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
-    expect(options.disallowedTools).toEqual(["Agent", "Bash", "Edit", "Write", "NotebookEdit"]);
+    expect(options.disallowedTools).toEqual(["Agent", "Bash", "Edit", "Write", "NotebookEdit", "WebSearch", "WebFetch"]);
     expect(options.permissionMode).toBe("bypassPermissions");
     expect(options.allowDangerouslySkipPermissions).toBe(true);
     // The proxy lists the tools of the remote server. A chat starts no proxy.
@@ -6883,7 +6886,7 @@ describe("check runs", () => {
     await runner.idle();
     const { options } = calls[0]!;
     expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
-    expect(options.disallowedTools).toEqual(["Agent", "Bash", "Edit", "Write", "NotebookEdit"]);
+    expect(options.disallowedTools).toEqual(["Agent", "Bash", "Edit", "Write", "NotebookEdit", "WebSearch", "WebFetch"]);
     expect(options.permissionMode).toBeUndefined();
     expect(options.strictMcpConfig).toBe(true);
     expect(options.allowedTools).toEqual([
@@ -6960,7 +6963,7 @@ describe("check runs", () => {
       const { options } = calls[0]!;
       expect(options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp([...BASE, ...TEST_TOOL_NAMES])]);
       expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
-      expect(options.disallowedTools).toEqual(["Agent", "Bash", "Edit", "Write", "NotebookEdit"]);
+      expect(options.disallowedTools).toEqual(["Agent", "Bash", "Edit", "Write", "NotebookEdit", "WebSearch", "WebFetch"]);
       expect(options.env).not.toHaveProperty("GH_TOKEN");
       expect(options.env).not.toHaveProperty("LINEAR_TOKEN");
       expect(options.env).not.toHaveProperty("WATCHTOWER_TOKEN");
@@ -7090,5 +7093,110 @@ describe("check runs", () => {
         `release checks: the runner cannot read the GitHub repo of the origin of ${which}, so no run gets record_check${poll}`,
       ]);
     });
+  });
+});
+
+// search_web: a scoping run and a chat search the web through a search session; no other run has it (ADR 0028).
+describe("search_web", () => {
+  const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
+  const FENCE = '<untrusted-web-data search="s1">\nfindings\n</untrusted-web-data>';
+  const fakeSearch = () => ({ ask: vi.fn(async (_runId: string, _question: string, _signal?: AbortSignal) => FENCE) });
+  const append = (options: Options) => (options.systemPrompt as { append: string }).append;
+  const signal = { signal: new AbortController().signal };
+  const gateReason = async (options: Options, tool_name: string) => {
+    const gate = options.hooks!.PreToolUse![0]!.hooks[0]!;
+    const out = (await gate({ hook_event_name: "PreToolUse", tool_name, tool_input: {} } as never, "t1", signal)) as {
+      hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string };
+    };
+    return out.hookSpecificOutput;
+  };
+  let answer: unknown;
+  const searchOnce: Script = async function* ({ call }) {
+    yield init("sdk-1", [{ name: "linear", status: "connected" }]);
+    answer = await call("search_web", { question: "What is the rate limit of the Linear API?" });
+    yield result();
+  };
+
+  it("a scoping run that holds the draft has search_web, the search lines, and gets the fence", async () => {
+    const webSearch = fakeSearch();
+    const { runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run()], webSearch, script: searchOnce });
+    await runner.claim();
+    await runner.idle();
+    const { options, prompt } = calls[0]!;
+    expect(options.allowedTools).toEqual(expect.arrayContaining(["mcp__watchtower__search_web", "mcp__watchtower__save_draft"]));
+    expect(webSearch.ask).toHaveBeenCalledWith("run1", "What is the rate limit of the Linear API?", undefined);
+    expect(answer).toEqual({ content: [{ type: "text", text: FENCE }] });
+    expect(append(options)).toContain("Call search_web with a question");
+    expect(append(options)).toContain("cite the URL of its source");
+    expect(prompt).toContain("cite the URLs of its sources in the spec");
+    expect(await gateReason(options, "WebSearch")).toMatchObject({ permissionDecision: "deny" });
+  });
+
+  it("a scoping run without the draft tools has search_web too", async () => {
+    const webSearch = fakeSearch();
+    const { fake, runner, calls } = setup({ found: issue({ status: "Scoping" }), queue: [run()], webSearch, script: searchOnce });
+    fake.drafts.get.mockResolvedValue(draft({ runId: "another-run" }));
+    await runner.claim();
+    await runner.idle();
+    const { options } = calls[0]!;
+    expect(options.allowedTools).not.toContain("mcp__watchtower__save_draft");
+    expect(options.allowedTools).toContain("mcp__watchtower__search_web");
+    expect(webSearch.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("a chat has search_web and the search lines, and disallows WebSearch and WebFetch", async () => {
+    const webSearch = fakeSearch();
+    const chat = run({ issue: null, kind: "chat", prompt: "What changed in the SDK?" });
+    const { runner, calls } = setup({ queue: [chat], webSearch, script: searchOnce });
+    await runner.claim();
+    await runner.idle();
+    const { options } = calls[0]!;
+    expect(options.allowedTools).toContain("mcp__watchtower__search_web");
+    expect(options.disallowedTools).toEqual(expect.arrayContaining(["WebSearch", "WebFetch"]));
+    expect(append(options)).toContain("Call search_web with a question");
+    expect(webSearch.ask).toHaveBeenCalledWith("run1", "What is the rate limit of the Linear API?", undefined);
+  });
+
+  it("an implementation run with Bash has no search_web and no search lines, and the gate denies WebSearch and WebFetch", async () => {
+    const webSearch = fakeSearch();
+    const { runner, calls } = setup({ queue: [run()], webSearch });
+    await runner.claim();
+    await runner.idle();
+    const { options } = calls[0]!;
+    expect(options.tools).toContain("Bash");
+    expect(options.allowedTools).not.toContain("mcp__watchtower__search_web");
+    expect(options.allowedTools).not.toContain("WebSearch");
+    expect(append(options)).not.toContain("search_web");
+    for (const name of ["WebSearch", "WebFetch"]) {
+      expect(await gateReason(options, name)).toMatchObject({
+        permissionDecision: "deny",
+        permissionDecisionReason: expect.stringContaining("search_web"),
+      });
+    }
+    expect(webSearch.ask).not.toHaveBeenCalled();
+  });
+
+  for (const kind of ["handoff", "answer", "merge"] as const) {
+    it(`a ${kind} run has no search_web, and the gate denies WebSearch and WebFetch`, async () => {
+      const { fake, runner, calls } = setup({ queue: [run({ kind })], found: issue({ status: "In Review" }), webSearch: fakeSearch() });
+      fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+      await runner.claim();
+      await runner.idle();
+      const { options } = calls[0]!;
+      expect(options.allowedTools).not.toContain("mcp__watchtower__search_web");
+      for (const name of ["WebSearch", "WebFetch"]) expect(await gateReason(options, name)).toMatchObject({ permissionDecision: "deny" });
+    });
+  }
+
+  it("a check run has no search_web, disallows WebSearch and WebFetch, and the gate denies them", async () => {
+    const checkRun = run({ id: "cr1", watchId: "wc1", issue: null, kind: "check", prompt: "" });
+    const { fake, runner, calls } = setup({ queue: [checkRun], webSearch: fakeSearch() });
+    fake.watches.checks.mockResolvedValue([checkOf({ id: "c1", watchId: "w1", status: "running", releaseId: "rel1", checkRunId: "cr1" })]);
+    await runner.claim();
+    await runner.idle();
+    const { options } = calls[0]!;
+    expect(options.allowedTools).not.toContain("mcp__watchtower__search_web");
+    expect(options.disallowedTools).toEqual(expect.arrayContaining(["WebSearch", "WebFetch"]));
+    for (const name of ["WebSearch", "WebFetch"]) expect(await gateReason(options, name)).toMatchObject({ permissionDecision: "deny" });
   });
 });
