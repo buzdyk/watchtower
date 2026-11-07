@@ -203,6 +203,7 @@ function ReleaseRow({ release }: { release: Release }) {
           </span>
         )}
       </p>
+      {release.status === "done" && <ReleasePublish release={release} />}
       {release.failedStep && <p className="run-error">Failed step: {release.failedStep}</p>}
       {/* The failed step is null when op_execute did not run, or when a restart lost its result (ADR 0023). */}
       {release.status === "failed" && !release.failedStep && (
@@ -234,6 +235,42 @@ function ReleaseRow({ release }: { release: Release }) {
         <Link to={`/runs/${encodeURIComponent(release.runId)}`}>Open the watch</Link>
       </p>
     </article>
+  );
+}
+
+// A release that the migration numbered has a publishedAt but no tag: it was not published (ADR 0026). A publishing
+// or failed row shows the tag that the publish will give. The publish check tries a failed publish again by itself,
+// so the row has no button to publish again.
+function ReleasePublish({ release }: { release: Release }) {
+  if (release.publishedAt && !release.tag) {
+    return (
+      <p className="card-meta">
+        <span className="badge badge-not-published">not published</span>
+      </p>
+    );
+  }
+  const tag = release.tag ?? (release.number !== null ? `release-${release.number}` : null);
+  const state = release.publishedAt ? "published" : release.publishError ? "publish failed" : "publishing";
+  return (
+    <>
+      <p className="card-meta">
+        {tag &&
+          (release.githubUrl ? (
+            <a href={release.githubUrl} target="_blank" rel="noreferrer">
+              {tag}
+            </a>
+          ) : (
+            <span>{tag}</span>
+          ))}
+        <span className={`badge badge-${state.replace(" ", "-")}`}>{state}</span>
+        {release.publishedAt && (
+          <span>
+            Published <time dateTime={release.publishedAt}>{formatDate(release.publishedAt)}</time>
+          </span>
+        )}
+      </p>
+      {!release.publishedAt && release.publishError && <p className="run-error">{release.publishError}</p>}
+    </>
   );
 }
 

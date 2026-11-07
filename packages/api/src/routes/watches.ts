@@ -27,6 +27,7 @@ import {
   type Message,
   type ReplyRound,
   type Run,
+  type RunDocument,
   type StartKind,
   type StartedWatch,
   type Suggestion,
@@ -53,6 +54,7 @@ import { dropChecks, dropChecksOfPr, listChecks } from "./checks.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { listReplyRounds } from "./reply-rounds.ts";
+import { listWatchDocuments } from "./run-documents.ts";
 import { active, insertRun, requireChatFits, selectRuns, toRun } from "./runs.ts";
 import { listSearches } from "./searches.ts";
 import { addSuggestion, listSuggestions } from "./suggestions.ts";
@@ -512,6 +514,10 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     .get("/:id/checks", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));
       return c.json((await listChecks(db, watch.id)) satisfies Check[]);
+    })
+    .get("/:id/documents", async (c) => {
+      const watch = await requireWatch(db, c.req.param("id"));
+      return c.json((await listWatchDocuments(db, watch.id)) satisfies RunDocument[]);
     })
     // The runner drops the waiting checks of the watch (ADR 0024): see dropChecksOfPr.
     .post("/:id/checks/drop", async (c) => {
