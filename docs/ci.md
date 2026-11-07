@@ -129,7 +129,8 @@ the script again.
 When a run stops before the end of `config.sh` (for example Ctrl-C, or a lost `colima ssh`),
 the old registration stays in `/opt/actions-runner/.registration-backup`. The next run uses it
 as the local registration. With a token, the script registers the runner again and deletes the
-backup. With no token, the script puts the files back and starts the service.
+backup. With no token, the script puts the files back and starts the service when the backup has
+`.runner` and the VM has no `.runner_migrated`. Otherwise it asks for a token.
 
 ### The manual steps
 

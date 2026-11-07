@@ -324,6 +324,21 @@ check "setup, registration only in the backup and no token: puts it back and sta
   '[ $rc -eq 0 ] && [[ $out == *"do  put the local registration back"* ]] && [ -f "$rd/.runner" ] &&
    [ -f "$rd/.credentials" ] && [ ! -e "$rd/.registration-backup" ] && [ -e "$STATE/active/actions.runner.svc" ] &&
    ! called "config.sh"'
+interrupt
+touch "$STATE/depsfail"
+RUNNER_VERSION=2.340.0 run setup tokdl2
+check "setup, registration only in the backup, a token and the download fails: puts the registration back, the service runs" \
+  '[ $rc -ne 0 ] && [[ $out == *"the install of the runner 2.340.0 fails"* ]] && [ -f "$rd/.runner" ] &&
+   [ -f "$rd/.credentials" ] && [ ! -e "$rd/.registration-backup" ] && [ -e "$STATE/active/actions.runner.svc" ] &&
+   ! called "config.sh"'
+# A restore that stopped: .runner is back, .credentials and .credentials_rsaparams are only in the backup.
+interrupt
+mv "$rd/.registration-backup/.runner" "$rd/"
+touch "$STATE/configfail"
+run setup tokbad3
+check "setup, a restore that stopped, a token and config.sh fails: keeps the files of the old backup" \
+  '[ $rc -ne 0 ] && [ -f "$rd/.runner" ] && [ -f "$rd/.credentials" ] && [ -f "$rd/.credentials_rsaparams" ] &&
+   [ ! -e "$rd/.registration-backup" ] && [ -e "$STATE/active/actions.runner.svc" ]'
 
 # The VM is lost: the profile runs again with an empty VM. GitHub keeps the registration.
 rm -rf "$STATE/vm" "$STATE/active" "$STATE/groups"
