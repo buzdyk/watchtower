@@ -2,6 +2,8 @@
 
 [ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md) changes three rules of the Decision: nothing in Watch Tower starts a stack, the runner is the only part that calls Docker, and the web app has no action on a stack. Through a supervisor, the web app runs `make up` in the checkout that runs the runner, and the supervisor reads its compose stack.
 
+[ADR 0022](0022-the-runner-stops-the-stack-and-removes-the-worktree-of-a-done-watch.md) changes three rules of the Decision: nothing in Watch Tower stops or removes a stack, the runner only reads Docker, and the runner does not list all projects. In a sweep, the runner stops the stack of a done watch and each orphan stack in `.worktrees/`, and lists compose projects to find the orphan stacks. ADR 0022 also holds the cleanup of stacks and worktrees (WT-632). The rest of this ADR stays.
+
 Status: accepted
 Date: 2026-10-25
 
@@ -44,7 +46,8 @@ serves the api, or a stack that another run needs.
 - A change that lets Watch Tower act on a stack needs a new ADR.
 - A stack whose worktree is gone has no run, so it does not show. A cleanup must remove the
   stack before the worktree.
-- The cleanup of worktrees stays in WT-82. The cleanup of stacks is in WT-161.
+- The cleanup of stacks and worktrees is in
+  [ADR 0022](0022-the-runner-stops-the-stack-and-removes-the-worktree-of-a-done-watch.md) (WT-632).
 
 ## Related
 
