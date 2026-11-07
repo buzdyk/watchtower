@@ -752,6 +752,16 @@ standin; echo "$q" > "$tmp/supervisor.pid"
 out=$(m status 2>/dev/null)
 check "status with the pid of a process whose session has no supervisor: no pid file line" \
   '[[ $out != *"supervisor: $q (pid file)"* && $out == *"supervisor: not running"* ]] && intact'
+out=$(m COMPOSE=true up)
+check "up with the pid of a process whose session has no supervisor: starts a supervisor, the process stays" \
+  '[[ $out != *"supervisor: $q runs, not restarted"* ]] && intact && [ "$(cat "$tmp/supervisor.pid")" != "$q" ] && [ "$(sups)" -eq 1 ]'
+m COMPOSE=true down >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"
+for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
+echo "$q" > "$tmp/supervisor.pid"
+out=$(m supervisor)
+check "supervisor with the pid of a process whose session has no supervisor: no stop of it, one new supervisor" \
+  '[[ $out != *"supervisor: stopping $q"* ]] && intact && [ "$(cat "$tmp/supervisor.pid")" != "$q" ] && [ "$(sups)" -eq 1 ]'
+pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
 pkill -KILL -s "$q"; rm -f "$tmp/supervisor.pid"
 
 # Make exports each variable of its command line to its commands. The runner and the supervisor get none
