@@ -6,7 +6,8 @@ import type { GitHubPort } from "./github.ts";
 import { isTestPrUrl } from "./pr-url.ts";
 
 // The test tools of a check run (ADR 0027). They write only to the test PR of release_test_pr and its watch: the
-// open watch whose PR is the test PR. The runner writes with its own token, and the agent gets none.
+// newest open watch with an issue whose PR is the test PR. The runner writes with its own token, and the agent gets
+// none.
 export type TestToolContext = {
   client: Client;
   // The number of the test PR in WATCHTOWER_REPO.
