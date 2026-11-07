@@ -467,6 +467,18 @@ describe("ops page", () => {
     expect(within(failed).queryByText(/^release-/)).not.toBeInTheDocument();
   });
 
+  it("shows a release that the migration numbered as not published, with no tag (ADR 0026)", async () => {
+    const releases = [release({ number: 5, tag: null, githubUrl: null, publishedAt: "2026-11-07T15:49:25.000Z" })];
+    renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const [done] = within(await releaseList()).getAllByRole("article") as [HTMLElement];
+
+    expect(within(done).getByText("not published")).toHaveClass("badge-not-published");
+    expect(within(done).queryByText("published")).not.toBeInTheDocument();
+    expect(within(done).queryByText(/^Published/)).not.toBeInTheDocument();
+    expect(within(done).queryByText(/release-5/)).not.toBeInTheDocument();
+    expect(within(done).queryByRole("link", { name: /release-5/ })).not.toBeInTheDocument();
+  });
+
   it(`shows the newest ${RELEASES_SHOWN} releases`, async () => {
     const releases = Array.from({ length: RELEASES_SHOWN + 5 }, (_, i) => release({ id: `r${i}`, runId: `op${i}`, number: RELEASES_SHOWN + 5 - i }));
     renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");

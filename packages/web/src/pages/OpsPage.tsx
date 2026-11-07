@@ -238,9 +238,17 @@ function ReleaseRow({ release }: { release: Release }) {
   );
 }
 
-// The publish of a done release (ADR 0026): the tag, a link to the GitHub release, and the state. The publish check
-// tries a failed publish again by itself, so the row has no button to publish again.
+// A release done before the release number came in has a number and a publish time from the migration, but no tag:
+// it was not published (ADR 0026). A publishing or failed row shows the tag that the publish will give. The publish
+// check tries a failed publish again by itself, so the row has no button to publish again.
 function ReleasePublish({ release }: { release: Release }) {
+  if (release.publishedAt && !release.tag) {
+    return (
+      <p className="card-meta">
+        <span className="badge badge-not-published">not published</span>
+      </p>
+    );
+  }
   const tag = release.tag ?? (release.number !== null ? `release-${release.number}` : null);
   const state = release.publishedAt ? "published" : release.publishError ? "publish failed" : "publishing";
   return (
