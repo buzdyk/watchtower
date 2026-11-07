@@ -108,13 +108,15 @@ describe("run documents", () => {
     expect(await client.watches.documents(run.watchId)).toEqual([one, two]);
   });
 
-  it("GET lists the later save first when two saves have the same updatedAt", async () => {
+  it("GET lists the row of the later first save first when two rows have the same updatedAt", async () => {
     const { client } = await setup();
     const run = await agentRun(client);
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-07T12:00:00.000Z"));
-    const one = await client.runs.putDocument(run.id, "doc-1", doc(1));
+    await client.runs.putDocument(run.id, "doc-1", doc(1));
     const two = await client.runs.putDocument(run.id, "doc-2", doc(2));
+    // The second save of doc-1 is the last save, but the first save of doc-2 is later than the first save of doc-1.
+    const one = await client.runs.putDocument(run.id, "doc-1", { ...doc(1), title: "Plan 1 b" });
     expect(two.updatedAt).toBe(one.updatedAt);
     expect(await client.runs.documents(run.id)).toEqual([two, one]);
     expect(await client.watches.documents(run.watchId)).toEqual([two, one]);

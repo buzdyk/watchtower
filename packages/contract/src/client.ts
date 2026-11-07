@@ -389,7 +389,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // The runner reports the stack of the worktree of the run. The report replaces the last one. 409 when
       // the run has no worktree.
       putStack: (runId: string, report: s.PutRunStack) => call("PUT", `/runs/${id(runId)}/stack`, s.Run, report),
-      // The runner records a Linear document that the run created or updated. A second save of the same document
+      // Records a Linear document that the run created or updated. A second save of the same document
       // changes its title, url and updatedAt, and keeps its action. 404 when the run does not exist.
       putDocument: (runId: string, documentId: string, input: s.PutRunDocument) =>
         call("PUT", `/runs/${id(runId)}/documents/${id(documentId)}`, s.RunDocument, input),

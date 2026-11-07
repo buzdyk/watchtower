@@ -21,6 +21,8 @@ export async function putRunDocument(tx: Store, runId: string, documentId: strin
   return row!;
 }
 
+// Newest updatedAt first. On a tie, the row of the later first save comes first: seq is set on the first save
+// (the insert), and a later save does not change it.
 const newestFirst = [desc(runDocuments.updatedAt), desc(runDocuments.seq)];
 
 // The documents of the run. Newest updatedAt first.
