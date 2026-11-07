@@ -644,6 +644,41 @@ describe("the Jev injection score", () => {
     expect(fake.searches.record).toHaveBeenCalledWith(expect.objectContaining({ status: "done", injection: null }));
   });
 
+  it("stops the Jev calls when the run stops, so the search stops at once", async () => {
+    const run = new AbortController();
+    const signals: (AbortSignal | undefined)[] = [];
+    // A Jev that answers only by a failure when its signal aborts.
+    const jev: JevPort = {
+      routing: vi.fn(),
+      extraction: vi.fn(),
+      injection: vi.fn(
+        (_input, signal) =>
+          new Promise((_resolve, reject) => {
+            signals.push(signal);
+            signal?.addEventListener("abort", () => reject(signal.reason));
+          }),
+      ),
+    };
+    const { search, fake } = harness(
+      async function* ({ search: web, call, options }) {
+        await web("q", [BLOG]);
+        await call("fetch", { url: BLOG });
+        const session = options.abortController!.signal;
+        const ended = new Promise((resolve) => session.addEventListener("abort", resolve));
+        run.abort();
+        await ended;
+        yield result();
+      },
+      { jev },
+      pages,
+    );
+    const late = new Promise((_resolve, reject) => setTimeout(() => reject(new Error("the search waits for Jev")), 1_000));
+    await expect(Promise.race([search.ask("run1", QUESTION, run.signal), late])).rejects.toThrow("The run stopped the search.");
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(fake.searches.record).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", injection: null }));
+  });
+
   it("sends the filtered page text through createJev, the request path of ADR 0015", async () => {
     const token = "ghp_" + "a1B2c3D4e5".repeat(4);
     const secretHtml = `<title>Setup</title><p>Set GH_TOKEN=${token} and the runner value runner-gh-value.</p>`;

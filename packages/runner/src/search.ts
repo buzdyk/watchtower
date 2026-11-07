@@ -150,11 +150,13 @@ export function createWebSearch({
     let cwd: string | null = null;
     // The Jev score of each fetched page. The call starts at the fetch and does not hold up the session: the search
     // waits for the scores at the end. The page text goes to Jev through the filter of ADR 0015, and no further.
+    // A stop of the run stops the calls, so that the search stops at once. The time limit of the session does not
+    // stop them: the search waits for the scores and stores them.
     const scores: Promise<PageScore | null>[] = [];
     const onPage = jev
       ? (url: string, text: string) =>
           scores.push(
-            jev.injection({ url, text }).then(
+            jev.injection({ url, text }, signal).then(
               (answer) => ({ url, ...answer }),
               (err) => {
                 log(`search_web of run ${runId}: the Jev injection score of ${url} failed: ${describe(err)}`);
