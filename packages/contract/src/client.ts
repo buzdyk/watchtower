@@ -75,6 +75,19 @@ export type ClientOptions = {
 // timeoutMs stops the request when the API does not answer in time. Without it, a request has no timeout.
 export type RequestOptions = { timeoutMs?: number };
 
+// The time that live.get waits for the api.
+export const LIVE_GET_TIMEOUT_MS = 10_000;
+
+// True for a path of the api from its root that live.get can send. A path that starts with // or with no / can
+// leave the api. The feed of GET /events, and each path under it, does not end. fetch and the api change a path with
+// %, \, a . or .. segment or a control character or space, for example /./events into /events, so the check
+// refuses these paths.
+export function isLivePath(path: string): boolean {
+  const route = path.split(/[?#]/)[0]!;
+  if (/[\x00-\x20\x7f]/.test(path) || /[%\\]/.test(route) || route.split("/").some((s) => s === "." || s === "..")) return false;
+  return path.startsWith("/") && !path.startsWith("//") && !/^\/events(?:[/?#]|$)/.test(path);
+}
+
 export type Client = ReturnType<typeof createClient>;
 
 export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientOptions) {
@@ -232,6 +245,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
         call("GET", `/watches/${id(watchId)}/extractions`, z.array(s.Extraction)),
       // Oldest first.
       asks: (watchId: string) => call("GET", `/watches/${id(watchId)}/asks`, z.array(s.Ask)),
+      // The checks that the runs of the watch recorded, and the checks of its check run. Oldest first.
+      checks: (watchId: string) => call("GET", `/watches/${id(watchId)}/checks`, z.array(s.Check)),
       // Newest first.
       replyRounds: (watchId: string) =>
         call("GET", `/watches/${id(watchId)}/reply-rounds`, z.array(s.ReplyRound)),
@@ -243,6 +258,21 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       record: (input: s.RecordAsk) => call("POST", "/asks", s.Ask, input),
       done: (askId: string) => call("POST", `/asks/${id(askId)}/done`, s.Ask),
       dismiss: (askId: string) => call("POST", `/asks/${id(askId)}/dismiss`, s.Ask),
+    },
+    checks: {
+      // A waiting release check on the watch of the run (ADR 0024).
+      record: (input: s.RecordCheck) => call("POST", "/checks", s.Check, input),
+      // The result of the check run. 409 for a check that is not running or not of the run.
+      result: (checkId: string, input: s.RecordCheckResult) =>
+        call("POST", `/checks/${id(checkId)}/result`, s.Check, input),
+    },
+    // A GET on any route of the api but the feed of GET /events, which does not end. path: a path of the api from
+    // its root, such as "/releases". The body is not parsed. ApiTimeoutError after LIVE_GET_TIMEOUT_MS.
+    live: {
+      get: (path: string) => {
+        if (!isLivePath(path)) throw new Error(`not a path of the api for live_get: ${path}`);
+        return request("GET", path, undefined, { timeoutMs: LIVE_GET_TIMEOUT_MS });
+      },
     },
     extractions: {
       // The extractions of all the watches, in the order of ExtractionListQuery. With a limit, a page of at most

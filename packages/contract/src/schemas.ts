@@ -567,8 +567,11 @@ export const OpsFollowUp = OpsAction.extract(["runner", "up"]);
 // run is a chat: it takes only chat runs, also after it gets an issue.
 // ops: one of the fixed ops actions, in a new watch without an issue (ADR 0017). Only POST /ops makes it, and
 // only the supervisor claims it and its wakeups.
-export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "answer", "chat", "ops"]);
-// The kinds that the web app, the CLI and the runner start. Not ops: only POST /ops makes an ops run.
+// check: does the release checks of a live release, in a new watch without an issue (ADR 0024). Only the api makes
+// it, when a release that brings the PR of a waiting check, or that starts after
+// its merge, becomes done. It only reads.
+export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "answer", "chat", "ops", "check"]);
+// The kinds that the web app, the CLI and the runner start. Not ops and not check: only the api makes them.
 export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "answer", "chat"]);
 
 // waiting: the agent asked a question and waits for the answer.
@@ -1379,6 +1382,60 @@ export const RecordAsk = z.object({
   toolCallId: z.string().min(1).optional(),
 });
 
+// --- Release checks ----------------------------------------------------------
+
+// A check that an agent can do only after the PR of its watch is on main and live (ADR 0024). The agent records it
+// with record_check, and the run goes on. It waits for the first done release that brings the PR of its watch,
+// or that starts after the merge of the PR. That release starts one check run, which does each check of the
+// release and records a result for each. waiting: no done release started it yet. running: a check run has it.
+// passed, failed, needs-user: the result of the check run. dropped: the watch closed with no PR.
+export const CheckStatus = z.enum(["waiting", "running", "passed", "failed", "needs-user", "dropped"]);
+
+// The result that a check run gives for a check.
+export const CheckResultKind = z.enum(["passed", "failed", "needs-user"]);
+
+export const Check = z.object({
+  id: Id,
+  // The watch of the run that recorded the check. Its PR decides the release.
+  watchId: Id,
+  runId: Id,
+  title: z.string(),
+  // What to check, and what shows that it passed.
+  body: z.string(),
+  status: CheckStatus,
+  // The release that started the check run. Null while waiting, and for a dropped check.
+  releaseId: Id.nullable(),
+  // The check run of the release. Null while waiting, and for a dropped check.
+  checkRunId: Id.nullable(),
+  // What the agent of the check run saw. Null until the result.
+  resultBody: z.string().nullable(),
+  // The extraction of a failed check, on the watch of the check run.
+  extractionId: Id.nullable(),
+  // The ask of a needs-user check, on the watch of the check run.
+  askId: Id.nullable(),
+  createdAt: Timestamp,
+  // When the check got its result, or was dropped. Null while waiting or running.
+  doneAt: Timestamp.nullable(),
+});
+
+// The body of POST /checks. The API finds the watch from the run. A chat, an ops and a check run record no check.
+export const RecordCheck = z.object({
+  runId: Id,
+  title: z.string().trim().min(1),
+  // What to check, and what shows that it passed. A check without it does not tell the check run what to do.
+  body: z.string().trim().min(1),
+  // As in CreateQuestion.
+  toolCallId: z.string().min(1).optional(),
+});
+
+// The body of POST /checks/:id/result. runId: the check run of the check. A second result gives 409.
+export const RecordCheckResult = z.object({
+  runId: Id,
+  result: CheckResultKind,
+  // What the agent saw. For needs-user: the steps of the user.
+  body: z.string().trim().min(1),
+});
+
 // --- Sighting hints ----------------------------------------------------------
 
 // Jev reads an open sighting and answers one question: does the issue read like a specification (dev),
@@ -1750,6 +1807,11 @@ export type FixedExtraction = z.input<typeof FixedExtraction>;
 export type AskStatus = z.infer<typeof AskStatus>;
 export type Ask = z.infer<typeof Ask>;
 export type RecordAsk = z.input<typeof RecordAsk>;
+export type CheckStatus = z.infer<typeof CheckStatus>;
+export type CheckResultKind = z.infer<typeof CheckResultKind>;
+export type Check = z.infer<typeof Check>;
+export type RecordCheck = z.input<typeof RecordCheck>;
+export type RecordCheckResult = z.input<typeof RecordCheckResult>;
 export type ExtractionAction = z.infer<typeof ExtractionAction>;
 export type ExtractionHint = z.infer<typeof ExtractionHint>;
 export type CreateExtractionHint = z.input<typeof CreateExtractionHint>;

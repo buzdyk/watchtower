@@ -1,6 +1,6 @@
 # Supervisor
 
-The supervisor runs the ops runs: the three fixed actions of the web app ([ADR 0017](adrs/0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). It runs `cli.ts supervise` in the checkout of the stack, outside the runner and outside compose.
+The supervisor runs the ops runs: the fixed actions of the web app ([ADR 0017](adrs/0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md), and `release` of [ADR 0023](adrs/0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md)). It runs `cli.ts supervise` in the checkout of the stack, outside the runner and outside compose.
 
 ## Start and stop
 
@@ -21,6 +21,7 @@ The supervisor reports `PUT /supervisor` with its pid each minute. The web app d
 | `runner` | `make runner` |
 | `pull` | `git fetch origin main && git merge --ff-only origin/main && make install` |
 | `up` | `make up` |
+| `release` | `git fetch origin main && git merge --ff-only origin/main && make install`, then `make up` or `make runner` when the files since the previous release name it as the follow-up |
 
 The command runs in the checkout of the supervisor. Its env has no `WATCHTOWER_RUN` and none of the pnpm script variables (`npm_*`, `pnpm_*`, `PNPM_*`, `INIT_CWD`) of the `pnpm start` that started the supervisor: with them, the `pnpm start` of `make runner` skips the runner package as a recursion, and no runner starts. In a worktree, the Makefile gives `WORKTREE_RUNNER=1` to the supervisor, and the command keeps it: `make up` there starts a runner again.
 
@@ -28,9 +29,9 @@ The command runs in the checkout of the supervisor. Its env has no `WATCHTOWER_R
 
 The supervisor claims the ops runs and their wakeups, one run at a time. For each run it starts an Agent SDK session with only these tools:
 
-- `op_check` reads the running runs, the branch, the changed tracked files, the commits ahead of and behind `origin/main`, the compose services and the runner pid. For a pull, it first runs `git fetch origin main`. A running run that the contract cannot read is in the list with `unreadable: true`. When the fetch fails, the commits ahead count against an old `origin/main`, so they give no blocker.
+- `op_check` reads the running runs, the branch, the changed tracked files, the commits ahead of and behind `origin/main`, the compose services and the runner pid. For a pull and a release, it first runs `git fetch origin main`. A running run that the contract cannot read is in the list with `unreadable: true`. When the fetch fails, the commits ahead count against an old `origin/main`, so they give no blocker.
 - `op_execute` runs the command of the action once in a run. Before it runs, it posts "The supervisor runs `<command>`." in the chat of the watch. A later turn finds that message, so the command does not run again after a restart of the supervisor.
-- `op_health` reads the compose services, `GET /health` of the api and the runner lease. After `up` it waits up to 3 minutes for each service to be healthy. After `runner` it waits up to 1 minute for a new runner lease.
+- `op_health` reads the compose services, `GET /health` of the api and the runner lease. After `up` it waits up to 3 minutes for each service to be healthy. After `runner` it waits up to 1 minute for a new runner lease. After `release` it waits up to 3 minutes for each service to be healthy, and after the follow-up `runner` also for a new runner lease.
 - `ask_question` asks the user, as in the other runs.
 - `op_finish` ends the run with a status and a summary.
 
@@ -38,11 +39,12 @@ The session has no built-in tools and no settings, and a hook denies each other 
 
 `op_execute` refuses:
 
-- `runner` and `up` while other runs are running, unless the user answered `go-on` to a question of this run.
-- `pull` when `git fetch origin main` fails, or when the checkout is on another branch, has changes to tracked files, or has commits that `origin/main` does not have.
+- `runner`, `up` and `release` while other runs are running, unless the user answered `go-on` to a question of this run.
+- `pull` and `release` when `git fetch origin main` fails, or when the checkout is on another branch, has changes to tracked files, or has commits that `origin/main` does not have.
+- `release` when the api has no release of the run, or when the supervisor cannot read it.
 - a second call in a run.
 
-`op_finish` refuses `done` when the command did not exit 0, and for `runner` and `up` when the last `op_health` after `op_execute` did not give a healthy result. The supervisor adds the facts to the summary: the failed step, the end of the output, the end of `.data/runner.log`, and the follow-up. The run gets the summary in `summary`, the follow-up of a pull in `opsFollowUp`, and on a failure the summary in `error`. Only a pull names a follow-up: `runner` and `up` name none. The summary also goes in the chat of the watch.
+`op_finish` refuses `done` when the command did not exit 0, and for `runner`, `up` and `release` when the last `op_health` after `op_execute` did not give a healthy result. For `release`, when each step exited 0, `op_finish` refuses `failed` until `op_health` ran in the turn, and after a healthy `op_health`. The supervisor adds the facts to the summary: the failed step, the end of the output, the end of `.data/runner.log`, and the follow-up. The run gets the summary in `summary`, the follow-up of a pull in `opsFollowUp`, and on a failure the summary in `error`. Only a pull names a follow-up: `runner`, `up` and `release` name none. The summary also goes in the chat of the watch.
 
 The supervisor reports the release of a release run with `reportRelease` (`src/release.ts`, [ADR 0023](adrs/0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md)) before it ends the run. The write that ends a release run fails its running release, and a PUT after that write gets 409. Each try has a timeout, and the api answers a retry of a PUT that it wrote with 200. A 409 is final: the release already ended, for example when an ops run resumes after its end. The supervisor runs the `release` action from WT-640.
 
@@ -59,6 +61,36 @@ The supervisor sets the follow-up of a pull from these rules, not from the agent
 When the fast-forward changes a file in `packages/runner/src` or in `packages/contract`, the summary says "The pull changed the supervisor. Run `make supervisor` to load the new supervisor." `make supervisor` is not an ops action, so it is not a follow-up.
 
 The pull never resets, stashes or forces. When the fast-forward succeeds and `make install` fails, the run fails and says that the fast-forward happened. A new pull then runs the install again. The new pull changes no files and names no follow-up, so the failed run names it: in `opsFollowUp`, and in the summary as "After the install succeeds, run up."
+
+## A release
+
+A release is a pull, then a follow-up, in one run ([ADR 0023](adrs/0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md)). The follow-up comes from the files that changed between the previous SHA and HEAD after the pull. The previous SHA is the `prevSha` of the release of the run: the SHA of the newest `done` release.
+
+| Step | Runs when |
+| -- | -- |
+| `git fetch origin main`, `git merge --ff-only origin/main`, `make install` | always |
+| `make up` | the follow-up of the files of `git diff --name-only <prevSha> HEAD` is `up`, or `prevSha` is null (the first release) |
+| `make runner` | the follow-up of these files is `runner` |
+
+The supervisor picks the follow-up with the rules of [the follow-up of a pull](#the-follow-up-of-a-pull), not the agent. These files give the follow-up also when the fast-forward is a no-op. When the rules name no follow-up, the release runs no follow-up. When git cannot read the files, the follow-up is `up`. A step runs only when the step before it exits 0. After the steps, `op_health` reads the health. A release is `done` only when each step exits 0 and the health is healthy: each service is healthy, the api answers, and after `make runner` a new runner holds the runner lease.
+
+`POST /ops` with `release` writes the run and its release. `op_execute` reads the release of the run before the steps. The supervisor makes the report at `op_finish`. After the turn, it sends the report with `PUT /runs/:id/release`, before the end of the run:
+
+- `status`: the status of `op_finish`.
+- `sha`: the sha of HEAD at `op_finish`, also for a failed release.
+- `failedStep`: null for a done release. For a failed release:
+  - the step that did not exit 0;
+  - `op_health`: each step exited 0, and the health was not healthy;
+  - `op_finish`: each step exited 0, the health was healthy or `op_health` did not read it, and the turn ended with no `op_finish`;
+  - `op_execute`: a restart of the supervisor after `op_execute` lost the result of the steps;
+  - null when `op_execute` did not run: a blocker, or the answer `stop`. Also null when the supervisor cannot read the messages of the watch, so it cannot tell whether `op_execute` ran. The summary then says why.
+- `prs`: the commits `Merge pull request #N from …` of `git log --first-parent <prevSha>..HEAD`, with the number, the title (the first line of the commit body) and the URL on the GitHub repo of `origin`. Empty for the first release (`prevSha` is null). A squash commit does not count as a PR. The runner merges with `gh pr merge --merge`. When git cannot read the list, it is empty, and the summary says why.
+
+The report goes out once: at `op_finish`, or when the turn ends with no `op_finish`. In the second case the run fails, and the report is `failed`, with the same rule for `failedStep`. When `op_execute` still runs at the end of the turn, the report waits for the result of the steps. When a release run ends with no report, the api sets the release `failed`, with no sha and no failed step. A restart of the supervisor in the middle of a release resumes the run as for each ops run. The steps do not run again, and the report goes out at the end of the new turn.
+
+A report that fails does not hold the end of the run. The summary then says "The supervisor could not record the release: <error>.", and `.data/supervisor.log` has the error. The api answers 409 for two causes. When the release has its report already ("the release is …"), for example from the supervisor before a restart, the supervisor does not count the 409 as a failure. When the run ended already ("the run is …"), the 409 is a failure, and the summary has the line. When the supervisor cannot read the sha of HEAD, it sends no report. The summary then says "The supervisor cannot record the release: it cannot read the sha of HEAD: <error>. The api ends the release failed, with no sha and no failed step."
+
+A failed release stays where it stopped. Nothing resets, stashes, forces or rolls back. The summary gives the sha of HEAD. A release names no follow-up: the summary says to start a new release after the fix. The next release takes its follow-up and its PRs from the newest `done` release. When the files since the previous SHA change a file in `packages/runner/src` or in `packages/contract`, the summary says to run `make supervisor`, as for a pull. When these files are not known, the summary also says to run `make supervisor`.
 
 ## The contract version
 

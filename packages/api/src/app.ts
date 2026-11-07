@@ -5,6 +5,7 @@ import type { ChangeFeed } from "./changes.ts";
 import { api, type Db } from "./db/index.ts";
 import { HttpError, uniqueConflict } from "./http.ts";
 import { askRoutes } from "./routes/asks.ts";
+import { checkRoutes } from "./routes/checks.ts";
 import { checkoutRoutes } from "./routes/checkout.ts";
 import { diskRoutes } from "./routes/disk.ts";
 import { doneRoutes } from "./routes/done.ts";
@@ -67,6 +68,7 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/issues", issueRoutes(db));
   app.route("/extractions", extractionRoutes(db, { auto: extractionAuto }));
   app.route("/asks", askRoutes(db));
+  app.route("/checks", checkRoutes(db));
   app.route("/sightings", sightingRoutes(db));
   app.route("/drafts", draftRoutes(db));
   app.route("/in-progress", inProgressRoutes(db));

@@ -1,0 +1,99 @@
+# 0024. A release runs the release checks in a read-only check run
+
+Status: accepted
+Date: 2026-11-01
+
+## Context
+
+An agent finds checks that it can do only after the change is on `main` and on the live stack. It
+records each of them as an ask, and the asks of the user pile up.
+
+[ADR 0023](0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md) records each
+release with its SHA and the PRs that it brings. `PUT /runs/:id/release` with `done` is the step
+that makes a release live.
+
+## Decision
+
+An agent records a check that needs `main` with `record_check({ title, body })`: what to check, and
+what shows that it passed. Each run has the tool, except a chat, an ops run and a check run. The
+check is `waiting` on the watch of the run, and the run goes on. The agent does not record an ask
+for it.
+
+The `checks` table of the api holds the checks. A check has a status:
+
+| Status       | Meaning                                                              |
+| ------------ | -------------------------------------------------------------------- |
+| `waiting`    | No `done` release started the check yet.                             |
+| `running`    | A check run of a release has the check.                              |
+| `passed`     | The check run saw that the check passed. Nothing goes to the user.   |
+| `failed`     | The check run saw that the check failed.                             |
+| `needs-user` | Only the user can do the check, or the check run gave no result.     |
+| `dropped`    | The watch closed with no PR.                                         |
+
+The write of `PUT /runs/:id/release` with `done` also starts the checks. Each `waiting` check whose
+watch has a PR in the release becomes `running`. One new watch without an issue gets one queued run
+of the kind `check` for all of them. When no check matches, the release makes no watch and no run.
+A check whose PR is not in the release stays `waiting` for a later release.
+
+A release also starts a `waiting` check when the PR of its watch merged before the release started.
+A stacked PR merges into the branch of its base PR, so no release lists it.
+The PR of the check and the PRs of the release must be in the same repo, with no case in the owner
+and the repo. Only a release of Watch Tower runs a check, so a check of a PR in another repo stays
+`waiting`.
+A release with no PRs has no repo, so it starts no check. A merged check waits for the next release with a PR.
+
+Only the api makes a check run. `StartKind` has no `check`. A check watch takes no other run and
+no issue. The runner claims the check run as each run that is not an ops run.
+
+The agent of a check run reads and does not write:
+
+- It works in the primary checkout of the runner, on `main`. The checkout can be behind the
+  release SHA, so the agent gets the live facts with `live_get`. The prompt gives the release SHA,
+  and each check with its ID, its body and the PR of its watch.
+- It has `Read`, `Glob` and `Grep`, and no `Bash`, `Edit`, `Write`, `NotebookEdit` or `Agent`.
+- Its `watchtower` tools are `record_check_result`, `live_get`, `record_extraction`, `record_ask`
+  and `ask_question`. `live_get({ path })` sends a GET to the api of the runner, which is the live
+  api. It refuses `/events`, and it stops after 10 s.
+- It has the Linear read tools of the proxy, as a scoping run.
+- It gets no token: no `GH_TOKEN`, no `LINEAR_TOKEN`.
+
+`record_check_result({ checkId, result, body })` records one result for each check:
+
+- `passed`: the check is `passed`.
+- `failed`: the check is `failed`. The api records an extraction on the check watch with the
+  check, its PR, the release SHA and what the agent saw.
+- `needs-user`: the check is `needs-user`. The api records an ask on the check watch with the
+  steps of the agent, the check, its PR and the release SHA. Use it for a check that needs a write.
+
+The same result again from the check run gets the stored check. A different second result gives 409. When the check run ends, each of its checks that is still
+`running` becomes `needs-user` with an ask that says that the run gave no result. The end of a
+check run then closes the check watch as the end of an ops run closes its watch: an unfiled
+extraction keeps it open.
+
+Mark done of a watch with no PR drops its `waiting` checks. A watch with a PR keeps them: the merge
+poll of the runner can be late, and it does not poll a done watch.
+
+Rejected:
+
+- A check as an ask: the asks pile up, and the user does checks that an agent can do.
+- Writes in a check run, such as a reply round or a handoff run on a test PR: a check run on the
+  live stack must not change it.
+- A check run in a worktree at the release SHA: the primary checkout is on `main`, and a check
+  reads the live stack more than the code.
+- A start of the check run by the supervisor: the supervisor runs only the ops runs (ADR 0017).
+
+## Consequences
+
+- A passed check needs nothing from the user. A failed check is an extraction, and a check that
+  needs the user is an ask, both on the check watch.
+- The watch page shows the checks of the watch, and the check watch shows the checks of its run.
+- The asks that are open now stay asks. Nothing converts them.
+- A new kind of check that writes needs a new ADR.
+
+## Related
+
+- ADRs: [0011](0011-chats-run-in-the-primary-checkout.md),
+  [0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md),
+  [0019](0019-chats-are-read-only.md),
+  [0023](0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md).
+- Issues: WT-631, WT-630.

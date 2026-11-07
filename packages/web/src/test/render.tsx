@@ -72,6 +72,8 @@ export function fakeClient(overrides: {
   getExtraction?: WebClient["extractions"]["get"];
   // The asks of a watch.
   asks?: () => Promise<Ask[]>;
+  // The release checks of a watch.
+  checks?: WebClient["watches"]["checks"];
   // The reply rounds of a watch, newest first.
   replyRounds?: WebClient["watches"]["replyRounds"];
   updateReply?: WebClient["replies"]["update"];
@@ -111,6 +113,8 @@ export function fakeClient(overrides: {
   // The supervisor report and the last op of each action. Defaults to no report and no ops.
   ops?: WebClient["ops"]["get"];
   startOps?: WebClient["ops"]["start"];
+  // The releases, newest first.
+  releases?: WebClient["releases"]["list"];
 } = {}) {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
@@ -150,6 +154,7 @@ export function fakeClient(overrides: {
       ),
       extractions: vi.fn<WebClient["watches"]["extractions"]>(overrides.extractions ?? (() => Promise.resolve([]))),
       asks: vi.fn<WebClient["watches"]["asks"]>(overrides.asks ?? (() => Promise.resolve([]))),
+      checks: vi.fn<WebClient["watches"]["checks"]>(overrides.checks ?? (() => Promise.resolve([]))),
       done: vi.fn<WebClient["watches"]["done"]>(
         overrides.doneWatch ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
@@ -264,6 +269,9 @@ export function fakeClient(overrides: {
         overrides.ops ?? (() => Promise.resolve({ supervisor: null, last: { runner: null, pull: null, up: null, release: null } })),
       ),
       start: vi.fn<WebClient["ops"]["start"]>(overrides.startOps ?? (() => Promise.reject(new Error("not stubbed")))),
+    },
+    releases: {
+      list: vi.fn<WebClient["releases"]["list"]>(overrides.releases ?? (() => Promise.resolve([]))),
     },
   } satisfies WebClient;
 }

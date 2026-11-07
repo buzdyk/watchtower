@@ -453,6 +453,16 @@ a {
   margin-bottom: var(--space-4);
 }
 
+.ops-releases {
+  margin-top: var(--space-5);
+}
+
+.release-prs {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+  font-size: 0.875rem;
+}
+
 .checkout-state.checkout-warn {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius);
@@ -689,13 +699,15 @@ a {
 }
 
 .badge-waiting,
+.badge-needs-user,
 .badge-interrupted,
 .badge-queued {
   color: var(--warn-text);
   background: var(--warn-soft);
 }
 
-.badge-done {
+.badge-done,
+.badge-passed {
   color: var(--ok-text);
   background: var(--ok-soft);
 }

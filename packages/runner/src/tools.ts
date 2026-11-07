@@ -9,14 +9,18 @@ import {
   CreateReview,
   FixedExtraction,
   Id,
+  isLivePath,
   RecordAsk,
+  RecordCheck,
+  RecordCheckResult,
   RecordDecision,
   RecordExtraction,
   SuggestIssues,
   UpdateQuestion,
   type Client,
+  type RunKind,
 } from "@watchtower/contract";
-import type { z } from "zod";
+import { z } from "zod";
 import { decisionComment } from "./activity.ts";
 import { createAnswerTools, type SavedReplies } from "./answer-tools.ts";
 import { createHandoffTools, PUSH_BRANCH } from "./handoff-tools.ts";
@@ -47,6 +51,8 @@ export type ToolContext = {
   scoping?: Omit<ScopingToolContext, "client" | "runId" | "root">;
   // Applied to each string of each tool input before the tool runs.
   mask?: (text: string) => string;
+  // The kind of the run. A chat and a check run get no record_check, and a check run gets only its own tools (ADR 0024).
+  kind?: RunKind | null;
 };
 
 export type Toolset = {
@@ -69,6 +75,12 @@ export const RECORD_ASK = "record_ask";
 export const FIX_EXTRACTION = "fix_extraction";
 export const SUGGEST_ISSUES = "suggest_issues";
 export const LINK_ADR = "link_adr";
+export const RECORD_CHECK = "record_check";
+export const RECORD_CHECK_RESULT = "record_check_result";
+export const LIVE_GET = "live_get";
+
+// The most characters of a live_get body that the agent gets.
+export const LIVE_GET_MAX = 50_000;
 
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 
@@ -82,6 +94,8 @@ const { authorRunId: _c, ...closeShape } = CloseReview.shape;
 const { runId: _es, toolCallId: _et, ...extractionShape } = RecordExtraction.shape;
 const { runId: _fs, ...fixedShape } = FixedExtraction.shape;
 const { runId: _ks, toolCallId: _kt, ...askShape } = RecordAsk.shape;
+const { runId: _cs, toolCallId: _ct, ...checkShape } = RecordCheck.shape;
+const { runId: _rs, ...resultShape } = RecordCheckResult.shape;
 
 // Claude Code puts the ID of the tool_use block in the meta of each MCP tool call. The API stores
 // one row for each ID, so a call that the agent sends again after a lost response is no new row.
@@ -116,6 +130,7 @@ export function createToolset({
   handoff,
   scoping,
   mask,
+  kind = null,
 }: ToolContext): Toolset {
   let asked = false;
 
@@ -158,30 +173,59 @@ export function createToolset({
       }),
   );
 
+  const recordExtraction = tool(
+    RECORD_EXTRACTION,
+    "Record work that has no ticket as an extraction on this watch: a short title, what the work is, and the Linear team (NS or WT). The user files it to Linear or drops it. The run goes on.",
+    extractionShape,
+    (args, extra) =>
+      call(RecordExtraction, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
+        const extraction = await client.extractions.record(input);
+        return { extractionId: extraction.id, status: "recorded" };
+      }),
+  );
+  // An action that only the user can do. The run does not wait for it, and does not learn of Done or Dismiss.
+  const recordAsk = tool(
+    RECORD_ASK,
+    "Record an action that only the user can do, such as merge a PR, set a token, log in to a service or check a proof by hand: a short title and the steps. It goes in the Asks list of the user. The run goes on.",
+    askShape,
+    (args, extra) =>
+      call(RecordAsk, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
+        const ask = await client.asks.record(input);
+        return { askId: ask.id, status: "recorded" };
+      }),
+  );
+
+  // A check run does the checks of a live release and only reads (ADR 0024). It gets no other watchtower tool.
+  if (kind === "check") {
+    const tools = [askQuestionTool(client, runId, () => (asked = true)), recordExtraction, recordAsk, ...checkRunTools(client, runId)];
+    return {
+      tools: mask ? tools.map((t) => masking(t, mask)) : tools,
+      asked: () => asked,
+      handedBack: () => false,
+      pr: () => null,
+      replies: () => null,
+    };
+  }
+
   const tools: SdkMcpToolDefinition<any>[] = questionTools();
   if (!issue && readsLinear) tools.push(suggestIssues);
+  tools.push(recordExtraction, recordAsk);
+  // A check that needs the change on main and live. A chat leads no PR (ADR 0024).
+  if (kind !== "chat") {
+    tools.push(
+      tool(
+        RECORD_CHECK,
+        "Record a release check: a check that you can do only after the PR of this watch is on main and live. Give a short title, and in the body what to check and what shows that it passed. The first release of Watch Tower that brings the PR, or that starts after its merge, runs it, and only reads. Only a release of Watch Tower runs a check: a check of a PR in another repo waits in the Checks tab. The run goes on.",
+        checkShape,
+        (args, extra) =>
+          call(RecordCheck, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
+            const check = await client.checks.record(input);
+            return { checkId: check.id, status: check.status };
+          }),
+      ),
+    );
+  }
   tools.push(
-    tool(
-      RECORD_EXTRACTION,
-      "Record work that has no ticket as an extraction on this watch: a short title, what the work is, and the Linear team (NS or WT). The user files it to Linear or drops it. The run goes on.",
-      extractionShape,
-      (args, extra) =>
-        call(RecordExtraction, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
-          const extraction = await client.extractions.record(input);
-          return { extractionId: extraction.id, status: "recorded" };
-        }),
-    ),
-    // An action that only the user can do. The run does not wait for it, and does not learn of Done or Dismiss.
-    tool(
-      RECORD_ASK,
-      "Record an action that only the user can do, such as merge a PR, set a token, log in to a service or check a proof by hand: a short title and the steps. It goes in the Asks list of the user. The run goes on.",
-      askShape,
-      (args, extra) =>
-        call(RecordAsk, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
-          const ask = await client.asks.record(input);
-          return { askId: ask.id, status: "recorded" };
-        }),
-    ),
     // The user picked Fix here on an extraction. The api checks that the extraction is fixing and that the
     // run is a run of its watch.
     tool(
@@ -288,6 +332,36 @@ export function createToolset({
     pr: () => issueTools?.pr() ?? null,
     replies: () => answerTools?.replies() ?? null,
   };
+}
+
+// A path of the api from its root, not GET /events (isLivePath).
+const LiveGet = z.object({ path: z.string().refine(isLivePath, "a path of the api that starts with one /, and not /events") });
+
+// The tools of a check run only: the result of each check, and a GET on the live api.
+function checkRunTools(client: Client, runId: string): SdkMcpToolDefinition<any>[] {
+  return [
+    tool(
+      RECORD_CHECK_RESULT,
+      "Record the result of a check of this release: passed, failed, or needs-user when only the user can do the check, for example because it needs a write. The body says what you saw. For needs-user, the body gives the steps of the user. One result for each check.",
+      { checkId: Id, ...resultShape },
+      ({ checkId, ...args }) =>
+        call(RecordCheckResult, { ...args, runId }, async (input) => {
+          const check = await client.checks.result(checkId, input);
+          return { checkId: check.id, status: check.status };
+        }),
+    ),
+    tool(
+      LIVE_GET,
+      'Send a GET to the live Watch Tower api and get the JSON body. path: a path from the root of the api, such as "/releases" or "/watches/<id>/checks", and not /events. Only GET: nothing changes.',
+      LiveGet.shape,
+      (args) =>
+        call(LiveGet, args, async ({ path }) => {
+          const body = await client.live.get(path);
+          const text = JSON.stringify(body) ?? "null";
+          return text.length > LIVE_GET_MAX ? `${text.slice(0, LIVE_GET_MAX)} [cut at ${LIVE_GET_MAX} characters]` : (body ?? null);
+        }),
+    ),
+  ];
 }
 
 // The text that an agent writes through a tool goes to the store, Linear or GitHub. It goes out masked.

@@ -1,9 +1,9 @@
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { OpsState, Run } from "@watchtower/contract";
+import type { OpsState, Release, Run } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { run } from "../test/fixtures.ts";
-import { SUPERVISOR_STALE_MS } from "./OpsPage.tsx";
+import { RELEASES_SHOWN, SUPERVISOR_STALE_MS } from "./OpsPage.tsx";
 import { changes, fakeClient, renderApp, reload } from "../test/render.tsx";
 import { FALLBACK_LOAD_MS } from "../useLive.ts";
 
@@ -11,7 +11,7 @@ const page = () => screen.getByRole("region", { name: "Ops" });
 const side = () => screen.getByRole("navigation", { name: "Main" });
 const card = (name: string) => within(page()).getByRole("article", { name });
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
-const LABELS = ["Restart the runner", "Pull main", "Docker up"];
+const LABELS = ["Restart the runner", "Pull main", "Docker up", "Release"];
 
 const op = (overrides: Partial<Run>): Run =>
   run({ id: "op1", watchId: "w9", issue: null, kind: "ops", opsAction: "pull", status: "done", ...overrides });
@@ -26,6 +26,23 @@ const buttons = async () => {
   await within(page()).findByRole("list", { name: "Ops actions" });
   return LABELS.map((name) => within(card(name)).getByRole("button", { name }));
 };
+
+const SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+
+const release = (overrides: Partial<Release>): Release => ({
+  id: "r1",
+  runId: "op1",
+  status: "done",
+  sha: SHA,
+  prevSha: null,
+  failedStep: null,
+  prs: [],
+  startedAt: "2026-11-01T10:00:00.000Z",
+  finishedAt: "2026-11-01T10:05:00.000Z",
+  ...overrides,
+});
+
+const releaseList = () => within(page()).findByRole("list", { name: "Releases" });
 
 afterEach(() => {
   vi.useRealTimers();
@@ -341,5 +358,142 @@ describe("ops page", () => {
     state = ops();
     await act(async () => changes.change("supervisor_report"));
     expect(await within(page()).findByRole("button", { name: "Pull main" })).toBeEnabled();
+  });
+
+  it("presses Release and sends POST /ops with the action release, and only the action", async () => {
+    const user = userEvent.setup();
+    const client = fakeClient({
+      ops: async () => ops(),
+      startOps: async () => ({ started: true, run: op({ opsAction: "release", status: "queued" }) }),
+    });
+    renderApp(client, "/ops");
+    await buttons();
+    await user.click(within(card("Release")).getByRole("button", { name: "Release" }));
+    expect(client.ops.start).toHaveBeenCalledWith({ action: "release" });
+    expect(await within(page()).findByText("Release started.")).toHaveAttribute("role", "status");
+    expect(within(card("Release")).getByText("queued")).toHaveClass("badge-queued");
+  });
+
+  it("disables the Release button while a release is running", async () => {
+    renderApp(fakeClient({ ops: async () => ops({ last: { runner: null, pull: null, up: null, release: op({ opsAction: "release", status: "running" }) } }) }), "/ops");
+    for (const button of await buttons()) expect(button).toBeDisabled();
+  });
+
+  it("lists the done, failed and running releases, newest first, with the status, the short sha, the times, the PRs and a link to the watch", async () => {
+    const releases = [
+      release({ id: "r3", runId: "op3", status: "running", sha: null, finishedAt: null, startedAt: "2026-11-01T12:00:00.000Z" }),
+      release({
+        id: "r2",
+        runId: "op2",
+        status: "failed",
+        sha: "ffeeddccbbaa99887766554433221100ffeeddcc",
+        failedStep: "make up",
+        startedAt: "2026-11-01T11:00:00.000Z",
+        finishedAt: "2026-11-01T11:02:00.000Z",
+      }),
+      release({
+        prs: [
+          { number: 281, title: "Add the release", url: "https://github.com/o/r/pull/281", issue: "WT-639" },
+          { number: 280, title: "A PR with no watch", url: "https://github.com/o/r/pull/280", issue: null },
+        ],
+      }),
+    ];
+    const client = fakeClient({ ops: async () => ops(), releases: async () => releases });
+    renderApp(client, "/ops");
+    const rows = within(await releaseList()).getAllByRole("article");
+    expect(rows.map((row) => within(row).getByText(/^(running|failed|done)$/).textContent)).toEqual(["running", "failed", "done"]);
+
+    const [running, failed, done] = rows as [HTMLElement, HTMLElement, HTMLElement];
+    expect(within(running).getByText("running")).toHaveClass("badge-running");
+    expect(within(running).getByText("No SHA yet")).toBeInTheDocument();
+    expect(within(running).queryByText(/^Ended/)).not.toBeInTheDocument();
+    expect(within(running).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/runs/op3");
+
+    expect(within(failed).getByText("failed")).toHaveClass("badge-failed");
+    expect(within(failed).getByText("ffeeddc")).toHaveAttribute("title", "ffeeddccbbaa99887766554433221100ffeeddcc");
+    expect(within(failed).getByText("Failed step: make up")).toHaveClass("run-error");
+    expect(within(failed).getByText(/^Ended/).querySelector("time")).toHaveAttribute("dateTime", "2026-11-01T11:02:00.000Z");
+
+    expect(within(done).getByText("done")).toHaveClass("badge-done");
+    expect(within(done).getByText("a1b2c3d")).toBeInTheDocument();
+    expect(within(done).queryByText(/Failed step/)).not.toBeInTheDocument();
+    expect(within(done).getByText(/^Started/).querySelector("time")).toHaveAttribute("dateTime", "2026-11-01T10:00:00.000Z");
+    const prs = within(within(done).getByRole("list", { name: "PRs" })).getAllByRole("listitem");
+    expect(prs.map((pr) => pr.textContent)).toEqual(["#281 Add the release WT-639", "#280 A PR with no watch No issue"]);
+    expect(within(prs[0]!).getByRole("link", { name: "#281" })).toHaveAttribute("href", "https://github.com/o/r/pull/281");
+    expect(within(prs[0]!).getByRole("link", { name: "WT-639" })).toHaveAttribute("href", "/issues/WT-639");
+    expect(within(done).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/runs/op1");
+  });
+
+  it(`shows the newest ${RELEASES_SHOWN} releases`, async () => {
+    const releases = Array.from({ length: RELEASES_SHOWN + 5 }, (_, i) => release({ id: `r${i}`, runId: `op${i}` }));
+    renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const links = within(await releaseList()).getAllByRole("link", { name: "Open the watch" });
+    expect(links).toHaveLength(RELEASES_SHOWN);
+    expect(links[0]).toHaveAttribute("href", "/runs/op0");
+  });
+
+  it("says that there is no release yet", async () => {
+    renderApp(fakeClient({ ops: async () => ops() }), "/ops");
+    expect(await within(page()).findByText("No release yet.")).toBeInTheDocument();
+  });
+
+  it("loads the releases again on a change of the releases", async () => {
+    let releases: Release[] = [release({ status: "running", sha: null, finishedAt: null })];
+    renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    expect(await within(await releaseList()).findByText("running")).toBeInTheDocument();
+    releases = [release({})];
+    await act(async () => changes.change("releases"));
+    expect(await within(await releaseList()).findByText("done")).toBeInTheDocument();
+  });
+
+  it("a failed release with no failed step says that no failed step is recorded", async () => {
+    const releases = [release({ status: "failed", failedStep: null })];
+    renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const row = within(await releaseList()).getByRole("article");
+    expect(within(row).getByText("No failed step recorded. Open the watch for the cause.")).toHaveClass("run-error");
+    expect(within(row).queryByText("Failed before the steps ran.")).not.toBeInTheDocument();
+    expect(within(row).queryByText(/Failed step/)).not.toBeInTheDocument();
+  });
+
+  it("says No SHA, and not No SHA yet, for a release that ended with no SHA", async () => {
+    const releases = [release({ status: "failed", sha: null, failedStep: null })];
+    renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const row = within(await releaseList()).getByRole("article");
+    expect(within(row).getByText("No SHA")).toBeInTheDocument();
+    expect(within(row).queryByText("No SHA yet")).not.toBeInTheDocument();
+  });
+
+  it("tells a first release with no PR list from a release with an empty PR list, and does not say that it has no PRs", async () => {
+    const releases = [
+      release({ id: "r3", runId: "op3", status: "running", sha: null, finishedAt: null, prevSha: SHA }),
+      release({ id: "r2", runId: "op2", prevSha: SHA, prs: [] }),
+      release({ prevSha: null }),
+    ];
+    renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const [running, none, first] = within(await releaseList()).getAllByRole("article") as [HTMLElement, HTMLElement, HTMLElement];
+    const emptyList = "No PRs listed. The watch says why when the list could not be read.";
+    expect(within(first).getByText("First release: no PR list.")).toBeInTheDocument();
+    expect(within(first).queryByText(emptyList)).not.toBeInTheDocument();
+    expect(within(none).getByText(emptyList)).toBeInTheDocument();
+    expect(within(none).queryByText("No PRs.")).not.toBeInTheDocument();
+    expect(within(none).queryByText("First release: no PR list.")).not.toBeInTheDocument();
+    expect(within(running).queryByText(/^(No PRs listed\.|First release: no PR list\.)/)).not.toBeInTheDocument();
+  });
+
+  it("says that the releases could not load, and does not say that there is no release", async () => {
+    renderApp(fakeClient({ ops: async () => ops(), releases: () => Promise.reject(new Error("api down")) }), "/ops");
+    expect(await within(page()).findByText("Could not load the releases: api down")).toHaveAttribute("role", "alert");
+    expect(within(page()).queryByText("No release yet.")).not.toBeInTheDocument();
+  });
+
+  it("keeps the releases and says that they could not refresh", async () => {
+    let load = (): Promise<Release[]> => Promise.resolve([release({})]);
+    renderApp(fakeClient({ ops: async () => ops(), releases: () => load() }), "/ops");
+    expect(await within(await releaseList()).findByText("a1b2c3d")).toBeInTheDocument();
+    load = () => Promise.reject(new Error("api down"));
+    await act(async () => changes.change("releases"));
+    expect(await within(page()).findByText("Could not refresh the releases. Showing the last data.")).toHaveAttribute("role", "alert");
+    expect(within(await releaseList()).getByText("a1b2c3d")).toBeInTheDocument();
   });
 });

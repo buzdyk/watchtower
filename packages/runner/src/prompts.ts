@@ -1,7 +1,6 @@
-import type { Client, Finding, FindingAnswer, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
+import type { Check, Client, Finding, FindingAnswer, OpsAction, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
 import { DISK_PATHS } from "./disk.ts";
 import type { LinearIssue } from "./linear.ts";
-import type { SupervisorAction } from "./ops.ts";
 
 // record_decision does not stop the run. It logs a choice that the agent took without asking.
 const RECORD_BAR =
@@ -39,6 +38,19 @@ const ASK_LINES = [
   "When an action that only the user can do comes up, and the run can go on without it, call record_ask with a short title and the steps. For example: merge a PR, set a token, log in to a service, or check a proof by hand. Do not only write it in a message.",
   "When the run cannot go on without a decision or an action of the user, call ask_question, not record_ask.",
   "If record_ask fails, write the action and its steps in your reply.",
+];
+
+// A check that needs the change on main and live waits for a release with record_check, and is no ask (ADR 0024). A
+// chat has no record_check.
+const CHECK_LINE =
+  "When a check can be done only after the change is on main and live, call record_check with a short title, what to check and what shows that it passed. Do not call record_ask for it: the first release that brings the PR, or that starts after its merge, runs the check.";
+
+// The lines of a check run: it does the release checks of a live release, and only reads (ADR 0024).
+const CHECK_RUN_LINES = [
+  "This is a check run. It does the release checks of a release that is live, and it only reads.",
+  "You have Read, Glob and Grep on the primary checkout of the runner, live_get for a GET on the live Watch Tower api, and the Linear read tools. You have no Bash, Edit, Write or Agent, and no GitHub token. Do not try to change the live stack.",
+  "Call record_check_result once for each check: passed when what you saw shows that it passed, failed when it does not, and needs-user when only the user can do the check, for example because it needs a write or a browser. The body says what you saw. For needs-user, the body gives the steps of the user.",
+  "A failed check becomes an extraction and a needs-user check becomes an ask, with the check and the PR. Do not also call record_extraction or record_ask for them.",
 ];
 
 // A full disk stops the step. The agent does not work around it with files of other runs.
@@ -103,19 +115,14 @@ export function systemAppend(
   key: string | null = null,
 ): string {
   const decide = [
-    "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
-    "The run pauses after ask_question. It resumes when each of its questions has an answer, with all the answers in one message.",
+    ...DECIDE_LINES,
     RECORD_BAR,
     ...ASK_LINES,
+    ...(chat ? [] : [CHECK_LINE]),
     ENOSPC_LINE,
     ...(!issue && linear ? [SUGGEST_LINE] : []),
   ];
-  const read = linear && !chat
-    ? [
-        "Use the mcp__linear__ tools to read Linear: other issues, projects, milestones, relations and comments.",
-        "Linear is read-only for you. The mcp__linear__ tools only read.",
-      ]
-    : [];
+  const read = linear && !chat ? LINEAR_READ_LINES : [];
   return [
     "You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.",
     ...decide,
@@ -124,6 +131,40 @@ export function systemAppend(
     ...(chat && key ? [issueKeyLine(key)] : []),
     ...(handoff ? onPrLines(handoff) : []),
     ...read,
+  ].join("\n");
+}
+
+const DECIDE_LINES = [
+  "When you meet a decision you cannot settle yourself, call ask_question with options and your recommendation.",
+  "The run pauses after ask_question. It resumes when each of its questions has an answer, with all the answers in one message.",
+];
+
+const LINEAR_READ_LINES = [
+  "Use the mcp__linear__ tools to read Linear: other issues, projects, milestones, relations and comments.",
+  "Linear is read-only for you. The mcp__linear__ tools only read.",
+];
+
+// The system prompt of a check run (ADR 0024). It has no record_decision and no record_check, and it writes no file.
+export function checkSystemAppend(linear: boolean): string {
+  return [
+    "You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.",
+    ...DECIDE_LINES,
+    ...ASK_LINES,
+    ...EXTRACTION_LINES,
+    ...CHECK_RUN_LINES,
+    ...(linear ? LINEAR_READ_LINES : []),
+  ].join("\n");
+}
+
+// A check of a check run, with the PR of its watch.
+export type CheckOfRun = Pick<Check, "id" | "title" | "body"> & { prUrl: string | null };
+
+// The first message of a check run: the release and each of its checks (ADR 0024).
+export function checkPrompt(sha: string | null, checks: CheckOfRun[]): string {
+  return [
+    `Do the release checks of release ${sha ?? "with an unknown sha"}. The live stack runs this sha. The primary checkout of the runner can be behind this sha: get the live facts with live_get.`,
+    "Do each check on the live stack, then call record_check_result for it with its check ID.",
+    ...checks.flatMap((c) => ["", `## ${c.title}`, "", `Check ID: ${c.id}`, `PR: ${c.prUrl ?? "none"}`, "", c.body.trim()]),
   ].join("\n");
 }
 
@@ -426,7 +467,7 @@ export function opsSystemPrompt(): string {
   ].join("\n");
 }
 
-const OPS_STEPS: Record<SupervisorAction, string[]> = {
+const OPS_STEPS: Record<OpsAction, string[]> = {
   runner: [
     "The action is runner. The command is `make runner`. It restarts the runner of this checkout.",
     ...stopsRunsSteps("The restart stops the turns of these runs. They resume after the restart."),
@@ -449,6 +490,22 @@ const OPS_STEPS: Record<SupervisorAction, string[]> = {
     "   Do not ask the user to reset, stash or force. The pull never does that.",
     "5. When op_execute gives exit code 0, call op_finish with status done.",
   ],
+  release: [
+    "The action is release. The command is `git fetch origin main && git merge --ff-only origin/main && make install`,",
+    "then `make up` or `make runner` when the files since the previous release name it as the follow-up. The first release runs `make up`.",
+    "The supervisor picks the follow-up, not you.",
+    "It brings the checkout to origin/main and the stack to that code. The supervisor reports the release, its sha and its PRs, at op_finish.",
+    "1. Call op_check.",
+    "2. When op_check gives pullBlockers, call op_finish with status failed and the blockers as the reason. Do not ask. Do not call op_execute.",
+    "3. When op_check lists running runs, call ask_question. Put the list of the runs in the context. A follow-up stops the turns of these runs. They resume after the restart.",
+    '   Give two options: key "go-on" with the label "Go on", and key "stop" with the label "Stop". Recommend "stop".',
+    "   When op_check lists no running runs, do not ask.",
+    '4. On the answer "go-on", or with no running runs, call op_execute.',
+    '   On the answer "stop", call op_finish with status failed and the summary "Stopped by the user." Do not call op_execute.',
+    "5. Call op_health. It waits up to 3 minutes for each service to be healthy, and after the follow-up runner for a new runner lease.",
+    "6. Call op_finish. Use status done when op_execute gave exit code 0 and op_health gave healthy true. Else use status failed, and say which step failed or what is not healthy.",
+    "   Do not ask the user to reset, stash, force or roll back. A release never does that. The checkout stays where the release stopped.",
+  ],
 };
 
 function stopsRunsSteps(why: string): string[] {
@@ -463,7 +520,7 @@ function stopsRunsSteps(why: string): string[] {
 }
 
 // The first message of an ops run.
-export function opsPrompt(action: SupervisorAction): string {
+export function opsPrompt(action: OpsAction): string {
   return [...OPS_STEPS[action], "Do the steps in this order."].join("\n");
 }
 

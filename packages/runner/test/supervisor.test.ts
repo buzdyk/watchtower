@@ -15,7 +15,7 @@ import {
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
-import { createOpsTools, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, type OpsToolset } from "../src/ops-tools.ts";
+import { createOpsTools, executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, type OpsToolset } from "../src/ops-tools.ts";
 import { createOps } from "../src/ops.ts";
 import { noAnswer, POST_TIMEOUT_MS, retryPost } from "../src/post.ts";
 import { OPS_RESTART_PROMPT, opsPrompt } from "../src/prompts.ts";
@@ -32,7 +32,7 @@ import {
   stopOnSignals,
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
-import { assistant, fakeClient, init, question, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
+import { assistant, fakeClient, init, question, release, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
 import { callTool, fakeExec, isRead, tempCheckout } from "./ops-fakes.ts";
 
 type Turn = (ctx: {
@@ -47,7 +47,7 @@ function fakeOpsQuery(turns: Turn[]) {
   const calls: { prompt: string; options: Options }[] = [];
   let tools: OpsToolset | undefined;
   const opsTools: typeof createOpsTools = (ctx) =>
-    (tools = createOpsTools({ ...ctx, sleep: async () => {}, healthWaitMs: { up: 0, runner: 0, pull: 0 } }));
+    (tools = createOpsTools({ ...ctx, sleep: async () => {}, healthWaitMs: { up: 0, runner: 0, pull: 0, release: 0 } }));
   const query: QueryFn = (params) => {
     calls.push(params);
     const turn = turns[calls.length - 1];
@@ -219,15 +219,300 @@ describe("the supervisor", () => {
     ]);
   });
 
-  // The steps of a release come with WT-640. Until then the supervisor runs no release step and starts no agent.
-  it("fails a claimed release run as a run with no action", async () => {
-    const s = await setup([]);
-    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
-    await tickAndWait(s.supervisor);
-    expect(s.calls).toHaveLength(0);
-    expect(s.fake.runs.update.mock.calls).toEqual([
-      ["ops1", { status: "failed", error: "The supervisor runs only ops runs with an action.", runner: SUPERVISOR_ID }],
-    ]);
+  describe("a release", () => {
+    const HEAD = "b".repeat(40);
+    const PREV = "c".repeat(40);
+    const LOG = "Merge pull request #281 from buzdyk/x\x1fRunner: send the replies\n\x1e\ndocs: a typo\x1f\x1e";
+    const releaseTurn = (status: "done" | "failed", summary: string): Turn =>
+      async function* ({ call }) {
+        const check = await call(OP_CHECK);
+        if (check.json.pullBlockers.length === 0) {
+          await call(OP_EXECUTE);
+          await call(OP_HEALTH);
+        }
+        await call(OP_FINISH, { status, summary });
+        yield result();
+      };
+    // The calls of the end of the run: the report of the release, then the end of the run.
+    const ends = (s: Awaited<ReturnType<typeof setup>>) => {
+      const report = s.fake.releases.finish.mock.invocationCallOrder;
+      const end = s.fake.runs.update.mock.calls.findIndex(([, u]) => "summary" in (u as object));
+      return { report, end: s.fake.runs.update.mock.invocationCallOrder[end]! };
+    };
+
+    it("runs the pull and the follow-up, reports the release done with its PRs, then ends the run done", async () => {
+      const s = await setup([releaseTurn("done", "Released.")], { exec: { diffs: { [`${PREV}..${HEAD}`]: ["pnpm-lock.yaml"] }, log: LOG } });
+      s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
+      expect(s.calls[0]!.prompt).toBe(opsPrompt("release"));
+      expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([
+        "git fetch origin main",
+        "git fetch origin main",
+        "git fetch origin main",
+        "git merge --ff-only origin/main",
+        "make install",
+        "make up",
+      ]);
+      expect(s.exec.lines()).toContain(`git diff --name-only ${PREV} HEAD`);
+      expect(s.fake.releases.finish.mock.calls).toEqual([
+        ["ops1", { status: "done", sha: HEAD, failedStep: null, prs: [{ number: 281, title: "Runner: send the replies", url: "https://github.com/buzdyk/watchtower/pull/281" }] }],
+      ]);
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", opsFollowUp: null, error: null }));
+      const { report, end } = ends(s);
+      expect(report[0]!).toBeLessThan(end);
+    });
+
+    it("runs make up in a first release, and reports it with no PRs", async () => {
+      const s = await setup([releaseTurn("done", "Released.")], { exec: { files: ["docs/x.md"], log: LOG } });
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
+      expect(s.exec.lines().filter((l) => !isRead(l)).at(-1)).toBe("make up");
+      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "done", sha: HEAD, failedStep: null, prs: [] });
+    });
+
+    it("asks while runs are running, and runs the steps only on go-on", async () => {
+      const s = await setup([
+        askTurn,
+        async function* ({ call }) {
+          expect((await call(OP_EXECUTE)).error).toBe(false);
+          await call(OP_HEALTH);
+          await call(OP_FINISH, { status: "done", summary: "Released." });
+          yield result();
+        },
+      ]);
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      s.fake.runs.list.mockResolvedValue(running);
+      await tickAndWait(s.supervisor);
+      expect(s.exec.lines().filter((l) => !isRead(l) && l !== "git fetch origin main")).toEqual([]);
+      expect(s.fake.releases.finish).not.toHaveBeenCalled();
+      s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
+      s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(GO_ON)]));
+      s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
+      s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "release", status: "waiting", sdkSessionId: "sdk-ops" }));
+      await tickAndWait(s.supervisor);
+      expect(s.exec.lines().filter((l) => !isRead(l) && l !== "git fetch origin main")).toEqual(["git merge --ff-only origin/main", "make install", "make up"]);
+      expect(s.fake.releases.finish).toHaveBeenCalledTimes(1);
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done" }));
+    });
+
+    it("finishes failed with the blockers and no step on another branch, and reports the release failed", async () => {
+      const s = await setup([releaseTurn("failed", "The release cannot run.")], { exec: { branch: "feature" } });
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
+      expect(s.fake.questions.create).not.toHaveBeenCalled();
+      expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["git fetch origin main"]);
+      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: "a".repeat(40), failedStep: null, prs: [] });
+      const end = s.fake.runs.update.mock.calls.at(-1)![1] as { status: string; summary: string };
+      expect(end.status).toBe("failed");
+      expect(end.summary).toContain("The release did not run. The checkout is on feature, not on main.");
+    });
+
+    it("a failed step ends the run failed, and the release failed with the step and the sha of HEAD, with no rollback", async () => {
+      const s = await setup([releaseTurn("failed", "make up failed.")], { exec: { diffs: { [`${PREV}..${HEAD}`]: ["compose.yaml"] }, fail: { "make up": { exitCode: 2, output: "boom\n" } } } });
+      s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
+      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [] });
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", opsFollowUp: null, error: expect.stringContaining("`make up` exited with 2.") }));
+      expect(s.exec.lines().filter((l) => !isRead(l)).at(-1)).toBe("make up");
+    });
+
+    it("a health that is not healthy ends the run failed, and the release failed with failedStep op_health", async () => {
+      const s = await setup([releaseTurn("failed", "The stack is not healthy.")], { exec: { services: [{ name: "watchtower-db", state: "exited", health: null }] } });
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
+      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: HEAD, failedStep: "op_health", prs: [] });
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", error: expect.stringContaining("watchtower-db is exited") }));
+    });
+
+    it("says in the summary to run make supervisor when the files since the previous release change the contract", async () => {
+      // The fast-forward is a no-op: the files come from the previous SHA, not from this pull.
+      const s = await setup([releaseTurn("done", "Released.")], { exec: { behind: 0, diffs: { [`${PREV}..${"a".repeat(40)}`]: ["packages/contract/src/schemas.ts", "compose.yaml"] } } });
+      s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.stringContaining("Run `make supervisor` to load the new supervisor.") }));
+    });
+
+    it("resumes after a restart in the middle of a release, runs no step again, and reports the release once, at op_finish, with failedStep op_execute", async () => {
+      const s = await setup([
+        async function* ({ call, prompt }) {
+          expect(prompt).toBe(OPS_RESTART_PROMPT);
+          expect((await call(OP_EXECUTE)).error).toBe(true);
+          await call(OP_HEALTH);
+          // No report before op_finish.
+          expect(s.fake.releases.finish).not.toHaveBeenCalled();
+          await call(OP_FINISH, { status: "failed", summary: "The supervisor stopped during the release." });
+          yield result();
+        },
+      ]);
+      s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk2", runId: "ops1", reason: "runner-restarted", refId: "ops1" })]);
+      s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "release", status: "interrupted", sdkSessionId: "sdk-ops" }));
+      s.fake.watches.messages.mockResolvedValue([
+        { id: "m1", watchId: "wops", author: "agent", runId: "ops1", text: executeNote("release"), subagent: null, createdAt: "2026-10-28T10:00:00.000Z", withdrawnAt: null },
+      ]);
+      await tickAndWait(s.supervisor);
+      expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);
+      // The restart lost the result of the steps: the failed step is op_execute, not null.
+      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: "a".repeat(40), failedStep: "op_execute", prs: [] }]]);
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
+    });
+
+    it("counts a 409 on the report as a report that went out already: no failure in the log or the summary", async () => {
+      const s = await setup([releaseTurn("done", "Released.")]);
+      s.fake.releases.finish.mockRejectedValueOnce(new ApiRequestError(409, { error: "the release is done" }));
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
+      expect(s.log).not.toHaveBeenCalledWith(expect.stringContaining("cannot report the release"));
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.not.stringContaining("could not record") }));
+    });
+
+    it("counts a 409 on the report for a run that ended as a failure: the summary has the line", async () => {
+      const s = await setup([releaseTurn("done", "Released.")]);
+      s.fake.releases.finish.mockRejectedValueOnce(new ApiRequestError(409, { error: "the run is failed" }));
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
+      expect(s.log).toHaveBeenCalledWith(expect.stringContaining("ops run ops1: the supervisor cannot report the release:"));
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith(
+        "ops1",
+        expect.objectContaining({ status: "done", summary: expect.stringContaining("The supervisor could not record the release: the run is failed.") }),
+      );
+    });
+
+    it("ends the run when the report of the release fails, with the failure in the log and in the summary", async () => {
+      const s = await setup([releaseTurn("done", "Released.")]);
+      s.fake.releases.finish.mockRejectedValueOnce(new ApiRequestError(400, { error: "sha: Required" }));
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
+      expect(s.log).toHaveBeenCalledWith(expect.stringContaining("ops run ops1: the supervisor cannot report the release:"));
+      const line = "The supervisor could not record the release: sha: Required.";
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.stringContaining(line) }));
+      expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: expect.stringContaining(line) }, expect.anything());
+    });
+
+    // The turn runs op_execute, and then ends with no op_finish: with a result, or with an error of the query.
+    for (const [how, end] of [
+      ["with a result", async function* () { yield result(); }],
+      ["with an error", async function* () { throw new Error("the SDK broke"); }],
+    ] as const) {
+      it(`reports a release failed once, before the end of the run, when the turn ends ${how} and no op_finish`, async () => {
+        const s = await setup(
+          [
+            async function* ({ call }) {
+              await call(OP_EXECUTE);
+              yield* end();
+            },
+          ],
+          { exec: { fail: { "make up": { exitCode: 2, output: "boom\n" } } } },
+        );
+        s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+        await tickAndWait(s.supervisor);
+        expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [] }]]);
+        const update = s.fake.runs.update.mock.calls.findIndex(([, u]) => (u as { status?: string }).status === "failed");
+        expect(s.fake.releases.finish.mock.invocationCallOrder[0]!).toBeLessThan(s.fake.runs.update.mock.invocationCallOrder[update]!);
+        expect(s.fake.runs.update.mock.calls[update]![1]).toMatchObject({ status: "failed", summary: expect.stringContaining(NO_FINISH) });
+      });
+    }
+
+    // Each step exits 0, and the turn ends with no op_finish: the failed step is op_finish when the health is healthy or
+    // not read, and op_health when it is not healthy.
+    for (const [how, health, services, step] of [
+      ["after a healthy op_health", true, undefined, "op_finish"],
+      ["with no op_health", false, undefined, "op_finish"],
+      ["after an op_health that is not healthy", true, [{ name: "watchtower-db", state: "exited", health: null }], "op_health"],
+    ] as const) {
+      it(`reports failedStep ${step} when each step exits 0 and the turn ends ${how} and no op_finish`, async () => {
+        const s = await setup(
+          [
+            async function* ({ call }) {
+              await call(OP_CHECK);
+              expect((await call(OP_EXECUTE)).error).toBe(false);
+              if (health) await call(OP_HEALTH);
+              yield result();
+            },
+          ],
+          { exec: services ? { services: [...services] } : {} },
+        );
+        s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+        await tickAndWait(s.supervisor);
+        expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: step, prs: [] }]]);
+        expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", summary: expect.stringContaining(NO_FINISH) }));
+      });
+    }
+
+    it("waits for the op_execute in progress when the query throws, and then reports the release with the failed step", async () => {
+      const s = await setup([
+        async function* ({ call }) {
+          void call(OP_EXECUTE);
+          await vi.waitFor(() => expect(finish).toBeDefined());
+          throw new Error("the SDK broke");
+        },
+      ]);
+      const real = s.exec.exec.getMockImplementation()!;
+      let finish!: (r: { exitCode: number; output: string }) => void;
+      s.exec.exec.mockImplementation(async (file, args, o) => {
+        if ([file, ...args].join(" ") !== "make up") return real(file, args, o);
+        return new Promise((resolve) => (finish = resolve));
+      });
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await s.supervisor.tick();
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      await settled();
+      // No report and no end of the run while make up runs.
+      expect(s.fake.releases.finish).not.toHaveBeenCalled();
+      expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ status: "failed" }));
+      finish({ exitCode: 2, output: "boom\n" });
+      await s.supervisor.idle();
+      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [] }]]);
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", summary: expect.stringContaining(NO_FINISH) }));
+    });
+
+    it("says in the summary that it cannot record the release when the turn ends with no op_finish and HEAD cannot be read", async () => {
+      const s = await setup(
+        [
+          async function* ({ call }) {
+            await call(OP_CHECK);
+            yield result();
+          },
+        ],
+        { exec: { fail: { "git rev-parse HEAD": { exitCode: 128, output: "fatal: broken\n" } } } },
+      );
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
+      expect(s.fake.releases.finish).not.toHaveBeenCalled();
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith(
+        "ops1",
+        expect.objectContaining({ status: "failed", summary: expect.stringMatching(/The supervisor cannot record the release: it cannot read the sha of HEAD: .*\. The api ends the release failed, with no sha and no failed step\./) }),
+      );
+    });
+
+    it("ends the run failed, with the reason in the summary, when the turn ends with no op_execute and the messages of the watch cannot be read", async () => {
+      const s = await setup([
+        async function* () {
+          yield result();
+        },
+      ]);
+      s.fake.watches.messages.mockRejectedValue(new Error("the api is down"));
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
+      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: "a".repeat(40), failedStep: null, prs: [] }]]);
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith(
+        "ops1",
+        expect.objectContaining({
+          status: "failed",
+          summary: expect.stringContaining("The release has no failed step: the supervisor cannot tell whether op_execute ran: the api is down."),
+        }),
+      );
+    });
+
+    it("sends no release report for an ops run of another action", async () => {
+      const s = await setup([releaseTurn("done", "Pulled.")]);
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
+      await tickAndWait(s.supervisor);
+      expect(s.fake.releases.finish).not.toHaveBeenCalled();
+      expect(s.fake.releases.list).not.toHaveBeenCalled();
+    });
   });
 
   for (const action of ["runner", "up"] as const) {

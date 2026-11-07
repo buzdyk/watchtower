@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
-import { activity, ask, draft, draftDoc, extraction, issue, message, question, run, watch } from "../test/fixtures.ts";
+import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
@@ -2681,6 +2681,13 @@ describe("the Actions tab", () => {
     expect(actions().queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
   });
 
+  it("does not show Link issue on a check watch, which takes no issue", async () => {
+    renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null, kind: "check" })), issue: null }) }), "/watches/w1");
+    await screen.findByRole("log", { name: "Messages" });
+    await openActions();
+    expect(actions().queryByRole("form", { name: "Link an issue" })).not.toBeInTheDocument();
+  });
+
   it("gives the PR form and the link form the width of the panel", async () => {
     const user = userEvent.setup();
     renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null })), issue: null }) }), "/watches/w1");
@@ -4525,5 +4532,55 @@ describe("the merge verdict on the watch page", () => {
       expect(screen.queryByRole("region", { name: "Merge verdict" })).not.toBeInTheDocument();
       cleanup();
     }
+  });
+});
+
+// ADR 0024: the release checks of a watch, and of the watch of a check run.
+describe("watch checks", () => {
+  const panel = () => within(screen.getByRole("tabpanel", { name: /^Checks/ }));
+
+  function checks(list: () => Promise<ReturnType<typeof check>[]>) {
+    const client = fakeClient({ getWatch: async () => withRuns(started), checks: list });
+    renderApp(client, "/watches/w1");
+    return client;
+  }
+
+  it("has no Checks tab when the watch has no release checks", async () => {
+    const client = checks(async () => []);
+    await screen.findByRole("log", { name: "Messages" });
+    await waitFor(() => expect(client.watches.checks).toHaveBeenCalledWith("w1"));
+    expect(screen.queryByRole("tab", { name: /^Checks/ })).not.toBeInTheDocument();
+  });
+
+  it("shows the checks of the watch with their status, and the result when the check run gave one", async () => {
+    const user = userEvent.setup();
+    checks(async () => [
+      check({ id: "c1" }),
+      check({ id: "c2", title: "The release list shows the sha", status: "failed", resultBody: "GET /releases gave **500**.", doneAt: "2026-10-21T10:00:00.000Z" }),
+    ]);
+    await user.click(await screen.findByRole("tab", { name: "Checks" }));
+    const [waiting, failed] = panel().getAllByRole("article");
+    expect(waiting).toHaveAccessibleName("The Asks page lists the asks");
+    expect(within(waiting!).getByText("waiting")).toBeInTheDocument();
+    expect(waiting).toHaveTextContent("Waits for a release of Watch Tower that brings the PR of the watch, or that starts after its merge.");
+    expect(waiting).toHaveTextContent("GET /asks gives 200 with a list.");
+    expect(within(waiting!).queryByRole("region", { name: "Result" })).not.toBeInTheDocument();
+    expect(within(failed!).getByText("failed")).toBeInTheDocument();
+    expect(within(failed!).getByRole("region", { name: "Result" })).toHaveTextContent("GET /releases gave 500.");
+    // The checks of this watch need no link.
+    expect(within(waiting!).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("links each check on the watch of a check run to the watch that recorded it, and updates on a change", async () => {
+    const user = userEvent.setup();
+    let list = [check({ watchId: "w9", status: "running", releaseId: "rel1", checkRunId: "r1" })];
+    checks(async () => list);
+    await user.click(await screen.findByRole("tab", { name: "Checks" }));
+    const card = await panel().findByRole("article", { name: "The Asks page lists the asks" });
+    expect(within(card).getByRole("link", { name: "Open the watch of the check" })).toHaveAttribute("href", "/watches/w9");
+    list = [{ ...list[0]!, status: "passed", resultBody: "It gave 200.", doneAt: "2026-10-21T10:00:00.000Z" }];
+    await act(async () => changes.change("checks"));
+    expect(await panel().findByText("passed")).toBeInTheDocument();
+    expect(panel().getByText("The check passed on the live stack.")).toBeInTheDocument();
   });
 });

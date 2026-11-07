@@ -20,6 +20,7 @@ import {
   unfiledBlock,
   type Activity,
   type Ask,
+  type Check,
   type Extraction,
   type MergedWatchResult,
   type Message,
@@ -47,6 +48,7 @@ import {
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
+import { dropChecks, listChecks } from "./checks.ts";
 import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { listReplyRounds } from "./reply-rounds.ts";
@@ -101,7 +103,12 @@ export async function isOps(store: Reader, watchId: string): Promise<boolean> {
   return hasRunOfKind(store, watchId, "ops");
 }
 
-async function hasRunOfKind(store: Reader, watchId: string, kind: "chat" | "ops"): Promise<boolean> {
+// A check watch holds one check run of a release (ADR 0024): it takes no other run and no issue.
+export async function isCheck(store: Reader, watchId: string): Promise<boolean> {
+  return hasRunOfKind(store, watchId, "check");
+}
+
+async function hasRunOfKind(store: Reader, watchId: string, kind: "chat" | "ops" | "check"): Promise<boolean> {
   const row = await first(
     store
       .select({ id: runs.id })
@@ -262,7 +269,8 @@ export async function draftWaitRun(store: Reader, watchId: string): Promise<stri
 }
 
 // The user ends the watch, after the checks of doneBlocker. A done watch stays as it is. A run that waits only for
-// the publish of its draft (draftWaitRun) ends done with the watch, and the draft stays unpublished.
+// the publish of its draft (draftWaitRun) ends done with the watch, and the draft stays unpublished. A watch with no
+// PR drops its waiting checks (ADR 0024).
 async function markDone(store: Store, id: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.doneAt) return watch;
@@ -276,6 +284,7 @@ async function markDone(store: Store, id: string): Promise<Watch> {
       .set({ status: "done", turnWakeupId: null, heldBy: [], updatedAt: now() })
       .where(eq(runs.id, draftWait));
   }
+  await dropChecks(store, watch);
   const [done] = await store.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id)).returning(fields(watches));
   return done!;
 }
@@ -355,6 +364,7 @@ async function linkIssue(store: Store, id: string, issue: string): Promise<Watch
   if (watch.issue === issue) return watch;
   if (watch.issue) throw conflict(`the watch already has issue ${watch.issue}`);
   if (await isOps(store, watch.id)) throw conflict("an ops watch takes no issue");
+  if (await isCheck(store, watch.id)) throw conflict("a check watch takes no issue");
   requireNotDone(watch);
   const row = await first(store.select().from(issues).where(eq(issues.key, issue)).limit(1));
   if (!row) throw new HttpError(404, { error: `issue ${issue} is not synced or does not exist` });
@@ -480,6 +490,10 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     .get("/:id/asks", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));
       return c.json((await listAsks(db, watch.id)) satisfies Ask[]);
+    })
+    .get("/:id/checks", async (c) => {
+      const watch = await requireWatch(db, c.req.param("id"));
+      return c.json((await listChecks(db, watch.id)) satisfies Check[]);
     })
     .get("/:id/reply-rounds", async (c) => {
       const watch = await requireWatch(db, c.req.param("id"));

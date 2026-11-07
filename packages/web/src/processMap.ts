@@ -115,6 +115,7 @@ export const KIND_NAMES: Record<RunKind, string> = {
   answer: "answer",
   chat: "chat",
   ops: "ops",
+  check: "check",
 };
 // A run from before the kind was stored is an implementation run when it has a branch, as on the Dev page
 // (WatchesPage.tsx). Else its kind is not known.
@@ -155,9 +156,9 @@ export function liveItems(machines: Machine[], { watches, issues, sightings }: P
   const issueMachine = of("issue");
   const sightingMachine = of("sighting");
   const prMachine = of("pr");
-  // A watch with no issue is a chat or an ops run.
-  const labelOf = (watch: InProgressWatch) =>
-    watch.issue ?? (watch.latestRun?.kind === "chat" ? "Chat" : watch.latestRun?.kind === "ops" ? "Ops" : "No issue");
+  // A watch with no issue is a chat, an ops run or a check run.
+  const LABELS: Partial<Record<RunKind, string>> = { chat: "Chat", ops: "Ops", check: "Check" };
+  const labelOf = (watch: InProgressWatch) => watch.issue ?? ((watch.latestRun?.kind && LABELS[watch.latestRun.kind]) || "No issue");
   const titleOf = (watch: InProgressWatch) => watch.issueTitle ?? (firstLine(watch.prompt) || `${watch.latestRun ? kindName(watch.latestRun) : "no"} run`);
 
   const runs = watches.flatMap((watch): ProcessItem[] => {

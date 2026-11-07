@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { realpath } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import {
   createSdkMcpServer,
   type HookCallback,
@@ -58,6 +57,8 @@ import {
   answersPrompt,
   chatPrompt,
   chatReplyPrompt,
+  checkPrompt,
+  checkSystemAppend,
   handoffPrompt,
   issueLinkNote,
   issuePrompt,
@@ -76,7 +77,7 @@ import { createSync } from "./sync.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
 import type { StackSweepPort } from "./stacks.ts";
-import type { WorktreePort } from "./worktree.ts";
+import { inWorktrees, type WorktreePort } from "./worktree.ts";
 
 export type QueryFn = (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
 
@@ -611,6 +612,13 @@ export function createRunner({
         );
         return;
       }
+      if (r.kind === "check") {
+        // A check run reads the primary checkout and the live api, and writes nothing (ADR 0024).
+        await updateCheckout(true);
+        const prompt = withUserMessage(await checkRunPrompt(r), r.prompt);
+        await startRun(r, { kind: "check", prompt, cwd: worktrees.root, branch: null, worktree: null }, stopBeats);
+        return;
+      }
       if (!r.issue) {
         // A watch without an issue from before chats: a scoping run on the prompt of the user, in the repo root.
         if (r.kind === "implementation") throw new Error("An implementation run needs a watch with an issue.");
@@ -711,6 +719,17 @@ export function createRunner({
       // The error of gh can hold a secret value, as the other run errors can.
       await client.runs.update(r.id, { status: "failed", error: masked(message(err), env), runner: lease.runner });
     }
+  }
+
+  // The first message of a check run: the sha of its release, and each check of the run with the PR of its watch.
+  async function checkRunPrompt(r: Run): Promise<string> {
+    const checks = (await client.watches.checks(r.watchId)).filter((c) => c.checkRunId === r.id);
+    if (checks.length === 0) throw new Error("The check run has no checks.");
+    const release = checks[0]!.releaseId ? await client.releases.get(checks[0]!.releaseId) : null;
+    const withPr = await Promise.all(
+      checks.map(async (c) => ({ id: c.id, title: c.title, body: c.body, prUrl: (await client.watches.get(c.watchId)).prUrl })),
+    );
+    return checkPrompt(release?.sha ?? null, withPr);
   }
 
   async function claim(): Promise<void> {
@@ -1625,6 +1644,9 @@ export function createRunner({
     const failed = chatBefore?.status === "failed" ? { error: chatBefore.error } : undefined;
     // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
     const chatRun = r.kind === "chat";
+    // A check run reads the checkout and the live api, as a chat reads the checkout, with the Linear read tools of
+    // the proxy (ADR 0024).
+    const checkRun = r.kind === "check";
     // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013). An answer run works on
     // its PR with save_replies, and pushes nothing (ADR 0025).
     const onPr = r.kind === "handoff" || r.kind === "merge" || r.kind === "answer";
@@ -1669,6 +1691,7 @@ export function createRunner({
         ? { handoff: { prUrl: handoff.prUrl, secrets: secretValues(env), merge: handoff.merge, answer: handoff.answer } }
         : {}),
       mask: (text) => masked(text, env),
+      kind: r.kind,
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
     });
@@ -1770,16 +1793,20 @@ export function createRunner({
             // option: its skills field preloads the skills into each subagent, and does not limit them.
             ...(r.kind === "handoff" ? { skills: HANDOFF_SKILLS } : {}),
             ...(r.kind === "answer" ? { skills: ANSWER_SKILLS } : {}),
-            // A scoping agent reads the repo and writes only to Watch Tower.
+            // A scoping agent reads the repo and writes only to Watch Tower. A check run too, and the disallow list is a
+            // second guard, as in a chat.
             ...(scoping ? { tools: BASE_TOOLS } : {}),
+            ...(checkRun ? { tools: BASE_TOOLS, disallowedTools: CHAT_DISALLOWED } : {}),
             systemPrompt: {
               type: "preset",
               preset: "claude_code",
-              append: systemAppend(
-                withLinear,
-                r.issue !== null,
-                handoff && { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer },
-              ),
+              append: checkRun
+                ? checkSystemAppend(withLinear)
+                : systemAppend(
+                    withLinear,
+                    r.issue !== null,
+                    handoff && { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer },
+                  ),
             },
             hooks: {
               ...activity.hooks,
@@ -2574,15 +2601,9 @@ export function createRunner({
     const slot = stacks?.slot();
     if (slot) await slot;
     if (!r.issue || !r.branch || (await worktrees.present(worktree))) return worktree;
-    // The real paths, because git gives the path in the target when .worktrees is a symlink. The path of the repo can
-    // have a symlink also when .worktrees is not there, so the check compares the parent of .worktrees too.
-    const real = (path: string) => realpath(path).catch(() => resolve(path));
+    // The same rule as the key of present: a make worktree of a path in .worktrees/ makes the worktree of its name.
     const dir = join(worktrees.root, ".worktrees");
-    const parent = dirname(resolve(worktree));
-    const inside =
-      (await real(parent)) === (await real(dir)) ||
-      (basename(parent) === ".worktrees" && (await real(dirname(parent))) === (await real(worktrees.root)));
-    if (!inside) {
+    if (!inWorktrees(worktrees.root, worktree)) {
       throw new Error(`The worktree ${worktree} of the run is gone, and it is not in ${dir}/: make worktree does not make it again.`);
     }
     const made = await ensureWorktree({ key: r.issue, branch: r.branch, ...(r.base ? { base: `origin/${r.base}` } : {}) });
