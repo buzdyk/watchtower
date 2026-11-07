@@ -68,8 +68,8 @@ export type OpsToolset = {
   finished: () => OpsFinish | null;
   // Resolves when the op_execute in progress ends, at once when none runs.
   executing: () => Promise<void>;
-  // release: the failed report of a turn that ends with no op_finish, with the rule of op_finish, and the summary
-  // lines of its errors. release is null when the supervisor cannot read the sha of HEAD.
+  // release: the failed report and its summary lines when a turn ends with no op_finish. release is null when the
+  // sha of HEAD cannot be read.
   failedRelease: () => Promise<{ release: PutRelease | null; lines: string[] }>;
 };
 
@@ -353,8 +353,8 @@ export function createOpsTools({
   type ReleaseEnd = { put: PutRelease | null; error: string | null };
 
   // The end of the release for PUT /runs/:id/release (ADR 0023): the sha of HEAD, the failed step and the PRs
-  // from the sha of the release before. The supervisor sends it after the turn. A PR list that git cannot read is
-  // empty, with the reason in the summary. With no sha of HEAD there is no report.
+  // from the sha of the release before. A PR list that git cannot read is empty, with the reason in the summary.
+  // With no sha of HEAD there is no report.
   async function releaseEnd(status: OpsFinish["status"]): Promise<ReleaseEnd> {
     const sha = await ops.head().catch((err: Error) => err);
     if (sha instanceof Error) {

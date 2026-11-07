@@ -455,7 +455,7 @@ const OPS_STEPS: Record<OpsAction, string[]> = {
     "It brings the checkout to origin/main and the stack to that code. The supervisor reports the release, its sha and its PRs, at op_finish.",
     "1. Call op_check.",
     "2. When op_check gives pullBlockers, call op_finish with status failed and the blockers as the reason. Do not ask. Do not call op_execute.",
-    "3. When op_check lists running runs, call ask_question. Put the list of the runs in the context. The follow-up stops the turns of these runs. They resume after the restart.",
+    "3. When op_check lists running runs, call ask_question. Put the list of the runs in the context. A follow-up stops the turns of these runs. They resume after the restart.",
     '   Give two options: key "go-on" with the label "Go on", and key "stop" with the label "Stop". Recommend "stop".',
     "   When op_check lists no running runs, do not ask.",
     '4. On the answer "go-on", or with no running runs, call op_execute.',

@@ -260,8 +260,8 @@ export function changesSupervisor(files: string[]): boolean {
   return files.some((f) => f.startsWith("packages/runner/src/") || f.startsWith("packages/contract/"));
 }
 
-// The subject of a merge commit of a GitHub PR. The runner merges with gh pr merge --merge, so no PR lands as a
-// squash commit.
+// The subject of a merge commit of a GitHub PR. A squash commit does not count as a PR. The runner merges with
+// gh pr merge --merge.
 const MERGE_SUBJECT = /^Merge pull request #(\d+) from \S/;
 
 // The PRs of the output of git log --format=%s%x1f%b%x1e. The title of a PR is the first line of the body of its
