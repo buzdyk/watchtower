@@ -20,7 +20,7 @@ describe("sessionEnv", () => {
     expect(out).toMatchObject({ PATH: "/bin", WATCHTOWER_RUN: "1" });
   });
 
-  it("gives an answer run GH_TOKEN, as a handoff run, and no other secret (ADR 0021)", () => {
+  it("gives an answer run GH_TOKEN, as a handoff run, and no other secret (ADR 0025)", () => {
     const out = sessionEnv(env, "answer");
     expect(out.GH_TOKEN).toBe("GH_TOKEN-value");
     for (const key of SECRETS.filter((k) => k !== "GH_TOKEN")) expect(out).not.toHaveProperty(key);

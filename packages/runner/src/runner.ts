@@ -308,7 +308,7 @@ const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 // A handoff run starts subagents and runs the skills of /handoff-pr (ADR 0009).
 const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
-// An answer run has the tools of a handoff run, and only the skills of /answer-pr (ADR 0021).
+// An answer run has the tools of a handoff run, and only the skills of /answer-pr (ADR 0025).
 const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
 // The statuses of a reply round whose fix commits are not on origin yet. A sent or superseded round lets a merge
 // run go on, and so does a failed round with each reply posted (unsent()).
@@ -635,7 +635,7 @@ export function createRunner({
       }
       if (r.kind === "answer") {
         // The run answers the review threads of the PR of the watch, in the worktree of the issue, as a handoff
-        // run does (ADR 0021). The runner fetches origin for it and moves the branch to origin/<branch>, so that
+        // run does (ADR 0025). The runner fetches origin for it and moves the branch to origin/<branch>, so that
         // /answer-pr pins the head of the PR. A branch that is only ahead keeps its commits: the fix commits of an
         // earlier round that the user did not send. The issue keeps its status.
         const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch });
@@ -1010,7 +1010,7 @@ export function createRunner({
     return true;
   }
 
-  // Sends the reply round of a send-replies wakeup, with no model call (ADR 0021). The PR must be open, its head must be
+  // Sends the reply round of a send-replies wakeup, with no model call (ADR 0025). The PR must be open, its head must be
   // the pinned head or the push sha, and the worktree HEAD must be the push sha. The runner pushes the push sha, posts
   // each reply that is not posted, and resolves each thread with resolve. The API gets each post before the next. A
   // failed check or push posts nothing. A failed post, resolve or record of a post stops the send, and the round fails
@@ -1623,7 +1623,7 @@ export function createRunner({
     // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
     const chatRun = r.kind === "chat";
     // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013). An answer run works on
-    // its PR with save_replies, and pushes nothing (ADR 0021).
+    // its PR with save_replies, and pushes nothing (ADR 0025).
     const onPr = r.kind === "handoff" || r.kind === "merge" || r.kind === "answer";
     // stop() aborts the controllers, and its flag aborts a resume turn that begins later. A first turn after
     // stop() runs, and stop() waits for it. runPr gives a first turn the PR of its start at once. After the
@@ -2671,7 +2671,7 @@ export function createRunner({
     if (noOpenPr.get(issue)?.commits === commits || noConflicts.get(issue) === commits) return false;
     const { runs } = await client.watches.get(w.id);
     if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
-    // The fix commits of an answer run stay local until the user sends its round (ADR 0021). A merge run pushes
+    // The fix commits of an answer run stay local until the user sends its round (ADR 0025). A merge run pushes
     // them, so it waits while the newest round is a draft, sends, or failed before each reply went out. Only an
     // answer run saves a round.
     if (runs.some((r) => r.kind === "answer")) {

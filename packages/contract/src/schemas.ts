@@ -559,7 +559,7 @@ export const OpsAction = z.enum(["runner", "pull", "up"]);
 // handoff: /handoff-pr on the PR of the watch, which must be the open PR of the branch of the issue (ADR 0009).
 // merge: merges the base into the PR of the watch, and pushes it (ADR 0013).
 // answer: /answer-pr on the PR of the watch, as a handoff run. It saves the draft replies as a reply round, and
-// pushes and posts nothing (ADR 0021).
+// pushes and posts nothing (ADR 0025).
 // chat: a session that a person leads in the primary checkout of the runner (ADR 0011). A watch with a chat
 // run is a chat: it takes only chat runs, also after it gets an issue.
 // ops: one of the fixed ops actions, in a new watch without an issue (ADR 0017). Only POST /ops makes it, and

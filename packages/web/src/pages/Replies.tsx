@@ -13,7 +13,7 @@ type Props = {
   onChange: (round: ReplyRound) => void;
 };
 
-// The draft replies of a round of an answer run (ADR 0021). In draft or failed, the user edits or drops each reply
+// The draft replies of a round of an answer run (ADR 0025). In draft or failed, the user edits or drops each reply
 // that is not posted, then sends the round: the runner pushes the fix commits and posts the replies. In another
 // status the panel only shows the round.
 export function RepliesPanel({ round, running, onChange }: Props) {
