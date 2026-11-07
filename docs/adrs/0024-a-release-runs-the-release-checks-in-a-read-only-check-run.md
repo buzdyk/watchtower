@@ -15,9 +15,9 @@ that makes a release live.
 ## Decision
 
 An agent records a check that needs `main` with `record_check({ title, body })`: what to check, and
-what shows that it passed. Each run has the tool, except a chat, an ops run and a check run. The
-check is `waiting` on the watch of the run, and the run goes on. The agent does not record an ask
-for it.
+what shows that it passed. Each run in the repo of Watch Tower has the tool, except a chat, an ops
+run and a check run. The check is `waiting` on the watch of the run, and the run goes on. The agent
+does not record an ask for it.
 
 Only a release of Watch Tower runs a check, so only a run in the repo of Watch Tower has
 `record_check`. The runner compares two repos, each the GitHub owner/repo of an origin in lower
@@ -91,9 +91,9 @@ one `waiting` check, open or done. For each of them:
 | A done watch, and its PR is `OPEN`                         | Nothing. No retarget.                                          |
 
 `POST /watches/:id/checks/drop { prUrl, reason }` drops the `waiting` checks of the watch, with the
-reason in their `resultBody`. When `prUrl` is not the PR of the watch, it writes nothing. It drops
-for `closed` only on a done watch. A stacked PR that lands after Mark done thus gets `prMergedAt`, and
-the next release starts its checks.
+reason in their `resultBody`. When `prUrl` is not the PR of the watch in the same repo, it writes
+nothing. It drops for `closed` only on a done watch. The poll gives `prMergedAt` to a stacked PR that
+lands after Mark done, and the next release starts its checks.
 
 Rejected:
 
