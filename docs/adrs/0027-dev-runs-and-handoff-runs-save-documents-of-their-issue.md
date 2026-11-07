@@ -16,6 +16,9 @@ A dev run cannot deliver such an issue: it has no tool that writes the document,
 
 The api records each Linear document that a run saves, in `run_documents` (WT-676).
 
+[ADR 0003](0003-workflow-statuses.md) gives In Review the meaning "PR open". This ADR changes that
+row: an issue is also In Review with a document of the issue and no PR.
+
 ## Decision
 
 - `save_proof_document` becomes `save_issue_document({ title, content, id? })`. It returns the id
@@ -29,8 +32,8 @@ The api records each Linear document that a run saves, in `run_documents` (WT-67
 - After each save in Linear, the runner records the document in the api, with the action
   `created` or `updated`. When the record fails, the tool error names the id and the URL of the
   document, so the agent calls the tool again with the `id`.
-- The push gate denies `mcp__linear__save_document` as before. In a dev run and a handoff run, the
-  deny reason names `save_issue_document`.
+- The push gate denies `mcp__linear__save_document`. In a dev run and a handoff run, the deny
+  reason names `save_issue_document`.
 - A dev run that ends with no `open_pr` call and no PR, and that has a document in the api, ends
   done. The runner moves the issue to In Review. When the move fails, the runner logs it, and the
   run stays done. No handoff run follows: the run has no PR.
@@ -40,8 +43,8 @@ The api records each Linear document that a run saves, in `run_documents` (WT-67
 Rejected: a separate run kind for document tasks. A dev run already has the issue, the worktree and
 the tools. Only the end check differs.
 
-Rejected: a patch of a part of the document body. The agent sends the whole body, as with
-`save_proof_document`.
+Rejected: a patch of a part of the document body. A whole body in each call keeps the tool simple,
+and the spec puts a patch out of scope.
 
 ## Consequences
 
@@ -50,7 +53,7 @@ Rejected: a patch of a part of the document body. The agent sends the whole body
 - The proof document of `/proof-pr` in a handoff run uses `save_issue_document`. The api also
   records it.
 - A chat turn on a failed dev run that saves a document does not make the run done. The run needs a
-  PR or a hand back in that turn, as before.
+  PR or a hand back in that turn.
 - A run cannot write a project document, and a dev run cannot call `upload_proof`.
 
 ## Related
