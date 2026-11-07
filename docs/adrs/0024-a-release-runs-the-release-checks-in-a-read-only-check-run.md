@@ -23,29 +23,36 @@ The `checks` table of the api holds the checks. A check has a status:
 
 | Status       | Meaning                                                              |
 | ------------ | -------------------------------------------------------------------- |
-| `waiting`    | No `done` release brought the PR of the watch yet.                   |
+| `waiting`    | No `done` release started the check yet.                             |
 | `running`    | A check run of a release has the check.                              |
 | `passed`     | The check run saw that the check passed. Nothing goes to the user.   |
 | `failed`     | The check run saw that the check failed.                             |
 | `needs-user` | Only the user can do the check, or the check run gave no result.     |
-| `dropped`    | The watch closed with no merged PR.                                  |
+| `dropped`    | The watch closed with no PR.                                         |
 
 The write of `PUT /runs/:id/release` with `done` also starts the checks. Each `waiting` check whose
 watch has a PR in the release becomes `running`. One new watch without an issue gets one queued run
 of the kind `check` for all of them. When no check matches, the release makes no watch and no run.
 A check whose PR is not in the release stays `waiting` for a later release.
 
+A release also starts a `waiting` check when the PR of its watch merged before the release started.
+A stacked PR merges into the branch of its base PR, so no release lists it.
+The PR of the check and the PRs of the release must be in the same repo, with no case in the owner
+and the repo. Only a release of Watch Tower runs a check, so a check of a PR in another repo stays
+`waiting`.
+
 Only the api makes a check run. `StartKind` has no `check`. A check watch takes no other run and
 no issue. The runner claims the check run as each run that is not an ops run.
 
 The agent of a check run reads and does not write:
 
-- It works in the primary checkout of the runner, on `main` at the release SHA or later. The
-  prompt gives the release SHA, and each check with its ID, its body and the PR of its watch.
+- It works in the primary checkout of the runner, on `main`. The checkout can be behind the
+  release SHA, so the agent gets the live facts with `live_get`. The prompt gives the release SHA,
+  and each check with its ID, its body and the PR of its watch.
 - It has `Read`, `Glob` and `Grep`, and no `Bash`, `Edit`, `Write`, `NotebookEdit` or `Agent`.
 - Its `watchtower` tools are `record_check_result`, `live_get`, `record_extraction`, `record_ask`
   and `ask_question`. `live_get({ path })` sends a GET to the api of the runner, which is the live
-  api.
+  api. It refuses `/events`, and it stops after 10 s.
 - It has the Linear read tools of the proxy, as a scoping run.
 - It gets no token: no `GH_TOKEN`, no `LINEAR_TOKEN`.
 
@@ -57,12 +64,13 @@ The agent of a check run reads and does not write:
 - `needs-user`: the check is `needs-user`. The api records an ask on the check watch with the
   steps of the agent, the check, its PR and the release SHA. Use it for a check that needs a write.
 
-A second result for a check gives 409. When the check run ends, each of its checks that is still
+The same result again from the check run gets the stored check. A different second result gives 409. When the check run ends, each of its checks that is still
 `running` becomes `needs-user` with an ask that says that the run gave no result. The end of a
 check run then closes the check watch as the end of an ops run closes its watch: an unfiled
 extraction keeps it open.
 
-Mark done of a watch with no merged PR drops its `waiting` checks.
+Mark done of a watch with no PR drops its `waiting` checks. A watch with a PR keeps them: the merge
+poll of the runner can be late, and it does not poll a done watch.
 
 Rejected:
 
