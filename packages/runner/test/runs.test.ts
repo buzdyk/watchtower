@@ -4644,6 +4644,27 @@ describe("watches that the merge of their PR ends", () => {
       await runner.checkMergedPrs();
       expect(lines.at(-1)).toBe("merged check of waiting checks: Error: 500");
     });
+
+    it("log a failure again after a poll without it: a clean poll, or a poll whose list has no watch", async () => {
+      const line = "merged check watch w5: Error: gh pr view failed: HTTP 502";
+      const { fake, runner, github, lines, later } = poll([waiting()]);
+      github.prState.mockRejectedValueOnce(new Error("gh pr view failed: HTTP 502"));
+      github.prState.mockResolvedValueOnce({ state: "OPEN", mergedAt: null, base: "main" });
+      github.prState.mockRejectedValueOnce(new Error("gh pr view failed: HTTP 502"));
+      for (let i = 0; i < 3; i++) {
+        await runner.checkMergedPrs();
+        later();
+      }
+      expect(lines).toEqual([line, line]);
+      // The list leaves out w5 once, and then has it again.
+      github.prState.mockRejectedValue(new Error("gh pr view failed: HTTP 502"));
+      fake.checks.waiting.mockResolvedValueOnce([]);
+      for (let i = 0; i < 2; i++) {
+        await runner.checkMergedPrs();
+        later();
+      }
+      expect(lines).toEqual([line, line, line]);
+    });
   });
 });
 
