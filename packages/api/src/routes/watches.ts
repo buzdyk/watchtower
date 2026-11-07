@@ -121,11 +121,13 @@ async function hasRunOfKind(store: Reader, watchId: string, kind: "chat" | "ops"
 }
 
 // Starts the watch and its first run. An open sighting of the issue becomes watched, with the
-// prompt as its message. More than one chat can be open (ADR 0019).
+// prompt as its message. More than one chat can be open (ADR 0019). A scoping run needs an issue that is
+// not closed in the store (requireOpenIssue).
 export async function startWatch(
   store: Store,
   input: { issue: string | null; kind: StartKind; prompt: string; fromSighting: boolean },
 ): Promise<StartedWatch> {
+  if (input.issue && input.kind === "scoping") await requireOpenIssue(store, input.issue);
   if (input.issue) await requireNoOpenWatch(store, input.issue);
   const at = now();
   const [watch] = await store
@@ -341,12 +343,25 @@ export async function requireDevStatus(store: Reader, issue: string): Promise<vo
   }
 }
 
-// A run that the user starts in the watch. A dev run needs an issue in DEV_STATUSES (requireDevStatus).
-// insertRun refuses a watch with an active run.
+// True when the issue is closed in the store, the same check as linkIssue. An issue that is not in the store
+// is not closed: the runner reads the live status at the claim.
+export async function closedInStore(store: Reader, issue: string): Promise<boolean> {
+  const row = await first(store.select().from(issues).where(eq(issues.key, issue)).limit(1));
+  return row !== undefined && isClosed(row);
+}
+
+// Throws 409 when the issue is closed in the store (closedInStore).
+export async function requireOpenIssue(store: Reader, issue: string): Promise<void> {
+  if (await closedInStore(store, issue)) throw conflict(`issue ${issue} is closed`);
+}
+
+// A run that the user starts in the watch. A dev run needs an issue in DEV_STATUSES (requireDevStatus), and a
+// scoping run an issue that is not closed (requireOpenIssue). insertRun refuses a watch with an active run.
 async function startRun(store: Store, id: string, input: { kind: StartKind; prompt: string }): Promise<Run> {
   const watch = await requireWatch(store, id);
   requireNotDone(watch);
   await requireChatFits(store, watch, input.kind);
+  if (input.kind === "scoping" && watch.issue) await requireOpenIssue(store, watch.issue);
   if (input.kind === "implementation") {
     if (!watch.issue) throw conflict("a dev run needs a watch with an issue");
     await requireDevStatus(store, watch.issue);

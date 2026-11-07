@@ -22,16 +22,18 @@
 //   decide        POST /sightings/:id/decision: only an open sighting. Dismiss changes only the sighting. Dev
 //                 needs SCOPED_STATUS (Todo) in the store. Scope and dev call startWatch().
 //   createWatch   POST /watches (watches.ts): a dev run needs DEV_STATUSES (Todo or In Progress) in the store
-//                 (requireDevStatus). startWatch(): requireNoOpenWatch, and the open sighting becomes watched.
-//                 A scoping run has no check of the status.
+//                 (requireDevStatus). startWatch(): a scoping run needs an issue that is not closed in the
+//                 store (requireOpenIssue), requireNoOpenWatch, and the open sighting becomes watched.
 //   startChat     POST /watches with no issue: a chat.
 //   linkIssue     POST /watches/:id/issue (linkIssue): the issue is in the store and not closed, the watch is
 //                 not done, and no other watch on the issue is open. The open sighting becomes watched.
 //   startRun      POST /watches/:id/runs (startRun, insertRun and requireChatFits in runs.ts): a chat takes
-//                 only chat runs, also after the link. A dev run needs DEV_STATUSES in the store.
+//                 only chat runs, also after the link. A dev run needs DEV_STATUSES in the store, and a scoping
+//                 run an issue that is not closed in the store (requireOpenIssue).
 //   claim         claim() and work() in packages/runner/src/runner.ts. A dev run reads the live status: not in
 //                 DEV_STATUSES fails the run, else the runner moves the issue to In Progress. A scoping run
-//                 opens the draft (POST /drafts/:root) and has no check of the status.
+//                 reads the live issue: closed (isClosed) fails the run, else it opens the draft
+//                 (POST /drafts/:root).
 //   saveSpec      save_draft of the root (PUT /drafts/:root/docs/:ref, requireOpenDraft).
 //   endTurn       run(): a turn that asked waits. A run that holds an open draft that is not out of date
 //                 waits for the publish, and autoPublish() calls Scoping complete when no message or answer
@@ -175,6 +177,7 @@ module issue {
     iss(i).sighting == SightingOpen,
     a != NoSightingAction,
     a == Dev implies iss(i).cache == Todo,
+    a == Scope implies not(isClosed(iss(i).cache)),
     a != Dismiss implies openWatchesOf(i).size() == 0,
     d == ByUser or (iss(i).hint == HintDev and a == Dev) or (iss(i).hint == HintScoping and a == Scope),
   }
@@ -197,6 +200,7 @@ module issue {
   def canCreateWatch(i: int, kind: RunKind): bool = and {
     Set(Scoping, Implementation).contains(kind),
     kind == Implementation implies DEV_STATUSES.contains(iss(i).cache),
+    kind == Scoping implies not(isClosed(iss(i).cache)),
     openWatchesOf(i).size() == 0,
   }
   action createWatch(i: int, kind: RunKind, watch: int, r: int): bool = all {
@@ -231,6 +235,7 @@ module issue {
     isChat(watch) iff kind == Chat,
     Set(Scoping, Implementation, Chat).contains(kind),
     kind == Implementation implies (w.watchIssue.get(watch) != 0 and DEV_STATUSES.contains(iss(w.watchIssue.get(watch)).cache)),
+    (kind == Scoping and w.watchIssue.get(watch) != 0) implies not(isClosed(iss(w.watchIssue.get(watch)).cache)),
     activeRuns(w, watch).size() == 0,
   }
   action startRun(watch: int, r: int, kind: RunKind): bool = all {
@@ -311,16 +316,17 @@ module issue {
 
   // --- The runner and the agent -------------------------------------------------------------------
 
-  // The claim. A dev run reads the live status of its issue. The session of the run wakes the messages
-  // that wait, when the run is the latest of its watch.
+  // The claim. A dev run reads the live status of its issue, and a scoping run reads if its issue is closed. The
+  // session of the run wakes the messages that wait, when the run is the latest of its watch.
   def devRefused(r: int): bool = w.runs.get(r).kind == Implementation and not(DEV_STATUSES.contains(iss(issueOf(r)).linear))
+  def scopingRefused(r: int): bool = w.runs.get(r).kind == Scoping and issueOf(r) != 0 and isClosed(iss(issueOf(r)).linear)
   action claim(r: int): bool = {
     val x = w.runs.get(r)
     val i = issueOf(r)
     val watch = runWatch.get(r)
     all {
       x.status == Queued,
-      if (devRefused(r)) S1::w' = setRun(w, r, y => { ...y, status: Failed }).tick()
+      if (devRefused(r) or scopingRefused(r)) S1::w' = setRun(w, r, y => { ...y, status: Failed }).tick()
       else {
         val y1 = setRun(w, r, y => { ...y, status: Running, inTurn: true, asked: false, session: true, keepWaiting: false })
         val y2 = if (x.kind == Implementation and iss(i).linear != InProgress) setIssue(y1, i, s => { ...s, linear: InProgress }) else y1
@@ -478,6 +484,9 @@ module issue {
   // No dev run starts a turn on an issue that is Done or Canceled in Linear.
   val noDevOnClosed = w.startsOnClosed.forall(r => w.runs.get(r).kind != Implementation)
 
+  // No scoping run starts a turn on an issue that is Done or Canceled in Linear.
+  val noScopingOnClosed = w.startsOnClosed.forall(r => w.runs.get(r).kind != Scoping)
+
   // The overseer decides a sighting only as Jev's hint says.
   val overseerFollowsHint = ISSUES.forall(i => iss(i).decidedBy == ByOverseer implies or {
     iss(i).decision == Dev and iss(i).decidedHint == HintDev,
@@ -517,13 +526,11 @@ module issue {
     openSightingWaits,
     noMoveWithOpen,
     noDevOnClosed,
+    noScopingOnClosed,
     overseerFollowsHint,
     doneWatchHasNoMessage,
     givenBackWaits,
   }
-
-  // A gap: a scoping run started a turn on an issue that is Done or Canceled in Linear.
-  val scopingOnClosed = w.startsOnClosed.exists(r => w.runs.get(r).kind == Scoping)
 
   // --- Witnesses ---------------------------------------------------------------------------------
 
@@ -753,20 +760,21 @@ module issue {
       .then(resumeChat(2)).then(ackChat(2)).then(endTurn(2, Waiting)).then(endWaiting(2))
       .expect(and { inv, canMarkDone(2) })
 
-  // Gap (WT-592): the user cancels the issue in Linear, and the sync did not run yet. The scope decision passes
-  // on the store, and the claim of the scoping run reads Linear but has no check of the status: the agent
-  // gets a turn on a canceled issue. POST /watches with a scoping run has no check of a closed issue at all.
+  // The user cancels the issue in Linear, and the sync did not run yet. The scope decision passes on the store, and
+  // the claim reads Linear and fails the scoping run with no turn (WT-592).
   run scopingOnClosedTest =
     init
       .then(createIssue(1, InScoping)).then(sync(1)).then(moveIssue(1, IssueCanceled))
       .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2))
-      .expect(and { inv, scopingOnClosed, w.runs.get(2).inTurn })
+      .expect(and { inv, w.runs.get(2).status == Failed, not(w.runs.get(2).inTurn), w.startsOnClosed == Set() })
 
-  // Gap (WT-592): the store has the issue as Done, and POST /watches starts a scoping run on it.
+  // The store has the issue as Done: POST /watches and Start run refuse a scoping run on it (WT-592).
   run scopingOnClosedStoreTest =
     init
-      .then(createIssue(1, InScoping)).then(moveIssue(1, IssueDone)).then(sync(1))
-      .expect(canCreateWatch(1, Scoping))
-      .then(createWatch(1, Scoping, 2, 2)).then(claim(2))
-      .expect(and { inv, scopingOnClosed })
+      .then(createIssue(1, InScoping)).then(sync(1))
+      .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2)).then(endTurn(2, Waiting)).then(endWaiting(2)).then(markDone(2))
+      .then(moveIssue(1, IssueDone)).then(sync(1))
+      .expect(and { inv, not(canCreateWatch(1, Scoping)) })
+      .then(reopen(2))
+      .expect(and { inv, not(canStartRun(2, Scoping)) })
 }

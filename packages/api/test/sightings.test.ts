@@ -319,6 +319,34 @@ describe("sightings", () => {
     expect((await client.sightings.list()).map((s) => s.status)).toEqual(["open"]);
   });
 
+  // A sync of a closed status deletes the open sighting, so the test writes the store directly. A sync of a
+  // waiting status with a close time keeps the sighting open.
+  for (const [name, closing] of [
+    ["Canceled", { status: "Canceled", closedAt: null }],
+    ["a close time", { status: "Scoping", closedAt: LATER_SYNC }],
+  ] as const) {
+    it(`returns 409 on scope for an issue that is closed by ${name} in the store, and keeps the sighting open`, async () => {
+      const { client, call, db } = await synced();
+      await client.issues.upsert([issueInput({ key: "WT-2", status: "Scoping", updatedAt: after() })]);
+      const [sighting] = await client.sightings.list();
+      await db.update(issues).set(closing).where(eq(issues.key, "WT-2"));
+
+      const res = await call("POST", `/sightings/${sighting!.id}/decision`, { action: "scope" });
+      expect(res).toEqual({ status: 409, body: { error: "issue WT-2 is closed" } });
+      expect(await client.watches.list()).toEqual([]);
+      expect((await client.sightings.list()).map((s) => s.status)).toEqual(["open"]);
+    });
+  }
+
+  it("starts a watch with a scoping run on scope for an open sighting with no issue in the store", async () => {
+    const { client, db } = await synced();
+    await orphan(db, "WT-9");
+    const [sighting] = await client.sightings.list({ status: "open" });
+    const decided = await client.sightings.decide(sighting!.id, { action: "scope" });
+    expect(decided).toMatchObject({ status: "watched" });
+    expect((await client.watches.get(decided.watchId!)).runs).toMatchObject([{ kind: "scoping", status: "queued" }]);
+  });
+
   it("returns 400 on the old actions reply, scoping and implementation", async () => {
     const { client, call } = await synced();
     await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after() })]);

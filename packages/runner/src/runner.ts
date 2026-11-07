@@ -16,6 +16,7 @@ import {
   type DiskSpace,
   type EpicMember,
   type InProgressWatch,
+  isClosed,
   isUnfiledBlock,
   type MessageSubagent,
   type Question,
@@ -710,6 +711,8 @@ export function createRunner({
         );
       }
       if (kind === "scoping") {
+        // The API gates a scoping run on its issue store, which can be up to one sync old. The live issue decides.
+        if (isClosed(issue)) throw new Error(`${issue.key} is ${issue.status || "closed"}. A scoping run needs an open issue.`);
         // The epic: the issue and its children, one level. A child is an epic without children.
         const children = await linear.children(issue.key);
         const prompt = withUserMessage(issuePrompt(kind, issue, { children }), r.prompt);
