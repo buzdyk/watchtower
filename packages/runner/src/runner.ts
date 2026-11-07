@@ -2215,7 +2215,8 @@ export function createRunner({
   // A stop can come while the ack of a poll is in flight. The ack of the stop then awaits that ack and sends
   // no second ack: the api gets one ack at a time, and a failed ack logs once. After a failed ack of the poll,
   // the stop does not send its ack, as with a failed ack of the stop. The stop then waits for the ack of the
-  // poll with no timeout, but the exit already waits for it: serveUntilStop awaits the poll before its stop().
+  // poll, up to the default timeout of the client, but the exit already waits for it: serveUntilStop awaits the
+  // poll before its stop().
   function ackDelivered(wakeup: Wakeup, options?: { timeoutMs: number }): Promise<void> {
     const inFlight = acking.get(wakeup.id);
     if (inFlight) return inFlight;
