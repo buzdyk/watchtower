@@ -62,6 +62,16 @@ message: the ops agent reads only the answers to its questions.
 The pull uses `git merge --ff-only` only. It never merges, resets, stashes or forces. After the
 fast-forward, `make install` installs the dependencies of the checkout. The runner and the
 supervisor run in the devcontainer, and no other action installs their dependencies.
+Each step of the pull has a timeout: 60 s for `git fetch origin main` and for
+`git merge --ff-only origin/main`, 10 min for `make install`. A step that runs longer gets SIGTERM,
+then SIGKILL, and exits 124. The steps after it do not run. After a timeout of `make install`, the
+fast-forward stays, and a new pull runs the install again. After a timeout of the merge, the
+facts of the pull come from HEAD: the merge can have moved HEAD before it stopped. The merge
+changes the work tree before it moves HEAD, so a stopped merge can leave changes to tracked files,
+also when HEAD did not move. Then the next pull refuses until a person cleans them. When git
+cannot read HEAD or the diff after the merge, the files are not known, and the follow-up is `up`.
+This is also true after a merge that exited 0: the steps go on, and the exit code stays 0.
+`make up` and `make runner` have no timeout.
 `op_execute` refuses the pull when the checkout is not on `main`, has changes to tracked files,
 or has commits that `origin/main` does not have.
 
