@@ -6,6 +6,8 @@
 
 [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md) lets the runner process merge a PR that passes the merge rule, with its own token. A handoff run still does not merge.
 
+[ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) lets a check run start a handoff run on the test PR of `release_test_pr`, through the runner.
+
 Status: accepted
 Date: 2026-10-25
 
