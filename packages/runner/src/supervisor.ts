@@ -4,6 +4,8 @@ import {
   ApiRequestError,
   ApiTimeoutError,
   type Client,
+  OpsAction,
+  type PutRelease,
   type Run,
   UnreadableRunError,
   type Wakeup,
@@ -11,7 +13,7 @@ import {
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { contractReader } from "./contract-check.ts";
 import { createOpsTools, OP_FINISH, OPS_TOOLS, type OpsToolset } from "./ops-tools.ts";
-import { type OpsPort, SupervisorAction } from "./ops.ts";
+import type { OpsPort } from "./ops.ts";
 import { noAnswer, retryPost } from "./post.ts";
 import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from "./prompts.ts";
 import { ACTIVITY_FLUSH_MS, type QueryFn, rawKind, unreadableLine } from "./runner.ts";
@@ -64,7 +66,7 @@ export type SupervisorDeps = {
   opsTools?: typeof createOpsTools;
 };
 
-type OpsRun = Run & { opsAction: SupervisorAction };
+type OpsRun = Run & { opsAction: OpsAction };
 
 // The supervisor claims the ops runs and their wakeups, one run at a time, and runs the ops agent (ADR 0017).
 export function createSupervisor({
@@ -247,7 +249,7 @@ export function createSupervisor({
   }
 
   async function start(claimed: Run): Promise<void> {
-    const action = SupervisorAction.safeParse(claimed.opsAction);
+    const action = OpsAction.safeParse(claimed.opsAction);
     if (claimed.kind !== "ops" || !action.success) {
       await client.runs.update(claimed.id, { status: "failed", error: "The supervisor runs only ops runs with an action.", runner: id });
       return;
@@ -268,7 +270,7 @@ export function createSupervisor({
       unreadableSkipped.add(w.runId);
       return;
     }
-    const action = SupervisorAction.safeParse(found.opsAction);
+    const action = OpsAction.safeParse(found.opsAction);
     const restart = w.reason === "runner-restarted";
     // One turn gets each pending answer of the run, and at least the answer of this wakeup. A restart turn also
     // gets them: nextWakeup gives it first, and an answer can come while the run is running with no turn, for
@@ -405,12 +407,16 @@ export function createSupervisor({
     flushWait.abort();
     const finished = tools.finished();
     if (finished) {
-      await retryPost((o) => client.runs.addMessage(r.id, { text: finished.summary }, o)).catch((err) => log(`message ${r.id}: ${err}`));
+      // The report of the release goes out once, at the end of the turn of op_finish, and before the end of the
+      // run. A report that fails adds a line to the summary.
+      const failure = finished.release ? await reportRelease(r.id, finished.release) : null;
+      const summary = failure ? `${finished.summary}\n\n${failure}` : finished.summary;
+      await retryPost((o) => client.runs.addMessage(r.id, { text: summary }, o)).catch((err) => log(`message ${r.id}: ${err}`));
       await client.runs.update(r.id, {
         status: finished.status,
-        summary: finished.summary,
+        summary,
         opsFollowUp: finished.followUp,
-        error: finished.status === "failed" ? finished.summary : null,
+        error: finished.status === "failed" ? summary : null,
         runner: id,
       });
       log(`ops run ${r.id}: ${r.opsAction} ${finished.status}${finished.followUp ? `, follow-up ${finished.followUp}` : ""}`);
@@ -425,9 +431,47 @@ export function createSupervisor({
       await client.runs.interrupt(r.id, SUPERVISOR_STOPPED, { runner: id }).catch((err) => log(`interrupt ${r.id}: ${err}`));
       return;
     }
-    const reason = mask(error ? `${error.replace(/\.+$/, "")}. ${NO_FINISH}` : NO_FINISH);
+    const lines = [mask(error ? `${error.replace(/\.+$/, "")}. ${NO_FINISH}` : NO_FINISH)];
+    // A release that ends with no op_finish ends failed, so its report goes out now, once, before the end of the run.
+    // A query that throws can leave op_execute running: the report waits for the result of the steps, as stop() does.
+    // An error here does not hold the end of the run: the summary has it, and the run ends failed.
+    if (r.opsAction === "release") {
+      try {
+        await tools.executing();
+        const end = await tools.failedRelease();
+        lines.push(...end.lines);
+        const failure = end.release ? await reportRelease(r.id, end.release) : null;
+        if (failure) lines.push(failure);
+      } catch (err) {
+        log(`ops run ${r.id}: the supervisor cannot report the release: ${err}`);
+        lines.push(notRecorded(err));
+      }
+    }
+    const reason = lines.join("\n\n");
     await client.runs.update(r.id, { status: "failed", error: reason, summary: reason, runner: id });
   }
+
+  // PUT /runs/:id/release. A failed report does not hold the end of the run: it gives the line for the summary, and
+  // the log has it. The api answers 409 for two causes. "the release is …": the release has its report already, for
+  // example from the supervisor before a restart. That 409 is no failure. "the run is …": the run ended already, and
+  // the report did not go out. That 409 is a failure.
+  async function reportRelease(runId: string, release: PutRelease): Promise<string | null> {
+    try {
+      const done = await client.releases.finish(runId, release);
+      log(`ops run ${runId}: release ${done.status} at ${done.sha}, ${done.prs.length} PRs`);
+      return null;
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 409 && err.message.startsWith("the release is ")) {
+        log(`ops run ${runId}: the release has its report already`);
+        return null;
+      }
+      log(`ops run ${runId}: the supervisor cannot report the release: ${err}`);
+      return notRecorded(err);
+    }
+  }
+
+  const notRecorded = (err: unknown) =>
+    mask(`The supervisor could not record the release: ${err instanceof Error ? err.message : String(err)}`.replace(/\.*$/, "."));
 
   // A heartbeat of the run each heartbeatMs, until the signal. One beat at a time: a beat that waits for the api
   // does not stack up.

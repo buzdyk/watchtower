@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { realpath } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import {
   createSdkMcpServer,
   type HookCallback,
@@ -78,7 +77,7 @@ import { createSync } from "./sync.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
 import type { StackSweepPort } from "./stacks.ts";
-import type { WorktreePort } from "./worktree.ts";
+import { inWorktrees, type WorktreePort } from "./worktree.ts";
 
 export type QueryFn = (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
 
@@ -2602,15 +2601,9 @@ export function createRunner({
     const slot = stacks?.slot();
     if (slot) await slot;
     if (!r.issue || !r.branch || (await worktrees.present(worktree))) return worktree;
-    // The real paths, because git gives the path in the target when .worktrees is a symlink. The path of the repo can
-    // have a symlink also when .worktrees is not there, so the check compares the parent of .worktrees too.
-    const real = (path: string) => realpath(path).catch(() => resolve(path));
+    // The same rule as the key of present: a make worktree of a path in .worktrees/ makes the worktree of its name.
     const dir = join(worktrees.root, ".worktrees");
-    const parent = dirname(resolve(worktree));
-    const inside =
-      (await real(parent)) === (await real(dir)) ||
-      (basename(parent) === ".worktrees" && (await real(dirname(parent))) === (await real(worktrees.root)));
-    if (!inside) {
+    if (!inWorktrees(worktrees.root, worktree)) {
       throw new Error(`The worktree ${worktree} of the run is gone, and it is not in ${dir}/: make worktree does not make it again.`);
     }
     const made = await ensureWorktree({ key: r.issue, branch: r.branch, ...(r.base ? { base: `origin/${r.base}` } : {}) });

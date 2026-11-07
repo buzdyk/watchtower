@@ -19,6 +19,7 @@ export type WebClient = {
   disk: Pick<Client["disk"], "get">;
   runner: Pick<Client["runner"], "get">;
   ops: Pick<Client["ops"], "start" | "get">;
+  releases: Pick<Client["releases"], "list">;
 };
 
 const ClientContext = createContext<WebClient | null>(null);

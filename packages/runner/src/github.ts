@@ -135,22 +135,21 @@ type GhCheck = {
 // The conclusions that the merge rule takes as a pass (PASSED in merge.ts).
 const PASSES: readonly CheckConclusion[] = ["success", "neutral", "skipped"];
 
-// The checks of the head commit of the PR (statusCheckRollup is the rollup of that commit): the check runs and the
-// commit statuses. A check run is one check for each workflow and job name, and a commit status for each context:
-// a job name in two workflows gives two checks. A check with more than one run, for example after a re-run, keeps
+// The checks of the head commit of the PR: the runs of GitHub Actions and the commit statuses, in the shape of the
+// rollup of GitHub. A run is one check for each workflow, and a commit status one for each context. A check with more than one run, for example after a re-run, keeps
 // its newest run. A run that is not complete makes the check pending, also when it started first.
 export function parseChecks(rollup: unknown, url: string): MergeInput["checks"] {
-  if (!Array.isArray(rollup)) throw new Error(`gh pr view gave the checks ${JSON.stringify(rollup)} for ${url}`);
+  if (!Array.isArray(rollup)) throw new Error(`GitHub gave the checks ${JSON.stringify(rollup)} for ${url}`);
   const checks = new Map<string, { name: string; runs: Array<{ at: number | null; conclusion: CheckConclusion }> }>();
   for (const check of rollup as GhCheck[]) {
     const status = check.__typename === "StatusContext";
     const name = status ? check.context : check.name;
-    if (typeof name !== "string" || !name) throw new Error(`gh pr view gave a check with the name ${JSON.stringify(name)} for ${url}`);
+    if (typeof name !== "string" || !name) throw new Error(`GitHub gave a check with the name ${JSON.stringify(name)} for ${url}`);
     const workflow = !status && typeof check.workflowName === "string" ? check.workflowName : "";
     let conclusion: CheckConclusion;
     if (status) {
       const state = String(check.state);
-      if (!(state in STATUS_STATES)) throw new Error(`gh pr view gave the state ${JSON.stringify(check.state)} for the status ${name} of ${url}`);
+      if (!(state in STATUS_STATES)) throw new Error(`GitHub gave the state ${JSON.stringify(check.state)} for the status ${name} of ${url}`);
       conclusion = STATUS_STATES[state]!;
     } else if (check.status !== "COMPLETED") {
       conclusion = null;
@@ -167,6 +166,17 @@ export function parseChecks(rollup: unknown, url: string): MergeInput["checks"] 
     checks.set(key, seen);
   }
   return [...checks.values()].map(({ name, runs }) => ({ name, conclusion: newestConclusion(runs) }));
+}
+
+// The REST lines of the runs of GitHub Actions and of the commit statuses, as the checks of a rollup. REST gives the
+// status, the conclusion and the state in lowercase.
+function* rollupOf(runs: string, statuses: string): Generator<GhCheck> {
+  const lines = (out: string) => out.split("\n").filter((line) => line.trim()).map((line) => JSON.parse(line) as unknown[]);
+  const upper = (value: unknown) => (typeof value === "string" ? value.toUpperCase() : value);
+  for (const [name, status, conclusion, startedAt] of lines(runs)) {
+    yield { __typename: "CheckRun", name, status: upper(status), conclusion: upper(conclusion), startedAt };
+  }
+  for (const [context, state, startedAt] of lines(statuses)) yield { __typename: "StatusContext", context, state: upper(state), startedAt };
 }
 
 // The conclusion of the newest run of a check. A run that is not complete makes the check pending. When the times
@@ -435,7 +445,7 @@ export function createGitHub({
       const { repo, number } = prPath(url);
       const out = await run(
         "gh",
-        ["pr", "view", url, "--json", "state,isDraft,mergeable,headRefOid,baseRefName,statusCheckRollup,changedFiles"],
+        ["pr", "view", url, "--json", "state,isDraft,mergeable,headRefOid,baseRefName,changedFiles"],
         cwd,
       );
       const pr = JSON.parse(out) as Record<string, unknown>;
@@ -452,7 +462,26 @@ export function createGitHub({
       if (typeof pr.baseRefName !== "string" || !pr.baseRefName) {
         throw new Error(`gh pr view gave the base ${JSON.stringify(pr.baseRefName)} for ${url}`);
       }
-      const checks = parseChecks(pr.statusCheckRollup, url);
+      // REST, not statusCheckRollup of gh pr view: the check runs of the rollup need the Checks permission, and a
+      // fine-grained token cannot have it. The runs of GitHub Actions need Actions: read, and the commit statuses
+      // need Commit statuses: read. Each line is one run or one status as a JSON array.
+      const runs = await run(
+        "gh",
+        [
+          "api",
+          "--paginate",
+          `repos/${repo}/actions/runs?head_sha=${pr.headRefOid}&per_page=${FILES_PAGE}`,
+          "--jq",
+          ".workflow_runs[] | [.name, .status, .conclusion, .run_started_at]",
+        ],
+        cwd,
+      );
+      const statuses = await run(
+        "gh",
+        ["api", "--paginate", `repos/${repo}/commits/${pr.headRefOid}/statuses?per_page=${FILES_PAGE}`, "--jq", ".[] | [.context, .state, .created_at]"],
+        cwd,
+      );
+      const checks = parseChecks([...rollupOf(runs, statuses)], url);
       // REST gives the old path of a rename (previous_filename), and all the pages: gh pr view --json files gives
       // no old path and stops at about 100 files. Each line is one file as a JSON array.
       const lines = await run(

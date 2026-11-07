@@ -25,6 +25,7 @@ export const READS = {
   disk: ["disk_report"],
   runner: ["runner_report"],
   ops: ["runs", "supervisor_report"],
+  releases: ["releases"],
 } as const satisfies Record<string, readonly ChangeTopic[]>;
 
 // The topics of a view with these reads.
