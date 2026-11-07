@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
-import { commandEnv, FETCH_TIMEOUT_MS, githubRepo, KILL_GRACE_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, parseMergedPrs, pullFollowUp, spawnExec } from "../src/ops.ts";
+import { commandEnv, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, parseMergedPrs, pullFollowUp, spawnExec } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, release, run, serveRuns } from "./fakes.ts";
 import { callTool, type ExecState, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
@@ -233,6 +233,56 @@ describe("op_execute of pull", () => {
     expect(finished.followUp).toBe("up");
     expect(finished.summary).toContain("After the install succeeds, run up.");
   });
+});
+
+// The timeout of each pull step (ADR 0017). make up and make runner have none.
+describe("the timeouts of the pull steps", () => {
+  const MERGE = "git merge --ff-only origin/main";
+  const TIMEOUTS: Record<string, number | undefined> = {
+    [FETCH]: 60_000,
+    [MERGE]: 60_000,
+    "make install": 600_000,
+    "make up": undefined,
+    "make runner": undefined,
+  };
+
+  it("are 60 s for the fetch and the merge, and 10 min for make install", () => {
+    expect([FETCH_TIMEOUT_MS, MERGE_TIMEOUT_MS, INSTALL_TIMEOUT_MS]).toEqual([60_000, 60_000, 600_000]);
+  });
+
+  for (const action of OpsAction.options) {
+    it(`${action}: execute passes the timeout of each step to exec`, async () => {
+      const { call, exec } = await opsSetup(action);
+      expect((await call(OP_EXECUTE)).error).toBe(false);
+      // The calls of execute: the calls after the fetch and the reads of op_execute.
+      const steps = exec.exec.mock.calls.filter(([file, args]) => !isRead([file, ...args].join(" ")));
+      const executed = steps.slice(fetches(action).length);
+      expect(executed.map(([file, args]) => [file, ...args].join(" "))).toEqual(executeLines(action));
+      for (const [file, args, options] of executed) {
+        const line = [file, ...args].join(" ");
+        expect(options.timeout, `${action}: ${line}`).toBe(TIMEOUTS[line]);
+      }
+    });
+  }
+
+  for (const action of ["pull", "release"] as const) {
+    for (const [step, after] of [
+      [MERGE, ["make install"]],
+      ["make install", ["make up"]],
+    ] as const) {
+      it(`${action}: a ${step} that times out stops the pull with it as failedStep, and the steps after it do not run`, async () => {
+        const seconds = TIMEOUTS[step]! / 1000;
+        const timedOut = { [step]: { exitCode: 124, output: `${step} timed out after ${seconds} s\n` } };
+        const { call, exec } = await opsSetup(action, { fail: timedOut });
+        const res = await call(OP_EXECUTE);
+        expect(res.json).toMatchObject({ exitCode: 124, failedStep: step });
+        expect(res.json.outputTail.endsWith(`${step} timed out after ${seconds} s\n`)).toBe(true);
+        const lines = exec.lines().filter((l) => !isRead(l));
+        expect(lines.at(-1)).toBe(step);
+        for (const later of after) expect(lines).not.toContain(later);
+      });
+    }
+  }
 });
 
 describe("the fetch of a pull", () => {

@@ -58,6 +58,17 @@ const LOG_LINES = 40;
 export const KILL_GRACE_MS = 2_000;
 // The most time that git fetch origin main of op_check and op_execute runs, as the fetches of checkout.ts and github.ts.
 export const FETCH_TIMEOUT_MS = 60_000;
+// The most time that git merge --ff-only origin/main of a pull runs.
+export const MERGE_TIMEOUT_MS = 60_000;
+// The most time that make install of a pull runs.
+export const INSTALL_TIMEOUT_MS = 10 * 60_000;
+// The timeout of each step of a pull (ADR 0017), by its line. A step that runs longer exits 124, and the steps after
+// it do not run. make up and make runner have no timeout.
+export const STEP_TIMEOUTS: Readonly<Record<string, number>> = {
+  "git fetch origin main": FETCH_TIMEOUT_MS,
+  "git merge --ff-only origin/main": MERGE_TIMEOUT_MS,
+  "make install": INSTALL_TIMEOUT_MS,
+};
 
 export type CheckoutFacts = { branch: string; changedFiles: string[]; ahead: number; behind: number };
 
@@ -182,7 +193,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     const steps = async (list: readonly Step[]): Promise<ExecResult & { step: string | null }> => {
       for (const [file, ...args] of list) {
         const step = [file, ...args].join(" ");
-        const result = await run(file, ...args);
+        const result = await exec(file, args, { ...options, timeout: STEP_TIMEOUTS[step] });
         output += `$ ${step}\n${result.output}`;
         if (pulls && step === "git merge --ff-only origin/main" && result.exitCode === 0) after = await git("rev-parse", "HEAD");
         if (result.exitCode !== 0) return { ...result, step };
