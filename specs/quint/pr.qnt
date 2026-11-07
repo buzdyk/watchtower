@@ -19,7 +19,7 @@
 //                   the create (another run is active) logs a line, and the next merge run that ends done tries
 //                   again.
 //   startHandoff    "Start handoff" on the watch page, or POST /watches/:id/runs {"kind":"handoff"}.
-//   startAnswer     "Answer review" on the watch page, or POST /runs {"kind":"answer"} (ADR 0021). The run
+//   startAnswer     "Answer review" on the watch page, or POST /runs {"kind":"answer"} (ADR 0025). The run
 //                   pushes nothing and does not change the PR.
 //   queueMerge      checkMerges() and queueMerge(): a watch with no active run, whose PR is behind main
 //                   and has a conflict, and no merge run of the watch for this commit of main. At most
