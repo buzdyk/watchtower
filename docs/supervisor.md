@@ -46,7 +46,7 @@ The session has no built-in tools and no settings, and a hook denies each other 
 
 `op_finish` refuses `done` when the command did not exit 0, and for `runner`, `up` and `release` when the last `op_health` after `op_execute` did not give a healthy result. For `release`, when each step exited 0, `op_finish` refuses `failed` until `op_health` ran in the turn, and after a healthy `op_health`. The supervisor adds the facts to the summary: the failed step, the end of the output, the end of `.data/runner.log`, and the follow-up. The run gets the summary in `summary`, the follow-up of a pull in `opsFollowUp`, and on a failure the summary in `error`. Only a pull names a follow-up: `runner`, `up` and `release` name none. The summary also goes in the chat of the watch.
 
-The supervisor reports the release of a release run with `reportRelease` in `src/supervisor.ts` ([ADR 0023](adrs/0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md)) before it ends the run. The write that ends a release run fails its running release, and a PUT after that write gets 409. The supervisor sends the report one time, with no timeout and no retry. [A release](#a-release) gives the rules of the report and of each 409. The supervisor runs the `release` action from WT-640.
+The supervisor reports the release of a release run with `reportRelease` in `src/supervisor.ts` ([ADR 0023](adrs/0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md)) before it ends the run. The write that ends a release run fails its running release, and a PUT after that write gets 409. The supervisor sends the report one time, with no timeout and no retry. [A release](#a-release) gives the rules of the report and of each 409.
 
 ## The follow-up of a pull
 
