@@ -175,6 +175,16 @@ describe("save_issue_document", () => {
     expect(text(res)).toContain('id "doc1"');
   });
 
+  it("records a document as created when the record of the create failed and the save with the id records it", async () => {
+    const { client, call } = setup({ handoff: false });
+    client.runs.putDocument.mockRejectedValueOnce(new Error("HTTP 503"));
+    expect((await call("save_issue_document", { title: "T", content: "C" })).isError).toBe(true);
+    const res = await call("save_issue_document", { title: "T", content: "C", id: "doc1" });
+    expect(res.isError).toBeUndefined();
+    expect(client.runs.putDocument).toHaveBeenLastCalledWith("run1", "doc1", expect.objectContaining({ action: "created" }));
+    expect(await client.runs.documents("run1")).toEqual([expect.objectContaining({ documentId: "doc1", action: "created" })]);
+  });
+
   it("is a tool of a dev and a handoff run, and not of a merge or an answer run", () => {
     expect(setup({ handoff: false }).names).toContain("save_issue_document");
     expect(setup().names).toContain("save_issue_document");

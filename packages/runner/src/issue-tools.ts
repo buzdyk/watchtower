@@ -59,6 +59,9 @@ export function createIssueTools(
   // The result of the last open_pr call of this turn: the PR URL, or the error of the tool. An error after the
   // push has `pushed`, and the PR that gh gave before the error.
   let pr: { url: string } | { error: string; pushed?: true; opened?: string } | null = null;
+  // The documents that this toolset created. A save with the id of one of them, after a record that failed, still
+  // records "created".
+  const created = new Set<string>();
 
   const tools: SdkMcpToolDefinition<any>[] = [
     tool(
@@ -135,10 +138,11 @@ export function createIssueTools(
       ({ title, content, id }) =>
         run(async () => {
           const saved = await linear.saveDocument({ issue, title, content, ...(id ? { id } : {}) });
+          if (!id) created.add(saved.id);
           // The api records the save, so the runner knows at the end of a dev run that the run saved a document.
           // Linear has the document: the error names it, so the agent saves it again with the id.
           try {
-            const action = id ? "updated" : "created";
+            const action = created.has(saved.id) ? "created" : "updated";
             await client.runs.putDocument(r.id, saved.id, { issue, url: saved.url, title, action });
           } catch (err) {
             throw new Error(
