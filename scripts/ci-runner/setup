@@ -15,8 +15,10 @@
 #      registration with config.sh, the VM user in the group docker, the systemd service.
 #      A VM with a local registration (the file .runner) needs no token. A token always
 #      registers the runner again. With .runner or .runner_migrated, setup stops the service,
-#      deletes .runner, .runner_migrated, .credentials, .credentials_migrated and
-#      .credentials_rsaparams, and runs config.sh. Use it when the runner logs "The runner
+#      moves .runner, .runner_migrated, .credentials, .credentials_migrated and
+#      .credentials_rsaparams to $RUNNER_DIR/.registration-backup, and runs config.sh. When
+#      config.sh fails, setup puts the files back and starts the service again. When it passes,
+#      setup deletes the backup. Use it when the runner logs "The runner
 #      registration has been deleted from the server" (GitHub deletes a runner that is offline
 #      for 14 days). config.sh --replace replaces a registration with the same name on GitHub.
 #   4. A weekly systemd timer in the VM: docker system prune -af --filter until=168h.
@@ -153,9 +155,11 @@ else
   # The stop comes before the download: the download changes the files of the service. No check
   # of systemctl is-active: a failed colima ssh then skips the stop. svc.sh stop on a stopped
   # service exits 0.
+  stopped=0
   if [ "$registered" = 1 ] && vm_has "$RUNNER_DIR/.service"; then
     say do "stop the runner service"
     in_runner sudo ./svc.sh stop
+    stopped=1
   fi
   if vm_has "$installed"; then
     say ok "the runner $RUNNER_VERSION is in $RUNNER_DIR"
@@ -168,17 +172,34 @@ else
     in_runner sudo ./bin/installdependencies.sh
     vm touch "$installed"
   fi
+  # The registration files. The backup dir keeps them until config.sh passes.
+  reg_files=(.runner .runner_migrated .credentials .credentials_migrated .credentials_rsaparams)
+  backup=.registration-backup
   if [ "$registered" = 1 ]; then
-    # The delete comes after the download: a failed SHA-256 check keeps the local registration.
+    # The move comes after the download: a failed SHA-256 check keeps the local registration.
     say do "register the runner $RUNNER_NAME again"
-    in_runner rm -f .runner .runner_migrated .credentials .credentials_migrated .credentials_rsaparams
+    in_runner sh -c 'set -e; rm -rf "$0"; mkdir "$0"
+      for f in "$@"; do if [ -e "$f" ]; then mv "$f" "$0/"; fi; done' "$backup" "${reg_files[@]}"
   else
     say do "register the runner $RUNNER_NAME"
   fi
   # --replace: after the loss of the VM, or with a local registration that GitHub still has,
   # GitHub keeps the registration with this name.
-  in_runner ./config.sh --unattended --replace --url "$REPO_URL" --token "$token" \
-    --labels "$RUNNER_LABELS" --name "$RUNNER_NAME"
+  if ! in_runner ./config.sh --unattended --replace --url "$REPO_URL" --token "$token" \
+    --labels "$RUNNER_LABELS" --name "$RUNNER_NAME"; then
+    # A bad or expired token: put the old registration back, so that the runner stays online.
+    if [ "$registered" = 1 ]; then
+      say do "put the local registration back"
+      in_runner sh -c 'set -e; for f in "$@"; do if [ -e "$0/$f" ]; then mv -f "$0/$f" .; fi; done
+        rmdir "$0"' "$backup" "${reg_files[@]}"
+    fi
+    if [ "$stopped" = 1 ]; then
+      say do "start the runner service"
+      in_runner sudo ./svc.sh start
+    fi
+    die "config.sh fails. Check the token, or get a new one on $TOKEN_PAGE"
+  fi
+  if [ "$registered" = 1 ]; then in_runner rm -rf "$backup"; fi
 fi
 # The service reads the groups of the user when it starts: add the group before the start.
 case " $(vm id -nG "$vm_user") " in

@@ -80,7 +80,7 @@ ssh)
           echo "A runner exists with the same name" >&2; exit 1
         fi
         touch "$s/github/$name" "$d/.credentials" "$d/.credentials_rsaparams"; echo "$name" >"$d/.runner" ;;
-      "rm -f "*) (cd "$d" && "$@") ;;
+      "rm -"*|"sh -c "*) (cd "$d" && "$@") ;; # rm, and the move of the registration files.
       "./config.sh remove"*)
         # Like the real one: it reads .runner only, and fails without it.
         [ -f "$d/.runner" ] || { echo "Not configured" >&2; exit 1; }
@@ -239,12 +239,14 @@ check "setup, before the run again: .runner and .credentials* in the VM, no regi
 run setup tok3
 check "setup, local registration and a token: exits 0 and registers again" \
   '[ $rc -eq 0 ] && [[ $out == *"do  register the runner mini again"* ]]'
-check "setup, local registration and a token: stops the service, deletes the five files, then config.sh" \
-  'in_order "sudo ./svc.sh stop" "rm -f .runner .runner_migrated .credentials .credentials_migrated .credentials_rsaparams" "./config.sh --unattended"'
+check "setup, local registration and a token: stops the service, moves the five files to the backup, then config.sh" \
+  'in_order "sudo ./svc.sh stop" ".registration-backup .runner .runner_migrated .credentials .credentials_migrated .credentials_rsaparams" "./config.sh --unattended"'
 check "setup, local registration and a token: config.sh gets --replace and the new token" \
   'called "./config.sh --unattended --replace --url https://github.com/buzdyk/watchtower --token tok3 --labels self-hosted,linux,arm64 --name mini"'
 check "setup, local registration and a token: the registration is on GitHub and the service runs" \
   '[ -e "$STATE/github/mini" ] && [ -e "$STATE/active/actions.runner.svc" ] && in_order "./config.sh --unattended" "sudo ./svc.sh start"'
+check "setup, local registration and a token: config.sh passes, the backup is deleted" \
+  'in_order "./config.sh --unattended" "rm -rf .registration-backup" && [ ! -e "$rd/.registration-backup" ]'
 check "setup, local registration and a token: no download" '! called "sudo install" && ! called "installdependencies"'
 run setup
 check "setup, second run with no token after the registration again: changes nothing" \
@@ -255,7 +257,7 @@ check "setup, local registration and no token: says ok, no config.sh" \
 rm "$STATE/active/actions.runner.svc"
 run setup tok4
 check "setup, local registration, a token and the service stopped: stops it, registers, starts it" \
-  '[ $rc -eq 0 ] && in_order "sudo ./svc.sh stop" "rm -f .runner" "--token tok4" "sudo ./svc.sh start"'
+  '[ $rc -eq 0 ] && in_order "sudo ./svc.sh stop" ".registration-backup .runner" "--token tok4" "sudo ./svc.sh start"'
 
 # The runner writes .runner_migrated and .credentials_migrated next to .runner and .credentials.
 # config.sh does not configure over .runner_migrated. The service reads .runner only.
@@ -278,17 +280,19 @@ check "setup, only .runner_migrated and a token: registers again and deletes the
 # A new version of the runner and a token: the service stops before the download.
 RUNNER_VERSION=2.339.0 run setup tokv
 check "setup, a new runner version and a token: stops the service, downloads, registers again, starts it" \
-  '[ $rc -eq 0 ] && in_order "sudo ./svc.sh stop" "sudo install" "rm -f .runner" "--token tokv" "sudo ./svc.sh start"'
+  '[ $rc -eq 0 ] && in_order "sudo ./svc.sh stop" "sudo install" ".registration-backup .runner" "--token tokv" "sudo ./svc.sh start"'
 
-# config.sh fails after the delete of the local registration: a new token registers the runner.
+# A bad or expired token: config.sh fails after the move of the local registration.
 touch "$STATE/configfail"
 run setup tokbad
-check "setup, local registration and config.sh fails: exits non-zero, with no local registration" \
-  '[ $rc -ne 0 ] && [ ! -e "$rd/.runner" ]'
+check "setup, local registration and config.sh fails: exits non-zero, puts the registration back, the service runs" \
+  '[ $rc -ne 0 ] && [[ $out == *"config.sh fails"* ]] && [ -f "$rd/.runner" ] && [ -f "$rd/.credentials" ] &&
+   [ ! -e "$rd/.registration-backup" ] && [ -e "$STATE/active/actions.runner.svc" ] &&
+   in_order "./config.sh --unattended" "sudo ./svc.sh start"'
 run setup toknew
-check "setup after a failed config.sh, a new token: registers the runner and starts the service" \
-  '[ $rc -eq 0 ] && [[ $out == *"do  register the runner mini"* ]] && [ -f "$rd/.runner" ] &&
-   [ -e "$STATE/github/mini" ] && [ -e "$STATE/active/actions.runner.svc" ]'
+check "setup after a failed config.sh, a new token: registers the runner again and starts the service" \
+  '[ $rc -eq 0 ] && [[ $out == *"do  register the runner mini again"* ]] && [ -f "$rd/.runner" ] &&
+   [ ! -e "$rd/.registration-backup" ] && [ -e "$STATE/github/mini" ] && [ -e "$STATE/active/actions.runner.svc" ]'
 
 # The VM is lost: the profile runs again with an empty VM. GitHub keeps the registration.
 rm -rf "$STATE/vm" "$STATE/active" "$STATE/groups"
