@@ -2,8 +2,8 @@ import { setTimeout as sleepFor } from "node:timers/promises";
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import { Id, type Client, type ReplyRoundStatus, type RunStatus, type Watch } from "@watchtower/contract";
 import { z } from "zod";
-import { prOf } from "./answer-tools.ts";
 import type { GitHubPort } from "./github.ts";
+import { isTestPrUrl } from "./pr-url.ts";
 
 // The test tools of a check run (ADR 0027). They write only to the test PR of release_test_pr and its watch: the
 // open watch whose PR is the test PR. The runner writes with its own token, and the agent gets none.
@@ -45,17 +45,6 @@ const ENDED: readonly RunStatus[] = ["done", "failed"];
 // A waiting run waits for an answer of the user, and does not end on its own: test_wait returns at once. An interrupted
 // run is not here: its wakeup resumes it.
 const WAITS_FOR_USER: readonly RunStatus[] = ["waiting"];
-
-// True when url is the URL of PR pr in repo. repo is the owner/repo in lower case. With repo null, the number only.
-export function isTestPrUrl(url: string | null, pr: number, repo: string | null): boolean {
-  if (!url) return false;
-  try {
-    const of = prOf(url);
-    return of.pr === pr && (repo === null || of.repo.toLowerCase() === repo);
-  } catch {
-    return false;
-  }
-}
 
 const PrNumber = z.number().int().positive();
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { prOf } from "../src/answer-tools.ts";
+import { prOf } from "../src/pr-url.ts";
 import { createToolset } from "../src/tools.ts";
 import { fakeClient, fakeGitHub, fakeLinear } from "./fakes.ts";
 

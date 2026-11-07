@@ -51,4 +51,4 @@ merge_hold_paths:
   - packages/runner/src/merge-check.ts
   - packages/runner/src/publish-check.ts
   - packages/runner/src/test-tools.ts
-  - packages/runner/src/answer-tools.ts
+  - packages/runner/src/pr-url.ts

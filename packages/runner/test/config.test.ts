@@ -17,7 +17,7 @@ const HOLD_PATHS = [
   "packages/runner/src/merge-check.ts",
   "packages/runner/src/publish-check.ts",
   "packages/runner/src/test-tools.ts",
-  "packages/runner/src/answer-tools.ts",
+  "packages/runner/src/pr-url.ts",
 ];
 
 describe("config", () => {
@@ -71,7 +71,7 @@ describe("config", () => {
     const head = "a".repeat(40);
     const id = "00000000-0000-4000-8000-000000000000";
     const round = { id, repo: "o/r", pr: 1, headSha: head, reviewerRunId: id, coversSha: head, findings: [], createdAt: "2026-10-31T00:00:00.000Z" };
-    for (const file of ["packages/contract/src/merge.ts", "packages/runner/src/gate.ts", "packages/runner/src/config.ts", "packages/runner/src/merge-check.ts", "packages/runner/src/publish-check.ts", "packages/runner/src/test-tools.ts", "packages/runner/src/answer-tools.ts"]) {
+    for (const file of ["packages/contract/src/merge.ts", "packages/runner/src/gate.ts", "packages/runner/src/config.ts", "packages/runner/src/merge-check.ts", "packages/runner/src/publish-check.ts", "packages/runner/src/test-tools.ts", "packages/runner/src/pr-url.ts"]) {
       const verdict = mergeVerdict({
         pr: { base: "main", defaultBranch: "main", draft: false, state: "OPEN", headSha: head, mergeable: true },
         checks: [{ name: "test", conclusion: "success" }],

@@ -2,7 +2,7 @@ import { type Client, type InProgressWatch, mergeVerdict, type MergeVerdict, typ
 import type { AutoMerge } from "./config.ts";
 import { type GitHubPort, HeadMovedError, type PrMergeInput } from "./github.ts";
 import { ACTIVE } from "./order.ts";
-import { isTestPrUrl } from "./test-tools.ts";
+import { isTestPrUrl } from "./pr-url.ts";
 
 // The merge check (ADR 0021): for each open watch with a PR that is not merged and no active run, the runner gathers
 // the input of the merge rule, stores the verdict on the watch and merges on merge. A closed PR gets a hold. Agents
