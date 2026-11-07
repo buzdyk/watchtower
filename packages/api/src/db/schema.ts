@@ -34,6 +34,7 @@ import type {
   IssuePr,
   MessageAuthor,
   OpsAction,
+  OpsFollowUp,
   PublishFailure,
   QuestionOption,
   QuestionStatus,
@@ -233,7 +234,7 @@ export const replyRounds = pgTable(
   (t) => [index("reply_rounds_watch_idx").on(t.watchId)],
 );
 
-// The record of a release ops run (ADR 0023), one for each run. POST /ops writes it with the run.
+// The record of a release ops run (ADR 0023), one for each release run.
 export const releases = pgTable(
   "releases",
   {
@@ -362,7 +363,7 @@ export const runs = pgTable(
     // The report of an ops run (ADR 0017). Only an ops run sets it.
     summary: text("summary"),
     // The follow-up action of an ops run. Null for no follow-up and for the other kinds.
-    opsFollowUp: text("ops_follow_up").$type<OpsAction>(),
+    opsFollowUp: text("ops_follow_up").$type<OpsFollowUp>(),
     sdkSessionId: text("sdk_session_id"),
     // Null until the runner starts the agent.
     lastHeartbeatAt: timestamptz("last_heartbeat_at"),

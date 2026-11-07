@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { OpsAction, type RunStackService } from "@watchtower/contract";
+import { OpsAction, type OpsFollowUp, type RunStackService } from "@watchtower/contract";
 import type { z } from "zod";
 import { MAKE_STATE } from "./run-env.ts";
 
@@ -184,7 +184,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
 // dependencies of the stack takes effect after up. A change to the runner (and the contract that it loads)
 // takes effect after runner: the pull installed the dependencies of the runner. The api and the web app reload
 // the rest on their own.
-export function pullFollowUp(files: string[]): SupervisorAction | null {
+export function pullFollowUp(files: string[]): OpsFollowUp | null {
   const up = (f: string) => {
     const base = f.split("/").at(-1)!;
     if (base === "package.json") return !f.startsWith("packages/runner/");

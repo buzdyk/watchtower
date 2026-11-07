@@ -29,6 +29,7 @@ import {
   SuggestIssues,
   Timestamp,
   UpdateQuestion,
+  UpdateRun,
   isUnfiledBlock,
   unfiledBlock,
 } from "./schemas.ts";
@@ -514,6 +515,13 @@ describe("ops", () => {
   });
 });
 
+describe("ops follow-up", () => {
+  it("takes up or runner as the follow-up, and no other action", () => {
+    for (const opsFollowUp of ["up", "runner", null]) expect(UpdateRun.safeParse({ opsFollowUp }).success, String(opsFollowUp)).toBe(true);
+    for (const opsFollowUp of ["release", "pull"]) expect(UpdateRun.safeParse({ opsFollowUp }).success, opsFollowUp).toBe(false);
+  });
+});
+
 describe("releases", () => {
   const ok = { status: "done", sha: "a".repeat(40), failedStep: null, prs: [{ number: 3, title: "t", url: "https://github.com/o/r/pull/3" }] };
 
@@ -523,5 +531,28 @@ describe("releases", () => {
     expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], issue: "WT-1" }] }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, status: "running" }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], number: 0 }] }).success).toBe(false);
+  });
+
+  it("needs the GitHub PR URL of the number of each PR", () => {
+    const url = "https://github.com/o/r/pull/3";
+    for (const bad of [
+      `${url}/`,
+      "http://github.com/o/r/pull/3",
+      "https://www.github.com/o/r/pull/3",
+      "https://x-access-token:ghp_secret@github.com/o/r/pull/3",
+      "ftp://github.com/o/r/pull/3",
+      "https://github.com/o/r/pull/4",
+      "https://github.com/o/r/pull/33",
+      "https://github.com/o/r/issues/3",
+    ]) {
+      expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], url: bad }] }).success, bad).toBe(false);
+    }
+    expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], url }] }).success).toBe(true);
+  });
+
+  it("needs failedStep null for a done release", () => {
+    expect(PutRelease.safeParse({ ...ok, failedStep: "make up" }).success).toBe(false);
+    expect(PutRelease.safeParse({ ...ok, status: "failed", failedStep: "make up" }).success).toBe(true);
+    expect(PutRelease.safeParse({ ...ok, status: "failed", failedStep: null }).success).toBe(true);
   });
 });
