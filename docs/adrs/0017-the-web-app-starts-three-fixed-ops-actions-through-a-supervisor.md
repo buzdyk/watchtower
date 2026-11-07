@@ -66,9 +66,10 @@ Each step of the pull has a timeout: 60 s for `git fetch origin main` and for
 `git merge --ff-only origin/main`, 10 min for `make install`. A step that runs longer gets SIGTERM,
 then SIGKILL, and exits 124. The steps after it do not run. After a timeout of `make install`, the
 fast-forward stays, and a new pull runs the install again. After a timeout of the merge, the
-facts of the pull come from HEAD: the merge can have moved HEAD before it stopped. When the stopped
-merge left changes to tracked files, the next pull refuses until a person cleans them. `make up`
-and `make runner` have no timeout.
+facts of the pull come from HEAD: the merge can have moved HEAD before it stopped. When git cannot
+read HEAD or the diff after the merge, the files are not known, and the follow-up is `up`. When
+the stopped merge left changes to tracked files, the next pull refuses until a person cleans them.
+`make up` and `make runner` have no timeout.
 `op_execute` refuses the pull when the checkout is not on `main`, has changes to tracked files,
 or has commits that `origin/main` does not have.
 

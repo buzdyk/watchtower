@@ -62,7 +62,7 @@ When the fast-forward changes a file in `packages/runner/src` or in `packages/co
 
 The pull never resets, stashes or forces. When the fast-forward succeeds and `make install` fails, the run fails and says that the fast-forward happened. A new pull then runs the install again. The new pull changes no files and names no follow-up, so the failed run names it: in `opsFollowUp`, and in the summary as "After the install succeeds, run up."
 
-A merge that times out can move HEAD before it stops ([ADR 0017](adrs/0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). Then the failed run also says that the fast-forward happened, and names the follow-up of the files that the fast-forward changed. When the stopped merge left changes to tracked files, the next pull refuses until a person cleans them.
+A merge that times out can move HEAD before it stops ([ADR 0017](adrs/0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). Then the failed run also says that the fast-forward happened, and names the follow-up of the files that the fast-forward changed. When git cannot read HEAD or the diff after the merge, the files are not known: the follow-up is `up`, and the summary says to run `make supervisor`. When the stopped merge left changes to tracked files, the next pull refuses until a person cleans them.
 
 ## A release
 
