@@ -48,8 +48,9 @@ const ENDED: readonly RunStatus[] = ["done", "failed"];
 const WAITS_FOR_USER: readonly RunStatus[] = ["waiting"];
 
 // The status that gh api prints when GitHub refuses a request, such as "gh: Validation Failed (HTTP 422)". A 5xx
-// status is not here: GitHub can store the post and still give it.
-const REFUSED = /\(HTTP 4\d\d\)/;
+// status is not here: GitHub can store the post and still give it. The match is on the first line of the stderr of gh
+// only. When gh prints no stderr, the error holds the command line, and with it the body of the post.
+const REFUSED = /^gh api failed: gh: [^\n]*\(HTTP 4\d\d\)/;
 
 const PrNumber = z.number().int().positive();
 

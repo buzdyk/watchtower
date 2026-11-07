@@ -211,6 +211,8 @@ describe("the test tools of a check run", () => {
       ["commentPr", "gh api timed out after 60 s"],
       ["commentPr", "gh api failed: error connecting to api.github.com"],
       ["commentPr", "gh api failed: gh: Server Error (HTTP 502)"],
+      ["commentPr", "gh api failed: Error: Command failed: gh api repos/o/r/issues/7/comments -f body=See (HTTP 404)"],
+      ["reviewComment", "gh api failed: Error: Command failed: gh api -f body=a\ngh: Not Found (HTTP 404)"],
     ] as const)("says that the post may already be on the PR when the %s write fails with %s", async (write, error) => {
       const { github, call, text } = setup();
       github[write].mockRejectedValueOnce(new Error(error));
