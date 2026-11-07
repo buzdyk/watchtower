@@ -3,6 +3,8 @@
 Status: accepted
 Date: 2026-11-01
 
+[ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) gives a check run test tools that write to one test PR, when `release_test_pr` is set.
+
 ## Context
 
 An agent finds checks that it can do only after the change is on `main` and on the live stack. It
