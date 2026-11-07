@@ -688,16 +688,22 @@ describe("the GitHub release", () => {
     );
   });
 
-  it("creates the release in the GitHub repo of origin with the tag as its title on the sha, and gives the URL that gh prints", async () => {
+  it("creates the release in the GitHub repo of origin with the tag as its title on the sha, not Latest with latest false, and gives the URL that gh prints", async () => {
     const exec = withOrigin(() => `${url}\n`);
     const notes = "- #9 Store the runs (WT-12)";
-    expect(await createGitHub({ env, exec }).createRelease({ cwd: "/cli", tag: "release-3", sha, notes })).toBe(url);
+    expect(await createGitHub({ env, exec }).createRelease({ cwd: "/cli", tag: "release-3", sha, notes, latest: true })).toBe(url);
     expect(exec).toHaveBeenCalledWith(
       "gh",
       ["release", "create", "release-3", "--repo", "buzdyk/watchtower", "--target", sha, "--title", "release-3", "--notes", notes],
       opts,
     );
-    await expect(createGitHub({ env, exec: fails("HTTP 422: Validation Failed") }).createRelease({ cwd: "/cli", tag: "release-3", sha, notes })).rejects.toThrow(
+    await createGitHub({ env, exec }).createRelease({ cwd: "/cli", tag: "release-3", sha, notes, latest: false });
+    expect(exec).toHaveBeenLastCalledWith(
+      "gh",
+      ["release", "create", "release-3", "--repo", "buzdyk/watchtower", "--target", sha, "--title", "release-3", "--notes", notes, "--latest=false"],
+      opts,
+    );
+    await expect(createGitHub({ env, exec: fails("HTTP 422: Validation Failed") }).createRelease({ cwd: "/cli", tag: "release-3", sha, notes, latest: true })).rejects.toThrow(
       "gh release failed: HTTP 422: Validation Failed",
     );
   });
@@ -710,7 +716,7 @@ describe("the GitHub release", () => {
     for (const call of [
       () => createGitHub({ env, exec: other }).tagCommit({ cwd: "/cli", tag: "release-3" }),
       () => createGitHub({ env, exec: other }).findRelease({ cwd: "/cli", tag: "release-3" }),
-      () => createGitHub({ env, exec: other }).createRelease({ cwd: "/cli", tag: "release-3", sha, notes: "n" }),
+      () => createGitHub({ env, exec: other }).createRelease({ cwd: "/cli", tag: "release-3", sha, notes: "n", latest: true }),
     ]) {
       await expect(call()).rejects.toThrow("the origin of /cli is not a GitHub repo");
     }

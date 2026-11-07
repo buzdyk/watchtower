@@ -76,8 +76,8 @@ export type GitHubPort = {
   // The URL of the GitHub release of the tag in the GitHub repo of origin of cwd. Null when the tag has no release.
   findRelease: (input: { cwd: string; tag: string }) => Promise<string | null>;
   // Makes the GitHub release and the tag on the sha in the GitHub repo of origin of cwd, and returns the URL of the
-  // release.
-  createRelease: (input: { cwd: string; tag: string; sha: string; notes: string }) => Promise<string>;
+  // release. With latest false, the release does not become Latest on GitHub.
+  createRelease: (input: { cwd: string; tag: string; sha: string; notes: string; latest: boolean }) => Promise<string>;
 };
 
 export type PrMergeInput = MergeInput["pr"] & Pick<MergeInput, "checks" | "files">;
@@ -646,9 +646,10 @@ export function createGitHub({
     },
 
     // The title is the tag. gh prints the URL of the release on its last line.
-    async createRelease({ cwd, tag, sha, notes }) {
+    async createRelease({ cwd, tag, sha, notes, latest }) {
       const repo = await originRepo(cwd);
-      const out = await run("gh", ["release", "create", tag, "--repo", repo, "--target", sha, "--title", tag, "--notes", notes], cwd, {
+      const args = ["release", "create", tag, "--repo", repo, "--target", sha, "--title", tag, "--notes", notes, ...(latest ? [] : ["--latest=false"])];
+      const out = await run("gh", args, cwd, {
         timeout: FETCH_TIMEOUT_MS,
       });
       const url = out.trim().split("\n").at(-1)?.trim();

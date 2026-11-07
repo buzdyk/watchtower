@@ -46,9 +46,34 @@ describe("the publish check", () => {
     const { github, runner, bodies, lines } = setup([done({ prs: [pr(9, "WT-12"), pr(10, null)] })]);
     await runner.checkPublishes();
     expect(github.tagCommit).toHaveBeenCalledWith({ cwd: "/cli", tag: "release-3" });
-    expect(github.createRelease).toHaveBeenCalledWith({ cwd: "/cli", tag: "release-3", sha: MAIN_SHA, notes: "- #9 PR 9 (WT-12)\n- #10 PR 10" });
+    expect(github.createRelease).toHaveBeenCalledWith({ cwd: "/cli", tag: "release-3", sha: MAIN_SHA, notes: "- #9 PR 9 (WT-12)\n- #10 PR 10", latest: true });
     expect(bodies()[0]).toEqual({ id: "rel3", tag: "release-3", githubUrl: url, commentedIssues: [], done: false, error: null });
     expect(lines).toEqual([`publish release-3: published ${url}`]);
+  });
+
+  it("makes the GitHub release of an older release not Latest when a newer release has its GitHub release", async () => {
+    const { fake, github, runner } = setup([done()]);
+    const url5 = "https://github.com/buzdyk/watchtower/releases/tag/release-5";
+    fake.releases.list.mockResolvedValue([done({ id: "rel5", number: 5, tag: "release-5", githubUrl: url5, publishedAt: "2026-10-28T11:00:00.000Z" }), done()]);
+    await runner.checkPublishes();
+    expect(github.createRelease).toHaveBeenCalledWith(expect.objectContaining({ tag: "release-3", latest: false }));
+  });
+
+  it("makes the GitHub release Latest when no newer release has one, also for each release of one pass, oldest first", async () => {
+    const { fake, github, runner } = setup([done({ id: "rel3", number: 3 }), done({ id: "rel4", number: 4 })]);
+    const url2 = "https://github.com/buzdyk/watchtower/releases/tag/release-2";
+    fake.releases.list.mockResolvedValue([done({ id: "rel4", number: 4 }), done(), done({ id: "rel2", number: 2, tag: "release-2", githubUrl: url2 })]);
+    await runner.checkPublishes();
+    expect(github.createRelease.mock.calls.map(([input]) => [input.tag, input.latest])).toEqual([
+      ["release-3", true],
+      ["release-4", true],
+    ]);
+  });
+
+  it("reads no release list when no release waits for its publish", async () => {
+    const { fake, runner } = setup([]);
+    await runner.checkPublishes();
+    expect(fake.releases.list).not.toHaveBeenCalled();
   });
 
   it("writes No merged PRs. in the notes of a release with no PRs, and is done with no comment", async () => {

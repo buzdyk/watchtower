@@ -34,6 +34,9 @@ export function createPublishCheck({
 }) {
   // The last error line of each release. The same line logs once.
   const lines = new Map<string, string>();
+  // The highest number of a release that has its GitHub release, from the start of the pass. A new GitHub release
+  // with a lower number does not become Latest on GitHub.
+  let highest = -Infinity;
 
   // One pass over the unpublished releases. An error on one release does not stop the pass, and the next pass tries
   // again.
@@ -41,6 +44,9 @@ export function createPublishCheck({
     const releases = await client.releases.unpublished();
     const ids = new Set(releases.map((r) => r.id));
     for (const id of lines.keys()) if (!ids.has(id)) lines.delete(id);
+    if (!releases.length) return;
+    highest = -Infinity;
+    for (const r of await client.releases.list()) if (r.githubUrl !== null && r.number !== null) highest = Math.max(highest, r.number);
     for (const r of releases) {
       if (stopped()) return;
       let line: string | null;
@@ -72,7 +78,7 @@ export function createPublishCheck({
     if (githubUrl === null) {
       let url: string;
       try {
-        url = await githubRelease(tag, sha, r.prs);
+        url = await githubRelease(tag, sha, r.prs, r.number > highest);
       } catch (err) {
         // No comment goes out without the GitHub release.
         const error = err instanceof Error ? err.message : String(err);
@@ -80,6 +86,7 @@ export function createPublishCheck({
         return `${name}: ${error}`;
       }
       githubUrl = url;
+      highest = Math.max(highest, r.number);
       if (stopped()) return null;
       await report(r, { tag, githubUrl, commentedIssues: [], done: false, error: null });
     }
@@ -114,11 +121,11 @@ export function createPublishCheck({
 
   // The URL of the GitHub release of the tag on the sha. A tag on the sha keeps its release, or gets one. A tag on
   // another sha throws: a person removes the cause.
-  async function githubRelease(tag: string, sha: string, prs: Release["prs"]): Promise<string> {
+  async function githubRelease(tag: string, sha: string, prs: Release["prs"], latest: boolean): Promise<string> {
     const at = await github.tagCommit({ cwd: root, tag });
     if (at !== null && at !== sha) throw new Error(`the tag ${tag} is on ${at.slice(0, 7)}, not on ${sha.slice(0, 7)}`);
     const existing = at === null ? null : await github.findRelease({ cwd: root, tag });
-    const url = existing ?? (await github.createRelease({ cwd: root, tag, sha, notes: releaseNotes(prs) }));
+    const url = existing ?? (await github.createRelease({ cwd: root, tag, sha, notes: releaseNotes(prs), latest }));
     if (!GithubReleaseUrl.safeParse(url).success || !url.endsWith(`/releases/tag/${tag}`)) {
       throw new Error(`gh gave the release URL ${JSON.stringify(url)} for ${tag}`);
     }
