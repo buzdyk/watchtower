@@ -375,11 +375,21 @@ export function createStackSweep({
     return newest;
   }
 
+  // True when dir is a worktree of .worktrees/, or a dir in one: the compose file of a repo can be in a subdir, for
+  // example docker/compose.yaml. docker compose gives the real path of the dir, also when repo is a symlink. A name that
+  // starts with a dot is not a worktree, for example the trash.
+  function inAWorktree(dir: string): boolean {
+    for (let at = dir; at !== dirname(at); at = dirname(at)) {
+      const name = worktreeOf(repo, at);
+      if (name !== undefined) return !name.startsWith(".");
+    }
+    return false;
+  }
+
   async function stopOrphans(kept: Set<string>, projects: { name: string; dir: string }[]): Promise<void> {
     for (const { name, dir } of projects) {
       if (stopped.signal.aborted) return;
-      // docker compose gives the real path of the dir, also when repo is a symlink.
-      if (worktreeOf(repo, dir) === undefined || existsSync(dir) || kept.has(name) || downNow.has(name)) continue;
+      if (existsSync(dir) || kept.has(name) || downNow.has(name) || !inAWorktree(dir)) continue;
       await inSlot(async () => {
         // A make worktree can make the directory again after the first check. The sweep checks again in the slot.
         if (stopped.signal.aborted || existsSync(dir)) return;

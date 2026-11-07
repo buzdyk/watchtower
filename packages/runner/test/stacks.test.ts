@@ -1062,6 +1062,40 @@ describe("createStackSweep with the repo through a symlink", () => {
     ]);
   });
 
+  // The compose file of a repo can be in a subdir of the worktree, for example docker/compose.yaml.
+  it("stops an orphan project whose gone dir is a subdir of a worktree, but not of the trash", async () => {
+    const { real, link } = await linked([]);
+    const plain = await repoWith([]);
+    const ls = [
+      { Name: "real", Status: "exited(4)", ConfigFiles: join(real, ".worktrees", "wt-5", "docker", "compose.yaml") },
+      { Name: "linked", Status: "exited(4)", ConfigFiles: join(link, ".worktrees", "wt-6", "docker", "compose.yaml") },
+      { Name: "deep", Status: "exited(4)", ConfigFiles: join(real, ".worktrees", "wt-7", "a", "b", "compose.yaml") },
+      { Name: "trash", Status: "exited(4)", ConfigFiles: join(real, ".worktrees", ".trash", "wt-5", "docker", "compose.yaml") },
+      { Name: "trash-link", Status: "exited(4)", ConfigFiles: join(link, ".worktrees", ".trash", "wt-5", "docker", "compose.yaml") },
+      { Name: "other", Status: "exited(4)", ConfigFiles: join(plain, ".worktrees", "wt-5", "docker", "compose.yaml") },
+    ];
+    const { exec, calls } = fakeExec({}, ls);
+    const { sweep } = sweepWith(link, [], [], exec);
+    await sweep.sweep();
+    expect(calls.filter((c) => c.line.endsWith("down -v")).map((c) => c.line)).toEqual([
+      "docker compose -p real down -v",
+      "docker compose -p linked down -v",
+      "docker compose -p deep down -v",
+    ]);
+  });
+
+  it("stops an orphan project whose gone dir is a subdir of a worktree when the repo is not a symlink", async () => {
+    const repo = await repoWith([]);
+    const ls = [
+      { Name: "nested", Status: "exited(4)", ConfigFiles: join(repo, ".worktrees", "wt-5", "docker", "compose.yaml") },
+      { Name: "trash", Status: "exited(4)", ConfigFiles: join(repo, ".worktrees", ".trash", "wt-5", "docker", "compose.yaml") },
+    ];
+    const { exec, calls } = fakeExec({}, ls);
+    const { sweep } = sweepWith(repo, [], [], exec);
+    await sweep.sweep();
+    expect(calls.filter((c) => c.line.endsWith("down -v")).map((c) => c.line)).toEqual(["docker compose -p nested down -v"]);
+  });
+
   it("does not stop a project whose gone dir is outside .worktrees/ or in the trash", async () => {
     const { real, link } = await linked([]);
     const ls = [
