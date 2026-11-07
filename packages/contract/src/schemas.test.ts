@@ -548,6 +548,8 @@ describe("releases", () => {
       "https://github.com/o/r/pull/4",
       "https://github.com/o/r/pull/33",
       "https://github.com/o/r/issues/3",
+      "https://github.com/o/r?x=/pull/3",
+      "https://github.com/o/r#/pull/3",
     ]) {
       expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], url: bad }] }).success, bad).toBe(false);
     }

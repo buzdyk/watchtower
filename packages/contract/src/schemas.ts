@@ -726,7 +726,7 @@ export const LinkWatch = z.object({ issue: IssueKey });
 // each handoff, merge and answer run fail. The number <n> has no leading zero.
 // openedAt is the time that the PR opened on GitHub. With no openedAt, the API writes the time of the call.
 export const SetWatchPr = z.object({
-  prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
+  prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s?#]+\/[^/\s?#]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
   openedAt: Timestamp.optional(),
 });
 

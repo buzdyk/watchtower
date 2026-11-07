@@ -1014,6 +1014,8 @@ describe("set the PR of a watch", () => {
     ["PR number 0", "https://github.com/buzdyk/watchtower/pull/0"],
     ["text before a PR URL", "see https://github.com/buzdyk/watchtower/pull/9"],
     ["a PR URL with an extra path segment", "https://github.com/buzdyk/watchtower/tree/main/pull/9"],
+    ["a query in the repo of a PR URL", "https://github.com/buzdyk/watchtower?x=/pull/9"],
+    ["a fragment in the repo of a PR URL", "https://github.com/buzdyk/watchtower#/pull/9"],
   ])("rejects %s with a 400 and keeps the PR", async (_, url) => {
     const { call, client } = await setup();
     const { watch } = await client.watches.create({ issue: "WT-1" });
