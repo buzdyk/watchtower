@@ -4677,7 +4677,6 @@ describe("watch searches", () => {
     expect(within(sources).getByRole("link", { name: "https://zod.dev/api" })).toHaveAttribute("href", "https://zod.dev/api");
   });
 
-  // WT-683: the Jev score of the fetched pages.
   it("warns on a search with flagged pages, and names them as text", async () => {
     const user = userEvent.setup();
     page([

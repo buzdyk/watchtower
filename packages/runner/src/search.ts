@@ -20,8 +20,9 @@ import type { QueryFn } from "./runner.ts";
 
 // search_web: a scoping run or a chat asks a question, and a search session in the runner process reads the web
 // and gives findings in its own words (ADR 0028). The session has only WebSearch, fetch and record_findings. No
-// text of a page leaves it: the caller gets the summary and the sources, the store gets them with the queries and
-// the fetched URLs. The runner enforces each limit here, not the prompt.
+// text of a page leaves it, apart from the text that goes to Jev for the injection score (ADR 0015): the caller gets
+// the summary and the sources, the store gets them with the queries and the fetched URLs. The runner enforces each
+// limit here, not the prompt.
 
 export const SEARCH_WEB = "search_web";
 export const SEARCH_SERVER = "search";
@@ -214,7 +215,6 @@ export function createWebSearch({
     }
     const id = await store({ ...base, status: "done", summary: state.findings.summary, sources: state.findings.sources, error: null });
     logFlagged(id, injection);
-    // The fetched text goes no further.
     state.pages.length = 0;
     state.results.length = 0;
     return fence(id, state.findings, injection?.flagged ?? []);
