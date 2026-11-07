@@ -45,9 +45,10 @@ The record of a release is a row in a `releases` table in the api. The row has:
 - the status: `running`, `done` or `failed`;
 - the SHA of HEAD at `op_finish`, and the previous SHA;
 - the failed step of a failed release: the step that did not exit 0, `op_health` when the health is
-  not healthy, `op_finish` when the turn ended without `op_finish` after the steps and the health,
-  or `op_execute` when a restart of the supervisor lost the result of the steps. It is null only
-  when `op_execute` did not run;
+  not healthy, `op_finish` when the turn ended without `op_finish` after the steps, when the health
+  was healthy or not read, or `op_execute` when a restart of the supervisor lost the result of the
+  steps. It is null when `op_execute` did not run, and when the supervisor cannot tell whether
+  `op_execute` ran;
 - the PRs;
 - the start time and the end time.
 
