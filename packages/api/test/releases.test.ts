@@ -205,6 +205,22 @@ describe("releases", () => {
     expect(await client.releases.get(ended.id)).toEqual(ended);
   });
 
+  it("gives 409 on a retry that changes only prsError, also to null or to no field", async () => {
+    const { call, client } = await setup();
+    const { run } = await startRelease(client);
+    const body: PutRelease = { status: "failed", sha: SHA2, failedStep: "make up", prs: [], prsError: "A." };
+    const ended = await client.releases.finish(run.id, body);
+    expect(await call("PUT", `/runs/${run.id}/release`, body)).toEqual({ status: 200, body: ended });
+    const { prsError: _, ...noField } = body;
+    for (const other of [{ ...body, prsError: "B." }, { ...body, prsError: null }, noField]) {
+      expect(await call("PUT", `/runs/${run.id}/release`, other), JSON.stringify(other)).toEqual({
+        status: 409,
+        body: { error: releaseIs("failed") },
+      });
+    }
+    expect(await client.releases.get(ended.id)).toEqual(ended);
+  });
+
   it("fails the running release in the write that ends the run with no PUT, for each ended status", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const { client } = await setup();
