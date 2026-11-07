@@ -4,7 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Run, Watch } from "@watchtower/contract";
 import { commandEnv, type Exec, spawnExec, tail } from "./ops.ts";
-import { worktreeName } from "./worktree.ts";
+import { worktreeName, worktreeOf } from "./worktree.ts";
 import { checkWorktree, emptyTrash, type Kept, pruneWorktrees, removalLine, removeWorktree, TRASH } from "./worktree-removal.ts";
 
 // The sweep of the stacks of the runner (WT-634): it stops the stack of each worktree of a done watch, and each
@@ -252,7 +252,8 @@ export function createStackSweep({
   // worktree can give it a directory of another name: such a run counts as a run of each worktree.
   function dueRun(dir: string, { runs, doneAt }: { runs: Run[]; doneAt: Map<string, string | null> }): Run | undefined {
     const name = basename(dir);
-    const of = (r: Run) => r.worktree !== null && resolve(r.worktree) === dir;
+    // repo can be a symlink, and the worktree of a run holds the real path: a run matches by the name of its worktree.
+    const of = (r: Run) => r.worktree !== null && worktreeOf(repo, r.worktree) === name;
     const unplaced = (r: Run) =>
       r.worktree === null && r.issue !== null && (worktreeName(r.issue) === name || (r.status === "running" && !NO_WORKTREE.has(r.kind)));
     const active = runs.some((r) => ACTIVE.has(r.status) && (of(r) || unplaced(r)));
@@ -377,7 +378,8 @@ export function createStackSweep({
   async function stopOrphans(kept: Set<string>, projects: { name: string; dir: string }[]): Promise<void> {
     for (const { name, dir } of projects) {
       if (stopped.signal.aborted) return;
-      if (!dir.startsWith(`${root}/`) || existsSync(dir) || kept.has(name) || downNow.has(name)) continue;
+      // docker compose gives the real path of the dir, also when repo is a symlink.
+      if (worktreeOf(repo, dir) === undefined || existsSync(dir) || kept.has(name) || downNow.has(name)) continue;
       await inSlot(async () => {
         // A make worktree can make the directory again after the first check. The sweep checks again in the slot.
         if (stopped.signal.aborted || existsSync(dir)) return;

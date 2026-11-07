@@ -76,6 +76,14 @@ export function inWorktrees(root: string, path: string): boolean {
   );
 }
 
+// The name of the worktree at path when it is in .worktrees/ of the repo at root, also through a symlink of the repo or
+// of .worktrees. Else undefined. repo can be a symlink, and git and docker compose give the real path, so a match of a
+// worktree compares the names of this helper, not the paths.
+export function worktreeOf(root: string, path: string): string | undefined {
+  const full = resolve(path);
+  return inWorktrees(root, full) ? basename(full) : undefined;
+}
+
 export function createWorktrees({
   repo,
   base,
@@ -102,11 +110,7 @@ export function createWorktrees({
   // one of a worktree ends after the others of that worktree.
   const pending = new Map<string, Promise<unknown>>();
   // The key of the worktree at path: its name when it is in .worktrees/ of the repo, else its resolved path.
-  // repo can be a symlink, and scripts/worktree reports the real path, so the key of a path in .worktrees/ is its name.
-  const keyOf = (path: string): string => {
-    const full = resolve(path);
-    return inWorktrees(repo, full) ? basename(full) : full;
-  };
+  const keyOf = (path: string): string => worktreeOf(repo, path) ?? resolve(path);
   const byPath = <T>(path: string, fn: () => Promise<T>): Promise<T> => {
     const key = keyOf(path);
     const next = serial(fn);
