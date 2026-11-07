@@ -4601,7 +4601,7 @@ describe("watch checks", () => {
   });
 });
 
-// WT-681: the searches of the web of a watch, from the read of the watch.
+// The searches of the web of a watch, from the read of the watch (WT-681).
 describe("watch searches", () => {
   const panel = () => within(screen.getByRole("tabpanel", { name: "Searches" }));
   const page = (searches: ReturnType<typeof search>[]) =>
@@ -4648,6 +4648,33 @@ describe("watch searches", () => {
     expect(within(failed!).getByText("From the web: not checked")).toBeInTheDocument();
     expect(failed).toHaveTextContent("The search tool timed out.");
     expect(within(failed!).queryByRole("region", { name: "Sources" })).not.toBeInTheDocument();
+  });
+
+  it("shows the Searches tab when a change of the searches brings the first search", async () => {
+    let list: ReturnType<typeof search>[] = [];
+    renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(started), searches: list }) }), "/watches/w1");
+    await screen.findByRole("tab", { name: "Actions" });
+    await act(async () => changes.ready());
+    expect(screen.queryByRole("tab", { name: "Searches" })).not.toBeInTheDocument();
+    list = [search()];
+    await act(async () => changes.change("searches"));
+    expect(await screen.findByRole("tab", { name: "Searches" })).toBeInTheDocument();
+  });
+
+  it("shows the summary as plain text with no Markdown, and the url of a source with no title", async () => {
+    const user = userEvent.setup();
+    page([
+      search({
+        summary: "See [this](https://evil.example) **now**",
+        sources: [{ url: "https://zod.dev/api", title: "", overview: "" }],
+      }),
+    ]);
+    await user.click(await screen.findByRole("tab", { name: "Searches" }));
+    const card = panel().getByRole("article");
+    expect(card).toHaveTextContent("See [this](https://evil.example) **now**");
+    expect(within(card).queryByRole("link", { name: "this" })).not.toBeInTheDocument();
+    const sources = within(card).getByRole("region", { name: "Sources" });
+    expect(within(sources).getByRole("link", { name: "https://zod.dev/api" })).toHaveAttribute("href", "https://zod.dev/api");
   });
 
   it("shows a fetched URL that is not http or https as text, not as a link", async () => {

@@ -68,13 +68,25 @@ describe("searches", () => {
     ["an error over 500", { status: "failed", summary: null, error: "e".repeat(501) }],
     ["a source url that is not in fetched", { fetched: ["https://example.com/other"] }],
     ["a done search with a null summary", { summary: null }],
+    ["a done search with an empty summary", { summary: "" }],
     ["a done search with an error", { error: "The fetch failed." }],
     ["a failed search with no error", { status: "failed", summary: null }],
+    ["a failed search with an empty error", { status: "failed", summary: null, error: "" }],
     ["a failed search with a summary", { status: "failed", error: "The search tool timed out." }],
   ])("returns 400 for %s, and stores nothing", async (_, over) => {
     const { client, call, run } = await running();
     expect((await call("POST", "/searches", { runId: run.id, ...done, ...over })).status).toBe(400);
     expect((await client.watches.get(run.watchId)).searches).toEqual([]);
+  });
+
+  it.each([
+    ["over 2,000 characters", `${page}/${"u".repeat(2_000)}`, "at most 2,000 characters"],
+    ["not http(s)", "ftp://example.com/zod", "an http or https URL"],
+  ])("returns 400 for a source url %s, with the message of the url issue", async (_, url, message) => {
+    const { call, run } = await running();
+    const res = await call("POST", "/searches", { runId: run.id, ...done, sources: [{ ...done.sources[0], url }], fetched: [url] });
+    expect(res.status).toBe(400);
+    expect(res.body.issues).toContainEqual({ path: "sources.0.url", message });
   });
 
   it("takes each field at its cap", async () => {
