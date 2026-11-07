@@ -1,0 +1,344 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import type { Run, Watch } from "@watchtower/contract";
+import { commandEnv, type Exec, spawnExec, tail } from "./ops.ts";
+import { worktreeName } from "./worktree.ts";
+
+// The sweep of the stacks of the runner (WT-634): it stops the stack of each worktree of a done watch, and each
+// orphan stack, a compose project whose worktree directory is gone. It makes no git change: the worktree stays.
+// The second read of the runs and the make down of a worktree, and the second check and the down of an orphan, run
+// in one slot of the serial queue of make worktree (ADR 0022). So a make down and a make worktree never run at the
+// same time.
+export type StackSweepPort = {
+  // One sweep. A sweep that runs when the call comes returns that sweep.
+  sweep: () => Promise<void>;
+  // Kills the command that runs. A sweep after stop() does nothing.
+  stop: () => void;
+  // The slot of the sweep that runs in the queue of make worktree, or undefined when no slot of the sweep runs. It
+  // resolves at the end of the slot, also when the slot fails. A slot that has not started reads the runs when it
+  // starts.
+  slot: () => Promise<void> | undefined;
+};
+
+// The reads of the api that the sweep needs. runs.listReadable gives the runs newest first.
+export type StackClient = {
+  runs: { listReadable: () => Promise<{ runs: Run[]; unreadable: { runId: string | null }[] }> };
+  watches: { list: () => Promise<Watch[]> };
+};
+
+export const STACK_CLEANUP_ENV = "WATCHTOWER_STACK_CLEANUP";
+// The most time that make down in a worktree, or the down of an orphan stack, gets.
+export const DOWN_TIMEOUT_MS = 2 * 60_000;
+// The most time that docker compose ls gets.
+export const COMPOSE_LS_TIMEOUT_MS = 30_000;
+// The most characters of output that a log line of a failed command keeps: the end of the output.
+const OUTPUT_TAIL = 500;
+
+// The statuses of a run that hold the stack of its worktree.
+const ACTIVE = new Set<Run["status"]>(["queued", "running"]);
+// The kinds of a run that never has a worktree: it runs in the main checkout, or the runner does not start it.
+const NO_WORKTREE = new Set<Run["kind"]>(["scoping", "chat", "ops", "review"]);
+
+// False when WATCHTOWER_STACK_CLEANUP is 0: then the runner does not sweep.
+export function stackCleanupOn(env: NodeJS.ProcessEnv): boolean {
+  return env[STACK_CLEANUP_ENV]?.trim() !== "0";
+}
+
+// True when the checkout is a worktree, as the test of WORKTREE in the Makefile finds it: its .git is a file that
+// points into a worktrees/ dir, or its git dir is not the common git dir.
+export function isWorktreeCheckout(dir: string): boolean {
+  try {
+    if (/^gitdir: .*\/worktrees\/[^/]*$/m.test(readFileSync(join(dir, ".git"), "utf8"))) return true;
+  } catch {
+    // No .git, or a .git dir: git rev-parse decides.
+  }
+  try {
+    const out = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], {
+      cwd: dir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const [gitDir, commonDir] = out.trim().split("\n");
+    return gitDir !== commonDir;
+  } catch {
+    // No git, or not a checkout: not a worktree, as in the Makefile.
+    return false;
+  }
+}
+
+// The real path of a directory, or its resolved path when it does not exist.
+function realDir(dir: string): string {
+  try {
+    return realpathSync(dir);
+  } catch {
+    return resolve(dir);
+  }
+}
+
+// The sweep of the runner of the cli, or undefined when the runner must not sweep: WATCHTOWER_STACK_CLEANUP is 0, the
+// repo is the checkout of the cli, or the cli runs from a worktree (make up WORKTREE_RUNNER=1). The .worktrees/ of the
+// checkout of the cli holds the worktrees of a person, so the sweep does nothing there (ADR 0022). A worktree runner reads the api of its worktree, not the
+// runs of the primary runner, but it has the same WATCHTOWER_REPO: its sweep could stop the stack of a live run of the
+// primary runner. So only the primary runner sweeps.
+export function stackSweepFromEnv({
+  repo,
+  checkout,
+  client,
+  serial,
+  env = process.env,
+  exec,
+  log = console.error,
+}: {
+  repo: string;
+  // The checkout of the cli. The sweep never stops its stack, whose api the runner uses.
+  checkout: string;
+  client: StackClient;
+  serial: Serial;
+  env?: NodeJS.ProcessEnv;
+  exec?: Exec;
+  log?: (message: string) => void;
+}): StackSweepPort | undefined {
+  if (!stackCleanupOn(env)) return undefined;
+  if (realDir(repo) === realDir(checkout)) {
+    log(`stacks: the repo ${repo} is the checkout of the runner: the runner does not sweep. Set WATCHTOWER_REPO to the target repo.`);
+    return undefined;
+  }
+  if (isWorktreeCheckout(checkout)) {
+    log(`stacks: the runner runs from the worktree ${checkout}: it does not sweep. Only the primary runner sweeps.`);
+    return undefined;
+  }
+  return createStackSweep({ repo, keep: [repo, checkout], client, serial, env, log, ...(exec && { exec }) });
+}
+
+// Runs fn in the next slot of the serial queue of make worktree, and gives its result.
+export type Serial = <T>(fn: () => Promise<T>) => Promise<T>;
+
+// The project name of a checkout: the last COMPOSE_PROJECT_NAME of its .env, as in the Makefile, else the name that
+// compose gives the directory.
+export async function composeProject(dir: string): Promise<string> {
+  const text = await readFile(join(dir, ".env"), "utf8").catch(() => "");
+  const values = text.split("\n").flatMap((l) => (l.startsWith("COMPOSE_PROJECT_NAME=") ? [l.slice("COMPOSE_PROJECT_NAME=".length).trim()] : []));
+  return values.at(-1) || basename(dir).toLowerCase().replace(/[^a-z0-9_-]/g, "");
+}
+
+export function createStackSweep({
+  repo,
+  keep,
+  client,
+  serial,
+  exec = spawnExec,
+  env = process.env,
+  log = console.error,
+}: {
+  // The main checkout of the target repo. The sweep acts only on the stacks of <repo>/.worktrees/.
+  repo: string;
+  // The checkouts whose project the sweep never stops: the main checkout and the checkout of the stack that the
+  // runner uses.
+  keep: string[];
+  client: StackClient;
+  // The serial queue of make worktree.
+  serial: Serial;
+  exec?: Exec;
+  env?: NodeJS.ProcessEnv;
+  log?: (message: string) => void;
+}): StackSweepPort {
+  const root = resolve(repo, ".worktrees");
+  // The env of each down has no compose file and no project of the shell. make down then takes the project of the
+  // .env of the worktree, or the name of its directory, not the project of the runner. An orphan down names the
+  // project with -p.
+  const downEnv = commandEnv(env);
+  delete downEnv.COMPOSE_FILE;
+  delete downEnv.COMPOSE_PROJECT_NAME;
+  // make down gets WATCHTOWER_RUN=1: it then stops only the stack, not a runner of the worktree (ADR 0022). Docker
+  // does not read it.
+  const makeEnv = { ...downEnv, WATCHTOWER_RUN: "1" };
+  const stopped = new AbortController();
+  // Each line logs once, by its key. A new line of the same key logs again.
+  const logged = new Map<string, string>();
+  // The worktrees whose make down exited 0, with the newest run then. A new run makes the worktree due again.
+  const down = new Map<string, string>();
+  let sweeping: Promise<void> | undefined;
+  // The slot of the sweep that runs, until its end.
+  let current: Promise<void> | undefined;
+
+  // Runs fn in a slot of the serial queue. The slot is current from its start to its end.
+  function inSlot(fn: () => Promise<void>): Promise<void> {
+    return serial(() => {
+      const result = fn();
+      const held = result.then(
+        () => {},
+        () => {},
+      );
+      current = held;
+      void held.then(() => {
+        if (current === held) current = undefined;
+      });
+      return result;
+    });
+  }
+
+  function once(key: string, line: string): void {
+    if (logged.get(key) === line) return;
+    logged.set(key, line);
+    log(`stacks: ${line}`);
+  }
+
+  async function run(file: string, args: string[], cwd: string, timeout: number, whole = false) {
+    return exec(file, args, { cwd, env: file === "make" ? makeEnv : downEnv, timeout, signal: stopped.signal, ...(whole && { whole }) });
+  }
+
+  async function sweepOnce(): Promise<void> {
+    const kept = new Set(await Promise.all(keep.map(composeProject)));
+    const projects = await listProjects();
+    if (stopped.signal.aborted) return;
+    await stopDone(kept, projects && new Set(projects.map((p) => p.name)));
+    if (!stopped.signal.aborted && projects) await stopOrphans(kept, projects);
+    logged.delete("sweep");
+  }
+
+  // The projects of docker compose ls -a, or undefined when it fails. Then the sweep runs make down in each worktree
+  // that is due, and stops no orphan.
+  async function listProjects(): Promise<{ name: string; dir: string }[] | undefined> {
+    const ls = await run("docker", ["compose", "ls", "-a", "--format", "json"], repo, COMPOSE_LS_TIMEOUT_MS, true);
+    if (stopped.signal.aborted) return undefined;
+    let projects: { name: string; dir: string }[] | undefined;
+    let error = `exited with ${ls.exitCode}`;
+    if (ls.exitCode === 0) {
+      try {
+        projects = parseComposeLs(ls.output);
+      } catch (err) {
+        error = `gave no JSON (${err instanceof Error ? err.message : String(err)})`;
+      }
+    }
+    if (projects) {
+      logged.delete("ls");
+      return projects;
+    }
+    once("ls", `docker compose ls ${error}: ${tail(ls.output.trim(), OUTPUT_TAIL) || "no output"}. The sweep runs make down in each worktree of a done watch, and stops no orphan stack`);
+    return undefined;
+  }
+
+  // The runs and the done watches, or undefined when a run does not parse: such a run can be the active run of any
+  // worktree, so the sweep then stops no stack of a done watch.
+  async function readRuns(): Promise<{ runs: Run[]; doneAt: Map<string, string | null> } | undefined> {
+    const [{ runs, unreadable }, watches] = await Promise.all([client.runs.listReadable(), client.watches.list()]);
+    if (unreadable.length > 0) {
+      const ids = unreadable.map((u) => u.runId ?? "without an ID").join(", ");
+      once("unreadable", `the runs ${ids} do not parse: the sweep stops no stack of a done watch`);
+      return undefined;
+    }
+    logged.delete("unreadable");
+    return { runs, doneAt: new Map(watches.map((w) => [w.id, w.doneAt])) };
+  }
+
+  // The newest run of the worktree when its stack is due to stop: the watch of the run is done, and no run of the
+  // worktree is queued or running. A queued run has no worktree: such a run of the issue of the worktree counts as a
+  // run of it. A running run of an issue has no worktree from its claim to its start, and make worktree can give it a
+  // directory of another name: such a run counts as a run of each worktree.
+  function dueRun(dir: string, { runs, doneAt }: { runs: Run[]; doneAt: Map<string, string | null> }): Run | undefined {
+    const name = basename(dir);
+    const of = (r: Run) => r.worktree !== null && resolve(r.worktree) === dir;
+    const unplaced = (r: Run) =>
+      r.worktree === null && r.issue !== null && (worktreeName(r.issue) === name || (r.status === "running" && !NO_WORKTREE.has(r.kind)));
+    const active = runs.some((r) => ACTIVE.has(r.status) && (of(r) || unplaced(r)));
+    const newest = runs.find(of);
+    if (active || !newest || !doneAt.get(newest.watchId)) return undefined;
+    return newest;
+  }
+
+  async function stopDone(kept: Set<string>, listed: Set<string> | undefined): Promise<void> {
+    const dirs = await readdir(root, { withFileTypes: true }).catch(() => []);
+    const worktrees = dirs.filter((d) => d.isDirectory()).map((d) => join(root, d.name));
+    if (worktrees.length === 0) return;
+    const makefile = await readFile(join(repo, "Makefile"), "utf8").catch(() => "");
+    if (!/^down\s*:/m.test(makefile)) {
+      once(`no-down:${repo}`, `${repo} has no down target in its Makefile: the sweep stops no stack of its worktrees`);
+      return;
+    }
+    const first = await readRuns();
+    if (!first) return;
+    for (const dir of worktrees) {
+      if (stopped.signal.aborted) return;
+      const newest = dueRun(dir, first);
+      if (!newest) {
+        down.delete(dir);
+        continue;
+      }
+      if (down.get(dir) === newest.id) continue;
+      const project = await composeProject(dir);
+      if (kept.has(project)) {
+        once(`kept:${dir}`, `${dir} has the project ${project} of the main checkout or of the stack of the runner: the sweep does not stop it`);
+        continue;
+      }
+      // docker compose ls has no container of the project: nothing to stop.
+      if (listed && !listed.has(project)) continue;
+      await inSlot(async () => {
+        // A run can be claimed after the first read. The sweep reads again in the slot: the make worktree of a run
+        // that is claimed after this read waits for the end of the make down.
+        const fresh = await readRuns();
+        if (stopped.signal.aborted || !fresh) return;
+        const due = dueRun(dir, fresh);
+        if (!due) {
+          down.delete(dir);
+          return;
+        }
+        const result = await run("make", ["down"], dir, DOWN_TIMEOUT_MS);
+        if (stopped.signal.aborted) return;
+        if (result.exitCode === 0) {
+          down.set(dir, due.id);
+          logged.delete(`down:${dir}`);
+          log(`stacks: make down in ${dir} (project ${project}): done`);
+        } else {
+          once(`down:${dir}`, `make down in ${dir} (project ${project}) exited with ${result.exitCode}: ${tail(result.output.trim(), OUTPUT_TAIL) || "no output"}`);
+        }
+      });
+    }
+  }
+
+  async function stopOrphans(kept: Set<string>, projects: { name: string; dir: string }[]): Promise<void> {
+    for (const { name, dir } of projects) {
+      if (stopped.signal.aborted) return;
+      if (!dir.startsWith(`${root}/`) || existsSync(dir) || kept.has(name)) continue;
+      await inSlot(async () => {
+        // A make worktree can make the directory again after the first check. The sweep checks again in the slot.
+        if (stopped.signal.aborted || existsSync(dir)) return;
+        // The cwd has no compose file above it, so compose acts on the containers of the project by its labels.
+        const result = await run("docker", ["compose", "-p", name, "down", "-v"], "/", DOWN_TIMEOUT_MS);
+        if (stopped.signal.aborted) return;
+        if (result.exitCode === 0) {
+          logged.delete(`orphan:${name}`);
+          log(`stacks: docker compose -p ${name} down -v: done, ${dir} is gone`);
+        } else {
+          once(`orphan:${name}`, `docker compose -p ${name} down -v exited with ${result.exitCode}: ${tail(result.output.trim(), OUTPUT_TAIL) || "no output"}`);
+        }
+      });
+    }
+  }
+
+  return {
+    sweep: () => {
+      if (stopped.signal.aborted) return Promise.resolve();
+      sweeping ??= sweepOnce()
+        .catch((err: unknown) => once("sweep", `the sweep failed: ${err instanceof Error ? err.message : String(err)}`))
+        .finally(() => (sweeping = undefined));
+      return sweeping;
+    },
+    stop: () => stopped.abort(),
+    slot: () => current,
+  };
+}
+
+// The projects of docker compose ls --format json, with the working directory of each: the directory of its first
+// compose file. A project with no compose file is not in the list.
+export function parseComposeLs(output: string): { name: string; dir: string }[] {
+  const text = output.trim();
+  if (text === "") return [];
+  const rows = JSON.parse(text) as { Name?: unknown; ConfigFiles?: unknown }[];
+  return rows.flatMap((row) => {
+    const file = String(row.ConfigFiles ?? "").split(",")[0]?.trim();
+    const name = String(row.Name ?? "");
+    return file && name ? [{ name, dir: resolve(dirname(file)) }] : [];
+  });
+}
