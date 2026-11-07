@@ -64,6 +64,8 @@ describe("searches", () => {
     ["a source url that is not http(s)", { sources: [{ ...done.sources[0], url: "ftp://example.com/zod" }], fetched: ["ftp://example.com/zod"] }],
     ["11 queries", { queries: Array(11).fill("q") }],
     ["a query over 300", { queries: ["q".repeat(301)] }],
+    ["an empty query", { queries: [""] }],
+    ["an empty fetched url", { fetched: [page, ""] }],
     ["21 fetched URLs", { fetched: [page, ...Array(20).fill("https://example.com/x")] }],
     ["an error over 500", { status: "failed", summary: null, error: "e".repeat(501) }],
     ["a source url that is not in fetched", { fetched: ["https://example.com/other"] }],

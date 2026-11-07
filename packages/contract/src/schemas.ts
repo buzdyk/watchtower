@@ -540,10 +540,10 @@ const SearchFields = z.object({
   summary: z.string().min(1).max(1_000).nullable(),
   // Each url is in fetched.
   sources: z.array(SearchSource).max(10),
-  // The queries of the search tool.
-  queries: z.array(z.string().max(300)).max(10),
-  // The URLs that the fetch tool read.
-  fetched: z.array(z.string().max(2_000)).max(20),
+  // The queries of the search tool. Not empty.
+  queries: z.array(z.string().min(1).max(300)).max(10),
+  // The URLs that the fetch tool read. Not empty.
+  fetched: z.array(z.string().min(1).max(2_000)).max(20),
   // Set only when failed. Not empty.
   error: z.string().min(1).max(500).nullable(),
 });
