@@ -104,7 +104,7 @@ registration: a line that starts with `you` tells you to remove the runner on th
 
 GitHub deletes a self-hosted runner that does not connect for 14 days. The runner then stays
 offline, the jobs stay in the queue, and the log of the service in the VM
-(`journalctl -u 'actions.runner.*'`) shows:
+(`colima ssh --profile ci -- sudo journalctl -u 'actions.runner.*'` on the Mac mini) shows:
 
 ```
 The runner registration has been deleted from the server, please re-configure.
