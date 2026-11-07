@@ -54,7 +54,7 @@ Rejected:
 ## Consequences
 
 - A GitHub release and a Linear comment exist only for a release that put its SHA on the live
-  stack, and that `op_health` found healthy.
+  stack, where `op_health` found the stack healthy.
 - A failed publish stays on the release with its error, and the next pass tries again. The web app
   shows the publish state.
 - A comment goes to an issue at most once for each release, also after a retry.
