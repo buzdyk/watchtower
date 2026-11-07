@@ -9,3 +9,5 @@
 .devcontainer/
 repos/
 .worktrees/
+# The pnpm store of the devcontainer. The image installs its own packages.
+.pnpm-store
