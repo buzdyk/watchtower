@@ -27,6 +27,7 @@ type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 type Run = (send: () => Promise<unknown>) => Promise<CallToolResult>;
 
 export const HAND_BACK = "hand_back";
+export const SAVE_ISSUE_DOCUMENT = "save_issue_document";
 export const HAND_BACK_PREFIX = "Handed back by Watch Tower: ";
 
 export function issueUrl(key: string): string {
@@ -44,10 +45,15 @@ export function prTitle(key: string, title: string): string {
   return `${key}: ${rest}`;
 }
 
-// The tools of an implementation run: open the draft PR, comment, and hand back. With `inReview`, the PR
-// is open and the issue stays In Review, so the tools leave out open_pr and hand_back. WT-193 tracks a
-// hand-back for a handoff run.
-export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = false }: { inReview?: boolean } = {}) {
+// The tools of an implementation run: open the draft PR, comment, save a document of the issue, and hand back.
+// With `inReview`, the PR is open and the issue stays In Review, so the tools leave out open_pr and hand_back.
+// WT-193 tracks a hand-back for a handoff run. Without `documents`, the tools leave out save_issue_document: only a
+// dev and a handoff run write a document.
+export function createIssueTools(
+  ctx: IssueToolContext,
+  run: Run,
+  { inReview = false, documents = true }: { inReview?: boolean; documents?: boolean } = {},
+) {
   const { client, issue, run: r, linear, github } = ctx;
   let handedBack = false;
   // The result of the last open_pr call of this turn: the PR URL, or the error of the tool. An error after the
@@ -122,6 +128,26 @@ export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = f
         return { status: "commented" };
       }),
     ),
+    tool(
+      SAVE_ISSUE_DOCUMENT,
+      `Create a document on ${issue}, or update the document of ${issue} with the id: the title and the content replace the old ones. Returns its id and URL. A dev run that saves a document and opens no PR ends done, and the issue moves to In Review.`,
+      { title: z.string().min(1), content: z.string().min(1), id: z.string().min(1).optional() },
+      ({ title, content, id }) =>
+        run(async () => {
+          const saved = await linear.saveDocument({ issue, title, content, ...(id ? { id } : {}) });
+          // The api records the save, so the runner knows at the end of a dev run that the run saved a document.
+          // Linear has the document: the error names it, so the agent saves it again with the id.
+          try {
+            const action = id ? "updated" : "created";
+            await client.runs.putDocument(r.id, saved.id, { issue, url: saved.url, title, action });
+          } catch (err) {
+            throw new Error(
+              `Linear saved the document ${saved.id} (${saved.url}), and Watch Tower could not record it: ${err instanceof Error ? err.message : String(err)}. Call ${SAVE_ISSUE_DOCUMENT} again with id "${saved.id}".`,
+            );
+          }
+          return saved;
+        }),
+    ),
   ];
 
   tools.push(
@@ -139,7 +165,8 @@ export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = f
     ),
   );
 
-  const kept = inReview ? tools.filter((t) => t.name !== "open_pr" && t.name !== HAND_BACK) : tools;
+  const dropped = new Set([...(inReview ? ["open_pr", HAND_BACK] : []), ...(documents ? [] : [SAVE_ISSUE_DOCUMENT])]);
+  const kept = tools.filter((t) => !dropped.has(t.name));
   return { tools: kept, handedBack: () => handedBack, pr: () => pr };
 }
 

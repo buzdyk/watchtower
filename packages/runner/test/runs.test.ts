@@ -1187,6 +1187,122 @@ describe("implementation runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
   });
 
+  it("end a dev run done that saved a document and opened no PR, and move the issue to In Review", async () => {
+    const results: unknown[] = [];
+    const { fake, runner, linear, runUpdates } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        results.push(await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" }));
+        results.push(await call("save_issue_document", { title: "WT-12 plan", content: "# Plan v2", id: "doc1" }));
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(results).toEqual([
+      expect.not.objectContaining({ isError: true }),
+      expect.not.objectContaining({ isError: true }),
+    ]);
+    expect(linear.saveDocument.mock.calls).toEqual([
+      [{ issue: "WT-12", title: "WT-12 plan", content: "# Plan" }],
+      [{ issue: "WT-12", title: "WT-12 plan", content: "# Plan v2", id: "doc1" }],
+    ]);
+    expect(await fake.runs.documents("run1")).toEqual([
+      expect.objectContaining({ documentId: "doc1", issue: "WT-12", action: "created" }),
+    ]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+    expect(linear.setStatus.mock.calls).toEqual([
+      ["WT-12", "In Progress"],
+      ["WT-12", "In Review"],
+    ]);
+    // No PR, so no handoff run.
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("fail a dev run whose write to a document of another issue failed, and change nothing", async () => {
+    let res: unknown;
+    const { fake, runner, linear, runUpdates } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        res = await call("save_issue_document", { title: "T", content: "C", id: "doc9" });
+        yield result();
+      },
+    });
+    linear.saveDocument.mockRejectedValueOnce(new Error("The document doc9 is not a document of WT-12."));
+    await runner.claim();
+    await runner.idle();
+    expect(res).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("not a document of WT-12") }] });
+    expect(fake.runs.putDocument).not.toHaveBeenCalled();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
+    expect(linear.setStatus.mock.calls).toEqual([["WT-12", "In Progress"]]);
+  });
+
+  it("fail a dev run with the error of a failed open_pr call, also when it saved a document", async () => {
+    const { runner, github, linear, runUpdates } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
+        await call("open_pr", { title: "Store the runs", body: "Adds a table." });
+        yield result();
+      },
+    });
+    github.uncommitted.mockResolvedValueOnce(["src/a.ts"]);
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual([
+      "run1",
+      { status: "failed", error: expect.stringContaining("uncommitted changes: src/a.ts"), runner: RUNNER_ID },
+    ]);
+    expect(linear.setStatus.mock.calls).toEqual([["WT-12", "In Progress"]]);
+  });
+
+  it("fail a dev run with no PR when the runner cannot read the documents of the run", async () => {
+    const { fake, runner, runUpdates } = setup({
+      script: async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    fake.runs.documents.mockRejectedValueOnce(new Error("HTTP 503"));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual([
+      "run1",
+      { status: "failed", error: expect.stringContaining("could not read the documents of the run: HTTP 503"), runner: RUNNER_ID },
+    ]);
+  });
+
+  it("end a dev run done with its document when the move to In Review fails", async () => {
+    const { runner, linear, runUpdates } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
+        yield result();
+      },
+    });
+    linear.setStatus.mockImplementation(async (_key: string, status: string) => {
+      if (status === "In Review") throw new Error("Linear 500");
+      return "2026-10-23T10:00:00.000Z";
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+  });
+
+  it("give a dev run save_issue_document and a gate that names it for a Linear write", async () => {
+    const { runner, calls } = setup();
+    await runner.claim();
+    await runner.idle();
+    const { options } = calls[0]!;
+    expect(options.allowedTools).toContain("mcp__watchtower__save_issue_document");
+    const gate = options.hooks!.PreToolUse![0]!.hooks[0]!;
+    const input = { hook_event_name: "PreToolUse", tool_name: "mcp__linear__save_document", tool_input: {} } as never;
+    const out = (await gate(input, "t1", { signal: new AbortController().signal })) as {
+      hookSpecificOutput?: { permissionDecisionReason?: string };
+    };
+    expect(out.hookSpecificOutput?.permissionDecisionReason).toContain("save_issue_document");
+  });
+
   it("fail the run with the error of the last open_pr call", async () => {
     const { runner, github, linear, runUpdates } = setup({
       script: async function* ({ call }) {
@@ -2399,7 +2515,7 @@ describe("handoff runs", () => {
         "mcp__watchtower__push_branch",
         "mcp__watchtower__update_pr",
         "mcp__watchtower__upload_proof",
-        "mcp__watchtower__save_proof_document",
+        "mcp__watchtower__save_issue_document",
         "mcp__watchtower__ask_question",
         "mcp__watchtower__record_decision",
         // The run writes its review round. Each subagent calls the same server as the same run.
@@ -2466,7 +2582,7 @@ describe("handoff runs", () => {
     expect(await reason(gateInput("Bash", { command: "git push" }))).toContain("push_branch");
     expect(await reason(gateInput("Bash", { command: "gh pr ready 9" }, "sub-1"))).toContain("update_pr");
     expect(await reason(gateInput("Bash", { command: "gh api -X PATCH repos/o/r/pulls/9" }))).toContain("update_pr");
-    expect(await reason(gateInput("mcp__linear__save_document", {}, "sub-1"))).toContain("save_proof_document");
+    expect(await reason(gateInput("mcp__linear__save_document", {}, "sub-1"))).toContain("save_issue_document");
     expect(await reason(gateInput("mcp__watchtower__ask_question", {}, "sub-1"))).toContain("QUESTIONS — PR #9");
     expect(await reason(gateInput("mcp__watchtower__hand_back", {}, "sub-1"))).toContain("QUESTIONS — PR #9");
     expect(await reason(gateInput("mcp__watchtower__ask_question", {}))).toBeUndefined();
@@ -2822,7 +2938,7 @@ describe("answer runs", () => {
     expect(options.allowedTools).toEqual(
       expect.arrayContaining(["Agent", "Skill", "mcp__watchtower__save_replies", "mcp__watchtower__ask_question", "mcp__watchtower__record_extraction"]),
     );
-    for (const name of ["push_branch", "update_pr", "upload_proof", "save_proof_document", "open_pr", "hand_back"]) {
+    for (const name of ["push_branch", "update_pr", "upload_proof", "save_issue_document", "open_pr", "hand_back"]) {
       expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
     }
     expect(options.hooks!.PostToolUse!.map((m) => m.matcher)).not.toContain("mcp__watchtower__hand_back");
@@ -3055,7 +3171,7 @@ describe("merge runs", () => {
     expect(options.allowedTools).toEqual(
       expect.arrayContaining(["mcp__watchtower__push_branch", "mcp__watchtower__ask_question", "mcp__watchtower__record_extraction"]),
     );
-    for (const name of ["update_pr", "upload_proof", "save_proof_document", "open_pr", "hand_back"]) {
+    for (const name of ["update_pr", "upload_proof", "save_issue_document", "open_pr", "hand_back"]) {
       expect(options.allowedTools).not.toContain(`mcp__watchtower__${name}`);
     }
     const append = (options.systemPrompt as { append: string }).append;

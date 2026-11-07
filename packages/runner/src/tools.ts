@@ -313,7 +313,10 @@ export function createToolset({
     ),
   );
 
-  const issueTools = work && issue ? createIssueTools({ ...work, client, issue }, run, { inReview: Boolean(handoff) }) : null;
+  // A merge and an answer run write no document (ADR 0027).
+  const documents = !handoff?.merge && !handoff?.answer;
+  const issueTools =
+    work && issue ? createIssueTools({ ...work, client, issue }, run, { inReview: Boolean(handoff), documents }) : null;
   if (issueTools) tools.push(...issueTools.tools);
   const answerTools =
     handoff?.answer && work && issue

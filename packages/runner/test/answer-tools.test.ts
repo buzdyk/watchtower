@@ -42,7 +42,7 @@ describe("answer tools", () => {
   it("give save_replies, and no push_branch, update_pr, open_pr or hand_back", () => {
     const { names } = setup();
     expect(names).toEqual(expect.arrayContaining(["save_replies", "comment", "ask_question", "record_extraction", "record_decision"]));
-    for (const name of ["push_branch", "update_pr", "upload_proof", "save_proof_document", "open_pr", "hand_back"]) {
+    for (const name of ["push_branch", "update_pr", "upload_proof", "save_issue_document", "open_pr", "hand_back"]) {
       expect(names).not.toContain(name);
     }
   });

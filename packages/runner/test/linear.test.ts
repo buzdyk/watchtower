@@ -838,4 +838,21 @@ describe("saveDocument", () => {
     ).rejects.toThrow("The document doc9 is not a document of WT-5.");
     expect(graphql).toHaveLength(2);
   });
+
+  it("refuses to update a document of a project, which has no issue", async () => {
+    const doc = { data: { document: { id: "doc8", issue: null } } };
+    const { graphql } = stubRoutes([issueId, doc]);
+    await expect(
+      createLinear("lin_api_test").saveDocument({ issue: "WT-5", title: "T", content: "C", id: "doc8" }),
+    ).rejects.toThrow("The document doc8 is not a document of WT-5.");
+    expect(graphql).toHaveLength(2);
+  });
+
+  it("refuses to update an unknown document", async () => {
+    const { graphql } = stubRoutes([issueId, { data: { document: null } }]);
+    await expect(
+      createLinear("lin_api_test").saveDocument({ issue: "WT-5", title: "T", content: "C", id: "nope" }),
+    ).rejects.toThrow("Linear has no document nope.");
+    expect(graphql).toHaveLength(2);
+  });
 });

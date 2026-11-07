@@ -49,7 +49,7 @@ import type { GitHubPort, OpenPr, PrState } from "./github.ts";
 import { createBranchFiles } from "./branch-files.ts";
 import { createHints } from "./hints.ts";
 import type { JevPort } from "./jev.ts";
-import { HAND_BACK } from "./issue-tools.ts";
+import { HAND_BACK, SAVE_ISSUE_DOCUMENT } from "./issue-tools.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import type { ExecResult } from "./ops.ts";
@@ -1850,7 +1850,10 @@ export function createRunner({
                 {
                   hooks: [
                     activity.gate(
-                      pushGate(cwd, handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer } } : {}),
+                      pushGate(cwd, {
+                        ...(handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer } } : {}),
+                        documents: tools.tools.some((t) => t.name === SAVE_ISSUE_DOCUMENT),
+                      }),
                     ),
                   ],
                 },
@@ -2159,11 +2162,11 @@ export function createRunner({
     }
   }
 
-  // Null when the run ends with a PR, else the reason that it does not. The last open_pr call of the turn
-  // decides, also when the run has a PR: a call that failed before the push leaves the PR without the last
-  // commits. A call that pushed, then failed, counts when the run has a PR: the PR is on the branch of the run.
-  // When gh gave a different PR, the PR of the run is not open, so the call does not count. With no open_pr
-  // call, a chat turn needs no PR: the agent can have handed back in an earlier turn.
+  // Null when the run ends with a PR or with a document of its issue, else the reason that it does not. The last
+  // open_pr call of the turn decides, also when the run has a PR: a call that failed before the push leaves the PR
+  // without the last commits. A call that pushed, then failed, counts when the run has a PR: the PR is on the branch
+  // of the run. When gh gave a different PR, the PR of the run is not open, so the call does not count. With no
+  // open_pr call, a chat turn needs no PR: the agent can have handed back in an earlier turn.
   async function missingPr(r: Run, tools: Toolset, chat: boolean): Promise<string | null> {
     const pr = tools.pr();
     if (pr && "url" in pr) return null;
@@ -2176,7 +2179,21 @@ export function createRunner({
       return masked(`The agent ended, and the runner could not read the PR of the run: ${message(err)}`, env);
     }
     if (pr) return prUrl && (!pr.opened || samePr(prUrl, pr.opened)) ? null : masked(pr.error, env);
-    return prUrl ? null : "The agent ended without a PR.";
+    if (prUrl) return null;
+    // A dev run with no open_pr call and no PR that saved a document of its issue delivers the document (ADR 0027):
+    // it ends done, and the issue moves to In Review. A failed move logs, and the run stays done.
+    let documents: number;
+    try {
+      documents = (await client.runs.documents(r.id)).length;
+    } catch (err) {
+      return masked(`The agent ended without a PR, and the runner could not read the documents of the run: ${message(err)}`, env);
+    }
+    if (!documents) return "The agent ended without a PR.";
+    if (r.issue) {
+      const key = r.issue;
+      await linear.setStatus(key, "In Review").catch((err) => log(`move ${key} to In Review after run ${r.id}: ${message(err)}`));
+    }
+    return null;
   }
 
   // One agent for each run at a time.
