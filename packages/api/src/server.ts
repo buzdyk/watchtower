@@ -4,6 +4,7 @@ import { createApp } from "./app.ts";
 import { ChangeFeed, pgListen } from "./changes.ts";
 import { openDb, storeLabel } from "./db/index.ts";
 import { waitForStore } from "./db/wait.ts";
+import { exitAtStart } from "./fatal.ts";
 import { parseRetentionDays } from "./routes/activity.ts";
 import { parseExtractionAuto } from "./routes/extractions.ts";
 import { closeServer } from "./shutdown.ts";
@@ -14,11 +15,10 @@ const token = process.env.WATCHTOWER_TOKEN || undefined;
 // database has no host port, so `pnpm dev:api` needs a DATABASE_URL of its own.
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
-  console.error(
+  exitAtStart(
     "DATABASE_URL is not set. The api needs a Postgres URL, for example postgres://user:password@host:5432/db. " +
       "`make up` sets it for the api of the stack. The database of the stack has no host port, so `pnpm dev:api` needs a Postgres of its own.",
   );
-  process.exit(1);
 }
 const port = Number(process.env.PORT ?? 8100);
 const activityRetentionDays = parseRetentionDays(process.env.WATCHTOWER_ACTIVITY_RETENTION_DAYS);
@@ -30,8 +30,7 @@ const extractionAuto = parseExtractionAuto(process.env.WATCHTOWER_EXTRACTION_AUT
 try {
   await waitForStore(databaseUrl);
 } catch (err) {
-  console.error((err as Error).message);
-  process.exit(1);
+  exitAtStart((err as Error).message);
 }
 const db = await openDb(databaseUrl);
 // One LISTEN connection for the process, outside the pool: GET /events sends each change of the store.

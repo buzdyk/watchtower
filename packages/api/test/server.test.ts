@@ -36,4 +36,50 @@ describe("the api server", () => {
       db.close();
     }
   }, 30_000);
+
+  // In compose the api runs under `tsx watch` (the dev script). A fatal start error stops `tsx watch` too, so
+  // the command exits non-zero and the restart policy of compose restarts the container.
+  describe("under tsx watch, as the dev script runs it", () => {
+    function watch(env: NodeJS.ProcessEnv) {
+      const child = spawn(tsx, ["watch", server], { env: { ...env, PORT: "0", WATCHTOWER_API_WATCH: "1" } });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => (stdout += chunk));
+      child.stderr.on("data", (chunk) => (stderr += chunk));
+      // Without the stop, `tsx watch` waits for a change to a file: the timer kills it, and the test fails.
+      const timer = setTimeout(() => child.kill("SIGKILL"), 50_000);
+      const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+        child.on("exit", (code, signal) => {
+          clearTimeout(timer);
+          resolve({ code, signal });
+        }),
+      );
+      return { exited, out: () => ({ stdout, stderr }) };
+    }
+
+    it("exits non-zero when DATABASE_URL is not set", async () => {
+      const { DATABASE_URL: _, ...env } = process.env;
+      const { exited, out } = watch(env);
+      const { code, signal } = await exited;
+      expect(signal).toBeNull();
+      expect(code).not.toBe(0);
+      expect(code).not.toBeNull();
+      expect(out().stderr).toContain("DATABASE_URL is not set");
+    }, 60_000);
+
+    it("exits non-zero when the wait for the database fails", async () => {
+      const { server: db, port } = await fakePg({ code: "28P01", message: 'password authentication failed for user "watchtower"' });
+      try {
+        const { exited, out } = watch({ ...process.env, DATABASE_URL: `postgres://watchtower:secret@127.0.0.1:${port}/watchtower` });
+        const { code, signal } = await exited;
+        expect(signal).toBeNull();
+        expect(code).not.toBe(0);
+        expect(code).not.toBeNull();
+        expect(out().stderr).toContain(`store: cannot connect to postgres 127.0.0.1:${port}/watchtower`);
+        expect(out().stdout).not.toContain("Watch Tower API on");
+      } finally {
+        db.close();
+      }
+    }, 60_000);
+  });
 });
