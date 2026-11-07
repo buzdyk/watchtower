@@ -72,6 +72,9 @@ The record of a release is a row in a `releases` table in the api. The row has:
     ran;
   - null when the run ends `failed` with no report;
 - the PRs;
+- the PR list error: why the supervisor could not read the PR list, the line that the run summary
+  has. Then the release has no PRs. It is null when the supervisor read the list, for the first
+  release, and when the run ends with no report;
 - the start time and the end time.
 
 `POST /ops` with `release` writes the run and its release in one write. The previous SHA is the SHA
@@ -80,6 +83,8 @@ of the newest `done` release. It is null for the first release.
 The PRs of a release are the merge commits `Merge pull request #N from …` in
 `git log --first-parent <previous SHA>..HEAD`. Each PR has its number, its title and its URL, and
 the issue of the watch that has its PR URL. When the previous SHA is null, the release has no PRs.
+When the supervisor cannot read the release of the run or the git log, the release has no PRs and
+the report has the PR list error (`prsError`). An empty PR list with no error means that no PR merged.
 The supervisor reports the release to the api once, at `op_finish`, before it ends the run. A turn
 that ends without `op_finish` also reports the release once, as `failed`. When the report fails, the
 run does not end `done`. When the run of a release ends `failed` with no report, the api sets the
