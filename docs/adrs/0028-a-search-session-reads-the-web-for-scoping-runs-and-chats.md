@@ -33,7 +33,7 @@ The runner enforces each limit in its hooks and tools, not in the prompt:
 
 | Limit | Value |
 | --- | --- |
-| `search_web` calls in one run | 5. The 6th gets a tool error and starts no session. The runner process keeps the count in memory: a restart of the runner starts the count again. |
+| `search_web` calls in one run | 5. The 6th gets a tool error and starts no session. At the first call of a run in a runner process, the runner counts the stored searches of the run, from its watch. A search whose POST failed is not in the store, so a restart of the runner does not count it. |
 | Time of a session | 5 minutes. The runner then aborts the session. |
 | `WebSearch` calls in a session | 10. The hook denies the 11th. |
 | `fetch` calls in a session | 20. The 21st gets a tool error. |

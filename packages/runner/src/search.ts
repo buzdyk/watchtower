@@ -104,9 +104,12 @@ export type WebSearchDeps = {
   tempRoot?: string;
 };
 
+// The run that calls search_web, and its watch.
+export type SearchRun = { id: string; watchId: string };
+
 export type WebSearch = {
   // The fence with the findings. It throws when the run has no search left, or when the search failed.
-  ask: (runId: string, question: string, signal?: AbortSignal) => Promise<string>;
+  ask: (run: SearchRun, question: string, signal?: AbortSignal) => Promise<string>;
 };
 
 export function createWebSearch({
@@ -121,13 +124,38 @@ export function createWebSearch({
   fetchTimeoutMs = FETCH_TIMEOUT_MS,
   tempRoot = tmpdir(),
 }: WebSearchDeps): WebSearch {
-  // The searches of each run in this process.
+  // The searches of each run. The first call of a run in this process reads the stored searches of the run, so a
+  // restart of the runner does not give the run 5 more. A search whose POST failed is not in the store.
   const counts = new Map<string, number>();
+  const seeds = new Map<string, Promise<void>>();
 
-  async function ask(runId: string, question: string, signal?: AbortSignal): Promise<string> {
+  // Reads the count of the run from the store once in this process. When the GET fails, the next call reads again.
+  function seed(run: SearchRun): Promise<void> {
+    let seeding = seeds.get(run.id);
+    if (!seeding) {
+      seeding = client.watches.get(run.watchId).then(
+        (watch) => {
+          const stored = watch.searches.filter((s) => s.runId === run.id).length;
+          counts.set(run.id, Math.max(counts.get(run.id) ?? 0, stored));
+        },
+        (err) => {
+          seeds.delete(run.id);
+          log(`search_web: run ${run.id}: the GET of the stored searches failed: ${describe(err)}`);
+        },
+      );
+      seeds.set(run.id, seeding);
+    }
+    return seeding;
+  }
+
+  async function ask(run: SearchRun, question: string, signal?: AbortSignal): Promise<string> {
+    const runId = run.id;
     const asked = SearchQuestion.parse(question);
     // A run that already stopped starts no session and uses no search. Like the 6th call, it posts no record.
     if (signal?.aborted) throw new Error(STOPPED);
+    await seed(run);
+    if (signal?.aborted) throw new Error(STOPPED);
+    // No await between the check and the increment, so parallel calls cannot pass the cap.
     const count = counts.get(runId) ?? 0;
     if (count >= MAX_SEARCHES_PER_RUN) {
       throw new Error(`This run has used its ${MAX_SEARCHES_PER_RUN} searches. Work with the findings that you have.`);

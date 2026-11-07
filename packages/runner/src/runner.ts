@@ -1747,7 +1747,7 @@ export function createRunner({
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
       // A scoping run and a chat search the web through a search session (ADR 0028).
-      ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask(r.id, question, signal) } : {}),
+      ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask({ id: r.id, watchId: r.watchId }, question, signal) } : {}),
     });
 
     // The hooks record the tool calls, the ends of the turns and the subagents of the run. They also run for
