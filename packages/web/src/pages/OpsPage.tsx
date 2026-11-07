@@ -238,9 +238,9 @@ function ReleaseRow({ release }: { release: Release }) {
   );
 }
 
-// A release done before the release number came in has a number and a publish time from the migration, but no tag:
-// it was not published (ADR 0026). A publishing or failed row shows the tag that the publish will give. The publish
-// check tries a failed publish again by itself, so the row has no button to publish again.
+// A release that the migration numbered has a publishedAt but no tag: it was not published (ADR 0026). A publishing
+// or failed row shows the tag that the publish will give. The publish check tries a failed publish again by itself,
+// so the row has no button to publish again.
 function ReleasePublish({ release }: { release: Release }) {
   if (release.publishedAt && !release.tag) {
     return (

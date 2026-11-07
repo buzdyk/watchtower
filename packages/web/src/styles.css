@@ -720,8 +720,8 @@ a {
   background: var(--danger-soft);
 }
 
-/* A decision of the agent: muted, with a ring, so that it reads apart from answered. A release done before the
-   release number came in: it has no state to report. */
+/* Muted, with a ring: a decision of the agent, so that it reads apart from answered, and a release that was not
+   published. */
 .badge-auto-resolved,
 .badge-not-published {
   color: var(--muted);
