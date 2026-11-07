@@ -81,7 +81,7 @@ export type ExecuteResult = {
   // that changed between the previous SHA and HEAD after the pull (ADR 0023). A release has none when the previous
   // SHA is null, when git cannot read the diff, or when the merge failed.
   changedFiles?: string[];
-  // pull and release: true when the merge moved HEAD.
+  // pull and release: true when the merge moved HEAD, also when the merge then timed out.
   fastForwarded?: boolean;
   // release: the previous SHA, the SHA of the newest done release. Null for the first release.
   prevSha?: string | null;
@@ -188,14 +188,27 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     const pulls = action === "pull" || action === "release";
     const before = pulls ? await git("rev-parse", "HEAD") : null;
     let output = "";
+    // HEAD after the merge, whatever its exit code: a merge that timed out can have moved HEAD. Null when the merge
+    // did not run, or when git cannot read HEAD after a merge that failed.
     let after: string | null = null;
+    // True when the merge exited 0.
+    let merged = false;
     let followUp: OpsFollowUp | null = null;
     const steps = async (list: readonly Step[]): Promise<ExecResult & { step: string | null }> => {
       for (const [file, ...args] of list) {
         const step = [file, ...args].join(" ");
         const result = await exec(file, args, { ...options, timeout: STEP_TIMEOUTS[step] });
         output += `$ ${step}\n${result.output}`;
-        if (pulls && step === "git merge --ff-only origin/main" && result.exitCode === 0) after = await git("rev-parse", "HEAD");
+        if (pulls && step === "git merge --ff-only origin/main") {
+          merged = result.exitCode === 0;
+          // After a merge that failed, an error of git does not hide the exit code of the merge: it goes in the output.
+          after = merged
+            ? await git("rev-parse", "HEAD")
+            : await git("rev-parse", "HEAD").catch((err: Error) => {
+                output += `${err.message}\n`;
+                return null;
+              });
+        }
         if (result.exitCode !== 0) return { ...result, step };
       }
       return { exitCode: 0, output: "", step: null };
@@ -218,14 +231,20 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
 
     async function pulled(): Promise<Pick<ExecuteResult, "changedFiles" | "fastForwarded">> {
       if (before === null || after === null) return before === null ? {} : { changedFiles: [], fastForwarded: false };
-      const changedFiles = before === after ? [] : lines(await git("diff", "--name-only", before, after));
+      // After a merge that failed, an error of git does not hide the exit code of the merge: it goes in the output.
+      const diff = before === after ? "" : await git("diff", "--name-only", before, after).catch((err: Error) => {
+        if (merged) throw err;
+        output += `${err.message}\n`;
+        return "";
+      });
+      const changedFiles = lines(diff);
       return { changedFiles, fastForwarded: before !== after };
     }
 
     // The files between the previous SHA and HEAD after the pull (ADR 0023), also when the fast-forward was a
     // no-op. None when the merge failed, or when the previous SHA is null. An error of git goes in the output.
     async function sinceRelease(): Promise<Pick<ExecuteResult, "changedFiles">> {
-      if (after === null || prevSha === null) return {};
+      if (!merged || prevSha === null) return {};
       const result = await run("git", "diff", "--name-only", prevSha, "HEAD");
       if (result.exitCode === 0) return { changedFiles: lines(result.output) };
       output += `$ git diff --name-only ${prevSha} HEAD\n${result.output}git exited with ${result.exitCode}, so the follow-up is up.\n`;

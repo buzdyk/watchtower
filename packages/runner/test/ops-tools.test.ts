@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
-import { commandEnv, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, parseMergedPrs, pullFollowUp, spawnExec } from "../src/ops.ts";
+import { commandEnv, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, parseMergedPrs, pullFollowUp, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, release, run, serveRuns } from "./fakes.ts";
 import { callTool, type ExecState, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
@@ -195,7 +195,8 @@ describe("op_execute of pull", () => {
       fail: { "git merge --ff-only origin/main": { exitCode: 128, output: "fatal: Not possible to fast-forward, aborting.\n" } },
     });
     const res = await call(OP_EXECUTE);
-    expect(res.json).toMatchObject({ exitCode: 128, failedStep: "git merge --ff-only origin/main" });
+    // A refused merge leaves HEAD at its place: no fast-forward.
+    expect(res.json).toMatchObject({ exitCode: 128, failedStep: "git merge --ff-only origin/main", changedFiles: [], fastForwarded: false });
     expect(res.json.outputTail).toContain("fatal: Not possible to fast-forward, aborting.");
     expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, FETCH, "git merge --ff-only origin/main"]);
     expect(exec.lines().some((l) => /reset|stash|--force|checkout|rebase/.test(l))).toBe(false);
@@ -250,11 +251,21 @@ describe("the timeouts of the pull steps", () => {
     expect([FETCH_TIMEOUT_MS, MERGE_TIMEOUT_MS, INSTALL_TIMEOUT_MS]).toEqual([60_000, 60_000, 600_000]);
   });
 
+  // STEP_TIMEOUTS has the line of each step as its key: a change to the line of a pull step must change its key too.
+  it("have a key for each line of the pull and of the release, and none for make up and make runner", () => {
+    for (const action of ["pull", "release"] as const) {
+      for (const line of commandLines(action)) expect(STEP_TIMEOUTS[line], `${action}: ${line}`).toBeGreaterThan(0);
+    }
+    for (const action of ["up", "runner"] as const) {
+      for (const line of commandLines(action)) expect(STEP_TIMEOUTS[line], `${action}: ${line}`).toBeUndefined();
+    }
+  });
+
   for (const action of OpsAction.options) {
     it(`${action}: execute passes the timeout of each step to exec`, async () => {
       const { call, exec } = await opsSetup(action);
       expect((await call(OP_EXECUTE)).error).toBe(false);
-      // The calls of execute: the calls after the fetch and the reads of op_execute.
+      // The steps of execute: the commands after the fetch of op_execute, without the reads.
       const steps = exec.exec.mock.calls.filter(([file, args]) => !isRead([file, ...args].join(" ")));
       const executed = steps.slice(fetches(action).length);
       expect(executed.map(([file, args]) => [file, ...args].join(" "))).toEqual(executeLines(action));
@@ -273,16 +284,82 @@ describe("the timeouts of the pull steps", () => {
       it(`${action}: a ${step} that times out stops the pull with it as failedStep, and the steps after it do not run`, async () => {
         const seconds = TIMEOUTS[step]! / 1000;
         const timedOut = { [step]: { exitCode: 124, output: `${step} timed out after ${seconds} s\n` } };
-        const { call, exec } = await opsSetup(action, { fail: timedOut });
+        const { call, exec, tools } = await opsSetup(action, { fail: timedOut });
         const res = await call(OP_EXECUTE);
-        expect(res.json).toMatchObject({ exitCode: 124, failedStep: step });
+        // The fake merge that times out does not move HEAD. After a timeout of make install, the fast-forward stays.
+        expect(res.json).toMatchObject({ exitCode: 124, failedStep: step, fastForwarded: step === "make install" });
         expect(res.json.outputTail.endsWith(`${step} timed out after ${seconds} s\n`)).toBe(true);
         const lines = exec.lines().filter((l) => !isRead(l));
         expect(lines.at(-1)).toBe(step);
         for (const later of after) expect(lines).not.toContain(later);
+        await call(OP_FINISH, { status: "failed", summary: "Timed out." });
+        const fastForward = "The fast-forward to origin/main happened, and make install failed. Nothing was reset.";
+        if (action === "pull") expect(tools.finished()!.summary.includes(fastForward)).toBe(step === "make install");
       });
     }
   }
+
+  // A merge that the timeout stops after it moved HEAD: the facts of the pull come from HEAD (ADR 0017).
+  // fails: the read of git that fails after the merge.
+  const movesAndTimesOut = (exec: ReturnType<typeof vi.fn<Exec>>, fails: "rev-parse" | "diff" | null = null) => {
+    const fake = exec.getMockImplementation()!;
+    let merged = false;
+    exec.mockImplementation(async (file, args, options) => {
+      const line = [file, ...args].join(" ");
+      if (merged && fails === "rev-parse" && line === "git rev-parse HEAD") return { exitCode: 128, output: "fatal: cannot read HEAD\n" };
+      if (merged && fails === "diff" && line.startsWith("git diff --name-only")) return { exitCode: 128, output: "fatal: bad object\n" };
+      const result = await fake(file, args, options);
+      if (line !== MERGE) return result;
+      merged = true;
+      return { exitCode: 124, output: `${result.output}${MERGE} timed out after 60 s\n` };
+    });
+  };
+
+  it("pull: a merge that moved HEAD and timed out gives the fast-forward, its files and its follow-up", async () => {
+    const files = ["packages/runner/src/ops.ts"];
+    const { call, exec, tools } = await opsSetup("pull", { files });
+    movesAndTimesOut(exec.exec);
+    const res = await call(OP_EXECUTE);
+    expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, fastForwarded: true, changedFiles: files, followUp: "runner" });
+    expect(exec.lines()).not.toContain("make install");
+    await call(OP_FINISH, { status: "failed", summary: "The merge timed out." });
+    const finished = tools.finished()!;
+    expect(finished.followUp).toBe("runner");
+    expect(finished.summary).toContain(`The fast-forward to origin/main happened, and \`${MERGE}\` did not exit 0. Nothing was reset.`);
+    expect(finished.summary).not.toContain("make install failed");
+    expect(finished.summary).toContain("After the install succeeds, run runner.");
+    expect(finished.summary).toContain("Run `make supervisor`");
+  });
+
+  it("pull: a merge that timed out keeps exit 124 when git cannot read HEAD after it", async () => {
+    const { call, exec } = await opsSetup("pull");
+    movesAndTimesOut(exec.exec, "rev-parse");
+    const res = await call(OP_EXECUTE);
+    expect(res.error).toBe(false);
+    expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, fastForwarded: false, changedFiles: [] });
+    expect(res.json.outputTail).toContain("fatal: cannot read HEAD");
+  });
+
+  it("pull: a merge that moved HEAD and timed out keeps exit 124 when git cannot read the diff after it", async () => {
+    const { call, exec } = await opsSetup("pull", { files: ["packages/runner/src/ops.ts"] });
+    movesAndTimesOut(exec.exec, "diff");
+    const res = await call(OP_EXECUTE);
+    expect(res.error).toBe(false);
+    expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, fastForwarded: true, changedFiles: [] });
+    expect(res.json.outputTail).toContain("fatal: bad object");
+  });
+
+  // The files of a release come from a merge that exited 0 only (ADR 0023).
+  it("release: a merge that moved HEAD and timed out gives the fast-forward, and no files", async () => {
+    const prev = "c".repeat(40);
+    const { call, exec, fake } = await opsSetup("release", { files: ["docs/x.md"] });
+    fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: prev }), release({ prevSha: prev })]);
+    movesAndTimesOut(exec.exec);
+    const res = await call(OP_EXECUTE);
+    expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, fastForwarded: true, prevSha: prev });
+    expect(res.json.changedFiles).toBeUndefined();
+    expect(exec.lines()).not.toContain(`git diff --name-only ${prev} HEAD`);
+  });
 });
 
 describe("the fetch of a pull", () => {

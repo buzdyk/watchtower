@@ -439,7 +439,12 @@ export function createOpsTools({
     if (executed.exitCode !== 0) {
       out.push(`\`${executed.failedStep}\` exited with ${executed.exitCode}.`);
       if (action === "pull" && executed.fastForwarded) {
-        out.push("The fast-forward to origin/main happened, and make install failed. Nothing was reset. A new pull runs the install again.");
+        out.push(
+          executed.failedStep === "make install"
+            ? "The fast-forward to origin/main happened, and make install failed. Nothing was reset. A new pull runs the install again."
+            : // The merge timed out after it moved HEAD (ADR 0017).
+              `The fast-forward to origin/main happened, and \`${executed.failedStep}\` did not exit 0. Nothing was reset. A new pull runs the install again. When the stopped merge left changes to tracked files, the new pull refuses until a person cleans them.`,
+        );
         if (followUp) out.push(`After the install succeeds, run ${followUp}. ${FOLLOW_UP_WHY[followUp]}`);
         out.push(...maybe(supervisorLine()));
       } else if (action === "release" && merged(executed)) {
