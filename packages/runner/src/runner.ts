@@ -2181,10 +2181,11 @@ export function createRunner({
     if (pr) return prUrl && (!pr.opened || samePr(prUrl, pr.opened)) ? null : masked(pr.error, env);
     if (prUrl) return null;
     // A dev run with no open_pr call and no PR that saved a document of its issue delivers the document (ADR 0027):
-    // it ends done, and the issue moves to In Review. A failed move logs, and the run stays done.
+    // it ends done, and the issue moves to In Review. A failed move logs, and the run stays done. A read that the
+    // api does not answer is tried again: the document is in Linear, and one lost read must not fail the run.
     let documents: number;
     try {
-      documents = (await client.runs.documents(r.id)).length;
+      documents = (await retryPost((o) => client.runs.documents(r.id, o))).length;
     } catch (err) {
       return masked(`The agent ended without a PR, and the runner could not read the documents of the run: ${message(err)}`, env);
     }

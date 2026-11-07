@@ -573,7 +573,7 @@ export function fakeClient() {
         else documents.push(row);
         return row;
       }),
-      documents: vi.fn(async (runId: string): Promise<RunDocument[]> => documents.filter((d) => d.runId === runId)),
+      documents: vi.fn(async (runId: string, _options?: RequestOptions): Promise<RunDocument[]> => documents.filter((d) => d.runId === runId)),
       // The rule of the API: the body of the round must parse. The round is a draft of the watch w1.
       saveReplyRound: vi.fn(async (runId: string, input: CreateReplyRound) => {
         const { replies, ...round } = CreateReplyRound.parse(input);

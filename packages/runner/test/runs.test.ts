@@ -1256,19 +1256,39 @@ describe("implementation runs", () => {
     expect(linear.setStatus.mock.calls).toEqual([["WT-12", "In Progress"]]);
   });
 
-  it("fail a dev run with no PR when the runner cannot read the documents of the run", async () => {
+  it("fail a dev run with no PR when the runner cannot read the documents of the run after its tries", async () => {
     const { fake, runner, runUpdates } = setup({
       script: async function* () {
         yield init("sdk-1");
         yield result();
       },
     });
-    fake.runs.documents.mockRejectedValueOnce(new Error("HTTP 503"));
+    fake.runs.documents.mockRejectedValue(new ApiRequestError(503, null));
     await runner.claim();
     await runner.idle();
+    expect(fake.runs.documents).toHaveBeenCalledTimes(3);
     expect(runUpdates().at(-1)).toEqual([
       "run1",
       { status: "failed", error: expect.stringContaining("could not read the documents of the run: HTTP 503"), runner: RUNNER_ID },
+    ]);
+  });
+
+  it("end a dev run done with its document when the first read of the documents gets no answer", async () => {
+    const { fake, runner, linear, runUpdates } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
+        yield result();
+      },
+    });
+    fake.runs.documents.mockRejectedValueOnce(new ApiRequestError(503, null));
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.documents).toHaveBeenCalledTimes(2);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+    expect(linear.setStatus.mock.calls).toEqual([
+      ["WT-12", "In Progress"],
+      ["WT-12", "In Review"],
     ]);
   });
 
