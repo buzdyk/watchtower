@@ -4,7 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Run, Watch } from "@watchtower/contract";
 import { commandEnv, type Exec, spawnExec, tail } from "./ops.ts";
-import { worktreeName } from "./worktree.ts";
+import { worktreeName, worktreeOf } from "./worktree.ts";
 import { checkWorktree, emptyTrash, type Kept, pruneWorktrees, removalLine, removeWorktree, TRASH } from "./worktree-removal.ts";
 
 // The sweep of the stacks of the runner (WT-634): it stops the stack of each worktree of a done watch, and each
@@ -113,6 +113,9 @@ export function stackSweepFromEnv({
   }
   return createStackSweep({ repo, keep: [repo, checkout], client, serial, env, log, ...(exec && { exec }) });
 }
+
+// A read of the runs of the sweep. names gives the name of the worktree of each worktree path of the runs.
+type Runs = { runs: Run[]; doneAt: Map<string, string | null>; names: Map<string, string | undefined> };
 
 // Runs fn in the next slot of the serial queue of make worktree, and gives its result.
 export type Serial = <T>(fn: () => Promise<T>) => Promise<T>;
@@ -233,9 +236,10 @@ export function createStackSweep({
     return undefined;
   }
 
-  // The runs and the done watches, or undefined when a run does not parse: such a run can be the active run of any
-  // worktree, so the sweep then stops no stack of a done watch and removes no worktree.
-  async function readRuns(): Promise<{ runs: Run[]; doneAt: Map<string, string | null> } | undefined> {
+  // The runs, the done watches, and the name of the worktree of each worktree path of the runs (undefined when the path
+  // is not in .worktrees/). Or undefined when a run does not parse: such a run can be the active run of any worktree,
+  // so the sweep then stops no stack of a done watch and removes no worktree.
+  async function readRuns(): Promise<Runs | undefined> {
     const [{ runs, unreadable }, watches] = await Promise.all([client.runs.listReadable(), client.watches.list()]);
     if (unreadable.length > 0) {
       const ids = unreadable.map((u) => u.runId ?? "without an ID").join(", ");
@@ -243,16 +247,20 @@ export function createStackSweep({
       return undefined;
     }
     logged.delete("unreadable");
-    return { runs, doneAt: new Map(watches.map((w) => [w.id, w.doneAt])) };
+    // worktreeOf reads the file system. It runs once for each path of a read, not for each run and each worktree.
+    const names = new Map<string, string | undefined>();
+    for (const r of runs) if (r.worktree !== null && !names.has(r.worktree)) names.set(r.worktree, worktreeOf(repo, r.worktree));
+    return { runs, doneAt: new Map(watches.map((w) => [w.id, w.doneAt])), names };
   }
 
   // The newest run of the worktree when its stack is due to stop and the worktree is due to go: the watch of the run is
   // done, and no run of the worktree is queued or running. A queued run has no worktree: such a run of the issue of the
   // worktree counts as a run of it. A running run of an issue has no worktree from its claim to its start, and make
   // worktree can give it a directory of another name: such a run counts as a run of each worktree.
-  function dueRun(dir: string, { runs, doneAt }: { runs: Run[]; doneAt: Map<string, string | null> }): Run | undefined {
+  function dueRun(dir: string, { runs, doneAt, names }: Runs): Run | undefined {
     const name = basename(dir);
-    const of = (r: Run) => r.worktree !== null && resolve(r.worktree) === dir;
+    // repo can be a symlink, and the worktree of a run holds the real path: a run matches by the name of its worktree.
+    const of = (r: Run) => r.worktree !== null && names.get(r.worktree) === name;
     const unplaced = (r: Run) =>
       r.worktree === null && r.issue !== null && (worktreeName(r.issue) === name || (r.status === "running" && !NO_WORKTREE.has(r.kind)));
     const active = runs.some((r) => ACTIVE.has(r.status) && (of(r) || unplaced(r)));
@@ -374,10 +382,21 @@ export function createStackSweep({
     return newest;
   }
 
+  // True when dir is a worktree of .worktrees/, or a dir in one: the compose file of a repo can be in a subdir, for
+  // example docker/compose.yaml. docker compose gives the real path of the dir, also when repo is a symlink. A name that
+  // starts with a dot is not a worktree, for example the trash.
+  function inAWorktree(dir: string): boolean {
+    for (let at = dir; at !== dirname(at); at = dirname(at)) {
+      const name = worktreeOf(repo, at);
+      if (name !== undefined) return !name.startsWith(".");
+    }
+    return false;
+  }
+
   async function stopOrphans(kept: Set<string>, projects: { name: string; dir: string }[]): Promise<void> {
     for (const { name, dir } of projects) {
       if (stopped.signal.aborted) return;
-      if (!dir.startsWith(`${root}/`) || existsSync(dir) || kept.has(name) || downNow.has(name)) continue;
+      if (existsSync(dir) || kept.has(name) || downNow.has(name) || !inAWorktree(dir)) continue;
       await inSlot(async () => {
         // A make worktree can make the directory again after the first check. The sweep checks again in the slot.
         if (stopped.signal.aborted || existsSync(dir)) return;

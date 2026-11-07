@@ -1,7 +1,7 @@
 import type { Run, Watch } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, realpathSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -22,6 +22,12 @@ import {
 import { createWorktrees, type ExecFn, worktreeName } from "../src/worktree.ts";
 import { CHECK_TIMEOUT_MS, TRASH, TRASH_TIMEOUT_MS } from "../src/worktree-removal.ts";
 import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, result, run, TEST_LEASE, watchWithRuns } from "./fakes.ts";
+
+// realpathSync as it is, with a count of its calls: a test of the cost of a sweep reads the count.
+vi.mock("node:fs", async (actual) => {
+  const fs = await actual<typeof import("node:fs")>();
+  return { ...fs, realpathSync: vi.fn(fs.realpathSync) };
+});
 
 const OK: ExecResult = { exitCode: 0, output: "" };
 const UNPUSHED = "git rev-list --count HEAD --not --remotes=origin";
@@ -1003,6 +1009,129 @@ describe("createStackSweep", () => {
     sweep.stop();
     await sweep.sweep();
     expect(exec).not.toHaveBeenCalled();
+  });
+});
+
+// WATCHTOWER_REPO is a symlink: git and docker compose give the real path of a worktree, the sweep reads .worktrees/
+// through the link (WT-657).
+describe("createStackSweep with the repo through a symlink", () => {
+  async function linked(names: string[]) {
+    const real = await repoWith(names);
+    const link = join(await temp(), "repo");
+    await symlink(real, link);
+    return { real, link };
+  }
+
+  // A run with no issue: only the match by path applies.
+  const doneRun = (worktree: string) => run({ id: "r1", watchId: "w1", issue: null, status: "done", worktree });
+
+  it("counts a run whose worktree is the real path as a run of the worktree under the link", async () => {
+    const { real, link } = await linked(["wt-5"]);
+    const { exec, downs } = fakeExec({}, lsOf(link, ["wt-5"]));
+    const { sweep } = sweepWith(link, [doneRun(join(real, ".worktrees", "wt-5"))], [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    expect(downs()).toEqual([join(link, ".worktrees", "wt-5")]);
+  });
+
+  it("counts a run whose worktree is the path under the link as a run of the worktree", async () => {
+    const { link } = await linked(["wt-5"]);
+    const { exec, downs } = fakeExec({}, lsOf(link, ["wt-5"]));
+    const { sweep } = sweepWith(link, [doneRun(join(link, ".worktrees", "wt-5"))], [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    expect(downs()).toEqual([join(link, ".worktrees", "wt-5")]);
+  });
+
+  it("does not count a run whose worktree is outside .worktrees/ or has another name", async () => {
+    const { real, link } = await linked(["wt-5"]);
+    const outside = join(await temp(), "wt-5");
+    await mkdir(outside);
+    for (const worktree of [outside, join(real, "wt-5"), join(real, ".worktrees", "wt-6"), join(real, ".worktrees", ".trash", "wt-5")]) {
+      const { exec, downs } = fakeExec({}, lsOf(link, ["wt-5"]));
+      const { sweep } = sweepWith(link, [doneRun(worktree)], [watch("w1", DONE)], exec);
+      await sweep.sweep();
+      expect(downs(), worktree).toEqual([]);
+    }
+  });
+
+  it("stops an orphan project whose gone dir is the real path or the path under the link", async () => {
+    const { real, link } = await linked([]);
+    const ls = [
+      { Name: "real", Status: "exited(4)", ConfigFiles: join(real, ".worktrees", "wt-5", "compose.yaml") },
+      { Name: "linked", Status: "exited(4)", ConfigFiles: join(link, ".worktrees", "wt-6", "compose.yaml") },
+    ];
+    const { exec, calls } = fakeExec({}, ls);
+    const { sweep } = sweepWith(link, [], [], exec);
+    await sweep.sweep();
+    expect(calls.filter((c) => c.line.endsWith("down -v")).map((c) => c.line)).toEqual([
+      "docker compose -p real down -v",
+      "docker compose -p linked down -v",
+    ]);
+  });
+
+  // The compose file of a repo can be in a subdir of the worktree, for example docker/compose.yaml.
+  it("stops an orphan project whose gone dir is a subdir of a worktree, but not of the trash", async () => {
+    const { real, link } = await linked([]);
+    const plain = await repoWith([]);
+    const ls = [
+      { Name: "real", Status: "exited(4)", ConfigFiles: join(real, ".worktrees", "wt-5", "docker", "compose.yaml") },
+      { Name: "linked", Status: "exited(4)", ConfigFiles: join(link, ".worktrees", "wt-6", "docker", "compose.yaml") },
+      { Name: "deep", Status: "exited(4)", ConfigFiles: join(real, ".worktrees", "wt-7", "a", "b", "compose.yaml") },
+      { Name: "trash", Status: "exited(4)", ConfigFiles: join(real, ".worktrees", ".trash", "wt-5", "docker", "compose.yaml") },
+      { Name: "trash-link", Status: "exited(4)", ConfigFiles: join(link, ".worktrees", ".trash", "wt-5", "docker", "compose.yaml") },
+      { Name: "other", Status: "exited(4)", ConfigFiles: join(plain, ".worktrees", "wt-5", "docker", "compose.yaml") },
+    ];
+    const { exec, calls } = fakeExec({}, ls);
+    const { sweep } = sweepWith(link, [], [], exec);
+    await sweep.sweep();
+    expect(calls.filter((c) => c.line.endsWith("down -v")).map((c) => c.line)).toEqual([
+      "docker compose -p real down -v",
+      "docker compose -p linked down -v",
+      "docker compose -p deep down -v",
+    ]);
+  });
+
+  it("stops an orphan project whose gone dir is a subdir of a worktree when the repo is not a symlink", async () => {
+    const repo = await repoWith([]);
+    const ls = [
+      { Name: "nested", Status: "exited(4)", ConfigFiles: join(repo, ".worktrees", "wt-5", "docker", "compose.yaml") },
+      { Name: "trash", Status: "exited(4)", ConfigFiles: join(repo, ".worktrees", ".trash", "wt-5", "docker", "compose.yaml") },
+    ];
+    const { exec, calls } = fakeExec({}, ls);
+    const { sweep } = sweepWith(repo, [], [], exec);
+    await sweep.sweep();
+    expect(calls.filter((c) => c.line.endsWith("down -v")).map((c) => c.line)).toEqual(["docker compose -p nested down -v"]);
+  });
+
+  it("does not stop a project whose gone dir is outside .worktrees/ or in the trash", async () => {
+    const { real, link } = await linked([]);
+    const ls = [
+      { Name: "outside", Status: "exited(4)", ConfigFiles: join(real, "gone", "compose.yaml") },
+      { Name: "trash", Status: "exited(4)", ConfigFiles: join(real, ".worktrees", ".trash", "wt-5", "compose.yaml") },
+      { Name: "trash-link", Status: "exited(4)", ConfigFiles: join(link, ".worktrees", ".trash", "wt-5", "compose.yaml") },
+    ];
+    const { exec, lines } = fakeExec({}, ls);
+    const { sweep } = sweepWith(link, [], [], exec);
+    await sweep.sweep();
+    expect(lines()).toEqual([`docker compose ls -a --format json @ ${link}`]);
+  });
+
+  // worktreeOf reads the file system. With many runs, a call for each run and each worktree blocks the event loop.
+  it("reads the real path of each worktree path of the runs once for each read, not once for each worktree", async () => {
+    const calls = async (worktrees: number) => {
+      const { real, link } = await linked(Array.from({ length: worktrees }, (_, i) => `wt-${i}`));
+      // The watch is not done: dueRun reads each run for each worktree, and no worktree is due.
+      const runs = Array.from({ length: 100 }, (_, i) =>
+        run({ id: `r${i}`, watchId: "w1", issue: null, status: "done", worktree: join(real, ".worktrees", `run-${i}`) }),
+      );
+      const { exec } = fakeExec();
+      const { sweep } = sweepWith(link, runs, [watch("w1", null)], exec);
+      vi.mocked(realpathSync).mockClear();
+      await sweep.sweep();
+      return vi.mocked(realpathSync).mock.calls.length;
+    };
+    const one = await calls(1);
+    expect(one).toBeGreaterThan(0);
+    expect(await calls(20)).toBe(one);
   });
 });
 
