@@ -98,10 +98,15 @@ async function tickAndWait(supervisor: ReturnType<typeof createSupervisor>) {
 }
 
 // Moves the fake timers on until the promise settles: the turn has its own waits before and after the report.
+// Each step also waits for real I/O (setImmediate is not fake): with no fake timer due, a step takes no real time,
+// and a fixed count of steps can end before slow real I/O sets the next fake timer (WT-668).
 async function withTimers<T>(promise: Promise<T>): Promise<T> {
   let settled = false;
   void promise.finally(() => (settled = true)).catch(() => {});
-  for (let i = 0; i < 100 && !settled; i += 1) await vi.advanceTimersByTimeAsync(500);
+  while (!settled) {
+    await vi.advanceTimersByTimeAsync(500);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
   return promise;
 }
 
