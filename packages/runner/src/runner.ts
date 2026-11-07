@@ -719,8 +719,8 @@ export function createRunner({
         return;
       }
       // The API gates a dev run on its issue store, which can be up to one sync old. The live status decides.
-      // fromSighting picks the statuses: only the dev run of Dev on a sighting also accepts SIGHTING_DEV_STATUSES.
-      // Each other dev run, in a watch or from a publish, needs DEV_STATUSES (ADR 0003).
+      // fromSighting picks the statuses: only the dev run of Dev on a sighting also accepts Backlog.
+      // Each other dev run needs DEV_STATUSES (ADR 0003).
       const devStatuses = r.fromSighting ? SIGHTING_DEV_RUN_STATUSES : DEV_STATUSES;
       if (kind === "implementation" && !devStatuses.includes(issue.status)) {
         throw new Error(`${issue.key} has status ${issue.status || "unknown"}. A dev run needs ${devStatuses.join(", ")}.`);

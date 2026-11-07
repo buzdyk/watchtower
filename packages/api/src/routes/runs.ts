@@ -224,8 +224,7 @@ export async function requireChatFits(store: Store, watch: Watch, kind: StartKin
   }
 }
 
-// Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run. Only Dev on a
-// sighting gives fromSighting true.
+// Queues a run in the watch. The run takes the issue of the watch. A done watch gets no run.
 export async function insertRun(
   store: Store,
   watch: Watch,

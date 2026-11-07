@@ -118,7 +118,6 @@ describe("watches", () => {
     await client.runs.update(run.id, { status: "done" });
     await syncTodo(client);
     const dev = await client.runs.create({ watchId: watch.id, kind: "implementation" });
-    // Only Dev on a sighting gives fromSighting true, not POST /runs.
     expect(dev.fromSighting).toBe(false);
     await client.runs.update(dev.id, { status: "running" });
     const beat = await client.runs.heartbeat(dev.id);
