@@ -39,6 +39,12 @@ const release = (overrides: Partial<Release>): Release => ({
   prs: [],
   startedAt: "2026-11-01T10:00:00.000Z",
   finishedAt: "2026-11-01T10:05:00.000Z",
+  number: 1,
+  tag: null,
+  githubUrl: null,
+  commentedIssues: [],
+  publishedAt: null,
+  publishError: null,
   ...overrides,
 });
 

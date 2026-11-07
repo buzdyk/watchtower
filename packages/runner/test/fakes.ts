@@ -474,6 +474,12 @@ export function release(over: Partial<Release> = {}): Release {
     prs: [],
     startedAt: "2026-10-28T10:00:00.000Z",
     finishedAt: null,
+    number: null,
+    tag: null,
+    githubUrl: null,
+    commentedIssues: [],
+    publishedAt: null,
+    publishError: null,
     ...over,
   };
 }
@@ -728,6 +734,12 @@ export function fakeClient() {
         prs: [],
         startedAt: now,
         finishedAt: now,
+        number: 1,
+        tag: null,
+        githubUrl: null,
+        commentedIssues: [],
+        publishedAt: null,
+        publishError: null,
       })),
     },
     live: {

@@ -1122,6 +1122,17 @@ export const Release = z.object({
   prs: z.array(ReleasePr),
   startedAt: Timestamp,
   finishedAt: Timestamp.nullable(),
+  // The publish of the release (ADR 0026). number: set when the release becomes done, the highest number + 1. Null
+  // for a running or failed release.
+  number: z.number().int().positive().nullable(),
+  // "release-<number>" after the GitHub release exists.
+  tag: z.string().nullable(),
+  githubUrl: z.string().url().nullable(),
+  // The issues that got the Linear comment of the release.
+  commentedIssues: z.array(IssueKey),
+  // Set when the GitHub release and each comment exist.
+  publishedAt: Timestamp.nullable(),
+  publishError: z.string().nullable(),
 });
 
 // The body of PUT /runs/:id/release: the end of the release. The API fills the issue of each PR from the watches.
@@ -1140,6 +1151,22 @@ export const PutRelease = z
   })
   .strict()
   .refine((r) => r.status !== "done" || r.failedStep === null, { message: "a done release has no failed step", path: ["failedStep"] });
+
+// GET /releases?unpublished=1: only the done releases with no publishedAt, oldest first.
+export const ReleaseListQuery = z.object({ unpublished: z.literal("1").optional() });
+
+// The body of PUT /releases/:id/publish: the publish check of the runner reports each step (ADR 0026). The API adds
+// commentedIssues to the stored list. done: each step succeeded, and the API sets publishedAt and clears
+// publishError. Strict: any other field gives 400.
+export const PutPublish = z
+  .object({
+    tag: z.string().nullable(),
+    githubUrl: z.string().url().nullable(),
+    commentedIssues: z.array(IssueKey),
+    done: z.boolean(),
+    error: z.string().nullable(),
+  })
+  .strict();
 
 // --- In progress -------------------------------------------------------------
 
@@ -1781,6 +1808,8 @@ export type ReleasePr = z.infer<typeof ReleasePr>;
 export type ReleaseStatus = z.infer<typeof ReleaseStatus>;
 export type Release = z.infer<typeof Release>;
 export type PutRelease = z.input<typeof PutRelease>;
+export type ReleaseListQuery = z.infer<typeof ReleaseListQuery>;
+export type PutPublish = z.infer<typeof PutPublish>;
 // The result of ops.start in the client. POST /ops answers only the run: 201 when it starts, 409 when another
 // ops run is active. started: false on the 409, and run is the active ops run.
 export type OpsStartResult = { started: boolean; run: Run };

@@ -7,9 +7,10 @@ import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, type RunnerTask, type RunnerTestCase } from "vitest";
-import { type Db, migrationsFolder } from "../src/db/index.ts";
+import { api, type Db, migrationsFolder } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
 import { activeRunStatuses } from "../src/db/schema.ts";
+import { finishRelease, releaseRoutes } from "../src/routes/releases.ts";
 import { pgliteDb } from "./pglite.ts";
 
 // A copy of the migrations folder that stops after the migration with the tag `last`.
@@ -751,5 +752,60 @@ describe("migrations", { timeout: 60_000 }, () => {
       { id: "scope-2", from_sighting: false },
       { id: "scoping-1", from_sighting: false },
     ]);
+  });
+
+  it("number each done release from 1 in the order of finishedAt, startedAt and id, and set its publishedAt", async () => {
+    const db = emptyDb();
+    const before = migrationsUpTo("20261107151452_run_from_sighting");
+    dirs.push(before);
+    await migrate(db, before, silent);
+    const t = (s: number) => `2026-01-01T00:00:0${s}.000Z`;
+    await db.execute(sql`INSERT INTO watches (id, created_at) VALUES ('ops', ${t(0)})`);
+    const addRelease = async (id: string, status: string, startedAt: string, finishedAt: string | null) => {
+      await db.execute(
+        sql`INSERT INTO runs (id, watch_id, kind, ops_action, prompt, status, created_at, updated_at) VALUES (${`run-${id}`}, 'ops', 'ops', 'release', '', ${status}, ${startedAt}, ${startedAt})`,
+      );
+      await db.execute(
+        sql`INSERT INTO releases (id, run_id, status, prs, started_at, finished_at) VALUES (${id}, ${`run-${id}`}, ${status}, '[]', ${startedAt}, ${finishedAt})`,
+      );
+    };
+    // The order of the inserts is not the order of the numbers. d-a, d-b and d-c have the same finishedAt. d-a and
+    // d-b also have the same startedAt.
+    await addRelease("d-late", "done", t(1), t(5));
+    await addRelease("d-b", "done", t(2), t(3));
+    await addRelease("failed", "failed", t(1), t(2));
+    await addRelease("d-a", "done", t(2), t(3));
+    await addRelease("d-c", "done", t(1), t(3));
+    await addRelease("d-first", "done", t(0), t(1));
+    await addRelease("running", "running", t(6), null);
+    const start = Date.now();
+    await migrate(db, migrationsFolder, silent);
+    const after = await rows<{ id: string; number: number | null; published_at: string | null; tag: string | null; commented_issues: unknown }>(
+      db,
+      sql`SELECT id, number, published_at::text, tag, commented_issues FROM releases ORDER BY number NULLS LAST, id`,
+    );
+    expect(after.map((r) => [r.id, r.number])).toEqual([
+      ["d-first", 1],
+      ["d-c", 2],
+      ["d-a", 3],
+      ["d-b", 4],
+      ["d-late", 5],
+      ["failed", null],
+      ["running", null],
+    ]);
+    // Each numbered release has the one time of the migration, and no tag and no comment.
+    const times = new Set(after.filter((r) => r.number !== null).map((r) => r.published_at));
+    expect(times.size).toBe(1);
+    const at = Date.parse([...times][0]!.replace(" ", "T").replace(/\+00$/, "Z"));
+    expect(at).toBeGreaterThanOrEqual(start - 1000);
+    expect(at).toBeLessThanOrEqual(Date.now() + 1000);
+    expect(after.filter((r) => r.number === null).map((r) => r.published_at)).toEqual([null, null]);
+    expect(after.every((r) => r.tag === null && JSON.stringify(r.commented_issues) === "[]")).toBe(true);
+    // The next done release gets the largest number + 1, and only it is unpublished.
+    const store = api(db);
+    const done = await store.write((tx) => finishRelease(tx, "run-running", { status: "done", sha: "1".repeat(40), failedStep: null, prs: [] }));
+    expect(done).toMatchObject({ id: "running", number: 6, publishedAt: null });
+    const res = await releaseRoutes(store).request("/?unpublished=1");
+    expect((await res.json()).map((r: { id: string }) => r.id)).toEqual(["running"]);
   });
 });
