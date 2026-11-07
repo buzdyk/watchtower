@@ -759,7 +759,7 @@ export function fakeClient() {
       })),
       // No done release waits for its publish.
       unpublished: vi.fn(async (): Promise<Release[]> => []),
-      // The rule of the API: the input parses, a null tag or githubUrl keeps nothing here, and done sets publishedAt.
+      // The input parses, and done sets publishedAt. Unlike the API, the fake keeps no stored tag, githubUrl or commentedIssues.
       publish: vi.fn(async (id: string, input: PutPublish): Promise<Release> => {
         const p = PutPublish.parse(input);
         return release({
