@@ -13,7 +13,7 @@ const withRuns = (...runs: Run[]) => ({
   latestRunUnstarted: false,
   draftWaitRunId: null,
   issueStatus: null as string | null,
-  suggestions: [],
+  suggestions: [], searches: [],
   runs,
 });
 

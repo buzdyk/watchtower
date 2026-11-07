@@ -45,6 +45,8 @@ import type {
   RunKind,
   RunStackService,
   RunStatus,
+  SearchSource,
+  SearchStatus,
   Severity,
   SightingStatus,
   SuggestionItem,
@@ -598,6 +600,30 @@ export const checks = pgTable(
     index("checks_check_run_idx").on(t.checkRunId),
     uniqueIndex("checks_tool_call_idx").on(t.toolCallId),
   ],
+);
+
+// A search of the web by a run (search_web). No column holds the text of a page.
+export const searches = pgTable(
+  "searches",
+  {
+    seq,
+    id: text("id").primaryKey(),
+    watchId: text("watch_id")
+      .notNull()
+      .references(() => watches.id),
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id),
+    question: text("question").notNull(),
+    status: text("status").$type<SearchStatus>().notNull(),
+    summary: text("summary"),
+    sources: jsonb("sources").$type<SearchSource[]>().notNull(),
+    queries: jsonb("queries").$type<string[]>().notNull(),
+    fetched: jsonb("fetched").$type<string[]>().notNull(),
+    error: text("error"),
+    createdAt: timestamptz("created_at").notNull(),
+  },
+  (t) => [index("searches_watch_idx").on(t.watchId)],
 );
 
 // An issue list that the agent of a watch without an issue sent with suggest_issues.

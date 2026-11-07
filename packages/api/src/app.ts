@@ -22,6 +22,7 @@ import { replyRoundRoutes, replyRoutes } from "./routes/reply-rounds.ts";
 import { reviewRoutes } from "./routes/reviews.ts";
 import { runRoutes } from "./routes/runs.ts";
 import { runnerRoutes } from "./routes/runner.ts";
+import { searchRoutes } from "./routes/searches.ts";
 import { sightingRoutes } from "./routes/sightings.ts";
 import { wakeupRoutes } from "./routes/wakeups.ts";
 import { watchRoutes } from "./routes/watches.ts";
@@ -69,6 +70,7 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/extractions", extractionRoutes(db, { auto: extractionAuto }));
   app.route("/asks", askRoutes(db));
   app.route("/checks", checkRoutes(db));
+  app.route("/searches", searchRoutes(db));
   app.route("/sightings", sightingRoutes(db));
   app.route("/drafts", draftRoutes(db));
   app.route("/in-progress", inProgressRoutes(db));

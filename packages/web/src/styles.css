@@ -717,6 +717,12 @@ a {
   background: var(--danger-soft);
 }
 
+/* The findings of a search of the web: nobody checked them. */
+.badge-unchecked {
+  color: var(--warn-text);
+  background: var(--warn-soft);
+}
+
 /* A decision of the agent: muted, with a ring, so that it reads apart from answered. */
 .badge-auto-resolved {
   color: var(--muted);
@@ -1093,6 +1099,11 @@ button.link-button:disabled {
   margin: var(--space-2) 0 0;
   font-size: 0.875rem;
   color: var(--muted);
+}
+
+.search-sources,
+.search-fetched {
+  overflow-wrap: anywhere;
 }
 
 .run-links {

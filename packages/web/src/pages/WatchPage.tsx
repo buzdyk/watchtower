@@ -40,6 +40,7 @@ import { ActivityList } from "./Activity.tsx";
 import { DraftPanel, loadDraft } from "./Draft.tsx";
 import { AskList } from "./Asks.tsx";
 import { CheckList } from "./Checks.tsx";
+import { SearchList } from "./Searches.tsx";
 import { ExtractionList, fixesHere, unfiledCount } from "./Extractions.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { RepliesPanel } from "./Replies.tsx";
@@ -63,7 +64,8 @@ type SubagentGroup = { kind: "subagent"; subagent: MessageSubagent; messages: Me
 
 // One watch in tabs. Messages: the prompts of its runs, the messages of the user and of the agent,
 // its questions and the issue lists of the agent, newest first, below the message box. A done watch and an ops watch have no message box. Extractions: the work
-// without a ticket that its agents recorded. Asks: the actions that its agents left to the user. Activity: the tool calls and the subagents of its runs, newest
+// without a ticket that its agents recorded. Asks: the actions that its agents left to the user. Searches: the searches
+// of the web of its runs, only on a watch with searches. Activity: the tool calls and the subagents of its runs, newest
 // first. Draft: the spec drafts of the epic of its issue;
 // a watch without an issue has no draft. Actions: the controls of the watch. The key makes a new chat for each watch.
 export function WatchPage() {
@@ -99,7 +101,7 @@ function RunRedirectTo({ runId }: { runId: string }) {
   );
 }
 
-type Tab = "chat" | "runs" | "extractions" | "asks" | "checks" | "activity" | "draft" | "actions";
+type Tab = "chat" | "runs" | "extractions" | "asks" | "checks" | "searches" | "activity" | "draft" | "actions";
 
 function WatchChat({ watchId }: { watchId: string }) {
   const client = useClient();
@@ -237,6 +239,8 @@ function WatchChat({ watchId }: { watchId: string }) {
           },
         ]
       : []),
+    // Only a watch with searches of the web has the tab. They come with the watch, so they fail with it.
+    ...(state.data?.watch.searches.length ? [{ key: "searches" as const, label: "Searches" }] : []),
     {
       key: "activity",
       label: (
@@ -474,6 +478,9 @@ function WatchChat({ watchId }: { watchId: string }) {
       <div id={`${id}-checks`} role="tabpanel" aria-labelledby={`${id}-checks-tab`} hidden={tab !== "checks"}>
         <LoadState state={checks} />
         {checks.data && <CheckList checks={checks.data} watchId={watchId} />}
+      </div>
+      <div id={`${id}-searches`} role="tabpanel" aria-labelledby={`${id}-searches-tab`} hidden={tab !== "searches"}>
+        {state.data && <SearchList searches={state.data.watch.searches} />}
       </div>
       <div id={`${id}-activity`} role="tabpanel" aria-labelledby={`${id}-activity-tab`} hidden={tab !== "activity"}>
         <LoadState state={activity} />

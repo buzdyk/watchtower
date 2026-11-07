@@ -269,6 +269,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       done: (askId: string) => call("POST", `/asks/${id(askId)}/done`, s.Ask),
       dismiss: (askId: string) => call("POST", `/asks/${id(askId)}/dismiss`, s.Ask),
     },
+    searches: {
+      // A search of the web on the watch of the run. 409 when the run ended.
+      record: (input: s.RecordSearch) => call("POST", "/searches", s.Search, input),
+    },
     checks: {
       // A waiting release check on the watch of the run (ADR 0024).
       record: (input: s.RecordCheck) => call("POST", "/checks", s.Check, input),
