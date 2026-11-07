@@ -41,7 +41,6 @@ export function createPublishCheck({
     const releases = await client.releases.unpublished();
     const ids = new Set(releases.map((r) => r.id));
     for (const id of lines.keys()) if (!ids.has(id)) lines.delete(id);
-    if (!releases.length) return;
     for (const r of releases) {
       if (stopped()) return;
       let line: string | null;

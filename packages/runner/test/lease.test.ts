@@ -566,6 +566,37 @@ describe("the runner lease", () => {
       await a.runner.stop();
     });
 
+    // After a lost lease, the other runner can publish the same release: A stops its publish check.
+    it("stops the publish check between two steps when another runner takes the lease during the GitHub release", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+      const { fake, client, lease } = fakeClient();
+      const pr = { number: 9, title: "PR 9", url: "https://github.com/buzdyk/watchtower/pull/9", issue: "WT-12" };
+      fake.releases.unpublished.mockResolvedValue([release({ id: "rel3", status: "done", sha: MAIN_SHA, number: 3, prs: [pr] })]);
+      const a = runnerOn(client, A, done, { pollMs: 30_000, publishCwd: "/cli" });
+      const created = deferred();
+      a.github.createRelease.mockImplementation(async ({ tag }) => {
+        await created.promise;
+        return `https://github.com/buzdyk/watchtower/releases/tag/${tag}`;
+      });
+      const stop = new AbortController();
+      const serving = a.runner.serve(stop.signal);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(a.github.createRelease).toHaveBeenCalledOnce();
+      // B takes the lease: the next renew of A does not hold it.
+      lease.holder = { ...B, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+      await vi.advanceTimersByTimeAsync(LEASE_RENEW_MS);
+      expect(a.logs).toContain("lease: the runner with pid 202 took the runner lease. This runner stops.");
+      created.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(a.linear.comments).not.toHaveBeenCalled();
+      expect(a.linear.comment).not.toHaveBeenCalled();
+      expect(fake.releases.publish).not.toHaveBeenCalled();
+      stop.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      await serving;
+      await a.runner.stop();
+    });
+
     // A jump of the wall clock is not time without a renew: the deadline runs on the monotonic clock.
     it("keeps the turns in progress when the wall clock jumps forward in a held renew", async () => {
       const s = await servingTurn();
