@@ -21,9 +21,9 @@ in a file of a target repo that an agent quotes in a message, or a token in the 
 
 ## Decision
 
-The runner sends to Jev the issue text, the extraction text, the watch messages, the paths of
-the branch files, and the URL and the text of each page that a search fetched as is, apart from one
-filter. Jev is hosted and can keep this text. The page text comes from the public web. It can hold a
+The runner sends this text to Jev as is, apart from one filter: the issue text, the extraction
+text, the watch messages, the paths of the branch files, and the URL and the text of each page
+that a search fetched. Jev is hosted and can keep this text. The page text comes from the public web. It can hold a
 secret that a page leaks, and the filter takes out the formats that it knows. The store does not
 keep the page text: the search gets only the model, the highest score and the flagged URLs. The runner
 sends no file and no diff to Jev. A watch message can quote a part of a file. That text goes to
