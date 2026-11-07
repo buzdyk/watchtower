@@ -44,8 +44,10 @@ The record of a release is a row in a `releases` table in the api. The row has:
 - the run;
 - the status: `running`, `done` or `failed`;
 - the SHA of HEAD at `op_finish`, and the previous SHA;
-- the failed step: the step that did not exit 0, `op_health` when the health is not healthy, or
-  null when `op_execute` did not run;
+- the failed step of a failed release: the step that did not exit 0, `op_health` when the health is
+  not healthy, `op_finish` when the turn ended without `op_finish` after the steps and the health,
+  or `op_execute` when a restart of the supervisor lost the result of the steps. It is null only
+  when `op_execute` did not run;
 - the PRs;
 - the start time and the end time.
 
@@ -55,7 +57,9 @@ of the newest `done` release. It is null for the first release.
 The PRs of a release are the merge commits `Merge pull request #N from …` in
 `git log --first-parent <previous SHA>..HEAD`. Each PR has its number, its title and its URL, and
 the issue of the watch that has its PR URL. When the previous SHA is null, the release has no PRs.
-The supervisor reports the release to the api once, at `op_finish`.
+The supervisor reports the release to the api once, at `op_finish`. A turn that ends without
+`op_finish` also reports the release once, as `failed`. When a release run ends with no report, the
+api sets the release `failed`, with no SHA and no failed step.
 
 A failed release stays where it stopped. The run is `failed`. The release is `failed` with the
 failed step and the SHA of HEAD at `op_finish`. The checkout stays as it is. Nothing rolls back. The user reads
@@ -86,7 +90,7 @@ Rejected:
   for a pull.
 - A supervisor restart in the middle of a release resumes the run as for each ops run. After a
   restart that comes after `op_execute`, the result of the steps is lost, and the release ends
-  `failed`.
+  `failed` with the failed step `op_execute`.
 - A tag, a GitHub release and a Linear record of a release need a new ADR.
 
 ## Related

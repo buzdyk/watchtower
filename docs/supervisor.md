@@ -76,10 +76,15 @@ The supervisor picks the follow-up with the rules of [the follow-up of a pull](#
 
 - `status`: the status of `op_finish`.
 - `sha`: the sha of HEAD at `op_finish`, also for a failed release.
-- `failedStep`: the step that did not exit 0, or `op_health` when the health was not healthy. Null for a done release, and when no step ran in this process: a blocker, the answer `stop`, or a restart of the supervisor during the steps.
-- `prs`: the commits `Merge pull request #N from …` of `git log --first-parent <prevSha>..HEAD`, with the number, the title (the first line of the commit body) and the URL on the GitHub repo of `origin`. Empty for the first release (`prevSha` is null). The runner merges with `gh pr merge --merge`, so no PR lands as a squash commit. When git cannot read the list, it is empty, and the summary says why.
+- `failedStep`: null for a done release. For a failed release:
+  - the step that did not exit 0;
+  - `op_health`: each step exited 0, and the health was not healthy;
+  - `op_finish`: each step exited 0, the health was healthy or `op_health` did not read it, and the turn ended with no `op_finish`;
+  - `op_execute`: a restart of the supervisor after `op_execute` lost the result of the steps;
+  - null only when `op_execute` did not run: a blocker, or the answer `stop`.
+- `prs`: the commits `Merge pull request #N from …` of `git log --first-parent <prevSha>..HEAD`, with the number, the title (the first line of the commit body) and the URL on the GitHub repo of `origin`. Empty for the first release (`prevSha` is null). A squash commit does not count as a PR. The runner merges with `gh pr merge --merge`. When git cannot read the list, it is empty, and the summary says why.
 
-The report goes out once: at `op_finish`, or when the turn ends with no `op_finish`. In the second case the run fails, and the report is `failed`, with the same rule for `failedStep`. A restart of the supervisor in the middle of a release resumes the run as for each ops run. The steps do not run again, and the report goes out at the end of the new turn.
+The report goes out once: at `op_finish`, or when the turn ends with no `op_finish`. In the second case the run fails, and the report is `failed`, with the same rule for `failedStep`. When `op_execute` still runs at the end of the turn, the report waits for the result of the steps. When a release run ends with no report, the api sets the release `failed`, with no sha and no failed step. A restart of the supervisor in the middle of a release resumes the run as for each ops run. The steps do not run again, and the report goes out at the end of the new turn.
 
 A report that fails does not hold the end of the run. The summary then says "The supervisor could not record the release: <error>.", and `.data/supervisor.log` has the error. The api answers 409 when the release has its report already, for example after a retry of a write that landed. The supervisor does not count a 409 as a failure. When the supervisor cannot read the sha of HEAD, it sends no report, and the summary says that the release stays running.
 
