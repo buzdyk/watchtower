@@ -2,8 +2,7 @@ import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { OpsAction, type OpsFollowUp, type RunStackService } from "@watchtower/contract";
-import type { z } from "zod";
+import type { OpsAction, OpsFollowUp, ReleasePr, RunStackService } from "@watchtower/contract";
 import { MAKE_STATE } from "./run-env.ts";
 
 // The result of a command: its exit code, and its stdout and stderr in the order that they came.
@@ -17,26 +16,32 @@ export type Exec = (
   options: { cwd: string; env: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal; whole?: boolean },
 ) => Promise<ExecResult>;
 
-// The ops actions that this supervisor runs. release (ADR 0023) is not one yet: the supervisor fails a release run as
-// a run with no action.
-export const SupervisorAction = OpsAction.exclude(["release"]);
-export type SupervisorAction = z.infer<typeof SupervisorAction>;
+type Step = readonly [string, ...string[]];
 
-// The fixed command of each ops action (ADR 0017), as steps. A step runs only when the step before it exits 0, as
-// with && in a shell. No input of the agent or of a route goes into a step.
-export const OPS_COMMANDS: Record<SupervisorAction, readonly (readonly [string, ...string[]])[]> = {
+const PULL_STEPS: readonly Step[] = [
+  ["git", "fetch", "origin", "main"],
+  ["git", "merge", "--ff-only", "origin/main"],
+  ["make", "install"],
+];
+
+// The fixed command of each ops action (ADR 0017, ADR 0023), as steps. A step runs only when the step before it
+// exits 0, as with && in a shell. No input of the agent or of a route goes into a step. release: the steps of pull,
+// then the steps of the follow-up that pullFollowUp names for the files since the previous release, when it names one.
+export const OPS_COMMANDS: Record<OpsAction, readonly Step[]> = {
   runner: [["make", "runner"]],
-  pull: [
-    ["git", "fetch", "origin", "main"],
-    ["git", "merge", "--ff-only", "origin/main"],
-    ["make", "install"],
-  ],
+  pull: PULL_STEPS,
   up: [["make", "up"]],
+  release: PULL_STEPS,
 };
 
+const stepsText = (steps: readonly Step[]) => steps.map((step) => step.join(" ")).join(" && ");
+
 // The command of the action as one line, for the prompt and the messages.
-export function commandText(action: SupervisorAction): string {
-  return OPS_COMMANDS[action].map((step) => step.join(" ")).join(" && ");
+export function commandText(action: OpsAction): string {
+  const text = stepsText(OPS_COMMANDS[action]);
+  return action === "release"
+    ? `${text}, then ${stepsText(OPS_COMMANDS.up)} or ${stepsText(OPS_COMMANDS.runner)} when the files since the previous release name it as the follow-up`
+    : text;
 }
 
 // The services of the stack, as SERVICES of the Makefile.
@@ -61,10 +66,17 @@ export type ExecuteResult = {
   outputTail: string;
   // The step that failed, as one line. Null when each step exited 0.
   failedStep: string | null;
-  // pull: the files that the fast-forward changed. Empty for a fast-forward that was a no-op.
+  // pull: the files that the fast-forward changed. Empty for a fast-forward that was a no-op. release: the files
+  // that changed between the previous SHA and HEAD after the pull (ADR 0023). A release has none when the previous
+  // SHA is null, when git cannot read the diff, or when the merge failed.
   changedFiles?: string[];
-  // pull: true when the merge moved HEAD.
+  // pull and release: true when the merge moved HEAD.
   fastForwarded?: boolean;
+  // release: the previous SHA, the SHA of the newest done release. Null for the first release.
+  prevSha?: string | null;
+  // release: the follow-up of the files since the previous SHA, up when the files are not known, null for none. It
+  // ran when each step before it exited 0.
+  followUp?: OpsFollowUp | null;
 };
 
 export type OpsPort = ReturnType<typeof createOps>;
@@ -159,28 +171,72 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     }
   }
 
-  // Runs the fixed command of the action, step by step. Only pull reads git around its steps.
-  async function execute(action: SupervisorAction): Promise<ExecuteResult> {
-    const before = action === "pull" ? await git("rev-parse", "HEAD") : null;
+  // Runs the fixed command of the action, step by step. Only pull and release read git around their steps. A
+  // release runs the steps of the follow-up after the steps of the pull. prevSha: the previous SHA of a release.
+  async function execute(action: OpsAction, prevSha: string | null = null): Promise<ExecuteResult> {
+    const pulls = action === "pull" || action === "release";
+    const before = pulls ? await git("rev-parse", "HEAD") : null;
     let output = "";
     let after: string | null = null;
-    for (const [file, ...args] of OPS_COMMANDS[action]) {
-      const step = [file, ...args].join(" ");
-      const result = await run(file, ...args);
-      output += `$ ${step}\n${result.output}`;
-      if (action === "pull" && step === "git merge --ff-only origin/main" && result.exitCode === 0) after = await git("rev-parse", "HEAD");
-      if (result.exitCode !== 0) return { exitCode: result.exitCode, outputTail: tail(output), failedStep: step, ...(await pulled()) };
+    let followUp: OpsFollowUp | null = null;
+    const steps = async (list: readonly Step[]): Promise<ExecResult & { step: string | null }> => {
+      for (const [file, ...args] of list) {
+        const step = [file, ...args].join(" ");
+        const result = await run(file, ...args);
+        output += `$ ${step}\n${result.output}`;
+        if (pulls && step === "git merge --ff-only origin/main" && result.exitCode === 0) after = await git("rev-parse", "HEAD");
+        if (result.exitCode !== 0) return { ...result, step };
+      }
+      return { exitCode: 0, output: "", step: null };
+    };
+    let end = await steps(OPS_COMMANDS[action]);
+    const facts = await pulled();
+    const release = action === "release" ? await sinceRelease() : {};
+    if (action === "release" && end.exitCode === 0) {
+      // No files: the previous SHA is null, or git cannot read the diff. Then up, which also restarts the runner.
+      followUp = release.changedFiles ? pullFollowUp(release.changedFiles) : "up";
+      if (followUp) end = await steps(OPS_COMMANDS[followUp]);
     }
-    return { exitCode: 0, outputTail: tail(output), failedStep: null, ...(await pulled()) };
+    return {
+      exitCode: end.exitCode,
+      outputTail: tail(output),
+      failedStep: end.step,
+      // A release keeps the fast-forward facts only for fastForwarded: its files are the files since prevSha.
+      ...(action === "release" ? { fastForwarded: facts.fastForwarded, ...release, prevSha, followUp } : facts),
+    };
 
     async function pulled(): Promise<Pick<ExecuteResult, "changedFiles" | "fastForwarded">> {
       if (before === null || after === null) return before === null ? {} : { changedFiles: [], fastForwarded: false };
       const changedFiles = before === after ? [] : lines(await git("diff", "--name-only", before, after));
       return { changedFiles, fastForwarded: before !== after };
     }
+
+    // The files between the previous SHA and HEAD after the pull (ADR 0023), also when the fast-forward was a
+    // no-op. None when the merge failed, or when the previous SHA is null. An error of git goes in the output.
+    async function sinceRelease(): Promise<Pick<ExecuteResult, "changedFiles">> {
+      if (after === null || prevSha === null) return {};
+      const result = await run("git", "diff", "--name-only", prevSha, "HEAD");
+      if (result.exitCode === 0) return { changedFiles: lines(result.output) };
+      output += `$ git diff --name-only ${prevSha} HEAD\n${result.output}git exited with ${result.exitCode}, so the follow-up is up.\n`;
+      return {};
+    }
   }
 
-  return { fetch, checkout, services, runnerPid, runnerLogTail, execute };
+  // The full sha of HEAD.
+  async function head(): Promise<string> {
+    return git("rev-parse", "HEAD");
+  }
+
+  // The PRs that the first-parent history from prevSha to HEAD merged (ADR 0023), oldest first. The URL is on
+  // the GitHub repo of origin.
+  async function mergedPrs(prevSha: string): Promise<Omit<ReleasePr, "issue">[]> {
+    const repo = githubRepo(await git("remote", "get-url", "origin"));
+    if (!repo) throw new Error("the origin of the checkout is not a GitHub repo");
+    const log = await gitRaw("log", "--first-parent", "--reverse", "--format=%s%x1f%b%x1e", `${prevSha}..HEAD`);
+    return parseMergedPrs(log, repo);
+  }
+
+  return { fetch, checkout, services, runnerPid, runnerLogTail, execute, head, mergedPrs };
 }
 
 // The follow-up of a pull from the files that it changed (ADR 0017). A change to the image or the
@@ -203,6 +259,29 @@ export function pullFollowUp(files: string[]): OpsFollowUp | null {
 // effect only after make supervisor.
 export function changesSupervisor(files: string[]): boolean {
   return files.some((f) => f.startsWith("packages/runner/src/") || f.startsWith("packages/contract/"));
+}
+
+// The subject of a merge commit of a GitHub PR. A squash commit does not count as a PR. The runner merges with
+// gh pr merge --merge.
+const MERGE_SUBJECT = /^Merge pull request #(\d+) from \S/;
+
+// The PRs of the output of git log --format=%s%x1f%b%x1e. The title of a PR is the first line of the body of its
+// merge commit: GitHub writes it there.
+export function parseMergedPrs(log: string, repo: string): Omit<ReleasePr, "issue">[] {
+  return log.split("\x1e").flatMap((entry) => {
+    const [subject = "", body = ""] = entry.replace(/^\n+/, "").split("\x1f");
+    const match = MERGE_SUBJECT.exec(subject.trim());
+    if (!match) return [];
+    const number = Number(match[1]);
+    const title = body.split("\n").map((l) => l.trim()).find((l) => l !== "") ?? "";
+    return [{ number, title, url: `https://github.com/${repo}/pull/${number}` }];
+  });
+}
+
+// owner/name of a GitHub remote URL (https, ssh or scp form), or null.
+export function githubRepo(url: string): string | null {
+  const match = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(url.trim());
+  return match ? `${match[1]}/${match[2]}` : null;
 }
 
 // The services of docker compose ps --format json: a JSON array, or one JSON object for each line.

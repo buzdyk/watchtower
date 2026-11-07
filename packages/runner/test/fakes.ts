@@ -45,7 +45,7 @@ import type {
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
-import { CreateActivity, CreateReplyRound, FinishReplyRound, PostedReply, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { CreateActivity, CreateReplyRound, FinishReplyRound, PostedReply, PutRelease, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { vi } from "vitest";
 import type {
   CreateIssueInput,
@@ -440,6 +440,21 @@ export function draftDoc(over: Partial<DraftDoc> = {}): DraftDoc {
   };
 }
 
+export function release(over: Partial<Release> = {}): Release {
+  return {
+    id: "rel1",
+    runId: "ops1",
+    status: "running",
+    sha: null,
+    prevSha: null,
+    failedStep: null,
+    prs: [],
+    startedAt: "2026-10-28T10:00:00.000Z",
+    finishedAt: null,
+    ...over,
+  };
+}
+
 export function fakeClient() {
   // The runner lease, as the API keeps it, on the clock of the test process. Two runners on one fake share it.
   const lease = { holder: null as RunnerLease | null };
@@ -675,6 +690,16 @@ export function fakeClient() {
         answer: extractionHintAnswer(input.probabilities),
         createdAt: now,
       })),
+    },
+    // The release of the ops run ops1, running, the first release by default.
+    releases: {
+      list: vi.fn(async (): Promise<Release[]> => [release()]),
+      get: vi.fn(async (id: string) => release({ id })),
+      // The rule of the API: the input parses, and the issue of each PR is null.
+      finish: vi.fn(async (runId: string, input: PutRelease): Promise<Release> => {
+        const f = PutRelease.parse(input);
+        return release({ runId, ...f, prs: f.prs.map((pr) => ({ ...pr, issue: null })), finishedAt: now });
+      }),
     },
     replyRounds: {
       send: vi.fn(async (id: string): Promise<ReplyRound> => replyRound({ id, status: "sending" })),

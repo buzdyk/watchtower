@@ -4,24 +4,29 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
-import { commandEnv, FETCH_TIMEOUT_MS, KILL_GRACE_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, pullFollowUp, spawnExec, SupervisorAction } from "../src/ops.ts";
+import { commandEnv, FETCH_TIMEOUT_MS, githubRepo, KILL_GRACE_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, parseMergedPrs, pullFollowUp, spawnExec } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
-import { message, question, run, serveRuns } from "./fakes.ts";
-import { callTool, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
+import { message, question, release, run, serveRuns } from "./fakes.ts";
+import { callTool, type ExecState, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
 
 const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
 const answered = (optionKey: string, runId = "ops1") =>
   question({ id: `q-${optionKey}`, runId, status: "answered", answer: { optionKey, text: null, answeredBy: "greg", answeredAt: "2026-10-28T10:00:00.000Z" } });
 // The command lines of an action, as the fake exec records them.
-const commandLines = (action: SupervisorAction) => OPS_COMMANDS[action].map((s) => s.join(" "));
-// The fetch that op_check and op_execute of a pull run before they read the checkout. runner and up fetch nothing.
+const commandLines = (action: OpsAction) => OPS_COMMANDS[action].map((s) => s.join(" "));
+// The command lines that op_execute runs with the fake client: the release of the fake is the first release, so it
+// runs make up after the pull.
+const executeLines = (action: OpsAction) => [...commandLines(action), ...(action === "release" ? ["make up"] : [])];
+// The fetch that op_check and op_execute of a pull and a release run before they read the checkout. runner and up
+// fetch nothing.
 const FETCH = "git fetch origin main";
-const fetches = (action: SupervisorAction) => (action === "pull" ? [FETCH] : []);
+const fetches = (action: OpsAction) => (action === "pull" || action === "release" ? [FETCH] : []);
 
 describe("the ops tools", () => {
   it("are only op_check, op_execute, op_health, ask_question and op_finish", async () => {
-    for (const action of SupervisorAction.options) {
+    for (const action of OpsAction.options) {
       const { tools } = await opsSetup(action);
       expect(tools.tools.map((t) => t.name)).toEqual([OP_CHECK, OP_EXECUTE, OP_HEALTH, ASK_QUESTION, OP_FINISH]);
       expect([...OPS_TOOLS]).toEqual([OP_CHECK, OP_EXECUTE, OP_HEALTH, ASK_QUESTION, OP_FINISH]);
@@ -30,7 +35,7 @@ describe("the ops tools", () => {
 
   // Each tool runs only reads, and op_execute runs only the fixed command of the action of the run.
   it("run only the command of the action of the run", async () => {
-    for (const action of SupervisorAction.options) {
+    for (const action of OpsAction.options) {
       const { call, exec } = await opsSetup(action);
       await call(OP_CHECK);
       await call(OP_HEALTH);
@@ -38,7 +43,7 @@ describe("the ops tools", () => {
       expect((await call(OP_EXECUTE)).error, action).toBe(false);
       await call(OP_HEALTH);
       await call(OP_FINISH, { status: "failed", summary: "Test." });
-      expect(exec.lines().filter((l) => !isRead(l)), action).toEqual([...fetches(action), ...fetches(action), ...commandLines(action)]);
+      expect(exec.lines().filter((l) => !isRead(l)), action).toEqual([...fetches(action), ...fetches(action), ...executeLines(action)]);
     }
   });
 
@@ -432,14 +437,367 @@ describe("a pull that changes the supervisor", () => {
   });
 });
 
+describe("a release", () => {
+  const PULL = ["git fetch origin main", "git merge --ff-only origin/main", "make install"];
+  const HEAD = "b".repeat(40);
+  const PREV = "c".repeat(40);
+  // The log of git log --first-parent --reverse --format=%s%x1f%b%x1e: two PR merges and a direct commit.
+  const LOG = [
+    "Merge pull request #281 from buzdyk/buzdykgregory/wt-616-x\x1fRunner: send the replies\n\x1e",
+    "\ndocs: fix a typo\x1f\x1e",
+    "\nMerge pull request #282 from buzdyk/buzdykgregory/wt-617-y\x1f\nSend the replies from the web app\n\nMore text.\n\x1e\n",
+  ].join("");
+  // The diff of the files since the previous release, as the release runs it.
+  const SINCE = `git diff --name-only ${PREV} HEAD`;
+
+  // A release with the previous SHA PREV: the files of PREV..HEAD after the pull are files. The fast-forward
+  // changes other files, so that a test that passes shows that the follow-up comes from the files since PREV.
+  async function since(files: string[], over: Partial<ExecState> = {}) {
+    const head = over.behind === 0 ? "a".repeat(40) : HEAD;
+    const s = await opsSetup("release", { files: ["docs/x.md"], diffs: { [`${PREV}..${head}`]: files }, ...over });
+    s.fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: PREV }), release({ prevSha: PREV })]);
+    return s;
+  }
+
+  // The steps of the release, in the order that they run: always the pull, then the follow-up of the files since
+  // the previous release.
+  for (const [files, followUp] of [
+    [["packages/api/src/app.ts"], null],
+    [["pnpm-lock.yaml", "packages/runner/src/ops.ts"], "up"],
+    [["packages/runner/src/ops.ts"], "runner"],
+  ] as const) {
+    it(`runs the pull, then ${followUp ? `make ${followUp}` : "no follow-up"} for ${files.join(", ")} since the previous release`, async () => {
+      const { call, exec } = await since([...files]);
+      const res = await call(OP_EXECUTE);
+      expect(res.error).toBe(false);
+      expect(res.json).toMatchObject({ exitCode: 0, failedStep: null, fastForwarded: true, prevSha: PREV, changedFiles: [...files], followUp });
+      expect(exec.lines()).toContain(SINCE);
+      expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...PULL, ...(followUp ? [`make ${followUp}`] : [])]);
+    });
+  }
+
+  it("runs make up in the first release (prevSha null), whatever the files", async () => {
+    const { call, exec, tools } = await opsSetup("release", { files: ["packages/api/src/app.ts"] });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, prevSha: null, followUp: "up" });
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...PULL, "make up"]);
+    await call(OP_HEALTH);
+    await call(OP_FINISH, { status: "done", summary: "Released." });
+    expect(tools.finished()!.summary).toContain("This is the first release: there is no previous SHA, so the follow-up is up.");
+    // The files since the previous release are not known, so the supervisor can have changed.
+    expect(tools.finished()!.summary).toContain("Run `make supervisor` to load the new supervisor.");
+  });
+
+  it("runs make up when the fast-forward is a no-op and the files since the previous release change pnpm-lock.yaml", async () => {
+    const { call, exec, tools } = await since(["pnpm-lock.yaml"], { behind: 0 });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, fastForwarded: false, followUp: "up" });
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...PULL, "make up"]);
+    await call(OP_HEALTH);
+    await call(OP_FINISH, { status: "done", summary: "Released." });
+    expect(tools.finished()!.summary).toContain("1 files changed since the previous release at cccccccccccc.");
+    expect(tools.finished()!.summary).not.toContain("make supervisor");
+  });
+
+  for (const file of ["packages/runner/src/ops.ts", "packages/contract/src/schemas.ts"]) {
+    it(`runs make runner and says to run make supervisor when the files since the previous release change ${file}, also after a no-op fast-forward`, async () => {
+      const { call, exec, tools, lease, clock } = await since([file], { behind: 0 });
+      expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, fastForwarded: false, followUp: "runner" });
+      expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...PULL, "make runner"]);
+      lease.holder = { runner: "1b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a02", pid: 11, expiresAt: new Date(clock.at + 60_000).toISOString() };
+      await call(OP_HEALTH);
+      await call(OP_FINISH, { status: "done", summary: "Released." });
+      expect(tools.finished()!.summary).toContain("The files since the previous release change the supervisor. Run `make supervisor` to load the new supervisor.");
+    });
+  }
+
+  it("runs make up, and says to run make supervisor, when git cannot read the files since the previous release", async () => {
+    const { call, exec, fake, tools } = await opsSetup("release");
+    fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+    const res = await call(OP_EXECUTE);
+    expect(res.json).toMatchObject({ exitCode: 0, followUp: "up" });
+    expect(res.json.changedFiles).toBeUndefined();
+    expect(res.json.outputTail).toContain(`git diff --name-only ${PREV} HEAD`);
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...PULL, "make up"]);
+    await call(OP_HEALTH);
+    await call(OP_FINISH, { status: "done", summary: "Released." });
+    expect(tools.finished()!.summary).toContain("git cannot read the files since cccccccccccc, so the follow-up is up.");
+    expect(tools.finished()!.summary).toContain("The files since the previous release are not known. Run `make supervisor` to load the new supervisor.");
+  });
+
+  it("refuses when the api has no release of the run or cannot give it, and runs nothing", async () => {
+    for (const [answer, reason] of [
+      [async () => [release({ runId: "other" })], "The api has no release of this run."],
+      [async () => Promise.reject(new Error("400 bad")), "The supervisor cannot read the release of the run: 400 bad."],
+    ] as const) {
+      const { call, fake, exec, tools } = await opsSetup("release");
+      fake.releases.list.mockImplementation(answer);
+      const res = await call(OP_EXECUTE);
+      expect(res).toMatchObject({ error: true, text: `The release does not run. ${reason} Nothing ran.` });
+      expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH]);
+      expect(fake.runs.addMessage).not.toHaveBeenCalled();
+      await call(OP_FINISH, { status: "failed", summary: "The release cannot run." });
+      expect(tools.finished()!.summary).toContain(`The release did not run. ${reason}`);
+    }
+  });
+
+  it("runs no follow-up when make install fails", async () => {
+    const { call, exec } = await opsSetup("release", { files: ["pnpm-lock.yaml"], fail: { "make install": { exitCode: 1, output: "ERR\n" } } });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 1, failedStep: "make install", followUp: null });
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...PULL]);
+  });
+
+  it(`refuses while runs are running and no answer of this run is ${GO_ON}, and runs on ${GO_ON}`, async () => {
+    const { call, fake, exec } = await opsSetup("release");
+    fake.runs.list.mockResolvedValue(running);
+    for (const answers of [[], [answered(STOP)], [answered(GO_ON, "other")]]) {
+      fake.questions.list.mockResolvedValue(answers);
+      const res = await call(OP_EXECUTE);
+      expect(res.error).toBe(true);
+      expect(res.text).toContain("these runs are running: dev1 (implementation, WT-7)");
+      expect(res.text).toContain("Nothing ran.");
+    }
+    expect(exec.lines().filter((l) => !isRead(l) && l !== FETCH)).toEqual([]);
+    expect(fake.runs.addMessage).not.toHaveBeenCalled();
+    fake.questions.list.mockResolvedValue([answered(GO_ON)]);
+    expect((await call(OP_EXECUTE)).error).toBe(false);
+    expect(exec.lines().filter((l) => !isRead(l) && l !== FETCH)).toEqual([...PULL.slice(1), "make up"]);
+  });
+
+  it("refuses on another branch, with changes to tracked files, or ahead of origin/main, and runs nothing", async () => {
+    const cases: [Partial<ExecState>, string][] = [
+      [{ branch: "feature" }, "The checkout is on feature, not on main."],
+      [{ changed: ["Makefile"] }, "The checkout has changes to tracked files: Makefile."],
+      [{ ahead: 1 }, "The checkout has 1 commits that origin/main does not have."],
+    ];
+    for (const [over, reason] of cases) {
+      const { call, fake, exec, tools } = await opsSetup("release", over);
+      expect((await call(OP_CHECK)).json.pullBlockers).toEqual([reason]);
+      const res = await call(OP_EXECUTE);
+      expect(res).toMatchObject({ error: true, text: `The release does not run. ${reason} Nothing ran.` });
+      expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, FETCH]);
+      expect(fake.runs.addMessage).not.toHaveBeenCalled();
+      await call(OP_FINISH, { status: "failed", summary: "The release cannot run." });
+      expect(tools.finished()!.summary).toContain(`The release did not run. ${reason}`);
+      expect(tools.finished()!.release).toEqual({ status: "failed", sha: "a".repeat(40), failedStep: null, prs: [] });
+    }
+  });
+
+  it("is done when each step exits 0 and op_health is healthy, and the first release has no PRs", async () => {
+    const { call, exec, tools } = await opsSetup("release", { files: ["pnpm-lock.yaml"], log: LOG });
+    await call(OP_EXECUTE);
+    expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true, problem: null });
+    expect((await call(OP_FINISH, { status: "done", summary: "Released." })).error).toBe(false);
+    const finished = tools.finished()!;
+    expect(finished).toMatchObject({ status: "done", followUp: null, release: { status: "done", sha: HEAD, failedStep: null, prs: [] } });
+    expect(finished.summary).toContain("The release ran up, the follow-up of these files.");
+    expect(finished.summary).toContain(`The release is at ${HEAD} with no PRs.`);
+    // prevSha is null: no git log.
+    expect(exec.lines().some((l) => l.startsWith("git log"))).toBe(false);
+  });
+
+  it("lists the PR merges of git log --first-parent prevSha..HEAD, with number, title and URL", async () => {
+    const { call, fake, exec, tools } = await since([], { log: LOG });
+    await call(OP_EXECUTE);
+    // op_finish takes prevSha from the read of op_execute.
+    expect(fake.releases.list).toHaveBeenCalledTimes(1);
+    await call(OP_HEALTH);
+    await call(OP_FINISH, { status: "done", summary: "Released." });
+    expect(exec.lines()).toContain(`git log --first-parent --reverse --format=%s%x1f%b%x1e ${PREV}..HEAD`);
+    expect(tools.finished()!.release!.prs).toEqual([
+      { number: 281, title: "Runner: send the replies", url: "https://github.com/buzdyk/watchtower/pull/281" },
+      { number: 282, title: "Send the replies from the web app", url: "https://github.com/buzdyk/watchtower/pull/282" },
+    ]);
+    expect(tools.finished()!.summary).toContain(`The release is at ${HEAD} with 2 PRs: #281, #282.`);
+  });
+
+  it("has no report, and says that the release cannot be recorded, when op_finish cannot read the sha of HEAD", async () => {
+    const { call, tools } = await opsSetup("release", { branch: "feature", fail: { "git rev-parse HEAD": { exitCode: 128, output: "fatal: broken\n" } } });
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "failed", summary: "The release cannot run." });
+    expect(tools.finished()!.release).toBeNull();
+    expect(tools.finished()!.summary).toContain("The supervisor cannot record the release: it cannot read the sha of HEAD: git rev-parse HEAD exited with 128: fatal: broken. The api ends the release failed, with no sha and no failed step.");
+  });
+
+  it("lists the PRs of a failed release too, and gives an empty list with the reason when git cannot read them", async () => {
+    const { call, fake, tools } = await opsSetup("release", { log: LOG, fail: { [`git log --first-parent --reverse --format=%s%x1f%b%x1e ${PREV}..HEAD`]: { exitCode: 128, output: "fatal: bad revision\n" } } });
+    fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+    await call(OP_EXECUTE);
+    await call(OP_HEALTH);
+    await call(OP_FINISH, { status: "done", summary: "Released." });
+    expect(tools.finished()!.release!.prs).toEqual([]);
+    expect(tools.finished()!.summary).toContain("The release has no PR list: git cannot read the PRs since cccccccccccc");
+  });
+
+  it("gives an empty PR list with the reason when op_execute did not run and the api cannot give the release of the run", async () => {
+    const { call, fake, tools } = await opsSetup("release", { branch: "feature" });
+    fake.releases.list.mockRejectedValue(new Error("400 bad"));
+    await call(OP_EXECUTE);
+    expect((await call(OP_FINISH, { status: "failed", summary: "The release cannot run." })).error).toBe(false);
+    expect(tools.finished()!.release).toMatchObject({ status: "failed", prs: [] });
+    expect(tools.finished()!.summary).toContain("The release has no PR list: the supervisor cannot read the release of the run: 400 bad.");
+  });
+
+  it("a failed release names no follow-up and says to start a release again", async () => {
+    const services = HEALTHY.map((x) => (x.name === "watchtower-api" ? { ...x, state: "exited", health: null } : x));
+    for (const over of [{ fail: { "make install": { exitCode: 1, output: "ERR\n" } } }, { services }]) {
+      const { call, tools } = await since(["pnpm-lock.yaml"], over);
+      await call(OP_EXECUTE);
+      await call(OP_HEALTH);
+      await call(OP_FINISH, { status: "failed", summary: "The release failed." });
+      expect(tools.finished()!.followUp).toBeNull();
+      expect(tools.finished()!.summary).toContain("After the fix, start a new release. It takes its follow-up and its PRs from the newest done release.");
+      expect(tools.finished()!.summary).not.toContain("Follow-up:");
+      expect(tools.finished()!.summary).not.toContain("run pull");
+    }
+  });
+
+  for (const [step, files] of [
+    ["make install", ["pnpm-lock.yaml"]],
+    ["make up", ["pnpm-lock.yaml"]],
+    ["make runner", ["packages/runner/src/ops.ts"]],
+  ] as const) {
+    it(`fails with failedStep ${step} and the sha of HEAD, and the checkout stays as it is`, async () => {
+      const { call, exec, tools } = await since([...files], { fail: { [step]: { exitCode: 2, output: `${step}: boom\n` } } });
+      await call(OP_EXECUTE);
+      await call(OP_HEALTH);
+      expect((await call(OP_FINISH, { status: "done", summary: "Released." })).error).toBe(true);
+      await call(OP_FINISH, { status: "failed", summary: `${step} failed.` });
+      const finished = tools.finished()!;
+      expect(finished.release).toEqual({ status: "failed", sha: HEAD, failedStep: step, prs: [] });
+      // A release names no follow-up (ADR 0023).
+      expect(finished.followUp).toBeNull();
+      expect(finished.summary).toContain(`\`${step}\` exited with 2.`);
+      expect(finished.summary).toContain("Nothing was reset or rolled back.");
+      expect(finished.summary).toContain(`The checkout stays at ${HEAD}. Nothing rolled back.`);
+      // No reset, no checkout, no stash: only the steps and the reads.
+      expect(exec.lines().filter((l) => !isRead(l)).every((l) => [FETCH, ...PULL, "make up", "make runner"].includes(l))).toBe(true);
+    });
+  }
+
+  it("fails with failedStep git merge when the fast-forward fails, and names no follow-up", async () => {
+    const { call, tools } = await opsSetup("release", { files: ["pnpm-lock.yaml"], fail: { "git merge --ff-only origin/main": { exitCode: 128, output: "fatal: Not possible to fast-forward\n" } } });
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "failed", summary: "The merge failed." });
+    expect(tools.finished()).toMatchObject({ followUp: null, release: { status: "failed", sha: "a".repeat(40), failedStep: "git merge --ff-only origin/main" } });
+    expect(tools.finished()!.summary).toContain("Nothing was reset, stashed or forced.");
+  });
+
+  it("fails with failedStep op_health when the stack is not healthy after the steps", async () => {
+    const services = HEALTHY.map((x) => (x.name === "watchtower-api" ? { ...x, state: "exited", health: null } : x));
+    const { call, clock, tools } = await opsSetup("release", { services });
+    await call(OP_EXECUTE);
+    const start = clock.at;
+    expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: false, problem: "watchtower-api is exited" });
+    expect(clock.at - start).toBeGreaterThanOrEqual(3 * 60_000);
+    expect((await call(OP_FINISH, { status: "done", summary: "Released." })).text).toBe("done needs a healthy op_health. watchtower-api is exited Use status failed.");
+    await call(OP_FINISH, { status: "failed", summary: "The api is down." });
+    expect(tools.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: "op_health", prs: [] });
+  });
+
+  it("refuses failed after each step exited 0 until op_health ran, and after a healthy op_health", async () => {
+    const services = HEALTHY.map((x) => (x.name === "watchtower-api" ? { ...x, state: "exited", health: null } : x));
+    const { call, exec, tools } = await opsSetup("release", { services });
+    await call(OP_EXECUTE);
+    expect(await call(OP_FINISH, { status: "failed", summary: "Failed." })).toMatchObject({
+      error: true,
+      text: "Each step exited 0. Call op_health before failed: a failed release after the steps needs a health that is not healthy.",
+    });
+    expect(tools.finished()).toBeNull();
+    await call(OP_HEALTH);
+    expect((await call(OP_FINISH, { status: "failed", summary: "The api is down." })).error).toBe(false);
+    expect(tools.finished()!.release).toMatchObject({ failedStep: "op_health" });
+    expect(exec.lines()).toContain("make up");
+  });
+
+  it("refuses failed after a healthy op_health, and says to finish done", async () => {
+    const { call, tools } = await opsSetup("release");
+    await call(OP_EXECUTE);
+    await call(OP_HEALTH);
+    expect(await call(OP_FINISH, { status: "failed", summary: "Failed." })).toMatchObject({
+      error: true,
+      text: "Each step exited 0 and op_health is healthy, so the release is done. Call op_finish with status done.",
+    });
+    expect((await call(OP_FINISH, { status: "done", summary: "Released." })).error).toBe(false);
+    expect(tools.finished()!.release).toMatchObject({ status: "done", failedStep: null });
+  });
+
+  it("after the follow-up runner, is healthy only with a new runner lease", async () => {
+    const { call, lease, clock, cwd } = await since(["packages/runner/src/ops.ts"]);
+    await mkdir(join(cwd, ".data"));
+    await writeFile(join(cwd, ".data", "runner.log"), "runner failed\n");
+    lease.holder = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 10, expiresAt: new Date(clock.at + 3_600_000).toISOString() };
+    await call(OP_EXECUTE);
+    const res = await call(OP_HEALTH);
+    expect(res.json).toMatchObject({ healthy: false, problem: "No new runner holds the runner lease." });
+    expect(res.json.runnerLogTail).toContain("runner failed");
+    lease.holder = { runner: "1b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a02", pid: 11, expiresAt: new Date(clock.at + 60_000).toISOString() };
+    expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true });
+  });
+
+  it("says in the summary to run make supervisor when the steps change packages/runner/src or packages/contract", async () => {
+    for (const [files, says] of [
+      [["packages/runner/src/supervisor.ts"], true],
+      [["packages/contract/src/schemas.ts"], true],
+      [["packages/runner/test/supervisor.test.ts", "packages/api/src/app.ts"], false],
+    ] as const) {
+      const { call, tools, lease, clock } = await since([...files]);
+      await call(OP_EXECUTE);
+      // The follow-up runner started a new runner.
+      lease.holder = { runner: "1b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a02", pid: 11, expiresAt: new Date(clock.at + 60_000).toISOString() };
+      await call(OP_HEALTH);
+      await call(OP_FINISH, { status: "done", summary: "Released." });
+      expect(tools.finished()!.summary.includes("Run `make supervisor` to load the new supervisor."), files.join(", ")).toBe(says);
+    }
+  });
+
+  it("after a restart, refuses op_execute in the new turn, and op_finish failed reports the sha of HEAD with failedStep op_execute", async () => {
+    const { call, fake, exec, make } = await opsSetup("release");
+    await call(OP_EXECUTE);
+    const note = fake.runs.addMessage.mock.calls[0]![1].text;
+    expect(note).toBe(executeNote("release"));
+    // The supervisor restarts: a new toolset of the same run finds the note.
+    fake.watches.messages.mockResolvedValue([message({ watchId: "wops", runId: "ops1", author: "agent", text: note })]);
+    const after = make();
+    const before = exec.lines().length;
+    expect((await callTool(after, OP_EXECUTE)).error).toBe(true);
+    expect(exec.lines().slice(before).filter((l) => !isRead(l))).toEqual([]);
+    // The steps have no result in the new toolset, so done is refused.
+    expect(await callTool(after, OP_FINISH, { status: "done", summary: "Released." })).toMatchObject({
+      error: true,
+      text: "done needs a result of op_execute in this turn. Call op_finish with status failed and the reason.",
+    });
+    expect(after.finished()).toBeNull();
+    await callTool(after, OP_FINISH, { status: "failed", summary: "The supervisor stopped during the release." });
+    // The restart lost the result of the steps: the failed step is op_execute, not null.
+    expect(after.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: "op_execute", prs: [] });
+  });
+});
+
+describe("parseMergedPrs and githubRepo", () => {
+  it("keeps only the subjects Merge pull request #N from …, with the first line of the body as the title", () => {
+    const log = "Merge pull request #7 from a/b\x1fTitle\n\x1e\nMerge branch 'main' into x\x1f\x1e\nFix (#8)\x1f\x1e\nMerge pull request #9 from a/c\x1f\x1e";
+    expect(parseMergedPrs(log, "o/r")).toEqual([
+      { number: 7, title: "Title", url: "https://github.com/o/r/pull/7" },
+      { number: 9, title: "", url: "https://github.com/o/r/pull/9" },
+    ]);
+  });
+
+  it("reads owner/name from https, ssh and scp remote URLs", () => {
+    expect(githubRepo("https://github.com/o/r.git")).toBe("o/r");
+    expect(githubRepo("https://x-access-token:t@github.com/o/r")).toBe("o/r");
+    expect(githubRepo("ssh://git@github.com/o/r.git")).toBe("o/r");
+    expect(githubRepo("git@github.com:o/r.git\n")).toBe("o/r");
+    expect(githubRepo("https://gitlab.com/o/r.git")).toBeNull();
+  });
+});
+
 describe("op_execute once", () => {
   it("refuses a second call in a run, and runs the command once", async () => {
-    for (const action of SupervisorAction.options) {
+    for (const action of OpsAction.options) {
       const { call, exec } = await opsSetup(action);
       expect((await call(OP_EXECUTE)).error).toBe(false);
       const second = await call(OP_EXECUTE);
       expect(second).toMatchObject({ error: true, text: "op_execute already ran in this run. It runs once. Nothing ran." });
-      expect(exec.lines().filter((l) => !isRead(l))).toEqual([...fetches(action), ...commandLines(action)]);
+      expect(exec.lines().filter((l) => !isRead(l))).toEqual([...fetches(action), ...executeLines(action)]);
     }
   });
 
