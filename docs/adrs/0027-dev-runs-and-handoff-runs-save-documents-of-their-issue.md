@@ -45,7 +45,9 @@ row: an issue is also In Review with a document of the issue and no PR.
   the run fails with an error that names the failed read.
 - A chat turn on a failed dev run that saves a document in that turn ends the run as above: done,
   with the issue in In Review, when the turn has no `open_pr` call, the run has no PR and the branch
-  has no work. Only a save that Linear accepted and the api recorded counts.
+  has no work. Only a save that Linear accepted and the api recorded counts. A document does not end a
+  failed run that has a PR: the run stays failed with its earlier error. When the turn fails the run
+  with a new error, the runner posts that error in the chat.
 
 Rejected: a separate run kind for document tasks. A dev run already has the issue, the worktree and
 the tools. Only the end check differs.
