@@ -1108,7 +1108,7 @@ export const ReleaseStatus = z.enum(["running", "done", "failed"]);
 // The tag of the GitHub release of a done release: "release-<number>" (ADR 0026).
 export const ReleaseTag = z.string().regex(/^release-[1-9]\d*$/, "not a release tag");
 
-// The URL of a GitHub release with a release tag. It has no user, query or fragment, as SetWatchPr.prUrl.
+// The URL of a GitHub release with a release tag. It has no user, query or fragment.
 export const GithubReleaseUrl = z
   .string()
   .regex(/^https:\/\/github\.com\/[^/\s?#]+\/[^/\s?#]+\/releases\/tag\/release-[1-9]\d*$/, "not a GitHub release URL");
