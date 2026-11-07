@@ -490,6 +490,8 @@ export function fakeClient() {
   // The postedAt of each reply, by reply ID, as the API stores it from replyRounds.posted and finish. stored(round)
   // gives the round with each stored postedAt.
   const postedAt = new Map<string, string>();
+  // The highest number of a done release, as the API keeps it.
+  let highest = 0;
   const stored = (round: ReplyRound): ReplyRound => ({
     ...round,
     replies: round.replies.map((reply) => ({ ...reply, postedAt: reply.postedAt ?? postedAt.get(reply.id) ?? null })),
@@ -719,10 +721,12 @@ export function fakeClient() {
     // at MAIN_SHA, for the release checks.
     releases: {
       list: vi.fn(async (): Promise<Release[]> => [release()]),
-      // The rule of the API: the input parses, and the issue of each PR is null.
+      // The rule of the API: the input parses, the issue of each PR is null, and a done release gets the highest
+      // number + 1. A failed release has no number.
       finish: vi.fn(async (runId: string, input: PutRelease): Promise<Release> => {
         const f = PutRelease.parse(input);
-        return release({ runId, ...f, prs: f.prs.map((pr) => ({ ...pr, issue: null })), finishedAt: now });
+        const number = f.status === "done" ? ++highest : null;
+        return release({ runId, ...f, prs: f.prs.map((pr) => ({ ...pr, issue: null })), finishedAt: now, number });
       }),
       get: vi.fn(async (id: string): Promise<Release> => ({
         id,
