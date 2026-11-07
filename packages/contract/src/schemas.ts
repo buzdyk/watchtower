@@ -1111,7 +1111,7 @@ export const ReleaseTag = z.string().regex(/^release-[1-9]\d*$/, "not a release 
 // The URL of a GitHub release with a release tag. It has no user, query or fragment, as SetWatchPr.prUrl.
 export const GithubReleaseUrl = z
   .string()
-  .regex(/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/releases\/tag\/release-[1-9]\d*$/, "not a GitHub release URL");
+  .regex(/^https:\/\/github\.com\/[^/\s?#]+\/[^/\s?#]+\/releases\/tag\/release-[1-9]\d*$/, "not a GitHub release URL");
 
 // The record of a release ops run (ADR 0023). POST /ops with release makes it with the run. The supervisor
 // reports its end once, with PUT /runs/:id/release.
@@ -1166,7 +1166,9 @@ export const ReleaseListQuery = z.object({ unpublished: z.literal("1").optional(
 // The body of PUT /releases/:id/publish: the publish check of the runner reports each step (ADR 0026). A null tag or
 // githubUrl keeps the stored value. The API adds commentedIssues to the stored list. done: each step succeeded, and
 // the API sets publishedAt and clears publishError. A done body has the tag and the GitHub URL. The tag and the
-// GitHub URL have the number of the release, else 409. Strict: any other field gives 400.
+// GitHub URL have the number of the release, else 409. On a published release, a retry with the same body gets the
+// stored release: done, no error, the stored tag and githubUrl, and each key of commentedIssues in the stored list.
+// Any other body on a published release gets 409. Strict: any other field gives 400.
 export const PutPublish = z
   .object({
     tag: ReleaseTag.nullable(),

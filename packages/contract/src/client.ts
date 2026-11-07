@@ -498,8 +498,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // when the run or the release already ended, unless the body is the same as the stored release.
       finish: (runId: string, input: s.PutRelease, options?: RequestOptions) =>
         call("PUT", `/runs/${id(runId)}/release`, s.Release, input, options),
-      // The publish check of the runner reports each step of the publish. 409 when the release is not done, or is
-      // already published.
+      // The publish check of the runner reports each step of the publish. A retry with the body of the stored
+      // publish gets the stored release. 409 when the release is not done; when it is already published and the body
+      // is not the same as the stored publish; and when the tag or the GitHub URL is not release-<number>.
       publish: (releaseId: string, input: s.PutPublish, options?: RequestOptions) =>
         call("PUT", `/releases/${id(releaseId)}/publish`, s.Release, input, options),
     },

@@ -577,6 +577,8 @@ describe("releases", () => {
         `${url}/`,
         "https://github.com/o/r/pull/3",
         "https://github.com/o/r/releases/tag/v1",
+        "https://github.com/o/r?x=/releases/tag/release-1",
+        "https://github.com/o/r#/releases/tag/release-1",
       ]) {
         expect(PutPublish.safeParse({ ...publish, githubUrl: bad }).success, bad).toBe(false);
         expect(Release.shape.githubUrl.safeParse(bad).success, bad).toBe(false);
