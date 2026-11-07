@@ -4672,7 +4672,9 @@ describe("watch documents", () => {
     const client = fakeClient({ getWatch: notFound, documents: notFound });
     renderApp(client, "/watches/w1");
     await waitFor(() => expect(client.watches.documents).toHaveBeenCalledWith("w1"));
-    const alerts = await screen.findAllByRole("alert");
+    await screen.findAllByRole("alert");
+    await act(async () => {});
+    const alerts = screen.getAllByRole("alert");
     expect(alerts).toHaveLength(1);
     expect(alerts[0]).toHaveTextContent("Could not load: watch not found");
   });
