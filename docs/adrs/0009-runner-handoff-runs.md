@@ -6,6 +6,8 @@
 
 [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md) lets the runner process merge a PR that passes the merge rule, with its own token. A handoff run still does not merge.
 
+[ADR 0027](0027-dev-runs-and-handoff-runs-save-documents-of-their-issue.md) renames `save_proof_document` to `save_issue_document`, gives it to dev runs too, and records each save in the api.
+
 Status: accepted
 Date: 2026-10-25
 
@@ -50,7 +52,7 @@ applies in a subagent.
   - `push_branch`: pushes the branch of the worktree to the PR branch. No force push.
   - `update_pr`: sets the body of the PR of the branch, and marks a draft PR ready for review.
   - `upload_proof`: uploads a file from the worktree as an attachment on the issue of the run.
-  - `save_proof_document`: creates or updates a document on the issue of the run.
+  - `save_issue_document`: creates or updates a document on the issue of the run.
 - The push gate of ADR 0007 stays as it is, for the main agent and for each subagent.
 - Nothing merges, closes or creates a PR from a handoff run. A person merges the PR after
   review.

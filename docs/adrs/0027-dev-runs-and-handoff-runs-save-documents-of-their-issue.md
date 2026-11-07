@@ -1,0 +1,60 @@
+# 0027. Dev runs and handoff runs save documents of their issue
+
+Status: accepted
+Date: 2026-11-07
+
+## Context
+
+[ADR 0007](0007-runner-implementation-runs-commit-and-push.md) gives a dev run no Linear write
+except through the `watchtower` tools, and a dev run ends done only with a PR or a hand back.
+[ADR 0009](0009-runner-handoff-runs.md) gives a handoff run `save_proof_document`, which creates or
+updates a document on the issue of the run. A dev run has no such tool.
+
+Some issues ask for a document and no change to the repo, for example a plan or a study (WT-388).
+A dev run cannot deliver such an issue: it has no tool that writes the document, and it fails with
+"The agent ended without a PR." when it opens no PR.
+
+The api records each Linear document that a run saves, in `run_documents` (WT-676).
+
+## Decision
+
+- `save_proof_document` becomes `save_issue_document({ title, content, id? })`. It returns the id
+  and the URL of the document.
+  - Without `id`, it creates a document on the issue of the run.
+  - With `id`, it replaces the title and the body of that document. Only a document of the issue of
+    the run changes. A document of another issue, of a project, or an unknown id gets a tool error,
+    and nothing changes in Linear.
+- A dev run and a handoff run have the tool. A merge run, an answer run, a scoping run, a check run
+  and a chat do not.
+- After each save in Linear, the runner records the document in the api, with the action
+  `created` or `updated`. When the record fails, the tool error names the id and the URL of the
+  document, so the agent calls the tool again with the `id`.
+- The push gate denies `mcp__linear__save_document` as before. In a dev run and a handoff run, the
+  deny reason names `save_issue_document`.
+- A dev run that ends with no `open_pr` call and no PR, and that has a document in the api, ends
+  done. The runner moves the issue to In Review. When the move fails, the runner logs it, and the
+  run stays done. No handoff run follows: the run has no PR.
+- A failed `open_pr` call in the turn still decides the end of the run. A document does not make
+  that run done.
+
+Rejected: a separate run kind for document tasks. A dev run already has the issue, the worktree and
+the tools. Only the end check differs.
+
+Rejected: a patch of a part of the document body. The agent sends the whole body, as with
+`save_proof_document`.
+
+## Consequences
+
+- A document task goes through the same flow as a code task: Todo, a dev run, In Review. The user
+  reads the document on the issue and moves the issue to Done.
+- The proof document of `/proof-pr` in a handoff run uses `save_issue_document`. The api also
+  records it.
+- A chat turn on a failed dev run that saves a document does not make the run done. The run needs a
+  PR or a hand back in that turn, as before.
+- A run cannot write a project document, and a dev run cannot call `upload_proof`.
+
+## Related
+
+- ADRs: [0003](0003-workflow-statuses.md), [0007](0007-runner-implementation-runs-commit-and-push.md),
+  [0009](0009-runner-handoff-runs.md), [0025](0025-answer-runs-draft-the-replies-of-a-review-round.md).
+- Bindings: [`runner-tools.md`](../agents/runner-tools.md).

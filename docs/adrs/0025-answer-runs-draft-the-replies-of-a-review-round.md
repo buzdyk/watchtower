@@ -34,7 +34,7 @@ reads, edits and sends a round from the watch.
   lists only the skills `answer-pr` and `grill-pr`.
 - The session of an answer run gets `GH_TOKEN`, as the session of a handoff run.
 - An answer run has no `open_pr`, `hand_back`, `push_branch`, `update_pr`, `upload_proof` or
-  `save_proof_document`. The issue keeps its status.
+  `save_issue_document`. The issue keeps its status.
 - An answer run does not push and does not post. The push gate denies `git push`, each gh command
   that does not read, and each `gh api` call that is not a GET, so also a GraphQL mutation. The
   deny reason says that the user sends the replies from the watch.
