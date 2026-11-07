@@ -1,9 +1,10 @@
 import type { Run, Watch } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
+import { existsSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Exec, ExecResult } from "../src/ops.ts";
 import { createRunner } from "../src/runner.ts";
 import {
@@ -19,9 +20,13 @@ import {
   type StackSweepPort,
 } from "../src/stacks.ts";
 import { createWorktrees, type ExecFn, worktreeName } from "../src/worktree.ts";
+import { CHECK_TIMEOUT_MS, TRASH, TRASH_TIMEOUT_MS } from "../src/worktree-removal.ts";
 import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, result, run, TEST_LEASE, watchWithRuns } from "./fakes.ts";
 
 const OK: ExecResult = { exitCode: 0, output: "" };
+const UNPUSHED = "git rev-list --count HEAD --not --remotes=origin";
+const TOP = "git rev-parse --show-toplevel --absolute-git-dir";
+const STATUS = "git status --porcelain --untracked-files=all --ignore-submodules=none";
 
 // The temp dirs of the test. Each test removes its dirs at its end.
 const temps: string[] = [];
@@ -53,13 +58,19 @@ function lsOf(repo: string, names: string[]) {
 }
 
 // A stand-in for the commands. It records each command with its cwd, env, timeout and whole. results gives the
-// result of a command line, ls the projects of docker compose ls.
-function fakeExec(results: Record<string, ExecResult> = {}, ls: unknown[] = []) {
+// result of a command line, ls the projects of docker compose ls. By default each worktree is clean and has no commit
+// that is not pushed, so the sweep removes it. on runs before the result of each command.
+function fakeExec(results: Record<string, ExecResult> = {}, ls: unknown[] = [], on: (line: string, cwd: string) => void = () => {}) {
   const calls: { line: string; cwd: string; env: NodeJS.ProcessEnv; timeout?: number; whole?: boolean }[] = [];
   const exec = vi.fn<Exec>(async (file, args, { cwd, env, timeout, whole }) => {
     const line = [file, ...args].join(" ");
     calls.push({ line, cwd, env, timeout, whole });
+    on(line, cwd);
     if (line === "docker compose ls -a --format json") return results[line] ?? { exitCode: 0, output: JSON.stringify(ls) };
+    if (line === UNPUSHED) return results[line] ?? { exitCode: 0, output: "0\n" };
+    if (line === TOP) return results[line] ?? { exitCode: 0, output: `${cwd}\n${cwd}/.git\n` };
+    // The delete of the trash deletes it, as rm -rf does.
+    if (file === "rm" && !results[line]) rmSync(args.at(-1)!, { recursive: true, force: true });
     return results[line] ?? OK;
   });
   return {
@@ -101,6 +112,9 @@ function queuedWorktrees(repo: string, events: string[], dirOf: (name: string) =
     events.push(`make worktree ${env.NAME} start`);
     await new Promise<void>((r) => gates.push(r));
     await mkdir(dirOf(env.NAME!), { recursive: true });
+    // make worktree copies the .env, as repoWith writes it: the stack of the worktree has its project again.
+    const dotEnv = join(dirOf(env.NAME!), ".env");
+    if (!existsSync(dotEnv)) await writeFile(dotEnv, `COMPOSE_PROJECT_NAME=wt-${basename(dirOf(env.NAME!))}\n`);
     events.push(`make worktree ${env.NAME} end`);
     return { stdout: `WORKTREE=${dirOf(env.NAME!)}\n`, stderr: "" };
   });
@@ -139,7 +153,7 @@ describe("createStackSweep", () => {
     expect(down).toMatchObject({ cwd: dir, timeout: DOWN_TIMEOUT_MS });
     expect(down.env.WATCHTOWER_RUN).toBe("1");
     expect(calls.find((c) => c.line.startsWith("docker compose ls"))).toMatchObject({ timeout: COMPOSE_LS_TIMEOUT_MS, whole: true });
-    expect(log.mock.calls).toEqual([[`stacks: make down in ${dir} (project wt-wt-1): done`]]);
+    expect(log.mock.calls).toEqual([[`stacks: make down in ${dir} (project wt-wt-1): done`], [`stacks: remove ${dir}: done`]]);
   });
 
   it("does nothing when the watch of the newest run is open", async () => {
@@ -163,6 +177,126 @@ describe("createStackSweep", () => {
     expect(downs()).toEqual([]);
   });
 
+  // The user reopens the watch of wt-2 while the sweep runs make down in wt-1, or in wt-2: the watch is open again, and
+  // has a new run.
+  it.each([
+    ["wt-1", "queued", "the new run is queued"],
+    ["wt-1", "running", "the new run is claimed and has no worktree yet"],
+    ["wt-2", "queued", "the user reopens it during its own make down"],
+  ] as const)("does not stop or remove a worktree whose watch the user reopens during the sweep: %s, %s (%s)", async (during, status, _) => {
+    const repo = await repoWith(["wt-1", "wt-2"]);
+    const [a, b] = ["wt-1", "wt-2"].map((n) => join(repo, ".worktrees", n)) as [string, string];
+    const runs = [
+      run({ id: "rb", watchId: "w2", issue: "WT-2", status: "done", worktree: b }),
+      run({ id: "ra", watchId: "w1", issue: "WT-1", status: "done", worktree: a }),
+    ];
+    const watches = [watch("w1", DONE), watch("w2", DONE)];
+    const { exec, lines } = fakeExec({}, lsOf(repo, ["wt-1", "wt-2"]), (line, cwd) => {
+      if (line !== "make down" || cwd !== join(repo, ".worktrees", during) || watches[1]!.doneAt === null) return;
+      watches[1] = watch("w2", null);
+      runs.unshift(run({ id: "rb2", watchId: "w2", issue: "WT-2", status, worktree: status === "queued" ? b : null }));
+    });
+    const { sweep } = sweepWith(repo, runs, watches, exec);
+    await sweep.sweep();
+    // A claimed run with no worktree counts as a run of each worktree: make worktree can give it any directory.
+    expect(existsSync(a)).toBe(during === "wt-1" && status === "running");
+    expect(lines().filter((l) => l.endsWith(`@ ${b}`) && l !== `make down @ ${b}`)).toEqual([]);
+    expect(existsSync(b)).toBe(true);
+    if (during === "wt-1") expect(lines()).not.toContain(`make down @ ${b}`);
+  });
+
+  it("keeps the worktree of a run that the runner claims between the first read and the removal, during make down", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const runs = [run({ id: "r1", watchId: "w1", issue: "WT-1", status: "done", worktree: dir })];
+    const watches = [watch("w1", DONE)];
+    // The runner claims a run of WT-1 while make down runs. Its start sets the worktree later.
+    const { exec, lines } = fakeExec({}, lsOf(repo, ["wt-1"]), (line) => {
+      if (line === "make down") runs.unshift(run({ id: "r2", watchId: "w2", issue: "WT-1", kind: "implementation", status: "running", worktree: null }));
+    });
+    const { sweep, client } = sweepWith(repo, runs, [...watches, watch("w2", null)], exec);
+    await sweep.sweep();
+    // The first read, the read before make down, and the read before the removal.
+    expect(client.runs.listReadable).toHaveBeenCalledTimes(3);
+    expect(lines().filter((l) => l.startsWith("make down"))).toHaveLength(1);
+    expect(lines().filter((l) => l.startsWith("git") || l.startsWith("rm"))).toEqual([]);
+    expect(existsSync(dir)).toBe(true);
+  });
+
+  it("checks the push again in the slot of the removal: a commit made during make down keeps the worktree", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const results: Record<string, ExecResult> = { [STATUS]: { exitCode: 0, output: "?? notes.md\n" } };
+    let inside = false;
+    const serial: Serial = async (fn) => {
+      inside = true;
+      try {
+        return await fn();
+      } finally {
+        inside = false;
+      }
+    };
+    const unpushedInSlot: boolean[] = [];
+    const { exec, lines } = fakeExec(results, lsOf(repo, ["wt-1"]), (line) => {
+      if (line === UNPUSHED) unpushedInSlot.push(inside);
+      // A person commits the file during make down, and does not push.
+      if (line === "make down" && !results[STATUS]) results[UNPUSHED] = { exitCode: 0, output: "1\n" };
+    });
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec, [repo], { serial });
+    // The first sweep keeps the worktree for the untracked file. The next sweep checks outside the slot: the checks pass.
+    await sweep.sweep();
+    delete results[STATUS];
+    await sweep.sweep();
+    expect(lines().filter((l) => l.startsWith("make down"))).toHaveLength(2);
+    expect(existsSync(dir)).toBe(true);
+    expect(lines().filter((l) => l.startsWith("git worktree prune"))).toEqual([]);
+    // The check outside the slot, then the check in the slot of make down and the removal.
+    expect(unpushedInSlot).toEqual([false, true]);
+    expect(log.mock.calls.at(-1)).toEqual([`stacks: ${dir} stays: 1 commits of its HEAD are on no branch of origin`]);
+  });
+
+  it("does not stop a worktree when a claimed run on its issue has no worktree yet, in a watch that is not done", async () => {
+    const repo = await repoWith(["wt-2"]);
+    const dir = join(repo, ".worktrees", "wt-2");
+    const runs = [
+      run({ id: "r3", watchId: "w3", issue: "WT-2", status: "running", worktree: null }),
+      run({ id: "r1", watchId: "w1", issue: "WT-2", status: "done", worktree: dir }),
+    ];
+    const { exec, lines } = fakeExec();
+    const { sweep } = sweepWith(repo, runs, [watch("w1", DONE), watch("w3", null)], exec);
+    await sweep.sweep();
+    expect(lines()).toEqual([`docker compose ls -a --format json @ ${repo}`]);
+  });
+
+  it("reads the runs again before make down and before the removal, and runs them in one slot of the queue", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    let inside = false;
+    const serial: Serial = async (fn) => {
+      inside = true;
+      try {
+        return await fn();
+      } finally {
+        inside = false;
+      }
+    };
+    const insideAt: Record<string, boolean> = {};
+    const { exec } = fakeExec({}, lsOf(repo, ["wt-1"]), (line) => (insideAt[line] = inside));
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, client } = sweepWith(repo, runs, [watch("w1", DONE)], exec, [repo], { serial });
+    const reads: string[] = [];
+    client.runs.listReadable.mockImplementation(async () => {
+      reads.push(`${inside ? "slot" : "out"} after ${Object.keys(insideAt).length} commands`);
+      return { runs, unreadable: [] };
+    });
+    await sweep.sweep();
+    expect(insideAt).toMatchObject({ "make down": true, [TOP]: true, [STATUS]: true, [UNPUSHED]: true });
+    expect(existsSync(dir)).toBe(false);
+    // The first read, the read before make down, and the read after make down, just before the checks of the removal.
+    expect(reads).toEqual(["out after 1 commands", "slot after 1 commands", "slot after 2 commands"]);
+  });
+
   it("does nothing for a directory that no run has as its worktree", async () => {
     const repo = await repoWith(["wt-1"]);
     const { exec, downs } = fakeExec({}, lsOf(repo, ["wt-1"]));
@@ -172,15 +306,24 @@ describe("createStackSweep", () => {
     expect(downs()).toEqual([]);
   });
 
-  it("does nothing, and logs it once, when the repo has no down target", async () => {
+  it("skips the stack when the repo has no down target, logs it once, and removes the worktree when the checks pass", async () => {
     const repo = await repoWith(["wt-1", "wt-2"], { down: false });
-    const runs = ["wt-1", "wt-2"].map((n) => run({ id: n, watchId: "w1", status: "done", worktree: join(repo, ".worktrees", n) }));
-    const { exec, downs } = fakeExec({}, lsOf(repo, ["wt-1", "wt-2"]));
+    const dirs = ["wt-1", "wt-2"].map((n) => join(repo, ".worktrees", n));
+    const runs = dirs.map((dir, i) => run({ id: `r${i}`, watchId: "w1", status: "done", worktree: dir }));
+    const results: Record<string, ExecResult> = { [STATUS]: { exitCode: 0, output: "?? notes.md\n" } };
+    // The stacks run: only the missing down target skips them.
+    const { exec, lines } = fakeExec(results, lsOf(repo, ["wt-1", "wt-2"]));
     const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    const NO_DOWN = `stacks: ${repo} has no down target in its Makefile: the sweep runs no make down in its worktrees, and removes a worktree when the checks pass`;
+    // A worktree with an untracked file stays.
     await sweep.sweep();
+    expect(dirs.map((d) => existsSync(d))).toEqual([true, true]);
+    delete results[STATUS];
     await sweep.sweep();
-    expect(downs()).toEqual([]);
-    expect(log.mock.calls).toEqual([[`stacks: ${repo} has no down target in its Makefile: the sweep stops no stack of its worktrees`]]);
+    expect(lines().filter((l) => l.startsWith("make"))).toEqual([]);
+    expect(dirs.map((d) => existsSync(d))).toEqual([false, false]);
+    expect(log.mock.calls.filter(([m]) => m === NO_DOWN)).toHaveLength(1);
+    for (const d of dirs) expect(log).toHaveBeenCalledWith(`stacks: remove ${d}: done`);
   });
 
   it("does nothing, and logs it once, for the project of the main checkout or of the stack of the runner", async () => {
@@ -206,16 +349,23 @@ describe("createStackSweep", () => {
   it("runs make down on a stack that is already down, once until a new run of the worktree", async () => {
     const repo = await repoWith(["wt-1"]);
     const dir = join(repo, ".worktrees", "wt-1");
-    const { exec, calls } = fakeExec({ "make down": { exitCode: 0, output: "" } }, lsOf(repo, ["wt-1"]));
+    const ls = lsOf(repo, ["wt-1"]);
+    const { exec, calls } = fakeExec({ "make down": { exitCode: 0, output: "" } }, ls);
     const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
     const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
     await sweep.sweep();
+    // make down removed the containers of the project.
+    ls.length = 0;
     await sweep.sweep();
     expect(calls.filter((c) => c.line === "make down")).toHaveLength(1);
+    // The new run makes the worktree again, with the project of its .env, and starts its stack.
     runs.unshift(run({ id: "r2", watchId: "w1", status: "done", worktree: dir }));
+    await mkdir(dir);
+    await writeFile(join(dir, ".env"), "COMPOSE_PROJECT_NAME=wt-wt-1\n");
+    ls.push(...lsOf(repo, ["wt-1"]));
     await sweep.sweep();
     expect(calls.filter((c) => c.line === "make down")).toHaveLength(2);
-    expect(log).toHaveBeenCalledTimes(2);
+    expect(log).toHaveBeenCalledTimes(4);
   });
 
   it("logs a failed make down once with the tail of the output, and tries again on the next sweep", async () => {
@@ -236,7 +386,247 @@ describe("createStackSweep", () => {
     delete results["make down"];
     await sweep.sweep();
     expect(calls.filter((c) => c.line === "make down")).toHaveLength(3);
-    expect(log.mock.calls.at(-1)).toEqual([`stacks: make down in ${dir} (project wt-wt-1): done`]);
+    expect(log.mock.calls.slice(-2)).toEqual([[`stacks: make down in ${dir} (project wt-wt-1): done`], [`stacks: remove ${dir}: done`]]);
+  });
+
+  it("removes each worktree after a make down that exits 0, then runs git worktree prune once", async () => {
+    const repo = await repoWith(["wt-1", "wt-2"]);
+    const dirs = ["wt-1", "wt-2"].map((n) => join(repo, ".worktrees", n));
+    const { exec, calls, lines } = fakeExec({}, lsOf(repo, ["wt-1", "wt-2"]));
+    const runs = dirs.map((dir, i) => run({ id: `r${i}`, watchId: "w1", status: "done", worktree: dir }));
+    const { sweep } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    expect(lines()).toEqual([
+      `docker compose ls -a --format json @ ${repo}`,
+      ...dirs.flatMap((dir) => [
+        `make down @ ${dir}`,
+        `${TOP} @ ${dir}`,
+        `${STATUS} @ ${dir}`,
+        `${UNPUSHED} @ ${dir}`,
+      ]),
+      `git worktree prune @ ${repo}`,
+      `rm -rf -- ${join(repo, TRASH)} @ ${repo}`,
+    ]);
+    for (const c of calls.filter((c) => c.line.startsWith("git"))) {
+      expect(c.env.WATCHTOWER_RUN).toBeUndefined();
+      expect(c.timeout).toBeGreaterThan(0);
+    }
+  });
+
+  it("keeps the worktree when make down fails in this sweep, and tries again on the next sweep", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const results: Record<string, ExecResult> = { "make down": { exitCode: 2, output: "boom\n" } };
+    const { exec, lines } = fakeExec(results, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    expect(lines().filter((l) => l.startsWith("git"))).toEqual([]);
+    expect(existsSync(dir)).toBe(true);
+    delete results["make down"];
+    await sweep.sweep();
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it.each([
+    ["a change to a tracked file", { [STATUS]: { exitCode: 0, output: " M README.md\n" } }, "it has 1 changed or untracked files (README.md)"],
+    ["an untracked file that is not ignored", { [STATUS]: { exitCode: 0, output: "?? notes.md\n" } }, "it has 1 changed or untracked files (notes.md)"],
+    ["commits on no branch of origin", { [UNPUSHED]: { exitCode: 0, output: "3\n" } }, "3 commits of its HEAD are on no branch of origin"],
+  ])("keeps a worktree with %s, logs the reason once, and runs only the checks on the next sweep", async (_, results, reason) => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const { exec, lines } = fakeExec(results, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    await sweep.sweep();
+    // One make down: a stack that a person starts in the worktree runs on.
+    expect(lines().filter((l) => l.startsWith("make down"))).toHaveLength(1);
+    expect(lines().filter((l) => l.startsWith(STATUS))).toHaveLength(2);
+    expect(lines().filter((l) => l.startsWith("git worktree") || l.startsWith("rm"))).toEqual([]);
+    expect(existsSync(dir)).toBe(true);
+    expect(log.mock.calls).toEqual([[`stacks: make down in ${dir} (project wt-wt-1): done`], [`stacks: ${dir} stays: ${reason}`]]);
+    // The work is pushed: the sweep runs make down, and the removal checks again and removes the worktree.
+    for (const line of Object.keys(results)) delete results[line as keyof typeof results];
+    await sweep.sweep();
+    expect(lines().slice(-10)).toEqual([
+      `docker compose ls -a --format json @ ${repo}`,
+      `${TOP} @ ${dir}`,
+      `${STATUS} @ ${dir}`,
+      `${UNPUSHED} @ ${dir}`,
+      `make down @ ${dir}`,
+      `${TOP} @ ${dir}`,
+      `${STATUS} @ ${dir}`,
+      `${UNPUSHED} @ ${dir}`,
+      `git worktree prune @ ${repo}`,
+      `rm -rf -- ${join(repo, TRASH)} @ ${repo}`,
+    ]);
+    expect(existsSync(dir)).toBe(false);
+    expect(log.mock.calls.at(-1)).toEqual([`stacks: remove ${dir}: done`]);
+  });
+
+  it.each([
+    ["locked", "it is a locked git worktree. Unlock it with git worktree unlock"],
+    ["not-a-worktree", "it is not a git worktree, git in it finds /repo. Remove it by hand"],
+  ])("a %s worktree gets one make down, and only the checks on the next sweep", async (reason, line) => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const results: Record<string, ExecResult> = {};
+    if (reason === "locked") await mkdir(join(dir, ".git", "locked"), { recursive: true });
+    else results[TOP] = { exitCode: 0, output: "/repo\n/repo/.git\n" };
+    const { exec, lines } = fakeExec(results, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    await sweep.sweep();
+    expect(lines().filter((l) => l.startsWith("make down"))).toHaveLength(1);
+    expect(lines().filter((l) => l.startsWith(TOP))).toHaveLength(2);
+    expect(existsSync(dir)).toBe(true);
+    expect(log.mock.calls).toEqual([[`stacks: make down in ${dir} (project wt-wt-1): done`], [`stacks: ${dir} stays: ${line}`]]);
+  });
+
+  it("runs make down and the checks again on the next sweep after a check fails", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const results: Record<string, ExecResult> = { [STATUS]: { exitCode: 0, output: "?? notes.md\n" } };
+    const { exec, lines } = fakeExec(results, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    results[STATUS] = { exitCode: 128, output: "fatal: bad config\n" };
+    await sweep.sweep();
+    expect(lines().filter((l) => l.startsWith("make down"))).toHaveLength(1);
+    results[STATUS] = { exitCode: 0, output: "?? notes.md\n" };
+    await sweep.sweep();
+    expect(lines().filter((l) => l.startsWith("make down"))).toHaveLength(2);
+  });
+
+  it("logs a failed rename to the trash once, keeps the worktree, and tries again on the next sweep", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    // A file in the place of the trash directory: the mkdir of the trash fails, and the worktree stays. The sweep reads
+    // the file as the trash of a sweep that stopped, and its rm -rf here leaves the file.
+    await writeFile(join(repo, TRASH), "");
+    const rmLine = `rm -rf -- ${join(repo, TRASH)}`;
+    const results: Record<string, ExecResult> = { [rmLine]: OK };
+    const { exec, lines } = fakeExec(results, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    await sweep.sweep();
+    expect(existsSync(join(dir, ".env"))).toBe(true);
+    const failed = log.mock.calls.filter(([m]) => m.startsWith(`stacks: rename ${dir} to `));
+    expect(failed).toHaveLength(1);
+    expect(failed[0]![0]).toMatch(/failed: .*EEXIST.*\. The next sweep tries again$/);
+    expect(lines().filter((l) => l.startsWith(UNPUSHED))).toHaveLength(2);
+    await rm(join(repo, TRASH));
+    delete results[rmLine];
+    await sweep.sweep();
+    expect(existsSync(dir)).toBe(false);
+    expect(log.mock.calls.at(-1)).toEqual([`stacks: remove ${dir}: done`]);
+  });
+
+  it("deletes the trash of a sweep that stopped, and prunes, at the start of the next sweep", async () => {
+    const repo = await repoWith([]);
+    // A sweep moved wt-1 to the trash and stopped before its prune and the delete of the trash.
+    await mkdir(join(repo, TRASH, "wt-1-1", "node_modules"), { recursive: true });
+    const { exec, lines } = fakeExec();
+    const { sweep, log } = sweepWith(repo, [], [], exec);
+    await sweep.sweep();
+    expect(lines()).toEqual([
+      `docker compose ls -a --format json @ ${repo}`,
+      `rm -rf -- ${join(repo, TRASH)} @ ${repo}`,
+      `git worktree prune @ ${repo}`,
+    ]);
+    expect(existsSync(join(repo, TRASH))).toBe(false);
+    expect(log).not.toHaveBeenCalled();
+    await sweep.sweep();
+    expect(lines().slice(3)).toEqual([`docker compose ls -a --format json @ ${repo}`]);
+  });
+
+  it("does not treat the trash in .worktrees/ as a worktree, also when a run has it as its worktree", async () => {
+    const repo = await repoWith([]);
+    const trash = join(repo, TRASH);
+    await mkdir(join(trash, "wt-1-1"), { recursive: true });
+    await writeFile(join(trash, ".env"), "COMPOSE_PROJECT_NAME=trash\n");
+    const rmLine = `rm -rf -- ${trash}`;
+    const { exec, lines } = fakeExec({ [rmLine]: OK });
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: trash })];
+    const { sweep } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    expect(lines()).toEqual([`docker compose ls -a --format json @ ${repo}`, `${rmLine} @ ${repo}`, `git worktree prune @ ${repo}`]);
+    expect(existsSync(join(trash, "wt-1-1"))).toBe(true);
+  });
+
+  it("logs a failed delete of the trash once, the next sweep deletes the trash, and a new failure logs again", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const rmLine = `rm -rf -- ${join(repo, TRASH)}`;
+    const results: Record<string, ExecResult> = { [rmLine]: { exitCode: 1, output: "rm: cannot remove: Directory not empty\n" } };
+    const { exec, lines } = fakeExec(results, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    await sweep.sweep();
+    const FAILED = "stacks: rm -rf of the trash exited with 1: rm: cannot remove: Directory not empty";
+    expect(log.mock.calls.filter(([m]) => m === FAILED)).toHaveLength(1);
+    expect(lines().filter((l) => l.startsWith("rm"))).toHaveLength(2);
+    delete results[rmLine];
+    await sweep.sweep();
+    expect(existsSync(join(repo, TRASH))).toBe(false);
+    // The user reopens the watch, and a new run makes the worktree again. Its removal fills the trash again.
+    runs.unshift(run({ id: "r2", watchId: "w1", status: "done", worktree: dir }));
+    await mkdir(dir);
+    results[rmLine] = { exitCode: 1, output: "rm: cannot remove: Directory not empty\n" };
+    await sweep.sweep();
+    expect(log.mock.calls.filter(([m]) => m === FAILED)).toHaveLength(2);
+  });
+
+  it("logs a failed git worktree prune once, and again after a git worktree prune that succeeds", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const results: Record<string, ExecResult> = { "git worktree prune": { exitCode: 1, output: "error: cannot lock\n" } };
+    const { exec, lines } = fakeExec(results, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    const PRUNE_FAILED = "stacks: git worktree prune exited with 1: error: cannot lock";
+    // Each new run of the worktree makes it due again: the sweep removes it, and prunes.
+    const sweepAfterRun = async (id: string) => {
+      runs.unshift(run({ id, watchId: "w1", status: "done", worktree: dir }));
+      await mkdir(dir);
+      await sweep.sweep();
+    };
+    await sweep.sweep();
+    await sweepAfterRun("r2");
+    expect(lines().filter((l) => l.startsWith("git worktree prune"))).toHaveLength(2);
+    expect(log.mock.calls.filter(([m]) => m === PRUNE_FAILED)).toHaveLength(1);
+    delete results["git worktree prune"];
+    await sweepAfterRun("r3");
+    results["git worktree prune"] = { exitCode: 1, output: "error: cannot lock\n" };
+    await sweepAfterRun("r4");
+    expect(lines().filter((l) => l.startsWith("git worktree prune"))).toHaveLength(4);
+    expect(log.mock.calls.filter(([m]) => m === PRUNE_FAILED)).toHaveLength(2);
+  });
+
+  it("logs the reason that a worktree stays again after a removal of the worktree", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const changed = { exitCode: 0, output: "?? notes.md\n" };
+    const results: Record<string, ExecResult> = { [STATUS]: changed };
+    const { exec } = fakeExec(results, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    const STAYS = `stacks: ${dir} stays: it has 1 changed or untracked files (notes.md)`;
+    await sweep.sweep();
+    delete results[STATUS];
+    await sweep.sweep();
+    expect(log.mock.calls.at(-1)).toEqual([`stacks: remove ${dir}: done`]);
+    // The user reopens the watch, a new run makes the worktree again, and leaves a file in it.
+    runs.unshift(run({ id: "r2", watchId: "w1", status: "done", worktree: dir }));
+    await mkdir(dir);
+    results[STATUS] = changed;
+    await sweep.sweep();
+    expect(log.mock.calls.filter(([m]) => m === STAYS)).toHaveLength(2);
   });
 
   it("runs docker compose down -v for a project whose working directory in .worktrees/ is gone", async () => {
@@ -596,6 +986,11 @@ describe("createStackSweep", () => {
     expect(calls.map((c) => [c.line, c.env.WATCHTOWER_RUN, c.timeout])).toEqual([
       ["docker compose ls -a --format json", undefined, COMPOSE_LS_TIMEOUT_MS],
       ["make down", "1", DOWN_TIMEOUT_MS],
+      [TOP, undefined, CHECK_TIMEOUT_MS],
+      [STATUS, undefined, CHECK_TIMEOUT_MS],
+      [UNPUSHED, undefined, CHECK_TIMEOUT_MS],
+      ["git worktree prune", undefined, CHECK_TIMEOUT_MS],
+      [`rm -rf -- ${join(repo, TRASH)}`, undefined, TRASH_TIMEOUT_MS],
       ["docker compose -p gone down -v", undefined, DOWN_TIMEOUT_MS],
     ]);
   });
@@ -734,6 +1129,37 @@ describe("the sweep in the runner", () => {
       lease: TEST_LEASE,
     });
   }
+
+  it("removes no worktree when the checkout of the runner is a git worktree, as the WORKTREE test of the Makefile finds it", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "ignore" });
+    const primary = await temp();
+    git(primary, "init", "-q");
+    git(primary, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "c");
+    const checkout = join(await temp(), "wt");
+    git(primary, "worktree", "add", "-q", checkout);
+    const { exec } = fakeExec({}, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", issue: "WT-1", status: "done", worktree: dir })];
+    const client = { runs: { listReadable: async () => ({ runs, unreadable: [] }) }, watches: { list: async () => [watch("w1", DONE)] } };
+    const serial: Serial = (fn) => fn();
+    const fromEnv = (from: string) => stackSweepFromEnv({ repo, checkout: from, client, serial, env: {}, exec, log: () => {} });
+    const serve = async (stacks: StackSweepPort | undefined) => {
+      const runner = runnerWith(stacks, { t: 1_000_000 });
+      const signal = new AbortController();
+      const serving = runner.serve(signal.signal);
+      await new Promise((r) => setTimeout(r, 100));
+      signal.abort();
+      await serving;
+      await runner.stop();
+    };
+    await serve(fromEnv(checkout));
+    expect(exec).not.toHaveBeenCalled();
+    expect(existsSync(dir)).toBe(true);
+    // The primary runner sweeps, and removes the worktree.
+    await serve(fromEnv(primary));
+    expect(existsSync(dir)).toBe(false);
+  });
 
   it("sweeps at the start, then at most once in stackSweepMs", async () => {
     const sweep = vi.fn(async () => {});

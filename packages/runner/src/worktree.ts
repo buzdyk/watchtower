@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 export type ExecFn = (
@@ -21,8 +21,12 @@ export type WorktreePort = {
   // fetched: the caller fetched origin, so make gets WORKTREE_SKIP_FETCH=1 and does not fetch.
   ensureWorktree: (input: { key: string; branch: string; base?: string; fetched?: boolean }) => Promise<string>;
   // Runs fn in the next slot of the serial queue of make worktree, and gives its result. The sweep of the stacks
-  // reads the runs again and runs make down in one slot (ADR 0022).
+  // reads the runs again and runs make down and the removal of a worktree in one slot (ADR 0022).
   serial: <T>(fn: () => Promise<T>) => Promise<T>;
+  // True when the directory at path exists. It waits for the end of each make worktree of the worktree at path, also
+  // while it waits in the queue: git makes the directory before the make copies the env and installs. It does not
+  // wait for a make worktree of another path. A resume waits for the slot of the sweep before it calls present.
+  present: (path: string) => Promise<boolean>;
 };
 
 const execFileAsync: ExecFn = promisify(execFile);
@@ -73,6 +77,19 @@ export function createWorktrees({
     queue = next.catch(() => {});
     return next;
   }
+  // The makes that wait in the queue or run, by the path of the worktree. The queue runs them in sequence, so the last
+  // one of a path ends after the others of that path.
+  const pending = new Map<string, Promise<unknown>>();
+  const byPath = <T>(path: string, fn: () => Promise<T>): Promise<T> => {
+    const key = resolve(path);
+    const next = serial(fn);
+    const end = next.catch(() => {});
+    pending.set(key, end);
+    void end.then(() => {
+      if (pending.get(key) === end) pending.delete(key);
+    });
+    return next;
+  };
 
   async function runMake(name: string, path: string, branch: string, from: string, fetched: boolean): Promise<string> {
     let stdout: string;
@@ -102,8 +119,14 @@ export function createWorktrees({
     ensureWorktree({ key, branch, base: from = base, fetched = false }) {
       const name = worktreeName(key);
       const path = join(repo, ".worktrees", name);
-      return serial(() => runMake(name, path, branch, from, fetched));
+      // present(path) waits for the make: git makes the directory before the make copies the env and installs.
+      return byPath(path, () => runMake(name, path, branch, from, fetched));
     },
     serial,
+    // A resume or a send does not wait for a make worktree of another path, for example for its pnpm install.
+    present: async (path) => {
+      await pending.get(resolve(path));
+      return exists(path);
+    },
   };
 }

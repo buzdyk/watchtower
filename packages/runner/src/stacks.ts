@@ -5,12 +5,14 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { Run, Watch } from "@watchtower/contract";
 import { commandEnv, type Exec, spawnExec, tail } from "./ops.ts";
 import { worktreeName } from "./worktree.ts";
+import { checkWorktree, emptyTrash, type Kept, pruneWorktrees, removalLine, removeWorktree, TRASH } from "./worktree-removal.ts";
 
 // The sweep of the stacks of the runner (WT-634): it stops the stack of each worktree of a done watch, and each
-// orphan stack, a compose project whose worktree directory is gone. It makes no git change: the worktree stays.
-// The second read of the runs and the make down of a worktree, and the second check and the down of an orphan, run
-// in one slot of the serial queue of make worktree (ADR 0022). So a make down and a make worktree never run at the
-// same time.
+// orphan stack, a compose project whose worktree directory is gone. After a make down that exits 0, or when it skips
+// the stack, it removes the worktree when it holds no work that is not pushed (WT-635).
+// The second read of the runs, the make down and the removal of a worktree, and the second check and the down of an
+// orphan, run in one slot of the serial queue of make worktree (ADR 0022). So a make down or a removal and a make
+// worktree never run at the same time.
 export type StackSweepPort = {
   // One sweep. A sweep that runs when the call comes returns that sweep.
   sweep: () => Promise<void>;
@@ -157,9 +159,19 @@ export function createStackSweep({
   const stopped = new AbortController();
   // Each line logs once, by its key. A new line of the same key logs again.
   const logged = new Map<string, string>();
-  // The worktrees whose make down exited 0, with the newest run then. A new run makes the worktree due again.
+  // The worktrees that the sweep removed, with the newest run then. A new run makes the worktree due again.
   const down = new Map<string, string>();
+  // The worktrees that stay after a make down for the newest run then: for work that is not pushed, a lock, or a
+  // directory that is not a worktree. Only a person changes that. The next sweeps run only the checks there, and make
+  // down and the removal when the checks pass. So a stack that a person starts there runs on. A failed make down or a
+  // failed check is not in it: the next sweep tries all again. outside does not come here, because each directory of
+  // the sweep is in .worktrees/, but it holds too: only a person changes it.
+  const held = new Map<string, string>();
+  const holds = (kept: Kept) => kept.reason !== "failed";
   let sweeping: Promise<void> | undefined;
+  // The projects whose make down exited 0 in this sweep. The ls of the sweep comes before the make down, so it lists
+  // them. When the sweep then removes the worktree, such a project is not an orphan: its stack is down.
+  let downNow = new Set<string>();
   // The slot of the sweep that runs, until its end.
   let current: Promise<void> | undefined;
 
@@ -167,13 +179,13 @@ export function createStackSweep({
   function inSlot(fn: () => Promise<void>): Promise<void> {
     return serial(() => {
       const result = fn();
-      const held = result.then(
+      const end = result.then(
         () => {},
         () => {},
       );
-      current = held;
-      void held.then(() => {
-        if (current === held) current = undefined;
+      current = end;
+      void end.then(() => {
+        if (current === end) current = undefined;
       });
       return result;
     });
@@ -190,6 +202,7 @@ export function createStackSweep({
   }
 
   async function sweepOnce(): Promise<void> {
+    downNow = new Set();
     const kept = new Set(await Promise.all(keep.map(composeProject)));
     const projects = await listProjects();
     if (stopped.signal.aborted) return;
@@ -221,7 +234,7 @@ export function createStackSweep({
   }
 
   // The runs and the done watches, or undefined when a run does not parse: such a run can be the active run of any
-  // worktree, so the sweep then stops no stack of a done watch.
+  // worktree, so the sweep then stops no stack of a done watch and removes no worktree.
   async function readRuns(): Promise<{ runs: Run[]; doneAt: Map<string, string | null> } | undefined> {
     const [{ runs, unreadable }, watches] = await Promise.all([client.runs.listReadable(), client.watches.list()]);
     if (unreadable.length > 0) {
@@ -233,10 +246,10 @@ export function createStackSweep({
     return { runs, doneAt: new Map(watches.map((w) => [w.id, w.doneAt])) };
   }
 
-  // The newest run of the worktree when its stack is due to stop: the watch of the run is done, and no run of the
-  // worktree is queued or running. A queued run has no worktree: such a run of the issue of the worktree counts as a
-  // run of it. A running run of an issue has no worktree from its claim to its start, and make worktree can give it a
-  // directory of another name: such a run counts as a run of each worktree.
+  // The newest run of the worktree when its stack is due to stop and the worktree is due to go: the watch of the run is
+  // done, and no run of the worktree is queued or running. A queued run has no worktree: such a run of the issue of the
+  // worktree counts as a run of it. A running run of an issue has no worktree from its claim to its start, and make
+  // worktree can give it a directory of another name: such a run counts as a run of each worktree.
   function dueRun(dir: string, { runs, doneAt }: { runs: Run[]; doneAt: Map<string, string | null> }): Run | undefined {
     const name = basename(dir);
     const of = (r: Run) => r.worktree !== null && resolve(r.worktree) === dir;
@@ -248,22 +261,47 @@ export function createStackSweep({
     return newest;
   }
 
+  // Deletes the trash of the removals. A stop kills the delete, and the next sweep deletes the rest.
+  async function clearTrash(): Promise<void> {
+    const result = await emptyTrash({ exec, repo, env, signal: stopped.signal });
+    if (!result || stopped.signal.aborted) return;
+    if (result.exitCode === 0) logged.delete("trash");
+    else once("trash", `rm -rf of the trash exited with ${result.exitCode}: ${tail(result.output.trim(), OUTPUT_TAIL) || "no output"}`);
+  }
+
   async function stopDone(kept: Set<string>, listed: Set<string> | undefined): Promise<void> {
+    // A trash at the start is from a sweep that stopped, maybe before its prune.
+    const left = existsSync(join(repo, TRASH));
+    if (left) await clearTrash();
+    if (stopped.signal.aborted) return;
+    const removed = await removeDone(kept, listed);
+    if (stopped.signal.aborted || (removed === 0 && !left)) return;
+    // Once after the removals of the sweep, so that git forgets the removed directories.
+    const prune = await pruneWorktrees({ exec, repo, env, signal: stopped.signal });
+    if (stopped.signal.aborted) return;
+    if (prune.exitCode === 0) logged.delete("prune");
+    else once("prune", `git worktree prune exited with ${prune.exitCode}: ${tail(prune.output.trim(), OUTPUT_TAIL) || "no output"}`);
+    if (removed > 0) await clearTrash();
+  }
+
+  // Stops the stacks of the done watches and removes their worktrees. Returns the count of removed worktrees.
+  async function removeDone(kept: Set<string>, listed: Set<string> | undefined): Promise<number> {
     const dirs = await readdir(root, { withFileTypes: true }).catch(() => []);
-    const worktrees = dirs.filter((d) => d.isDirectory()).map((d) => join(root, d.name));
-    if (worktrees.length === 0) return;
+    // A name that starts with a dot is not a worktree of make worktree, for example the trash.
+    const worktrees = dirs.filter((d) => d.isDirectory() && !d.name.startsWith(".")).map((d) => join(root, d.name));
+    let removed = 0;
+    if (worktrees.length === 0) return removed;
     const makefile = await readFile(join(repo, "Makefile"), "utf8").catch(() => "");
-    if (!/^down\s*:/m.test(makefile)) {
-      once(`no-down:${repo}`, `${repo} has no down target in its Makefile: the sweep stops no stack of its worktrees`);
-      return;
-    }
+    // With no down target, the sweep skips the stacks, and removes the worktrees when the checks pass.
+    const noDown = !/^down\s*:/m.test(makefile);
     const first = await readRuns();
-    if (!first) return;
+    if (!first) return removed;
     for (const dir of worktrees) {
-      if (stopped.signal.aborted) return;
+      if (stopped.signal.aborted) return removed;
       const newest = dueRun(dir, first);
       if (!newest) {
         down.delete(dir);
+        held.delete(dir);
         continue;
       }
       if (down.get(dir) === newest.id) continue;
@@ -272,35 +310,74 @@ export function createStackSweep({
         once(`kept:${dir}`, `${dir} has the project ${project} of the main checkout or of the stack of the runner: the sweep does not stop it`);
         continue;
       }
-      // docker compose ls has no container of the project: nothing to stop.
-      if (listed && !listed.has(project)) continue;
+      if (held.get(dir) === newest.id) {
+        // The checks change nothing, so they run outside the slot. The removal checks again in the slot.
+        const kept = await checkWorktree(dir, { exec, repo, env, signal: stopped.signal });
+        if (stopped.signal.aborted) return removed;
+        if (kept) {
+          if (!holds(kept)) held.delete(dir);
+          once(`remove:${dir}`, removalLine(dir, kept));
+          continue;
+        }
+      }
+      if (noDown) once(`no-down:${repo}`, `${repo} has no down target in its Makefile: the sweep runs no make down in its worktrees, and removes a worktree when the checks pass`);
+      // With no down target, or when docker compose ls has no container of the project, the sweep skips the stack.
+      const stack = !noDown && (!listed || listed.has(project));
       await inSlot(async () => {
         // A run can be claimed after the first read. The sweep reads again in the slot: the make worktree of a run
-        // that is claimed after this read waits for the end of the make down.
-        const fresh = await readRuns();
-        if (stopped.signal.aborted || !fresh) return;
-        const due = dueRun(dir, fresh);
-        if (!due) {
-          down.delete(dir);
-          return;
+        // that is claimed after this read waits for the end of the slot.
+        if (!(await due(dir))) return;
+        if (stack) {
+          const result = await run("make", ["down"], dir, DOWN_TIMEOUT_MS);
+          if (stopped.signal.aborted) return;
+          if (result.exitCode !== 0) {
+            held.delete(dir);
+            once(`down:${dir}`, `make down in ${dir} (project ${project}) exited with ${result.exitCode}: ${tail(result.output.trim(), OUTPUT_TAIL) || "no output"}`);
+            return;
+          }
+          downNow.add(project);
+          // A worktree that stays can get make down again in a later sweep: the line logs once.
+          once(`down:${dir}`, `make down in ${dir} (project ${project}): done`);
         }
-        const result = await run("make", ["down"], dir, DOWN_TIMEOUT_MS);
+        // The sweep reads the runs again just before the removal, and removeWorktree runs the checks again: a run can
+        // be claimed, and a person can change the worktree, during make down.
+        const still = await due(dir);
+        if (!still) return;
+        const outcome = await removeWorktree(dir, { exec, repo, env, signal: stopped.signal });
+        if (outcome.status === "removed") removed += 1;
         if (stopped.signal.aborted) return;
-        if (result.exitCode === 0) {
-          down.set(dir, due.id);
+        held.delete(dir);
+        if (outcome.status === "removed") {
+          down.set(dir, still.id);
           logged.delete(`down:${dir}`);
-          log(`stacks: make down in ${dir} (project ${project}): done`);
+          logged.delete(`remove:${dir}`);
+          log(`stacks: ${removalLine(dir, outcome)}`);
         } else {
-          once(`down:${dir}`, `make down in ${dir} (project ${project}) exited with ${result.exitCode}: ${tail(result.output.trim(), OUTPUT_TAIL) || "no output"}`);
+          down.delete(dir);
+          if (holds(outcome)) held.set(dir, still.id);
+          once(`remove:${dir}`, removalLine(dir, outcome));
         }
       });
     }
+    return removed;
+  }
+
+  // The newest run of dir when it is due now, from a new read of the runs. Else undefined, and the sweep forgets dir.
+  async function due(dir: string): Promise<Run | undefined> {
+    const fresh = await readRuns();
+    if (stopped.signal.aborted || !fresh) return undefined;
+    const newest = dueRun(dir, fresh);
+    if (!newest) {
+      down.delete(dir);
+      held.delete(dir);
+    }
+    return newest;
   }
 
   async function stopOrphans(kept: Set<string>, projects: { name: string; dir: string }[]): Promise<void> {
     for (const { name, dir } of projects) {
       if (stopped.signal.aborted) return;
-      if (!dir.startsWith(`${root}/`) || existsSync(dir) || kept.has(name)) continue;
+      if (!dir.startsWith(`${root}/`) || existsSync(dir) || kept.has(name) || downNow.has(name)) continue;
       await inSlot(async () => {
         // A make worktree can make the directory again after the first check. The sweep checks again in the slot.
         if (stopped.signal.aborted || existsSync(dir)) return;

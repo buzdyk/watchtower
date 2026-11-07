@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { realpath } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   createSdkMcpServer,
   type HookCallback,
@@ -1050,9 +1052,10 @@ export function createRunner({
     // The end of the send acks the wakeup, so a pending wakeup has its round in sending.
     if (round.status !== "sending") throw new Error(`the reply round is ${round.status}, not sending`);
     if (!r.worktree || !r.branch) return finish("The run of the round has no worktree.");
-    const cwd = r.worktree;
+    let cwd: string;
     let prHead: string;
     try {
+      cwd = await liveWorktree(r, r.worktree);
       const pr = await github.prHead({ cwd, url: `https://github.com/${round.repo}/pull/${round.pr}` });
       // A push for a merged or closed PR moves its branch or makes it again, and the replies go on a closed PR.
       if (pr.state !== "OPEN") return finish(`The PR is ${pr.state.toLowerCase()}. The send posts and resolves nothing more.`);
@@ -1301,15 +1304,13 @@ export function createRunner({
       if (wakeup.reason === "chat-reply" && draftRun) {
         ({ prompt, afterTurn } = await withChangedIssues(r.issue!, r.id, prompt));
       }
-      const cwd = r.worktree ?? worktrees.root;
-      // The run is running now, so a slot of the sweep that starts later reads it and runs no make down in its
-      // worktree. A slot that runs now can have read the runs before the change to running: the turn waits for the
-      // end of that slot only, not for a make worktree in the queue.
-      const slot = r.worktree ? stacks?.slot() : undefined;
-      if (slot) await slot;
+      // The run is running now. liveWorktree waits for the slot of the sweep that runs, and makes the worktree again
+      // when the sweep removed it (WT-635).
+      const worktree = r.worktree ? await liveWorktree(r, r.worktree) : null;
+      const cwd = worktree ?? worktrees.root;
       // The agent has no GitHub token (ADR 0012), so the runner fetches origin before each resume of an implementation
       // run. The first turn gets fresh refs from the fetch of ensureWorktree.
-      if (r.kind === "implementation" && r.worktree) await fetchBeforeTurn(r.id, cwd);
+      if (r.kind === "implementation" && worktree) await fetchBeforeTurn(r.id, cwd);
       // The prompt has each wakeup, so a failed ack does not fail the turn: a later poll acks the wakeup and
       // starts no turn. The acks come before the answer logs, so that a resume that runs again does not log
       // an answer again.
@@ -1334,7 +1335,7 @@ export function createRunner({
         if (!given) prompt = withIssueLine(r.issue, prompt);
         if (given === false) onInit = noteAtInit(r.id, note);
       }
-      return await run(r, prompt, cwd, {
+      return await run({ ...r, worktree }, prompt, cwd, {
         resumeId: r.sdkSessionId,
         onStart,
         keepWaiting,
@@ -2554,6 +2555,37 @@ export function createRunner({
     } catch (err) {
       log(`run ${runId}: git fetch origin failed: ${masked(message(err), env)}. The turn starts on the refs that it has.`);
     }
+  }
+
+  // The worktree of a run that resumes or sends a reply round. The sweep removes the worktree of a done watch (WT-635),
+  // and the user can reopen the watch after that. Then make worktree makes it again from the branch, and the run gets
+  // the new path, which is the same path when make worktree finds no other worktree of the branch. The check waits for
+  // the slot of the sweep that runs and for a make worktree of that worktree, not for a make worktree of other
+  // worktrees.
+  // make worktree makes a worktree only in .worktrees/ of the repo of the runner. A gone worktree in another directory
+  // is of another repo, for example before a change of WATCHTOWER_REPO: the call fails, and makes no worktree.
+  async function liveWorktree(r: Run, worktree: string): Promise<string> {
+    // A slot of the sweep that starts later reads the run as running, or its watch as open, and runs no make down and
+    // no removal in the worktree. A slot that runs now can have read the runs before that change: the call waits for
+    // the end of that slot only, not for a make worktree of another worktree in the queue.
+    const slot = stacks?.slot();
+    if (slot) await slot;
+    if (!r.issue || !r.branch || (await worktrees.present(worktree))) return worktree;
+    // The real paths, because git gives the path in the target when .worktrees is a symlink. The path of the repo can
+    // have a symlink also when .worktrees is not there, so the check compares the parent of .worktrees too.
+    const real = (path: string) => realpath(path).catch(() => resolve(path));
+    const dir = join(worktrees.root, ".worktrees");
+    const parent = dirname(resolve(worktree));
+    const inside =
+      (await real(parent)) === (await real(dir)) ||
+      (basename(parent) === ".worktrees" && (await real(dirname(parent))) === (await real(worktrees.root)));
+    if (!inside) {
+      throw new Error(`The worktree ${worktree} of the run is gone, and it is not in ${dir}/: make worktree does not make it again.`);
+    }
+    const made = await ensureWorktree({ key: r.issue, branch: r.branch, ...(r.base ? { base: `origin/${r.base}` } : {}) });
+    if (made !== worktree) await client.runs.update(r.id, { worktree: made });
+    log(`run ${r.id}: ${worktree} was gone, make worktree made ${made}`);
+    return made;
   }
 
   // make worktree fetches origin outside the queue of the fetches, so the runner fetches in the root through the

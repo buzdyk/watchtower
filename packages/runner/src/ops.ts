@@ -38,6 +38,8 @@ export const SERVICES = ["watchtower-db", "watchtower-api", "watchtower-web", "w
 
 // The most characters of output that a result keeps: the end of the output.
 export const OUTPUT_TAIL = 4000;
+// The most characters of output that spawnExec keeps without whole: the end of the output.
+export const EXEC_OUTPUT_MAX = 4 * OUTPUT_TAIL;
 // The most lines of .data/runner.log that a result keeps.
 const LOG_LINES = 40;
 // The most time that a command of spawnExec has to exit after the SIGTERM of its timeout. After it, the command
@@ -295,7 +297,7 @@ export const spawnExec: Exec = (file, args, { cwd, env, timeout, signal, whole =
     let timedOut = false;
     const keep = (chunk: Buffer) => {
       output += chunk.toString("utf8");
-      if (!whole) output = output.slice(-4 * OUTPUT_TAIL);
+      if (!whole) output = output.slice(-EXEC_OUTPUT_MAX);
     };
     const child = spawn(file, args, { cwd, env, detached: signal !== undefined, stdio: ["ignore", "pipe", "pipe"] });
     // The child processes of the command that get the signals of the timeout. The command gets them from

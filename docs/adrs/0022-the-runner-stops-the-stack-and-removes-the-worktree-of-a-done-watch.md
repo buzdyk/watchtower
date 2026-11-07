@@ -26,7 +26,7 @@ The runner stops the stack and removes the worktree of a done watch, in a sweep.
 | Trigger | The newest run of the worktree belongs to a done watch, and no run of that worktree is queued or running. |
 | Stack | `make down` in the worktree, with `WATCHTOWER_RUN=1` in its env. In Watch Tower, `make down` without `WATCHTOWER_RUN` also stops a runner of that checkout. With it, `make down` stops only the stack (`docker compose down -v`). The database in `.data/` stays until the worktree goes. When the target repo has no `down` target, the sweep skips the stack, logs it, and continues to the worktree. |
 | Orphan stack | A compose project whose working directory is in `<repo>/.worktrees/` and is gone: `docker compose -p <project> down -v`. The runner can list projects only to find these. |
-| Worktree | Removed after its stack, or after the sweep skips the stack, only when it holds no work that is not pushed. Else it stays, and the runner logs the reason. |
+| Worktree | Removed after its stack, or after the sweep skips the stack, only when it holds no work that is not pushed. Else it stays, and the runner logs the reason. The removal renames the worktree to `<repo>/.worktrees/.trash/<name>-<time>`, with its ignored files. After the removals of a sweep, `git worktree prune` runs once, and then the sweep deletes the trash. |
 | Never | The project of `<repo>`, the stack that the runner uses, the worktrees of `.worktrees/` in the checkout that runs the runner. When `<repo>` is the checkout that runs the runner, this rule wins: the sweep does nothing. A runner that runs from a git worktree does not sweep. Its checkout is a worktree as the test of `WORKTREE` in the Makefile finds it: its `.git` file points into a `worktrees/` directory, or its git dir is not the common git dir. |
 | Off switch | An env var turns the sweep off. |
 | A reopened watch | Its next run, or the next resume of a run (a chat message, an answer to a question, an answer to a review), makes the worktree again with `make worktree` at the same path, from the local branch, fast-forwarded to `origin/<branch>`, before the turn. |
@@ -43,7 +43,7 @@ primary runner uses. For this reason, a runner in a worktree does not sweep.
 
 The sweep and `make worktree` do not run at the same time on the same worktree. The sweep reads
 the trigger again just before `make down`, and the trigger and the pushed check again just before
-`git worktree remove`. Each read and the step after it (`make down`, `git worktree remove`) run in one slot of the serial
+the removal. Each read and the step after it (`make down`, the removal) run in one slot of the serial
 queue that the runner uses for `make worktree`. For an orphan stack, the sweep checks again that
 the working directory is gone, and runs `down -v`, in one slot of that queue. A run that the runner claims between the first read and
 the removal keeps its worktree.

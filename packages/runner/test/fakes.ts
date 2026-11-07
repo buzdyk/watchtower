@@ -323,6 +323,7 @@ export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
     root: "/repo",
     ensureWorktree: vi.fn(async (_input: { key: string; branch: string; base?: string; fetched?: boolean }) => path),
     serial: <T>(fn: () => Promise<T>) => fn(),
+    present: vi.fn(async (_path: string) => true),
   };
 }
 
