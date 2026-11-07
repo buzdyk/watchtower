@@ -1,5 +1,7 @@
 # 0021. The runner merges a PR that passes the merge rule
 
+[ADR 0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md) adds the file of the publish check to the default hold paths: it writes to GitHub and Linear with the tokens of the runner process.
+
 Status: accepted
 Date: 2026-10-31
 
