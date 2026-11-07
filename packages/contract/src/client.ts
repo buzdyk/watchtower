@@ -500,7 +500,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
         call("PUT", `/runs/${id(runId)}/release`, s.Release, input, options),
       // The publish check of the runner reports each step of the publish. 409 when the release is not done, or is
       // already published.
-      publish: (releaseId: string, input: s.PutPublish) => call("PUT", `/releases/${id(releaseId)}/publish`, s.Release, input),
+      publish: (releaseId: string, input: s.PutPublish, options?: RequestOptions) =>
+        call("PUT", `/releases/${id(releaseId)}/publish`, s.Release, input, options),
     },
     supervisor: {
       // The API keeps only the last report of the supervisor, and stamps the time.
