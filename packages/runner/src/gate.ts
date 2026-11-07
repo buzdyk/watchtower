@@ -6,7 +6,7 @@ import { HAND_BACK } from "./issue-tools.ts";
 import { ASK_QUESTION } from "./tools.ts";
 
 // The push gate. Only the runner's tools push: open_pr, and push_branch in a handoff or a merge run. Nothing merges a PR.
-// An answer run pushes and posts nothing: the user sends its replies from the watch (ADR 0021).
+// An answer run pushes and posts nothing: the user sends its replies from the watch (ADR 0025).
 // The gate also keeps the Linear tools read-only. Writes to Linear go through the watchtower tools.
 // It is a seat belt, not a sandbox: Bash can still write outside the worktree
 // by other means, for example with a script, a redirect or a git alias.
@@ -18,7 +18,7 @@ export type GateContext = {
   realpath?: (path: string) => string;
   // A handoff run on the PR with this number. Its deny reasons name the runner tools of a handoff run.
   // A merge run (merge: true) has the same rules, and only push_branch of these tools (ADR 0013).
-  // An answer run (answer: true) has the same rules, and no tool that pushes or posts (ADR 0021).
+  // An answer run (answer: true) has the same rules, and no tool that pushes or posts (ADR 0025).
   handoff?: { pr: number; merge?: boolean; answer?: boolean };
   // True for a tool call of a subagent. A subagent does not ask the user, does not hand back and does not save
   // the replies.

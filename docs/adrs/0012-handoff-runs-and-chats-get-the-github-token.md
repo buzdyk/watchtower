@@ -1,7 +1,7 @@
 # 0012. Handoff runs and chats get the GitHub token
 
 [ADR 0019](0019-chats-are-read-only.md) takes `GH_TOKEN` from a chat. Only a handoff run and an answer run
-([ADR 0021](0021-answer-runs-draft-the-replies-of-a-review-round.md)) get it.
+([ADR 0025](0025-answer-runs-draft-the-replies-of-a-review-round.md)) get it.
 
 [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md) lets the runner process merge a PR that passes the merge rule, with its own token. A handoff run still does not merge.
 

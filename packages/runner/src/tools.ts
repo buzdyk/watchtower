@@ -45,7 +45,7 @@ export type ToolContext = {
   work?: Omit<IssueToolContext, "client" | "issue">;
   // A handoff run gets the handoff tools for the PR, and no open_pr and no hand_back. A merge run
   // (merge: true) gets only push_branch of them (ADR 0013). An answer run (answer: true) gets none of them, and
-  // save_replies (ADR 0021).
+  // save_replies (ADR 0025).
   handoff?: { prUrl: string; secrets?: Record<string, string>; merge?: boolean; answer?: boolean };
   // Only a scoping run on an issue gets the draft tools. The issue is the root of the draft.
   scoping?: Omit<ScopingToolContext, "client" | "runId" | "root">;

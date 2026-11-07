@@ -198,7 +198,7 @@ async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: Extr
 
 // Why Fix here is not available on the extraction, or null. A done watch has no unfiled extraction. After the
 // merge of the PR, a fix goes to a merged branch (ADR 0016). Fix here starts no run, so the latest run of the
-// watch needs a worktree. An answer run has a worktree but does not push (ADR 0021), and Fix here pushes.
+// watch needs a worktree. An answer run has a worktree but does not push (ADR 0025), and Fix here pushes.
 async function fixHereBlock(tx: Reader, extraction: Extraction): Promise<string | null> {
   const watch = await requireWatch(tx, extraction.watchId);
   if (watch.doneAt) return "the watch is done";

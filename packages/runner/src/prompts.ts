@@ -86,7 +86,7 @@ function mergeLines(pr: number): string[] {
   ];
 }
 
-// The lines of an answer run on the PR with this number (ADR 0021).
+// The lines of an answer run on the PR with this number (ADR 0025).
 function answerLines(pr: number): string[] {
   return [
     `This is an answer run on PR #${pr}. It works the open review threads with /answer-pr, and drafts one reply for each thread.`,

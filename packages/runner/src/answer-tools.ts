@@ -2,7 +2,7 @@ import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk"
 import { CreateReplyRound, type Client } from "@watchtower/contract";
 import type { GitHubPort } from "./github.ts";
 
-// The tool of an answer run (ADR 0021). The run pushes and posts nothing: it saves its draft replies as a reply
+// The tool of an answer run (ADR 0025). The run pushes and posts nothing: it saves its draft replies as a reply
 // round of the watch, and the user sends them from the watch.
 export type AnswerToolContext = {
   client: Client;

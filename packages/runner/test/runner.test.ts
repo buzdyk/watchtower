@@ -1,5 +1,8 @@
 import type { HookCallback, McpSdkServerConfigWithInstance, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
@@ -8,6 +11,7 @@ import { LinearLastingError } from "../src/linear.ts";
 import { RESTART_PROMPT, USAGE_LIMIT_PROMPT } from "../src/prompts.ts";
 import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps, STOP_ACK_TIMEOUT_MS } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
+import { createWorktrees, type ExecFn } from "../src/worktree.ts";
 import {
   assistant,
   deferred,
@@ -990,6 +994,147 @@ describe("wakeups", () => {
     expect(fixed).toBeDefined();
     expect(fixed).not.toHaveProperty("isError", true);
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+  });
+
+  it("a chat-reply resume after the removal waits for the slot of the sweep, makes the worktree again at r.worktree, and continues the session", async () => {
+    // A slot of the sweep runs: it removes the worktree of the done watch, and ends at endSlot.
+    let endSlot!: () => void;
+    let slot: Promise<void> | undefined = new Promise<void>((r) => (endSlot = r));
+    const worktrees = fakeWorktrees("/repo/.worktrees/wt-12");
+    const { fake, runner, calls } = setup(
+      async function* () {
+        yield result();
+      },
+      60_000,
+      {},
+      { stacks: { sweep: async () => {}, stop: () => {}, slot: () => slot }, worktrees },
+    );
+    const branch = "greg/wt-12-store-the-runs";
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", status: "done", branch, worktree: "/repo/.worktrees/wt-12", sdkSessionId: "sdk-1" }),
+    );
+    worktrees.present.mockResolvedValue(false);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more change." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await new Promise((r) => setTimeout(r, 20));
+    // The check of the worktree waits for the end of the removal.
+    expect(worktrees.present).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+    endSlot();
+    slot = undefined;
+    await runner.idle();
+    expect(worktrees.present).toHaveBeenCalledWith("/repo/.worktrees/wt-12");
+    // make worktree gets the branch: scripts/worktree fast-forwards the local branch to origin/<branch>.
+    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch, fetched: true });
+    // The same path: the run keeps its worktree.
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ worktree: expect.anything() }));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
+    // The Agent SDK session continues.
+    expect(calls[0]!.options.resume).toBe("sdk-1");
+  });
+
+  it("makes the worktree again with make worktree before the turn of a chat reply when the sweep removed it", async () => {
+    const { fake, runner, calls, worktrees, github, logs } = setup(async function* () {
+      yield result();
+    });
+    // The done run of a watch that the user reopened. The sweep removed its worktree, and make worktree makes it
+    // at another path: a worktree of another name has the branch.
+    const branch = "greg/wt-12-store-the-runs";
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch, worktree: "/repo/.worktrees/wt-12" }));
+    worktrees.present.mockResolvedValue(false);
+    worktrees.ensureWorktree.mockResolvedValue("/repo/.worktrees/wt-12-again");
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more change." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(worktrees.present).toHaveBeenCalledWith("/repo/.worktrees/wt-12");
+    expect(worktrees.ensureWorktree).toHaveBeenCalledExactlyOnceWith({ key: "WT-12", branch, fetched: true });
+    // make worktree runs after the run is running, so that the sweep does not remove the worktree again.
+    const running = fake.runs.update.mock.calls.findIndex(([, set]) => (set as { status?: string }).status === "running");
+    expect(fake.runs.update.mock.invocationCallOrder[running]).toBeLessThan(worktrees.ensureWorktree.mock.invocationCallOrder[0]!);
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { worktree: "/repo/.worktrees/wt-12-again" });
+    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12-again" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12-again");
+    expect(logs).toContain("run run1: /repo/.worktrees/wt-12 was gone, make worktree made /repo/.worktrees/wt-12-again");
+  });
+
+  it("a resume whose missing worktree is outside the .worktrees/ of the repo runs no make worktree and fails", async () => {
+    const { fake, runner, calls, worktrees, logs } = setup(async function* () {
+      yield result();
+    });
+    // A run of the repo before a change of WATCHTOWER_REPO: its worktree is not in /repo/.worktrees/.
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/old/.worktrees/wt-12" }));
+    worktrees.present.mockResolvedValue(false);
+    fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+    expect(logs.some((l) => l.includes("The worktree /old/.worktrees/wt-12 of the run is gone, and it is not in /repo/.worktrees/"))).toBe(true);
+  });
+
+  // A temp repo for the real-path check of a gone worktree. The tests give the runner the root through a symlink, or
+  // a .worktrees that is a symlink to another directory, and the run has the real path, as git gives it.
+  function resumeWithRealPaths(root: string, worktree: string) {
+    const worktrees = { ...fakeWorktrees(), root };
+    worktrees.present.mockResolvedValue(false);
+    worktrees.ensureWorktree.mockResolvedValue(worktree);
+    const { fake, runner, calls } = setup(
+      async function* () {
+        yield result();
+      },
+      60_000,
+      {},
+      { worktrees },
+    );
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    return { runner, calls, worktrees };
+  }
+
+  it("makes the worktree again when the root of the repo is a symlink and .worktrees is not there", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "runner-real-"));
+    mkdirSync(join(dir, "real", "repo"), { recursive: true });
+    symlinkSync(join(dir, "real"), join(dir, "link"));
+    const { runner, calls, worktrees } = resumeWithRealPaths(
+      join(dir, "link", "repo"),
+      join(dir, "real", "repo", ".worktrees", "wt-12"),
+    );
+    await runner.poll();
+    await runner.idle();
+    expect(worktrees.ensureWorktree).toHaveBeenCalledOnce();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("makes the worktree again when .worktrees is a symlink and the run has the path in its target", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "runner-real-"));
+    mkdirSync(join(dir, "repo"));
+    mkdirSync(join(dir, "disk"));
+    symlinkSync(join(dir, "disk"), join(dir, "repo", ".worktrees"));
+    const { runner, calls, worktrees } = resumeWithRealPaths(join(dir, "repo"), join(dir, "disk", "wt-12"));
+    await runner.poll();
+    await runner.idle();
+    expect(worktrees.ensureWorktree).toHaveBeenCalledOnce();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("resumes in the worktree of the run with no make worktree when the worktree is there", async () => {
+    const { fake, runner, calls, worktrees } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt/WT-12" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(worktrees.present).toHaveBeenCalledWith("/wt/WT-12");
+    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
+    expect(calls[0]!.options.cwd).toBe("/wt/WT-12");
   });
 
   it("gives a chat message to the agent when the turn ends", async () => {
@@ -2547,6 +2692,64 @@ describe("restarts", () => {
     ]);
     expect(pending).toEqual([]);
     expect(current).toMatchObject({ status: "done", error: null });
+  });
+
+  it("resumes a run in its worktree after the slot of the sweep that runs in the queue of make worktree", async () => {
+    let current = stored({ kind: "implementation", status: "interrupted", error: STOPPED, branch: "b", worktree: "/wt" });
+    // A slot of the sweep runs: it read the runs before the resume, and its make down waits for endDown.
+    let endDown!: () => void;
+    let slot: Promise<void> | undefined = new Promise<void>((r) => (endDown = r));
+    const { fake, runner, calls } = setup(
+      async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+      60_000,
+      {},
+      { stacks: { sweep: async () => {}, stop: () => {}, slot: () => slot }, worktrees: fakeWorktrees("/wt") },
+    );
+    fake.runs.get.mockImplementation(async () => current);
+    fake.runs.update.mockImplementation(async (_id: string, input: unknown) => (current = { ...current, ...(input as object) }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wr", reason: "runner-restarted", refId: "run1" })]);
+    await runner.poll();
+    await vi.waitFor(() => expect(current.status).toBe("running"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls).toHaveLength(0);
+    endDown();
+    slot = undefined;
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("resumes a run in its worktree while a make worktree of another issue runs", async () => {
+    let current = stored({ kind: "implementation", status: "interrupted", error: STOPPED, branch: "b", worktree: "/repo/.worktrees/wt-1" });
+    // The real queue of make worktree. The make worktree of WT-2 holds it until release.
+    let release!: () => void;
+    const make = vi.fn<ExecFn>(async () => {
+      await new Promise<void>((r) => (release = r));
+      return { stdout: "WORKTREE=/repo/.worktrees/wt-2\n", stderr: "" };
+    });
+    const worktrees = createWorktrees({ repo: "/repo", base: "origin/main", exec: make, exists: () => true, log: () => {} });
+    const making = worktrees.ensureWorktree({ key: "WT-2", branch: "b2" });
+    await vi.waitFor(() => expect(make).toHaveBeenCalled());
+    // No slot of the sweep runs.
+    const { fake, runner, calls } = setup(
+      async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+      60_000,
+      {},
+      { stacks: { sweep: async () => {}, stop: () => {}, slot: () => undefined }, worktrees },
+    );
+    fake.runs.get.mockImplementation(async () => current);
+    fake.runs.update.mockImplementation(async (_id: string, input: unknown) => (current = { ...current, ...(input as object) }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "wr", reason: "runner-restarted", refId: "run1" })]);
+    await runner.poll();
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    release();
+    await making;
+    await runner.idle();
   });
 
   it("interrupts a running run of no process here whose last heartbeat, else its claim, is older than 3 heartbeats", async () => {

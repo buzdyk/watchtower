@@ -79,6 +79,8 @@ NAME="${NAME:-}"
 [[ "$NAME" =~ ^[A-Za-z0-9._/-]+$ ]] || fail "NAME '$NAME' has characters that are not safe. Use only [A-Za-z0-9._/-]."
 [[ "/$NAME/" != */../* && "/$NAME/" != */./* && "/$NAME/" != *//* ]] ||
   fail "NAME '$NAME' has an empty, '.' or '..' part. The worktree must be in .worktrees/."
+# .worktrees/.trash holds the worktrees that the sweep of the runner removes.
+[[ "$NAME" != .trash && "$NAME" != .trash/* ]] || fail "NAME '$NAME' is in .worktrees/.trash, the trash of the runner."
 BRANCH="${BRANCH:-$NAME}"
 BASE="${BASE:-origin/main}"
 
@@ -260,7 +262,7 @@ done
 # The ports are explicit, not 0: the Makefile builds WATCHTOWER_API_URL from WATCHTOWER_API_PORT.
 # The ports of the primary .env and of the other worktrees are taken: a stack that is down does not
 # hold its ports, and the free-port check does not see them. NAME can have slashes, so a worktree
-# .env can be at any depth under .worktrees/.
+# .env can be at any depth under .worktrees/. The removed worktrees in .worktrees/.trash hold no ports.
 taken_ports() {
   local f
   while IFS= read -r f; do
@@ -268,7 +270,7 @@ taken_ports() {
     sed -n -E 's/^WATCHTOWER_(API|WEB)_PORT=([0-9]+).*/\2/p' "$f"
   done < <(
     echo .env
-    find .worktrees -name node_modules -prune -o -name .env -type f -print 2>/dev/null
+    find -H .worktrees -path .worktrees/.trash -prune -o -name node_modules -prune -o -name .env -type f -print 2>/dev/null
   )
 }
 mapfile -t avoid_ports < <(taken_ports)

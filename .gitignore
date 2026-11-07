@@ -11,7 +11,7 @@
 /repos/
 
 # Worktrees from make worktree.
-/.worktrees/
+/.worktrees
 
 # Local data: the Postgres of the stack (.data/pg) and the runner log and pid.
 .data/

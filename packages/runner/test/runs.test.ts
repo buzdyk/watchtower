@@ -1673,6 +1673,18 @@ describe("handoff runs that the runner queues", () => {
     expect(runUpdates()).toContainEqual(["run9", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" }]);
   });
 
+  it("runs a handoff on the branch of the dev run of the watch when Linear gives a new branch name after a new title (WT-659)", async () => {
+    const devBranch = "greg/wt-12-store-the-runs-of-a-watch";
+    const { fake, github, runUpdates, runner } = setup({ queue: [run({ id: "run9", kind: "handoff" })] });
+    fake.watches.get.mockResolvedValue(
+      watchWithRuns({ id: "w1", runs: [run({ id: "run1", kind: "implementation", status: "done", branch: devBranch })] }),
+    );
+    await runner.claim();
+    await runner.idle();
+    expect(github.findOpenPr.mock.calls.map(([input]) => input.branch)).toEqual([devBranch]);
+    expect(runUpdates()).toContainEqual(["run9", { worktree: "/repo/.worktrees/wt-12", branch: devBranch }]);
+  });
+
   it("queue a handoff run when the write of the PR to the run fails after the watch holds it", async () => {
     const { fake, runner, runUpdates } = setup({ queue: [run({ kind: "implementation" })] });
     // The watch holds the PR. The run has no PR: the write failed.
