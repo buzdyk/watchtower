@@ -39,8 +39,10 @@ function setup({ handoff = true, merge = false, answer = false, secrets = { GH_T
 
 describe("handoff tools", () => {
   it("are only in a handoff toolset, which has no open_pr and no hand_back", () => {
-    const tools = ["push_branch", "update_pr", "upload_proof", "save_issue_document"];
-    expect(setup().names).toEqual(expect.arrayContaining([...tools, "comment", "ask_question", "record_extraction", "link_adr"]));
+    const tools = ["push_branch", "update_pr", "upload_proof"];
+    expect(setup().names).toEqual(
+      expect.arrayContaining([...tools, "comment", "save_issue_document", "ask_question", "record_extraction", "link_adr"]),
+    );
     expect(setup().names).not.toContain("open_pr");
     expect(setup().names).not.toContain("hand_back");
     expect(setup({ handoff: false }).names).toContain("hand_back");
