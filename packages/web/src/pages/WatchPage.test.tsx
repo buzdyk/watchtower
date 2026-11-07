@@ -4601,7 +4601,7 @@ describe("watch checks", () => {
   });
 });
 
-// The searches of the web of a watch, from the read of the watch (WT-681).
+// The searches of the web of a watch. They come in the read of the watch, with no load of their own.
 describe("watch searches", () => {
   const panel = () => within(screen.getByRole("tabpanel", { name: "Searches" }));
   const page = (searches: ReturnType<typeof search>[]) =>
