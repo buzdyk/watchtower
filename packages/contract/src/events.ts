@@ -4,6 +4,7 @@ export const CHANGE_TOPICS = [
   "activity",
   "asks",
   "checkout_report",
+  "checks",
   "disk_report",
   "draft_docs",
   "drafts",

@@ -39,6 +39,7 @@ import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { ActivityList } from "./Activity.tsx";
 import { DraftPanel, loadDraft } from "./Draft.tsx";
 import { AskList } from "./Asks.tsx";
+import { CheckList } from "./Checks.tsx";
 import { ExtractionList, fixesHere, unfiledCount } from "./Extractions.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { RepliesPanel } from "./Replies.tsx";
@@ -98,7 +99,7 @@ function RunRedirectTo({ runId }: { runId: string }) {
   );
 }
 
-type Tab = "chat" | "runs" | "extractions" | "asks" | "activity" | "draft" | "actions";
+type Tab = "chat" | "runs" | "extractions" | "asks" | "checks" | "activity" | "draft" | "actions";
 
 function WatchChat({ watchId }: { watchId: string }) {
   const client = useClient();
@@ -134,6 +135,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   });
   const extractions = useLive(() => client.watches.extractions(watchId), topicsOf("extractions"));
   const asks = useLive(() => client.watches.asks(watchId), topicsOf("asks"));
+  const checks = useLive(() => client.watches.checks(watchId), topicsOf("checks"));
   const activity = useLive(() => client.watches.activity(watchId), topicsOf("activity"));
   const rounds = useLive(() => client.watches.replyRounds(watchId), topicsOf("replyRounds"));
   const [tab, setTab] = useState<Tab>("chat");
@@ -221,6 +223,20 @@ function WatchChat({ watchId }: { watchId: string }) {
         </>
       ),
     },
+    // Only a watch with release checks, or whose list did not load, has the tab (ADR 0024).
+    ...(checks.data?.length || (!checks.data && checks.error)
+      ? [
+          {
+            key: "checks" as const,
+            label: (
+              <>
+                Checks
+                {!checks.data && checks.error && <FailedMark />}
+              </>
+            ),
+          },
+        ]
+      : []),
     {
       key: "activity",
       label: (
@@ -297,9 +313,11 @@ function WatchChat({ watchId }: { watchId: string }) {
     document.getElementById("page-title")?.focus();
     reloadWatch();
   };
-  // An ops watch takes no issue (ADR 0017).
+  // An ops watch and a check watch take no issue (ADR 0017, ADR 0024).
   const onLink =
-    state.data && !state.data.watch.issue && !state.data.watch.doneAt && !isOps(state.data.watch) ? linkIssue : null;
+    state.data && !state.data.watch.issue && !state.data.watch.doneAt && !isOps(state.data.watch) && !isCheck(state.data.watch)
+      ? linkIssue
+      : null;
   // The new run shows at once. The watch then tells what waits, as after a sent message.
   const runStarted = (run: Run) => {
     watchWrites.current += 1;
@@ -452,6 +470,10 @@ function WatchChat({ watchId }: { watchId: string }) {
       <div id={`${id}-asks`} role="tabpanel" aria-labelledby={`${id}-asks-tab`} hidden={tab !== "asks"}>
         <LoadState state={asks} />
         {asks.data && <AskList asks={asks.data} onChange={askChanged} />}
+      </div>
+      <div id={`${id}-checks`} role="tabpanel" aria-labelledby={`${id}-checks-tab`} hidden={tab !== "checks"}>
+        <LoadState state={checks} />
+        {checks.data && <CheckList checks={checks.data} watchId={watchId} />}
       </div>
       <div id={`${id}-activity`} role="tabpanel" aria-labelledby={`${id}-activity-tab`} hidden={tab !== "activity"}>
         <LoadState state={activity} />
@@ -1151,6 +1173,9 @@ const isChat = (watch: WatchWithRuns) => watch.runs.some((r) => r.kind === "chat
 
 // A watch with an ops run is an ops watch: it takes no other run, no issue and no message (ADR 0017).
 const isOps = (watch: WatchWithRuns) => watch.runs.some((r) => r.kind === "ops");
+
+// A watch with a check run holds the release checks of a release: it takes no other run and no issue (ADR 0024).
+const isCheck = (watch: WatchWithRuns) => watch.runs.some((r) => r.kind === "check");
 
 // The kind of a new run that does the work of the run. A run from before the kind was stored is an
 // implementation run when it has a branch, as in the runner. Null for a kind that the page cannot start.

@@ -5,6 +5,7 @@ import type { PutRelease, Release, ReleasePr } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, releases, watches } from "../db/schema.ts";
 import { conflict, notFound, now } from "../http.ts";
+import { startChecks } from "./checks.ts";
 import { isEnded, requireRun } from "./runs.ts";
 
 // The API leaves seq out of its responses.
@@ -93,6 +94,8 @@ function isSameEnd(release: Release, input: PutRelease): boolean {
 // run is not a release ops run. A retry with the body of the stored end gets the stored release, also after the
 // run ended. Else 409 when the run is done or failed, and when the release is already done or failed. A late PUT
 // on an ended run does not change its release, so the prevSha of the next release stays.
+// A done release is live: it starts the check run of the waiting checks whose PR it brings, or whose PR merged
+// before it started, in the same write (ADR 0024). A retry starts no check again.
 export async function finishRelease(tx: Store, runId: string, input: PutRelease): Promise<Release> {
   const run = await requireRun(tx, runId);
   const isRelease = run.kind === "ops" && run.opsAction === "release";
@@ -108,5 +111,6 @@ export async function finishRelease(tx: Store, runId: string, input: PutRelease)
     .returning(fields(releases));
   // The WHERE is a second protection.
   if (!row) throw conflict("the release is not running");
+  if (row.status === "done") await startChecks(tx, row);
   return row;
 }
