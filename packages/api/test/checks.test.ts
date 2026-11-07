@@ -7,12 +7,21 @@ const PR = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
 const pr = (n: number) => ({ number: n, title: `PR ${n}`, url: PR(n) });
 const check = { title: "The Asks page lists the asks", body: "GET /asks gives 200 with a list. It passed when the list parses." } as const;
 
-// A running run on the issue, in a watch with the PR of this number.
-async function runWithPr(client: Client, issue: string, n: number) {
+// A running run on the issue, in a watch with the PR of this number. url: the PR, by default in the repo of Watch Tower.
+async function runWithPr(client: Client, issue: string, n: number, url = PR(n)) {
   const run = await agentRun(client, issue);
-  await client.watches.setPr(run.watchId, { prUrl: PR(n) });
+  await client.watches.setPr(run.watchId, { prUrl: url });
   return run;
 }
+
+// The runner saw the merge of the PR of the watch of the run at this time. The running run keeps the watch open.
+async function merge(client: Client, run: { watchId: string }, mergedAt = new Date().toISOString()) {
+  const { prUrl } = await client.watches.get(run.watchId);
+  const result = await client.watches.merged(run.watchId, { prUrl: prUrl!, mergedAt });
+  expect(result.watch).toMatchObject({ prMergedAt: mergedAt, doneAt: null });
+}
+
+const checkRuns = async (client: Client) => (await client.runs.list()).filter((r) => r.kind === "check");
 
 // A release that the supervisor ends with the status and these PRs. The ops run ends too.
 async function release(client: Client, status: "done" | "failed", prs: number[]) {
@@ -146,26 +155,83 @@ describe("release checks", () => {
     expect(await client.watches.checks(recorded.watchId)).toEqual(before);
   });
 
-  it("drops the waiting checks when the watch closes with no merged PR, and keeps them after a merge", async () => {
+  it("drops the waiting checks when a watch with no PR closes", async () => {
     const { client } = await setup();
-    const run = await runWithPr(client, "WT-1", 7);
+    const run = await agentRun(client, "WT-1");
     const recorded = await client.checks.record({ runId: run.id, ...check });
     await client.runs.update(run.id, { status: "done" });
     await client.watches.done(run.watchId);
     const [dropped] = await client.watches.checks(run.watchId);
     expect(dropped).toMatchObject({ id: recorded.id, status: "dropped", doneAt: expect.any(String) });
-    // A release with the PR does not start a dropped check.
-    await release(client, "done", [7]);
-    expect((await client.runs.list()).filter((r) => r.kind === "check")).toEqual([]);
+  });
 
-    const merged = await runWithPr(client, "WT-2", 8);
-    const kept = await client.checks.record({ runId: merged.id, ...check });
-    await client.runs.update(merged.id, { status: "done" });
-    const result = await client.watches.merged(merged.watchId, { prUrl: PR(8), mergedAt: new Date().toISOString() });
-    expect(result.watch.doneAt).not.toBeNull();
-    await client.watches.reopen(merged.watchId);
-    await client.watches.done(merged.watchId);
-    expect(await client.watches.checks(merged.watchId)).toEqual([kept]);
+  it("keeps the waiting checks when a watch with a PR closes with no known merge, and the release with the PR starts them", async () => {
+    const { client } = await setup();
+    const run = await runWithPr(client, "WT-1", 7);
+    const recorded = await client.checks.record({ runId: run.id, ...check });
+    await client.runs.update(run.id, { status: "done" });
+    await client.watches.done(run.watchId);
+    expect(await client.watches.checks(run.watchId)).toEqual([recorded]);
+    const rel = await release(client, "done", [7]);
+    expect(await checkRuns(client)).toHaveLength(1);
+    expect((await client.watches.checks(run.watchId))[0]).toMatchObject({ id: recorded.id, status: "running", releaseId: rel.id });
+  });
+
+  it("a live release starts the check of a PR that merged before it started, also when the release does not list the PR", async () => {
+    const { client } = await setup();
+    // A stacked PR merges into the branch of its base PR, so no release lists it.
+    const run = await runWithPr(client, "WT-1", 8);
+    const recorded = await client.checks.record({ runId: run.id, ...check });
+    await merge(client, run);
+    const rel = await release(client, "done", [7]);
+    const [checkRun] = await checkRuns(client);
+    expect((await client.watches.checks(run.watchId))[0]).toMatchObject({ id: recorded.id, status: "running", releaseId: rel.id, checkRunId: checkRun!.id });
+    expect(await checkRuns(client)).toHaveLength(1);
+  });
+
+  it("a check that an agent records after the release that brought its PR starts with the next release", async () => {
+    const { client } = await setup();
+    const run = await runWithPr(client, "WT-1", 7);
+    await merge(client, run);
+    await release(client, "done", [7]);
+    const recorded = await client.checks.record({ runId: run.id, ...check });
+    expect(recorded.status).toBe("waiting");
+    const rel = await release(client, "done", [8]);
+    expect((await client.watches.checks(run.watchId))[0]).toMatchObject({ id: recorded.id, status: "running", releaseId: rel.id });
+  });
+
+  it("a check of a PR that merged after the release started stays waiting", async () => {
+    const { client } = await setup();
+    const run = await runWithPr(client, "WT-1", 8);
+    const recorded = await client.checks.record({ runId: run.id, ...check });
+    await merge(client, run, new Date(Date.now() + 3_600_000).toISOString());
+    await release(client, "done", [7]);
+    expect(await checkRuns(client)).toEqual([]);
+    expect(await client.watches.checks(run.watchId)).toEqual([recorded]);
+  });
+
+  it("a release of Watch Tower does not start the check of a PR in another repo, also with the same number or a merge", async () => {
+    const { client } = await setup();
+    const same = await runWithPr(client, "WT-1", 7, "https://github.com/buzdyk/hapsland/pull/7");
+    const a = await client.checks.record({ runId: same.id, ...check });
+    const merged = await runWithPr(client, "WT-2", 8, "https://github.com/buzdyk/hapsland/pull/8");
+    const b = await client.checks.record({ runId: merged.id, ...check });
+    await merge(client, merged);
+    const watchesBefore = (await client.watches.list()).length;
+    await release(client, "done", [7]);
+    // Only the watch of the release.
+    expect(await client.watches.list()).toHaveLength(watchesBefore + 1);
+    expect(await checkRuns(client)).toEqual([]);
+    expect(await client.watches.checks(same.watchId)).toEqual([a]);
+    expect(await client.watches.checks(merged.watchId)).toEqual([b]);
+  });
+
+  it("compares the owner and the repo of the PRs with no case", async () => {
+    const { client } = await setup();
+    const run = await runWithPr(client, "WT-1", 7, "https://github.com/Buzdyk/WatchTower/pull/7");
+    const recorded = await client.checks.record({ runId: run.id, ...check });
+    await release(client, "done", [7]);
+    expect((await client.watches.checks(run.watchId))[0]).toMatchObject({ id: recorded.id, status: "running" });
   });
 
   it("a passed result makes the check passed, and nothing goes to the user", async () => {
@@ -176,7 +242,7 @@ describe("release checks", () => {
     expect(await client.watches.extractions(checkRun.watchId)).toEqual([]);
   });
 
-  it("a failed result makes the check failed, with an extraction on the release watch", async () => {
+  it("a failed result makes the check failed, with an extraction on the check watch", async () => {
     const { client, recorded, checkRun } = await running();
     const done = await client.checks.result(recorded.id, { runId: checkRun.id, result: "failed", body: "GET /asks gave 500." });
     expect(done).toMatchObject({ status: "failed", resultBody: "GET /asks gave 500.", askId: null });
@@ -186,7 +252,18 @@ describe("release checks", () => {
     expect(await client.asks.list()).toEqual([]);
   });
 
-  it("a needs-user result makes the check needs-user, with an ask on the release watch with the steps", async () => {
+  it("the extraction of a failed check has the team of the issue of the watch of the check", async () => {
+    const { client } = await setup();
+    const source = await runWithPr(client, "NS-4", 7);
+    const recorded = await client.checks.record({ runId: source.id, ...check });
+    await release(client, "done", [7]);
+    const checkRun = await claimCheckRun(client);
+    await client.checks.result(recorded.id, { runId: checkRun.id, result: "failed", body: "GET /asks gave 500." });
+    const [extraction] = await client.watches.extractions(checkRun.watchId);
+    expect(extraction).toMatchObject({ team: "NS", title: `Release check failed: ${check.title}` });
+  });
+
+  it("a needs-user result makes the check needs-user, with an ask on the check watch with the steps", async () => {
     const { client, recorded, checkRun } = await running();
     const steps = "Open the Asks page and press Done on an ask.";
     const done = await client.checks.result(recorded.id, { runId: checkRun.id, result: "needs-user", body: steps });
@@ -210,7 +287,7 @@ describe("release checks", () => {
     expect((await client.watches.checks(source.watchId)).find((x) => x.id === other.id)?.status).toBe("waiting");
   });
 
-  it("a failed check keeps the release watch open after the run: its extraction is unfiled", async () => {
+  it("a failed check keeps the check watch open after the run: its extraction is unfiled", async () => {
     const { client, recorded, checkRun } = await running();
     await client.checks.result(recorded.id, { runId: checkRun.id, result: "failed", body: "It gave 500." });
     await client.runs.update(checkRun.id, { status: "done" });
@@ -240,6 +317,19 @@ describe("release checks", () => {
       body: { error: "check not found" },
     });
     expect((await call("POST", `/checks/${waiting.id}/result`, { runId: checkRun.id, result: "other", body: "x" })).status).toBe(400);
+  });
+
+  it("the same result again from the check run gets the stored check, and adds nothing", async () => {
+    const { call, client, recorded, checkRun } = await running();
+    const input = { runId: checkRun.id, result: "failed", body: "GET /asks gave 500." };
+    const first = await call("POST", `/checks/${recorded.id}/result`, input);
+    expect(first.status).toBe(200);
+    expect(await call("POST", `/checks/${recorded.id}/result`, input)).toEqual(first);
+    expect(await client.watches.extractions(checkRun.watchId)).toHaveLength(1);
+    expect(await call("POST", `/checks/${recorded.id}/result`, { ...input, body: "Other." })).toEqual({
+      status: 409,
+      body: { error: "the check is already failed" },
+    });
   });
 
   it("a check watch takes no other run and no issue", async () => {

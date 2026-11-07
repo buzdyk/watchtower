@@ -73,14 +73,10 @@ function requireTurnRunner(run: RunRow, runner: string | undefined) {
 // The statuses that end a turn. A change to one of them with a runner checks the runner of the turn.
 const turnEnds: ReadonlySet<RunRow["status"]> = new Set(["waiting", "done", "failed"]);
 
-// An ops run and a check run end their watch in the write that ends the run. A done watch keeps its doneAt. An
-// interrupted run keeps its watch open. A check run first gives each of its checks that is still running to the
-// user (ADR 0024). The checks of Mark done (doneBlocker) also apply: when a check
-// fails, for example when a user message waits, the watch stays open, and the end of the next turn ends it.
-// Only a change from an active status to done or failed ends the watch: a write to an ended run does not end
-// a watch that the user opened again (WT-556).
-// The same write ends a running release of a release ops run as failed: a run that ends with no
-// PUT /runs/:id/release does not keep its release running (ADR 0023).
+// An ops run and a check run end their watch in the write that ends the run, only on a change from an active status
+// to done or failed. A check run first gives its running checks to the user (ADR 0024). A release ops run first
+// fails its running release (ADR 0023). closeOpsWatch keeps the watch open when doneBlocker fails, and the end of
+// the next turn ends it.
 async function endOpsWatch(tx: Store, before: RunRow, row: RunRow) {
   if ((row.kind !== "ops" && row.kind !== "check") || isEnded(before.status) || !isEnded(row.status)) return;
   if (row.kind === "check") await endChecks(tx, row);

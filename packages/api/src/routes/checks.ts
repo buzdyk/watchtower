@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNotNull, or } from "drizzle-orm";
 import { Hono } from "hono";
-import { type Check, RecordCheck, RecordCheckResult, type Release, samePr, Team, type Watch } from "@watchtower/contract";
+import { type Check, RecordCheck, RecordCheckResult, type Release, Team, type Watch } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { asks, checks, extractions, fields, releases, type Row, runs, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody } from "../http.ts";
@@ -33,16 +33,37 @@ export async function listChecks(store: Reader, watchId: string): Promise<Check[
   return rows.map(toCheck);
 }
 
-// The release of a live release (ADR 0024): each waiting check whose watch has a PR that the release brings becomes
-// running, and one new watch without an issue gets one queued check run for them. No match: no watch and no run.
+// The owner/repo of a GitHub PR URL in lower case, and its number. Undefined for a URL that is not a PR.
+function prOf(url: string): { repo: string; number: string } | undefined {
+  const m = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/.exec(url);
+  return m ? { repo: m[1]!.toLowerCase(), number: m[2]! } : undefined;
+}
+
+// True when the two URLs name the same PR in the same repo. samePr compares only the number: a release of Watch
+// Tower must not start the check of a PR of another repo with the same number.
+export function samePrOfRepo(a: string, b: string): boolean {
+  const x = prOf(a);
+  const y = prOf(b);
+  return x !== undefined && y !== undefined && x.repo === y.repo && x.number === y.number;
+}
+
+// A live release (ADR 0024): a waiting check becomes running when the watch has a PR in the repo of the release, and
+// the release brings the PR, or the PR merged before the release started. A stacked PR merges into the branch of
+// its base PR, so no release lists it. One new watch without an issue gets one queued check run for them.
+// No match: no watch and no run.
 export async function startChecks(tx: Store, release: Release): Promise<void> {
   if (release.prs.length === 0) return;
+  const repos = new Set(release.prs.map((pr) => prOf(pr.url)?.repo).filter((r) => r !== undefined));
+  const started = Date.parse(release.startedAt);
   const waiting = await tx
-    .select({ id: checks.id, prUrl: watches.prUrl })
+    .select({ id: checks.id, prUrl: watches.prUrl, prMergedAt: watches.prMergedAt })
     .from(checks)
     .innerJoin(watches, eq(watches.id, checks.watchId))
     .where(and(eq(checks.status, "waiting"), isNotNull(watches.prUrl)));
-  const ids = waiting.filter((c) => release.prs.some((pr) => samePr(pr.url, c.prUrl!))).map((c) => c.id);
+  const brings = ({ prUrl, prMergedAt }: { prUrl: string | null; prMergedAt: string | null }) =>
+    release.prs.some((pr) => samePrOfRepo(pr.url, prUrl!)) ||
+    (prMergedAt !== null && Date.parse(prMergedAt) <= started && repos.has(prOf(prUrl!)?.repo ?? ""));
+  const ids = waiting.filter(brings).map((c) => c.id);
   if (ids.length === 0) return;
   const at = now();
   const [watch] = await tx.insert(watches).values({ id: randomUUID(), issue: null, createdAt: at }).returning(fields(watches));
@@ -56,9 +77,11 @@ export async function startChecks(tx: Store, release: Release): Promise<void> {
     .where(and(inArray(checks.id, ids), eq(checks.status, "waiting")));
 }
 
-// The watch closed with no merged PR: no release can bring its PR, so each waiting check is dropped.
+// The watch closed with no PR: no release can bring a PR, so each waiting check is dropped. A watch with a PR keeps
+// its waiting checks also when no merge is known: the merge poll of the runner can be late, and it does not poll a
+// done watch. The release that brings the PR starts them.
 export async function dropChecks(tx: Store, watch: Watch): Promise<void> {
-  if (watch.prMergedAt) return;
+  if (watch.prUrl) return;
   await tx
     .update(checks)
     .set({ status: "dropped", doneAt: now() })
@@ -107,11 +130,14 @@ async function addAsk(tx: Store, check: CheckRow, run: { id: string; watchId: st
 }
 
 // The result of the check run for a running check of it. passed: nothing goes to the user. failed: an extraction on
-// the watch of the check run. needs-user: an ask there with the steps. 409 for a second result.
+// the watch of the check run. needs-user: an ask there with the steps. The same result again gets the stored check,
+// and a different second result gets 409.
 async function addResult(tx: Store, id: string, input: RecordCheckResult): Promise<Check> {
   const check = await requireCheck(tx, id);
   const run = await requireRun(tx, input.runId);
   if (check.checkRunId !== run.id) throw conflict("the check is not a check of the run");
+  // The agent sends a tool call again when the response was lost. The same result gets the stored check.
+  if (check.status === input.result && check.resultBody === input.body) return toCheck(check);
   if (check.status !== "running") throw conflict(`the check is already ${check.status}`);
   const set: Partial<CheckRow> = { status: input.result, resultBody: input.body, doneAt: now() };
   if (input.result !== "passed") requireNotDone(await requireWatch(tx, run.watchId));
