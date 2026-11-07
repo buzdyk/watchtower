@@ -614,6 +614,36 @@ export const PutRunStack = RunStack.omit({ reportedAt: true })
     path: ["error"],
   });
 
+// What the first save of a Linear document in a run did: created a new document, or updated a document that existed.
+export const RunDocumentAction = z.enum(["created", "updated"]);
+
+// A Linear document that a run created or updated. One row for each run and document. The runner reads the rows to
+// decide the end of a dev run, and the watch page lists them.
+export const RunDocument = z.object({
+  runId: Id,
+  watchId: Id,
+  // The issue of the document.
+  issue: IssueKey,
+  // The Linear id of the document.
+  documentId: Id,
+  url: z.string().url(),
+  title: z.string(),
+  // The action of the first save. A later save does not change it.
+  action: RunDocumentAction,
+  createdAt: Timestamp,
+  // The time of the last save.
+  updatedAt: Timestamp,
+});
+
+// The body of PUT /runs/:runId/documents/:documentId. The runner sends what Linear returned. The API does not read
+// Linear.
+export const PutRunDocument = z.object({
+  issue: IssueKey,
+  url: z.string().trim().min(1).url(),
+  title: z.string().trim().min(1),
+  action: RunDocumentAction,
+});
+
 // The status and the error of a done, failed or waiting run before a chat turn on it.
 export const ChatBefore = z.object({ status: z.enum(["done", "failed", "waiting"]), error: z.string().nullable() });
 
@@ -1768,6 +1798,9 @@ export type Run = z.infer<typeof Run>;
 export type RunStackService = z.infer<typeof RunStackService>;
 export type RunStack = z.infer<typeof RunStack>;
 export type PutRunStack = z.input<typeof PutRunStack>;
+export type RunDocumentAction = z.infer<typeof RunDocumentAction>;
+export type RunDocument = z.infer<typeof RunDocument>;
+export type PutRunDocument = z.input<typeof PutRunDocument>;
 export type RunKind = z.infer<typeof RunKind>;
 export type StartKind = z.infer<typeof StartKind>;
 export type OpsAction = z.infer<typeof OpsAction>;

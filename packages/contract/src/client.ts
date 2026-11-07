@@ -253,6 +253,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       asks: (watchId: string) => call("GET", `/watches/${id(watchId)}/asks`, z.array(s.Ask)),
       // The checks that the runs of the watch recorded, and the checks of its check run. Oldest first.
       checks: (watchId: string) => call("GET", `/watches/${id(watchId)}/checks`, z.array(s.Check)),
+      // The Linear documents of each run of the watch. Newest updatedAt first.
+      documents: (watchId: string) => call("GET", `/watches/${id(watchId)}/documents`, z.array(s.RunDocument)),
       // The runner drops the waiting checks of the watch, and gets the checks that became dropped. When prUrl is not
       // the PR of the watch, or the reason is closed and the watch is open, the call writes nothing and returns [].
       dropChecks: (watchId: string, input: s.DropChecks) =>
@@ -387,6 +389,12 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // The runner reports the stack of the worktree of the run. The report replaces the last one. 409 when
       // the run has no worktree.
       putStack: (runId: string, report: s.PutRunStack) => call("PUT", `/runs/${id(runId)}/stack`, s.Run, report),
+      // The runner records a Linear document that the run created or updated. A second save of the same document
+      // changes its title, url and updatedAt, and keeps its action. 404 when the run does not exist.
+      putDocument: (runId: string, documentId: string, input: s.PutRunDocument) =>
+        call("PUT", `/runs/${id(runId)}/documents/${id(documentId)}`, s.RunDocument, input),
+      // The Linear documents of the run. Newest updatedAt first.
+      documents: (runId: string) => call("GET", `/runs/${id(runId)}/documents`, z.array(s.RunDocument)),
       // The runs that are the newest run of their worktree, of watches that are not in progress, whose last
       // report has a running service. Newest report first.
       stacks: () => call("GET", "/runs/stacks", z.array(s.Run)),

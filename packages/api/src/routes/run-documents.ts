@@ -1,0 +1,32 @@
+import { desc, eq } from "drizzle-orm";
+import type { PutRunDocument, RunDocument } from "@watchtower/contract";
+import type { Reader, Store } from "../db/index.ts";
+import { fields, runDocuments } from "../db/schema.ts";
+import { now } from "../http.ts";
+import { requireRun } from "./runs.ts";
+
+// The run saved the Linear document. The first save makes the row with the action of the body. A later save
+// changes title, url and updatedAt, and keeps the action, the issue and createdAt. 404 when the run does not exist.
+export async function putRunDocument(tx: Store, runId: string, documentId: string, input: PutRunDocument): Promise<RunDocument> {
+  const run = await requireRun(tx, runId);
+  const at = now();
+  const [row] = await tx
+    .insert(runDocuments)
+    .values({ runId: run.id, watchId: run.watchId, documentId, ...input, createdAt: at, updatedAt: at })
+    .onConflictDoUpdate({
+      target: [runDocuments.runId, runDocuments.documentId],
+      set: { title: input.title, url: input.url, updatedAt: at },
+    })
+    .returning(fields(runDocuments));
+  return row!;
+}
+
+const newestFirst = [desc(runDocuments.updatedAt), desc(runDocuments.seq)];
+
+// The documents of the run. Newest updatedAt first.
+export const listRunDocuments = (store: Reader, runId: string): Promise<RunDocument[]> =>
+  store.select(fields(runDocuments)).from(runDocuments).where(eq(runDocuments.runId, runId)).orderBy(...newestFirst);
+
+// The documents of each run of the watch. Newest updatedAt first.
+export const listWatchDocuments = (store: Reader, watchId: string): Promise<RunDocument[]> =>
+  store.select(fields(runDocuments)).from(runDocuments).where(eq(runDocuments.watchId, watchId)).orderBy(...newestFirst);
