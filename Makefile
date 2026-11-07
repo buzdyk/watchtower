@@ -10,10 +10,11 @@
 ENV_FILE ?= .env
 # $(call env_of,<file>,<key>) is the value of the key in the file, empty when the file or the key
 # is missing. The last line of a key wins, as with docker --env-file and compose. As with compose,
-# a line can start with export, can have spaces around =, spaces and a CR at the end of the line are
-# not part of the value, and one pair of matching quotes around the value is not part of the value.
+# a line can start with spaces and export, and = or : with spaces around it is between the key and
+# the value. Spaces and a CR at the end of the line are not part of the value, and one pair of
+# matching quotes around the value is not part of the value.
 # Spaces in the quotes stay. Inline comments, escapes and ${OTHER} are not parsed.
-env_of = $(shell sed -n -E 's/^(export[[:space:]]+)?$(2)[[:space:]]*=[[:space:]]*//p' '$(1)' 2>/dev/null | tail -n 1 | \
+env_of = $(shell sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?$(2)[[:space:]]*[=:][[:space:]]*//p' '$(1)' 2>/dev/null | tail -n 1 | \
 	sed -E "s/[[:space:]]+$$//; s/^\"(.*)\"$$|^'(.*)'$$/\1\2/")
 env = $(call env_of,$(ENV_FILE),$(1))
 # make host-check reads the host service URLs from this file when the shell has none.
