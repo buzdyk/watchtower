@@ -728,8 +728,8 @@ describe("migrations", { timeout: 60_000 }, () => {
       db.execute(
         sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES (${id}, ${watch}, ${watch}, ${kind}, '', ${status}, ${at}, ${at})`,
       );
-    // dev: Dev on a sighting. scope: Scope on a sighting, then a dev run. plain: no sighting. ended: the first run ended.
-    for (const watch of ["dev", "scope", "plain", "ended"]) {
+    // dev: Dev on a sighting. scope: Scope on a sighting, then a dev run. scoping: a queued scoping run. plain: no sighting. ended: the first run ended.
+    for (const watch of ["dev", "scope", "scoping", "plain", "ended"]) {
       await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES (${watch}, ${watch}, ${at})`);
       if (watch === "plain") continue;
       await db.execute(
@@ -739,6 +739,7 @@ describe("migrations", { timeout: 60_000 }, () => {
     await addRun("dev-1", "dev", "implementation", "queued");
     await addRun("scope-1", "scope", "scoping", "done");
     await addRun("scope-2", "scope", "implementation", "queued");
+    await addRun("scoping-1", "scoping", "scoping", "queued");
     await addRun("plain-1", "plain", "implementation", "queued");
     await addRun("ended-1", "ended", "implementation", "failed");
     await migrate(db, migrationsFolder, silent);
@@ -748,6 +749,7 @@ describe("migrations", { timeout: 60_000 }, () => {
       { id: "plain-1", from_sighting: false },
       { id: "scope-1", from_sighting: false },
       { id: "scope-2", from_sighting: false },
+      { id: "scoping-1", from_sighting: false },
     ]);
   });
 });
