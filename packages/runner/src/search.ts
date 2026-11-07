@@ -150,17 +150,16 @@ export function createWebSearch({
     signal?.addEventListener("abort", stop, { once: true });
     let error: string | null = null;
     let cwd: string | null = null;
-    // The Jev score of each fetched page. The call starts at the fetch and does not hold up the session: the search
-    // waits for the scores at the end. The page text goes to Jev through the filter of ADR 0015, and no further.
-    // A stop of the run stops the calls, so that the search stops at once. The time limit of the session does not
-    // stop them: the search waits for the scores and stores them. A URL that the session fetches again gets no second
-    // call, so the log has one line for each flagged page.
+    // The Jev score of each fetched page, through the filter of ADR 0015. The calls run in the background, and the
+    // search waits for them at the end. A stop of the run stops them. The time limit of the session does not.
+    // A page that the session fetches again with the same text gets no second call. A new text gets a call.
     const scores: Promise<PageScore | null>[] = [];
-    const scoredUrls = new Set<string>();
+    const scoredPages = new Set<string>();
     const onPage = jev
       ? (url: string, text: string) => {
-          if (scoredUrls.has(url)) return;
-          scoredUrls.add(url);
+          const key = JSON.stringify([url, text]);
+          if (scoredPages.has(key)) return;
+          scoredPages.add(key);
           scores.push(
             jev.injection({ url, text }, signal).then(
               (answer) => ({ url, ...answer }),
@@ -220,10 +219,11 @@ export function createWebSearch({
     return fence(id, state.findings, injection?.flagged ?? []);
   }
 
-  // One line for each flagged page: the search, the URL and p.
+  // One line for each flagged URL: the search, the URL and the highest p of the URL.
   function logFlagged(id: string | null, injection: Injection | null) {
-    for (const { url, p } of injection?.scored ?? []) {
-      if (p >= INJECTION_THRESHOLD) log(`search ${id ?? "not stored"}: Jev scores ${url} at p=${p} for instructions to an agent`);
+    for (const url of injection?.flagged ?? []) {
+      const p = Math.max(...injection!.scored.filter((s) => s.url === url).map((s) => s.p));
+      log(`search ${id ?? "not stored"}: Jev scores ${url} at p=${p} for instructions to an agent`);
     }
   }
 
