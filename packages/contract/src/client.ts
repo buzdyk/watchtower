@@ -79,8 +79,11 @@ export type RequestOptions = { timeoutMs?: number };
 export const LIVE_GET_TIMEOUT_MS = 10_000;
 
 // True for a path of the api from its root that live.get can send. A path that starts with // or with no / can
-// leave the api. The feed of GET /events, and each path under it, does not end.
+// leave the api. The feed of GET /events, and each path under it, does not end. fetch and the api change a path with
+// %, \ or a . or .. segment, for example /./events into /events, so the check refuses these paths.
 export function isLivePath(path: string): boolean {
+  const route = path.split(/[?#]/)[0]!;
+  if (/[%\\]/.test(route) || route.split("/").some((s) => s === "." || s === "..")) return false;
   return path.startsWith("/") && !path.startsWith("//") && !/^\/events(?:[/?#]|$)/.test(path);
 }
 
