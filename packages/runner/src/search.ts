@@ -49,6 +49,7 @@ const MAX_REDIRECTS = 5;
 const URL_MAX = 2_000;
 const QUERY_MAX = 300;
 const ERROR_MAX = 500;
+const MODEL_MAX = 100;
 const STOPPED = "The run stopped the search.";
 
 export const SearchQuestion = z.string().min(1).max(500);
@@ -223,7 +224,7 @@ export function createWebSearch({
 
   // The search goes on the watch of the run. A failed POST loses only the record: the caller still gets the fence.
   async function store({ injection, ...input }: Omit<RecordSearch, "injection"> & { injection: Injection | null }): Promise<string | null> {
-    const record = injection && { model: injection.model, max: injection.max, flagged: injection.flagged };
+    const record = injection && { model: cut(injection.model, MODEL_MAX), max: injection.max, flagged: injection.flagged };
     try {
       return (await client.searches.record({ ...input, injection: record })).id;
     } catch (err) {

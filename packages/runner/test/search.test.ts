@@ -644,6 +644,16 @@ describe("the Jev injection score", () => {
     expect(fake.searches.record).toHaveBeenCalledWith(expect.objectContaining({ status: "done", injection: null }));
   });
 
+  it("cuts a long model name to the cap of the store", async () => {
+    const model = `jev-latest@${"9".repeat(150)}`;
+    const jev: JevPort = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(async () => ({ model, p: 0.9 })) };
+    const { search, fake } = harness(twoPages, { jev }, pages);
+    await search.ask("run1", QUESTION);
+    const posted = fake.searches.record.mock.calls[0]![0];
+    expect(posted.injection!.model).toBe(model.slice(0, 100));
+    expect(RecordSearch.safeParse(posted).success).toBe(true);
+  });
+
   it("stops the Jev calls when the run stops, so the search stops at once", async () => {
     const run = new AbortController();
     const signals: (AbortSignal | undefined)[] = [];
