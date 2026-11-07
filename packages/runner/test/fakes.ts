@@ -49,7 +49,7 @@ import type {
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
-import { CreateActivity, CreateReplyRound, FinishReplyRound, PostedReply, PutRelease, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, CreateActivity, CreateReplyRound, FinishReplyRound, PostedReply, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { vi } from "vitest";
 import type {
   CreateIssueInput,
@@ -556,8 +556,15 @@ export function fakeClient() {
         runId,
         createdAt: now,
       })),
-      // A second save of the same document keeps the action and createdAt, as the API does. The watch is w1.
-      putDocument: vi.fn(async (runId: string, documentId: string, input: PutRunDocument): Promise<RunDocument> => {
+      // A second save of the same document keeps the action and createdAt, as the API does. The watch is w1. The
+      // rule of the API: the body must parse, else a 400 with the issues.
+      putDocument: vi.fn(async (runId: string, documentId: string, body: PutRunDocument): Promise<RunDocument> => {
+        const parsed = PutRunDocumentBody.safeParse(body);
+        if (!parsed.success) {
+          const issues = parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message }));
+          throw new ApiRequestError(400, { error: "validation failed", issues });
+        }
+        const input = parsed.data;
         const old = documents.find((d) => d.runId === runId && d.documentId === documentId);
         const row: RunDocument = old
           ? { ...old, title: input.title, url: input.url, updatedAt: now }

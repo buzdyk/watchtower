@@ -3,6 +3,7 @@ import { samePr, type Client, type Question } from "@watchtower/contract";
 import { z } from "zod";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
+import { describeError } from "./post.ts";
 
 // The run of the agent. The runner supplies it. The model never sees it.
 export type RunContext = {
@@ -29,6 +30,8 @@ type Run = (send: () => Promise<unknown>) => Promise<CallToolResult>;
 export const HAND_BACK = "hand_back";
 export const SAVE_ISSUE_DOCUMENT = "save_issue_document";
 export const HAND_BACK_PREFIX = "Handed back by Watch Tower: ";
+
+const documentShape = { title: z.string().trim().min(1), content: z.string().min(1), id: z.string().min(1).optional() };
 
 export function issueUrl(key: string): string {
   return `https://linear.app/vibegarage/issue/${key}`;
@@ -134,9 +137,15 @@ export function createIssueTools(
     tool(
       SAVE_ISSUE_DOCUMENT,
       `Create a document on ${issue}, or update the document of ${issue} with the id: the title and the content replace the old ones. Returns its id and URL. A dev run that saves a document and opens no PR ends done, and the issue moves to In Review.`,
-      { title: z.string().min(1), content: z.string().min(1), id: z.string().min(1).optional() },
-      ({ title, content, id }) =>
+      documentShape,
+      (args) =>
         run(async () => {
+          // The title as the api reads it: the api trims it, so a blank title fails here, before the save in Linear.
+          const parsed = z.object(documentShape).safeParse(args);
+          if (!parsed.success) {
+            throw new Error(`Invalid input. ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+          }
+          const { title, content, id } = parsed.data;
           const saved = await linear.saveDocument({ issue, title, content, ...(id ? { id } : {}) });
           if (!id) created.add(saved.id);
           // The api records the save, so the runner knows at the end of a dev run that the run saved a document.
@@ -146,7 +155,7 @@ export function createIssueTools(
             await client.runs.putDocument(r.id, saved.id, { issue, url: saved.url, title, action });
           } catch (err) {
             throw new Error(
-              `Linear saved the document ${saved.id} (${saved.url}), and Watch Tower could not record it: ${err instanceof Error ? err.message : String(err)}. Call ${SAVE_ISSUE_DOCUMENT} again with id "${saved.id}".`,
+              `Linear saved the document ${saved.id} (${saved.url}), and Watch Tower could not record it: ${describeError(err)}. Call ${SAVE_ISSUE_DOCUMENT} again with id "${saved.id}".`,
             );
           }
           return saved;

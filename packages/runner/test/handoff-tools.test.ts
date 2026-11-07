@@ -175,6 +175,24 @@ describe("save_issue_document", () => {
     expect(text(res)).toContain('id "doc1"');
   });
 
+  it("refuses a blank title before the save in Linear", async () => {
+    const { client, linear, call, text } = setup({ handoff: false });
+    const res = await call("save_issue_document", { title: "   ", content: "C" });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("title");
+    expect(linear.saveDocument).not.toHaveBeenCalled();
+    expect(client.runs.putDocument).not.toHaveBeenCalled();
+  });
+
+  it("names the reason of the api when the api refuses the record", async () => {
+    const { linear, call, text } = setup({ handoff: false });
+    linear.saveDocument.mockResolvedValueOnce({ id: "doc1", url: "not a URL" });
+    const res = await call("save_issue_document", { title: "T", content: "C" });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toMatch(/Watch Tower API error 400: validation failed; url: \S/);
+    expect(text(res)).toContain('id "doc1"');
+  });
+
   it("records a document as created when the record of the create failed and the save with the id records it", async () => {
     const { client, call } = setup({ handoff: false });
     client.runs.putDocument.mockRejectedValueOnce(new Error("HTTP 503"));

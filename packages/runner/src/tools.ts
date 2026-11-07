@@ -1,6 +1,5 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import {
-  ApiRequestError,
   CloseReview,
   CreateFinding,
   CreateFindingAnswer,
@@ -26,6 +25,7 @@ import { createAnswerTools, type SavedReplies } from "./answer-tools.ts";
 import { createHandoffTools, PUSH_BRANCH } from "./handoff-tools.ts";
 import { createIssueTools, type IssueToolContext } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
+import { describeError } from "./post.ts";
 import { createScopingTools, type ScopingToolContext } from "./scoping-tools.ts";
 import { maskStrings } from "./run-env.ts";
 
@@ -394,18 +394,10 @@ async function run(send: () => Promise<unknown>): Promise<CallToolResult> {
   try {
     return { content: [{ type: "text", text: JSON.stringify(await send()) }] };
   } catch (err) {
-    return failure(describe(err));
+    return failure(describeError(err));
   }
 }
 
 function failure(text: string): CallToolResult {
   return { content: [{ type: "text", text }], isError: true };
-}
-
-function describe(err: unknown): string {
-  if (err instanceof ApiRequestError) {
-    const issues = err.body?.issues?.map((i) => `${i.path}: ${i.message}`) ?? [];
-    return [`Watch Tower API error ${err.status}: ${err.message}`, ...issues].join("; ");
-  }
-  return err instanceof Error ? err.message : String(err);
 }
