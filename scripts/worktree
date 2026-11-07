@@ -14,7 +14,8 @@
 #   WORKTREE_FETCH_TIMEOUT   the seconds that git fetch can take. Default: 60.
 #
 # When git fetch origin fails or takes too long, the script warns on one line with git's reason
-# and uses the refs that it has.
+# and uses the refs that it has. With no temp file, e.g. TMPDIR is missing, the WARN line has no
+# reason.
 #
 # The install: scripts/install-deps, in the dir of this script. It holds the install lock of the
 # pnpm store. Each filesystem has its own store and lock. See its header.
