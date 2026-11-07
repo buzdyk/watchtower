@@ -163,6 +163,7 @@ function testPrLines(pr: number): string[] {
     "Each test tool names its target, and refuses another PR, or a run or a round of another watch. Nothing is written then.",
     "A check that needs a write that the test tools do not cover is still needs-user. When a test tool refuses because no open watch with an issue has the test PR, or the test PR is not open, record needs-user with the reason.",
     "A run that test_start_run starts goes on after this run ends. Wait for it with test_wait before you record the result. When test_wait gives status waiting, the run waits for the user: record needs-user.",
+    "test_start_run gives 409 when another run is active on the test watch or its issue, for example a merge run that the runner started. The check did not fail: record needs-user with the reason, not failed.",
   ];
 }
 

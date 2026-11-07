@@ -6942,6 +6942,8 @@ describe("check runs", () => {
       expect(append(options)).toContain("A check that needs a write that the test tools do not cover is still needs-user.");
       expect(append(options)).toContain("for example because it needs a write that the test tools do not cover, or a browser.");
       expect(append(options)).not.toContain("because it needs a write or a browser");
+      expect(append(options)).toContain("test_start_run gives 409 when another run is active on the test watch or its issue");
+      expect(append(options)).toContain("The check did not fail: record needs-user with the reason, not failed.");
       expect(append(options)).not.toContain("and it only reads.");
     });
 
