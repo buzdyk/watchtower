@@ -2868,9 +2868,11 @@ export function createRunner({
 
   // The line to log for a watch with waiting checks, else null. Only a release of Watch Tower runs a check, so a PR
   // in another repo drops them, with no call to GitHub. The open watches are the job of endMergedWatch. For a done
-  // watch with no known merge: a closed PR drops its checks, and a merge into prBase, also through the chain of a
-  // stacked PR, sets prMergedAt, so that the next release starts them. The watch stays done. An open PR gets nothing,
-  // and no retarget.
+  // watch with no known merge: a closed PR drops its checks, and a merge into the base of its repo, also through the
+  // chain of a stacked PR, sets prMergedAt, so that the next release starts them. The watch stays done. An open PR
+  // gets nothing, and no retarget. The base of the target repo is prBase. A PR of another repo (the repo of Watch
+  // Tower, when the runner targets a product repo) merges into the default branch of its repo, and its chain is in
+  // its repo.
   async function pollWaiting({ watchId, prUrl, doneAt, prMergedAt }: WaitingChecks): Promise<string | null> {
     if (!prUrl) return null;
     const name = `watch ${watchId}`;
@@ -2880,8 +2882,11 @@ export function createRunner({
     if (pr.state === "CLOSED") return drop(watchId, prUrl, "closed", name);
     if (pr.state !== "MERGED") return null;
     let mergedAt = pr.mergedAt;
-    if (pr.base !== prBase) {
-      const chain = await landing(pr.base, { url: prUrl, mergedAt: pr.mergedAt });
+    const repo = prRepo(prUrl);
+    const at =
+      repos && repo && repo !== repos.target ? { base: await github.defaultBranch({ cwd: worktrees.root, repo }), repo } : { base: prBase };
+    if (pr.base !== at.base) {
+      const chain = await landing(pr.base, { url: prUrl, mergedAt: pr.mergedAt }, at);
       if (!chain.landed) return chain.line && `merged check ${name}: ${prUrl} merged into ${pr.base}, but its release checks wait: ${chain.line}`;
       mergedAt = chain.mergedAt;
     }
@@ -2915,24 +2920,25 @@ export function createRunner({
     return null;
   }
 
-  // Follows the chain of base PRs from the branch until a PR merged into prBase. landed: the merge time of
-  // that PR. Else a line for the log, or null while a base PR is open: a later check looks again. The walk
+  // Follows the chain of base PRs from the branch until a PR merged into the base: prBase, or at.base for the
+  // branches of at.repo. landed: the merge time of that PR. Else a line for the log, or null while a base PR is open: a later check looks again. The walk
   // stops after MAX_BASE_LEVELS levels, or at a branch that it saw before, so that a cycle of bases cannot loop.
   // child is the PR that merged into the branch, null for an open PR. A base PR carries the code of the child
   // only when the child merged at or before the base PR merged.
   async function landing(
     branch: string,
     child: { url: string; mergedAt: string } | null,
+    at: { base: string; repo?: string } = { base: prBase },
   ): Promise<{ landed: true; mergedAt: string } | { landed: false; line: string | null }> {
     const seen = new Set<string>();
     for (let level = 0; level < MAX_BASE_LEVELS; level++) {
       if (seen.has(branch)) return { landed: false, line: `the chain of base PRs comes back to ${branch}` };
       seen.add(branch);
-      const step = carrier(branch, child, await github.branchPrs({ cwd: worktrees.root, branch }));
+      const step = carrier(branch, child, await github.branchPrs({ cwd: worktrees.root, branch, repo: at.repo }), at.base);
       if (!step.pr) return { landed: false, line: step.line };
       const pr = step.pr;
       child = { url: pr.url, mergedAt: pr.mergedAt };
-      if (pr.base === prBase) return { landed: true, mergedAt: pr.mergedAt };
+      if (pr.base === at.base) return { landed: true, mergedAt: pr.mergedAt };
       branch = pr.base;
     }
     return { landed: false, line: `the chain of base PRs has more than ${MAX_BASE_LEVELS} levels` };
@@ -2948,6 +2954,7 @@ export function createRunner({
     branch: string,
     child: { url: string; mergedAt: string } | null,
     prs: Array<PrState & { url: string; base: string }>,
+    base: string,
   ): { pr: { url: string; mergedAt: string; base: string }; line?: never } | { pr?: never; line: string | null } {
     const merged = prs.flatMap((pr) => (pr.state === "MERGED" ? [{ url: pr.url, mergedAt: pr.mergedAt, base: pr.base }] : []));
     const newestMerged = merged[0];
@@ -2963,7 +2970,7 @@ export function createRunner({
       if (open) return { line: null };
       if (newestMerged) {
         return {
-          line: `${child.url} merged into ${branch} after the PR of ${branch} merged into ${newestMerged.base}, so its code is not on ${prBase}`,
+          line: `${child.url} merged into ${branch} after the PR of ${branch} merged into ${newestMerged.base}, so its code is not on ${base}`,
         };
       }
     } else {

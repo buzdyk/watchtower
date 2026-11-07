@@ -95,6 +95,10 @@ reason in their `resultBody`. When `prUrl` is not the PR of the watch in the sam
 nothing. It drops for `closed` only on a done watch. The poll gives `prMergedAt` to a stacked PR that
 lands after Mark done, and the next release starts its checks.
 
+The base of a PR in the target repo of the runner is `WATCHTOWER_PR_BASE`. The base of a PR in another
+repo, such as the repo of Watch Tower when the runner targets a product repo, is the default branch of
+that repo. The poll reads the chain of a stacked PR in the repo of the PR.
+
 Rejected:
 
 - A check as an ask: the asks pile up, and the user does checks that an agent can do.

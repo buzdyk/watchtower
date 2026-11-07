@@ -4602,6 +4602,47 @@ describe("watches that the merge of their PR ends", () => {
       expect(fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl, mergedAt: landedAt });
     });
 
+    // A runner that targets a product repo whose base is develop: the PR of Watch Tower merges into main (WT-656).
+    function product(items: WaitingChecks[]) {
+      let at = 0;
+      const lines: string[] = [];
+      const repos = { watchtower: "buzdyk/watchtower", target: "buzdyk/hapsland" };
+      const ctx = setup({ queue: [], now: () => at, mergeMain: "never", log: (line) => lines.push(line), repos, prBase: "develop" });
+      ctx.fake.inProgress.list.mockResolvedValue([]);
+      ctx.fake.checks.waiting.mockResolvedValue(items);
+      return { ...ctx, lines };
+    }
+
+    it("set prMergedAt of a done watch whose PR merged into the default branch of its repo, when the runner targets another repo", async () => {
+      const { fake, runner, github } = product([waiting()]);
+      github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
+      await runner.checkMergedPrs();
+      expect(github.defaultBranch).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/watchtower" });
+      expect(github.branchPrs).not.toHaveBeenCalled();
+      expect(fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl, mergedAt });
+    });
+
+    it("walk the chain of a stacked PR in the repo of the PR, to the default branch of that repo, when the runner targets another repo", async () => {
+      const landedAt = "2026-10-28T10:00:00.000Z";
+      const { fake, runner, github } = product([waiting()]);
+      github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "greg/wt-11" });
+      github.branchPrs.mockImplementation(async ({ branch, repo }) =>
+        repo === "buzdyk/watchtower" && branch === "greg/wt-11"
+          ? [{ url: "https://github.com/buzdyk/watchtower/pull/8", state: "MERGED", mergedAt: landedAt, base: "main" }]
+          : [],
+      );
+      await runner.checkMergedPrs();
+      expect(github.branchPrs).toHaveBeenCalledWith({ cwd: "/repo", branch: "greg/wt-11", repo: "buzdyk/watchtower" });
+      expect(fake.watches.merged).toHaveBeenCalledWith("w5", { prUrl, mergedAt: landedAt });
+    });
+
+    it("ask GitHub for no default branch for a PR of the target repo: its base is prBase", async () => {
+      const { runner, github } = poll([waiting()]);
+      github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
+      await runner.checkMergedPrs();
+      expect(github.defaultBranch).not.toHaveBeenCalled();
+    });
+
     it("set nothing for a stacked PR whose chain did not land, and log the reason once", async () => {
       const { fake, runner, github, lines, later } = poll([waiting()]);
       github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "greg/wt-11" });

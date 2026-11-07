@@ -280,6 +280,25 @@ describe("createGitHub", () => {
     await expect(setup(failed).github.branchPrs(input)).rejects.toThrow("gh pr failed: HTTP 401");
   });
 
+  it("reads the PRs of a branch in another repo with --repo", async () => {
+    const { exec, github } = setup({ stdout: "[]" });
+    await github.branchPrs({ cwd: "/repo", branch: "greg/wt-11", repo: "buzdyk/watchtower" });
+    expect(exec.mock.calls[0]![1]).toEqual([
+      "pr",
+      "list",
+      "--head",
+      "greg/wt-11",
+      "--state",
+      "all",
+      "--limit",
+      "30",
+      "--json",
+      "url,state,mergedAt,baseRefName,isCrossRepository",
+      "--repo",
+      "buzdyk/watchtower",
+    ]);
+  });
+
   it("retargets a PR with gh pr edit --base", async () => {
     const { exec, github } = setup(new Error("none"));
     const url = "https://github.com/o/r/pull/4";
@@ -383,6 +402,14 @@ describe("prMergeInput", () => {
     });
     return { exec, github: createGitHub({ env, exec, now }) };
   }
+
+  it("gives the default branch of a repo from the same hourly read as the merge facts", async () => {
+    const { exec, github } = setupInput();
+    const repoReads = () => exec.mock.calls.filter(([, args]) => args[0] === "api" && args[1] === "repos/o/r").length;
+    expect(await github.defaultBranch({ cwd: "/repo", repo: "o/r" })).toBe("main");
+    await github.prMergeInput({ cwd: "/repo", url });
+    expect(repoReads()).toBe(1);
+  });
 
   it("reads the default branch of a repo once each hour, and again after a failed merge", async () => {
     let time = 0;
