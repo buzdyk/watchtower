@@ -23,7 +23,7 @@ The runner process publishes each `done` release to GitHub and Linear, in a publ
 | Which release | Only a `done` release. A `running` or `failed` release gets no number, no tag, no GitHub release and no Linear comment. |
 | Number | A release gets the next serial `number` when it becomes `done`. The number starts at 1 and does not change. |
 | GitHub | One GitHub release with the tag `release-<number>` on the SHA of the release. The notes are the list of the PRs of the release. |
-| Linear | One comment on each issue that the release brings: the issue of the watch of each PR of the release. |
+| Linear | One comment on each distinct issue that the release brings: the issue of the watch of each PR of the release. A PR with no issue gets no comment. |
 | Publisher | The publish check of the runner process. It uses the `GH_TOKEN` and the `LINEAR_TOKEN` of the runner process, as the merge check uses its own token. |
 | Order | Each pass publishes the `done` releases that have no `publishedAt`, oldest first. |
 | GitHub fails | The check sets `publishError` and writes no comment. The next pass tries again. |
@@ -31,7 +31,10 @@ The runner process publishes each `done` release to GitHub and Linear, in a publ
 | Each step succeeds | The check sets `publishedAt` and clears `publishError`. |
 
 The release records `tag` and `githubUrl` after the GitHub release exists. A pass that finds a
-GitHub release with the tag of the release uses it, and does not make a second one.
+GitHub release with the tag of the release on the SHA of the release uses it, and does not make a
+second one. A tag on another SHA sets `publishError`, and the check writes no comment. A pass that
+finds a comment with the tag of the release on an issue writes no second comment, and adds the
+issue to `commentedIssues`.
 
 No agent and no session publishes. No session gets a new token. The ops agent keeps the tools of
 [ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md).
