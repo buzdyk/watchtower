@@ -63,24 +63,20 @@ mounts: a CI job cannot read or write the files of the Mac.
 
 Two scripts do the setup. Run them on the Mac mini, not in the devcontainer. They need
 `colima` 0.10.0 or later (`brew install colima`). An earlier Colima reads `--mount none` as a
-directory with the name `none`.
+directory with the name `none`. `scripts/ci-runner/setup` checks the version before a change.
+When the version is earlier, it stops and tells you to run `brew upgrade colima`.
 
 1. Get a registration token. Open Settings > Actions > Runners > New self-hosted runner, and
    select Linux and ARM64. The token is in the `config.sh` command. It is valid for one hour.
 2. Run `scripts/ci-runner/setup <registration-token>`.
-3. Tools: the VM image is a minimal Ubuntu image without the apt package lists. The script does
-   not install the tools that the job uses. In the VM (`colima ssh --profile ci`), run
-   `sudo apt-get update && sudo apt-get install -y make git python3 jq`. `pnpm test` runs
-   `test/make.sh`, which calls `make` and `python3`, and `test/prose-lint.sh`, which calls `jq`.
-   The shell tests call `git`.
-4. Boot: a LaunchDaemon starts the profile at boot, as the user that ran the script. No login
+3. Boot: a LaunchDaemon starts the profile at boot, as the user that ran the script. No login
    is needed: the Mac mini runs headless. The script writes the LaunchDaemon with `sudo`, so it
    asks for the password of the user.
-5. Switch: set the repo variable `CI_RUNNER=self-hosted` (Settings > Secrets and variables >
+4. Switch: set the repo variable `CI_RUNNER=self-hosted` (Settings > Secrets and variables >
    Actions > Variables). Keep workflows of fork PRs off: in Settings > Actions > General, under
    "Fork pull request workflows in private repositories", do not select "Run workflows from fork
    pull requests". The job of a PR runs the code of the PR in the VM.
-6. Check: the runner is Idle on Settings > Actions > Runners. Open a PR, or re-run the check of
+5. Check: the runner is Idle on Settings > Actions > Runners. Open a PR, or re-run the check of
    a PR. The job log shows the name of the runner in the VM.
 
 The script does each step only when its result is not there. Each step prints a line that
@@ -108,15 +104,20 @@ The script does these steps. Use them as a reference, or when the script fails.
    the profile comes back with these resources and no mounts. Its `PATH` has the dir of
    `colima`. `AbandonProcessGroup` keeps the VM running after `colima start` exits.
    Load it: `sudo launchctl bootstrap system <plist>`.
-3. In the VM (`colima ssh --profile ci`), make the dir of the runner:
+3. Install the tools of the job in the VM (`colima ssh --profile ci`). The VM image is a minimal
+   Ubuntu image without the apt package lists:
+   `sudo apt-get update && sudo apt-get install -y make git python3 jq`. `pnpm test` runs
+   `test/make.sh`, which calls `make` and `python3`, and `test/prose-lint.sh`, which calls `jq`.
+   The shell tests call `git`. The script installs only the tools that are not in the VM.
+4. In the VM, make the dir of the runner:
    `sudo install -d -o $USER /opt/actions-runner`. Download the runner for `linux-arm64` to it.
    Check its SHA-256 with the value on the release page. Run `sudo ./bin/installdependencies.sh`.
-4. Register the runner: `./config.sh --unattended --replace --url
+5. Register the runner: `./config.sh --unattended --replace --url
    https://github.com/buzdyk/watchtower --token <token> --labels self-hosted,linux,arm64
    --name <name>`.
-5. Add the VM user to the group `docker`: `sudo usermod -aG docker $USER`.
-6. Install and start the service: `sudo ./svc.sh install $USER`, then `sudo ./svc.sh start`.
-7. Install a weekly systemd timer that runs `docker system prune -af --filter until=168h`. The
+6. Add the VM user to the group `docker`: `sudo usermod -aG docker $USER`.
+7. Install and start the service: `sudo ./svc.sh install $USER`, then `sudo ./svc.sh start`.
+8. Install a weekly systemd timer that runs `docker system prune -af --filter until=168h`. The
    script writes `/etc/systemd/system/docker-prune.service` and `docker-prune.timer`. Then run
    `sudo systemctl daemon-reload && sudo systemctl enable --now docker-prune.timer`.
 
@@ -140,7 +141,7 @@ each job, and the tests make a database of their own.
 A job can also change the VM for the jobs after it. A job can use Docker in the VM, so it has
 root access there: it can change the pnpm store, the tool cache, the Docker images or the
 runner. The jobs of `main` then run on the changed VM. We accept this risk: the repo is private,
-fork PRs do not run workflows (step 5), and only trusted authors and the agents open PRs. The
+fork PRs do not run workflows (step 4), and only trusted authors and the agents open PRs. The
 warm VM, with its Docker images and its pnpm store, is a goal of the runner, so the runner is not
 ephemeral. If you think that a job changed the VM, reset it: run `colima delete --profile ci`,
 remove the old runner in Settings > Actions > Runners, then run `scripts/ci-runner/setup` again with a new token.
