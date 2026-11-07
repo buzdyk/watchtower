@@ -1949,6 +1949,139 @@ describe("implementation runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
     expect(linear.setStatus).not.toHaveBeenCalled();
     expect(fake.runs.create).not.toHaveBeenCalled();
+    // The user sees in the chat that the run stays failed, and why.
+    expect(fake.runs.addMessage).toHaveBeenCalledWith(
+      "run1",
+      { text: expect.stringContaining("The agent ended without a PR") },
+      { timeoutMs: POST_TIMEOUT_MS },
+    );
+  });
+
+  it("leave a failed run failed, with its earlier error, after a chat turn that saves a document when the run has a PR", async () => {
+    const { fake, runner, github, linear, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
+        yield result();
+      },
+    });
+    github.ahead.mockResolvedValue(3);
+    fake.runs.get.mockResolvedValue(
+      stored({
+        kind: "implementation",
+        status: "failed",
+        error: "push failed",
+        prUrl: "https://github.com/o/r/pull/7",
+        branch: "greg/wt-12",
+        worktree: "/wt",
+      }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(linear.saveDocument).toHaveBeenCalledTimes(1);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "push failed", runner: RUNNER_ID }]);
+    expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("fail the run with the error of a chat turn that saves a document and then fails, and tell the user in the chat", async () => {
+    const { fake, runner, github, linear, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
+        throw new Error("overloaded");
+      },
+    });
+    github.ahead.mockResolvedValue(0);
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "Error: overloaded", runner: RUNNER_ID }]);
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "The agent could not reply: Error: overloaded." }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(linear.setStatus).not.toHaveBeenCalled();
+  });
+
+  it("fail a failed run after a chat turn that saves a document when the runner cannot read the PR of the run", async () => {
+    let fake!: ReturnType<typeof setup>["fake"];
+    const s = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
+        fake.runs.get.mockRejectedValue(new Error("api down"));
+        yield result();
+      },
+    });
+    fake = s.fake;
+    s.github.ahead.mockResolvedValue(0);
+    fake.runs.get.mockResolvedValue(
+      s.stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await s.runner.poll();
+    await s.runner.idle();
+    const error = "The agent ended, and the runner could not read the PR of the run: api down";
+    expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "failed", error, runner: RUNNER_ID }]);
+    expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: `The agent could not reply: ${error}.` }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(s.linear.setStatus).not.toHaveBeenCalled();
+  });
+
+  it("leave a done dev run done, with its issue status, after a chat turn that saves a document", async () => {
+    const { fake, runner, github, linear, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan v2", id: "doc1" });
+        yield result();
+      },
+    });
+    github.ahead.mockResolvedValue(0);
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", status: "done", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Update the plan." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(linear.saveDocument).toHaveBeenCalledTimes(1);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
+    expect(linear.setStatus).not.toHaveBeenCalled();
+  });
+
+  it("count the commits of a failed dev run with a document against the base of the run when origin has it", async () => {
+    const { fake, runner, github, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
+        yield result();
+      },
+    });
+    github.ahead.mockResolvedValue(0);
+    github.remoteBranches.mockResolvedValue(["main", "greg/wt-11"]);
+    fake.runs.get.mockResolvedValue(
+      stored({
+        kind: "implementation",
+        status: "failed",
+        error: "The agent ended without a PR.",
+        branch: "greg/wt-12",
+        base: "greg/wt-11",
+        worktree: "/wt",
+      }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(github.ahead).toHaveBeenCalledWith(expect.objectContaining({ base: "greg/wt-11" }));
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
   it("leave a failed run failed, with its earlier error, after a chat turn whose save Linear refuses", async () => {
@@ -1963,14 +2096,14 @@ describe("implementation runs", () => {
     });
     linear.saveDocument.mockRejectedValueOnce(new Error("The document doc9 is not a document of WT-12."));
     fake.runs.get.mockResolvedValue(
-      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+      stored({ kind: "implementation", status: "failed", error: "The turn of the agent failed: overloaded.", branch: "greg/wt-12", worktree: "/wt" }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Update the plan." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
     expect(res).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("not a document of WT-12") }] });
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The turn of the agent failed: overloaded.", runner: RUNNER_ID }]);
     expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
@@ -1985,14 +2118,14 @@ describe("implementation runs", () => {
     });
     fake.runs.putDocument.mockRejectedValueOnce(new ApiRequestError(503, null));
     fake.runs.get.mockResolvedValue(
-      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+      stored({ kind: "implementation", status: "failed", error: "The turn of the agent failed: overloaded.", branch: "greg/wt-12", worktree: "/wt" }),
     );
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
     expect(linear.saveDocument).toHaveBeenCalledTimes(1);
-    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The turn of the agent failed: overloaded.", runner: RUNNER_ID }]);
     expect(linear.setStatus).not.toHaveBeenCalled();
   });
 

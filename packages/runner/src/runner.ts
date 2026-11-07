@@ -2010,11 +2010,18 @@ export function createRunner({
     }
     // The chat turn did not fix the failed run: it opened no PR, did not hand back and saved no document. A failed
     // open_pr call gives its own error below. A save that Linear refused or that the api did not record does not
-    // count. A document of the turn ends the run as at the end of a first turn: missingPr decides (ADR 0027). A chat
-    // turn does not fix a failed handoff or merge run. It fixes a failed answer run when its last save_replies call
-    // saved the round.
+    // count. A document of the turn ends the run as at the end of a first turn: missingPr decides (ADR 0027). A
+    // document counts only for a run with no PR: a PR of the run needs the open_pr call that pushes the branch, so a
+    // document does not clear its earlier error. A chat turn does not fix a failed handoff or merge run. It fixes a
+    // failed answer run when its last save_replies call saved the round.
     const saved = tools.replies();
-    const documented = r.kind === "implementation" && failed !== undefined && tools.documented();
+    let documented =
+      r.kind === "implementation" && failed !== undefined && tools.documented() && !tools.handedBack() && tools.pr() === null;
+    if (documented) {
+      // After a failed read, missingPr reads the PR again, and fails the run with the error of its read.
+      const prUrl = await client.runs.get(r.id).then((run) => run.prUrl, () => null);
+      if (prUrl) documented = false;
+    }
     const fixed =
       (r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null || documented)) ||
       (r.kind === "answer" && saved !== null && "roundId" in saved);
@@ -2037,7 +2044,16 @@ export function createRunner({
     // An implementation run ends with a PR, a document or a hand back. An earlier turn can have opened the PR. A chat
     // turn that fixes a failed run with a document gets the checks of a first turn.
     if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, cwd, chat && !documented);
-    if (error && !tools.handedBack()) return { outcome: "failed", error };
+    if (error && !tools.handedBack()) {
+      // A chat turn that saved a document and did not end the run done: the user sees the new error in the chat.
+      if (documented) {
+        const said = error.replace(/\.+$/, "");
+        log(`turn of run ${r.id}: ${said}. The run stays failed.`);
+        const text = masked(`${failedTurn(replied)}: ${said}.`, env);
+        await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
+      }
+      return { outcome: "failed", error };
+    }
     // The run that holds the draft waits for the publish, and the publish ends the run done. A clean draft
     // publishes with no click. A draft that the API refuses waits for the user. A turn after the publish
     // leaves the run done. A draft that is out of date cannot publish, so the run ends done, for example
