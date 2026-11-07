@@ -270,7 +270,7 @@ export async function draftWaitRun(store: Reader, watchId: string): Promise<stri
 
 // The user ends the watch, after the checks of doneBlocker. A done watch stays as it is. A run that waits only for
 // the publish of its draft (draftWaitRun) ends done with the watch, and the draft stays unpublished. A watch with no
-// merged PR drops its waiting checks (ADR 0024).
+// PR drops its waiting checks (ADR 0024).
 async function markDone(store: Store, id: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.doneAt) return watch;

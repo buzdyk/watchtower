@@ -554,7 +554,7 @@ export const asks = pgTable(
 );
 
 // A release check that the agent of a run recorded with record_check (ADR 0024). It waits for the first done
-// release that brings the PR of its watch. That release starts a check run, which records its result.
+// release that brings the PR of its watch, or that starts after the merge of the PR. That release starts a check run, which records its result.
 export const checks = pgTable(
   "checks",
   {

@@ -79,8 +79,8 @@ export async function failRunningRelease(tx: Store, runId: string, at: string): 
 // PUT /runs/:id/release: the supervisor reports the end of the release of the run, once (ADR 0023). 404 when the
 // run is not a release ops run. 409 when the run is done or failed, and when the release is already done or
 // failed. A late PUT on an ended run does not change its release, so the prevSha of the next release stays.
-// A done release is live: it starts the check run of the waiting checks whose PR it brings, in the same write
-// (ADR 0024).
+// A done release is live: it starts the check run of the waiting checks whose PR it brings, or whose PR merged
+// before it started, in the same write (ADR 0024).
 export async function finishRelease(tx: Store, runId: string, input: PutRelease): Promise<Release> {
   const run = await requireRun(tx, runId);
   const isRelease = run.kind === "ops" && run.opsAction === "release";

@@ -44,7 +44,7 @@ const ASK_LINES = [
 // A check that needs the change on main and live waits for a release with record_check, and is no ask (ADR 0024). A
 // chat has no record_check.
 const CHECK_LINE =
-  "When a check can be done only after the change is on main and live, call record_check with a short title, what to check and what shows that it passed. Do not call record_ask for it: the first release with the PR runs the check.";
+  "When a check can be done only after the change is on main and live, call record_check with a short title, what to check and what shows that it passed. Do not call record_ask for it: the first release that brings the PR, or that starts after its merge, runs the check.";
 
 // The lines of a check run: it does the release checks of a live release, and only reads (ADR 0024).
 const CHECK_RUN_LINES = [

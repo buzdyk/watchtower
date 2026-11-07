@@ -568,7 +568,8 @@ export const OpsFollowUp = OpsAction.extract(["runner", "up"]);
 // ops: one of the fixed ops actions, in a new watch without an issue (ADR 0017). Only POST /ops makes it, and
 // only the supervisor claims it and its wakeups.
 // check: does the release checks of a live release, in a new watch without an issue (ADR 0024). Only the api makes
-// it, when a release that brings the PR of a waiting check becomes done. It only reads.
+// it, when a release that brings the PR of a waiting check, or that starts after
+// its merge, becomes done. It only reads.
 export const RunKind = z.enum(["scoping", "implementation", "review", "handoff", "merge", "answer", "chat", "ops", "check"]);
 // The kinds that the web app, the CLI and the runner start. Not ops and not check: only the api makes them.
 export const StartKind = z.enum(["scoping", "implementation", "handoff", "merge", "answer", "chat"]);
@@ -1383,10 +1384,10 @@ export const RecordAsk = z.object({
 // --- Release checks ----------------------------------------------------------
 
 // A check that an agent can do only after the PR of its watch is on main and live (ADR 0024). The agent records it
-// with record_check, and the run goes on. It waits for the first done release that brings the PR of its watch.
-// That release starts one check run, which does each check of the release and records a result for each.
-// waiting: no done release brought the PR yet. running: a check run has it. passed, failed, needs-user: the
-// result of the check run. dropped: the watch closed with no merged PR.
+// with record_check, and the run goes on. It waits for the first done release that brings the PR of its watch,
+// or that starts after the merge of the PR. That release starts one check run, which does each check of the
+// release and records a result for each. waiting: no done release started it yet. running: a check run has it.
+// passed, failed, needs-user: the result of the check run. dropped: the watch closed with no PR.
 export const CheckStatus = z.enum(["waiting", "running", "passed", "failed", "needs-user", "dropped"]);
 
 // The result that a check run gives for a check.
