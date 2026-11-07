@@ -1687,8 +1687,8 @@ export function createRunner({
     }: TurnOptions = {},
   ): Promise<TurnEnd> {
     const scoping = r.kind === "scoping";
-    // A chat turn on a failed implementation run that opens no PR and does not hand back leaves the run
-    // failed, with its earlier error.
+    // A chat turn on a failed implementation run that opens no PR, does not hand back and saves no document leaves
+    // the run failed, with its earlier error.
     const failed = chatBefore?.status === "failed" ? { error: chatBefore.error } : undefined;
     // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
     const chatRun = r.kind === "chat";
@@ -2003,12 +2003,15 @@ export function createRunner({
       if (failed) return { outcome: "failed", error: failed.error };
       return { outcome: "done", error: null };
     }
-    // The chat turn did not fix the failed run: it opened no PR and did not hand back. A failed open_pr
-    // call gives its own error below. A chat turn does not fix a failed handoff or merge run. It fixes a failed
-    // answer run when its last save_replies call saved the round.
+    // The chat turn did not fix the failed run: it opened no PR, did not hand back and saved no document. A failed
+    // open_pr call gives its own error below. A save that Linear refused or that the api did not record does not
+    // count. A document of the turn ends the run as at the end of a first turn: missingPr decides (ADR 0027). A chat
+    // turn does not fix a failed handoff or merge run. It fixes a failed answer run when its last save_replies call
+    // saved the round.
     const saved = tools.replies();
+    const documented = r.kind === "implementation" && failed !== undefined && tools.documented();
     const fixed =
-      (r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null)) ||
+      (r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null || documented)) ||
       (r.kind === "answer" && saved !== null && "roundId" in saved);
     // An answer run whose last save_replies call failed has no round of its last replies. A later call that saves
     // clears the error.
@@ -2026,8 +2029,9 @@ export function createRunner({
       }
       return { outcome: "failed", error: kept };
     }
-    // An implementation run ends with a PR or a hand back. An earlier turn can have opened the PR.
-    if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, chat);
+    // An implementation run ends with a PR, a document or a hand back. An earlier turn can have opened the PR. A chat
+    // turn that fixes a failed run with a document gets the checks of a first turn.
+    if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, chat && !documented);
     if (error && !tools.handedBack()) return { outcome: "failed", error };
     // The run that holds the draft waits for the publish, and the publish ends the run done. A clean draft
     // publishes with no click. A draft that the API refuses waits for the user. A turn after the publish
@@ -2184,7 +2188,8 @@ export function createRunner({
   // open_pr call of the turn decides, also when the run has a PR: a call that failed before the push leaves the PR
   // without the last commits. A call that pushed, then failed, counts when the run has a PR: the PR is on the branch
   // of the run. When gh gave a different PR, the PR of the run is not open, so the call does not count. With no
-  // open_pr call, a chat turn needs no PR: the agent can have handed back in an earlier turn.
+  // open_pr call, a chat turn needs no PR: the agent can have handed back in an earlier turn. A chat turn that saved a
+  // document on a failed run comes with chat false, so it gets the checks of a first turn.
   async function missingPr(r: Run, tools: Toolset, chat: boolean): Promise<string | null> {
     const pr = tools.pr();
     if (pr && "url" in pr) return null;

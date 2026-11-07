@@ -68,6 +68,8 @@ export function createIssueTools(
   // The documents that the run created. A save with the id of one of them, after a record that failed, still
   // records "created".
   const created = ctx.created ?? new Set<string>();
+  // True after a save_issue_document call of this turn that Linear saved and the api recorded.
+  let documented = false;
 
   const tools: SdkMcpToolDefinition<any>[] = [
     tool(
@@ -161,6 +163,7 @@ export function createIssueTools(
               `Linear saved the document ${saved.id} (${saved.url}), and Watch Tower could not record it: ${describeError(err)}. Call ${SAVE_ISSUE_DOCUMENT} again with id "${saved.id}".`,
             );
           }
+          documented = true;
           return saved;
         }),
     ),
@@ -183,7 +186,7 @@ export function createIssueTools(
 
   const dropped = new Set([...(inReview ? ["open_pr", HAND_BACK] : []), ...(documents ? [] : [SAVE_ISSUE_DOCUMENT])]);
   const kept = tools.filter((t) => !dropped.has(t.name));
-  return { tools: kept, handedBack: () => handedBack, pr: () => pr };
+  return { tools: kept, handedBack: () => handedBack, pr: () => pr, documented: () => documented };
 }
 
 function errorText(result: CallToolResult): string {

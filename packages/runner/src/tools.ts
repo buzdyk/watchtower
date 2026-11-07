@@ -67,6 +67,8 @@ export type Toolset = {
   // The result of the last open_pr call of this turn. An error after the push has `pushed`, and the PR that gh
   // gave before the error. Null when the turn did not call it.
   pr: () => { url: string } | { error: string; pushed?: true; opened?: string } | null;
+  // True after a save_issue_document call of this turn that Linear saved and the api recorded.
+  documented: () => boolean;
   // The result of the last save_replies call of this turn. Null when the turn did not call it.
   replies: () => SavedReplies | null;
 };
@@ -207,6 +209,7 @@ export function createToolset({
       asked: () => asked,
       handedBack: () => false,
       pr: () => null,
+      documented: () => false,
       replies: () => null,
     };
   }
@@ -338,6 +341,7 @@ export function createToolset({
     asked: () => asked,
     handedBack: () => issueTools?.handedBack() ?? false,
     pr: () => issueTools?.pr() ?? null,
+    documented: () => issueTools?.documented() ?? false,
     replies: () => answerTools?.replies() ?? null,
   };
 }
