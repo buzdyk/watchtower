@@ -15,6 +15,13 @@ const startupOk = Buffer.concat([
   Buffer.from([0x5a, 0, 0, 0, 5, 0x49]),
 ]);
 
+// The reply to a simple query: an empty result (CommandComplete "SELECT 1"), then ReadyForQuery (Z, idle).
+const queryOk = Buffer.concat([
+  Buffer.from([0x43, 0, 0, 0, 13]),
+  Buffer.from("SELECT 1\0"),
+  Buffer.from([0x5a, 0, 0, 0, 5, 0x49]),
+]);
+
 // How the server answers a connection:
 // - { code, message }: it answers the startup with the error `code` and closes the connection, as Postgres
 //   does while it starts up (57P03).
@@ -22,7 +29,15 @@ const startupOk = Buffer.concat([
 // - "closeOnQuery": it completes the startup, then closes the socket when the query arrives, as a database
 //   that stops during the query.
 // - { startupOkAfterMs }: it completes the startup after `startupOkAfterMs`, then never answers the query.
-export type FakePgMode = { code: string; message: string } | { startupOkAfterMs: number } | "silent" | "closeOnQuery";
+// - { upOnce }: it completes the startup of the first connection and answers its query, as for the SELECT 1
+//   of the wait for the store. It answers the startup of each next connection with the error `upOnce`, as a
+//   database that stops after the wait.
+export type FakePgMode =
+  | { code: string; message: string }
+  | { startupOkAfterMs: number }
+  | { upOnce: { code: string; message: string } }
+  | "silent"
+  | "closeOnQuery";
 
 // A TCP server on 127.0.0.1 that answers each connection as `mode` says. Settles to the server, its port on
 // 127.0.0.1 and the count of connections.
@@ -36,6 +51,18 @@ export async function fakePg(mode: FakePgMode): Promise<{ server: Server; port: 
       socket.once("data", () => {
         socket.write(startupOk);
         socket.once("data", () => socket.destroy());
+      });
+      return;
+    }
+    if ("upOnce" in mode) {
+      const { code, message } = mode.upOnce;
+      if (count > 1) {
+        socket.once("data", () => socket.end(errorResponse(code, message)));
+        return;
+      }
+      socket.once("data", () => {
+        socket.write(startupOk);
+        socket.once("data", () => socket.write(queryOk));
       });
       return;
     }

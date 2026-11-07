@@ -3,7 +3,8 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
 import { ChangeFeed, pgListen } from "./changes.ts";
 import { openDb, storeLabel } from "./db/index.ts";
-import { waitForStore } from "./db/wait.ts";
+import { notUp, waitForStore } from "./db/wait.ts";
+import { exitAtStart } from "./fatal.ts";
 import { parseRetentionDays } from "./routes/activity.ts";
 import { parseExtractionAuto } from "./routes/extractions.ts";
 import { closeServer } from "./shutdown.ts";
@@ -14,11 +15,10 @@ const token = process.env.WATCHTOWER_TOKEN || undefined;
 // database has no host port, so `pnpm dev:api` needs a DATABASE_URL of its own.
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
-  console.error(
+  exitAtStart(
     "DATABASE_URL is not set. The api needs a Postgres URL, for example postgres://user:password@host:5432/db. " +
       "`make up` sets it for the api of the stack. The database of the stack has no host port, so `pnpm dev:api` needs a Postgres of its own.",
   );
-  process.exit(1);
 }
 const port = Number(process.env.PORT ?? 8100);
 const activityRetentionDays = parseRetentionDays(process.env.WATCHTOWER_ACTIVITY_RETENTION_DAYS);
@@ -30,14 +30,23 @@ const extractionAuto = parseExtractionAuto(process.env.WATCHTOWER_EXTRACTION_AUT
 try {
   await waitForStore(databaseUrl);
 } catch (err) {
-  console.error((err as Error).message);
-  process.exit(1);
+  exitAtStart((err as Error).message);
 }
-const db = await openDb(databaseUrl);
+const store = storeLabel(databaseUrl);
 // One LISTEN connection for the process, outside the pool: GET /events sends each change of the store.
 const changes = new ChangeFeed(pgListen(databaseUrl));
-await changes.start();
-const store = storeLabel(databaseUrl);
+let db: Awaited<ReturnType<typeof openDb>>;
+try {
+  db = await openDb(databaseUrl);
+  await changes.start();
+} catch (err) {
+  // The database can stop after the wait, for example on `docker compose restart watchtower-db`. When it then
+  // does not accept a new connection of the start (the migrations or the change feed), the api exits here, and
+  // the next start waits for it again. A stop while a transaction of the migrations is open is not caught here.
+  // Another error, for example a bad migration, crashes the api, and `tsx watch` waits for a change to a file.
+  if (!notUp(err)) throw err;
+  exitAtStart(`store: ${store} stopped during the start of the api: ${(err as Error).message}`);
+}
 // serve gives an HTTP/1 server: the options have no createServer of http2.
 const server = serve({ fetch: createApp({ db, changes, token, activityRetentionDays, extractionAuto }).fetch, port }, (info) => {
   console.log(
