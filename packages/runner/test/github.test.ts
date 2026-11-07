@@ -688,6 +688,14 @@ describe("the GitHub release", () => {
     );
   });
 
+  it("gives the tag of the Latest release in the GitHub repo of origin, gives null on 404, and throws on another failure", async () => {
+    const found = withOrigin(() => "release-4\n");
+    expect(await createGitHub({ env, exec: found }).latestRelease({ cwd: "/cli" })).toBe("release-4");
+    expect(found).toHaveBeenCalledWith("gh", ["api", "repos/buzdyk/watchtower/releases/latest", "--jq", ".tag_name"], opts);
+    expect(await createGitHub({ env, exec: fails("gh: Not Found (HTTP 404)") }).latestRelease({ cwd: "/cli" })).toBeNull();
+    await expect(createGitHub({ env, exec: fails("HTTP 403: Forbidden") }).latestRelease({ cwd: "/cli" })).rejects.toThrow("gh api failed: HTTP 403: Forbidden");
+  });
+
   it("creates the release in the GitHub repo of origin with the tag as its title on the sha, not Latest with latest false, and gives the URL that gh prints", async () => {
     const exec = withOrigin(() => `${url}\n`);
     const notes = "- #9 Store the runs (WT-12)";
@@ -716,6 +724,7 @@ describe("the GitHub release", () => {
     for (const call of [
       () => createGitHub({ env, exec: other }).tagCommit({ cwd: "/cli", tag: "release-3" }),
       () => createGitHub({ env, exec: other }).findRelease({ cwd: "/cli", tag: "release-3" }),
+      () => createGitHub({ env, exec: other }).latestRelease({ cwd: "/cli" }),
       () => createGitHub({ env, exec: other }).createRelease({ cwd: "/cli", tag: "release-3", sha, notes: "n", latest: true }),
     ]) {
       await expect(call()).rejects.toThrow("the origin of /cli is not a GitHub repo");

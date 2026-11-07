@@ -322,9 +322,10 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
       }),
     ),
     mergePr: vi.fn(async (_input: { cwd: string; url: string; headSha: string }) => {}),
-    // The repo has no tag and no release: createRelease makes the release of the tag in buzdyk/watchtower.
+    // The repo has no tag and no release, so no Latest release: createRelease makes the release of the tag in buzdyk/watchtower.
     tagCommit: vi.fn(async (_input: { cwd: string; tag: string }): Promise<string | null> => null),
     findRelease: vi.fn(async (_input: { cwd: string; tag: string }): Promise<string | null> => null),
+    latestRelease: vi.fn(async (_input: { cwd: string }): Promise<string | null> => null),
     createRelease: vi.fn(
       async (input: { cwd: string; tag: string; sha: string; notes: string; latest: boolean }) => `https://github.com/buzdyk/watchtower/releases/tag/${input.tag}`,
     ),

@@ -51,29 +51,60 @@ describe("the publish check", () => {
     expect(lines).toEqual([`publish release-3: published ${url}`]);
   });
 
-  it("makes the GitHub release of an older release not Latest when a newer release has its GitHub release", async () => {
-    const { fake, github, runner } = setup([done()]);
-    const url5 = "https://github.com/buzdyk/watchtower/releases/tag/release-5";
-    fake.releases.list.mockResolvedValue([done({ id: "rel5", number: 5, tag: "release-5", githubUrl: url5, publishedAt: "2026-10-28T11:00:00.000Z" }), done()]);
+  it("makes the GitHub release of an older release not Latest when the Latest release on GitHub has a higher number", async () => {
+    const { github, runner } = setup([done()]);
+    github.latestRelease.mockResolvedValue("release-5");
     await runner.checkPublishes();
+    expect(github.latestRelease).toHaveBeenCalledWith({ cwd: "/cli" });
     expect(github.createRelease).toHaveBeenCalledWith(expect.objectContaining({ tag: "release-3", latest: false }));
   });
 
-  it("makes the GitHub release Latest when no newer release has one, also for each release of one pass, oldest first", async () => {
-    const { fake, github, runner } = setup([done({ id: "rel3", number: 3 }), done({ id: "rel4", number: 4 })]);
-    const url2 = "https://github.com/buzdyk/watchtower/releases/tag/release-2";
-    fake.releases.list.mockResolvedValue([done({ id: "rel4", number: 4 }), done(), done({ id: "rel2", number: 2, tag: "release-2", githubUrl: url2 })]);
+  it("makes the GitHub release Latest when the Latest release on GitHub has a lower number or is not a release-<N> tag, also for each release of one pass, oldest first", async () => {
+    const { github, runner } = setup([done({ id: "rel3", number: 3 }), done({ id: "rel4", number: 4 }), done({ id: "rel5", number: 5 })]);
+    github.latestRelease.mockResolvedValueOnce("release-2").mockResolvedValueOnce("release-3").mockResolvedValueOnce("v1.0");
     await runner.checkPublishes();
     expect(github.createRelease.mock.calls.map(([input]) => [input.tag, input.latest])).toEqual([
       ["release-3", true],
       ["release-4", true],
+      ["release-5", true],
     ]);
   });
 
-  it("reads no release list when no release waits for its publish", async () => {
-    const { fake, runner } = setup([]);
+  it("reads the Latest release on GitHub only to make a GitHub release", async () => {
+    const { fake, github, runner } = setup([done({ tag: "release-3", githubUrl: url })]);
     await runner.checkPublishes();
+    expect(github.latestRelease).not.toHaveBeenCalled();
     expect(fake.releases.list).not.toHaveBeenCalled();
+  });
+
+  it("takes Latest from GitHub: a newer GitHub release with no report in the API keeps an older release from Latest", async () => {
+    const { fake, github, runner, later } = setup([done({ id: "rel3", number: 3 }), done({ id: "rel4", number: 4 })]);
+    const url4 = "https://github.com/buzdyk/watchtower/releases/tag/release-4";
+    // GitHub: the tags, the releases and the Latest release that createRelease makes.
+    const made = new Map<string, string>();
+    let latest: string | null = null;
+    github.tagCommit.mockImplementation(async ({ tag }) => (made.has(tag) ? MAIN_SHA : null));
+    github.findRelease.mockImplementation(async ({ tag }) => made.get(tag) ?? null);
+    github.latestRelease.mockImplementation(async () => latest);
+    github.createRelease.mockImplementation(async (input) => {
+      if (input.tag === "release-3") throw new Error("gh release create failed: HTTP 502");
+      made.set(input.tag, url4);
+      if (input.latest) latest = input.tag;
+      return url4;
+    });
+    // Pass 1: gh fails on release-3, and the report of the GitHub release of release-4 fails.
+    fake.releases.publish.mockImplementation(async (id) => {
+      if (id === "rel4") throw new Error("HTTP 500");
+      return done({ id });
+    });
+    await runner.checkPublishes();
+    expect(latest).toBe("release-4");
+    // Pass 2: the API has no tag and no URL for release-4. gh makes the GitHub release of release-3.
+    github.createRelease.mockImplementation(async (input) => `https://github.com/buzdyk/watchtower/releases/tag/${input.tag}`);
+    later();
+    await runner.checkPublishes();
+    expect(github.createRelease).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "release-3", latest: false }));
+    expect(github.findRelease).toHaveBeenLastCalledWith({ cwd: "/cli", tag: "release-4" });
   });
 
   it("writes No merged PRs. in the notes of a release with no PRs, and is done with no comment", async () => {

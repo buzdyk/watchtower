@@ -75,6 +75,8 @@ export type GitHubPort = {
   tagCommit: (input: { cwd: string; tag: string }) => Promise<string | null>;
   // The URL of the GitHub release of the tag in the GitHub repo of origin of cwd. Null when the tag has no release.
   findRelease: (input: { cwd: string; tag: string }) => Promise<string | null>;
+  // The tag of the Latest release in the GitHub repo of origin of cwd. Null when the repo has no Latest release.
+  latestRelease: (input: { cwd: string }) => Promise<string | null>;
   // Makes the GitHub release and the tag on the sha in the GitHub repo of origin of cwd, and returns the URL of the
   // release. With latest false, the release does not become Latest on GitHub.
   createRelease: (input: { cwd: string; tag: string; sha: string; notes: string; latest: boolean }) => Promise<string>;
@@ -281,13 +283,24 @@ export function createGitHub({
     }
   }
 
-  // The owner/name of the GitHub repo of origin in cwd. The release calls name it: gh picks the repo of a checkout by
-  // its own choice of remote, for example upstream before origin. The error does not give the URL, which can hold a
-  // token.
+  // The owner/name of the GitHub repo of origin in cwd. `gh` picks the repo of a checkout by its own choice of remote,
+  // for example upstream before origin. The error does not give the URL, which can hold a token.
   async function originRepo(cwd: string): Promise<string> {
     const repo = githubRepo(await run("git", ["remote", "get-url", "origin"], cwd));
     if (!repo) throw new Error(`the origin of ${cwd} is not a GitHub repo`);
     return repo;
+  }
+
+  // The output of gh api for the path, or null when GitHub gives 404. Another failure throws.
+  async function apiOrNull(path: string, jq: string, cwd: string): Promise<string | null> {
+    try {
+      return (await exec("gh", ["api", path, "--jq", jq], { cwd, env, timeout: FETCH_TIMEOUT_MS })).stdout.trim();
+    } catch (err) {
+      const stderr = (err as { stderr?: string }).stderr?.trim();
+      const text = stderr || (err instanceof Error ? err.message : String(err));
+      if (NOT_FOUND.test(text)) return null;
+      throw new Error(`gh api failed: ${text}`);
+    }
   }
 
   // The open time goes into the API as the time of the PR, so a time that Date.parse cannot read is an error.
@@ -627,22 +640,16 @@ export function createGitHub({
     },
 
     async findRelease({ cwd, tag }) {
-      const repo = await originRepo(cwd);
-      try {
-        const { stdout } = await exec("gh", ["api", `repos/${repo}/releases/tags/${tag}`, "--jq", ".html_url"], {
-          cwd,
-          env,
-          timeout: FETCH_TIMEOUT_MS,
-        });
-        const url = stdout.trim();
-        if (!url) throw new Error(`gh api gave no URL for the release of ${tag}`);
-        return url;
-      } catch (err) {
-        const stderr = (err as { stderr?: string }).stderr?.trim();
-        const text = stderr || (err instanceof Error ? err.message : String(err));
-        if (NOT_FOUND.test(text)) return null;
-        throw new Error(`gh api failed: ${text}`);
-      }
+      const url = await apiOrNull(`repos/${await originRepo(cwd)}/releases/tags/${tag}`, ".html_url", cwd);
+      if (url === "") throw new Error(`gh api gave no URL for the release of ${tag}`);
+      return url;
+    },
+
+    // GitHub gives 404 when the repo has no Latest release.
+    async latestRelease({ cwd }) {
+      const tag = await apiOrNull(`repos/${await originRepo(cwd)}/releases/latest`, ".tag_name", cwd);
+      if (tag === "") throw new Error("gh api gave no tag for the Latest release");
+      return tag;
     },
 
     // The title is the tag. gh prints the URL of the release on its last line.
