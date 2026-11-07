@@ -17,7 +17,7 @@ export async function listSearches(store: Reader, watchId: string): Promise<Sear
 }
 
 export function searchRoutes(db: Api) {
-  // A search of the web goes on the watch of the run. 409 when the run ended, as for the other writes of a run.
+  // A search of the web goes on the watch of the run. A run that ended gets 409.
   return new Hono().post("/", async (c) => {
     const input = await readBody(c, RecordSearch);
     const row = await db.write(async (tx) => {

@@ -525,7 +525,7 @@ export const SearchStatus = z.enum(["done", "failed"]);
 
 export const SearchSource = z
   .object({
-    url: z.url({ protocol: /^https?$/, error: "an http or https URL" }).max(2_000),
+    url: z.url({ protocol: /^https?$/, error: "an http or https URL" }).max(2_000, { error: "at most 2,000 characters" }),
     title: z.string().max(200),
     overview: z.string().max(600),
   })
@@ -536,16 +536,16 @@ const SearchFields = z.object({
   runId: Id,
   question: z.string().min(1).max(500),
   status: SearchStatus,
-  // Null when failed.
-  summary: z.string().max(1_000).nullable(),
+  // Null when failed. Not empty.
+  summary: z.string().min(1).max(1_000).nullable(),
   // Each url is in fetched.
   sources: z.array(SearchSource).max(10),
   // The queries of the search tool.
   queries: z.array(z.string().max(300)).max(10),
   // The URLs that the fetch tool read.
   fetched: z.array(z.string().max(2_000)).max(20),
-  // Set only when failed.
-  error: z.string().max(500).nullable(),
+  // Set only when failed. Not empty.
+  error: z.string().min(1).max(500).nullable(),
 });
 
 // The body of POST /searches. The API finds the watch from the run. A key that is not in the schema gets 400, so
