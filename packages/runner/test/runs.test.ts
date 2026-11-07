@@ -170,7 +170,6 @@ describe("claim", () => {
     expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Progress");
   });
 
-  // The live status check of a dev run: fromSighting picks the statuses (WT-593).
   it.each(["Backlog", "Todo", "In Progress"])(
     "works the dev run of Dev on a sighting on an issue in %s, and the issue ends In Progress",
     async (status) => {

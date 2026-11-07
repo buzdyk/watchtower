@@ -293,7 +293,6 @@ describe("sightings", () => {
     const decided = await client.sightings.decide(sighting!.id, { action: "dev", message: "Keep it small." });
     expect(decided).toMatchObject({ status: "watched", message: "Keep it small." });
     const watch = await client.watches.get(decided.watchId!);
-    // The runner then accepts the live status in SIGHTING_DEV_STATUSES also.
     expect(watch.runs).toMatchObject([{ kind: "implementation", prompt: "Keep it small.", status: "queued", fromSighting: true }]);
   });
 

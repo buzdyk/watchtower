@@ -376,7 +376,7 @@ export const runs = pgTable(
     claimedAt: timestamptz("claimed_at"),
     // The open blockers that hold a queued dev run. Empty when the run is not held.
     heldBy: jsonb("held_by").$type<string[]>().notNull().default([]),
-    // True only for the dev run that Dev on a sighting starts. The runner then also accepts SIGHTING_DEV_STATUSES.
+    // True only for the dev run that Dev on a sighting starts (Run.fromSighting).
     fromSighting: boolean("from_sighting").notNull().default(false),
     // The wakeup that started the last turn, and the runner that sent its change to running. Each change of status
     // of PATCH sets them, null without a wakeup. An interrupt or a question keeps them. Only the change to running
