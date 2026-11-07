@@ -183,7 +183,7 @@ if [[ "${WORKTREE_SKIP_FETCH:-}" != 1 ]] && git remote get-url origin >/dev/null
     reason=$(printf '%s' "$fetch_out" | tr -s '[:space:]' ' ')
     reason="${reason# }"
     reason="${reason% }"
-    # The runner log keeps only the WARN lines, so the reason of git goes in this line.
+    # One line: a reader of only the WARN lines still sees the reason of git.
     if [[ $fetch_rc -eq 124 ]]; then
       echo "WARN: git fetch origin took longer than ${WORKTREE_FETCH_TIMEOUT:-60} s${reason:+ ($reason)}; the script uses the refs that it has." >&2
     else
