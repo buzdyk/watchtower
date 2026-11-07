@@ -271,6 +271,11 @@ check "setup, only .runner_migrated and a token: registers again and deletes the
   '[ $rc -eq 0 ] && [[ $out == *"do  register the runner mini again"* ]] && [ -f "$rd/.runner" ] &&
    [ ! -e "$rd/.runner_migrated" ] && [ ! -e "$rd/.credentials_migrated" ]'
 
+# A new version of the runner and a token: the service stops before the download.
+RUNNER_VERSION=2.339.0 run setup tokv
+check "setup, a new runner version and a token: stops the service, downloads, registers again, starts it" \
+  '[ $rc -eq 0 ] && in_order "sudo ./svc.sh stop" "sudo install" "rm -f .runner" "--token tokv" "sudo ./svc.sh start"'
+
 # The VM is lost: the profile runs again with an empty VM. GitHub keeps the registration.
 rm -rf "$STATE/vm" "$STATE/active" "$STATE/groups"
 run setup tok2
