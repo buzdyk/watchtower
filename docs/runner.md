@@ -142,7 +142,7 @@ Once each minute, the runner publishes each `done` release that has no `publishe
 - **An error.** When `gh` fails, the check reports the error and writes no comment. When a comment fails, the check goes on to the other issues, and then reports the error. An error on one release does not stop the pass. The next pass tries again. `.data/runner.log` has each error line of a release once. A failed read of the releases logs on each pass.
 - **The end.** When each step succeeds, the check reports `done: true`, and the API sets `publishedAt`.
 - **A release with no number.** The check makes no tag `release-null`: it skips the release and sets `publishError`.
-- **The stop.** When the runner stops, the check stops between two steps. The next pass goes on from the steps that the API has.
+- **The stop.** When the runner stops, or when it has no held renew of the runner lease, the check stops between two steps. The next pass goes on from the steps that the API has.
 
 The token of the runner needs write access to Contents for the GitHub release. A runner with no `GH_TOKEN` makes the GitHub release with the token that `gh` finds next: `GITHUB_TOKEN`, or the stored login of `gh`. With no token, the release keeps `publishError` and gets no comment.
 
