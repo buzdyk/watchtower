@@ -680,7 +680,7 @@ describe("the Jev injection score", () => {
     const jev: JevPort = {
       routing: vi.fn(),
       extraction: vi.fn(),
-      injection: vi.fn(
+      injection: vi.fn<JevPort["injection"]>(
         (_input, signal) =>
           new Promise((_resolve, reject) => {
             signals.push(signal);
