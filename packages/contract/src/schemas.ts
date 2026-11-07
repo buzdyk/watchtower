@@ -145,9 +145,12 @@ export const Answer = z.object({
 
 export const QuestionStatus = z.enum(["open", "answered"]);
 
+// Only http and https, so the web app does not link a javascript: or data: URL.
+const HttpUrl = z.url({ protocol: /^https?$/, error: "an http or https URL" });
+
 // The ADR that records a decision: the ADR file on GitHub or the PR that adds it. A URL works across
-// repos and when ADRs move. Only http and https, so the web app does not link a javascript: URL.
-export const AdrUrl = z.url({ protocol: /^https?$/, error: "an http or https URL" });
+// repos and when ADRs move.
+export const AdrUrl = HttpUrl;
 
 export const Question = z.object({
   id: Id,
@@ -626,7 +629,7 @@ export const RunDocument = z.object({
   issue: IssueKey,
   // The Linear id of the document.
   documentId: Id,
-  url: z.string().url(),
+  url: HttpUrl,
   title: z.string(),
   // The action of the first save. A later save does not change it.
   action: RunDocumentAction,
@@ -639,7 +642,7 @@ export const RunDocument = z.object({
 // Linear.
 export const PutRunDocument = z.object({
   issue: IssueKey,
-  url: z.string().trim().min(1).url(),
+  url: z.string().trim().pipe(HttpUrl),
   title: z.string().trim().min(1),
   action: RunDocumentAction,
 });

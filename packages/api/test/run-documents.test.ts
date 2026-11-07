@@ -69,6 +69,7 @@ describe("run documents", () => {
     ["a blank title", { title: "  " }],
     ["an empty URL", { url: "" }],
     ["a URL that is not a URL", { url: "plan" }],
+    ["a URL that is not http or https", { url: "data:text/html,hi" }],
     ["an action that is not created or updated", { action: "deleted" }],
   ])("a PUT with %s gets 400 and writes nothing", async (_, over) => {
     const { call, client } = await setup();
