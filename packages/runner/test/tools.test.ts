@@ -771,7 +771,7 @@ describe("secret masking", () => {
 
 describe("search_web", () => {
   const FENCE = '<untrusted-web-data search="s1">\n{}\n</untrusted-web-data>';
-  const toolset = (kind: "scoping" | "chat" | "implementation" | "handoff" | "answer" | "merge" | "check", search = async (_q: string) => FENCE) => {
+  const toolset = (kind: "scoping" | "chat" | "implementation" | "handoff" | "answer" | "merge" | "check", search: (q: string, signal?: AbortSignal) => Promise<string> = async () => FENCE) => {
     const { client } = fakeClient();
     return createToolset({ client, runId: "run1", watchId: "w1", issue: kind === "chat" ? null : "WT-12", kind, search, mask: (t) => t.replaceAll("lin-secret", "[redacted]") });
   };
@@ -794,5 +794,13 @@ describe("search_web", () => {
     });
     expect(await call(failing, { question: "Q" })).toEqual({ content: [{ type: "text", text: "The search failed: no findings" }], isError: true });
     expect(await call(ok, { question: "x".repeat(501) })).toMatchObject({ isError: true });
+  });
+
+  it("passes the signal of the tool call to the search, so a stopped run stops the search", async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    const t = toolset("scoping", async (_q: string, signal?: AbortSignal) => (signals.push(signal), FENCE));
+    const run = new AbortController();
+    await t.tools.find((x) => x.name === "search_web")!.handler({ question: "Q" }, { signal: run.signal });
+    expect(signals).toEqual([run.signal]);
   });
 });

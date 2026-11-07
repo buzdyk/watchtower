@@ -9,13 +9,17 @@ import type { QueryFn } from "../src/runner.ts";
 import {
   blockedAddress,
   createWebSearch,
+  cut,
   fence,
   FETCH_MAX_BYTES,
+  FETCH_TIMEOUT_MS,
   fromHtml,
   type HttpGet,
   type HttpResponse,
   type Lookup,
   MAX_FETCHES,
+  nodeGet,
+  SEARCH_TIMEOUT_MS,
   sharesRun,
   type WebSearchDeps,
 } from "../src/search.ts";
@@ -34,7 +38,7 @@ type Hooked = { permissionDecision?: string; permissionDecisionReason?: string }
 // The search agent of a test: it calls the hooks as Claude Code does, and the tools of the search server.
 type Agent = {
   options: Options;
-  search: (query: string, links: string[]) => Promise<Hooked | undefined>;
+  search: (query: string, links: string[], snippet?: string) => Promise<Hooked | undefined>;
   // A tool call after the PreToolUse gate: the denial, or the result of the tool.
   call: (name: string, args: Record<string, unknown>) => Promise<{ denied?: string; text: string; isError: boolean }>;
   gate: (toolName: string, input?: Record<string, unknown>) => Promise<Hooked | undefined>;
@@ -68,11 +72,11 @@ function harness(script: (agent: Agent) => AsyncGenerator<SDKMessage>, over: Par
     const agent: Agent = {
       options,
       gate,
-      search: async (q, links) => {
+      search: async (q, links, snippet = "x") => {
         const denied = await gate("WebSearch", { query: q });
         if (denied?.permissionDecision === "deny") return denied;
         expect(post.matcher).toBe("WebSearch");
-        const response = { query: q, results: [{ tool_use_id: "srv1", content: links.map((url) => ({ title: "A result", url, snippet: "x" })) }, "Here are the results."], durationSeconds: 1 };
+        const response = { query: q, results: [{ tool_use_id: "srv1", content: links.map((url) => ({ title: "A result", url, snippet })) }, "Here are the results."], durationSeconds: 1 };
         await post.hooks[0]!({ hook_event_name: "PostToolUse", tool_name: "WebSearch", tool_input: { query: q }, tool_response: response } as never, "t1", signal);
         return undefined;
       },
@@ -221,7 +225,7 @@ describe("fetch", () => {
     expect(httpGet).not.toHaveBeenCalled();
   });
 
-  it("refuses a scheme other than http(s), and a host with a loopback, private, link-local or unique-local address, also after a redirect", async () => {
+  it("refuses a scheme other than http(s), and a host with a blocked address, also after a redirect", async () => {
     const out: { text: string; isError: boolean }[] = [];
     const q = "Read http://127.0.0.1:8100/runs and http://169.254.169.254/latest and http://v6.example/x";
     const { search, httpGet } = harness(
@@ -246,7 +250,7 @@ describe("fetch", () => {
     expect(out.map((o) => o.isError)).toEqual(Array(8).fill(true));
     expect(out[0]!.text).toContain("not an http or https URL");
     expect(out[1]!.text).toContain("not an http or https URL");
-    for (const o of out.slice(2, 7)) expect(o.text).toContain("loopback, private, link-local or unique-local");
+    for (const o of out.slice(2, 7)) expect(o.text).toContain("loopback, private, shared, link-local, unique-local, unspecified, multicast or reserved address");
     expect(out[7]!.text).toContain("not an http or https URL");
     // Only the two first hops of the redirects went out.
     expect(httpGet.mock.calls.map(([url]) => url.href)).toEqual(["https://example.com/to-private", "https://example.com/to-file"]);
@@ -307,6 +311,32 @@ describe("fetch", () => {
     expect(text.length).toBe(40_000 + "\n[cut at 40000 characters]".length);
     expect(text.endsWith("\n[cut at 40000 characters]")).toBe(true);
   });
+
+  it("reads an HTML page in the charset of its meta tag when the Content-Type has none", async () => {
+    let text = "";
+    const ru = "https://example.ru/page";
+    // "Привет" in windows-1251.
+    const bytes = new Uint8Array([...new TextEncoder().encode('<meta charset="windows-1251"><p>'), 0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2, ...new TextEncoder().encode("</p>")]);
+    const { search } = harness(
+      steps(async ({ search: web, call }) => {
+        await web("q", [ru]);
+        text = JSON.parse((await call("fetch", { url: ru })).text).text;
+      }),
+      {},
+      { [ru]: () => ({ status: 200, location: null, contentType: "text/html", body: (async function* () { yield bytes; })() }) },
+    );
+    await search.ask("run1", QUESTION);
+    expect(text).toBe("Привет");
+  });
+
+  it("refuses a host that resolves to a blocked address in the socket lookup of the GET", async () => {
+    await expect(nodeGet(new URL("http://localhost:9/"), new AbortController().signal)).rejects.toThrow(/blocked address/);
+  });
+
+  it("has a time limit of 15 s for a fetch and of 5 minutes for a session", () => {
+    expect(FETCH_TIMEOUT_MS).toBe(15_000);
+    expect(SEARCH_TIMEOUT_MS).toBe(300_000);
+  });
 });
 
 describe("record_findings", () => {
@@ -351,6 +381,27 @@ describe("record_findings", () => {
     const overview = recordWith({ ...FINDINGS, sources: [{ ...FINDINGS.sources[0], overview: copied }] });
     await expect(overview.search.ask("run1", QUESTION)).rejects.toThrow("no findings");
     expect(overview.out[0]).toMatchObject({ isError: true, text: expect.stringContaining("own words") });
+  });
+
+  it("refuses a summary that shares a run of 12 words with the text of a WebSearch result", async () => {
+    const snippet = "Each user of the API can send at most one thousand five hundred requests in each hour of the day";
+    const out: { text: string; isError: boolean }[] = [];
+    const { search } = harness(async function* ({ search: web, call }) {
+      await web("q", [DOCS], snippet);
+      out.push(await call("record_findings", { summary: `So: ${snippet}.`, sources: [] }));
+      yield result();
+    });
+    await expect(search.ask("run1", QUESTION)).rejects.toThrow("no findings");
+    expect(out[0]).toMatchObject({ isError: true, text: expect.stringContaining("own words") });
+  });
+
+  it("refuses a source title that copies a run of 12 words, and takes the title of the fetched page", async () => {
+    const copied = recordWith({ ...FINDINGS, sources: [{ ...FINDINGS.sources[0], title: PAGE_TEXT.slice(0, 200) }] });
+    await expect(copied.search.ask("run1", QUESTION)).rejects.toThrow("no findings");
+    expect(copied.out[0]).toMatchObject({ isError: true, text: expect.stringContaining(`The title of ${DOCS} copies a run`) });
+    const own = recordWith({ ...FINDINGS, sources: [{ ...FINDINGS.sources[0], title: "Rate limiting & quotas" }] });
+    await own.search.ask("run1", QUESTION);
+    expect(own.out[0]).toEqual({ text: "recorded", isError: false });
   });
 
   it("takes a run of 11 words", () => {
@@ -423,6 +474,54 @@ describe("the end of the search", () => {
     expect(fake.searches.record).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", error: "Claude Code exited with code 1" }));
   });
 
+  it("posts a failed search with an error text when the query throws an error with no message, also after findings", async () => {
+    const { search, fake } = harness(async function* (agent) {
+      for await (const _ of goodAgent(agent)) {
+        // The findings are recorded; then the query throws.
+      }
+      throw new Error("");
+    }, {}, { [DOCS]: html(DOCS_HTML) });
+    await expect(search.ask("run1", QUESTION)).rejects.toThrow("The search failed: The search agent failed.");
+    expect(fake.searches.record).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", error: "The search agent failed." }));
+  });
+
+  it("starts no session, posts nothing and uses no search when the run already stopped", async () => {
+    const { search, fake, sessions } = harness(goodAgent, {}, { [DOCS]: html(DOCS_HTML) });
+    const stopped = new AbortController();
+    stopped.abort();
+    await expect(search.ask("run1", QUESTION, stopped.signal)).rejects.toThrow("The run stopped the search.");
+    expect(sessions).toHaveLength(0);
+    expect(fake.searches.record).not.toHaveBeenCalled();
+    for (let i = 0; i < 5; i++) await search.ask("run1", QUESTION);
+    expect(sessions).toHaveLength(5);
+  });
+
+  it("stops the session when the run stops, and posts a failed search", async () => {
+    const run = new AbortController();
+    const { search, fake, sessions } = harness(async function* ({ options }) {
+      const session = options.abortController!.signal;
+      const ended = new Promise((resolve) => session.addEventListener("abort", resolve));
+      run.abort();
+      await ended;
+      yield result();
+    });
+    await expect(search.ask("run1", QUESTION, run.signal)).rejects.toThrow("The search failed: The run stopped the search.");
+    expect(sessions[0]!.abortController!.signal.aborted).toBe(true);
+    expect(fake.searches.record).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", error: "The run stopped the search." }));
+  });
+
+  it("cuts each query at 300 UTF-16 units with no half of a surrogate pair", async () => {
+    const { search, fake } = harness(async function* ({ search: web, call }) {
+      await web(`${"a".repeat(299)}😀b`, []);
+      await call("record_findings", { summary: "Nothing found on the web for this question.", sources: [] });
+      yield result();
+    });
+    await search.ask("run1", QUESTION);
+    const posted = fake.searches.record.mock.calls[0]![0];
+    expect(posted.queries).toEqual(["a".repeat(299)]);
+    expect(RecordSearch.safeParse(posted).success).toBe(true);
+  });
+
   it("stops the session at the time limit and posts a failed search", async () => {
     const { search, fake, sessions } = harness(
       async function* ({ options }) {
@@ -447,8 +546,8 @@ describe("the end of the search", () => {
 });
 
 describe("blockedAddress", () => {
-  it("blocks loopback, private, link-local, unique-local and unspecified addresses, also IPv4 in IPv6", () => {
-    for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "0.0.0.0", "100.64.0.1", "::1", "::", "fe80::1", "fd00::1", "fc00::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:a9fe:a9fe", "[::1]"]) {
+  it("blocks loopback, private, shared, link-local, unique-local, unspecified and multicast addresses, also IPv4 in IPv6", () => {
+    for (const ip of ["224.0.0.1", "ff02::1", "100.127.255.254", "127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "0.0.0.0", "100.64.0.1", "::1", "::", "fe80::1", "fd00::1", "fc00::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:a9fe:a9fe", "[::1]"]) {
       expect(blockedAddress(ip), ip).toBe(true);
     }
     for (const ip of ["93.184.216.34", "8.8.8.8", "2606:4700:4700::1111", "::ffff:8.8.8.8"]) expect(blockedAddress(ip), ip).toBe(false);
@@ -462,5 +561,18 @@ describe("fromHtml", () => {
       new URL("https://example.com/docs/page"),
     );
     expect(page).toEqual({ title: "A <b> title", text: "One two AB\nx m", links: ["https://example.com/x?a=1&b=2"] });
+  });
+
+  it("gives U+FFFD for the entity of code point 0, of a surrogate and of a value over U+10FFFF", () => {
+    expect(fromHtml("<title>A&#0;B&#xD800;C&#x110000;D</title>", new URL("https://example.com/")).title).toBe("A\ufffdB\ufffdC\ufffdD");
+  });
+});
+
+describe("cut", () => {
+  it("cuts at a code point, and gives U+FFFD for a lone surrogate", () => {
+    expect(cut("ab😀", 3)).toBe("ab");
+    expect(cut("ab😀", 4)).toBe("ab😀");
+    expect(cut("a\ud83db", 10)).toBe("a\ufffdb");
+    expect(cut("a\ude00", 10)).toBe("a\ufffd");
   });
 });
