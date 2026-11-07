@@ -210,6 +210,16 @@ describe("release checks", () => {
     expect(await client.watches.checks(run.watchId)).toEqual([recorded]);
   });
 
+  it("a release with no PRs starts no check, also of a PR that merged before it started", async () => {
+    const { client } = await setup();
+    const run = await runWithPr(client, "WT-1", 8);
+    const recorded = await client.checks.record({ runId: run.id, ...check });
+    await merge(client, run);
+    await release(client, "done", []);
+    expect(await checkRuns(client)).toEqual([]);
+    expect(await client.watches.checks(run.watchId)).toEqual([recorded]);
+  });
+
   it("a release of Watch Tower does not start the check of a PR in another repo, also with the same number or a merge", async () => {
     const { client } = await setup();
     const same = await runWithPr(client, "WT-1", 7, "https://github.com/buzdyk/hapsland/pull/7");

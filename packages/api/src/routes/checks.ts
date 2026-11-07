@@ -49,7 +49,8 @@ export function samePrOfRepo(a: string, b: string): boolean {
 
 // A live release (ADR 0024): a waiting check becomes running when the watch has a PR in the repo of the release, and
 // the release brings the PR, or the PR merged before the release started. A stacked PR merges into the branch of
-// its base PR, so no release lists it. One new watch without an issue gets one queued check run for them.
+// its base PR, so no release lists it. A release with no PRs has no repo, so it starts no check: a merged check waits
+// for the next release with a PR. One new watch without an issue gets one queued check run for them.
 // No match: no watch and no run.
 export async function startChecks(tx: Store, release: Release): Promise<void> {
   if (release.prs.length === 0) return;
