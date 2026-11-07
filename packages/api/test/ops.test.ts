@@ -4,7 +4,7 @@ import { type Client, DONE_WAITS, INTERRUPT_LIMIT, type OpsState, Run, RUN_IS_NO
 import type { Store } from "../src/db/index.ts";
 import { runs, watches } from "../src/db/schema.ts";
 import { addUserMessage } from "../src/routes/messages.ts";
-import { issueInput, setup } from "./helpers.ts";
+import { issueInput, setup, TOKEN } from "./helpers.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -325,6 +325,32 @@ describe("the watch of an ops run", () => {
     expect(await client.watches.get(run.watchId)).toMatchObject({ doneAt: null, messageWaits: false });
     expect(await call("POST", `/watches/${run.watchId}/done`)).toMatchObject({ status: 200, body: { doneAt: expect.any(String) } });
   });
+
+  // The route reads no body: a JSON content type with no body or an empty body gives the result of a call with
+  // neither (WT-579). The call helper sets the header only with a body, so the test builds the request itself.
+  const requests: [string, RequestInit][] = [
+    ["no content type and no body", {}],
+    ["a JSON content type and no body", { headers: { "content-type": "application/json" } }],
+    ["a JSON content type and an empty body", { headers: { "content-type": "application/json" }, body: "" }],
+  ];
+  for (const [name, init] of requests) {
+    it(`gives the same result to a mark done with ${name}`, async () => {
+      const { app, client, db } = await setup();
+      const markDone = async (watchId: string) => {
+        const res = await app.request(`/watches/${watchId}/done`, {
+          ...init,
+          method: "POST",
+          headers: { authorization: `Bearer ${TOKEN}`, ...(init.headers as Record<string, string> | undefined) },
+        });
+        return { status: res.status, body: (await res.json()) as any };
+      };
+      expect(await markDone("no-such-watch")).toMatchObject({ status: 404 });
+      const { run } = await client.ops.start({ action: "pull" });
+      expect(await markDone(run.watchId)).toMatchObject({ status: 409 });
+      await db.update(runs).set({ status: "done" }).where(eq(runs.id, run.id));
+      expect(await markDone(run.watchId)).toMatchObject({ status: 200, body: { id: run.watchId, doneAt: expect.any(String) } });
+    });
+  }
 
   // The message that the supervisor gave back has no wakeup, and no run reads it: it does not keep the watch open.
   it("is done when the interrupt limit fails the ops run after a message was given back", async () => {
