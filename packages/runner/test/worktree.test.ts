@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -196,6 +196,65 @@ describe("ensureWorktree", () => {
     await vi.waitFor(() => expect(exec).toHaveBeenCalled());
     const timeout = new Promise((resolve) => setTimeout(() => resolve("waits"), 200));
     expect(await Promise.race([worktrees.present(dir), timeout])).toBe("waits");
+  });
+
+  it("present waits for a make worktree of the same key, also when git made the directory and the repo is a symlink", async () => {
+    // WATCHTOWER_REPO is a symlink, and scripts/worktree reports the real path of the worktree.
+    const real = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const link = join(mkdtempSync(join(tmpdir(), "runner-link-")), "repo");
+    symlinkSync(real, link);
+    const dir = join(real, ".worktrees", "wt-12");
+    const exec = vi.fn<ExecFn>(() => {
+      mkdirSync(dir, { recursive: true });
+      return new Promise(() => {});
+    });
+    const worktrees = createWorktrees({ repo: link, base: "origin/main", exec });
+    void worktrees.ensureWorktree({ key: "WT-12", branch: "b" });
+    await vi.waitFor(() => expect(exec).toHaveBeenCalled());
+    const timeout = new Promise((resolve) => setTimeout(() => resolve("waits"), 200));
+    expect(await Promise.race([worktrees.present(dir), timeout])).toBe("waits");
+  });
+
+  it("present waits for a make worktree when the repo is the real path and present gets the path through a symlink of the repo", async () => {
+    const real = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const link = join(mkdtempSync(join(tmpdir(), "runner-link-")), "repo");
+    symlinkSync(real, link);
+    const exec = vi.fn<ExecFn>(() => {
+      mkdirSync(join(real, ".worktrees", "wt-12"), { recursive: true });
+      return new Promise(() => {});
+    });
+    const worktrees = createWorktrees({ repo: real, base: "origin/main", exec });
+    void worktrees.ensureWorktree({ key: "WT-12", branch: "b" });
+    await vi.waitFor(() => expect(exec).toHaveBeenCalled());
+    const timeout = new Promise((resolve) => setTimeout(() => resolve("waits"), 200));
+    expect(await Promise.race([worktrees.present(join(link, ".worktrees", "wt-12")), timeout])).toBe("waits");
+  });
+
+  it("present waits for a make worktree when .worktrees is a symlink", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const target = mkdtempSync(join(tmpdir(), "runner-worktrees-"));
+    symlinkSync(target, join(repo, ".worktrees"));
+    const dir = join(target, "wt-12");
+    const exec = vi.fn<ExecFn>(() => {
+      mkdirSync(dir, { recursive: true });
+      return new Promise(() => {});
+    });
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec });
+    void worktrees.ensureWorktree({ key: "WT-12", branch: "b" });
+    await vi.waitFor(() => expect(exec).toHaveBeenCalled());
+    const timeout = new Promise((resolve) => setTimeout(() => resolve("waits"), 200));
+    expect(await Promise.race([worktrees.present(dir), timeout])).toBe("waits");
+  });
+
+  it("present does not wait for a make worktree of a directory of the same name outside .worktrees", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const other = join(mkdtempSync(join(tmpdir(), "runner-other-")), "wt-12");
+    mkdirSync(other);
+    const exec = vi.fn<ExecFn>(() => new Promise(() => {}));
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec });
+    void worktrees.ensureWorktree({ key: "WT-12", branch: "b" });
+    await vi.waitFor(() => expect(exec).toHaveBeenCalled());
+    expect(await worktrees.present(other)).toBe(true);
   });
 
   it("reports the stderr of a failed make", async () => {
