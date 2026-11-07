@@ -105,10 +105,18 @@ Rejected:
 - The quote check covers runs of 12 words. A shorter quote or a paraphrase of a page can still leave
   the session.
 - A new tool in the search session, or a new run kind with `search_web`, needs a change to this ADR.
+- `packages/runner/src/search.ts` is a hold path of
+  [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md), in the default list and in
+  `merge_hold_paths` of `watchtower.yaml`. It holds the limits of the search session: the checks
+  of `fetch`, the quote check of `record_findings` and the options with no secret and no settings.
+  A change there can let the text of a page or a private address through, so a person merges it, as
+  with the test tools of [ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md).
 
 ## Related
 
 - ADRs: [0008](0008-watch-tower-holds-the-spec-until-scoping-is-complete.md),
+  [0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md),
+  [0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md),
   [0011](0011-chats-run-in-the-primary-checkout.md),
   [0019](0019-chats-are-read-only.md).
 - Issues: WT-682, WT-681.
