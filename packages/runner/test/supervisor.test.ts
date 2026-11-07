@@ -429,6 +429,33 @@ describe("the supervisor", () => {
       });
     }
 
+    it("waits for the op_execute in progress when the query throws, and then reports the release with the failed step", async () => {
+      const s = await setup([
+        async function* ({ call }) {
+          void call(OP_EXECUTE);
+          await vi.waitFor(() => expect(finish).toBeDefined());
+          throw new Error("the SDK broke");
+        },
+      ]);
+      const real = s.exec.exec.getMockImplementation()!;
+      let finish!: (r: { exitCode: number; output: string }) => void;
+      s.exec.exec.mockImplementation(async (file, args, o) => {
+        if ([file, ...args].join(" ") !== "make up") return real(file, args, o);
+        return new Promise((resolve) => (finish = resolve));
+      });
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await s.supervisor.tick();
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      await settled();
+      // No report and no end of the run while make up runs.
+      expect(s.fake.releases.finish).not.toHaveBeenCalled();
+      expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ status: "failed" }));
+      finish({ exitCode: 2, output: "boom\n" });
+      await s.supervisor.idle();
+      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [] }]]);
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", summary: expect.stringContaining(NO_FINISH) }));
+    });
+
     it("says in the summary that it cannot record the release when the turn ends with no op_finish and HEAD cannot be read", async () => {
       const s = await setup(
         [

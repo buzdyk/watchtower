@@ -433,7 +433,9 @@ export function createSupervisor({
     }
     const lines = [mask(error ? `${error.replace(/\.+$/, "")}. ${NO_FINISH}` : NO_FINISH)];
     // A release that ends with no op_finish ends failed, so its report goes out now, once, before the end of the run.
+    // A query that throws can leave op_execute running: the report waits for the result of the steps, as stop() does.
     if (r.opsAction === "release") {
+      await tools.executing();
       const end = await tools.failedRelease();
       lines.push(...end.lines);
       const failure = end.release ? await reportRelease(r.id, end.release) : null;
