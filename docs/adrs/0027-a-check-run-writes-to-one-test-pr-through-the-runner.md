@@ -1,0 +1,126 @@
+# 0027. A check run writes to one test PR through the runner
+
+Status: accepted
+Date: 2026-11-07
+
+## Context
+
+[ADR 0024](0024-a-release-runs-the-release-checks-in-a-read-only-check-run.md) makes a check run
+read-only. A check that needs a write, such as a handoff run, a review thread or a reply round on a
+PR, ends `needs-user` and becomes an ask. Many checks of the runner and of the review flow need such
+a write.
+
+A write to the live stack is acceptable when it goes only to one test PR and its watch. The user
+sets up this PR and this watch for the checks.
+
+## Decision
+
+`watchtower.yaml` names one test PR:
+
+```yaml
+release_test_pr: 123   # a PR number in WATCHTOWER_REPO
+```
+
+When it is set, a check run also has four `watchtower` tools, the test tools. When it is not set,
+a check run has the tools of ADR 0024 only.
+
+| Tool | Write |
+| --- | --- |
+| `test_start_run({ pr, kind })` | A `handoff` or an `answer` run on the test watch, through the route of the Hand off and Answer review buttons. Gives `runId`. |
+| `test_post({ pr, body, path?, line? })` | With `path` and `line`: a review thread on that line at the current PR head. The line must be an added or unchanged line in the PR diff, else GitHub refuses the thread. Without them: a PR comment. Gives `url`. |
+| `test_send_replies({ roundId })` | The send of a reply round of the test watch, through the route of Send on the watch page. |
+| `test_wait({ runId } \| { roundId }, timeoutMin?)` | No write. Returns `{ status, timedOut }` when the run ends or the round leaves `sending`, or after `timeoutMin` (default 60, at most 120). A `waiting` run waits for the user: `test_wait` returns at once, and the check is `needs-user`. |
+
+The test watch is the newest open watch with an issue whose PR is the test PR in the target repo of
+the runner. A handoff and an answer run need a watch with an issue.
+
+A gate in each tool refuses a write to any other PR or watch. Nothing is written after a refusal:
+
+- A `pr` that is not `release_test_pr`. The reason names the test PR.
+- A run or a reply round that is not of the test watch.
+- No open watch with an issue has the test PR, or the test PR is not open on GitHub. The check
+  then ends `needs-user`.
+
+The api applies the checks of its routes. The start route gives 409 when the test watch has an
+active run: `queued`, `running`, `waiting` or `interrupted`. It also gives 409 when the issue of the
+test watch has an active run on another watch. A 409 is not a failure of the check: the check is
+`needs-user`. The prompt of the check run says this.
+
+The runner also starts runs on the test watch. With `merge_main` of
+[ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md), the runner starts merge runs
+on the test PR, and the handoff runs that come after them. The runner does not skip the test PR for
+these runs. A check that meets such a run gets 409 and records `needs-user`.
+
+One check run is active at a time, as all check runs share the test watch. The claim of the api
+skips a queued check run while another check run is `running`, `waiting` or `interrupted`. Two
+releases close together each start a check run: the later check run waits in the queue until the
+first ends, and the claim gives the other runs in that time. The rule applies to all check runs,
+also when `release_test_pr` is not set.
+
+A write to GitHub can fail after GitHub stored it, for example on a timeout or a network error. The
+error of `test_post` then says that the post can be on the PR, and that the agent reads the PR
+before a retry. When GitHub refuses the post with a 4xx status, the error gives the refusal and
+says that nothing is written.
+
+The runner, not the agent, does each write. The runner calls the api with its own token, and posts
+to GitHub with its own `gh` token. The agent of the check run keeps the limits of ADR 0024: no
+`GH_TOKEN`, no `Bash`, no `Edit`, `Write` or `Agent`. The runner masks the secrets in each input of a
+test tool, as in each `watchtower` tool.
+
+When the runner cannot read the target repo, the gate cannot tell the test PR from a PR of another
+repo. A check run then has no test tools, and the runner logs one line.
+
+The merge check of [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md) does not
+merge the test PR, also with `auto_merge: rules`. It stores a hold whose reason names the test PR.
+Without the target repo, it holds each PR with the number of the test PR. The reason then says that
+the target repo is unknown, not that the PR is the test PR.
+
+Two files are hold paths of ADR 0021, in the default list and in `merge_hold_paths` of
+`watchtower.yaml`. A person merges a change to them:
+
+- `packages/runner/src/test-tools.ts`: the test tools and their gate.
+- `packages/runner/src/pr-url.ts`: the PR number and the repo of a URL, and the test PR match. The
+  gate of the test tools and the hold of the merge check use them.
+
+The files that wire the gate into the runner, `packages/runner/src/runner.ts` and
+`packages/runner/src/repos.ts`, are not hold paths, as with the publish check of
+[ADR 0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md).
+
+A write that the test tools do not cover is still `needs-user`. The prompt of the check run says
+this. A run that a test tool starts goes on after the check run ends. The check result stays as the
+agent recorded it.
+
+A handoff or an answer run that `test_start_run` starts is a normal run of the test watch. It
+writes to the Linear issue of the test watch as each run does, for example the proof and its
+comments. The check run itself writes nothing to Linear.
+
+Rejected:
+
+- `GH_TOKEN` or `Bash` in the check run: the agent could then write to each PR and to the live
+  stack.
+- A merge or a dev run from `test_start_run`: a merge changes the base, and a dev run needs an
+  issue in Todo.
+- A test PR in another repo than `WATCHTOWER_REPO`: the runner reads only the origin of the target
+  repo.
+- A write to Linear by the check run: the issue of the test PR is not part of the check. The runs
+  that the check run starts still write to that issue.
+
+## Consequences
+
+- A check of a handoff, an answer run, a review thread or a reply round can pass with no step of the
+  user.
+- The user sets up the test PR and its open watch with an issue. When the PR closes or the watch
+  is done, each check that needs a write becomes an ask again.
+- The runner never merges the test PR.
+- A check run of a later release starts only after the check run before it ends.
+- A new write in a check run needs a new tool with the same gate, and a change to this ADR.
+
+## Related
+
+- ADRs: [0009](0009-runner-handoff-runs.md),
+  [0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md),
+  [0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md),
+  [0024](0024-a-release-runs-the-release-checks-in-a-read-only-check-run.md),
+  [0025](0025-answer-runs-draft-the-replies-of-a-review-round.md),
+  [0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md).
+- Issues: WT-646, WT-631, WT-617.
