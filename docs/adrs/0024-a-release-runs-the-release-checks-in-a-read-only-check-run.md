@@ -21,10 +21,12 @@ does not record an ask for it.
 
 Only a release of Watch Tower runs a check. The runner compares two repos, each the GitHub
 owner/repo of an origin in lower case: the repo of Watch Tower is the origin of the cli checkout,
-and the target repo is the origin of `WATCHTOWER_REPO`. When the two are not the same, for example
+and the target repo is the origin of `WATCHTOWER_REPO`. At its start, the runner asks GitHub for the
+current name of each origin (`gh repo view`). After a move or a rename of a repo, an origin with the
+old name still works, and the PR URLs have the new name. When the two are not the same, for example
 on a product repo, the run has no `record_check`, and its prompt tells the agent to call
-`record_ask` for a check that needs `main`. When the runner cannot read an origin, no run has
-`record_check`, and the runner logs one line.
+`record_ask` for a check that needs `main`. When the runner cannot read an origin, or GitHub cannot
+give its name, no run has `record_check`, and the runner logs one line.
 
 The `checks` table of the api holds the checks. A check has a status:
 
@@ -84,7 +86,7 @@ one `waiting` check, open or done. For each of them:
 
 | Case                                                       | Result                                                         |
 | ---------------------------------------------------------- | -------------------------------------------------------------- |
-| The PR is in another repo than Watch Tower, and the runner can read the origin of its cli checkout | Drop with `other-repo`. No call to GitHub. When the runner cannot read that origin, nothing: the check stays `waiting`. |
+| The PR is in another repo than Watch Tower, and the runner can read the origin of its cli checkout | Drop with `other-repo`. No call to GitHub. When the runner cannot read that origin, the poll does not drop the check for its repo, and the rows below apply. |
 | A done watch, and its PR is `CLOSED`                       | Drop with `closed`.                                            |
 | An open watch, and its PR is `CLOSED`                      | Nothing: the user can reopen the PR.                           |
 | A done watch, and its PR merged into the base, or a stacked PR whose chain landed | `POST /watches/:id/merged` sets `prMergedAt`. The watch stays done. |
@@ -98,6 +100,9 @@ lands after Mark done, and the next release starts its checks.
 The base of a PR in the target repo of the runner is `WATCHTOWER_PR_BASE`. The base of a PR in another
 repo, such as the repo of Watch Tower when the runner targets a product repo, is the default branch of
 that repo. The poll reads the chain of a stacked PR in the repo of the PR.
+
+A watch whose PR URL has the name of the repo before a move or a rename gets `other-repo`. No
+release lists that URL, so its checks cannot start.
 
 Rejected:
 
