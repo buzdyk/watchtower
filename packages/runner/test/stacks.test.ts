@@ -1,7 +1,7 @@
 import type { Run, Watch } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, realpathSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -22,6 +22,12 @@ import {
 import { createWorktrees, type ExecFn, worktreeName } from "../src/worktree.ts";
 import { CHECK_TIMEOUT_MS, TRASH, TRASH_TIMEOUT_MS } from "../src/worktree-removal.ts";
 import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, result, run, TEST_LEASE, watchWithRuns } from "./fakes.ts";
+
+// realpathSync as it is, with a count of its calls: a test of the cost of a sweep reads the count.
+vi.mock("node:fs", async (actual) => {
+  const fs = await actual<typeof import("node:fs")>();
+  return { ...fs, realpathSync: vi.fn(fs.realpathSync) };
+});
 
 const OK: ExecResult = { exitCode: 0, output: "" };
 const UNPUSHED = "git rev-list --count HEAD --not --remotes=origin";
@@ -1107,6 +1113,24 @@ describe("createStackSweep with the repo through a symlink", () => {
     const { sweep } = sweepWith(link, [], [], exec);
     await sweep.sweep();
     expect(lines()).toEqual([`docker compose ls -a --format json @ ${link}`]);
+  });
+  // worktreeOf reads the file system. With many runs, a call for each run and each worktree blocks the event loop.
+  it("reads the real path of each worktree path of the runs once for each read, not once for each worktree", async () => {
+    const calls = async (worktrees: number) => {
+      const { real, link } = await linked(Array.from({ length: worktrees }, (_, i) => `wt-${i}`));
+      // The watch is not done: dueRun reads each run for each worktree, and no worktree is due.
+      const runs = Array.from({ length: 100 }, (_, i) =>
+        run({ id: `r${i}`, watchId: "w1", issue: null, status: "done", worktree: join(real, ".worktrees", `run-${i}`) }),
+      );
+      const { exec } = fakeExec();
+      const { sweep } = sweepWith(link, runs, [watch("w1", null)], exec);
+      vi.mocked(realpathSync).mockClear();
+      await sweep.sweep();
+      return vi.mocked(realpathSync).mock.calls.length;
+    };
+    const one = await calls(1);
+    expect(one).toBeGreaterThan(0);
+    expect(await calls(20)).toBe(one);
   });
 });
 
