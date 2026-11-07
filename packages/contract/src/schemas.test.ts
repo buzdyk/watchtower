@@ -558,8 +558,8 @@ describe("releases", () => {
     expect(PutRelease.safeParse({ ...ok, status: "failed", failedStep: null }).success).toBe(true);
   });
 
-  // The supervisor reads the status of the stored release from the text of the 409. The api and the supervisor
-  // share these strings, so a change to the text breaks this test, not the read.
+  // The supervisor reads the status of the stored release from the text of the 409. A running supervisor can be older
+  // than the api, so this text must not change.
   it("gives the exact text of the 409 of a release that has its report already", () => {
     expect(RELEASE_IS).toBe("the release is ");
     expect(releaseIs("done")).toBe("the release is done");
