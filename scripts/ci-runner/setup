@@ -13,10 +13,10 @@
 #      profile then comes back with these resources and no mounts. This step uses sudo.
 #   3. The runner in the VM, in $RUNNER_DIR: download of the pinned version with a SHA-256 check,
 #      registration with config.sh, the VM user in the group docker, the systemd service.
-#      A VM with a local registration (the file .runner or .runner_migrated) needs no token.
-#      A token always registers the runner again: setup stops the service, deletes .runner,
-#      .runner_migrated, .credentials, .credentials_migrated and .credentials_rsaparams, and runs
-#      config.sh. Use it when the runner logs "The runner
+#      A VM with a local registration (the file .runner) needs no token. A token always
+#      registers the runner again. With .runner or .runner_migrated, setup stops the service,
+#      deletes .runner, .runner_migrated, .credentials, .credentials_migrated and
+#      .credentials_rsaparams, and runs config.sh. Use it when the runner logs "The runner
 #      registration has been deleted from the server" (GitHub deletes a runner that is offline
 #      for 14 days). config.sh --replace replaces a registration with the same name on GitHub.
 #   4. A weekly systemd timer in the VM: docker system prune -af --filter until=168h.
@@ -70,7 +70,7 @@ stopped)
 esac
 need_vm
 # Without a token, the runner must be registered. Find that out before the LaunchDaemon and the runner.
-if [ -z "$token" ] && ! vm_has_registration; then
+if [ -z "$token" ] && ! vm_has "$RUNNER_DIR/.runner"; then
   die "no token, and no runner in the profile $PROFILE. Get a token on $TOKEN_PAGE"
 fi
 
@@ -140,12 +140,13 @@ fi
 # installdependencies.sh of $RUNNER_VERSION all passed.
 vm_user=$(vm id -un)
 installed="$RUNNER_DIR/.setup-installed-$RUNNER_VERSION"
-registered=0
-if vm_has_registration; then registered=1; fi
-if [ "$registered" = 1 ] && [ -z "$token" ]; then
+if [ -z "$token" ]; then
+  # The check above found .runner. The service reads .runner only, not .runner_migrated.
   say ok "the VM has a local registration of the runner"
 else
-  [ -n "$token" ] || die "no token, and no runner in the profile $PROFILE. Get a token on $TOKEN_PAGE"
+  # config.sh does not configure over .runner or over .runner_migrated: each one counts here.
+  registered=0
+  if vm_has "$RUNNER_DIR/.runner" || vm_has "$RUNNER_DIR/.runner_migrated"; then registered=1; fi
   # A token with a local registration: GitHub can have deleted the registration (after 14 days
   # offline). config.sh does not configure over a local registration: stop the service and
   # delete the local registration first. The service step below starts the service again.

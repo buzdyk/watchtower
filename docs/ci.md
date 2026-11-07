@@ -85,10 +85,9 @@ directory with the name `none`.
 
 The script does each step only when its result is not there. Each step prints a line that
 starts with `ok` (no change) or `do` (a change). A second run changes nothing. A VM with a local
-registration (the file `.runner` or `.runner_migrated`) needs no token: `scripts/ci-runner/setup`
-with no argument starts the profile and makes sure that the service runs. A token always
-registers the runner again. When the VM has a local registration, the script stops the service,
-deletes `.runner`, `.runner_migrated`, `.credentials`, `.credentials_migrated` and
+registration (the file `.runner`) needs no token: `scripts/ci-runner/setup` with no argument
+starts the profile and makes sure that the service runs. A token always registers the runner
+again. When the VM has `.runner` or `.runner_migrated`, the script stops the service, deletes `.runner`, `.runner_migrated`, `.credentials`, `.credentials_migrated` and
 `.credentials_rsaparams`, registers the runner, and starts the service again.
 When the VM is lost, run the script again with a new token. `config.sh --replace` replaces the
 old registration with the same name.

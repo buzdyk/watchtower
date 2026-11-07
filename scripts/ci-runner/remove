@@ -41,7 +41,7 @@ else
     in_runner sudo ./svc.sh stop
     in_runner sudo ./svc.sh uninstall
   fi
-  if vm_has_registration; then
+  if vm_has "$RUNNER_DIR/.runner"; then
     say do "remove the runner registration"
     in_runner ./config.sh remove --token "$token"
   fi

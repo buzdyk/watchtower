@@ -82,7 +82,9 @@ ssh)
         touch "$s/github/$name" "$d/.credentials" "$d/.credentials_rsaparams"; echo "$name" >"$d/.runner" ;;
       "rm -f "*) (cd "$d" && "$@") ;;
       "./config.sh remove"*)
-        rm -f "$s/github/$(cat "$d/.runner" 2>/dev/null || cat "$d/.runner_migrated")" "$d/.runner" "$d/.runner_migrated" ;;
+        # Like the real one: it reads .runner only, and fails without it.
+        [ -f "$d/.runner" ] || { echo "Not configured" >&2; exit 1; }
+        rm -f "$s/github/$(cat "$d/.runner")" "$d/.runner" ;;
       "sudo ./svc.sh install"*) echo actions.runner.svc >"$d/.service" ;;
       "sudo ./svc.sh uninstall") rm -f "$d/.service" ;;
       "sudo ./svc.sh start") touch "$s/active/actions.runner.svc" ;;
@@ -256,7 +258,7 @@ check "setup, local registration, a token and the service stopped: stops it, reg
   '[ $rc -eq 0 ] && in_order "sudo ./svc.sh stop" "rm -f .runner" "--token tok4" "sudo ./svc.sh start"'
 
 # The runner writes .runner_migrated and .credentials_migrated next to .runner and .credentials.
-# config.sh reads .runner_migrated as a local registration too.
+# config.sh does not configure over .runner_migrated. The service reads .runner only.
 cp "$rd/.runner" "$rd/.runner_migrated" && cp "$rd/.credentials" "$rd/.credentials_migrated"
 rm "$STATE/github/mini"
 run setup tok5
@@ -265,8 +267,9 @@ check "setup, .runner_migrated and a token: registers again and deletes the migr
    [ ! -e "$rd/.runner_migrated" ] && [ ! -e "$rd/.credentials_migrated" ]'
 mv "$rd/.runner" "$rd/.runner_migrated" && mv "$rd/.credentials" "$rd/.credentials_migrated"
 run setup
-check "setup, only .runner_migrated and no token: a local registration, no config.sh" \
-  '[ $rc -eq 0 ] && [[ $out == *"ok  the VM has a local registration of the runner"* ]] && ! called "config.sh"'
+check "setup, only .runner_migrated and no token: no local registration, fails with the token page" \
+  '[ $rc -ne 0 ] && [[ $out != *"ok  the VM has a local registration"* ]] && [[ $out == *"$token_page"* ]] &&
+   ! called "config.sh" && ! called "launchctl bootstrap"'
 run setup tok6
 check "setup, only .runner_migrated and a token: registers again and deletes the migrated files" \
   '[ $rc -eq 0 ] && [[ $out == *"do  register the runner mini again"* ]] && [ -f "$rd/.runner" ] &&
@@ -314,13 +317,13 @@ run remove rtok
 check "remove with the profile stopped: starts it, removes the runner, then deletes the profile" \
   '[ $rc -eq 0 ] && in_order "colima start --profile ci" "./config.sh remove --token rtok" "colima delete"'
 
-# remove with only .runner_migrated: config.sh remove runs.
+# remove with only .runner_migrated: config.sh remove reads .runner only, so it does not run.
 reset
 run setup tok
 mv "$STATE/vm/opt/actions-runner/.runner" "$STATE/vm/opt/actions-runner/.runner_migrated"
 run remove rtok
-check "remove with only .runner_migrated: removes the runner registration" \
-  '[ $rc -eq 0 ] && called "./config.sh remove --token rtok" && [ ! -e "$STATE/github/mini" ]'
+check "remove with only .runner_migrated: no config.sh remove, deletes the profile" \
+  '[ $rc -eq 0 ] && ! called "config.sh remove" && called "colima delete"'
 
 # No profile.
 reset
