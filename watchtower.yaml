@@ -28,6 +28,12 @@ dev_after_scoping: auto
 # With either value, the runner stores the verdict of the rule on the watch, and the watch page shows it.
 auto_merge: never
 
+# The test PR of the release checks (ADR 0027): the number of an open PR in WATCHTOWER_REPO that has an open watch.
+# A check run gets four test tools that write only to this PR and its watch: they start a handoff or an answer run,
+# post a comment or a review thread, send a reply round, and wait for the result. The runner writes with its own token.
+# Not set: a check run only reads, and a check that needs a write ends needs-user.
+#   release_test_pr: 123
+
 # The globs of the paths that hold a PR from a merge by the runner. A PR that touches one of them waits for a
 # person to merge it. A glob is a path from the root of WATCHTOWER_REPO, with **, * and ? only. ** matches
 # each path under a directory. This list replaces the default list. The paths below are paths of the

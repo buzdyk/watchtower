@@ -1,0 +1,184 @@
+import { setTimeout as sleepFor } from "node:timers/promises";
+import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
+import { Id, type Client, type ReplyRoundStatus, type RunStatus, type Watch } from "@watchtower/contract";
+import { z } from "zod";
+import { prOf } from "./answer-tools.ts";
+import type { GitHubPort } from "./github.ts";
+
+// The test tools of a check run (ADR 0027). They write only to the test PR of release_test_pr and its watch: the
+// open watch whose PR is the test PR. The runner writes with its own token, and the agent gets none.
+export type TestToolContext = {
+  client: Client;
+  // The number of the test PR in WATCHTOWER_REPO.
+  pr: number;
+  // The owner/repo of the origin of WATCHTOWER_REPO in lower case. The PR of the test watch must be in it.
+  repo: string;
+  github: GitHubPort;
+  // The checkout where gh runs.
+  cwd: string;
+  // The time between two reads of test_wait.
+  pollMs?: number;
+  now?: () => number;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<unknown>;
+};
+
+type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
+type Call = <S extends z.ZodType>(
+  schema: S,
+  input: unknown,
+  send: (input: z.output<S>) => Promise<unknown>,
+) => Promise<CallToolResult>;
+
+export const TEST_START_RUN = "test_start_run";
+export const TEST_POST = "test_post";
+export const TEST_SEND_REPLIES = "test_send_replies";
+export const TEST_WAIT = "test_wait";
+export const TEST_TOOLS = [TEST_START_RUN, TEST_POST, TEST_SEND_REPLIES, TEST_WAIT] as const;
+
+// test_wait waits this long when the agent gives no timeoutMin, and never longer than TEST_WAIT_MAX_MIN.
+export const TEST_WAIT_DEFAULT_MIN = 60;
+export const TEST_WAIT_MAX_MIN = 120;
+export const TEST_POLL_MS = 10_000;
+
+// The statuses of a run that has ended.
+const ENDED: readonly RunStatus[] = ["done", "failed"];
+
+const PrNumber = z.number().int().positive();
+
+const StartRun = z.object({ pr: PrNumber, kind: z.enum(["handoff", "answer"]) });
+const Post = z
+  .object({
+    pr: PrNumber,
+    body: z.string().trim().min(1),
+    path: z.string().trim().min(1).optional(),
+    line: z.number().int().positive().optional(),
+  })
+  .refine((p) => (p.path === undefined) === (p.line === undefined), {
+    message: "give path and line for a review thread, or neither for a PR comment",
+    path: ["line"],
+  });
+const SendReplies = z.object({ roundId: Id });
+const Wait = z
+  .object({
+    runId: Id.optional(),
+    roundId: Id.optional(),
+    timeoutMin: z.number().positive().max(TEST_WAIT_MAX_MIN).optional(),
+  })
+  .refine((w) => (w.runId === undefined) !== (w.roundId === undefined), {
+    message: "give a runId or a roundId, not both",
+    path: ["runId"],
+  });
+
+// A wait that stops at once on an abort of the turn.
+const abortableSleep = (ms: number, signal?: AbortSignal) => sleepFor(ms, undefined, { signal });
+
+export function createTestTools(
+  { client, pr, repo, github, cwd, pollMs = TEST_POLL_MS, now = Date.now, sleep = abortableSleep }: TestToolContext,
+  call: Call,
+): SdkMcpToolDefinition<any>[] {
+  const nothing = "Nothing is written. A check that needs it is needs-user.";
+
+  // The gate of the pr of a tool: only the test PR.
+  const requireTestPr = (given: number) => {
+    if (given !== pr) throw new Error(`PR #${given} is not the test PR. The test tools write only to the test PR #${pr} and its watch. ${nothing}`);
+  };
+
+  const isTestPr = (url: string | null): boolean => {
+    if (!url) return false;
+    try {
+      const of = prOf(url);
+      return of.pr === pr && of.repo.toLowerCase() === repo;
+    } catch {
+      return false;
+    }
+  };
+
+  // The test watch: the newest open watch whose PR is the test PR.
+  async function testWatch(): Promise<Watch & { prUrl: string }> {
+    const watch = (await client.watches.list()).find((w) => w.doneAt === null && isTestPr(w.prUrl));
+    if (!watch) throw new Error(`No open watch has the test PR #${pr}. ${nothing}`);
+    return watch as Watch & { prUrl: string };
+  }
+
+  // The gate of each tool that writes: the test watch, and the test PR open on GitHub. Gives the head of the PR.
+  async function openTestWatch(): Promise<{ watch: Watch & { prUrl: string }; head: string }> {
+    const watch = await testWatch();
+    const { head, state } = await github.prHead({ cwd, url: watch.prUrl });
+    if (state !== "OPEN") throw new Error(`The test PR #${pr} is ${state.toLowerCase()}, not open. ${nothing}`);
+    return { watch, head };
+  }
+
+  async function requireRoundOf(watch: Watch, roundId: string) {
+    const round = (await client.watches.replyRounds(watch.id)).find((r) => r.id === roundId);
+    if (!round) throw new Error(`The reply round ${roundId} is not a round of the test watch of PR #${pr}. ${nothing}`);
+    return round;
+  }
+
+  return [
+    tool(
+      TEST_START_RUN,
+      `Start a handoff or an answer run on the test watch, as the Hand off or the Answer review button does. pr must be the test PR #${pr}. Refused while a run of the test watch is queued, running or waiting. Gives the runId for test_wait.`,
+      StartRun.shape,
+      (args) =>
+        call(StartRun, args, async ({ pr: given, kind }) => {
+          requireTestPr(given);
+          const { watch } = await openTestWatch();
+          const run = await client.runs.create({ watchId: watch.id, kind });
+          return { runId: run.id };
+        }),
+    ),
+    tool(
+      TEST_POST,
+      `Post on the test PR #${pr} with the token of the runner. With path and line: a review thread on that line of the file at the current PR head. Without them: a PR comment. Gives the URL.`,
+      { pr: PrNumber, body: z.string(), path: z.string().optional(), line: z.number().int().positive().optional() },
+      (args) =>
+        call(Post, args, async ({ pr: given, body, path, line }) => {
+          requireTestPr(given);
+          const { watch, head } = await openTestWatch();
+          const url =
+            path !== undefined && line !== undefined
+              ? await github.reviewComment({ cwd, url: watch.prUrl, commitId: head, path, line, body })
+              : await github.commentPr({ cwd, url: watch.prUrl, body });
+          return { url };
+        }),
+    ),
+    tool(
+      TEST_SEND_REPLIES,
+      "Send a reply round of the test watch, as Send on the watch page does: the runner pushes the fix commits and posts the replies. Gives the round in sending. Wait for the end with test_wait.",
+      SendReplies.shape,
+      (args) =>
+        call(SendReplies, args, async ({ roundId }) => {
+          const { watch } = await openTestWatch();
+          await requireRoundOf(watch, roundId);
+          const round = await client.replyRounds.send(roundId);
+          return { roundId: round.id, status: round.status };
+        }),
+    ),
+    tool(
+      TEST_WAIT,
+      `Wait for a run or a reply round of the test watch: give runId or roundId. Returns when the run ends (done or failed), or when the round leaves sending. After timeoutMin minutes (default ${TEST_WAIT_DEFAULT_MIN}, at most ${TEST_WAIT_MAX_MIN}), returns with timedOut true.`,
+      { runId: Id.optional(), roundId: Id.optional(), timeoutMin: z.number().positive().max(TEST_WAIT_MAX_MIN).optional() },
+      (args, extra) =>
+        call(Wait, args, async ({ runId, roundId, timeoutMin = TEST_WAIT_DEFAULT_MIN }) => {
+          const signal = (extra as { signal?: AbortSignal } | undefined)?.signal;
+          const watch = await testWatch();
+          const deadline = now() + timeoutMin * 60_000;
+          const read = async (): Promise<{ status: RunStatus | ReplyRoundStatus; ended: boolean }> => {
+            if (runId !== undefined) {
+              const run = await client.runs.get(runId);
+              if (run.watchId !== watch.id) throw new Error(`The run ${runId} is not a run of the test watch of PR #${pr}.`);
+              return { status: run.status, ended: ENDED.includes(run.status) };
+            }
+            const round = await requireRoundOf(watch, roundId!);
+            return { status: round.status, ended: round.status !== "sending" };
+          };
+          for (;;) {
+            const { status, ended } = await read();
+            if (ended) return { status, timedOut: false };
+            if (now() >= deadline) return { status, timedOut: true };
+            await sleep(Math.min(pollMs, Math.max(0, deadline - now())), signal);
+          }
+        }),
+    ),
+  ];
+}

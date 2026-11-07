@@ -31,6 +31,9 @@ export type Config = {
   devAfterScoping: DevAfterScoping;
   autoMerge: AutoMerge;
   mergeHoldPaths: string[];
+  // The number of the test PR in WATCHTOWER_REPO: a check run gets the test tools, which write only to this PR and
+  // its watch (ADR 0027). Null: a check run has no test tools.
+  releaseTestPr: number | null;
 };
 
 // The globs of the paths that hold a PR from a merge by the runner: a person merges it. They include the merge
@@ -55,6 +58,7 @@ export const DEFAULT_CONFIG: Config = {
   devAfterScoping: "manual",
   autoMerge: "never",
   mergeHoldPaths: [...DEFAULT_MERGE_HOLD_PATHS],
+  releaseTestPr: null,
 };
 
 // The values of each setting of watchtower.yaml that takes one of a list of values.
@@ -64,7 +68,7 @@ const SETTINGS = {
   dev_after_scoping: DEV_AFTER_SCOPING,
   auto_merge: AUTO_MERGE,
 } as const;
-export type Setting = keyof typeof SETTINGS | "merge_hold_paths";
+export type Setting = keyof typeof SETTINGS | "merge_hold_paths" | "release_test_pr";
 
 // The config and the settings that the file sets. read is false when the file does not exist.
 export type LoadedConfig = { config: Config; read: boolean; set: Setting[] };
@@ -96,6 +100,7 @@ export function configLog({ config, read, set }: LoadedConfig, path = CONFIG_PAT
     `dev_after_scoping: ${config.devAfterScoping} (${source("dev_after_scoping")})`,
     `auto_merge: ${config.autoMerge} (${source("auto_merge")})`,
     `merge_hold_paths: ${config.mergeHoldPaths.length > 0 ? config.mergeHoldPaths.join(", ") : "none"} (${source("merge_hold_paths")})`,
+    `release_test_pr: ${config.releaseTestPr === null ? "none" : `#${config.releaseTestPr}`} (${source("release_test_pr")})`,
   ];
 }
 
@@ -121,6 +126,15 @@ export function parseConfig(text: string, path = "watchtower.yaml"): { config: C
         throw new Error(`${path}: merge_hold_paths glob ${bad} is not supported. Use **, * and ? in a path from the repo root.`);
       }
       config.mergeHoldPaths = value;
+      set.push(key);
+      continue;
+    }
+    if (key === "release_test_pr") {
+      // No value is the same as no setting: the check run has no test tools.
+      if (value !== null && !(Number.isSafeInteger(value) && (value as number) > 0)) {
+        throw new Error(`${path}: release_test_pr must be the number of a PR in WATCHTOWER_REPO.`);
+      }
+      config.releaseTestPr = value as number | null;
       set.push(key);
       continue;
     }

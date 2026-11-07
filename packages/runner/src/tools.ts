@@ -27,6 +27,7 @@ import { createHandoffTools, PUSH_BRANCH } from "./handoff-tools.ts";
 import { createIssueTools, type IssueToolContext } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
 import { createScopingTools, type ScopingToolContext } from "./scoping-tools.ts";
+import { createTestTools, type TestToolContext } from "./test-tools.ts";
 import { maskStrings } from "./run-env.ts";
 
 export type ToolContext = {
@@ -56,6 +57,9 @@ export type ToolContext = {
   // False when the target repo of the runner is not the repo of Watch Tower, or the runner cannot read it: the run
   // gets no record_check, as only a release of Watch Tower runs a check (ADR 0024).
   checks?: boolean;
+  // The test PR of release_test_pr: a check run also gets the test tools, which write only to it and its watch
+  // (ADR 0027). Another run ignores it.
+  test?: Omit<TestToolContext, "client">;
 };
 
 export type Toolset = {
@@ -135,6 +139,7 @@ export function createToolset({
   mask,
   kind = null,
   checks = true,
+  test,
 }: ToolContext): Toolset {
   let asked = false;
 
@@ -199,9 +204,16 @@ export function createToolset({
       }),
   );
 
-  // A check run does the checks of a live release and only reads (ADR 0024). It gets no other watchtower tool.
+  // A check run does the checks of a live release and only reads (ADR 0024). It gets no other watchtower tool, but
+  // the test tools of the test PR when release_test_pr is set (ADR 0027).
   if (kind === "check") {
-    const tools = [askQuestionTool(client, runId, () => (asked = true)), recordExtraction, recordAsk, ...checkRunTools(client, runId)];
+    const tools = [
+      askQuestionTool(client, runId, () => (asked = true)),
+      recordExtraction,
+      recordAsk,
+      ...checkRunTools(client, runId),
+      ...(test ? createTestTools({ ...test, client }, call) : []),
+    ];
     return {
       tools: mask ? tools.map((t) => masking(t, mask)) : tools,
       asked: () => asked,

@@ -302,6 +302,10 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     })),
     replyToThread: vi.fn(async (_input: { cwd: string; threadId: string; body: string }) => {}),
     resolveThread: vi.fn(async (_input: { cwd: string; threadId: string }) => {}),
+    commentPr: vi.fn(async (input: { cwd: string; url: string; body: string }) => `${input.url}#issuecomment-1`),
+    reviewComment: vi.fn(
+      async (input: { cwd: string; url: string; commitId: string; path: string; line: number; body: string }) => `${input.url}#discussion_r1`,
+    ),
     // An open PR that passes each row of the merge rule but the review round.
     prMergeInput: vi.fn(
       async (_input: { cwd: string; url: string }): Promise<PrMergeInput> => ({

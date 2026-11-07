@@ -67,6 +67,7 @@ function setup({
   log = () => {},
   shared,
   repos,
+  releaseTestPr,
 }: {
   script?: Script;
   found?: LinearIssue;
@@ -87,6 +88,7 @@ function setup({
   // The fake api of another setup, for a second runner on the same api.
   shared?: Pick<ReturnType<typeof fakeClient>, "fake" | "client">;
   repos?: RunnerDeps["repos"];
+  releaseTestPr?: number | null;
 } = {}) {
   const { fake, client } = shared ?? fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
@@ -116,6 +118,7 @@ function setup({
     heartbeatMs,
     log,
     repos,
+    releaseTestPr,
   });
   const runUpdates = () => fake.runs.update.mock.calls;
   // A stored run that the runner resumes, as the API gives it back.
@@ -6900,6 +6903,106 @@ describe("check runs", () => {
     await runner.idle();
     expect(append(calls[0]!.options)).toContain("When a check can be done only after the change is on main and live, call record_check");
     expect(append(calls[0]!.options)).toContain("Do not call record_ask for it");
+  });
+
+  // ADR 0027: with release_test_pr, a check run also writes to the test PR and its watch, through the runner.
+  describe("with release_test_pr", () => {
+    const repos = { watchtower: "buzdyk/watchtower", target: "buzdyk/watchtower" };
+    const TEST_URL = "https://github.com/buzdyk/watchtower/pull/123";
+    const TEST_TOOL_NAMES = ["test_start_run", "test_post", "test_send_replies", "test_wait"];
+    const BASE = ["ask_question", "record_extraction", "record_ask", "record_check_result", "live_get"];
+    const mcp = (names: string[]) => names.map((t) => `mcp__watchtower__${t}`);
+
+    it("gives the check run only the tools of WT-631, and no test lines, when release_test_pr is not set", async () => {
+      const { fake, runner, calls } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseTestPr: null });
+      withChecks(fake);
+      await runner.claim();
+      await runner.idle();
+      const { options } = calls[0]!;
+      expect(options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp(BASE)]);
+      expect(append(options)).toContain("and it only reads.");
+      expect(append(options)).not.toContain("test_post");
+    });
+
+    it("gives the check run the four test tools, the lines of the test PR, and still no token and no Bash", async () => {
+      const { fake, runner, calls } = setup({ queue: [checkRun()], env, script: passAll, repos, releaseTestPr: 123 });
+      withChecks(fake);
+      await runner.claim();
+      await runner.idle();
+      const { options } = calls[0]!;
+      expect(options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp([...BASE, ...TEST_TOOL_NAMES])]);
+      expect(options.tools).toEqual(["Read", "Glob", "Grep"]);
+      expect(options.disallowedTools).toEqual(["Agent", "Bash", "Edit", "Write", "NotebookEdit"]);
+      expect(options.env).not.toHaveProperty("GH_TOKEN");
+      expect(options.env).not.toHaveProperty("LINEAR_TOKEN");
+      expect(options.env).not.toHaveProperty("WATCHTOWER_TOKEN");
+      expect(append(options)).toContain("It reads, and it writes only through the test tools.");
+      expect(append(options)).toContain("A write goes only to the test PR #123 and its watch.");
+      expect(append(options)).toContain("A check that needs a write that the test tools do not cover is still needs-user.");
+      expect(append(options)).not.toContain("and it only reads.");
+    });
+
+    it("gives no other run the test tools", async () => {
+      const { runner, calls } = setup({ env, repos, releaseTestPr: 123 });
+      await runner.claim();
+      await runner.idle();
+      for (const name of mcp(TEST_TOOL_NAMES)) expect(calls[0]!.options.allowedTools).not.toContain(name);
+      expect(append(calls[0]!.options)).not.toContain("test PR");
+    });
+
+    it("gives no test tools, with one log line, when the runner cannot read the target repo", async () => {
+      const lines: string[] = [];
+      const { fake, runner, calls } = setup({
+        queue: [checkRun()],
+        env,
+        script: passAll,
+        repos: { watchtower: "buzdyk/watchtower", target: null },
+        releaseTestPr: 123,
+        log: (l) => lines.push(l),
+      });
+      withChecks(fake);
+      await runner.claim();
+      await runner.idle();
+      expect(calls[0]!.options.allowedTools).toEqual(["Read", "Glob", "Grep", ...mcp(BASE)]);
+      expect(lines.filter((l) => l.startsWith("release_test_pr"))).toEqual([
+        "release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #123",
+      ]);
+    });
+
+    it("posts a review thread with the github of the runner, starts an answer run, and ends done while that run goes on", async () => {
+      const script: Script = async function* ({ call }) {
+        yield init("sdk-1");
+        await call("test_post", { pr: 123, body: "Rename this.", path: "src/a.ts", line: 3 });
+        await call("test_start_run", { pr: 123, kind: "answer" });
+        await call("record_check_result", { checkId: "c1", result: "passed", body: "The answer run started." });
+        yield result();
+      };
+      const { fake, runner, github, runUpdates } = setup({ queue: [checkRun()], env, script, repos, releaseTestPr: 123 });
+      withChecks(fake);
+      fake.watches.list.mockResolvedValue([watchWithRuns({ id: "wt", prUrl: TEST_URL })]);
+      await runner.claim();
+      await runner.idle();
+      expect(github.prHead).toHaveBeenCalledWith({ cwd: "/repo", url: TEST_URL });
+      expect(github.reviewComment).toHaveBeenCalledWith({ cwd: "/repo", url: TEST_URL, commitId: MAIN_SHA, path: "src/a.ts", line: 3, body: "Rename this." });
+      expect(fake.runs.create).toHaveBeenCalledWith({ watchId: "wt", kind: "answer" });
+      expect(fake.checks.result).toHaveBeenCalledWith("c1", { runId: "cr1", result: "passed", body: "The answer run started." });
+      expect(runUpdates().at(-1)).toEqual(["cr1", { status: "done", runner: RUNNER_ID }]);
+      expect(runUpdates().filter(([id]) => id !== "cr1")).toEqual([]);
+    });
+
+    it("masks a secret in the body of a test_post", async () => {
+      const script: Script = async function* ({ call }) {
+        yield init("sdk-1");
+        await call("test_post", { pr: 123, body: "token gh-secret-123" });
+        yield result();
+      };
+      const { fake, runner, github } = setup({ queue: [checkRun()], env, script, repos, releaseTestPr: 123 });
+      withChecks(fake);
+      fake.watches.list.mockResolvedValue([watchWithRuns({ id: "wt", prUrl: TEST_URL })]);
+      await runner.claim();
+      await runner.idle();
+      expect(github.commentPr).toHaveBeenCalledWith({ cwd: "/repo", url: TEST_URL, body: "token [redacted]" });
+    });
   });
 
   describe("by the target repo (WT-656)", () => {

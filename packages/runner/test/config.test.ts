@@ -107,14 +107,15 @@ describe("config", () => {
   });
 
   it("gives each setting and its source for the start log", () => {
-    const config = { mergeMain: "always", handoffAfterDev: "manual", devAfterScoping: "auto", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"] } as const;
-    const set = ["merge_main", "handoff_after_dev", "dev_after_scoping", "auto_merge", "merge_hold_paths"] as const;
+    const config = { mergeMain: "always", handoffAfterDev: "manual", devAfterScoping: "auto", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], releaseTestPr: 123 } as const;
+    const set = ["merge_main", "handoff_after_dev", "dev_after_scoping", "auto_merge", "merge_hold_paths", "release_test_pr"] as const;
     expect(configLog({ config: { ...config, mergeHoldPaths: [...config.mergeHoldPaths] }, read: true, set: [...set] }, "/r/watchtower.yaml")).toEqual([
       "merge_main: always (/r/watchtower.yaml)",
       "handoff_after_dev: manual (/r/watchtower.yaml)",
       "dev_after_scoping: auto (/r/watchtower.yaml)",
       "auto_merge: rules (/r/watchtower.yaml)",
       "merge_hold_paths: docs/**, Makefile (/r/watchtower.yaml)",
+      "release_test_pr: #123 (/r/watchtower.yaml)",
     ]);
     expect(configLog({ config: DEFAULT_CONFIG, read: false, set: [] }, "/r/watchtower.yaml")).toEqual([
       "merge_main: conflicts (default: /r/watchtower.yaml does not exist)",
@@ -122,6 +123,7 @@ describe("config", () => {
       "dev_after_scoping: manual (default: /r/watchtower.yaml does not exist)",
       "auto_merge: never (default: /r/watchtower.yaml does not exist)",
       `merge_hold_paths: ${HOLD_PATHS.join(", ")} (default: /r/watchtower.yaml does not exist)`,
+      "release_test_pr: none (default: /r/watchtower.yaml does not exist)",
     ]);
   });
 
@@ -136,7 +138,18 @@ describe("config", () => {
       "dev_after_scoping: manual (default: not set in /r/watchtower.yaml)",
       "auto_merge: never (default: not set in /r/watchtower.yaml)",
       `merge_hold_paths: ${HOLD_PATHS.join(", ")} (default: not set in /r/watchtower.yaml)`,
+      "release_test_pr: none (default: not set in /r/watchtower.yaml)",
     ]);
+  });
+
+  // ADR 0027: the test PR of the check runs.
+  it("reads release_test_pr as the number of a PR, and no value as not set", () => {
+    expect(DEFAULT_CONFIG.releaseTestPr).toBeNull();
+    expect(parseConfig("release_test_pr: 123\n")).toEqual({ config: { ...DEFAULT_CONFIG, releaseTestPr: 123 }, set: ["release_test_pr"] });
+    expect(parseConfig("release_test_pr:\n").config.releaseTestPr).toBeNull();
+    for (const value of ["0", "-1", "1.5", '"123"', "'#123'", "[1]", "true"]) {
+      expect(() => parseConfig(`release_test_pr: ${value}\n`), value).toThrow("release_test_pr must be the number of a PR in WATCHTOWER_REPO.");
+    }
   });
 
   it("names the file in a YAML syntax error", () => {
