@@ -61,6 +61,12 @@ The merge check of [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-
 merge the test PR, also with `auto_merge: rules`. It stores a hold whose reason names the test PR.
 Without the target repo, it holds each PR with the number of the test PR.
 
+The file of the test tools, `packages/runner/src/test-tools.ts`, is a hold path of ADR 0021, in the
+default list and in `merge_hold_paths` of `watchtower.yaml`. It holds the gate of the test tools and
+the test PR match of the merge check. The gate and the match read the PR number and the repo of a
+URL with `prOf` of `packages/runner/src/answer-tools.ts`, so that file is also a hold path. A
+person merges a change to these files.
+
 A write that the test tools do not cover is still `needs-user`. The prompt of the check run says
 this. A run that a test tool starts goes on after the check run ends. The check result stays as the
 agent recorded it.
