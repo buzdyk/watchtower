@@ -75,6 +75,15 @@ export type ClientOptions = {
 // timeoutMs stops the request when the API does not answer in time. Without it, a request has no timeout.
 export type RequestOptions = { timeoutMs?: number };
 
+// The time that live.get waits for the api.
+export const LIVE_GET_TIMEOUT_MS = 10_000;
+
+// True for a path of the api from its root that live.get can send. A path that starts with // or with no / can
+// leave the api. The feed of GET /events, and each path under it, does not end.
+export function isLivePath(path: string): boolean {
+  return path.startsWith("/") && !path.startsWith("//") && !/^\/events(?:[/?#]|$)/.test(path);
+}
+
 export type Client = ReturnType<typeof createClient>;
 
 export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientOptions) {
@@ -253,12 +262,12 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       result: (checkId: string, input: s.RecordCheckResult) =>
         call("POST", `/checks/${id(checkId)}/result`, s.Check, input),
     },
-    // A GET on any route of the api, for live_get of a check run. path: a path of the api from its root, such as
-    // "/releases". The body is not parsed.
+    // A GET on any route of the api but the feed of GET /events, which does not end. path: a path of the api from
+    // its root, such as "/releases". The body is not parsed. ApiTimeoutError after LIVE_GET_TIMEOUT_MS.
     live: {
       get: (path: string) => {
-        if (!path.startsWith("/") || path.startsWith("//")) throw new Error(`not a path of the api: ${path}`);
-        return request("GET", path);
+        if (!isLivePath(path)) throw new Error(`not a path of the api for live_get: ${path}`);
+        return request("GET", path, undefined, { timeoutMs: LIVE_GET_TIMEOUT_MS });
       },
     },
     extractions: {
