@@ -51,8 +51,8 @@ Rejected:
   shows the publish state.
 - A comment goes to an issue at most once for each release, also after a retry.
 - The numbers of the releases have no gaps: a `failed` release gets no number.
-- A runner with no `GH_TOKEN` or no `LINEAR_TOKEN` cannot publish. The release keeps
-  `publishError`.
+- A runner with no `GH_TOKEN` cannot write the GitHub release. The release keeps `publishError`,
+  and gets no Linear comment. The runner does not start with no `LINEAR_TOKEN`.
 
 ## Related
 
