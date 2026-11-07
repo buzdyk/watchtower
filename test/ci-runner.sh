@@ -249,11 +249,10 @@ check "setup, second run with no token after the registration again: changes not
 check "setup, local registration and no token: says ok, no config.sh" \
   '[[ $out == *"ok  the VM has a local registration of the runner"* ]]'
 
-# A local registration and a token, with the service stopped: no stop, then the service starts.
 rm "$STATE/active/actions.runner.svc"
 run setup tok4
-check "setup, local registration, a token and the service stopped: does not stop it, registers, starts it" \
-  '[ $rc -eq 0 ] && ! called "svc.sh stop" && in_order "rm -f .runner" "--token tok4" "sudo ./svc.sh start"'
+check "setup, local registration, a token and the service stopped: stops it, registers, starts it" \
+  '[ $rc -eq 0 ] && in_order "sudo ./svc.sh stop" "rm -f .runner" "--token tok4" "sudo ./svc.sh start"'
 
 # The runner writes .runner_migrated and .credentials_migrated next to .runner and .credentials.
 # config.sh reads .runner_migrated as a local registration too.

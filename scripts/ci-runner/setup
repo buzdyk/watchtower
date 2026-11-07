@@ -162,7 +162,9 @@ else
     # offline). config.sh does not configure over a local registration: stop the service and
     # delete the local registration first. The service step below starts the service again.
     say do "register the runner $RUNNER_NAME again"
-    if vm_has "$RUNNER_DIR/.service" && vm systemctl is-active --quiet "$(vm cat "$RUNNER_DIR/.service")"; then
+    # No check of systemctl is-active: a failed colima ssh then skips the stop. svc.sh stop on a
+    # stopped service exits 0.
+    if vm_has "$RUNNER_DIR/.service"; then
       in_runner sudo ./svc.sh stop
     fi
     in_runner rm -f .runner .runner_migrated .credentials .credentials_migrated .credentials_rsaparams
