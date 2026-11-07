@@ -141,7 +141,7 @@ Once each minute, the runner publishes each `done` release that has no `publishe
 - **The comments.** Each distinct issue of the PRs that is not in `commentedIssues` gets one comment: "Live in release-<N> (`<short sha>`): <githubUrl>. PRs: #N, …". A PR with no issue gets no comment. When the issue has a comment that starts with `Live in release-<N> (`, the check writes no second comment. The match uses the whole tag: `release-1` does not match `release-12`. After each comment, the check reports the key.
 - **An error.** When `gh` fails, the check reports the error and writes no comment. When a comment fails, the check goes on to the other issues, and then reports the error. An error on one release does not stop the pass. The next pass tries again. `.data/runner.log` has each error line of a release once. A failed read of the releases logs on each pass.
 - **The end.** When each step succeeds, the check reports `done: true`, and the API sets `publishedAt`.
-- **A release with no number.** The check makes no tag `release-null`: it skips the release and sets `publishError`.
+- **A release with no number or no SHA.** The check makes no tag, also no tag `release-null`: it skips the release and sets `publishError` once.
 - **The stop.** When the runner stops, or when it has no held renew of the runner lease, the check stops between two steps. The next pass goes on from the steps that the API has.
 
 The token of the runner needs write access to Contents for the GitHub release. A runner with no `GH_TOKEN` makes the GitHub release with the token that `gh` finds next: `GITHUB_TOKEN`, or the stored login of `gh`. With no token, the release keeps `publishError` and gets no comment.
