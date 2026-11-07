@@ -1,5 +1,5 @@
 {
-  "id": "ed3f1e7c-25aa-49d0-872b-1dc78a3a0042",
+  "id": "c5008d02-dfa6-40c8-aa22-45049f766881",
   "prevId": "2089bb14-743d-432e-8ae1-147e59b52af8",
   "version": "7",
   "dialect": "postgresql",
@@ -2853,13 +2853,6 @@
           "notNull": true,
           "default": "'[]'::jsonb"
         },
-        "from_sighting": {
-          "name": "from_sighting",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "turn_wakeup_id": {
           "name": "turn_wakeup_id",
           "type": "text",
@@ -3411,6 +3404,12 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "answer_seq": {
+          "name": "answer_seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -3419,6 +3418,27 @@
           "columns": [
             {
               "expression": "acked_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "wakeups_ref_reason_idx": {
+          "name": "wakeups_ref_reason_idx",
+          "columns": [
+            {
+              "expression": "ref_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "reason",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

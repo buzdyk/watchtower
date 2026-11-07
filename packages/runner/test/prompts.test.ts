@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerPrompt, answersPrompt, handoffPrompt, issuePrompt, mergePrompt, prNumber, resumePrompt, systemAppend, chatPrompt } from "../src/prompts.ts";
+import { answerPrompt, answersPrompt, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, prNumber, resumePrompt, systemAppend, chatPrompt } from "../src/prompts.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -508,5 +508,16 @@ describe("review prompt", () => {
     }
     expect(fake.reviews.get).toHaveBeenCalledTimes(2);
     expect(fake.findings.get).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("ops prompts", () => {
+  // A merge that exited 0 fast-forwarded, also when git cannot read HEAD after it (ADR 0017).
+  it("pull: a missing fastForwarded says that the fast-forward can have happened only after a merge that failed", () => {
+    const prompt = opsPrompt("pull");
+    expect(prompt).toContain(
+      "When the merge failed and op_execute gives no fastForwarded, git cannot read HEAD after the merge: say that the fast-forward can have happened. When the merge exited 0, the fast-forward happened.",
+    );
+    expect(prompt).not.toContain("When op_execute gives no fastForwarded");
   });
 });

@@ -187,8 +187,15 @@
     {
       "idx": 26,
       "version": "7",
-      "when": 1794058617892,
-      "tag": "20261107133657_run_from_sighting",
+      "when": 1794058617094,
+      "tag": "20261107133657_wakeup_answer_seq",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1794064492571,
+      "tag": "20261107151452_run_from_sighting",
       "breakpoints": true
     }
   ]

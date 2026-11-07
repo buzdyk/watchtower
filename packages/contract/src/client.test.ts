@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
-import { ApiRequestError, ApiTimeoutError, createClient, UnreadableBodyError, UnreadableRunError } from "./client.ts";
+import { ApiRequestError, ApiTimeoutError, createClient, DEFAULT_TIMEOUT_MS, UnreadableBodyError, UnreadableRunError } from "./client.ts";
 import { CreateActivity } from "./schemas.ts";
 
 const run = {
@@ -192,7 +192,7 @@ describe("watches.create", () => {
   const input = { prompt: "Look into it", issue: "WT-12" };
 
   // A fetch that answers after delayMs, or never when delayMs is null. It stops like a real fetch when the signal aborts.
-  function slowClient(delayMs: number | null) {
+  function slowClient(delayMs: number | null, timeoutMs?: number) {
     const fetch = vi.fn(
       (_url: string, init?: RequestInit) =>
         new Promise<Response>((resolve, reject) => {
@@ -203,13 +203,50 @@ describe("watches.create", () => {
           });
         }),
     );
-    return { fetch, api: createClient({ baseUrl: "http://api", fetch: fetch as unknown as typeof globalThis.fetch }) };
+    return { fetch, api: createClient({ baseUrl: "http://api", fetch: fetch as unknown as typeof globalThis.fetch, timeoutMs }) };
   }
 
-  it("sends no signal without timeoutMs", async () => {
+  it("sends a signal without timeoutMs", async () => {
     const { fetch, api } = client(201, started);
     expect(await api.watches.create(input)).toEqual(started);
-    expect(fetch.mock.calls[0]![1]?.signal).toBeUndefined();
+    expect(fetch.mock.calls[0]![1]?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("stops the request after DEFAULT_TIMEOUT_MS when the call and the client have no timeoutMs", async () => {
+    expect(DEFAULT_TIMEOUT_MS).toBe(30_000);
+    // The real wait is 30 s, so the signal of DEFAULT_TIMEOUT_MS aborts after 1 ms here.
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("x", "TimeoutError")), 1);
+      return controller.signal;
+    });
+    try {
+      const { api } = slowClient(null);
+      const err = await api.watches.create(input).catch((e: unknown) => e);
+      expect(timeout).toHaveBeenCalledWith(DEFAULT_TIMEOUT_MS);
+      expect(err).toBeInstanceOf(ApiTimeoutError);
+      expect((err as ApiTimeoutError).timeoutMs).toBe(30_000);
+      expect((err as ApiTimeoutError).message).toBe("the API did not answer in 30 s");
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it("stops the request after the timeoutMs of the client when the call has no timeoutMs", async () => {
+    const { fetch, api } = slowClient(null, 20);
+    const err = await api.watches.create(input).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiTimeoutError);
+    expect((err as ApiTimeoutError).timeoutMs).toBe(20);
+    expect(fetch.mock.calls[0]![1]?.signal?.aborted).toBe(true);
+  });
+
+  it("uses the timeoutMs of the call, not the timeoutMs of the client", async () => {
+    const short = slowClient(null, 60_000);
+    const err = await short.api.watches.create(input, { timeoutMs: 20 }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiTimeoutError);
+    expect((err as ApiTimeoutError).timeoutMs).toBe(20);
+    const long = slowClient(40, 20);
+    expect(await long.api.watches.create(input, { timeoutMs: 1000 })).toEqual(started);
   });
 
   it("returns the started watch when the API answers within timeoutMs", async () => {
@@ -241,6 +278,22 @@ describe("watches.create", () => {
     const err = await api.watches.create(input, { timeoutMs: 20 }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiTimeoutError);
     expect((err as ApiTimeoutError).message).toBe("the API did not answer in 0.02 s");
+  });
+
+  it("throws ApiTimeoutError with the timeoutMs of the client when the body stops halfway", async () => {
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"watch":'));
+          init?.signal?.addEventListener("abort", () => controller.error(init.signal!.reason));
+        },
+      });
+      return new Response(stream, { status: 201 });
+    });
+    const api = createClient({ baseUrl: "http://api", fetch: fetch as unknown as typeof globalThis.fetch, timeoutMs: 20 });
+    const err = await api.watches.create(input).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiTimeoutError);
+    expect((err as ApiTimeoutError).timeoutMs).toBe(20);
   });
 
   it("throws ApiTimeoutError when the fetch stops with an AbortError at the timeout", async () => {
