@@ -2,6 +2,8 @@
 
 [ADR 0024](0024-a-release-runs-the-release-checks-in-a-read-only-check-run.md) adds the release checks: the write of a `done` release also starts a check run for the waiting checks of its PRs.
 
+[ADR 0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md) publishes each `done` release: the runner process writes a GitHub release with the tag `release-<number>` and a Linear comment on each issue of the release, with its own tokens. No session gets a new token. The ops agent keeps its tools.
+
 Status: accepted
 Date: 2026-11-01
 

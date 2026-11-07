@@ -34,7 +34,7 @@ export type Config = {
 };
 
 // The globs of the paths that hold a PR from a merge by the runner: a person merges it. They include the merge
-// rule, the merge check, the push gate and this config: a change to them goes to a person. They are paths of the
+// rule, the merge check, the publish check (ADR 0026), the push gate and this config: a change to them goes to a person. They are paths of the
 // watchtower repo: a runner with another target repo sets merge_hold_paths.
 export const DEFAULT_MERGE_HOLD_PATHS: readonly string[] = [
   "docs/adrs/**",
@@ -46,6 +46,7 @@ export const DEFAULT_MERGE_HOLD_PATHS: readonly string[] = [
   "packages/runner/src/gate.ts",
   "packages/runner/src/config.ts",
   "packages/runner/src/merge-check.ts",
+  "packages/runner/src/publish-check.ts",
 ];
 
 export const DEFAULT_CONFIG: Config = {
