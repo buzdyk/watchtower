@@ -78,8 +78,6 @@ export function releaseRoutes(db: Api) {
     });
 }
 
-// PUT /releases/:id/publish: sets the tag, the GitHub URL and the error, and adds commentedIssues to the stored list.
-// done sets publishedAt and clears publishError. 409 when the release is not done, or is already published.
 async function publishRelease(tx: Store, id: string, input: PutPublish): Promise<Release> {
   const release = await requireRelease(tx, id);
   if (release.status !== "done") throw conflict(releaseIs(release.status));
@@ -87,8 +85,9 @@ async function publishRelease(tx: Store, id: string, input: PutPublish): Promise
   const [row] = await tx
     .update(releases)
     .set({
-      tag: input.tag,
-      githubUrl: input.githubUrl,
+      // A null tag or githubUrl keeps the stored value.
+      tag: input.tag ?? release.tag,
+      githubUrl: input.githubUrl ?? release.githubUrl,
       // The union of the old and the new keys, in the order of the first report.
       commentedIssues: [...new Set([...release.commentedIssues, ...input.commentedIssues])],
       publishedAt: input.done ? now() : null,
@@ -144,8 +143,8 @@ export async function finishRelease(tx: Store, runId: string, input: PutRelease)
   if (release.status !== "running" && isSameEnd(release, input)) return release;
   if (isEnded(run.status)) throw conflict(`the run is ${run.status}`);
   if (release.status !== "running") throw conflict(releaseIs(release.status));
-  // A done release gets the highest number + 1, 1 for the first. One ops run at a time, so two releases do not
-  // become done at the same time. The unique index is a second protection.
+  // One ops run at a time, so two releases do not become done at the same time. The unique index is a second
+  // protection.
   const number = input.status === "done" ? await nextNumber(tx) : null;
   const [row] = await tx
     .update(releases)

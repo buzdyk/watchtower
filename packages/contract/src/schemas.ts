@@ -1155,9 +1155,9 @@ export const PutRelease = z
 // GET /releases?unpublished=1: only the done releases with no publishedAt, oldest first.
 export const ReleaseListQuery = z.object({ unpublished: z.literal("1").optional() });
 
-// The body of PUT /releases/:id/publish: the publish check of the runner reports each step (ADR 0026). The API adds
-// commentedIssues to the stored list. done: each step succeeded, and the API sets publishedAt and clears
-// publishError. Strict: any other field gives 400.
+// The body of PUT /releases/:id/publish: the publish check of the runner reports each step (ADR 0026). A null tag or
+// githubUrl keeps the stored value. The API adds commentedIssues to the stored list. done: each step succeeded, and
+// the API sets publishedAt and clears publishError. Strict: any other field gives 400.
 export const PutPublish = z
   .object({
     tag: z.string().nullable(),

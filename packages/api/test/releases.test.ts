@@ -297,7 +297,7 @@ describe("releases", () => {
     await client.releases.publish(two.id, { tag: "release-2", githubUrl: null, commentedIssues: [], done: true, error: null });
     expect((await client.releases.unpublished()).map((r) => r.id)).toEqual([one.id, three.id]);
     expect((await call("GET", "/releases?unpublished=1")).body).toEqual(await client.releases.unpublished());
-    // Without the filter: each release, newest first.
+    // Without the filter: each release.
     expect(await client.releases.list()).toHaveLength(5);
   });
 
@@ -336,6 +336,17 @@ describe("releases", () => {
     });
     expect(Release.parse(res.body)).toEqual(res.body);
     expect(await client.releases.get(done.id)).toEqual(res.body);
+  });
+
+  it("PUT /releases/:id/publish keeps the stored tag and githubUrl when the body has null", async () => {
+    const { client } = await setup();
+    const { run } = await startRelease(client);
+    const done = await endRelease(client, run.id, "done", SHA1);
+    const url = "https://github.com/buzdyk/watchtower/releases/tag/release-1";
+    await client.releases.publish(done.id, { tag: "release-1", githubUrl: url, commentedIssues: [], done: false, error: "e" });
+    const next = await client.releases.publish(done.id, { tag: null, githubUrl: null, commentedIssues: ["WT-1"], done: false, error: "e2" });
+    expect(next).toMatchObject({ tag: "release-1", githubUrl: url, commentedIssues: ["WT-1"], publishError: "e2" });
+    expect(await client.releases.get(done.id)).toEqual(next);
   });
 
   it("PUT /releases/:id/publish keeps the union of the old and the new commentedIssues", async () => {
