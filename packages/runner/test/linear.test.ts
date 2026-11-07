@@ -830,6 +830,14 @@ describe("saveDocument", () => {
     expect(graphql[2]!.variables).toEqual({ id: "doc1", input: { title: "T", content: "C" } });
   });
 
+  it("returns the id that Linear gives for a document that the agent names by its slug", async () => {
+    const doc = { data: { document: { id: "doc1", issue: { id: "issue-uuid" } } } };
+    const { graphql } = stubRoutes([issueId, doc, saved("documentUpdate")]);
+    const res = await createLinear("lin_api_test").saveDocument({ issue: "WT-5", title: "T", content: "C", id: "t-0a1b2c" });
+    expect(res).toEqual({ id: "doc1", url: "https://linear.app/d/doc1" });
+    expect(graphql[2]!.variables).toEqual({ id: "t-0a1b2c", input: { title: "T", content: "C" } });
+  });
+
   it("refuses to update a document of another issue", async () => {
     const doc = { data: { document: { id: "doc9", issue: { id: "other-uuid" } } } };
     const { graphql } = stubRoutes([issueId, doc]);

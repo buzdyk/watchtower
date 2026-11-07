@@ -155,6 +155,20 @@ describe("save_issue_document", () => {
     });
   });
 
+  it("records the save under the id that Linear returns, also when the agent gives a slug", async () => {
+    const { client, linear, call } = setup({ handoff: false });
+    await call("save_issue_document", { title: "T", content: "C" });
+    linear.saveDocument.mockResolvedValueOnce({ id: "doc1", url: "https://linear.app/vibegarage/document/t-0a1b2c" });
+    await call("save_issue_document", { title: "T2", content: "C2", id: "t-0a1b2c" });
+    expect(linear.saveDocument).toHaveBeenLastCalledWith({ issue: "WT-12", title: "T2", content: "C2", id: "t-0a1b2c" });
+    expect(client.runs.putDocument).toHaveBeenLastCalledWith("run1", "doc1", {
+      issue: "WT-12",
+      url: "https://linear.app/vibegarage/document/t-0a1b2c",
+      title: "T2",
+      action: "created",
+    });
+  });
+
   it.each([
     ["a document of another issue", "The document doc9 is not a document of WT-12."],
     ["an unknown document", "Linear has no document doc9."],
