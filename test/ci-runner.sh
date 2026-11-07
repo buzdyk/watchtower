@@ -2,6 +2,10 @@
 # Checks scripts/ci-runner/setup and scripts/ci-runner/remove with a stub colima and a stub
 # launchctl on PATH. No real VM. The stubs write each call to $STATE/calls, one line for each.
 # The stub colima keeps the state of the VM in $STATE:
+#   version        the first line of "colima version". With no file: "colima version 0.10.0".
+#   missing        the tools that are not in the VM, one on each line. "sudo apt-get install"
+#                  removes them. With no file: the VM has all the tools.
+#   aptfail        each "sudo apt-get" fails with 100.
 #   profile        the profile exists. "colima list --json" shows it.
 #   running        the profile runs.
 #   sshfail        each colima ssh fails with 255.
@@ -30,6 +34,8 @@ cat >"$tmp/bin/colima" <<'EOF'
 s=$STATE
 echo "colima $*" >>"$s/calls"
 case "$1" in
+version) if [ -e "$s/version" ]; then cat "$s/version"; else echo "colima version 0.10.0"; fi
+  echo "git commit: abc" ;;
 status) [ -e "$s/running" ] ;;
 list) if [ -e "$s/profile" ] || [ -e "$s/running" ]; then echo '{"name":"ci","status":"Stopped"}'; fi ;;
 start) touch "$s/profile" "$s/running" ;;
@@ -43,7 +49,20 @@ ssh)
   "true ") ;;
   "test -f") [ -f "$s/vm$3" ] ;;
   "test -x") [ -x "$s/vm$3" ] ;;
-  "sh -c") if [ -f "$s/vm$5" ]; then echo yes; else echo no; fi ;; # vm_has: $5 is the path.
+  "sh -c")
+    case "$3" in
+    *"command -v"*) # the tool probe: the tools are $5 and after.
+      shift 4
+      for t in "$@"; do grep -qx "$t" "$s/missing" 2>/dev/null && echo "$t"; done
+      echo end ;;
+    *) if [ -f "$s/vm$5" ]; then echo yes; else echo no; fi ;; # vm_has: $5 is the path.
+    esac ;;
+  "sudo apt-get")
+    [ ! -e "$s/aptfail" ] || { echo "apt-get fails" >&2; exit 100; }
+    if [ "$3" = install ]; then
+      shift 4 # sudo apt-get install -y
+      for t in "$@"; do grep -vx "$t" "$s/missing" >"$s/missing.new"; mv "$s/missing.new" "$s/missing"; done
+    fi ;;
   "touch "*) touch "$s/vm$2" ;;
   "id -un") echo ciuser ;;
   "id -nG") cat "$s/groups" 2>/dev/null || echo ciuser ;;
@@ -256,6 +275,55 @@ reset
 run remove rtok
 check "remove with no profile: exits 0 and says to remove the runner by hand" \
   '[ $rc -eq 0 ] && [[ $out == "you"*"settings/actions/runners"*"by hand"* ]] && ! called "config.sh" && ! called "colima delete"'
+
+# The Colima version.
+reset
+echo "colima version 0.9.1" >"$STATE/version"
+run setup tok
+check "setup, colima before 0.10.0: fails with the version and brew upgrade colima" \
+  '[ $rc -ne 0 ] && [[ $out == *"0.9.1"* ]] && [[ $out == *"brew upgrade colima"* ]]'
+check "setup, colima before 0.10.0: no change" \
+  '! called "colima start" && ! called "colima ssh" && ! called "launchctl bootstrap" && ! called "sudo tee"'
+echo "colima: unknown version" >"$STATE/version"
+run setup tok
+check "setup, colima version not readable: fails with the output of colima version" \
+  '[ $rc -ne 0 ] && [[ $out == *"colima: unknown version"* ]]'
+check "setup, colima version not readable: no change" \
+  '! called "colima start" && ! called "colima ssh" && ! called "launchctl bootstrap"'
+echo "colima version v0.10.0" >"$STATE/version"
+run setup tok
+check "setup, colima 0.10.0: goes on, with no ok or do line for the version" \
+  '[ $rc -eq 0 ] && called "colima version" && ! grep -qi "version" <<<"$out"'
+echo "colima version 1.2.3" >"$STATE/version"
+run setup
+check "setup, colima 1.2.3: goes on" '[ $rc -eq 0 ]'
+
+# The tools of the CI job in the VM.
+reset
+run setup tok
+check "setup, the VM has the tools: ok line and no apt call" \
+  '[ $rc -eq 0 ] && grep -qx "ok  the VM has make, git, python3 and jq" <<<"$out" && ! called "apt-get"'
+printf '%s\n' git jq >"$STATE/missing"
+rm "$STATE/active/actions.runner.svc"
+run setup
+check "setup, tools missing: do line with the missing tools, then apt-get update and install of them only" \
+  '[ $rc -eq 0 ] && grep -qx "do  install git jq in the VM" <<<"$out" &&
+   in_order "sudo apt-get update" "sudo apt-get install -y git jq" && ! called "install -y make"'
+check "setup, tools missing: the tools are installed before the runner service starts" \
+  'in_order "sudo apt-get install -y" "sudo ./svc.sh start"'
+run setup
+check "setup, tools installed: a second run has no do line and no apt call" \
+  '[ $rc -eq 0 ] && ! grep -q "^do" <<<"$out" && ! called "apt-get"'
+reset
+printf '%s\n' make python3 >"$STATE/missing"
+touch "$STATE/aptfail"
+run setup tok
+check "setup, apt-get fails: exits non-zero, with no runner" \
+  '[ $rc -ne 0 ] && called "sudo apt-get update" && ! called "config.sh --unattended"'
+rm "$STATE/aptfail"
+run setup tok
+check "setup after a failed apt-get: does the step again" \
+  '[ $rc -eq 0 ] && in_order "sudo apt-get update" "sudo apt-get install -y make python3" && called "config.sh --unattended"'
 
 # colima ssh fails, and colima status passes.
 reset
