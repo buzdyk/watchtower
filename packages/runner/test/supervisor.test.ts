@@ -1621,7 +1621,7 @@ describe("patientClient", () => {
     }
   });
 
-  // A fetch that never answers the first fails calls, then answers with the run. It stops like a real fetch when the
+  // A fetch that never answers the first `fails` calls, then answers with the run. It stops like a real fetch when the
   // signal aborts.
   function hangingFetch(fails: number) {
     return vi.fn((_url: string | URL | Request, init?: RequestInit) =>
