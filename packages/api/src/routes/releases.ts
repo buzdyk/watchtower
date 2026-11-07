@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, max } from "drizzle-orm";
 import { Hono } from "hono";
-import { type PutRelease, type Release, type ReleasePr, releaseIs } from "@watchtower/contract";
+import { PutPublish, type PutRelease, type Release, ReleaseListQuery, type ReleasePr, releaseIs } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, releases, watches } from "../db/schema.ts";
-import { conflict, notFound, now } from "../http.ts";
+import { conflict, notFound, now, readBody, validate } from "../http.ts";
 import { startChecks } from "./checks.ts";
 import { isEnded, requireRun } from "./runs.ts";
 
@@ -59,12 +59,73 @@ async function withIssues(store: Reader, prs: Omit<ReleasePr, "issue">[]): Promi
 
 export function releaseRoutes(db: Api) {
   return new Hono()
-    // Newest first.
+    // Newest first. With unpublished=1: the done releases with no publishedAt, oldest first (ADR 0026).
     .get("/", async (c) => {
-      const rows = await select(db).orderBy(desc(releases.startedAt), desc(releases.seq));
+      const { unpublished } = validate(ReleaseListQuery, c.req.query());
+      const rows = unpublished
+        ? await select(db)
+            .where(and(eq(releases.status, "done"), isNotNull(releases.number), isNull(releases.publishedAt)))
+            .orderBy(asc(releases.number))
+        : await select(db).orderBy(desc(releases.startedAt), desc(releases.seq));
       return c.json(rows satisfies Release[]);
     })
-    .get("/:id", async (c) => c.json((await requireRelease(db, c.req.param("id"))) satisfies Release));
+    .get("/:id", async (c) => c.json((await requireRelease(db, c.req.param("id"))) satisfies Release))
+    // The publish check of the runner reports each step of the publish of a done release (ADR 0026).
+    .put("/:id/publish", async (c) => {
+      const input = await readBody(c, PutPublish);
+      const release = await db.write((tx) => publishRelease(tx, c.req.param("id"), input));
+      return c.json(release satisfies Release);
+    });
+}
+
+// True when the release is published with the body of the PUT: done, no error, the same tag and githubUrl, and each
+// key of commentedIssues in the stored list.
+function isSamePublish(release: Release, input: PutPublish): boolean {
+  return (
+    release.publishedAt !== null &&
+    input.done &&
+    input.error === null &&
+    input.tag === release.tag &&
+    input.githubUrl === release.githubUrl &&
+    input.commentedIssues.every((key) => release.commentedIssues.includes(key))
+  );
+}
+
+// PUT /releases/:id/publish (ADR 0026). A retry with the body of the stored publish gets the stored release, as
+// finishRelease (ADR 0023). Else 409 when the release is not done or is already published.
+async function publishRelease(tx: Store, id: string, input: PutPublish): Promise<Release> {
+  const release = await requireRelease(tx, id);
+  if (release.status !== "done") throw conflict(releaseIs(release.status));
+  if (isSamePublish(release, input)) return release;
+  if (release.publishedAt !== null) throw conflict(releaseIs("published"));
+  // The tag and the GitHub URL have the number of the release.
+  const tag = `release-${release.number}`;
+  const otherTag = input.tag !== null && input.tag !== tag;
+  if (otherTag || (input.githubUrl !== null && !input.githubUrl.endsWith(`/releases/tag/${tag}`))) {
+    throw conflict(`the tag of the release is ${tag}`);
+  }
+  const [row] = await tx
+    .update(releases)
+    .set({
+      // A null tag or githubUrl keeps the stored value.
+      tag: input.tag ?? release.tag,
+      githubUrl: input.githubUrl ?? release.githubUrl,
+      // The union of the old and the new keys, in the order of the first report.
+      commentedIssues: [...new Set([...release.commentedIssues, ...input.commentedIssues])],
+      publishedAt: input.done ? now() : null,
+      publishError: input.done ? null : input.error,
+    })
+    .where(and(eq(releases.id, release.id), eq(releases.status, "done"), isNull(releases.publishedAt)))
+    .returning(fields(releases));
+  // The WHERE is a second protection.
+  if (!row) throw conflict(releaseIs("published"));
+  return row;
+}
+
+// The number of the next done release: the highest number + 1, 1 for the first (ADR 0026).
+async function nextNumber(tx: Store): Promise<number> {
+  const row = await first(tx.select({ highest: max(releases.number) }).from(releases));
+  return (row?.highest ?? 0) + 1;
 }
 
 // The end of a release ops run with no PUT /runs/:id/release: its running release becomes failed, with no sha
@@ -104,9 +165,12 @@ export async function finishRelease(tx: Store, runId: string, input: PutRelease)
   if (release.status !== "running" && isSameEnd(release, input)) return release;
   if (isEnded(run.status)) throw conflict(`the run is ${run.status}`);
   if (release.status !== "running") throw conflict(releaseIs(release.status));
+  // One ops run at a time, so two releases do not become done at the same time. The unique index is a second
+  // protection.
+  const number = input.status === "done" ? await nextNumber(tx) : null;
   const [row] = await tx
     .update(releases)
-    .set({ ...input, prs: await withIssues(tx, input.prs), finishedAt: now() })
+    .set({ ...input, prs: await withIssues(tx, input.prs), finishedAt: now(), number })
     .where(and(eq(releases.id, release.id), eq(releases.status, "running")))
     .returning(fields(releases));
   // The WHERE is a second protection.

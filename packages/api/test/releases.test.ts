@@ -7,6 +7,7 @@ const SHA2 = "2".repeat(40);
 const SHA3 = "3".repeat(40);
 const PR = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
 const pr = (n: number) => ({ number: n, title: `PR ${n}`, url: PR(n) });
+const TAG_URL = (n: number) => `https://github.com/buzdyk/watchtower/releases/tag/release-${n}`;
 
 // A release run that the supervisor claimed, with its release.
 async function startRelease(client: Client) {
@@ -47,6 +48,12 @@ describe("releases", () => {
         prs: [],
         startedAt: run.createdAt,
         finishedAt: null,
+        number: null,
+        tag: null,
+        githubUrl: null,
+        commentedIssues: [],
+        publishedAt: null,
+        publishError: null,
       },
     ]);
     expect(Release.parse(list[0])).toEqual(list[0]);
@@ -251,6 +258,202 @@ describe("releases", () => {
       expect((await call("PUT", `/runs/${run.id}/release`, body)).status, JSON.stringify(body)).toBe(400);
     }
     expect(await client.releases.get(release.id)).toEqual(release);
+  });
+
+  it("gives a done release the highest number + 1, 1 for the first, and a failed release no number", async () => {
+    const { client } = await setup();
+    const numbers: (number | null)[] = [];
+    for (const [status, sha] of [["done", SHA1], ["failed", SHA2], ["done", SHA2], ["done", SHA3]] as const) {
+      const { run } = await startRelease(client);
+      expect((await client.releases.get((await client.releases.list())[0]!.id)).number).toBeNull();
+      numbers.push((await endRelease(client, run.id, status, sha)).number);
+    }
+    expect(numbers).toEqual([1, null, 2, 3]);
+    // A running release that the end of its run fails gets no number.
+    const { run, release } = await startRelease(client);
+    await client.runs.update(run.id, { status: "done" });
+    expect(await client.releases.get(release.id)).toMatchObject({ status: "failed", number: null });
+  });
+
+  it("keeps the number on a retry of the PUT with the same body", async () => {
+    const { call, client } = await setup();
+    const { run } = await startRelease(client);
+    const body = { status: "done", sha: SHA1, failedStep: null, prs: [] };
+    const done = await client.releases.finish(run.id, body as PutRelease);
+    expect(done.number).toBe(1);
+    expect(await call("PUT", `/runs/${run.id}/release`, body)).toEqual({ status: 200, body: done });
+  });
+
+  it("GET /releases?unpublished=1 gives only the done releases with no publishedAt, oldest first", async () => {
+    const { call, client } = await setup();
+    const first = await startRelease(client);
+    const one = await endRelease(client, first.run.id, "done", SHA1);
+    const second = await startRelease(client);
+    await endRelease(client, second.run.id, "failed", SHA2);
+    const third = await startRelease(client);
+    const two = await endRelease(client, third.run.id, "done", SHA2);
+    const fourth = await startRelease(client);
+    const three = await endRelease(client, fourth.run.id, "done", SHA3);
+    await startRelease(client);
+    await client.releases.publish(two.id, { tag: "release-2", githubUrl: TAG_URL(2), commentedIssues: [], done: true, error: null });
+    expect((await client.releases.unpublished()).map((r) => r.id)).toEqual([one.id, three.id]);
+    expect((await call("GET", "/releases?unpublished=1")).body).toEqual(await client.releases.unpublished());
+    // Without the filter: each release.
+    expect(await client.releases.list()).toHaveLength(5);
+  });
+
+  it("PUT /releases/:id/publish sets the fields, and done sets publishedAt and clears publishError", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { call, client } = await setup();
+    const { run } = await startRelease(client);
+    const done = await endRelease(client, run.id, "done", SHA1);
+    const url = "https://github.com/buzdyk/watchtower/releases/tag/release-1";
+    const failed = await client.releases.publish(done.id, {
+      tag: "release-1",
+      githubUrl: url,
+      commentedIssues: ["WT-1"],
+      done: false,
+      error: "comment on WT-2 failed",
+    });
+    expect(failed).toEqual({
+      ...done,
+      tag: "release-1",
+      githubUrl: url,
+      commentedIssues: ["WT-1"],
+      publishedAt: null,
+      publishError: "comment on WT-2 failed",
+    });
+    vi.setSystemTime(new Date("2026-11-01T11:00:00.000Z"));
+    const res = await call("PUT", `/releases/${done.id}/publish`, {
+      tag: "release-1",
+      githubUrl: url,
+      commentedIssues: ["WT-2"],
+      done: true,
+      error: null,
+    });
+    expect(res).toEqual({
+      status: 200,
+      body: { ...failed, commentedIssues: ["WT-1", "WT-2"], publishedAt: "2026-11-01T11:00:00.000Z", publishError: null },
+    });
+    expect(Release.parse(res.body)).toEqual(res.body);
+    expect(await client.releases.get(done.id)).toEqual(res.body);
+  });
+
+  it("PUT /releases/:id/publish keeps the stored tag and githubUrl when the body has null", async () => {
+    const { client } = await setup();
+    const { run } = await startRelease(client);
+    const done = await endRelease(client, run.id, "done", SHA1);
+    const url = "https://github.com/buzdyk/watchtower/releases/tag/release-1";
+    await client.releases.publish(done.id, { tag: "release-1", githubUrl: url, commentedIssues: [], done: false, error: "e" });
+    const next = await client.releases.publish(done.id, { tag: null, githubUrl: null, commentedIssues: ["WT-1"], done: false, error: "e2" });
+    expect(next).toMatchObject({ tag: "release-1", githubUrl: url, commentedIssues: ["WT-1"], publishError: "e2" });
+    expect(await client.releases.get(done.id)).toEqual(next);
+  });
+
+  it("PUT /releases/:id/publish keeps the union of the old and the new commentedIssues", async () => {
+    const { client } = await setup();
+    const { run } = await startRelease(client);
+    const done = await endRelease(client, run.id, "done", SHA1);
+    const step = (commentedIssues: string[]) =>
+      client.releases.publish(done.id, { tag: "release-1", githubUrl: null, commentedIssues, done: false, error: "e" });
+    expect((await step(["WT-1", "WT-2"])).commentedIssues).toEqual(["WT-1", "WT-2"]);
+    expect((await step([])).commentedIssues).toEqual(["WT-1", "WT-2"]);
+    expect((await step(["WT-3", "WT-1", "WT-3"])).commentedIssues).toEqual(["WT-1", "WT-2", "WT-3"]);
+  });
+
+  it("PUT /releases/:id/publish gives 409 on a release that is not done or is already published, and 404 on an unknown one", async () => {
+    const { call, client } = await setup();
+    const body = { tag: "release-1", githubUrl: TAG_URL(1), commentedIssues: [], done: true, error: null };
+    const first = await startRelease(client);
+    const failed = await endRelease(client, first.run.id, "failed", SHA1);
+    const second = await startRelease(client);
+    const done = await endRelease(client, second.run.id, "done", SHA2);
+    const published = await client.releases.publish(done.id, body);
+    const { release: running } = await startRelease(client);
+    expect(await call("PUT", `/releases/${failed.id}/publish`, body)).toEqual({ status: 409, body: { error: releaseIs("failed") } });
+    expect(await call("PUT", `/releases/${running.id}/publish`, body)).toEqual({ status: 409, body: { error: releaseIs("running") } });
+    expect(await call("PUT", `/releases/${done.id}/publish`, { ...body, done: false, error: "e" })).toEqual({
+      status: 409,
+      body: { error: releaseIs("published") },
+    });
+    expect(await client.releases.get(done.id)).toEqual(published);
+    expect(await client.releases.get(failed.id)).toEqual(failed);
+    expect(await client.releases.get(running.id)).toEqual(running);
+    expect((await call("PUT", "/releases/nope/publish", body)).status).toBe(404);
+  });
+
+  it("PUT /releases/:id/publish gives the stored release with 200 on a retry with the same body, and 409 on another body", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { call, client } = await setup();
+    const { run } = await startRelease(client);
+    const done = await endRelease(client, run.id, "done", SHA1);
+    const body = { tag: "release-1", githubUrl: TAG_URL(1), commentedIssues: ["WT-1", "WT-2"], done: true, error: null };
+    vi.setSystemTime(new Date("2026-11-01T10:00:00.000Z"));
+    const published = await client.releases.publish(done.id, body);
+    vi.setSystemTime(new Date("2026-11-01T11:00:00.000Z"));
+    // Each key of commentedIssues is in the stored list: the same body.
+    for (const again of [body, { ...body, commentedIssues: ["WT-2"] }, { ...body, commentedIssues: [] }]) {
+      expect(await call("PUT", `/releases/${done.id}/publish`, again), JSON.stringify(again)).toEqual({ status: 200, body: published });
+    }
+    for (const other of [
+      { ...body, commentedIssues: ["WT-1", "WT-3"] },
+      { ...body, done: false, error: "e" },
+      { ...body, done: false, error: null },
+      { ...body, tag: null, githubUrl: null, done: false },
+    ]) {
+      expect(await call("PUT", `/releases/${done.id}/publish`, other), JSON.stringify(other)).toEqual({
+        status: 409,
+        body: { error: releaseIs("published") },
+      });
+    }
+    expect(await client.releases.get(done.id)).toEqual(published);
+    expect(published.publishedAt).toBe("2026-11-01T10:00:00.000Z");
+  });
+
+  it("PUT /releases/:id/publish gives 409 for a tag or a GitHub URL that is not of the number, and keeps the release", async () => {
+    const { call, client } = await setup();
+    const { run } = await startRelease(client);
+    const done = await endRelease(client, run.id, "done", SHA1);
+    const ok = { tag: "release-1", githubUrl: TAG_URL(1), commentedIssues: [], done: false, error: null };
+    for (const body of [
+      { ...ok, tag: "release-2", githubUrl: TAG_URL(2) },
+      { ...ok, tag: "release-2", githubUrl: null },
+      { ...ok, tag: null, githubUrl: TAG_URL(2) },
+      { ...ok, tag: "release-11", githubUrl: TAG_URL(11), done: true },
+    ]) {
+      expect(await call("PUT", `/releases/${done.id}/publish`, body), JSON.stringify(body)).toEqual({
+        status: 409,
+        body: { error: "the tag of the release is release-1" },
+      });
+    }
+    expect(await client.releases.get(done.id)).toEqual(done);
+    expect((await call("PUT", `/releases/${done.id}/publish`, ok)).status).toBe(200);
+  });
+
+  it("PUT /releases/:id/publish gives 400 for an unknown field or a bad body, and keeps the release", async () => {
+    const { call, client } = await setup();
+    const { run } = await startRelease(client);
+    const done = await endRelease(client, run.id, "done", SHA1);
+    const ok = { tag: "release-1", githubUrl: TAG_URL(1), commentedIssues: [], done: false, error: null };
+    for (const body of [
+      { ...ok, publishedAt: "2026-11-01T00:00:00.000Z" },
+      { ...ok, number: 2 },
+      { ...ok, githubUrl: "not a url" },
+      { ...ok, githubUrl: "javascript:alert(1)" },
+      { ...ok, githubUrl: "https://x-access-token:ghp_x@github.com/o/r/releases/tag/release-1" },
+      { ...ok, githubUrl: "https://github.com/o/r/pull/3" },
+      { ...ok, githubUrl: TAG_URL(2) },
+      { ...ok, tag: "v1" },
+      { ...ok, done: true, error: "e" },
+      { ...ok, done: true, tag: null },
+      { ...ok, done: true, githubUrl: null },
+      { ...ok, commentedIssues: ["not a key"] },
+      { ...ok, done: undefined },
+      { ...ok, error: undefined },
+    ]) {
+      expect((await call("PUT", `/releases/${done.id}/publish`, body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(await client.releases.get(done.id)).toEqual(done);
   });
 
   it("gives 404 for an unknown release", async () => {
