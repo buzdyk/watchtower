@@ -40,6 +40,7 @@ A stacked PR merges into the branch of its base PR, so no release lists it.
 The PR of the check and the PRs of the release must be in the same repo, with no case in the owner
 and the repo. Only a release of Watch Tower runs a check, so a check of a PR in another repo stays
 `waiting`.
+A release with no PRs has no repo, so it starts no check. A merged check waits for the next release with a PR.
 
 Only the api makes a check run. `StartKind` has no `check`. A check watch takes no other run and
 no issue. The runner claims the check run as each run that is not an ops run.
