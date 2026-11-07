@@ -902,7 +902,6 @@ describe("a release", () => {
     await call(OP_FINISH, { status: "done", summary: "Released." });
     expect(tools.finished()!.release!.prs).toEqual([]);
     expect(tools.finished()!.summary).toContain("The release has no PR list: git cannot read the PRs since cccccccccccc");
-    // prsError is the line of the summary.
     const prsError = tools.finished()!.release!.prsError!;
     expect(prsError).toMatch(/^The release has no PR list: git cannot read the PRs since cccccccccccc: .*fatal: bad revision\.$/);
     expect(tools.finished()!.summary.split("\n\n")).toContain(prsError);
