@@ -2,6 +2,8 @@
 
 [ADR 0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md) adds the file of the publish check, `packages/runner/src/publish-check.ts`, to the default hold paths and to `merge_hold_paths` of `watchtower.yaml`: it writes to GitHub and Linear with the tokens of the runner process.
 
+[ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) makes the merge check hold the test PR of `release_test_pr`, also when the rule gives merge.
+
 Status: accepted
 Date: 2026-10-31
 
