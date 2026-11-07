@@ -165,7 +165,7 @@ if [[ "${WORKTREE_SKIP_FETCH:-}" != 1 ]] && git remote get-url origin >/dev/null
   # The output goes to a file, not to $(...): a child of git that the timeout does not kill,
   # e.g. ssh, can keep a pipe open after the limit.
   # The fetch is best effort: with no temp file, e.g. TMPDIR is missing, git writes to stderr
-  # and the WARN line has no reason. Only this branch reads $fetch_log.
+  # and the WARN line has no reason. Only the `if` path reads $fetch_log.
   fetch_rc=0
   fetch_out=
   if fetch_log=$(mktemp 2>/dev/null); then
