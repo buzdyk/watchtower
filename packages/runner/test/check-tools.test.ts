@@ -1,4 +1,4 @@
-import { ApiRequestError, createClient } from "@watchtower/contract";
+import { ApiRequestError, createClient, LIVE_GET_TIMEOUT_MS } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { createToolset, LIVE_GET_MAX } from "../src/tools.ts";
 import { fakeClient } from "./fakes.ts";
@@ -93,9 +93,9 @@ describe("the tools of a check run", () => {
     expect(json(res)).toEqual([{ id: "r1" }]);
   });
 
-  it("live_get refuses a path that is not a path of the api, without a request", async () => {
+  it("live_get refuses a path that is not a path of the api, and the feed of /events that does not end, without a request", async () => {
     const { fake, call } = setup("check", null);
-    for (const path of ["releases", "//evil.example/x", "https://evil.example/x", "@evil.example/x"]) {
+    for (const path of ["releases", "//evil.example/x", "https://evil.example/x", "@evil.example/x", "/events", "/events?x=1", "/events/x"]) {
       expect((await call("live_get", { path })).isError, path).toBe(true);
     }
     expect(fake.live.get).not.toHaveBeenCalled();
@@ -116,5 +116,19 @@ describe("the tools of a check run", () => {
     expect(fetch).toHaveBeenCalledWith("http://api.test/health", expect.objectContaining({ method: "GET", headers: { authorization: "Bearer t" } }));
     expect(() => client.live.get("//evil.example")).toThrow("not a path of the api");
     expect(() => client.live.get("@evil.example/x")).toThrow("not a path of the api");
+  });
+
+  it("the client stops live.get after LIVE_GET_TIMEOUT_MS, and refuses the feed of /events", async () => {
+    const fetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response("[]", { status: 200 }));
+    const client = createClient({ baseUrl: "http://api.test", fetch: fetch as typeof globalThis.fetch });
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    expect(await client.live.get("/eventsx")).toEqual([]);
+    expect(timeout).toHaveBeenCalledWith(LIVE_GET_TIMEOUT_MS);
+    expect(fetch.mock.calls[0]![1]!.signal).toBe(timeout.mock.results[0]!.value);
+    timeout.mockRestore();
+    for (const path of ["/events", "/events?since=1", "/events/x", "/events#x"]) {
+      expect(() => client.live.get(path), path).toThrow("not a path of the api");
+    }
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

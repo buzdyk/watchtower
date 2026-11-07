@@ -163,7 +163,7 @@ export type CheckOfRun = Pick<Check, "id" | "title" | "body"> & { prUrl: string 
 // The first message of a check run: the release and each of its checks (ADR 0024).
 export function checkPrompt(sha: string | null, checks: CheckOfRun[]): string {
   return [
-    `Do the release checks of release ${sha ?? "with an unknown sha"}. The live stack runs this sha. The primary checkout of the runner is on main, at this sha or a later one.`,
+    `Do the release checks of release ${sha ?? "with an unknown sha"}. The live stack runs this sha. The primary checkout of the runner can be behind this sha: get the live facts with live_get.`,
     "Do each check on the live stack, then call record_check_result for it with its check ID.",
     ...checks.flatMap((c) => ["", `## ${c.title}`, "", `Check ID: ${c.id}`, `PR: ${c.prUrl ?? "none"}`, "", c.body.trim()]),
   ].join("\n");

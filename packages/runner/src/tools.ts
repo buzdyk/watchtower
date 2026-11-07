@@ -9,6 +9,7 @@ import {
   CreateReview,
   FixedExtraction,
   Id,
+  isLivePath,
   RecordAsk,
   RecordCheck,
   RecordCheckResult,
@@ -50,8 +51,7 @@ export type ToolContext = {
   scoping?: Omit<ScopingToolContext, "client" | "runId" | "root">;
   // Applied to each string of each tool input before the tool runs.
   mask?: (text: string) => string;
-  // The kind of the run. A chat and a check run get no record_check. A check run gets only the tools of a check
-  // run (ADR 0024).
+  // The kind of the run. A chat and a check run get no record_check, and a check run gets only its own tools (ADR 0024).
   kind?: RunKind | null;
 };
 
@@ -215,7 +215,7 @@ export function createToolset({
     tools.push(
       tool(
         RECORD_CHECK,
-        "Record a release check: a check that you can do only after the PR of this watch is on main and live. Give a short title, and in the body what to check and what shows that it passed. The first release with the PR runs it, and only reads. The run goes on.",
+        "Record a release check: a check that you can do only after the PR of this watch is on main and live. Give a short title, and in the body what to check and what shows that it passed. The first release of Watch Tower that brings the PR, or that starts after its merge, runs it, and only reads. Only a release of Watch Tower runs a check: a check of a PR in another repo waits in the Checks tab. The run goes on.",
         checkShape,
         (args, extra) =>
           call(RecordCheck, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
@@ -334,8 +334,8 @@ export function createToolset({
   };
 }
 
-// A path of the api from its root. A path that starts with // or with no / can leave the api.
-const LiveGet = z.object({ path: z.string().regex(/^\/(?!\/)/, "a path of the api that starts with one /") });
+// A path of the api from its root, not GET /events (isLivePath).
+const LiveGet = z.object({ path: z.string().refine(isLivePath, "a path of the api that starts with one /, and not /events") });
 
 // The tools of a check run only: the result of each check, and a GET on the live api.
 function checkRunTools(client: Client, runId: string): SdkMcpToolDefinition<any>[] {
@@ -352,7 +352,7 @@ function checkRunTools(client: Client, runId: string): SdkMcpToolDefinition<any>
     ),
     tool(
       LIVE_GET,
-      'Send a GET to the live Watch Tower api and get the JSON body. path: a path from the root of the api, such as "/releases" or "/watches/<id>/checks". Only GET: nothing changes.',
+      'Send a GET to the live Watch Tower api and get the JSON body. path: a path from the root of the api, such as "/releases" or "/watches/<id>/checks", and not /events. Only GET: nothing changes.',
       LiveGet.shape,
       (args) =>
         call(LiveGet, args, async ({ path }) => {

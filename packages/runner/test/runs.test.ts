@@ -5688,6 +5688,20 @@ describe("watches", () => {
   });
 });
 
+const remoteTools = ["get_issue", "list_comments", "save_issue"].map((name) => ({
+  name,
+  inputSchema: { type: "object" as const },
+}));
+// A fake Linear MCP server. It records the tokens that the runner gives it.
+function fakeLinearMcp(listTools = vi.fn(async () => remoteTools)) {
+  const tokens: string[] = [];
+  const linearMcp = vi.fn((token: string) => {
+    tokens.push(token);
+    return { listTools, instructions: vi.fn(async () => undefined), callTool: vi.fn(async () => ({ content: [] })) };
+  });
+  return { linearMcp, tokens, listTools };
+}
+
 describe("Linear access", () => {
   const read = async (options: Options, tool: string) =>
     options.hooks!.PreToolUse![0]!.hooks[0]!(
@@ -5696,19 +5710,6 @@ describe("Linear access", () => {
       { signal: new AbortController().signal },
     );
   const append = (options: Options) => (options.systemPrompt as { append: string }).append;
-  const remoteTools = ["get_issue", "list_comments", "save_issue"].map((name) => ({
-    name,
-    inputSchema: { type: "object" as const },
-  }));
-  // A fake Linear MCP server. It records the tokens that the runner gives it.
-  function fakeLinearMcp(listTools = vi.fn(async () => remoteTools)) {
-    const tokens: string[] = [];
-    const linearMcp = vi.fn((token: string) => {
-      tokens.push(token);
-      return { listTools, instructions: vi.fn(async () => undefined), callTool: vi.fn(async () => ({ content: [] })) };
-    });
-    return { linearMcp, tokens, listTools };
-  }
 
   it.each([
     ["scoping", { found: issue({ status: "Scoping" }), queue: [run()] }],
@@ -6602,6 +6603,8 @@ describe("check runs", () => {
     const { prompt, options } = calls[0]!;
     expect(options.cwd).toBe("/repo");
     expect(prompt).toContain(`Do the release checks of release ${MAIN_SHA}.`);
+    expect(prompt).toContain("The primary checkout of the runner can be behind this sha: get the live facts with live_get.");
+    expect(prompt).not.toContain("at this sha or a later one");
     expect(prompt).toContain("## The Asks page lists the asks");
     expect(prompt).toContain("Check ID: c1");
     expect(prompt).toContain(`PR: ${PR}`);
@@ -6637,6 +6640,21 @@ describe("check runs", () => {
     expect(append(options)).toContain("Call record_check_result once for each check");
     expect(append(options)).not.toContain("call record_check with");
     expect(append(options)).not.toContain("record_decision");
+  });
+
+  it("gives the session the Linear read tools of the proxy, without the token", async () => {
+    const { linearMcp, tokens } = fakeLinearMcp();
+    const { fake, runner, calls } = setup({ queue: [checkRun()], env, script: passAll, linearToken: "lin", linearMcp });
+    withChecks(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(tokens).toEqual(["lin"]);
+    const { options } = calls[0]!;
+    expect(options.allowedTools).toContain("mcp__linear");
+    expect(options.mcpServers!.linear).toMatchObject({ type: "sdk", name: "linear", instance: expect.anything() });
+    expect(options.env).not.toHaveProperty("LINEAR_TOKEN");
+    expect(append(options)).toContain("Use the mcp__linear__ tools to read Linear");
+    expect(append(options)).toContain("Linear is read-only for you.");
   });
 
   it("fails a check run with no checks, and starts no agent", async () => {
