@@ -6842,6 +6842,7 @@ describe("check runs", () => {
     it.each([
       [{ watchtower: null, target: "buzdyk/watchtower" }, "the cli checkout"],
       [{ watchtower: "buzdyk/watchtower", target: null }, "WATCHTOWER_REPO"],
+      [{ watchtower: null, target: null }, "the cli checkout and WATCHTOWER_REPO"],
     ] as const)("gives no record_check, with one log line, when the runner cannot read an origin (%o)", async (repos, which) => {
       const lines: string[] = [];
       const { runner, calls } = setup({ env, queue: [run(), run({ id: "r2", issue: "WT-13" })], repos, log: (l) => lines.push(l) });

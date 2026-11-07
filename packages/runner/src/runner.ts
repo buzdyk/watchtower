@@ -418,7 +418,12 @@ export function createRunner({
   // True when the runs get record_check: the target repo is the repo of Watch Tower (ADR 0024).
   const checks = !repos || recordsChecks(repos);
   if (repos && (repos.watchtower === null || repos.target === null)) {
-    const which = repos.watchtower === null ? "the cli checkout" : "WATCHTOWER_REPO";
+    const which =
+      repos.watchtower === null
+        ? repos.target === null
+          ? "the cli checkout and WATCHTOWER_REPO"
+          : "the cli checkout"
+        : "WATCHTOWER_REPO";
     log(`release checks: the runner cannot read the GitHub repo of the origin of ${which}, so no run gets record_check`);
   }
   const active = new Map<string, Promise<Outcome>>();
