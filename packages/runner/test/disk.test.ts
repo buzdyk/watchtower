@@ -204,17 +204,18 @@ require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(g.pid)); pro
       `import { createDisk, statfsInChild } from ${JSON.stringify(fileURLToPath(new URL("../src/disk.ts", import.meta.url)))};
 const disk = createDisk({ minFree: 0, paths: ["/"], timeoutMs: 100, readInChild: (p) => statfsInChild(p, ${JSON.stringify(hold)}) });
 const [root] = await disk.check();
-process.stdout.write(root.error);
+process.stdout.write(JSON.stringify({ error: root.error, stopAt: Date.now() }));
 disk.stop();
 `,
     );
-    const started = Date.now();
     const { stdout } = await execFileAsync(process.execPath, ["--import", "tsx", script], {
       cwd: fileURLToPath(new URL("..", import.meta.url)),
       timeout: 10_000,
     });
-    expect(stdout).toBe("statfs of / did not answer in 0.1 s");
-    expect(Date.now() - started).toBeLessThan(2000);
+    // The time comes from the script just before the stop, so the start of tsx and the check do not count.
+    const { error, stopAt } = JSON.parse(stdout) as { error: string; stopAt: number };
+    expect(error).toBe("statfs of / did not answer in 0.1 s");
+    expect(Date.now() - stopAt).toBeLessThan(2000);
   }, 15_000);
 
   it("sends SIGKILL to a child that does not answer, and settles while the child stays alive", async () => {
