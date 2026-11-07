@@ -749,7 +749,7 @@ describe("a release", () => {
     }
   });
 
-  it("after a restart, refuses op_execute in the new turn, and op_finish failed reports the sha of HEAD with no failed step", async () => {
+  it("after a restart, refuses op_execute in the new turn, and op_finish failed reports the sha of HEAD with failedStep op_execute", async () => {
     const { call, fake, exec, make } = await opsSetup("release");
     await call(OP_EXECUTE);
     const note = fake.runs.addMessage.mock.calls[0]![1].text;
@@ -767,7 +767,8 @@ describe("a release", () => {
     });
     expect(after.finished()).toBeNull();
     await callTool(after, OP_FINISH, { status: "failed", summary: "The supervisor stopped during the release." });
-    expect(after.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: null, prs: [] });
+    // The restart lost the result of the steps: the failed step is op_execute, not null.
+    expect(after.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: "op_execute", prs: [] });
   });
 });
 

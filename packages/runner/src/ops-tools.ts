@@ -379,10 +379,20 @@ export function createOpsTools({
         error = sentence(`The release has no PR list: git cannot read the PRs since ${prevSha.slice(0, 12)}: ${(err as Error).message}`);
       }
     }
-    // op_health: each step exited 0, and the health was not healthy. Null: no step result in this process.
-    const failedStep =
-      status === "done" ? null : executed && executed.exitCode !== 0 ? executed.failedStep : executed && lastHealth?.healthy !== true ? "op_health" : null;
+    const failedStep = status === "done" ? null : await failedStepOf();
     return { put: { status, sha, failedStep, prs }, error };
+  }
+
+  // The failed step of a failed release (ADR 0023): the step that did not exit 0. op_health: each step exited 0, and
+  // the health was not healthy. op_finish: each step exited 0, the health was healthy or not read, and the turn
+  // ended with no op_finish. op_execute: a restart of the supervisor lost the result of the steps. Null only when
+  // op_execute did not run.
+  async function failedStepOf(): Promise<string | null> {
+    if (executed) {
+      if (executed.exitCode !== 0) return executed.failedStep;
+      return lastHealth && lastHealth.healthy !== true ? "op_health" : "op_finish";
+    }
+    return (await ranBefore()) ? "op_execute" : null;
   }
 
   function releaseFacts({ put, error }: ReleaseEnd): string[] {

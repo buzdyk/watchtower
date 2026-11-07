@@ -335,7 +335,7 @@ describe("the supervisor", () => {
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.stringContaining("Run `make supervisor` to load the new supervisor.") }));
     });
 
-    it("resumes after a restart in the middle of a release, runs no step again, and reports the release once, at op_finish", async () => {
+    it("resumes after a restart in the middle of a release, runs no step again, and reports the release once, at op_finish, with failedStep op_execute", async () => {
       const s = await setup([
         async function* ({ call, prompt }) {
           expect(prompt).toBe(OPS_RESTART_PROMPT);
@@ -354,7 +354,8 @@ describe("the supervisor", () => {
       ]);
       await tickAndWait(s.supervisor);
       expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);
-      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: "a".repeat(40), failedStep: null, prs: [] }]]);
+      // The restart lost the result of the steps: the failed step is op_execute, not null.
+      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: "a".repeat(40), failedStep: "op_execute", prs: [] }]]);
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
     });
 
@@ -399,6 +400,32 @@ describe("the supervisor", () => {
         const update = s.fake.runs.update.mock.calls.findIndex(([, u]) => (u as { status?: string }).status === "failed");
         expect(s.fake.releases.finish.mock.invocationCallOrder[0]!).toBeLessThan(s.fake.runs.update.mock.invocationCallOrder[update]!);
         expect(s.fake.runs.update.mock.calls[update]![1]).toMatchObject({ status: "failed", summary: expect.stringContaining(NO_FINISH) });
+      });
+    }
+
+    // Each step exits 0, and the turn ends with no op_finish: the failed step is op_finish when the health is healthy or
+    // not read, and op_health when it is not healthy.
+    for (const [how, health, services, step] of [
+      ["after a healthy op_health", true, undefined, "op_finish"],
+      ["with no op_health", false, undefined, "op_finish"],
+      ["after an op_health that is not healthy", true, [{ name: "watchtower-db", state: "exited", health: null }], "op_health"],
+    ] as const) {
+      it(`reports failedStep ${step} when each step exits 0 and the turn ends ${how} and no op_finish`, async () => {
+        const s = await setup(
+          [
+            async function* ({ call }) {
+              await call(OP_CHECK);
+              expect((await call(OP_EXECUTE)).error).toBe(false);
+              if (health) await call(OP_HEALTH);
+              yield result();
+            },
+          ],
+          { exec: services ? { services: [...services] } : {} },
+        );
+        s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+        await tickAndWait(s.supervisor);
+        expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: step, prs: [] }]]);
+        expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", summary: expect.stringContaining(NO_FINISH) }));
       });
     }
 
