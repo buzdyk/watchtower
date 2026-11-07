@@ -46,6 +46,10 @@ const ENDED: readonly RunStatus[] = ["done", "failed"];
 // run is not here: its wakeup resumes it.
 const WAITS_FOR_USER: readonly RunStatus[] = ["waiting"];
 
+// The status that gh api prints when GitHub refuses a request, such as "gh: Validation Failed (HTTP 422)". A 5xx
+// status is not here: GitHub can store the post and still give it.
+const REFUSED = /\(HTTP 4\d\d\)/;
+
 const PrNumber = z.number().int().positive();
 
 const StartRun = z.object({ pr: PrNumber, kind: z.enum(["handoff", "answer"]) });
@@ -130,7 +134,6 @@ export function createTestTools(
         call(Post, args, async ({ pr: given, body, path, line }) => {
           requireTestPr(given);
           const { watch, head } = await openTestWatch();
-          // After the gate, a failed write can be a timeout after GitHub stored the post: the error says so.
           try {
             const url =
               path !== undefined && line !== undefined
@@ -138,9 +141,13 @@ export function createTestTools(
                 : await github.commentPr({ cwd, url: watch.prUrl, body });
             return { url };
           } catch (err) {
-            throw new Error(
-              `The post to the test PR #${pr} failed: ${err instanceof Error ? err.message : String(err)}. The post may already be on the PR: read the PR before a retry.`,
-            );
+            const text = err instanceof Error ? err.message : String(err);
+            // GitHub refused the post with a 4xx status: nothing is written. Another failure, such as a timeout or a
+            // network error, can come after GitHub stored the post: the error says so.
+            const after = REFUSED.test(text)
+              ? `GitHub refused the post. ${nothing}`
+              : "The post may already be on the PR: read the PR before a retry.";
+            throw new Error(`The post to the test PR #${pr} failed: ${text}. ${after}`);
           }
         }),
     ),

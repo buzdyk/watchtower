@@ -206,16 +206,33 @@ describe("the test tools of a check run", () => {
       expect(json(res)).toEqual({ url: `${TEST_URL}#issuecomment-1` });
     });
 
-    it.each(["reviewComment", "commentPr"] as const)("says that the post may already be on the PR when the %s write fails", async (write) => {
+    it.each([
+      ["reviewComment", "gh api timed out after 60 s"],
+      ["commentPr", "gh api timed out after 60 s"],
+      ["commentPr", "gh api failed: error connecting to api.github.com"],
+      ["commentPr", "gh api failed: gh: Server Error (HTTP 502)"],
+    ] as const)("says that the post may already be on the PR when the %s write fails with %s", async (write, error) => {
       const { github, call, text } = setup();
-      github[write].mockRejectedValueOnce(new Error("gh api timed out after 30000 ms"));
+      github[write].mockRejectedValueOnce(new Error(error));
       const args = write === "reviewComment" ? { path: "src/a.ts", line: 3 } : {};
       const res = await call("test_post", { pr: TEST_PR, body: "A post.", ...args });
       expect(res.isError).toBe(true);
-      expect(text(res)).toContain("gh api timed out");
+      expect(text(res)).toContain(error);
       expect(text(res)).toContain("may already be on the PR");
       expect(text(res)).toContain("read the PR before a retry");
       expect(text(res)).not.toContain(NOTHING);
+    });
+
+    it.each(["reviewComment", "commentPr"] as const)("says that nothing is written when GitHub refuses the %s write", async (write) => {
+      const { github, call, text } = setup();
+      const error = "gh api failed: gh: Validation Failed (HTTP 422)";
+      github[write].mockRejectedValueOnce(new Error(error));
+      const args = write === "reviewComment" ? { path: "src/a.ts", line: 3 } : {};
+      const res = await call("test_post", { pr: TEST_PR, body: "A post.", ...args });
+      expect(res.isError).toBe(true);
+      expect(text(res)).toContain(error);
+      expect(text(res)).toContain(`GitHub refused the post. ${NOTHING}`);
+      expect(text(res)).not.toContain("may already be on the PR");
     });
 
     it("says that the line must be in the PR diff", () => {
