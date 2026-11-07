@@ -194,15 +194,25 @@ require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(g.pid)); pro
 
   it("lets the runner process exit after stop, while a killed child keeps its pipes open", async () => {
     const dir = await mkdtemp(join(tmpdir(), "wt-disk-"));
-    onTestFinished(() => rm(dir, { recursive: true, force: true }));
+    const pidFile = join(dir, "pid");
+    onTestFinished(async () => {
+      const pid = Number(await readFile(pidFile, "utf8").catch(() => ""));
+      try {
+        if (pid > 0) process.kill(pid, "SIGKILL");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+      await rm(dir, { recursive: true, force: true });
+    });
     // The child gives its stdout and stderr to a grandchild that sleeps for 5 s, so the pipes stay open
     // after the SIGKILL of the child.
-    const hold = `require("node:child_process").spawn("sleep", ["5"], { stdio: "inherit" }); setInterval(() => {}, 1e9);`;
+    const hold = `const g = require("node:child_process").spawn("sleep", ["5"], { stdio: "inherit" });
+require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(g.pid)); setInterval(() => {}, 1e9);`;
     const script = join(dir, "runner.mts");
     await writeFile(
       script,
       `import { createDisk, statfsInChild } from ${JSON.stringify(fileURLToPath(new URL("../src/disk.ts", import.meta.url)))};
-const disk = createDisk({ minFree: 0, paths: ["/"], timeoutMs: 100, readInChild: (p) => statfsInChild(p, ${JSON.stringify(hold)}) });
+const disk = createDisk({ minFree: 0, paths: ["/"], timeoutMs: 1000, readInChild: (p) => statfsInChild(p, ${JSON.stringify(hold)}) });
 const [root] = await disk.check();
 process.stdout.write(JSON.stringify({ error: root.error, stopAt: Date.now() }));
 disk.stop();
@@ -214,8 +224,11 @@ disk.stop();
     });
     // The time comes from the script just before the stop, so the start of tsx and the check do not count.
     const { error, stopAt } = JSON.parse(stdout) as { error: string; stopAt: number };
-    expect(error).toBe("statfs of / did not answer in 0.1 s");
-    expect(Date.now() - stopAt).toBeLessThan(2000);
+    const elapsed = Date.now() - stopAt;
+    expect(error).toBe("statfs of / did not answer in 1 s");
+    // Without the grandchild, no process holds the pipes, and the test does not show the bug.
+    await expect(readFile(pidFile, "utf8")).resolves.toMatch(/^\d+$/);
+    expect(elapsed).toBeLessThan(2000);
   }, 15_000);
 
   it("sends SIGKILL to a child that does not answer, and settles while the child stays alive", async () => {
