@@ -370,9 +370,12 @@ check "the primary checkout keeps the API URL of the shell" '[ "$out" = "http://
 printf 'COMPOSE_PROJECT_NAME=wt-test\nWATCHTOWER_API_PORT="10100"\n' > "$tmp/quoted-env"
 out=$(env -u WATCHTOWER_API_URL make -s -f Makefile -f - ENV_FILE="$tmp/quoted-env" WORKTREE= print <<<'print: ; @echo $$WATCHTOWER_API_URL')
 check "in the primary checkout, a quoted .env port gives the API URL of the port" '[ "$out" = "http://localhost:10100" ]'
+printf 'COMPOSE_PROJECT_NAME=wt-test\nWATCHTOWER_API_PORT=10100 # api\n' > "$tmp/comment-env"
+out=$(env -u WATCHTOWER_API_URL make -s -f Makefile -f - ENV_FILE="$tmp/comment-env" WORKTREE= print <<<'print: ; @echo $$WATCHTOWER_API_URL')
+check "in the primary checkout, a .env port with a comment gives the API URL of the port" '[ "$out" = "http://localhost:10100" ]'
 
 # env_of reads a value as compose does: spaces at the start, export, = or : with spaces around it,
-# spaces at the end and one pair of matching quotes.
+# spaces at the end, quotes and an inline comment.
 # env_value <name> <expected> <line>...: the lines are the file, and KEY has the expected value.
 env_value() {
   name=$1 want=$2; shift 2
@@ -397,6 +400,16 @@ env_value "KEY=\" 10100 \" and a space keeps the spaces in the quotes" ' 10100 '
 env_value "  KEY=10100 is 10100" 10100 '  KEY=10100'
 env_value "a tab and KEY=10100 is 10100" 10100 $'\tKEY=10100'
 env_value "KEY: 10100 is 10100" 10100 'KEY: 10100'
+# An inline comment is not part of the value, as with compose. A # with no space before it stays.
+env_value "KEY=10100 # api is 10100" 10100 'KEY=10100 # api'
+env_value "KEY=\"10100\" # api is 10100" 10100 'KEY="10100" # api'
+env_value "KEY='10100' # api is 10100" 10100 "KEY='10100' # api"
+env_value "KEY=\"10100\"# api is 10100" 10100 'KEY="10100"# api'
+env_value "KEY=a #b # c is a" a 'KEY=a #b # c'
+env_value "KEY=\"a # b\" keeps the # in the quotes" 'a # b' 'KEY="a # b"'
+env_value "KEY=10100# api keeps the # without a space" '10100# api' 'KEY=10100# api'
+env_value "KEY= # c is # c" '# c' 'KEY= # c'
+env_value "KEY=10100 # api and a CR is 10100" 10100 $'KEY=10100 # api\r'
 got=$(make -s -f Makefile -f - WORKTREE= print <<<'print: ; $(info [$(call env_of,$(ENV_OF),KEY)])@:' ENV_OF="$tmp/no-such-env")
 check "env_of: a missing file gives an empty value" '[ "$got" = "[]" ]'
 
@@ -500,6 +513,10 @@ out=$(PLINE="WATCHTOWER_API_PORT=\"$port\" " w runner 2>&1); rc=$?
 refused "runner in a worktree with a quoted port and a space in the primary .env fails, names the port and starts no runner" "port $port is the port of the primary api"
 out=$(PLINE="  WATCHTOWER_API_PORT=$port" w runner 2>&1); rc=$?
 refused "runner in a worktree with spaces before the port in the primary .env fails, names the port and starts no runner" "port $port is the port of the primary api"
+out=$(PLINE="WATCHTOWER_API_PORT=\"$port\" # api" w runner 2>&1); rc=$?
+refused "runner in a worktree with a quoted port and a comment in the primary .env fails, names the port and starts no runner" "port $port is the port of the primary api"
+out=$(PLINE="WATCHTOWER_API_PORT=$port # api" w runner 2>&1); rc=$?
+refused "runner in a worktree with a port and a comment in the primary .env fails, names the port and starts no runner" "port $port is the port of the primary api"
 out=$(w runner WATCHTOWER_API_PORT=8100 2>&1); rc=$?
 refused "runner in a worktree with the primary port on the command line fails and starts no runner" "$primary"
 # A URL with userinfo or an IPv6 host on the command line: the port is after the last : of the host.

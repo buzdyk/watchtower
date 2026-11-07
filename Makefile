@@ -10,11 +10,12 @@
 ENV_FILE ?= .env
 # $(call env_of,<file>,<key>) is the value of the key in the file, empty when the file or the key
 # is missing. As with compose: the last line of a key wins, a line can start with spaces and export,
-# = or : with spaces around it is between the key and the value, and spaces and a CR at the end and
-# one pair of matching quotes around the value are not part of the value. Spaces in the quotes stay.
-# Inline comments, escapes and ${OTHER} are not parsed.
+# = or : with spaces around it is between the key and the value, and spaces and a CR at the end are
+# not part of the value. A quoted value ends at its closing quote: the rest of the line is not part of
+# it, and a # in the quotes stays. In a value without quotes, a comment starts at a space and #.
+# Escapes and ${OTHER} are not parsed.
 env_of = $(shell sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?$(2)[[:space:]]*[=:][[:space:]]*//p' '$(1)' 2>/dev/null | tail -n 1 | \
-	sed -E "s/[[:space:]]+$$//; s/^\"(.*)\"$$|^'(.*)'$$/\1\2/")
+	sed -E "s/[[:space:]]+$$//; /^[\"']/!s/ \#.*//; s/[[:space:]]+$$//; s/^\"([^\"]*)\".*|^'([^']*)'.*/\1\2/")
 env = $(call env_of,$(ENV_FILE),$(1))
 # make host-check reads the host service URLs from this file when the shell has none.
 # The test points HOST_ENV_FILE at a temp file.
