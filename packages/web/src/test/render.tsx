@@ -261,7 +261,7 @@ export function fakeClient(overrides: {
     },
     ops: {
       get: vi.fn<WebClient["ops"]["get"]>(
-        overrides.ops ?? (() => Promise.resolve({ supervisor: null, last: { runner: null, pull: null, up: null } })),
+        overrides.ops ?? (() => Promise.resolve({ supervisor: null, last: { runner: null, pull: null, up: null, release: null } })),
       ),
       start: vi.fn<WebClient["ops"]["start"]>(overrides.startOps ?? (() => Promise.reject(new Error("not stubbed")))),
     },

@@ -1,10 +1,10 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { OpsAction, RunStackService } from "@watchtower/contract";
+import type { RunStackService } from "@watchtower/contract";
 import { vi } from "vitest";
 import { createOpsTools, type OpsToolContext, type OpsToolset } from "../src/ops-tools.ts";
-import { createOps, type Exec, type ExecResult, SERVICES } from "../src/ops.ts";
+import { createOps, type Exec, type ExecResult, SERVICES, type SupervisorAction } from "../src/ops.ts";
 import { fakeClient, run } from "./fakes.ts";
 
 export const HEALTHY: RunStackService[] = SERVICES.map((name) => ({
@@ -88,7 +88,7 @@ export async function tempCheckout(): Promise<string> {
 }
 
 // The ops tools of an ops run of the action, on a fake client and a fake exec, with a clock that sleep moves.
-export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {}, context: Partial<OpsToolContext> = {}) {
+export async function opsSetup(action: SupervisorAction, over: Partial<ExecState> = {}, context: Partial<OpsToolContext> = {}) {
   const { fake, client, lease } = fakeClient();
   const exec = fakeExec(over);
   const cwd = await tempCheckout();

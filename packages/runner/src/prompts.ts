@@ -1,6 +1,7 @@
-import type { Client, Finding, FindingAnswer, OpsAction, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
+import type { Client, Finding, FindingAnswer, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
 import { DISK_PATHS } from "./disk.ts";
 import type { LinearIssue } from "./linear.ts";
+import type { SupervisorAction } from "./ops.ts";
 
 // record_decision does not stop the run. It logs a choice that the agent took without asking.
 const RECORD_BAR =
@@ -72,7 +73,7 @@ function mergeLines(pr: number): string[] {
   ];
 }
 
-// The lines of an answer run on the PR with this number (ADR 0021).
+// The lines of an answer run on the PR with this number (ADR 0025).
 function answerLines(pr: number): string[] {
   return [
     `This is an answer run on PR #${pr}. It works the open review threads with /answer-pr, and drafts one reply for each thread.`,
@@ -425,7 +426,7 @@ export function opsSystemPrompt(): string {
   ].join("\n");
 }
 
-const OPS_STEPS: Record<OpsAction, string[]> = {
+const OPS_STEPS: Record<SupervisorAction, string[]> = {
   runner: [
     "The action is runner. The command is `make runner`. It restarts the runner of this checkout.",
     ...stopsRunsSteps("The restart stops the turns of these runs. They resume after the restart."),
@@ -462,7 +463,7 @@ function stopsRunsSteps(why: string): string[] {
 }
 
 // The first message of an ops run.
-export function opsPrompt(action: OpsAction): string {
+export function opsPrompt(action: SupervisorAction): string {
   return [...OPS_STEPS[action], "Do the steps in this order."].join("\n");
 }
 

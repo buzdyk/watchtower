@@ -15,6 +15,7 @@ import { findingRoutes } from "./routes/findings.ts";
 import { inProgressRoutes } from "./routes/in-progress.ts";
 import { issueRoutes } from "./routes/issues.ts";
 import { opsRoutes, supervisorRoutes } from "./routes/ops.ts";
+import { releaseRoutes } from "./routes/releases.ts";
 import { questionRoutes } from "./routes/questions.ts";
 import { replyRoundRoutes, replyRoutes } from "./routes/reply-rounds.ts";
 import { reviewRoutes } from "./routes/reviews.ts";
@@ -74,6 +75,7 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/disk", diskRoutes(db));
   app.route("/runner", runnerRoutes(db));
   app.route("/ops", opsRoutes(db));
+  app.route("/releases", releaseRoutes(db));
   app.route("/supervisor", supervisorRoutes(db));
 
   app.notFound((c) => c.json({ error: "not found" }, 404));

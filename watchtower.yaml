@@ -20,7 +20,7 @@ handoff_after_dev: auto
 #           blocked-by order. A queued dev run waits while an open blocker has an active dev run and no branch
 #           on origin.
 #   manual: the runner queues no dev run. The user starts each one.
-dev_after_scoping: manual
+dev_after_scoping: auto
 
 # Whether the runner merges a PR that passes the merge rule (ADR 0021). Agents never merge.
 #   never: the runner merges no PR. A person merges each PR.

@@ -9,12 +9,16 @@ import { CLOCK_MS, useLive, useNow } from "../useLive.ts";
 // The supervisor reports each minute (ADR 0017). A report older than this is not current: the supervisor stopped.
 export const SUPERVISOR_STALE_MS = 2 * 60_000;
 
-// The order of the cards, and the label of the button of each action.
+// The label of the button of each action.
 export const OPS_ACTIONS: Record<OpsAction, string> = {
   runner: "Restart the runner",
   pull: "Pull main",
   up: "Docker up",
+  release: "Release",
 };
+
+// The order of the cards. The card of release (ADR 0023) comes with WT-641.
+const CARDS: OpsAction[] = ["runner", "pull", "up"];
 
 // The statuses of an op that is not over. While one op has one, no other op starts.
 const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
@@ -124,7 +128,7 @@ export function OpsPage() {
       )}
       {data && (
         <ol className="stack" aria-label="Ops actions">
-          {(Object.keys(OPS_ACTIONS) as OpsAction[]).map((action) => (
+          {CARDS.map((action) => (
             <li key={action}>
               <OpsCard
                 action={action}

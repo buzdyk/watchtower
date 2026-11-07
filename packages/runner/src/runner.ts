@@ -308,7 +308,7 @@ const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 // A handoff run starts subagents and runs the skills of /handoff-pr (ADR 0009).
 const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
-// An answer run has the tools of a handoff run, and only the skills of /answer-pr (ADR 0021).
+// An answer run has the tools of a handoff run, and only the skills of /answer-pr (ADR 0025).
 const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
 // The statuses of a reply round whose fix commits are not on origin yet. A sent or superseded round lets a merge
 // run go on, and so does a failed round with each reply posted (unsent()).
@@ -623,40 +623,43 @@ export function createRunner({
         return;
       }
       const issue = await linear.getIssue(r.issue);
+      // Linear derives the branch name from the title, so a new title after the dev run gives another name. The
+      // branch of the newest run of the watch that has one wins: the dev run made it, and its PR is on it.
+      const branch = (await client.watches.get(r.watchId)).runs.findLast((run) => run.branch)?.branch ?? issue.branch;
       if (r.kind === "handoff") {
         // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
         // The runner fetches origin for it: step 0 of /handoff-pr compares origin/main with origin/<base>.
-        const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch });
-        const { url: prUrl } = await watchPr(r.watchId, cwd, issue.branch);
+        const cwd = await ensureWorktree({ key: issue.key, branch: branch });
+        const { url: prUrl } = await watchPr(r.watchId, cwd, branch);
         await fetchOrigin(cwd);
         const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);
-        await startRun(r, { kind: "handoff", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl }, stopBeats);
+        await startRun(r, { kind: "handoff", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
         return;
       }
       if (r.kind === "answer") {
         // The run answers the review threads of the PR of the watch, in the worktree of the issue, as a handoff
-        // run does (ADR 0021). The runner fetches origin for it and moves the branch to origin/<branch>, so that
+        // run does (ADR 0025). The runner fetches origin for it and moves the branch to origin/<branch>, so that
         // /answer-pr pins the head of the PR. A branch that is only ahead keeps its commits: the fix commits of an
         // earlier round that the user did not send. The issue keeps its status.
-        const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch });
-        const { url: prUrl } = await watchPr(r.watchId, cwd, issue.branch);
+        const cwd = await ensureWorktree({ key: issue.key, branch: branch });
+        const { url: prUrl } = await watchPr(r.watchId, cwd, branch);
         await fetchOrigin(cwd);
-        const { ahead, behind } = await github.fastForward({ cwd, branch: issue.branch });
+        const { ahead, behind } = await github.fastForward({ cwd, branch: branch });
         if (ahead > 0 && behind > 0) {
           throw new Error(
-            `${issue.branch} and origin/${issue.branch} diverged: ${ahead} local commits are not on origin, and ` +
+            `${branch} and origin/${branch} diverged: ${ahead} local commits are not on origin, and ` +
               `origin has ${behind} commits that the branch does not have. Merge or rebase the branch in ${cwd}, then start the run again.`,
           );
         }
         const prompt = withUserMessage(answerPrompt(prNumber(prUrl)), r.prompt);
-        await startRun(r, { kind: "answer", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl }, stopBeats);
+        await startRun(r, { kind: "answer", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
         return;
       }
       if (r.kind === "merge") {
         // The run merges the base into the PR of the watch, in the worktree of the issue (ADR 0013).
         // The agent has no token, so the runner fetches the base for it. The issue stays in its status.
-        const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch });
-        const open = await watchPr(r.watchId, cwd, issue.branch);
+        const cwd = await ensureWorktree({ key: issue.key, branch: branch });
+        const open = await watchPr(r.watchId, cwd, branch);
         const baseError = mergeBaseError(open);
         if (baseError) throw new Error(baseError);
         const prUrl = open.url;
@@ -664,7 +667,7 @@ export function createRunner({
         // The runner queues no second merge run on this commit.
         const baseSha = (await github.head({ cwd, ref: `origin/${prBase}` })) ?? undefined;
         const prompt = withUserMessage(mergePrompt(prNumber(prUrl), prBase), r.prompt);
-        await startRun(r, { kind: "merge", prompt, cwd, branch: issue.branch, worktree: cwd, prUrl, baseSha }, stopBeats);
+        await startRun(r, { kind: "merge", prompt, cwd, branch: branch, worktree: cwd, prUrl, baseSha }, stopBeats);
         return;
       }
       const kind = r.kind ?? KIND_FOR_STATUS[issue.status];
@@ -698,12 +701,12 @@ export function createRunner({
       const prompt = withUserMessage(issuePrompt(kind, issue), r.prompt);
       // The run keeps its branch and its base before make worktree makes the branch. make does not move an existing
       // branch to a new base, so a later dev run of the issue takes this base also when this run fails.
-      await client.runs.update(r.id, { branch: issue.branch, base });
+      await client.runs.update(r.id, { branch: branch, base });
       // A run with one open blocker that has a branch is stacked on that branch. Its PR goes into that branch.
       const from = base ? { base: `origin/${base}` } : {};
-      const cwd = await ensureWorktree({ key: issue.key, branch: issue.branch, ...from });
+      const cwd = await ensureWorktree({ key: issue.key, branch: branch, ...from });
       if (issue.status !== "In Progress") await linear.setStatus(issue.key, "In Progress");
-      await startRun(r, { kind, prompt, cwd, branch: issue.branch, worktree: cwd, ...(base ? { base } : {}) }, stopBeats);
+      await startRun(r, { kind, prompt, cwd, branch: branch, worktree: cwd, ...(base ? { base } : {}) }, stopBeats);
     } catch (err) {
       // The error of gh can hold a secret value, as the other run errors can.
       await client.runs.update(r.id, { status: "failed", error: masked(message(err), env), runner: lease.runner });
@@ -1010,7 +1013,7 @@ export function createRunner({
     return true;
   }
 
-  // Sends the reply round of a send-replies wakeup, with no model call (ADR 0021). The PR must be open, its head must be
+  // Sends the reply round of a send-replies wakeup, with no model call (ADR 0025). The PR must be open, its head must be
   // the pinned head or the push sha, and the worktree HEAD must be the push sha. The runner pushes the push sha, posts
   // each reply that is not posted, and resolves each thread with resolve. The API gets each post before the next. A
   // failed check or push posts nothing. A failed post, resolve or record of a post stops the send, and the round fails
@@ -1623,7 +1626,7 @@ export function createRunner({
     // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
     const chatRun = r.kind === "chat";
     // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013). An answer run works on
-    // its PR with save_replies, and pushes nothing (ADR 0021).
+    // its PR with save_replies, and pushes nothing (ADR 0025).
     const onPr = r.kind === "handoff" || r.kind === "merge" || r.kind === "answer";
     // stop() aborts the controllers, and its flag aborts a resume turn that begins later. A first turn after
     // stop() runs, and stop() waits for it. runPr gives a first turn the PR of its start at once. After the
@@ -2671,7 +2674,7 @@ export function createRunner({
     if (noOpenPr.get(issue)?.commits === commits || noConflicts.get(issue) === commits) return false;
     const { runs } = await client.watches.get(w.id);
     if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
-    // The fix commits of an answer run stay local until the user sends its round (ADR 0021). A merge run pushes
+    // The fix commits of an answer run stay local until the user sends its round (ADR 0025). A merge run pushes
     // them, so it waits while the newest round is a draft, sends, or failed before each reply went out. Only an
     // answer run saves a round.
     if (runs.some((r) => r.kind === "answer")) {
