@@ -839,3 +839,23 @@ describe("saveDocument", () => {
     expect(graphql).toHaveLength(2);
   });
 });
+
+describe("comments", () => {
+  const comments = (bodies: string[], pageInfo = { hasNextPage: false, endCursor: null as string | null }) => ({
+    data: { issue: { comments: { nodes: bodies.map((body) => ({ body })), pageInfo } } },
+  });
+
+  it("reads the body of each comment of the issue, of every page", async () => {
+    const { graphql } = stubRoutes([comments(["LGTM"], { hasNextPage: true, endCursor: "c2" }), comments(["Live in release-3 (`aaaaaaa`): x. PRs: #9"])]);
+    expect(await createLinear("lin_api_test").comments("WT-5")).toEqual(["LGTM", "Live in release-3 (`aaaaaaa`): x. PRs: #9"]);
+    expect(graphql.map((g) => g.variables)).toEqual([
+      { key: "WT-5", after: null },
+      { key: "WT-5", after: "c2" },
+    ]);
+  });
+
+  it("throws when Linear sends no issue", async () => {
+    stubRoutes([{ data: { issue: null } }]);
+    await expect(createLinear("lin_api_test").comments("WT-5")).rejects.toThrow("Linear sent no issue WT-5.");
+  });
+});

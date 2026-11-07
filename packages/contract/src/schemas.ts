@@ -145,9 +145,12 @@ export const Answer = z.object({
 
 export const QuestionStatus = z.enum(["open", "answered"]);
 
+// Only http and https, so the web app does not link a javascript: or data: URL.
+const HttpUrl = z.url({ protocol: /^https?$/, error: "an http or https URL" });
+
 // The ADR that records a decision: the ADR file on GitHub or the PR that adds it. A URL works across
-// repos and when ADRs move. Only http and https, so the web app does not link a javascript: URL.
-export const AdrUrl = z.url({ protocol: /^https?$/, error: "an http or https URL" });
+// repos and when ADRs move.
+export const AdrUrl = HttpUrl;
 
 export const Question = z.object({
   id: Id,
@@ -613,6 +616,33 @@ export const PutRunStack = RunStack.omit({ reportedAt: true })
     message: "give services or error, not both",
     path: ["error"],
   });
+
+// What the first save of a Linear document in a run did: created a new document, or updated a document that existed.
+export const RunDocumentAction = z.enum(["created", "updated"]);
+
+// A Linear document that a run created or updated. One row for each run and document.
+export const RunDocument = z.object({
+  runId: Id,
+  watchId: Id,
+  issue: IssueKey,
+  // The Linear id of the document.
+  documentId: Id,
+  url: HttpUrl,
+  title: z.string(),
+  // The action of the first save. A later save does not change it.
+  action: RunDocumentAction,
+  createdAt: Timestamp,
+  // The time of the last save.
+  updatedAt: Timestamp,
+});
+
+// The body of PUT /runs/:runId/documents/:documentId: the document as Linear returned it. The API does not read Linear.
+export const PutRunDocument = z.object({
+  issue: IssueKey,
+  url: HttpUrl,
+  title: z.string().trim().min(1),
+  action: RunDocumentAction,
+});
 
 // The status and the error of a done, failed or waiting run before a chat turn on it.
 export const ChatBefore = z.object({ status: z.enum(["done", "failed", "waiting"]), error: z.string().nullable() });
@@ -1141,7 +1171,8 @@ export const Release = z.object({
   githubUrl: GithubReleaseUrl.nullable(),
   // The issues that got the Linear comment of the release.
   commentedIssues: z.array(IssueKey),
-  // Set when the GitHub release and each comment exist.
+  // Set when the GitHub release and each comment exist, or by the migration that adds number: then tag is null and
+  // the release was not published (ADR 0026).
   publishedAt: Timestamp.nullable(),
   publishError: z.string().nullable(),
 });
@@ -1821,6 +1852,9 @@ export type Run = z.infer<typeof Run>;
 export type RunStackService = z.infer<typeof RunStackService>;
 export type RunStack = z.infer<typeof RunStack>;
 export type PutRunStack = z.input<typeof PutRunStack>;
+export type RunDocumentAction = z.infer<typeof RunDocumentAction>;
+export type RunDocument = z.infer<typeof RunDocument>;
+export type PutRunDocument = z.input<typeof PutRunDocument>;
 export type RunKind = z.infer<typeof RunKind>;
 export type StartKind = z.infer<typeof StartKind>;
 export type OpsAction = z.infer<typeof OpsAction>;
