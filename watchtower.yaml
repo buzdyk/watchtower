@@ -42,3 +42,4 @@ merge_hold_paths:
   - packages/runner/src/gate.ts
   - packages/runner/src/config.ts
   - packages/runner/src/merge-check.ts
+  - packages/runner/src/publish-check.ts
