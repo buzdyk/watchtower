@@ -6,6 +6,7 @@ import {
   type Client,
   OpsAction,
   type PutRelease,
+  RELEASE_IS,
   type Run,
   UnreadableRunError,
   type Wakeup,
@@ -30,6 +31,7 @@ const TOOL_TIMEOUT_MS = 60 * 60_000;
 export const SUPERVISOR_STOPPED = "The supervisor stopped before the turn ended.";
 export const SUPERVISOR_NO_HEARTBEAT = "No heartbeat. The supervisor stopped without a clean shutdown.";
 export const NO_FINISH = "The agent ended the turn without op_finish.";
+export const RELEASE_NOT_DONE = "The run ends failed, not done: the api did not record the done release.";
 // The log line when the contract of the supervisor is not the contract of the api. The runner action of the
 // Ops page does not restart the supervisor, so the supervisor claims the ops runs also with another contract.
 export const SUPERVISOR_CONTRACT =
@@ -408,18 +410,21 @@ export function createSupervisor({
     const finished = tools.finished();
     if (finished) {
       // The report of the release goes out once, at the end of the turn of op_finish, and before the end of the
-      // run. A report that fails adds a line to the summary.
-      const failure = finished.release ? await reportRelease(r.id, finished.release) : null;
-      const summary = failure ? `${finished.summary}\n\n${failure}` : finished.summary;
+      // run. A report that fails adds a line to the summary. A run that ends done has a done release: when the api
+      // does not record the done release, the run ends failed.
+      const report = finished.release ? await reportRelease(r.id, finished.release) : null;
+      const status = finished.status === "done" && report?.notDone ? "failed" : finished.status;
+      const lines = [finished.summary, report?.line ?? null, status !== finished.status ? RELEASE_NOT_DONE : null];
+      const summary = lines.filter((l) => l !== null).join("\n\n");
       await retryPost((o) => client.runs.addMessage(r.id, { text: summary }, o)).catch((err) => log(`message ${r.id}: ${err}`));
       await client.runs.update(r.id, {
-        status: finished.status,
+        status,
         summary,
         opsFollowUp: finished.followUp,
-        error: finished.status === "failed" ? summary : null,
+        error: status === "failed" ? summary : null,
         runner: id,
       });
-      log(`ops run ${r.id}: ${r.opsAction} ${finished.status}${finished.followUp ? `, follow-up ${finished.followUp}` : ""}`);
+      log(`ops run ${r.id}: ${r.opsAction} ${status}${finished.followUp ? `, follow-up ${finished.followUp}` : ""}`);
       return;
     }
     // The run waits for the answer only after the turn, so an answer during the turn starts no second turn.
@@ -440,8 +445,9 @@ export function createSupervisor({
         await tools.executing();
         const end = await tools.failedRelease();
         lines.push(...end.lines);
-        const failure = end.release ? await reportRelease(r.id, end.release) : null;
-        if (failure) lines.push(failure);
+        // The run ends failed here, so notDone changes nothing: only the line counts.
+        const report = end.release ? await reportRelease(r.id, end.release) : null;
+        if (report?.line) lines.push(report.line);
       } catch (err) {
         log(`ops run ${r.id}: the supervisor cannot report the release: ${err}`);
         lines.push(notRecorded(err));
@@ -451,22 +457,25 @@ export function createSupervisor({
     await client.runs.update(r.id, { status: "failed", error: reason, summary: reason, runner: id });
   }
 
-  // PUT /runs/:id/release. A failed report does not hold the end of the run: it gives the line for the summary, and
-  // the log has it. The api answers 409 for two causes. "the release is …": the release has its report already, for
-  // example from the supervisor before a restart. That 409 is no failure. "the run is …": the run ended already, and
-  // the report did not go out. That 409 is a failure.
-  async function reportRelease(runId: string, release: PutRelease): Promise<string | null> {
+  // PUT /runs/:id/release, with a timeout on each try (retryPost): the api answers a retry of a PUT that it wrote with
+  // the stored release. The line goes in the summary, and the log has the error. A 409 RELEASE_IS is the
+  // report from before a restart: a stored status that is not the status of the report gives a line, "not running"
+  // (the race of the write) gives none. A 409 "the run is …" is a failure. notDone is true when the api has no done
+  // release after the report: a failure, or a 409 of a failed release.
+  async function reportRelease(runId: string, release: PutRelease): Promise<{ line: string | null; notDone: boolean }> {
     try {
-      const done = await client.releases.finish(runId, release);
+      const done = await retryPost((o) => client.releases.finish(runId, release, o));
       log(`ops run ${runId}: release ${done.status} at ${done.sha}, ${done.prs.length} PRs`);
-      return null;
+      return { line: null, notDone: done.status !== "done" };
     } catch (err) {
-      if (err instanceof ApiRequestError && err.status === 409 && err.message.startsWith("the release is ")) {
-        log(`ops run ${runId}: the release has its report already`);
-        return null;
+      if (err instanceof ApiRequestError && err.status === 409 && err.message.startsWith(RELEASE_IS)) {
+        const status = err.message.slice(RELEASE_IS.length);
+        log(`ops run ${runId}: the release has its report already: it is ${status}`);
+        const line = (status === "done" || status === "failed") && status !== release.status ? `The release has its report already: it is ${status}.` : null;
+        return { line, notDone: status === "failed" };
       }
       log(`ops run ${runId}: the supervisor cannot report the release: ${err}`);
-      return notRecorded(err);
+      return { line: notRecorded(err), notDone: true };
     }
   }
 

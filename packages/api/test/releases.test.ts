@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Client, INTERRUPT_LIMIT, type PutRelease, Release, Run } from "@watchtower/contract";
+import { type Client, INTERRUPT_LIMIT, type PutRelease, Release, releaseIs, Run } from "@watchtower/contract";
 import { setup } from "./helpers.ts";
 
 const SHA1 = "1".repeat(40);
@@ -141,7 +141,7 @@ describe("releases", () => {
       // The run is still running: only the release ended.
       const ended = await client.releases.finish(run.id, { status, sha: SHA1, failedStep: status === "failed" ? "make install" : null, prs: [] });
       const res = await call("PUT", `/runs/${run.id}/release`, { status: "done", sha: SHA2, failedStep: null, prs: [pr(1)] });
-      expect(res, status).toEqual({ status: 409, body: { error: `the release is ${status}` } });
+      expect(res, status).toEqual({ status: 409, body: { error: releaseIs(status) } });
       expect(await client.releases.get(ended.id)).toEqual(ended);
       await client.runs.update(run.id, { status });
     }
@@ -165,7 +165,7 @@ describe("releases", () => {
     ]) {
       expect(await call("PUT", `/runs/${run.id}/release`, other), JSON.stringify(other)).toEqual({
         status: 409,
-        body: { error: "the release is failed" },
+        body: { error: releaseIs("failed") },
       });
     }
     await client.runs.update(run.id, { status: "done" });

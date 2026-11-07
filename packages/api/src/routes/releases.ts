@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
-import type { PutRelease, Release, ReleasePr } from "@watchtower/contract";
+import { type PutRelease, type Release, type ReleasePr, releaseIs } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, releases, watches } from "../db/schema.ts";
 import { conflict, notFound, now } from "../http.ts";
@@ -92,7 +92,7 @@ function isSameEnd(release: Release, input: PutRelease): boolean {
 
 // PUT /runs/:id/release: the supervisor reports the end of the release of the run, once (ADR 0023). 404 when the
 // run is not a release ops run. A retry with the body of the stored end gets the stored release, also after the
-// run ended. Else 409 when the run is done or failed, and when the release is already done or failed. A late PUT
+// run ended. Else 409 when the run is done or failed, and when the release already ended done or failed. A late PUT
 // on an ended run does not change its release, so the prevSha of the next release stays.
 // A done release is live: it starts the check run of the waiting checks whose PR it brings, or whose PR merged
 // before it started, in the same write (ADR 0024). A retry starts no check again.
@@ -103,14 +103,14 @@ export async function finishRelease(tx: Store, runId: string, input: PutRelease)
   if (!release) throw notFound("release of the run");
   if (release.status !== "running" && isSameEnd(release, input)) return release;
   if (isEnded(run.status)) throw conflict(`the run is ${run.status}`);
-  if (release.status !== "running") throw conflict(`the release is ${release.status}`);
+  if (release.status !== "running") throw conflict(releaseIs(release.status));
   const [row] = await tx
     .update(releases)
     .set({ ...input, prs: await withIssues(tx, input.prs), finishedAt: now() })
     .where(and(eq(releases.id, release.id), eq(releases.status, "running")))
     .returning(fields(releases));
   // The WHERE is a second protection.
-  if (!row) throw conflict("the release is not running");
+  if (!row) throw conflict(releaseIs("not running"));
   if (row.status === "done") await startChecks(tx, row);
   return row;
 }

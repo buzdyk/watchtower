@@ -12,6 +12,8 @@ import {
   CreateWatch,
   OpsState,
   PutRelease,
+  RELEASE_IS,
+  releaseIs,
   StartOps,
   StartWatchRun,
   DoneRow,
@@ -554,5 +556,13 @@ describe("releases", () => {
     expect(PutRelease.safeParse({ ...ok, failedStep: "make up" }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, status: "failed", failedStep: "make up" }).success).toBe(true);
     expect(PutRelease.safeParse({ ...ok, status: "failed", failedStep: null }).success).toBe(true);
+  });
+
+  // The supervisor reads the status of the stored release from the text of the 409. A running supervisor can be older
+  // than the api, so this text must not change.
+  it("gives the exact text of the 409 of a release that has its report already", () => {
+    expect(RELEASE_IS).toBe("the release is ");
+    expect(releaseIs("done")).toBe("the release is done");
+    expect(releaseIs("not running")).toBe("the release is not running");
   });
 });
