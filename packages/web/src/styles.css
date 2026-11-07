@@ -440,6 +440,21 @@ a {
   margin: 0;
 }
 
+/* The Linear documents of the watch, under the header as the merge verdict. */
+.watch-documents {
+  margin-bottom: var(--space-4);
+}
+
+.watch-documents ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.watch-documents a {
+  overflow-wrap: anywhere;
+}
+
 .merge-verdict-reasons {
   margin: var(--space-2) 0 0;
   padding-left: var(--space-5);
