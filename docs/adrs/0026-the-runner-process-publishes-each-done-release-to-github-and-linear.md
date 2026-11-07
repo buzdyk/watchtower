@@ -22,6 +22,7 @@ The runner process publishes each `done` release to GitHub and Linear, in a publ
 | -- | -- |
 | Which release | Only a `done` release. A `running` or `failed` release gets no number, no tag, no GitHub release and no Linear comment. |
 | Number | A release gets the next serial `number` when it becomes `done`. The number starts at 1 and does not change. |
+| Older releases | The migration that adds `number` gives each `done` release that exists before it a number, in the order of `finishedAt`, and sets its `publishedAt`. These releases get no tag, no GitHub release and no Linear comment. |
 | GitHub | One GitHub release with the tag `release-<number>` on the SHA of the release, in the repo of the checkout that runs the runner, not of `WATCHTOWER_REPO`. These repos can be different. The notes are the list of the PRs of the release. |
 | Linear | One comment on each distinct issue that the release brings: the issue of the watch of each PR of the release. A PR with no issue gets no comment. |
 | Publisher | The publish check of the runner process. It runs `gh` in the checkout that runs the runner. It uses the `GH_TOKEN` and the `LINEAR_TOKEN` of the runner process, as the merge check uses its own token. |
@@ -55,6 +56,8 @@ Rejected:
   shows the publish state.
 - A comment goes to an issue at most once for each release, also after a retry.
 - The numbers of the releases have no gaps: a `failed` release gets no number.
+- A release that was `done` before the migration that adds `number` keeps its number and is not
+  published. A Linear comment goes out only for a release that is `done` after that migration.
 - An error that a retry cannot fix, such as a tag on another SHA or a token with no write access,
   stays on the release until a person removes the cause. Later releases still publish, so a release
   can publish before an older one.
