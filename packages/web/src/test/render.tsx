@@ -111,6 +111,8 @@ export function fakeClient(overrides: {
   // The supervisor report and the last op of each action. Defaults to no report and no ops.
   ops?: WebClient["ops"]["get"];
   startOps?: WebClient["ops"]["start"];
+  // The releases, newest first.
+  releases?: WebClient["releases"]["list"];
 } = {}) {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
@@ -264,6 +266,9 @@ export function fakeClient(overrides: {
         overrides.ops ?? (() => Promise.resolve({ supervisor: null, last: { runner: null, pull: null, up: null, release: null } })),
       ),
       start: vi.fn<WebClient["ops"]["start"]>(overrides.startOps ?? (() => Promise.reject(new Error("not stubbed")))),
+    },
+    releases: {
+      list: vi.fn<WebClient["releases"]["list"]>(overrides.releases ?? (() => Promise.resolve([]))),
     },
   } satisfies WebClient;
 }
