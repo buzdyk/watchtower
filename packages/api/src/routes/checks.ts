@@ -1,7 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNotNull, or } from "drizzle-orm";
 import { Hono } from "hono";
-import { type Check, RecordCheck, RecordCheckResult, type Release, Team, type Watch } from "@watchtower/contract";
+import {
+  type Check,
+  type DropReason,
+  RecordCheck,
+  RecordCheckResult,
+  type Release,
+  Team,
+  type WaitingChecks,
+  type Watch,
+} from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { asks, checks, extractions, fields, releases, type Row, runs, watches } from "../db/schema.ts";
 import { conflict, notFound, now, readBody } from "../http.ts";
@@ -78,15 +87,52 @@ export async function startChecks(tx: Store, release: Release): Promise<void> {
     .where(and(inArray(checks.id, ids), eq(checks.status, "waiting")));
 }
 
+// Why a check is dropped, in its resultBody.
+const DROPPED: Record<DropReason | "no-pr", string> = {
+  "no-pr": "The watch closed with no PR, so no release brings it.",
+  closed: "The PR of the watch closed without a merge, so no release brings it.",
+  "other-repo": "The PR of the watch is in another repo than Watch Tower. Only a release of Watch Tower runs a check.",
+};
+
+// Drops each waiting check of the watch, with the reason in its resultBody. Returns the checks that became dropped.
+async function drop(tx: Store, watchId: string, reason: DropReason | "no-pr"): Promise<Check[]> {
+  const rows = await tx
+    .update(checks)
+    .set({ status: "dropped", resultBody: DROPPED[reason], doneAt: now() })
+    .where(and(eq(checks.watchId, watchId), eq(checks.status, "waiting")))
+    .returning({ ...fields(checks), seq: checks.seq });
+  return rows.sort((a, b) => a.seq - b.seq).map(({ seq: _, ...row }) => toCheck(row));
+}
+
 // The watch closed with no PR: no release can bring a PR, so each waiting check is dropped. A watch with a PR keeps
-// its waiting checks also when no merge is known: the merge poll of the runner can be late, and it does not poll a
-// done watch. The release that brings the PR starts them.
+// its waiting checks also when no merge is known: the merged-PR poll of the runner reads the PR of a done watch with
+// waiting checks. The release that brings the PR starts them.
 export async function dropChecks(tx: Store, watch: Watch): Promise<void> {
   if (watch.prUrl) return;
-  await tx
-    .update(checks)
-    .set({ status: "dropped", doneAt: now() })
-    .where(and(eq(checks.watchId, watch.id), eq(checks.status, "waiting")));
+  await drop(tx, watch.id, "no-pr");
+}
+
+// The runner drops the waiting checks of the watch (ADR 0024). other-repo: the PR is in another repo than Watch Tower.
+// closed: the PR of a done watch closed without a merge. An open watch keeps them, because the user can reopen the PR.
+// When prUrl is not the PR of the watch, the watch got a new PR after the runner read the list: nothing changes.
+// samePrOfRepo, not samePr: a new PR in another repo with the same number keeps its checks. A new URL of the same PR
+// after a rename also changes nothing, and the next poll sends the new URL.
+export async function dropChecksOfPr(tx: Store, watch: Watch, prUrl: string, reason: DropReason): Promise<Check[]> {
+  if (!watch.prUrl || !samePrOfRepo(watch.prUrl, prUrl)) return [];
+  if (reason === "closed" && !watch.doneAt) return [];
+  return drop(tx, watch.id, reason);
+}
+
+// One item for each watch with a PR and at least one waiting check, oldest watch first. A watch with no PR is not
+// in the list: Mark done drops its checks.
+export async function waitingChecks(store: Reader): Promise<WaitingChecks[]> {
+  return store
+    .selectDistinct({ watchId: watches.id, prUrl: watches.prUrl, doneAt: watches.doneAt, prMergedAt: watches.prMergedAt, createdAt: watches.createdAt })
+    .from(checks)
+    .innerJoin(watches, eq(watches.id, checks.watchId))
+    .where(and(eq(checks.status, "waiting"), isNotNull(watches.prUrl)))
+    .orderBy(asc(watches.createdAt), asc(watches.id))
+    .then((rows) => rows.map(({ createdAt: _c, ...row }) => row));
 }
 
 // The facts of a check for the user: its PR, the release sha and the check itself.
@@ -192,6 +238,7 @@ export async function endChecks(tx: Store, run: { id: string; watchId: string })
 
 export function checkRoutes(db: Api) {
   return new Hono()
+    .get("/waiting", async (c) => c.json((await waitingChecks(db)) satisfies WaitingChecks[]))
     // A waiting check on the watch of the run. The run does not wait for it.
     .post("/", async (c) => {
       const { runId, ...input } = await readBody(c, RecordCheck);

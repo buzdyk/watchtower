@@ -33,6 +33,7 @@ import {
   UnreadableBodyError,
   UnreadableRunError,
   type Wakeup,
+  type WaitingChecks,
   SIGHTING_DEV_STATUSES,
 } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
@@ -73,6 +74,7 @@ import { masked, secretValues, sessionEnv } from "./run-env.ts";
 import { createMergeCheck } from "./merge-check.ts";
 import { ACTIVE, branchFilesOf, createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
+import { prRepo, recordsChecks, type RunnerRepos } from "./repos.ts";
 import { createSync } from "./sync.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
@@ -97,6 +99,10 @@ export type RunnerDeps = {
   linearMcp?: typeof createLinearMcp;
   // The most runs in progress at a time.
   maxRuns?: number;
+  // The repo of Watch Tower and the target repo (ADR 0024). A run gets record_check only when the two are the same
+  // repo, and the merged-PR poll drops the waiting checks of a PR in another repo than Watch Tower. Without it, each
+  // run gets record_check and the poll drops no check of another repo.
+  repos?: RunnerRepos;
   toolset?: typeof createToolset;
   heartbeatMs?: number;
   // The most time between two ticks of the serve loop. With changes, a tick also starts at once on a
@@ -382,6 +388,7 @@ export function createRunner({
   linearToken,
   linearMcp = createLinearMcp,
   maxRuns = 8,
+  repos,
   toolset = createToolset,
   heartbeatMs = 30_000,
   pollMs = 5_000,
@@ -408,6 +415,21 @@ export function createRunner({
   log = console.error,
   lease = { runner: randomUUID(), pid: process.pid },
 }: RunnerDeps) {
+  // True when the runs get record_check: the target repo is the repo of Watch Tower (ADR 0024).
+  const checks = !repos || recordsChecks(repos);
+  if (repos && (repos.watchtower === null || repos.target === null)) {
+    const which =
+      repos.watchtower === null
+        ? repos.target === null
+          ? "the cli checkout and WATCHTOWER_REPO"
+          : "the cli checkout"
+        : "WATCHTOWER_REPO";
+    // Without the repo of Watch Tower, the merged-PR poll cannot compare a PR with it, and drops no check for its repo.
+    const poll = repos.watchtower === null ? ", and the poll drops no check of another repo" : "";
+    const reasons = [repos.why?.watchtower, repos.why?.target].filter(Boolean).join("; ");
+    const because = reasons ? ` (${reasons})` : "";
+    log(`release checks: the runner cannot read the GitHub repo of the origin of ${which}${because}, so no run gets record_check${poll}`);
+  }
   const active = new Map<string, Promise<Outcome>>();
   const controllers = new Set<AbortController>();
   // True after stop(). A resume turn that begins later is aborted at once: stop() came during an await of its
@@ -552,6 +574,8 @@ export function createRunner({
   // The last line of the check of merged PRs for each watch: a blocked Mark done or an error. The same line
   // logs once.
   const mergedLines = new Map<string, string>();
+  // The same for each watch of the poll of waiting checks.
+  const waitingLines = new Map<string, string>();
   // The merge check that runs, and when the last one started.
   let checkingVerdicts: Promise<void> | undefined;
   let lastVerdictCheckAt = -Infinity;
@@ -1692,6 +1716,7 @@ export function createRunner({
         : {}),
       mask: (text) => masked(text, env),
       kind: r.kind,
+      checks,
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
     });
@@ -1806,6 +1831,9 @@ export function createRunner({
                     withLinear,
                     r.issue !== null,
                     handoff && { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer },
+                    false,
+                    null,
+                    checks,
                   ),
             },
             hooks: {
@@ -2734,12 +2762,14 @@ export function createRunner({
   }
 
   // Checks the PRs of the open watches for a merge in the background, at most once each mergeMs, and ends the
-  // watch of a merged PR. mergeMain does not turn it off. At most one check at a time.
+  // watch of a merged PR. Then it polls the watches with waiting checks. mergeMain does not turn it off. At most one
+  // check at a time.
   function checkMergedPrs(): Promise<void> {
     if (mergeStopped || endingMerged || now() - lastMergedCheckAt < mergeMs) return Promise.resolve();
     lastMergedCheckAt = now();
     endingMerged = endMergedWatches()
       .catch((err) => log(`merged check: ${err}`))
+      .then(() => pollWaitingChecks().catch((err) => log(`merged check of waiting checks: ${err}`)))
       .finally(() => (endingMerged = undefined));
     return endingMerged;
   }
@@ -2818,6 +2848,64 @@ export function createRunner({
     return null;
   }
 
+  // The watches with a PR and waiting checks (ADR 0024). A failure for one watch logs, and the next check tries again.
+  async function pollWaitingChecks(): Promise<void> {
+    if (mergeStopped) return;
+    const items = await client.checks.waiting();
+    const ids = new Set(items.map((w) => w.watchId));
+    for (const id of waitingLines.keys()) if (!ids.has(id)) waitingLines.delete(id);
+    for (const w of items) {
+      if (mergeStopped) return;
+      let line: string | null;
+      try {
+        line = await pollWaiting(w);
+      } catch (err) {
+        line = `merged check watch ${w.watchId}: ${err}`;
+      }
+      if (line && waitingLines.get(w.watchId) !== line) log(line);
+      if (line) waitingLines.set(w.watchId, line);
+      else waitingLines.delete(w.watchId);
+    }
+  }
+
+  // The line to log for a watch with waiting checks, else null. Only a release of Watch Tower runs a check, so a PR
+  // in another repo drops them, with no call to GitHub. The open watches are the job of endMergedWatch. For a done
+  // watch with no known merge: a closed PR drops its checks, and a merge into the base of its repo, also through the
+  // chain of a stacked PR, sets prMergedAt, so that the next release starts them. The watch stays done. An open PR
+  // gets nothing, and no retarget. The base of the target repo is prBase. A PR of another repo (the repo of Watch
+  // Tower, when the runner targets a product repo) merges into the default branch of its repo, and its chain is in
+  // its repo.
+  async function pollWaiting({ watchId, prUrl, doneAt, prMergedAt }: WaitingChecks): Promise<string | null> {
+    if (!prUrl) return null;
+    const name = `watch ${watchId}`;
+    if (repos?.watchtower && prRepo(prUrl) !== repos.watchtower) return drop(watchId, prUrl, "other-repo", name);
+    if (!doneAt || prMergedAt) return null;
+    const pr = await github.prState({ cwd: worktrees.root, url: prUrl });
+    if (pr.state === "CLOSED") return drop(watchId, prUrl, "closed", name);
+    if (pr.state !== "MERGED") return null;
+    let mergedAt = pr.mergedAt;
+    const repo = prRepo(prUrl);
+    const at =
+      repos?.target && repo && repo !== repos.target ? { base: await github.defaultBranch({ cwd: worktrees.root, repo }), repo } : { base: prBase };
+    if (pr.base !== at.base) {
+      const chain = await landing(pr.base, { url: prUrl, mergedAt: pr.mergedAt }, at);
+      if (!chain.landed) return chain.line && `merged check ${name}: ${prUrl} merged into ${pr.base}, but its release checks wait: ${chain.line}`;
+      mergedAt = chain.mergedAt;
+    }
+    await client.watches.merged(watchId, { prUrl, mergedAt });
+    log(`merged check ${name}: ${prUrl} of the done watch merged, so a release after the merge starts its release checks`);
+    return null;
+  }
+
+  // Drops the waiting checks of the watch for the reason, with one line for the checks that the API dropped.
+  async function drop(watchId: string, prUrl: string, reason: "closed" | "other-repo", name: string): Promise<null> {
+    const dropped = await client.watches.dropChecks(watchId, { prUrl, reason });
+    const why = reason === "closed" ? "closed without a merge" : "is in another repo than Watch Tower";
+    const n = dropped.length;
+    if (n > 0) log(`merged check ${name}: ${prUrl} ${why}, so the runner dropped ${n} waiting release ${n === 1 ? "check" : "checks"}`);
+    return null;
+  }
+
   // Sets the base of an open stacked PR to prBase, after its base PR landed. The merge queue of queueMerges
   // then applies. The line of a failure, else null: the next check tries again.
   async function retarget(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
@@ -2834,24 +2922,25 @@ export function createRunner({
     return null;
   }
 
-  // Follows the chain of base PRs from the branch until a PR merged into prBase. landed: the merge time of
-  // that PR. Else a line for the log, or null while a base PR is open: a later check looks again. The walk
+  // Follows the chain of base PRs from the branch until a PR merged into the base: prBase, or at.base for the
+  // branches of at.repo. landed: the merge time of that PR. Else a line for the log, or null while a base PR is open: a later check looks again. The walk
   // stops after MAX_BASE_LEVELS levels, or at a branch that it saw before, so that a cycle of bases cannot loop.
   // child is the PR that merged into the branch, null for an open PR. A base PR carries the code of the child
   // only when the child merged at or before the base PR merged.
   async function landing(
     branch: string,
     child: { url: string; mergedAt: string } | null,
+    at: { base: string; repo?: string } = { base: prBase },
   ): Promise<{ landed: true; mergedAt: string } | { landed: false; line: string | null }> {
     const seen = new Set<string>();
     for (let level = 0; level < MAX_BASE_LEVELS; level++) {
       if (seen.has(branch)) return { landed: false, line: `the chain of base PRs comes back to ${branch}` };
       seen.add(branch);
-      const step = carrier(branch, child, await github.branchPrs({ cwd: worktrees.root, branch }));
+      const step = carrier(branch, child, await github.branchPrs({ cwd: worktrees.root, branch, repo: at.repo }), at.base);
       if (!step.pr) return { landed: false, line: step.line };
       const pr = step.pr;
       child = { url: pr.url, mergedAt: pr.mergedAt };
-      if (pr.base === prBase) return { landed: true, mergedAt: pr.mergedAt };
+      if (pr.base === at.base) return { landed: true, mergedAt: pr.mergedAt };
       branch = pr.base;
     }
     return { landed: false, line: `the chain of base PRs has more than ${MAX_BASE_LEVELS} levels` };
@@ -2867,6 +2956,7 @@ export function createRunner({
     branch: string,
     child: { url: string; mergedAt: string } | null,
     prs: Array<PrState & { url: string; base: string }>,
+    base: string,
   ): { pr: { url: string; mergedAt: string; base: string }; line?: never } | { pr?: never; line: string | null } {
     const merged = prs.flatMap((pr) => (pr.state === "MERGED" ? [{ url: pr.url, mergedAt: pr.mergedAt, base: pr.base }] : []));
     const newestMerged = merged[0];
@@ -2882,7 +2972,7 @@ export function createRunner({
       if (open) return { line: null };
       if (newestMerged) {
         return {
-          line: `${child.url} merged into ${branch} after the PR of ${branch} merged into ${newestMerged.base}, so its code is not on ${prBase}`,
+          line: `${child.url} merged into ${branch} after the PR of ${branch} merged into ${newestMerged.base}, so its code is not on ${base}`,
         };
       }
     } else {

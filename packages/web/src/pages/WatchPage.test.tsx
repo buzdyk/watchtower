@@ -4583,4 +4583,20 @@ describe("watch checks", () => {
     expect(await panel().findByText("passed")).toBeInTheDocument();
     expect(panel().getByText("The check passed on the live stack.")).toBeInTheDocument();
   });
+
+  it("shows why a check was dropped, and the reason of an older dropped check with none (WT-656)", async () => {
+    const user = userEvent.setup();
+    checks(async () => [
+      check({ id: "c1", status: "dropped", resultBody: "The PR of the watch closed without a merge, so no release brings it.", doneAt: "2026-10-21T10:00:00.000Z" }),
+      check({ id: "c2", title: "Older", status: "dropped", doneAt: "2026-10-21T10:00:00.000Z" }),
+    ]);
+    await user.click(await screen.findByRole("tab", { name: "Checks" }));
+    const [closed, older] = panel().getAllByRole("article");
+    expect(closed).toHaveTextContent("No release runs the check.");
+    expect(within(closed!).getByRole("region", { name: "Reason" })).toHaveTextContent(
+      "Why the check was droppedThe PR of the watch closed without a merge, so no release brings it.",
+    );
+    expect(within(closed!).queryByRole("region", { name: "Result" })).not.toBeInTheDocument();
+    expect(within(older!).getByRole("region", { name: "Reason" })).toHaveTextContent("The watch closed with no PR, so no release brings it.");
+  });
 });

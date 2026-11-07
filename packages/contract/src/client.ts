@@ -247,6 +247,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
       asks: (watchId: string) => call("GET", `/watches/${id(watchId)}/asks`, z.array(s.Ask)),
       // The checks that the runs of the watch recorded, and the checks of its check run. Oldest first.
       checks: (watchId: string) => call("GET", `/watches/${id(watchId)}/checks`, z.array(s.Check)),
+      // The runner drops the waiting checks of the watch, and gets the checks that became dropped. When prUrl is not
+      // the PR of the watch, or the reason is closed and the watch is open, the call writes nothing and returns [].
+      dropChecks: (watchId: string, input: s.DropChecks) =>
+        call("POST", `/watches/${id(watchId)}/checks/drop`, z.array(s.Check), input),
       // Newest first.
       replyRounds: (watchId: string) =>
         call("GET", `/watches/${id(watchId)}/reply-rounds`, z.array(s.ReplyRound)),
@@ -262,6 +266,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     checks: {
       // A waiting release check on the watch of the run (ADR 0024).
       record: (input: s.RecordCheck) => call("POST", "/checks", s.Check, input),
+      // One item for each watch with a PR and at least one waiting check, for the merged-PR poll of the runner.
+      waiting: () => call("GET", "/checks/waiting", z.array(s.WaitingChecks)),
       // The result of the check run. 409 for a check that is not running or not of the run.
       result: (checkId: string, input: s.RecordCheckResult) =>
         call("POST", `/checks/${id(checkId)}/result`, s.Check, input),

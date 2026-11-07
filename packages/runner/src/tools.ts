@@ -53,6 +53,9 @@ export type ToolContext = {
   mask?: (text: string) => string;
   // The kind of the run. A chat and a check run get no record_check, and a check run gets only its own tools (ADR 0024).
   kind?: RunKind | null;
+  // False when the target repo of the runner is not the repo of Watch Tower, or the runner cannot read it: the run
+  // gets no record_check, as only a release of Watch Tower runs a check (ADR 0024).
+  checks?: boolean;
 };
 
 export type Toolset = {
@@ -131,6 +134,7 @@ export function createToolset({
   scoping,
   mask,
   kind = null,
+  checks = true,
 }: ToolContext): Toolset {
   let asked = false;
 
@@ -210,12 +214,13 @@ export function createToolset({
   const tools: SdkMcpToolDefinition<any>[] = questionTools();
   if (!issue && readsLinear) tools.push(suggestIssues);
   tools.push(recordExtraction, recordAsk);
-  // A check that needs the change on main and live. A chat leads no PR (ADR 0024).
-  if (kind !== "chat") {
+  // A check that needs the change on main and live. A chat leads no PR, and only a run in the repo of Watch Tower
+  // records one (ADR 0024).
+  if (kind !== "chat" && checks) {
     tools.push(
       tool(
         RECORD_CHECK,
-        "Record a release check: a check that you can do only after the PR of this watch is on main and live. Give a short title, and in the body what to check and what shows that it passed. The first release of Watch Tower that brings the PR, or that starts after its merge, runs it, and only reads. Only a release of Watch Tower runs a check: a check of a PR in another repo waits in the Checks tab. The run goes on.",
+        "Record a release check: a check that you can do only after the PR of this watch is on main and live. Give a short title, and in the body what to check and what shows that it passed. The first release of Watch Tower that brings the PR, or that starts after its merge, runs it, and only reads. The run goes on.",
         checkShape,
         (args, extra) =>
           call(RecordCheck, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {

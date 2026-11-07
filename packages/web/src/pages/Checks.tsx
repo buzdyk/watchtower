@@ -21,13 +21,16 @@ export function CheckList({ checks, watchId }: { checks: Check[]; watchId: strin
 
 // What each status tells the user.
 const STATUS_TEXT: Record<Check["status"], string> = {
-  waiting: "Waits for a release of Watch Tower that brings the PR of the watch, or that starts after its merge. A release of Watch Tower does not run a check of a PR in another repo.",
+  waiting: "Waits for a release of Watch Tower that brings the PR of the watch, or that starts after its merge.",
   running: "A check run of a release does it now.",
   passed: "The check passed on the live stack.",
   failed: "The check failed. Its extraction is on the watch of the check run.",
   "needs-user": "Only you can do the check. Its ask is on the watch of the check run.",
-  dropped: "The watch closed with no PR, so no release runs the check.",
+  dropped: "No release runs the check.",
 };
+
+// The reason of a check that the api dropped before it stored one: the watch closed with no PR.
+const NO_PR = "The watch closed with no PR, so no release brings it.";
 
 function CheckCard({ check, other }: { check: Check; other: boolean }) {
   const id = useId();
@@ -47,7 +50,12 @@ function CheckCard({ check, other }: { check: Check; other: boolean }) {
       </h2>
       <p className="state">{STATUS_TEXT[check.status]}</p>
       <Markdown text={check.body} />
-      {check.resultBody && (
+      {check.status === "dropped" ? (
+        <section aria-label="Reason">
+          <h3>Why the check was dropped</h3>
+          <Markdown text={check.resultBody ?? NO_PR} />
+        </section>
+      ) : check.resultBody && (
         <section aria-label="Result">
           <h3>What the check run saw</h3>
           <Markdown text={check.resultBody} />

@@ -45,9 +45,12 @@ export type GitHubPort = {
   // The state of the PR, when it merged, and its base branch (baseRefName). mergedAt is null while the PR is
   // not merged.
   prState: (input: { cwd: string; url: string }) => Promise<PrState & { base: string }>;
-  // The PRs whose head is the branch in this repo, in any state, the newest first. Empty when the branch never had a
-  // PR. A branch can have more than one PR: a new PR can open from it after its first PR merged.
-  branchPrs: (input: { cwd: string; branch: string }) => Promise<Array<PrState & { url: string; base: string }>>;
+  // The PRs whose head is the branch in the repo (owner/repo, else the repo of cwd), in any state, the newest first.
+  // Empty when the branch never had a PR. A branch can have more than one PR: a new PR can open from it after its
+  // first PR merged.
+  branchPrs: (input: { cwd: string; branch: string; repo?: string }) => Promise<Array<PrState & { url: string; base: string }>>;
+  // The default branch of the repo (owner/repo).
+  defaultBranch: (input: { cwd: string; repo: string }) => Promise<string>;
   // Sets the base branch of the PR.
   retargetPr: (input: { cwd: string; url: string; base: string }) => Promise<void>;
   // The head commit of the PR on GitHub (headRefOid), and the state of the PR.
@@ -222,15 +225,17 @@ export function createGitHub({
 }: { env?: NodeJS.ProcessEnv; exec?: ExecFn; now?: () => number } = {}): GitHubPort {
   // The default branch of each repo, and the time of its read. The merge check reads each PR each minute, and the
   // default branch almost never changes: one read each hour keeps the REST calls of the token low. A failed merge
-  // clears the entry of its repo, so the next check reads the default branch again.
+  // clears the entry of its repo, so the next check reads the default branch again. The key is the repo in lower case:
+  // GitHub ignores the case of owner/repo.
   const defaultBranches = new Map<string, { branch: string; at: number }>();
 
   async function defaultBranch(repo: string, cwd: string): Promise<string> {
-    const cached = defaultBranches.get(repo);
+    const key = repo.toLowerCase();
+    const cached = defaultBranches.get(key);
     if (cached && now() - cached.at < DEFAULT_BRANCH_TTL_MS) return cached.branch;
     const branch = (await run("gh", ["api", `repos/${repo}`, "--jq", ".default_branch"], cwd)).trim();
     if (!branch) throw new Error(`gh api gave no default branch for ${repo}`);
-    defaultBranches.set(repo, { branch, at: now() });
+    defaultBranches.set(key, { branch, at: now() });
     return branch;
   }
 
@@ -379,7 +384,7 @@ export function createGitHub({
       return parsePr(JSON.parse(out) as GhPr, url, "gh pr view");
     },
 
-    async branchPrs({ cwd, branch }) {
+    async branchPrs({ cwd, branch, repo }) {
       // gh pr list gives the newest PR first. --head matches only the name of the branch, so a PR from a fork with
       // the same branch name is in the list too: it does not carry the code of this branch.
       const out = await run(
@@ -395,6 +400,7 @@ export function createGitHub({
           String(BRANCH_PRS_LIMIT),
           "--json",
           "url,state,mergedAt,baseRefName,isCrossRepository",
+          ...(repo ? ["--repo", repo] : []),
         ],
         cwd,
       );
@@ -407,6 +413,8 @@ export function createGitHub({
           return { ...parsePr(pr, pr.url, "gh pr list"), url: pr.url };
         });
     },
+
+    defaultBranch: ({ cwd, repo }) => defaultBranch(repo, cwd),
 
     async retargetPr({ cwd, url, base }) {
       await run("gh", ["pr", "edit", url, "--base", base], cwd);
@@ -519,7 +527,7 @@ export function createGitHub({
         await exec("gh", ["pr", "merge", url, "--merge", "--match-head-commit", headSha], { cwd, env });
       } catch (err) {
         // A base that is no longer the default branch can fail the merge: the next check reads the default branch again.
-        for (const repo of defaultBranches.keys()) if (url.startsWith(`https://github.com/${repo}/pull/`)) defaultBranches.delete(repo);
+        for (const repo of defaultBranches.keys()) if (url.toLowerCase().startsWith(`https://github.com/${repo}/pull/`)) defaultBranches.delete(repo);
         const stderr = (err as { stderr?: string }).stderr?.trim();
         const text = stderr || (err instanceof Error ? err.message : String(err));
         if (HEAD_MOVED.test(text)) throw new HeadMovedError(`the head of ${url} is not ${headSha}: ${text}`);
