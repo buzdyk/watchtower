@@ -11,7 +11,8 @@
 #   vm/<path>      the files of the VM. "test -f", "test -x" and the "sh -c" file probe look here.
 #   groups         the groups of the VM user.
 #   active/<unit>  the systemd units that run.
-#   github/<name>  the registrations on GitHub. They stay when the VM goes.
+#   github/<name>  the registrations on GitHub. They stay when the VM goes. Delete one to mark
+#                  the registration as deleted by GitHub, with .runner still in the VM.
 # The stub launchctl keeps the loaded LaunchDaemons in $STATE/loaded/<label>.
 # The stub sudo writes "sudo <command>" to $STATE/calls and runs the command, but not chown.
 set -u
@@ -68,12 +69,16 @@ ssh)
       case "$*" in
       "sudo ./bin/installdependencies.sh")
         if [ -e "$s/depsfail" ]; then rm "$s/depsfail"; echo "installdependencies fails" >&2; exit 1; fi ;;
-      "./config.sh --unattended"*)
+      "./config.sh --unattended"*) # Like the real one: it fails when the VM has a local registration.
         all="$*"; name=${all##*--name }; mkdir -p "$s/github"
+        if [ -e "$d/.runner" ]; then
+          echo "Cannot configure the runner because it is already configured" >&2; exit 1
+        fi
         if [ -e "$s/github/$name" ] && [[ " $* " != *" --replace "* ]]; then
           echo "A runner exists with the same name" >&2; exit 1
         fi
-        touch "$s/github/$name"; echo "$name" >"$d/.runner" ;;
+        touch "$s/github/$name" "$d/.credentials" "$d/.credentials_rsaparams"; echo "$name" >"$d/.runner" ;;
+      "rm -f "*) (cd "$d" && "$@") ;;
       "./config.sh remove"*) rm -f "$s/github/$(cat "$d/.runner")" "$d/.runner" ;;
       "sudo ./svc.sh install"*) echo actions.runner.svc >"$d/.service" ;;
       "sudo ./svc.sh uninstall") rm -f "$d/.service" ;;
@@ -220,9 +225,34 @@ check "setup, cleanup: a changed unit file is written again and systemd reloads 
   '[ $rc -eq 0 ] && grep -qx "ExecStart=/usr/bin/docker system prune -af --filter until=168h" "$unit" &&
    in_order "sudo systemctl daemon-reload" "sudo systemctl enable --now docker-prune.timer"'
 
+# GitHub deleted the registration (14 days offline). The VM keeps .runner and .credentials*.
+rd="$STATE/vm/opt/actions-runner"
+rm "$STATE/github/mini"
+check "setup, before the run again: .runner and .credentials* in the VM, no registration on GitHub" \
+  '[ -f "$rd/.runner" ] && [ -f "$rd/.credentials" ] && [ -f "$rd/.credentials_rsaparams" ] && [ ! -e "$STATE/github/mini" ] &&
+   [ -e "$STATE/active/actions.runner.svc" ]'
+# The stub config.sh fails when .runner is still in the VM, like the real one.
 run setup tok3
-check "setup, local registration and a token: says that the token is not used" \
-  '[ $rc -eq 0 ] && [[ $out == *"local registration of the runner: the token is not used"* ]] && ! called "config.sh"'
+check "setup, local registration and a token: exits 0 and registers again" \
+  '[ $rc -eq 0 ] && [[ $out == *"do  register the runner mini again"* ]]'
+check "setup, local registration and a token: stops the service, deletes the three files, then config.sh" \
+  'in_order "sudo ./svc.sh stop" "rm -f .runner .credentials .credentials_rsaparams" "./config.sh --unattended"'
+check "setup, local registration and a token: config.sh gets --replace and the new token" \
+  'called "./config.sh --unattended --replace --url https://github.com/buzdyk/watchtower --token tok3 --labels self-hosted,linux,arm64 --name mini"'
+check "setup, local registration and a token: the registration is on GitHub and the service runs" \
+  '[ -e "$STATE/github/mini" ] && [ -e "$STATE/active/actions.runner.svc" ] && in_order "./config.sh --unattended" "sudo ./svc.sh start"'
+check "setup, local registration and a token: no download" '! called "sudo install" && ! called "installdependencies"'
+run setup
+check "setup, second run with no token after the registration again: changes nothing" \
+  '[ $rc -eq 0 ] && ! grep -q "^do" <<<"$out" && ! called "config.sh"'
+check "setup, local registration and no token: says ok, no config.sh" \
+  '[[ $out == *"ok  the VM has a local registration of the runner"* ]]'
+
+# A local registration and a token, with the service stopped: no stop, then the service starts.
+rm "$STATE/active/actions.runner.svc"
+run setup tok4
+check "setup, local registration, a token and the service stopped: does not stop it, registers, starts it" \
+  '[ $rc -eq 0 ] && ! called "svc.sh stop" && in_order "rm -f .runner" "--token tok4" "sudo ./svc.sh start"'
 
 # The VM is lost: the profile runs again with an empty VM. GitHub keeps the registration.
 rm -rf "$STATE/vm" "$STATE/active" "$STATE/groups"

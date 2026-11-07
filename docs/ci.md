@@ -86,8 +86,11 @@ directory with the name `none`.
 The script does each step only when its result is not there. Each step prints a line that
 starts with `ok` (no change) or `do` (a change). A second run changes nothing. A VM with a local
 registration (the file `.runner`) needs no token: `scripts/ci-runner/setup` with no argument
-starts the profile and makes sure that the service runs. When the VM is lost, run the script
-again with a new token. `config.sh --replace` replaces the old registration with the same name.
+starts the profile and makes sure that the service runs. A token always registers the runner
+again. When the VM has a local registration, the script stops the service, deletes `.runner`,
+`.credentials` and `.credentials_rsaparams`, registers the runner, and starts the service again.
+When the VM is lost, run the script again with a new token. `config.sh --replace` replaces the
+old registration with the same name.
 The resources are variables at the start of the script.
 
 To remove the runner, get a removal token: on Settings > Actions > Runners, open the runner and
@@ -95,6 +98,24 @@ select Remove. Run `scripts/ci-runner/remove <removal-token>`. It starts the pro
 does not run, stops the service, removes the registration and the LaunchDaemon, and deletes the
 profile `ci` with its container data. When no profile exists, the script cannot remove the
 registration: a line that starts with `you` tells you to remove the runner on the page by hand.
+
+### The runner registration was deleted
+
+GitHub deletes a self-hosted runner that does not connect for 14 days. The runner then stays
+offline, the jobs stay in the queue, and the log of the service in the VM
+(`journalctl -u 'actions.runner.*'`) shows:
+
+```
+The runner registration has been deleted from the server, please re-configure.
+```
+
+To recover:
+
+1. Get a new registration token (step 1 of the setup).
+2. Run `scripts/ci-runner/setup <registration-token>`. The script prints
+   `do  register the runner <name> again`, deletes the old local registration, registers the
+   runner with the same name and starts the service.
+3. Check: the runner is Idle on Settings > Actions > Runners.
 
 ### The manual steps
 

@@ -13,8 +13,11 @@
 #      profile then comes back with these resources and no mounts. This step uses sudo.
 #   3. The runner in the VM, in $RUNNER_DIR: download of the pinned version with a SHA-256 check,
 #      registration with config.sh, the VM user in the group docker, the systemd service.
-#      A VM with a local registration (the file .runner) does not register again and needs no
-#      token. config.sh --replace replaces a registration with the same name on GitHub.
+#      A VM with a local registration (the file .runner) needs no token. A token always
+#      registers the runner again: setup stops the service, deletes .runner, .credentials and
+#      .credentials_rsaparams, and runs config.sh. Use it when the runner logs "The runner
+#      registration has been deleted from the server" (GitHub deletes a runner that is offline
+#      for 14 days). config.sh --replace replaces a registration with the same name on GitHub.
 #   4. A weekly systemd timer in the VM: docker system prune -af --filter until=168h.
 # Each step prints a line that starts with "ok" (no change) or "do" (a change).
 # No mounts: the VM cannot read or write the files of the Mac.
@@ -136,12 +139,10 @@ fi
 # installdependencies.sh of $RUNNER_VERSION all passed.
 vm_user=$(vm id -un)
 installed="$RUNNER_DIR/.setup-installed-$RUNNER_VERSION"
-if vm_has "$RUNNER_DIR/.runner"; then
-  if [ -n "$token" ]; then
-    say ok "the VM has a local registration of the runner: the token is not used"
-  else
-    say ok "the VM has a local registration of the runner"
-  fi
+registered=0
+if vm_has "$RUNNER_DIR/.runner"; then registered=1; fi
+if [ "$registered" = 1 ] && [ -z "$token" ]; then
+  say ok "the VM has a local registration of the runner"
 else
   [ -n "$token" ] || die "no token, and no runner in the profile $PROFILE. Get a token on $TOKEN_PAGE"
   if vm_has "$installed"; then
@@ -155,8 +156,20 @@ else
     in_runner sudo ./bin/installdependencies.sh
     vm touch "$installed"
   fi
-  # --replace: after the loss of the VM, GitHub keeps the registration with this name.
-  say do "register the runner $RUNNER_NAME"
+  if [ "$registered" = 1 ]; then
+    # A token with a local registration: GitHub can have deleted the registration (after 14 days
+    # offline). config.sh does not configure over a local registration: stop the service and
+    # delete the local registration first. The service step below starts the service again.
+    say do "register the runner $RUNNER_NAME again"
+    if vm_has "$RUNNER_DIR/.service" && vm systemctl is-active --quiet "$(vm cat "$RUNNER_DIR/.service")"; then
+      in_runner sudo ./svc.sh stop
+    fi
+    in_runner rm -f .runner .credentials .credentials_rsaparams
+  else
+    say do "register the runner $RUNNER_NAME"
+  fi
+  # --replace: after the loss of the VM, or with a local registration that GitHub still has,
+  # GitHub keeps the registration with this name.
   in_runner ./config.sh --unattended --replace --url "$REPO_URL" --token "$token" \
     --labels "$RUNNER_LABELS" --name "$RUNNER_NAME"
 fi
