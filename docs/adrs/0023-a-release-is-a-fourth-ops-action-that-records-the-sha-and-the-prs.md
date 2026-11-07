@@ -84,7 +84,8 @@ The PRs of a release are the merge commits `Merge pull request #N from …` in
 `git log --first-parent <previous SHA>..HEAD`. Each PR has its number, its title and its URL, and
 the issue of the watch that has its PR URL. When the previous SHA is null, the release has no PRs.
 When the supervisor cannot read the release of the run or the git log, the release has no PRs and
-the report has the PR list error (`prsError`). An empty PR list with no error means that no PR merged.
+the report has the PR list error (`prsError`). A release with a report, a previous SHA, no PRs and no
+error has no merged PR.
 The supervisor reports the release to the api once, at `op_finish`, before it ends the run. A turn
 that ends without `op_finish` also reports the release once, as `failed`. When the report fails, the
 run does not end `done`. When the run of a release ends `failed` with no report, the api sets the
