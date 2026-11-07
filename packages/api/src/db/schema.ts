@@ -621,9 +621,11 @@ export const searches = pgTable(
     queries: jsonb("queries").$type<string[]>().notNull(),
     fetched: jsonb("fetched").$type<string[]>().notNull(),
     error: text("error"),
+    // The agent tool call that made the row.
+    toolCallId: text("tool_call_id"),
     createdAt: timestamptz("created_at").notNull(),
   },
-  (t) => [index("searches_watch_idx").on(t.watchId)],
+  (t) => [index("searches_watch_idx").on(t.watchId), uniqueIndex("searches_tool_call_idx").on(t.toolCallId)],
 );
 
 // An issue list that the agent of a watch without an issue sent with suggest_issues.

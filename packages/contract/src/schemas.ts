@@ -550,7 +550,11 @@ const SearchFields = z.object({
 
 // The body of POST /searches. The API finds the watch from the run. A key that is not in the schema gets 400, so
 // no text of a page goes into the store under another key.
-export const RecordSearch = SearchFields.strict()
+export const RecordSearch = SearchFields.extend({
+  // As in CreateQuestion.
+  toolCallId: z.string().min(1).optional(),
+})
+  .strict()
   .refine((s) => s.sources.every((source) => s.fetched.includes(source.url)), {
     message: "each source url is in fetched",
     path: ["sources"],

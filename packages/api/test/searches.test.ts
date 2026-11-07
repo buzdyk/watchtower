@@ -55,6 +55,7 @@ describe("searches", () => {
 
   it.each([
     ["an empty question", { question: "" }],
+    ["an empty tool call ID", { toolCallId: "" }],
     ["a question over 500", { question: "q".repeat(501) }],
     ["a summary over 1,000", { summary: "s".repeat(1_001) }],
     ["11 sources", { sources: Array(11).fill(done.sources[0]) }],
@@ -104,6 +105,34 @@ describe("searches", () => {
   it("returns 404 for an unknown run", async () => {
     const { call } = await running();
     expect(await call("POST", "/searches", { runId: "missing", ...done })).toEqual({ status: 404, body: { error: "run not found" } });
+  });
+
+  it("returns the stored search for a tool call ID it has, and makes no second row", async () => {
+    const { client, call, run } = await running();
+    const input = { runId: run.id, ...done, toolCallId: "toolu_1" };
+    const first = await call("POST", "/searches", input);
+    expect(first.status).toBe(201);
+    expect(first.body).not.toHaveProperty("toolCallId");
+    const again = await call("POST", "/searches", { ...input, question: "Other" });
+    expect(again).toEqual({ status: 200, body: first.body });
+    const { searches } = await client.watches.get(run.watchId);
+    expect(searches).toEqual([first.body]);
+    expect(searches[0]).not.toHaveProperty("toolCallId");
+  });
+
+  it("returns the stored search for a tool call ID it has, also when the run ended now", async () => {
+    const { client, call, run } = await running();
+    const input = { runId: run.id, ...done, toolCallId: "toolu_1" };
+    const first = await call("POST", "/searches", input);
+    await client.runs.update(run.id, { status: "done" });
+    expect(await call("POST", "/searches", input)).toEqual({ status: 200, body: first.body });
+  });
+
+  it("stores a second search for another tool call ID", async () => {
+    const { client, call, run } = await running();
+    expect((await call("POST", "/searches", { runId: run.id, ...done, toolCallId: "toolu_1" })).status).toBe(201);
+    expect((await call("POST", "/searches", { runId: run.id, ...done, toolCallId: "toolu_2" })).status).toBe(201);
+    expect((await client.watches.get(run.watchId)).searches).toHaveLength(2);
   });
 
   it.each(["done", "failed"] as const)("returns 409 for a run that is %s, and stores nothing", async (status) => {
