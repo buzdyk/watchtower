@@ -368,6 +368,18 @@ describe("the supervisor", () => {
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.not.stringContaining("could not record") }));
     });
 
+    it("counts a 409 on the report for a run that ended as a failure: the summary has the line", async () => {
+      const s = await setup([releaseTurn("done", "Released.")]);
+      s.fake.releases.finish.mockRejectedValueOnce(new ApiRequestError(409, { error: "the run is failed" }));
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+      await tickAndWait(s.supervisor);
+      expect(s.log).toHaveBeenCalledWith(expect.stringContaining("ops run ops1: the supervisor cannot report the release:"));
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith(
+        "ops1",
+        expect.objectContaining({ status: "done", summary: expect.stringContaining("The supervisor could not record the release: the run is failed.") }),
+      );
+    });
+
     it("ends the run when the report of the release fails, with the failure in the log and in the summary", async () => {
       const s = await setup([releaseTurn("done", "Released.")]);
       s.fake.releases.finish.mockRejectedValueOnce(new ApiRequestError(400, { error: "sha: Required" }));

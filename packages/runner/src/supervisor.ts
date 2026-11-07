@@ -452,14 +452,16 @@ export function createSupervisor({
   }
 
   // PUT /runs/:id/release. A failed report does not hold the end of the run: it gives the line for the summary, and
-  // the log has it. A 409 is no failure: the release ended already, for example after a retry of a write that landed.
+  // the log has it. The api answers 409 for two causes. "the release is …": the release has its report already, for
+  // example from the supervisor before a restart. That 409 is no failure. "the run is …": the run ended already, and
+  // the report did not go out. That 409 is a failure.
   async function reportRelease(runId: string, release: PutRelease): Promise<string | null> {
     try {
       const done = await client.releases.finish(runId, release);
       log(`ops run ${runId}: release ${done.status} at ${done.sha}, ${done.prs.length} PRs`);
       return null;
     } catch (err) {
-      if (err instanceof ApiRequestError && err.status === 409) {
+      if (err instanceof ApiRequestError && err.status === 409 && err.message.startsWith("the release is ")) {
         log(`ops run ${runId}: the release has its report already`);
         return null;
       }
