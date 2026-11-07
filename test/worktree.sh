@@ -528,9 +528,14 @@ check "a fetch that fails with no message: a WARN with no parentheses" \
 out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH=output mw NAME=fetch-output 2>&1); rc=$?
 check "a fetch that succeeds with output: the output, raw, and no WARN" \
   '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/fetch-output" ] && printf "%s\n" "$out" | grep -qx "remote: fetch note" && [[ $out != *WARN* ]]'
-out=$(TMPDIR="$tmp/none" mw NAME=tmpdir 2>&1); rc=$?
-check "no TMPDIR: the fetch is best effort, exit 0 and the worktree" \
-  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/tmpdir" ]'
+rm -f "$tmp/fetches"
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" TMPDIR="$tmp/none" mw NAME=tmpdir 2>&1); rc=$?
+check "no TMPDIR: one git fetch, exit 0 and the worktree" \
+  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/tmpdir" ] && [ "$(cat "$tmp/fetches" 2>/dev/null)" = fetch ]'
+rm -f "$tmp/fetches"
+out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH=fail TMPDIR="$tmp/none" mw NAME=tmpdir-fail 2>&1); rc=$?
+check "no TMPDIR, a fetch that fails: exit 0, the worktree, a WARN with no parentheses" \
+  '[ $rc -eq 0 ] && [ -d "$repo/.worktrees/tmpdir-fail" ] && [[ $out == *"WARN: git fetch origin failed; the script uses the refs that it has."* ]]'
 
 # WORKTREE_SKIP_FETCH=1: the caller fetched. The script runs no fetch.
 out=$(PATH="$tmp/gitbin:$PATH" GIT_STUB_FETCH_LOG="$tmp/fetches" GIT_STUB_HANG_FETCH=1 WORKTREE_SKIP_FETCH=1 mw NAME=nofetch 2>&1); rc=$?
