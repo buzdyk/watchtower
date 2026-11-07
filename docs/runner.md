@@ -133,17 +133,17 @@ The token of the runner needs read access to Actions and Commit statuses, and wr
 
 ## The publish check
 
-Once each minute, the runner publishes each `done` release that has no `publishedAt` (`packages/runner/src/publish-check.ts`, [ADR 0026](adrs/0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md)). It reads `GET /releases?unpublished=1` and publishes each release, oldest first. It runs `gh` in the checkout of the runner cli, not in `WATCHTOWER_REPO`, with the `GH_TOKEN` of the runner. It writes Linear with the `LINEAR_TOKEN` of the runner. It reports each step with `PUT /releases/:id/publish`.
+Once each minute, the runner publishes each `done` release that has no `publishedAt` (`packages/runner/src/publish-check.ts`, [ADR 0026](adrs/0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md)). It reads `GET /releases?unpublished=1` and publishes each release, oldest first. It runs `gh` in the checkout of the runner cli, not in `WATCHTOWER_REPO`, with the `GH_TOKEN` of the runner. It writes Linear with the `LINEAR_TOKEN` of the runner. It reports each step with `PUT /releases/:id/publish`. A worktree runner publishes no release: it has its own database, and it logs one line at its start.
 
 - **The GitHub release.** `gh release create release-<N> --target <sha> --title release-<N> --notes <notes>`. The notes have one line for each PR, `#N title (ISSUE-KEY)`, or "No merged PRs.". The check then reports the tag and the URL of the release. A release that has its tag and URL gets no second GitHub release.
 - **A tag that exists.** When the tag `release-<N>` is on the SHA of the release, the check reads its release, or makes one when the tag has none, and goes on. When the tag is on another SHA, the check reports an error and writes no comment. A person removes the cause.
 - **The comments.** Each distinct issue of the PRs that is not in `commentedIssues` gets one comment: "Live in release-<N> (`<short sha>`): <githubUrl>. PRs: #N, …". A PR with no issue gets no comment. When the issue has a comment that starts with `Live in release-<N> (`, the check writes no second comment. The match uses the whole tag: `release-1` does not match `release-12`. After each comment, the check reports the key.
-- **An error.** When `gh` fails, the check reports the error and writes no comment. When a comment fails, the check goes on to the other issues, and then reports the error. An error on one release does not stop the pass. The next pass tries again. `.data/runner.log` has each error line once.
+- **An error.** When `gh` fails, the check reports the error and writes no comment. When a comment fails, the check goes on to the other issues, and then reports the error. An error on one release does not stop the pass. The next pass tries again. `.data/runner.log` has each error line of a release once. A failed read of the releases logs on each pass.
 - **The end.** When each step succeeds, the check reports `done: true`, and the API sets `publishedAt`.
 - **A release with no number.** The check makes no tag `release-null`: it skips the release and sets `publishError`.
 - **The stop.** When the runner stops, the check stops between two steps. The next pass goes on from the steps that the API has.
 
-The token of the runner needs write access to Contents for the GitHub release. A runner with no `GH_TOKEN` cannot make it: the release keeps `publishError` and gets no comment.
+The token of the runner needs write access to Contents for the GitHub release. A runner with no `GH_TOKEN` makes the GitHub release with the token that `gh` finds next: `GITHUB_TOKEN`, or the stored login of `gh`. With no token, the release keeps `publishError` and gets no comment.
 
 ## Dev runs after scoping
 
