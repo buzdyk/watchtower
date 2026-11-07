@@ -188,8 +188,8 @@ status:
 	for p in $$pids; do \
 		echo "runner process: $$p, session $$(ps -o sid= -p "$$p" | tr -d ' '): $$(tr '\0' ' ' <"/proc/$$p/cmdline" 2>/dev/null)"; \
 	done
-	@pid=$$(cat $(SUPERVISOR_PID) 2>/dev/null); pids=$$($(supervisor_pids)); \
-	if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null && pgrep -s "$$pid" -f "cli.ts supervise" >/dev/null; then \
+	@pid=$$($(supervisor_pid_file)); pids=$$($(supervisor_pids)); \
+	if [ -n "$$pid" ]; then \
 		echo "supervisor: $$pid (pid file)"; \
 	elif [ -z "$$pids" ]; then echo "supervisor: not running"; fi; \
 	for p in $$pids; do \
@@ -325,8 +325,8 @@ endef
 # a supervisor process (supervisor_pids). The supervisor runs make up itself, and that make up must not start a
 # second one.
 define start_supervisor_once
-pid=$$(cat $(SUPERVISOR_PID) 2>/dev/null); \
-if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null && pgrep -s "$$pid" -f "cli.ts supervise" >/dev/null; then \
+pid=$$($(supervisor_pid_file)); \
+if [ -n "$$pid" ]; then \
 	echo "supervisor: $$pid runs, not restarted. Use make supervisor to restart it."; \
 elif [ -n "$$($(supervisor_pids))" ]; then \
 	echo "supervisor: runs outside the pid file, not restarted. Use make supervisor to restart it."; \
@@ -347,8 +347,7 @@ endef
 # process of each other tree. The supervisor waits for its ops command before it exits. After
 # SUPERVISOR_STOP_TIMEOUT, SIGKILL goes to each process that is left.
 define stop_supervisor
-pid=$$(cat $(SUPERVISOR_PID) 2>/dev/null); sid=""; \
-if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null && pgrep -s "$$pid" -f "cli.ts supervise" >/dev/null; then sid=$$pid; fi; \
+sid=$$($(supervisor_pid_file)); \
 found=" $$($(supervisor_pids) | tr '\n' ' ') "; procs=""; tops=""; for p in $$found; do \
 	[ -n "$$sid" ] && [ "$$(ps -o sid= -p "$$p" 2>/dev/null | tr -d ' ')" = "$$sid" ] && continue; \
 	procs="$$procs $$p"; \
@@ -445,6 +444,13 @@ p=$$(cat $(PID) 2>/dev/null); s=$$(sed 's/^.*) //' "/proc/$$p/stat" 2>/dev/null 
 if [ -n "$$p" ] && [ -n "$$s" ] && kill -0 "$$p" 2>/dev/null && \
 	[ $$(( $$(sed -n 's/^btime //p' /proc/stat) + s / $$(getconf CLK_TCK) )) -le $$(( $$(stat -c %Y $(PID) 2>/dev/null || echo 0) + 1 )) ]; then \
 	echo "$$p"; fi
+endef
+
+# The pid of the supervisor pid file, when that process is alive and its session has a "cli.ts supervise"
+# process. Else nothing: after an exit, the system can give the pid to a new process (WT-521).
+define supervisor_pid_file
+p=$$(cat $(SUPERVISOR_PID) 2>/dev/null); \
+if [ -n "$$p" ] && kill -0 "$$p" 2>/dev/null && pgrep -s "$$p" -f "cli.ts supervise" >/dev/null; then echo "$$p"; fi
 endef
 
 # Stop each runner of the checkout (the pid file and runner_pids) and its session. SIGTERM goes to a
