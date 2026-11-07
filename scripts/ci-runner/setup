@@ -150,12 +150,10 @@ else
   # config.sh does not configure over .runner or over .runner_migrated: each one counts here.
   registered=0
   if vm_has "$RUNNER_DIR/.runner" || vm_has "$RUNNER_DIR/.runner_migrated"; then registered=1; fi
-  # A token with a local registration: GitHub can have deleted the registration (after 14 days
-  # offline). config.sh does not configure over a local registration: stop the service and
-  # delete the local registration first. The service step below starts the service again.
-  # The stop comes before the download: the download changes the files of the service. No check
-  # of systemctl is-active: a failed colima ssh then skips the stop. svc.sh stop on a stopped
-  # service exits 0.
+  # config.sh does not configure over a local registration: stop the service, then move the
+  # registration to the backup. The service step below starts the service again. The stop comes
+  # before the download, which changes the files of the service. No is-active check: a failed
+  # colima ssh skips the stop.
   stopped=0
   if [ "$registered" = 1 ] && vm_has "$RUNNER_DIR/.service"; then
     say do "stop the runner service"
