@@ -416,14 +416,17 @@ check "setup, colima version not readable: no change" \
   '! called "colima start" && ! called "colima ssh" && ! called "launchctl bootstrap"'
 # version_line <version>: an ok or do line of $out has the word version or <version>.
 version_line() { grep -E '^(ok|do) ' <<<"$out" | grep -qiF -e version -e "$1"; }
+# first_line: the first ok or do line of $out. The version check runs before step 1, the profile.
+first_line() { grep -E '^(ok|do) ' <<<"$out" | head -1; }
 echo "colima version v0.10.0" >"$STATE/version"
 run setup tok
 check "setup, colima 0.10.0: goes on, with no ok or do line for the version" \
-  '[ $rc -eq 0 ] && called "colima version" && ! version_line 0.10.0'
+  '[ $rc -eq 0 ] && called "colima version" && ! version_line 0.10.0 &&
+   [ "$(first_line)" = "do  make and start the profile ci" ]'
 echo "colima version 1.2.3" >"$STATE/version"
 run setup
 check "setup, colima 1.2.3: goes on, with no ok or do line for the version" \
-  '[ $rc -eq 0 ] && ! version_line 1.2.3'
+  '[ $rc -eq 0 ] && ! version_line 1.2.3 && [ "$(first_line)" = "ok  the profile ci runs" ]'
 
 # The tools of the CI job in the VM.
 reset
@@ -481,7 +484,8 @@ run setup tok
 touch "$STATE/sshflaky"
 run setup tok
 check "setup with a token, colima ssh fails at the tools probe: says that colima ssh fails, with no ok line for the tools" \
-  '[ $rc -ne 0 ] && [[ $out == *"colima ssh --profile ci fails"* ]] && [[ $out != *"ok  the VM has"* ]]'
+  '[ $rc -ne 0 ] && [[ $out == *"colima ssh --profile ci fails"* ]] && [[ $out != *"ok  the VM has"* ]] &&
+   [[ $out == *"ok  no LaunchAgent of an earlier setup"* ]]'
 
 # installdependencies.sh fails one time.
 reset
