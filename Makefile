@@ -178,17 +178,19 @@ logs:
 
 ## The compose services with their health, the runner pid of the pid file, and each runner process of
 ## the checkout with its session. "runner: not running" when there is none. The same for the
-## supervisor.
+## supervisor. The pid file line needs the check of the stop: a start time before the write of the
+## file for the runner, a "cli.ts supervise" process in its session for the supervisor.
 status:
 	@$(COMPOSE) ps $(SERVICES)
-	@pid=$$(cat $(PID) 2>/dev/null); pids=$$($(runner_pids)); \
-	if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then echo "runner: $$pid (pid file)"; \
+	@pid=$$($(runner_pid_file)); pids=$$($(runner_pids)); \
+	if [ -n "$$pid" ]; then echo "runner: $$pid (pid file)"; \
 	elif [ -z "$$pids" ]; then echo "runner: not running"; fi; \
 	for p in $$pids; do \
 		echo "runner process: $$p, session $$(ps -o sid= -p "$$p" | tr -d ' '): $$(tr '\0' ' ' <"/proc/$$p/cmdline" 2>/dev/null)"; \
 	done
 	@pid=$$(cat $(SUPERVISOR_PID) 2>/dev/null); pids=$$($(supervisor_pids)); \
-	if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then echo "supervisor: $$pid (pid file)"; \
+	if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null && pgrep -s "$$pid" -f "cli.ts supervise" >/dev/null; then \
+		echo "supervisor: $$pid (pid file)"; \
 	elif [ -z "$$pids" ]; then echo "supervisor: not running"; fi; \
 	for p in $$pids; do \
 		echo "supervisor process: $$p, session $$(ps -o sid= -p "$$p" | tr -d ' '): $$(tr '\0' ' ' <"/proc/$$p/cmdline" 2>/dev/null)"; \
@@ -435,6 +437,16 @@ for p in $(PROC)/[0-9]*; do \
 done
 endef
 
+# The pid of the runner pid file, when that process is alive and started at or before the write of the
+# file plus 1 s (field 22 of /proc/<pid>/stat). Else nothing: after an exit, the system can give the pid
+# to a new process (WT-495, WT-521).
+define runner_pid_file
+p=$$(cat $(PID) 2>/dev/null); s=$$(sed 's/^.*) //' "/proc/$$p/stat" 2>/dev/null | cut -d' ' -f20); \
+if [ -n "$$p" ] && [ -n "$$s" ] && kill -0 "$$p" 2>/dev/null && \
+	[ $$(( $$(sed -n 's/^btime //p' /proc/stat) + s / $$(getconf CLK_TCK) )) -le $$(( $$(stat -c %Y $(PID) 2>/dev/null || echo 0) + 1 )) ]; then \
+	echo "$$p"; fi
+endef
+
 # Stop each runner of the checkout (the pid file and runner_pids) and its session. SIGTERM goes to a
 # session leader or a process group, so the runner interrupts its runs (WT-32), then SIGKILL after
 # STOP_TIMEOUT. A shell that started the runner stays. The stop first lists the running runs that are
@@ -447,9 +459,7 @@ known() { case " $$starts " in *" $$1:"*) ;; *) false ;; esac; }; \
 rec() { known "$$1" && return 0; s=$$(st "$$1"); [ -z "$$s" ] || starts="$$starts $$1:$$s"; }; \
 same() { s=$$(st "$$1"); [ -n "$$s" ] && case " $$starts " in *" $$1:$$s "*) ;; *) false ;; esac; }; \
 other() { s=$$(st "$$1"); [ -n "$$s" ] && case " $$starts " in *" $$1:$$s "*) false ;; esac; }; \
-born() { s=$$(st "$$1"); [ -n "$$s" ] && echo $$(( $$(sed -n 's/^btime //p' /proc/stat) + s / $$(getconf CLK_TCK) )); }; \
-if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null && b=$$(born "$$pid") && \
-	[ "$$b" -le $$(( $$(stat -c %Y $(PID) 2>/dev/null || echo 0) + 1 )) ]; then sids="$$pid"; rec "$$pid"; fi; \
+if [ -n "$$pid" ] && [ "$$($(runner_pid_file))" = "$$pid" ]; then sids="$$pid"; rec "$$pid"; fi; \
 tree() { echo "$$1:$$(st "$$1")"; for c in $$(pgrep -P "$$1"); do tree "$$c"; done; }; \
 add() { for e in $$(tree "$$1"); do [ -n "$${e#*:}" ] || continue; procs="$$procs $${e%%:*}"; known "$${e%%:*}" || starts="$$starts $$e"; done; }; \
 me=$$(ps -o pgid= -p $$$$ | tr -d ' '); \
