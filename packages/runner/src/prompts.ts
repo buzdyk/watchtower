@@ -305,7 +305,7 @@ function implementationPrompt(issue: LinearIssue): string {
     "   You have no GitHub token, so git fetch fails: do not run it. The runner fetches origin before each of your turns. When that fetch fails, the refs of origin stay as they are.",
     "7. Call open_pr with a title and a short body: what changed, and how you tested it.",
     `   ${OPEN_FINDING_LINE}`,
-    "When the issue asks for a document and no change to the repo, call save_issue_document with the title and the content, and do not call open_pr. Call it again with the id to change the document. The run ends done, and the issue moves to In Review.",
+    "When the issue asks for a document and no change to the repo, call save_issue_document with the title and the content, and do not call open_pr. Call it again with the id to change the document. Commit nothing, and leave no uncommitted changes: a branch with work needs a PR. The run ends done, and the issue moves to In Review.",
   ].join("\n");
 }
 

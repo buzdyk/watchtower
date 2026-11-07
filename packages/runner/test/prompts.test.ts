@@ -42,7 +42,7 @@ describe("record_extraction in the prompts", () => {
 
   it("tells the implementation to deliver a document task with save_issue_document and no open_pr", () => {
     expect(issuePrompt("implementation", issue())).toMatch(
-      /^When the issue asks for a document and no change to the repo, call save_issue_document .*do not call open_pr\. .*The run ends done, and the issue moves to In Review\.$/m,
+      /^When the issue asks for a document and no change to the repo, call save_issue_document .*do not call open_pr\. .*Commit nothing, and leave no uncommitted changes: a branch with work needs a PR\. The run ends done, and the issue moves to In Review\.$/m,
     );
     expect(issuePrompt("scoping", issue())).not.toContain("save_issue_document");
   });

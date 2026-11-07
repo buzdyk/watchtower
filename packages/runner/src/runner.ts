@@ -1007,9 +1007,14 @@ export function createRunner({
       run: { id: r.id, watchId: r.watchId, branch: r.branch, worktree: r.worktree },
       linear,
       github: queuedGithub,
-      base: async () => (r.kind === "implementation" ? await order.onOrigin(r.base) : null) ?? prBase,
+      base: () => prBaseOf(r),
       created: createdOf(r.id),
     };
+  }
+
+  // The base of the PR of a run: the base of a dev run when origin has that branch, else prBase.
+  async function prBaseOf(r: Run): Promise<string> {
+    return (r.kind === "implementation" ? await order.onOrigin(r.base) : null) ?? prBase;
   }
 
   // Files the extraction to Linear: a new issue, with no model call. No run resumes. The issue is in
@@ -2031,7 +2036,7 @@ export function createRunner({
     }
     // An implementation run ends with a PR, a document or a hand back. An earlier turn can have opened the PR. A chat
     // turn that fixes a failed run with a document gets the checks of a first turn.
-    if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, chat && !documented);
+    if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, cwd, chat && !documented);
     if (error && !tools.handedBack()) return { outcome: "failed", error };
     // The run that holds the draft waits for the publish, and the publish ends the run done. A clean draft
     // publishes with no click. A draft that the API refuses waits for the user. A turn after the publish
@@ -2184,13 +2189,14 @@ export function createRunner({
     }
   }
 
-  // Null when the run ends with a PR or with a document of its issue, else the reason that it does not. The last
+  // Null when the run ends with a PR, or with a document of its issue and a branch with no work, else the reason that it
+  // does not. The last
   // open_pr call of the turn decides, also when the run has a PR: a call that failed before the push leaves the PR
   // without the last commits. A call that pushed, then failed, counts when the run has a PR: the PR is on the branch
   // of the run. When gh gave a different PR, the PR of the run is not open, so the call does not count. With no
   // open_pr call, a chat turn needs no PR: the agent can have handed back in an earlier turn. A chat turn that saved a
   // document on a failed run comes with chat false, so it gets the checks of a first turn.
-  async function missingPr(r: Run, tools: Toolset, chat: boolean): Promise<string | null> {
+  async function missingPr(r: Run, tools: Toolset, cwd: string, chat: boolean): Promise<string | null> {
     const pr = tools.pr();
     if (pr && "url" in pr) return null;
     if (pr && !pr.pushed) return masked(pr.error, env);
@@ -2203,9 +2209,10 @@ export function createRunner({
     }
     if (pr) return prUrl && (!pr.opened || samePr(prUrl, pr.opened)) ? null : masked(pr.error, env);
     if (prUrl) return null;
-    // A dev run with no open_pr call and no PR that saved a document of its issue delivers the document (ADR 0027):
-    // it ends done, and the issue moves to In Review. A failed move logs, and the run stays done. A read that the
-    // api does not answer is tried again: the document is in Linear, and one lost read must not fail the run.
+    // A dev run with no open_pr call and no PR that saved a document of its issue, and whose branch has no work, delivers
+    // the document (ADR 0027): it ends done, and the issue moves to In Review. A failed move logs, and the run stays
+    // done. A read that the api does not answer is tried again: the document is in Linear, and one lost read must not
+    // fail the run.
     let documents: number;
     try {
       documents = (await retryPost((o) => client.runs.documents(r.id, o))).length;
@@ -2213,6 +2220,17 @@ export function createRunner({
       return masked(`The agent ended without a PR, and the runner could not read the documents of the run: ${message(err)}`, env);
     }
     if (!documents) return "The agent ended without a PR.";
+    // A document does not deliver the work of a branch: a branch with uncommitted changes or with commits ahead of the
+    // base of its PR needs a PR. A failed read of git fails the run: it does not show that the branch has no work.
+    try {
+      if ((await github.uncommitted({ cwd })).length > 0) return "The agent ended without a PR.";
+      const base = await prBaseOf(r);
+      const ahead = await github.ahead({ cwd, base });
+      if (!Number.isInteger(ahead)) throw new Error(`git gave no count of the commits ahead of origin/${base}`);
+      if (ahead > 0) return "The agent ended without a PR.";
+    } catch (err) {
+      return masked(`The agent ended without a PR, and the runner could not read the branch of the run: ${message(err)}`, env);
+    }
     if (r.issue) {
       const key = r.issue;
       await linear.setStatus(key, "In Review").catch((err) => log(`move ${key} to In Review after run ${r.id}: ${message(err)}`));

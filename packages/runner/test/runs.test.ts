@@ -1189,7 +1189,7 @@ describe("implementation runs", () => {
 
   it("end a dev run done that saved a document and opened no PR, and move the issue to In Review", async () => {
     const results: unknown[] = [];
-    const { fake, runner, linear, runUpdates } = setup({
+    const { fake, runner, github, linear, runUpdates } = setup({
       script: async function* ({ call }) {
         yield init("sdk-1");
         results.push(await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" }));
@@ -1197,6 +1197,8 @@ describe("implementation runs", () => {
         yield result();
       },
     });
+    // The branch has no work: no commits ahead of its base and no uncommitted changes.
+    github.ahead.mockResolvedValue(0);
     await runner.claim();
     await runner.idle();
     expect(results).toEqual([
@@ -1217,6 +1219,88 @@ describe("implementation runs", () => {
     ]);
     // No PR, so no handoff run.
     expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("fail a dev run that saved a document and opened no PR when its branch has commits ahead of its base", async () => {
+    const { runner, github, linear, runUpdates } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
+        yield result();
+      },
+    });
+    github.ahead.mockResolvedValue(2);
+    await runner.claim();
+    await runner.idle();
+    expect(github.ahead).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", base: "main" });
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
+    expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Review");
+  });
+
+  it("fail a dev run that saved a document and opened no PR when its worktree has uncommitted changes", async () => {
+    const { runner, github, linear, runUpdates } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
+        yield result();
+      },
+    });
+    github.ahead.mockResolvedValue(0);
+    github.uncommitted.mockResolvedValue(["src/a.ts"]);
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
+    expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Review");
+  });
+
+  it("fail a dev run that saved a document and opened no PR when the runner cannot read its branch", async () => {
+    const { runner, github, linear, runUpdates } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
+        yield result();
+      },
+    });
+    github.ahead.mockRejectedValue(new Error("git rev-list failed"));
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual([
+      "run1",
+      { status: "failed", error: expect.stringContaining("could not read the branch of the run: git rev-list failed"), runner: RUNNER_ID },
+    ]);
+    expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Review");
+  });
+
+  it("fail a dev run that saved a document and opened no PR when git gives no count of the commits ahead", async () => {
+    const { runner, github, linear, runUpdates } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
+        yield result();
+      },
+    });
+    github.ahead.mockResolvedValue(NaN);
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual([
+      "run1",
+      { status: "failed", error: expect.stringContaining("could not read the branch of the run: git gave no count"), runner: RUNNER_ID },
+    ]);
+    expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Review");
+  });
+
+  it("read no git state of a dev run that ends with no PR and no document", async () => {
+    const { runner, github, runUpdates } = setup({
+      script: async function* () {
+        yield init("sdk-1");
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
+    expect(github.uncommitted).not.toHaveBeenCalled();
+    expect(github.ahead).not.toHaveBeenCalled();
   });
 
   it("record created for a document that an earlier turn of the run created and could not record", async () => {
@@ -1308,13 +1392,14 @@ describe("implementation runs", () => {
   });
 
   it("end a dev run done with its document when the first read of the documents gets no answer", async () => {
-    const { fake, runner, linear, runUpdates } = setup({
+    const { fake, runner, github, linear, runUpdates } = setup({
       script: async function* ({ call }) {
         yield init("sdk-1");
         await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
         yield result();
       },
     });
+    github.ahead.mockResolvedValue(0);
     fake.runs.documents.mockRejectedValueOnce(new ApiRequestError(503, null));
     await runner.claim();
     await runner.idle();
@@ -1327,13 +1412,14 @@ describe("implementation runs", () => {
   });
 
   it("end a dev run done with its document when the move to In Review fails", async () => {
-    const { runner, linear, runUpdates } = setup({
+    const { runner, github, linear, runUpdates } = setup({
       script: async function* ({ call }) {
         yield init("sdk-1");
         await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
         yield result();
       },
     });
+    github.ahead.mockResolvedValue(0);
     linear.setStatus.mockImplementation(async (_key: string, status: string) => {
       if (status === "In Review") throw new Error("Linear 500");
       return "2026-10-23T10:00:00.000Z";
@@ -1818,7 +1904,7 @@ describe("implementation runs", () => {
 
   it("end a failed run done after a chat turn that saves a document, and move the issue to In Review (ADR 0027)", async () => {
     let res: unknown;
-    const { fake, runner, linear, runUpdates, stored } = setup({
+    const { fake, runner, github, linear, runUpdates, stored } = setup({
       queue: [],
       script: async function* ({ call }) {
         yield init("sdk-1");
@@ -1826,6 +1912,7 @@ describe("implementation runs", () => {
         yield result();
       },
     });
+    github.ahead.mockResolvedValue(0);
     fake.runs.get.mockResolvedValue(
       stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
     );
@@ -1838,6 +1925,29 @@ describe("implementation runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(linear.setStatus.mock.calls).toEqual([["WT-12", "In Review"]]);
     // No PR, so no handoff run.
+    expect(fake.runs.create).not.toHaveBeenCalled();
+  });
+
+  it("leave a failed run failed after a chat turn that saves a document when its branch has commits ahead of its base", async () => {
+    const { fake, runner, github, linear, runUpdates, stored } = setup({
+      queue: [],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
+        yield result();
+      },
+    });
+    github.ahead.mockResolvedValue(2);
+    fake.runs.get.mockResolvedValue(
+      stored({ kind: "implementation", status: "failed", error: "The agent ended without a PR.", branch: "greg/wt-12", worktree: "/wt" }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Write the plan." })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(linear.saveDocument).toHaveBeenCalledTimes(1);
+    expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
+    expect(linear.setStatus).not.toHaveBeenCalled();
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
