@@ -103,7 +103,7 @@ describe("ensureWorktree", () => {
     const path = join(repo, ".worktrees", "wt-12");
     mkdirSync(path, { recursive: true });
     const warn = "WARN: b and origin/b have diverged; the worktree uses the local branch.";
-    const fetchWarn = "WARN: git fetch origin failed or took too long; the script uses the refs that it has.";
+    const fetchWarn = "WARN: git fetch origin failed (fatal: unable to access origin); the script uses the refs that it has.";
     const make = vi.fn<ExecFn>(async () => ({
       stdout: `WORKTREE=${path}\n`,
       stderr: `${fetchWarn}\nfatal: other text\n${warn}\n`,
