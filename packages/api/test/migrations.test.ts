@@ -663,4 +663,58 @@ describe("migrations", { timeout: 60_000 }, () => {
     ]);
     expect(await rows(db, sql`SELECT id, covers_sha FROM reviews`)).toEqual([{ id: "r1", covers_sha: null }]);
   });
+
+  it("give each review-answered wakeup the highest answer seq of its review at or before its time, and null to the others", async () => {
+    const db = emptyDb();
+    const before = migrationsUpTo("20261101081533_checks");
+    dirs.push(before);
+    await migrate(db, before, silent);
+    const t = (s: number) => `2026-01-01T00:00:0${s}.000Z`;
+    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ${t(0)})`);
+    await db.execute(
+      sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at) VALUES ('run1', 'w1', 'WT-1', 'review', '', 'running', ${t(0)}, ${t(0)})`,
+    );
+    for (const review of ["r1", "r2"]) {
+      await db.execute(
+        sql`INSERT INTO reviews (id, repo, pr, head_sha, reviewer_run_id, created_at) VALUES (${review}, 'o/r', 1, 'abc1234', 'run1', ${t(0)})`,
+      );
+      await db.execute(
+        sql`INSERT INTO findings (id, review_id, label, severity, path, line, side, scenario, fix, created_at) VALUES (${`f-${review}`}, ${review}, 'B1', 'blocking', 'a.ts', 1, 'RIGHT', 'S', 'F', ${t(0)})`,
+      );
+    }
+    // r1: two answers at or before the first wakeup, one after it. r2: one answer, after its wakeup.
+    for (const [id, finding, at] of [
+      ["a1", "f-r1", t(1)],
+      ["a2", "f-r1", t(2)],
+      ["a3", "f-r2", t(2)],
+      ["a4", "f-r1", t(3)],
+      ["a5", "f-r2", t(5)],
+    ]) {
+      await db.execute(
+        sql`INSERT INTO finding_answers (id, finding_id, triage, body, author_run_id, created_at) VALUES (${id}, ${finding}, 'answer', 'B', 'run1', ${at})`,
+      );
+    }
+    for (const [id, reason, ref, at] of [
+      ["w-r1", "review-answered", "r1", t(2)],
+      ["w-r1-later", "review-answered", "r1", t(4)],
+      ["w-r2-none", "review-answered", "r2", t(1)],
+      ["w-disputed", "review-disputed", "f-r1", t(4)],
+    ]) {
+      await db.execute(sql`INSERT INTO wakeups (id, run_id, reason, ref_id, created_at) VALUES (${id}, 'run1', ${reason}, ${ref}, ${at})`);
+    }
+    const seq = Object.fromEntries(
+      (await rows<{ id: string; seq: number }>(db, sql`SELECT id, seq FROM finding_answers`)).map((r) => [r.id, Number(r.seq)]),
+    );
+    await migrate(db, migrationsFolder, silent);
+    const after = await rows<{ id: string; answer_seq: number | null }>(db, sql`SELECT id, answer_seq FROM wakeups ORDER BY id`);
+    expect(after.map((r) => ({ id: r.id, answer_seq: r.answer_seq === null ? null : Number(r.answer_seq) }))).toEqual([
+      { id: "w-disputed", answer_seq: null },
+      { id: "w-r1", answer_seq: seq.a2 },
+      { id: "w-r1-later", answer_seq: seq.a4 },
+      { id: "w-r2-none", answer_seq: null },
+    ]);
+    expect(await rows(db, sql`SELECT indexname FROM pg_indexes WHERE indexname = 'wakeups_ref_reason_idx'`)).toEqual([
+      { indexname: "wakeups_ref_reason_idx" },
+    ]);
+  });
 });

@@ -296,8 +296,11 @@ export const wakeups = pgTable(
     then: text("then_start").$type<FileThen>(),
     // When the runner can resume the run. Null: due at once. Only a usage-limit wakeup sets it.
     dueAt: timestamptz("due_at"),
+    // review-answered: the highest finding_answers.seq of the review when the wakeup went. Null for the
+    // other reasons.
+    answerSeq: bigint("answer_seq", { mode: "number" }),
   },
-  (t) => [index("wakeups_acked_idx").on(t.ackedAt)],
+  (t) => [index("wakeups_acked_idx").on(t.ackedAt), index("wakeups_ref_reason_idx").on(t.refId, t.reason)],
 );
 
 export const watches = pgTable(

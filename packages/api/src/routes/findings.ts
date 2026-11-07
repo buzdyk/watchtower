@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gt, inArray, ne, notExists } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, max, ne, notExists } from "drizzle-orm";
 import { Hono } from "hono";
 import { CreateFindingAnswer, CreateFindingVerdict, type Finding, type FindingAnswer, type FindingVerdict } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
@@ -110,10 +110,9 @@ export function findingRoutes(db: Api) {
 // of the review counts. When the reviewer run wrote each of these answers, as in a handoff run, no wakeup goes: that
 // run answers in its turn, so it has the answers already. An answer of another run wakes the reviewer, also when the
 // reviewer run wrote the last answer.
-// The order is by created_at, in milliseconds: seq does not compare across two tables. The answer that sent the last
-// wakeup is in the transaction of the wakeup, so its time can be equal to the time of the wakeup: the comparison is
-// "after", not "at or after". The write lock runs the writes one at a time, so an answer of a later write has a later
-// time, or the same millisecond.
+// The order is by seq: the wakeup keeps the highest answer seq of the review in answer_seq, and an answer with a
+// higher seq is after the wakeup. The write lock runs the writes one at a time, so a later answer has a higher seq,
+// also in the same millisecond as the wakeup.
 async function wakeIfReviewAnswered(store: Store, reviewId: string) {
   const open = await first(
     store
@@ -132,10 +131,10 @@ async function wakeIfReviewAnswered(store: Store, reviewId: string) {
   if (!review) throw notFound("review");
   const last = await first(
     store
-      .select({ createdAt: wakeups.createdAt })
+      .select({ answerSeq: wakeups.answerSeq })
       .from(wakeups)
       .where(and(eq(wakeups.refId, review.id), eq(wakeups.reason, "review-answered")))
-      .orderBy(desc(wakeups.createdAt), desc(wakeups.seq))
+      .orderBy(desc(wakeups.seq))
       .limit(1),
   );
   const other = await first(
@@ -147,13 +146,20 @@ async function wakeIfReviewAnswered(store: Store, reviewId: string) {
         and(
           eq(findings.reviewId, reviewId),
           ne(findingAnswers.authorRunId, review.reviewerRunId),
-          last ? gt(findingAnswers.createdAt, last.createdAt) : undefined,
+          last ? gt(findingAnswers.seq, last.answerSeq ?? 0) : undefined,
         ),
       )
       .limit(1),
   );
   if (!other) return;
-  await addWakeup(store, { reason: "review-answered", runId: review.reviewerRunId, refId: review.id });
+  const highest = await first(
+    store
+      .select({ seq: max(findingAnswers.seq) })
+      .from(findingAnswers)
+      .innerJoin(findings, eq(findings.id, findingAnswers.findingId))
+      .where(eq(findings.reviewId, reviewId)),
+  );
+  await addWakeup(store, { reason: "review-answered", runId: review.reviewerRunId, refId: review.id, answerSeq: highest?.seq ?? null });
 }
 
 // Sends one wakeup to the author run on a disputed answer: the finding is open again and needs a new answer. The
