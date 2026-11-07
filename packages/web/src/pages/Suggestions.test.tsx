@@ -272,7 +272,7 @@ describe("suggestion cards", () => {
     const { held, createWatch } = heldCreate();
     page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo" })], createWatch });
     const c = await card("WT-20");
-    within(c).getByRole("button", { name: "Start dev" }).focus();
+    (await within(c).findByRole("button", { name: "Start dev" })).focus();
     await user.keyboard("{Enter}");
     held.resolve();
     // The link mounts first. A passive effect then gives it the focus, so findByRole can resolve before the focus moves.
@@ -857,7 +857,7 @@ describe("suggestion cards", () => {
       },
     });
     const c = await card("WT-20");
-    expect(within(c).getByRole("button", { name: "Start dev" })).toBeInTheDocument();
+    expect(await within(c).findByRole("button", { name: "Start dev" })).toBeInTheDocument();
     await user.click(within(c).getByRole("button", { name: "Link this watch" }));
     expect(client.watches.link).toHaveBeenCalledWith("w1", { issue: "WT-20" });
     expect(await within(c).findByText("This watch is on WT-20")).toBeInTheDocument();
