@@ -352,7 +352,7 @@ describe("scope and dev", () => {
     expect(await client.wakeups.pending()).toEqual([expect.objectContaining({ refId: e.id, then: "dev" })]);
     const linked = await client.extractions.link(e.id, { issue: "WT-200" });
     const { watches: started, runs } = await startedOn(client);
-    expect(runs).toEqual([expect.objectContaining({ watchId: started[0]!.id, kind: "implementation", prompt: "" })]);
+    expect(runs).toEqual([expect.objectContaining({ watchId: started[0]!.id, kind: "implementation", prompt: "", fromSighting: false })]);
     expect(linked.startedWatchId).toBe(started[0]!.id);
     // The new issue is not synced yet. The link does not check its status. A dev run of the user checks it.
     expect((await client.watches.get(started[0]!.id)).issueStatus).toBeNull();

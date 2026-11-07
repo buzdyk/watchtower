@@ -239,7 +239,7 @@ export async function insertRun(
   watch: Watch,
   kind: StartKind,
   prompt: string,
-  baseSha: string | null = null,
+  { baseSha = null, fromSighting }: { baseSha?: string | null; fromSighting: boolean },
 ): Promise<Run> {
   requireNotDone(watch);
   await requireChatFits(store, watch, kind);
@@ -260,7 +260,7 @@ export async function insertRun(
   const at = now();
   const [row] = await store
     .insert(runs)
-    .values({ id: randomUUID(), ...run, kind, prompt, baseSha, status: "queued", createdAt: at, updatedAt: at })
+    .values({ id: randomUUID(), ...run, kind, prompt, baseSha, fromSighting, status: "queued", createdAt: at, updatedAt: at })
     .returning(fields(runs));
   return toRun({ run: row!, stack: null });
 }
@@ -283,7 +283,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         await requireChatFits(tx, watch, input.kind);
         if (input.kind === "implementation" && watch.issue) await requireDevStatus(tx, watch.issue);
         if (input.kind === "scoping" && watch.issue) await requireOpenIssue(tx, watch.issue);
-        return insertRun(tx, watch, input.kind, input.prompt, input.baseSha);
+        return insertRun(tx, watch, input.kind, input.prompt, { baseSha: input.baseSha, fromSighting: false });
       });
       return c.json(row satisfies Run, 201);
     })

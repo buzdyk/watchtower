@@ -110,7 +110,7 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
         const inserted = new Promise<void>((resolve) => (queued = resolve));
         // The first write queues a run in the watch and holds its transaction open.
         const held = api(one).write(async (tx) => {
-          await insertRun(tx, await requireWatch(tx, watchId), "scoping", "First");
+          await insertRun(tx, await requireWatch(tx, watchId), "scoping", "First", { fromSighting: false });
           queued();
           await released;
         });

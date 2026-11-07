@@ -3,7 +3,9 @@
 #
 # Usage: scripts/ci-runner/setup [<registration-token>]
 #
-# Run it on macOS (Apple silicon), not in the devcontainer. It needs colima (brew install colima).
+# Run it on macOS (Apple silicon), not in the devcontainer. It needs colima 0.10.0 or later
+# (brew install colima): an earlier colima reads "--mount none" as a dir with the name "none". The
+# script checks the version before a change.
 # The steps, in order. Each step does nothing when its result is already there, so a second run
 # changes nothing, and a run after the loss of the VM makes the runner again:
 #   1. The Colima profile $PROFILE: colima start with the resources below and no mounts, when it
@@ -11,7 +13,10 @@
 #   2. The LaunchDaemon $DAEMON_LABEL: at boot, it starts the profile as this user with the same
 #      flags as step 1. No login is needed: the Mac mini runs headless. When the VM is lost, the
 #      profile then comes back with these resources and no mounts. This step uses sudo.
-#   3. The runner in the VM, in $RUNNER_DIR: download of the pinned version with a SHA-256 check,
+#   3. The tools of the CI job in the VM: make, git, python3 and jq. The VM image is a minimal
+#      Ubuntu image with no apt package lists: apt-get update, then apt-get install of the missing
+#      tools only.
+#   4. The runner in the VM, in $RUNNER_DIR: download of the pinned version with a SHA-256 check,
 #      registration with config.sh, the VM user in the group docker, the systemd service.
 #      A VM with a local registration (the file .runner) needs no token. A token always
 #      registers the runner again. With .runner or .runner_migrated, setup stops the service,
@@ -26,7 +31,7 @@
 #      "The runner registration has been deleted from the server" (GitHub deletes a runner that
 #      is offline for 14 days). config.sh --replace replaces a registration with the same name on
 #      GitHub.
-#   4. A weekly systemd timer in the VM: docker system prune -af --filter until=168h.
+#   5. A weekly systemd timer in the VM: docker system prune -af --filter until=168h.
 # Each step prints a line that starts with "ok" (no change) or "do" (a change).
 # No mounts: the VM cannot read or write the files of the Mac.
 #
@@ -57,6 +62,17 @@ start_flags=(--activate=false)
 make_flags=("${start_flags[@]}" --arch "$ARCH" --cpu "$CPU" --memory "$MEMORY" --disk "$DISK" --mount none)
 
 need_colima
+
+# The Colima version. "colima version" prints "colima version 0.10.0" on its first line.
+version_out=$(colima version 2>&1) || true
+version=$(printf '%s\n' "$version_out" | sed -n 's/^colima version v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9a-z.+-]*\).*/\1/p' | head -1)
+[ -n "$version" ] || die "cannot read the colima version. colima version prints: $version_out"
+major=${version%%.*}
+minor=${version#*.}
+minor=${minor%%.*}
+if [ "$major" -eq 0 ] && [ "$minor" -lt 10 ]; then
+  die "colima $version is before 0.10.0: it reads --mount none as a dir with the name none. Upgrade it: brew upgrade colima"
+fi
 
 # The preflight: without a token, the profile must exist. Find that out before a change.
 state=$(profile_state)
@@ -156,7 +172,27 @@ else
   say ok "no LaunchAgent of an earlier setup"
 fi
 
-# 3. The runner. The marker file records that the download, the SHA-256 check, the extract and
+# 3. The tools. The probe prints each missing tool on a line, then "end": without "end",
+# colima ssh failed.
+probe=$(vm sh -c 'for t in "$@"; do command -v "$t" >/dev/null 2>&1 || echo "$t"; done; echo end' \
+  _ make git python3 jq) || probe=
+case $probe in
+end | *"
+end") ;;
+*) die "colima ssh --profile $PROFILE fails" ;;
+esac
+missing=$(printf '%s\n' "$probe" | sed '$d' | tr '\n' ' ')
+missing=${missing% }
+if [ -z "$missing" ]; then
+  say ok "the VM has make, git, python3 and jq"
+else
+  say do "install $missing in the VM"
+  vm sudo apt-get update
+  # shellcheck disable=SC2086 # one argument for each tool.
+  vm sudo apt-get install -y $missing
+fi
+
+# 4. The runner. The marker file records that the download, the SHA-256 check, the extract and
 # installdependencies.sh of $RUNNER_VERSION all passed.
 vm_user=$(vm id -un)
 installed="$RUNNER_DIR/.setup-installed-$RUNNER_VERSION"
@@ -258,7 +294,7 @@ else
   in_runner sudo ./svc.sh start
 fi
 
-# 4. The cleanup timer.
+# 5. The cleanup timer.
 changed=0
 write_vm_file /etc/systemd/system/docker-prune.service "[Unit]
 Description=Remove Docker data that is older than one week

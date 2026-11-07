@@ -102,7 +102,7 @@ The log says this line once. It says the line again only after a read of the sam
 
 ## Restarts and the api
 
-When the api does not answer, the supervisor tries each api call again every 2 s until the api answers. The reads of `op_health` and of the contract version have no retries. `make up` recreates the api, and `tsx watch` restarts it after a pull. A post of a chat message or of an activity record that gets no answer in 5 s is the exception: it gets at most 3 tries, as in the runner (see the activity log in [runner.md](runner.md)).
+When the api does not answer, the supervisor tries each api call again every 2 s until the api answers. The reads of `op_health` and of the contract version have no retries. `make up` recreates the api, and `tsx watch` restarts it after a pull. When the start of the api fails, for example because the database is not up in 60 s, `tsx watch` stops too, and compose restarts the api container: see [stack.md](stack.md). A post of a chat message or of an activity record that gets no answer in 5 s is the exception: it gets at most 3 tries, as in the runner (see the activity log in [runner.md](runner.md)).
 
 When the supervisor stops, it interrupts the run of its turn. A turn that asked a question sets the run waiting instead.
 

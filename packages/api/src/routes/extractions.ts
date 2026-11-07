@@ -550,7 +550,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         // error rolls back the link. The check also skips a scoping start when the issue is closed in the store.
         const kind = then === "scope" ? "scoping" : "implementation";
         const started =
-          then && (await canStartWatch(tx, issue, kind)) ? await startIfNoActiveRun(tx, { issue, kind, prompt: "" }) : null;
+          then && (await canStartWatch(tx, issue, kind)) ? await startIfNoActiveRun(tx, { issue, kind, prompt: "", fromSighting: false }) : null;
         const [row] = await tx
           .update(extractions)
           .set({ status: "filed", issue, error: null, startedWatchId: started?.watch.id ?? null, decidedAt: now() })

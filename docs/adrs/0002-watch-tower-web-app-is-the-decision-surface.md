@@ -20,7 +20,8 @@ the asking agent back to work.
   [ADR 0003](0003-workflow-statuses.md)) becomes a sighting in the inbox. The user decides on each
   sighting: scope, dev or dismiss.
 - Scope starts a watch on the issue with a scoping run. Dev starts a watch with a dev run, and only
-  for an issue in Todo. The message is optional. It is the first user message of the run.
+  for an issue in Backlog or Todo (see [ADR 0003](0003-workflow-statuses.md)). The message is
+  optional. It is the first user message of the run.
 - A dismiss can have a message: the reason for the dismiss.
 - A dismiss changes only Watch Tower, not Linear. A dismissed issue does not come back as a
   sighting. The user can start a watch from its issue page.

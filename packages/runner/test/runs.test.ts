@@ -197,23 +197,52 @@ describe("claim", () => {
     expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Progress");
   });
 
-  it("works an implementation run on an issue in Backlog and moves it to In Progress", async () => {
+  it.each(["Backlog", "Todo", "In Progress"])(
+    "works the dev run of Dev on a sighting on an issue in %s, and the issue ends In Progress",
+    async (status) => {
+      const { runner, linear, calls, worktrees } = setup({
+        queue: [run({ kind: "implementation", fromSighting: true })],
+        found: issue({ status }),
+      });
+      await runner.claim();
+      await runner.idle();
+      expect(worktrees.ensureWorktree).toHaveBeenCalled();
+      expect(calls[0]!.options.tools).toContain("Edit");
+      if (status === "In Progress") expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Progress");
+      else expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "In Progress");
+    },
+  );
+
+  it.each(["Todo", "In Progress"])("works a dev run not from a sighting on an issue in %s", async (status) => {
     const { runner, linear, calls, worktrees } = setup({
-      queue: [run({ kind: "implementation" })],
-      found: issue({ status: "Backlog" }),
+      queue: [run({ kind: "implementation", fromSighting: false })],
+      found: issue({ status }),
     });
     await runner.claim();
     await runner.idle();
     expect(worktrees.ensureWorktree).toHaveBeenCalled();
     expect(calls[0]!.options.tools).toContain("Edit");
-    expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "In Progress");
+    if (status === "In Progress") expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Progress");
+    else expect(linear.setStatus).toHaveBeenCalledWith("WT-12", "In Progress");
   });
 
-  it.each(["Canceled", "Scoping", "Done", "In Review"])(
-    "fails an implementation run on an issue in %s, with no worktree and no status change",
-    async (status) => {
+  it.each([
+    { fromSighting: true, status: "Scoping", named: "Scoping", needs: "Backlog, Todo, In Progress" },
+    { fromSighting: true, status: "In Review", named: "In Review", needs: "Backlog, Todo, In Progress" },
+    { fromSighting: true, status: "Done", named: "Done", needs: "Backlog, Todo, In Progress" },
+    { fromSighting: true, status: "Canceled", named: "Canceled", needs: "Backlog, Todo, In Progress" },
+    { fromSighting: true, status: "", named: "unknown", needs: "Backlog, Todo, In Progress" },
+    { fromSighting: false, status: "Backlog", named: "Backlog", needs: "Todo, In Progress" },
+    { fromSighting: false, status: "Scoping", named: "Scoping", needs: "Todo, In Progress" },
+    { fromSighting: false, status: "In Review", named: "In Review", needs: "Todo, In Progress" },
+    { fromSighting: false, status: "Done", named: "Done", needs: "Todo, In Progress" },
+    { fromSighting: false, status: "Canceled", named: "Canceled", needs: "Todo, In Progress" },
+    { fromSighting: false, status: "", named: "unknown", needs: "Todo, In Progress" },
+  ])(
+    "fails a dev run with fromSighting $fromSighting on an issue in $named, with no worktree and no status change",
+    async ({ fromSighting, status, named, needs }) => {
       const { fake, runner, calls, linear, worktrees, runUpdates } = setup({
-        queue: [run({ kind: "implementation" })],
+        queue: [run({ kind: "implementation", fromSighting })],
         found: issue({ status }),
       });
       await runner.claim();
@@ -223,23 +252,10 @@ describe("claim", () => {
       expect(fake.runs.heartbeat).not.toHaveBeenCalled();
       expect(calls).toEqual([]);
       expect(runUpdates()).toEqual([
-        ["run1", { status: "failed", error: `WT-12 has status ${status}. A dev run needs Backlog, Todo, In Progress.`, runner: RUNNER_ID }],
+        ["run1", { status: "failed", error: `WT-12 has status ${named}. A dev run needs ${needs}.`, runner: RUNNER_ID }],
       ]);
     },
   );
-
-  it("fails an implementation run on an issue with no status, and names the status unknown", async () => {
-    const { runner, worktrees, runUpdates } = setup({
-      queue: [run({ kind: "implementation" })],
-      found: issue({ status: "" }),
-    });
-    await runner.claim();
-    await runner.idle();
-    expect(worktrees.ensureWorktree).not.toHaveBeenCalled();
-    expect(runUpdates()).toEqual([
-      ["run1", { status: "failed", error: "WT-12 has status unknown. A dev run needs Backlog, Todo, In Progress.", runner: RUNNER_ID }],
-    ]);
-  });
 
   it.each(["In Progress", "In Review", "Done", "Backlog"])(
     "fails a run without a kind on an issue in %s",
