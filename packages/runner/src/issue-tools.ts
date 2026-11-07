@@ -22,6 +22,9 @@ export type IssueToolContext = {
   github: GitHubPort;
   // The branch that the PR goes into, read at each open_pr.
   base: () => Promise<string>;
+  // The documents that the run created. The runner keeps the set for the run, so a save with the id in a later
+  // turn, after a record that failed, still records "created". Without it, the set lives for this toolset.
+  created?: Set<string>;
 };
 
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
@@ -62,9 +65,9 @@ export function createIssueTools(
   // The result of the last open_pr call of this turn: the PR URL, or the error of the tool. An error after the
   // push has `pushed`, and the PR that gh gave before the error.
   let pr: { url: string } | { error: string; pushed?: true; opened?: string } | null = null;
-  // The documents that this toolset created. A save with the id of one of them, after a record that failed, still
+  // The documents that the run created. A save with the id of one of them, after a record that failed, still
   // records "created".
-  const created = new Set<string>();
+  const created = ctx.created ?? new Set<string>();
 
   const tools: SdkMcpToolDefinition<any>[] = [
     tool(

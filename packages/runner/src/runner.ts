@@ -479,6 +479,10 @@ export function createRunner({
   // response leaves the run running, so a retry reads the run as running: the entry gives it the read of the
   // first try. A success or a 409 of the change clears the entry, and so does a poll that does not list it.
   const readBefore = new Map<string, Run>();
+  // Run ID to the documents that save_issue_document created in the run. Each turn gets a new toolset, so the set
+  // lives here: a save with the id in a later turn, after a record that failed, still records "created". The end
+  // of the run, done or failed, clears its entry. A restart of the runner loses the sets.
+  const createdDocuments = new Map<string, Set<string>>();
   // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
   const claimedIds = new Set<string>();
   // Set when the runner stops claiming: a claimed run has no readable ID, the claim body cannot be read, or the
@@ -990,6 +994,12 @@ export function createRunner({
   // The issue tools need an implementation, a handoff, a merge or an answer run with a branch and a worktree. The PR of
   // a dev run goes into the base of the run: the branch of its blocker for a stacked run, else prBase. When
   // origin does not have that branch at open_pr, the PR goes into prBase.
+  function createdOf(runId: string): Set<string> {
+    let set = createdDocuments.get(runId);
+    if (!set) createdDocuments.set(runId, (set = new Set()));
+    return set;
+  }
+
   function workFor(r: Run): Parameters<typeof toolset>[0]["work"] {
     if (r.kind !== "implementation" && r.kind !== "handoff" && r.kind !== "merge" && r.kind !== "answer") return undefined;
     if (!r.branch || !r.worktree) return undefined;
@@ -998,6 +1008,7 @@ export function createRunner({
       linear,
       github: queuedGithub,
       base: async () => (r.kind === "implementation" ? await order.onOrigin(r.base) : null) ?? prBase,
+      created: createdOf(r.id),
     };
   }
 
@@ -1563,6 +1574,13 @@ export function createRunner({
   // interrupts it. The beats of the run start before the turn: the beats of stopBeats from
   // the change to running, or else new beats. The turn stops them at its end, before the activity flush.
   async function run(r: Working, prompt: string, cwd: string, options: TurnOptions = {}): Promise<Outcome> {
+    const outcome = await endTurn(r, prompt, cwd, options);
+    // A done or failed run ends: its created documents go. A waiting or interrupted run keeps them.
+    if (outcome === "done" || outcome === "failed") createdDocuments.delete(r.id);
+    return outcome;
+  }
+
+  async function endTurn(r: Working, prompt: string, cwd: string, options: TurnOptions): Promise<Outcome> {
     const stop = options.stopBeats ?? beat(r.id);
     let ended: TurnEnd;
     try {

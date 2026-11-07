@@ -1219,6 +1219,40 @@ describe("implementation runs", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
+  it("record created for a document that an earlier turn of the run created and could not record", async () => {
+    let turns = 0;
+    const { fake, runner, stored } = setup({
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        turns += 1;
+        if (turns === 1) {
+          await call("save_issue_document", { title: "WT-12 plan", content: "# Plan" });
+          await call("ask_question", {
+            question: "Plan or PR?",
+            options: [
+              { key: "a", label: "Plan" },
+              { key: "b", label: "PR" },
+            ],
+            recommendation: "a",
+          });
+        } else {
+          await call("save_issue_document", { title: "WT-12 plan", content: "# Plan", id: "doc1" });
+        }
+        yield result();
+      },
+    });
+    fake.runs.putDocument.mockRejectedValueOnce(new ApiRequestError(503, null));
+    await runner.claim();
+    await runner.idle();
+    expect(await fake.runs.documents("run1")).toEqual([]);
+    fake.runs.get.mockResolvedValue(stored({ kind: "implementation", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(turns).toBe(2);
+    expect(await fake.runs.documents("run1")).toEqual([expect.objectContaining({ documentId: "doc1", action: "created" })]);
+  });
+
   it("fail a dev run whose write to a document of another issue failed, and change nothing", async () => {
     let res: unknown;
     const { fake, runner, linear, runUpdates } = setup({
