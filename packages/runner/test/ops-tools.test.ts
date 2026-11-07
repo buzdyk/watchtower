@@ -325,28 +325,46 @@ describe("the timeouts of the pull steps", () => {
     await call(OP_FINISH, { status: "failed", summary: "The merge timed out." });
     const finished = tools.finished()!;
     expect(finished.followUp).toBe("runner");
-    expect(finished.summary).toContain(`The fast-forward to origin/main happened, and \`${MERGE}\` did not exit 0. Nothing was reset.`);
+    expect(finished.summary).toContain(
+      `The fast-forward to origin/main happened before \`${MERGE}\` stopped. Nothing was reset. A new pull runs make install. When the stopped merge left changes to tracked files, the new pull refuses until a person cleans them.`,
+    );
+    expect(finished.summary).not.toContain("runs the install again");
     expect(finished.summary).not.toContain("make install failed");
     expect(finished.summary).toContain("After the install succeeds, run runner.");
     expect(finished.summary).toContain("Run `make supervisor`");
   });
 
-  it("pull: a merge that timed out keeps exit 124 when git cannot read HEAD after it", async () => {
-    const { call, exec } = await opsSetup("pull");
+  // The files are not known, so the follow-up is up and the summary says to run make supervisor (ADR 0017).
+  it("pull: a merge that timed out keeps exit 124 when git cannot read HEAD after it, and the follow-up is up", async () => {
+    const { call, exec, tools } = await opsSetup("pull", { files: ["pnpm-lock.yaml"] });
     movesAndTimesOut(exec.exec, "rev-parse");
     const res = await call(OP_EXECUTE);
     expect(res.error).toBe(false);
-    expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, fastForwarded: false, changedFiles: [] });
+    expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, followUp: "up" });
+    expect(res.json.fastForwarded).toBeUndefined();
+    expect(res.json.changedFiles).toBeUndefined();
     expect(res.json.outputTail).toContain("fatal: cannot read HEAD");
+    await call(OP_FINISH, { status: "failed", summary: "The merge timed out." });
+    const finished = tools.finished()!;
+    expect(finished.followUp).toBe("up");
+    expect(finished.summary).toContain(`git cannot read HEAD after \`${MERGE}\` stopped, so the fast-forward to origin/main can have happened.`);
+    expect(finished.summary).toContain("After the install succeeds, run up.");
+    expect(finished.summary).toContain("Run `make supervisor`");
   });
 
-  it("pull: a merge that moved HEAD and timed out keeps exit 124 when git cannot read the diff after it", async () => {
-    const { call, exec } = await opsSetup("pull", { files: ["packages/runner/src/ops.ts"] });
+  it("pull: a merge that moved HEAD and timed out keeps exit 124 when git cannot read the diff after it, and the follow-up is up", async () => {
+    const { call, exec, tools } = await opsSetup("pull", { files: ["pnpm-lock.yaml"] });
     movesAndTimesOut(exec.exec, "diff");
     const res = await call(OP_EXECUTE);
     expect(res.error).toBe(false);
-    expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, fastForwarded: true, changedFiles: [] });
+    expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, fastForwarded: true, followUp: "up" });
+    expect(res.json.changedFiles).toBeUndefined();
     expect(res.json.outputTail).toContain("fatal: bad object");
+    await call(OP_FINISH, { status: "failed", summary: "The merge timed out." });
+    const finished = tools.finished()!;
+    expect(finished.followUp).toBe("up");
+    expect(finished.summary).toContain("After the install succeeds, run up. git cannot read the files of the fast-forward, so the follow-up is up.");
+    expect(finished.summary).toContain("Run `make supervisor`");
   });
 
   // The files of a release come from a merge that exited 0 only (ADR 0023).

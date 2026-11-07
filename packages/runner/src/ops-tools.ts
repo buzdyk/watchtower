@@ -259,7 +259,7 @@ export function createOpsTools({
         executing = null;
         done();
       }
-      const followUp = action === "pull" && (executed.exitCode === 0 || executed.fastForwarded) ? pullFollowUp(executed.changedFiles ?? []) : undefined;
+      const followUp = action === "pull" ? finishFollowUp() : undefined;
       return ok({ ...executed, ...(followUp !== undefined ? { followUp } : {}) });
     },
   );
@@ -349,9 +349,11 @@ export function createOpsTools({
     },
   );
 
+  // pull: the follow-up of the files of the fast-forward. When the files are not known after a merge that failed,
+  // the follow-up is up, as for a release (ADR 0017). Null when no fast-forward happened.
   function finishFollowUp(): OpsFollowUp | null {
-    if (action !== "pull" || !executed || !(executed.exitCode === 0 || executed.fastForwarded)) return null;
-    return pullFollowUp(executed.changedFiles ?? []);
+    if (action !== "pull" || !executed || !(executed.exitCode === 0 || executed.fastForwarded !== false)) return null;
+    return executed.changedFiles ? pullFollowUp(executed.changedFiles) : "up";
   }
 
   // errors: the lines for the summary of what the supervisor cannot read.
@@ -438,14 +440,17 @@ export function createOpsTools({
     }
     if (executed.exitCode !== 0) {
       out.push(`\`${executed.failedStep}\` exited with ${executed.exitCode}.`);
-      if (action === "pull" && executed.fastForwarded) {
+      if (action === "pull" && executed.fastForwarded !== false) {
+        // A merge that timed out can have moved HEAD (ADR 0017). Then git can fail to read HEAD or the diff after it.
+        const stopped = `Nothing was reset. A new pull runs make install. When the stopped merge left changes to tracked files, the new pull refuses until a person cleans them.`;
         out.push(
           executed.failedStep === "make install"
             ? "The fast-forward to origin/main happened, and make install failed. Nothing was reset. A new pull runs the install again."
-            : // The merge timed out after it moved HEAD (ADR 0017).
-              `The fast-forward to origin/main happened, and \`${executed.failedStep}\` did not exit 0. Nothing was reset. A new pull runs the install again. When the stopped merge left changes to tracked files, the new pull refuses until a person cleans them.`,
+            : executed.fastForwarded === undefined
+              ? `git cannot read HEAD after \`${executed.failedStep}\` stopped, so the fast-forward to origin/main can have happened. ${stopped}`
+              : `The fast-forward to origin/main happened before \`${executed.failedStep}\` stopped. ${stopped}`,
         );
-        if (followUp) out.push(`After the install succeeds, run ${followUp}. ${FOLLOW_UP_WHY[followUp]}`);
+        if (followUp) out.push(`After the install succeeds, run ${followUp}. ${executed.changedFiles ? FOLLOW_UP_WHY[followUp] : PULL_FILES_UNKNOWN}`);
         out.push(...maybe(supervisorLine()));
       } else if (action === "release" && merged(executed)) {
         const followUpFailed = !!executed.followUp && executed.failedStep === commandText(executed.followUp);
@@ -473,10 +478,14 @@ export function createOpsTools({
   }
 
   // The line that says to run make supervisor, or null. pull: when the fast-forward of this run changed the code
-  // that the supervisor loads. release: when the files since the previous SHA change it, or when they are not known
+  // that the supervisor loads, or when its files are not known after the merge. release: when the files since the previous SHA change it, or when they are not known
   // after the merge.
   function supervisorLine(): string | null {
-    if (action === "pull") return executed?.fastForwarded && changesSupervisor(executed.changedFiles ?? []) ? SUPERVISOR_LINE : null;
+    if (action === "pull") {
+      if (!executed || executed.fastForwarded === false) return null;
+      if (!executed.changedFiles) return PULL_SUPERVISOR_UNKNOWN;
+      return changesSupervisor(executed.changedFiles) ? SUPERVISOR_LINE : null;
+    }
     if (action !== "release" || !executed || !merged(executed)) return null;
     if (!executed.changedFiles) return RELEASE_SUPERVISOR_UNKNOWN;
     return changesSupervisor(executed.changedFiles) ? RELEASE_SUPERVISOR_LINE : null;
@@ -517,6 +526,8 @@ const RELEASE_SUPERVISOR_LINE = "The files since the previous release change the
 const NEW_RELEASE_LINE = "After the fix, start a new release. It takes its follow-up and its PRs from the newest done release.";
 const NO_SHA_FAILED = "The run ends failed, not done: a done release needs the sha of HEAD.";
 const RELEASE_SUPERVISOR_UNKNOWN = "The files since the previous release are not known. Run `make supervisor` to load the new supervisor.";
+const PULL_SUPERVISOR_UNKNOWN = "The files of the pull are not known. Run `make supervisor` to load the new supervisor.";
+const PULL_FILES_UNKNOWN = "git cannot read the files of the fast-forward, so the follow-up is up.";
 
 const FOLLOW_UP_WHY: Record<OpsFollowUp, string> = {
   up: "The pull changed the dependencies or the image of the stack. They take effect after up.",

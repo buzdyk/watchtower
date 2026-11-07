@@ -77,11 +77,13 @@ export type ExecuteResult = {
   outputTail: string;
   // The step that failed, as one line. Null when each step exited 0.
   failedStep: string | null;
-  // pull: the files that the fast-forward changed. Empty for a fast-forward that was a no-op. release: the files
+  // pull: the files that the fast-forward changed. Empty for a fast-forward that was a no-op. None when git cannot
+  // read HEAD or the diff after a merge that failed: then the files are not known. release: the files
   // that changed between the previous SHA and HEAD after the pull (ADR 0023). A release has none when the previous
   // SHA is null, when git cannot read the diff, or when the merge failed.
   changedFiles?: string[];
-  // pull and release: true when the merge moved HEAD, also when the merge then timed out.
+  // pull and release: true when the merge moved HEAD, also when the merge then timed out. None when git cannot read
+  // HEAD after a merge that failed: then the merge can have moved HEAD.
   fastForwarded?: boolean;
   // release: the previous SHA, the SHA of the newest done release. Null for the first release.
   prevSha?: string | null;
@@ -191,8 +193,9 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     // HEAD after the merge, whatever its exit code: a merge that timed out can have moved HEAD. Null when the merge
     // did not run, or when git cannot read HEAD after a merge that failed.
     let after: string | null = null;
-    // True when the merge exited 0.
     let merged = false;
+    // True when git cannot read HEAD after a merge that failed.
+    let headUnknown = false;
     let followUp: OpsFollowUp | null = null;
     const steps = async (list: readonly Step[]): Promise<ExecResult & { step: string | null }> => {
       for (const [file, ...args] of list) {
@@ -206,6 +209,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
             ? await git("rev-parse", "HEAD")
             : await git("rev-parse", "HEAD").catch((err: Error) => {
                 output += `${err.message}\n`;
+                headUnknown = true;
                 return null;
               });
         }
@@ -230,15 +234,18 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     };
 
     async function pulled(): Promise<Pick<ExecuteResult, "changedFiles" | "fastForwarded">> {
-      if (before === null || after === null) return before === null ? {} : { changedFiles: [], fastForwarded: false };
+      if (before === null) return {};
+      // The merge can have moved HEAD, so neither the fast-forward nor its files are known.
+      if (headUnknown) return {};
+      if (after === null) return { changedFiles: [], fastForwarded: false };
       // After a merge that failed, an error of git does not hide the exit code of the merge: it goes in the output.
+      // Then the files are not known.
       const diff = before === after ? "" : await git("diff", "--name-only", before, after).catch((err: Error) => {
         if (merged) throw err;
         output += `${err.message}\n`;
-        return "";
+        return null;
       });
-      const changedFiles = lines(diff);
-      return { changedFiles, fastForwarded: before !== after };
+      return { ...(diff !== null ? { changedFiles: lines(diff) } : {}), fastForwarded: before !== after };
     }
 
     // The files between the previous SHA and HEAD after the pull (ADR 0023), also when the fast-forward was a
