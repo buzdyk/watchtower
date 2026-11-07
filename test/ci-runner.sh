@@ -277,6 +277,13 @@ check "setup, only .runner_migrated and a token: registers again and deletes the
   '[ $rc -eq 0 ] && [[ $out == *"do  register the runner mini again"* ]] && [ -f "$rd/.runner" ] &&
    [ ! -e "$rd/.runner_migrated" ] && [ ! -e "$rd/.credentials_migrated" ]'
 
+# A new version of the runner, a token, and the download fails: the service runs again.
+touch "$STATE/depsfail"
+RUNNER_VERSION=2.339.0 run setup tokdl
+check "setup, local registration, a token and the download fails: exits non-zero, keeps the registration, the service runs" \
+  '[ $rc -ne 0 ] && [[ $out == *"the install of the runner 2.339.0 fails"* ]] && [ -f "$rd/.runner" ] &&
+   [ -e "$STATE/active/actions.runner.svc" ] && ! called "config.sh --unattended"'
+
 # A new version of the runner and a token: the service stops before the download.
 RUNNER_VERSION=2.339.0 run setup tokv
 check "setup, a new runner version and a token: stops the service, downloads, registers again, starts it" \

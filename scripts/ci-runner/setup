@@ -164,18 +164,27 @@ else
     say ok "the runner $RUNNER_VERSION is in $RUNNER_DIR"
   else
     say do "download the runner $RUNNER_VERSION to $RUNNER_DIR"
-    vm sudo install -d -o "$vm_user" "$RUNNER_DIR"
-    vm bash -c 'set -e; cd "$1"; curl -fsSL -o runner.tar.gz "$2"
-      echo "$3  runner.tar.gz" | sha256sum -c -; tar xzf runner.tar.gz; rm runner.tar.gz' \
-      _ "$RUNNER_DIR" "$RUNNER_URL" "$RUNNER_SHA256"
-    in_runner sudo ./bin/installdependencies.sh
-    vm touch "$installed"
+    # An "if !" condition ignores set -e: "&&" stops at the first failure.
+    if ! { vm sudo install -d -o "$vm_user" "$RUNNER_DIR" &&
+      vm bash -c 'set -e; cd "$1"; curl -fsSL -o runner.tar.gz "$2"
+        echo "$3  runner.tar.gz" | sha256sum -c -; tar xzf runner.tar.gz; rm runner.tar.gz' \
+        _ "$RUNNER_DIR" "$RUNNER_URL" "$RUNNER_SHA256" &&
+      in_runner sudo ./bin/installdependencies.sh &&
+      vm touch "$installed"; }; then
+      # The local registration is still in place: the runner goes online again.
+      if [ "$stopped" = 1 ]; then
+        say do "start the runner service"
+        in_runner sudo ./svc.sh start
+      fi
+      die "the download or the install of the runner $RUNNER_VERSION fails"
+    fi
   fi
   # The registration files. The backup dir keeps them until config.sh passes.
   reg_files=(.runner .runner_migrated .credentials .credentials_migrated .credentials_rsaparams)
   backup=.registration-backup
   if [ "$registered" = 1 ]; then
-    # The move comes after the download: a failed SHA-256 check keeps the local registration.
+    # The move comes after the download: when the download or the SHA-256 check fails, the
+    # local registration stays and the service runs again.
     say do "register the runner $RUNNER_NAME again"
     in_runner sh -c 'set -e; rm -rf "$0"; mkdir "$0"
       for f in "$@"; do if [ -e "$f" ]; then mv "$f" "$0/"; fi; done' "$backup" "${reg_files[@]}"
