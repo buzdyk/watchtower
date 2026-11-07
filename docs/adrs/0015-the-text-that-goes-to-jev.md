@@ -11,6 +11,8 @@ text that it gets. Each new use of Jev sends more text:
 - Routing hints (WT-108): the title and the description of the issue of a sighting.
 - Extraction checks (WT-440): the text of the extraction, the watch messages before it, and the
   paths of the files that the branch changes.
+- Injection scores (WT-683): the URL and the text of each page that a search session fetched.
+  The text is the page text that `fetch` gave the search agent, at most 40,000 characters.
 - Evals (WT-400) and the checks of WT-47 add more text of the same kinds.
 
 The runner masks the values of its own secrets (`SECRETS` in `packages/runner/src/run-env.ts`)
@@ -19,8 +21,11 @@ in a file of a target repo that an agent quotes in a message, or a token in the 
 
 ## Decision
 
-The runner sends to Jev the issue text, the extraction text, the watch messages and the paths of
-the branch files as is, apart from one filter. Jev is hosted and can keep this text. The runner
+The runner sends to Jev the issue text, the extraction text, the watch messages, the paths of
+the branch files, and the URL and the text of each page that a search fetched as is, apart from one
+filter. Jev is hosted and can keep this text. The page text comes from the public web. It can hold a
+secret that a page leaks, and the filter takes out the formats that it knows. The store does not
+keep the page text: the search gets only the model, the highest score and the flagged URLs. The runner
 sends no file and no diff to Jev. A watch message can quote a part of a file. That text goes to
 Jev as part of the message, through the filter.
 
@@ -60,6 +65,7 @@ separate work.
 
 ## Related
 
-- ADRs: [0012](0012-handoff-runs-and-chats-get-the-github-token.md).
+- ADRs: [0012](0012-handoff-runs-and-chats-get-the-github-token.md), [0028](0028-a-search-session-reads-the-web-for-scoping-runs-and-chats.md).
 - Issues: WT-441 (the filter), WT-108 (routing hints), WT-440 (extraction checks), WT-400
-  (evals), WT-47 (checks), WT-89 (the mask of the runner secrets).
+  (evals), WT-47 (checks), WT-89 (the mask of the runner secrets), WT-683 (injection scores of
+  fetched pages).
