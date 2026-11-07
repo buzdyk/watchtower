@@ -372,13 +372,42 @@ describe("releases", () => {
     const { release: running } = await startRelease(client);
     expect(await call("PUT", `/releases/${failed.id}/publish`, body)).toEqual({ status: 409, body: { error: releaseIs("failed") } });
     expect(await call("PUT", `/releases/${running.id}/publish`, body)).toEqual({ status: 409, body: { error: releaseIs("running") } });
-    for (const again of [body, { ...body, done: false, error: "e" }]) {
-      expect(await call("PUT", `/releases/${done.id}/publish`, again)).toEqual({ status: 409, body: { error: releaseIs("published") } });
-    }
+    expect(await call("PUT", `/releases/${done.id}/publish`, { ...body, done: false, error: "e" })).toEqual({
+      status: 409,
+      body: { error: releaseIs("published") },
+    });
     expect(await client.releases.get(done.id)).toEqual(published);
     expect(await client.releases.get(failed.id)).toEqual(failed);
     expect(await client.releases.get(running.id)).toEqual(running);
     expect((await call("PUT", "/releases/nope/publish", body)).status).toBe(404);
+  });
+
+  it("PUT /releases/:id/publish gives the stored release with 200 on a retry with the same body, and 409 on another body", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { call, client } = await setup();
+    const { run } = await startRelease(client);
+    const done = await endRelease(client, run.id, "done", SHA1);
+    const body = { tag: "release-1", githubUrl: TAG_URL(1), commentedIssues: ["WT-1", "WT-2"], done: true, error: null };
+    vi.setSystemTime(new Date("2026-11-01T10:00:00.000Z"));
+    const published = await client.releases.publish(done.id, body);
+    vi.setSystemTime(new Date("2026-11-01T11:00:00.000Z"));
+    // Each key of commentedIssues is in the stored list: the same body.
+    for (const again of [body, { ...body, commentedIssues: ["WT-2"] }, { ...body, commentedIssues: [] }]) {
+      expect(await call("PUT", `/releases/${done.id}/publish`, again), JSON.stringify(again)).toEqual({ status: 200, body: published });
+    }
+    for (const other of [
+      { ...body, commentedIssues: ["WT-1", "WT-3"] },
+      { ...body, done: false, error: "e" },
+      { ...body, done: false, error: null },
+      { ...body, tag: null, githubUrl: null, done: false },
+    ]) {
+      expect(await call("PUT", `/releases/${done.id}/publish`, other), JSON.stringify(other)).toEqual({
+        status: 409,
+        body: { error: releaseIs("published") },
+      });
+    }
+    expect(await client.releases.get(done.id)).toEqual(published);
+    expect(published.publishedAt).toBe("2026-11-01T10:00:00.000Z");
   });
 
   it("PUT /releases/:id/publish gives 409 for a tag or a GitHub URL that is not of the number, and keeps the release", async () => {

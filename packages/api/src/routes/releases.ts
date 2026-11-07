@@ -78,9 +78,25 @@ export function releaseRoutes(db: Api) {
     });
 }
 
+// True when the release is published with the body of the PUT: done, no error, the same tag and githubUrl, and each
+// key of commentedIssues in the stored list.
+function isSamePublish(release: Release, input: PutPublish): boolean {
+  return (
+    release.publishedAt !== null &&
+    input.done &&
+    input.error === null &&
+    input.tag === release.tag &&
+    input.githubUrl === release.githubUrl &&
+    input.commentedIssues.every((key) => release.commentedIssues.includes(key))
+  );
+}
+
+// PUT /releases/:id/publish (ADR 0026). A retry with the body of the stored publish gets the stored release, as
+// finishRelease (ADR 0023). Else 409 when the release is not done or is already published.
 async function publishRelease(tx: Store, id: string, input: PutPublish): Promise<Release> {
   const release = await requireRelease(tx, id);
   if (release.status !== "done") throw conflict(releaseIs(release.status));
+  if (isSamePublish(release, input)) return release;
   if (release.publishedAt !== null) throw conflict(releaseIs("published"));
   // The tag and the GitHub URL have the number of the release.
   const tag = `release-${release.number}`;
