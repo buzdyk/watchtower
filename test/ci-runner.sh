@@ -71,7 +71,7 @@ ssh)
         if [ -e "$s/depsfail" ]; then rm "$s/depsfail"; echo "installdependencies fails" >&2; exit 1; fi ;;
       "./config.sh --unattended"*) # Like the real one: it fails when the VM has a local registration.
         all="$*"; name=${all##*--name }; mkdir -p "$s/github"
-        if [ -e "$d/.runner" ]; then
+        if [ -e "$d/.runner" ] || [ -e "$d/.runner_migrated" ]; then
           echo "Cannot configure the runner because it is already configured" >&2; exit 1
         fi
         if [ -e "$s/github/$name" ] && [[ " $* " != *" --replace "* ]]; then
@@ -79,7 +79,8 @@ ssh)
         fi
         touch "$s/github/$name" "$d/.credentials" "$d/.credentials_rsaparams"; echo "$name" >"$d/.runner" ;;
       "rm -f "*) (cd "$d" && "$@") ;;
-      "./config.sh remove"*) rm -f "$s/github/$(cat "$d/.runner")" "$d/.runner" ;;
+      "./config.sh remove"*)
+        rm -f "$s/github/$(cat "$d/.runner" 2>/dev/null || cat "$d/.runner_migrated")" "$d/.runner" "$d/.runner_migrated" ;;
       "sudo ./svc.sh install"*) echo actions.runner.svc >"$d/.service" ;;
       "sudo ./svc.sh uninstall") rm -f "$d/.service" ;;
       "sudo ./svc.sh start") touch "$s/active/actions.runner.svc" ;;
@@ -235,8 +236,8 @@ check "setup, before the run again: .runner and .credentials* in the VM, no regi
 run setup tok3
 check "setup, local registration and a token: exits 0 and registers again" \
   '[ $rc -eq 0 ] && [[ $out == *"do  register the runner mini again"* ]]'
-check "setup, local registration and a token: stops the service, deletes the three files, then config.sh" \
-  'in_order "sudo ./svc.sh stop" "rm -f .runner .credentials .credentials_rsaparams" "./config.sh --unattended"'
+check "setup, local registration and a token: stops the service, deletes the five files, then config.sh" \
+  'in_order "sudo ./svc.sh stop" "rm -f .runner .runner_migrated .credentials .credentials_migrated .credentials_rsaparams" "./config.sh --unattended"'
 check "setup, local registration and a token: config.sh gets --replace and the new token" \
   'called "./config.sh --unattended --replace --url https://github.com/buzdyk/watchtower --token tok3 --labels self-hosted,linux,arm64 --name mini"'
 check "setup, local registration and a token: the registration is on GitHub and the service runs" \
@@ -253,6 +254,23 @@ rm "$STATE/active/actions.runner.svc"
 run setup tok4
 check "setup, local registration, a token and the service stopped: does not stop it, registers, starts it" \
   '[ $rc -eq 0 ] && ! called "svc.sh stop" && in_order "rm -f .runner" "--token tok4" "sudo ./svc.sh start"'
+
+# The runner writes .runner_migrated and .credentials_migrated next to .runner and .credentials.
+# config.sh reads .runner_migrated as a local registration too.
+cp "$rd/.runner" "$rd/.runner_migrated" && cp "$rd/.credentials" "$rd/.credentials_migrated"
+rm "$STATE/github/mini"
+run setup tok5
+check "setup, .runner_migrated and a token: registers again and deletes the migrated files" \
+  '[ $rc -eq 0 ] && [ -e "$STATE/github/mini" ] && [ -e "$STATE/active/actions.runner.svc" ] &&
+   [ ! -e "$rd/.runner_migrated" ] && [ ! -e "$rd/.credentials_migrated" ]'
+mv "$rd/.runner" "$rd/.runner_migrated" && mv "$rd/.credentials" "$rd/.credentials_migrated"
+run setup
+check "setup, only .runner_migrated and no token: a local registration, no config.sh" \
+  '[ $rc -eq 0 ] && [[ $out == *"ok  the VM has a local registration of the runner"* ]] && ! called "config.sh"'
+run setup tok6
+check "setup, only .runner_migrated and a token: registers again and deletes the migrated files" \
+  '[ $rc -eq 0 ] && [[ $out == *"do  register the runner mini again"* ]] && [ -f "$rd/.runner" ] &&
+   [ ! -e "$rd/.runner_migrated" ] && [ ! -e "$rd/.credentials_migrated" ]'
 
 # The VM is lost: the profile runs again with an empty VM. GitHub keeps the registration.
 rm -rf "$STATE/vm" "$STATE/active" "$STATE/groups"
@@ -280,6 +298,14 @@ rm -f "$STATE/running"
 run remove rtok
 check "remove with the profile stopped: starts it, removes the runner, then deletes the profile" \
   '[ $rc -eq 0 ] && in_order "colima start --profile ci" "./config.sh remove --token rtok" "colima delete"'
+
+# remove with only .runner_migrated: config.sh remove runs.
+reset
+run setup tok
+mv "$STATE/vm/opt/actions-runner/.runner" "$STATE/vm/opt/actions-runner/.runner_migrated"
+run remove rtok
+check "remove with only .runner_migrated: removes the runner registration" \
+  '[ $rc -eq 0 ] && called "./config.sh remove --token rtok" && [ ! -e "$STATE/github/mini" ]'
 
 # No profile.
 reset

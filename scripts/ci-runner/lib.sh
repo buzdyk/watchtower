@@ -51,6 +51,10 @@ vm_has() {
   esac
 }
 
+# vm_has_registration returns 0 when the VM has a local registration of the runner: the file
+# .runner or .runner_migrated in $RUNNER_DIR. config.sh reads each of the two as a registration.
+vm_has_registration() { vm_has "$RUNNER_DIR/.runner" || vm_has "$RUNNER_DIR/.runner_migrated"; }
+
 # in_runner runs a command in the VM, in $RUNNER_DIR: svc.sh needs it as the current dir.
 in_runner() { vm bash -c 'cd "$0" && exec "$@"' "$RUNNER_DIR" "$@"; }
 

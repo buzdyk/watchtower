@@ -85,10 +85,11 @@ directory with the name `none`.
 
 The script does each step only when its result is not there. Each step prints a line that
 starts with `ok` (no change) or `do` (a change). A second run changes nothing. A VM with a local
-registration (the file `.runner`) needs no token: `scripts/ci-runner/setup` with no argument
-starts the profile and makes sure that the service runs. A token always registers the runner
-again. When the VM has a local registration, the script stops the service, deletes `.runner`,
-`.credentials` and `.credentials_rsaparams`, registers the runner, and starts the service again.
+registration (the file `.runner` or `.runner_migrated`) needs no token: `scripts/ci-runner/setup`
+with no argument starts the profile and makes sure that the service runs. A token always
+registers the runner again. When the VM has a local registration, the script stops the service,
+deletes `.runner`, `.runner_migrated`, `.credentials`, `.credentials_migrated` and
+`.credentials_rsaparams`, registers the runner, and starts the service again.
 When the VM is lost, run the script again with a new token. `config.sh --replace` replaces the
 old registration with the same name.
 The resources are variables at the start of the script.
@@ -134,7 +135,8 @@ The script does these steps. Use them as a reference, or when the script fails.
    Check its SHA-256 with the value on the release page. Run `sudo ./bin/installdependencies.sh`.
 4. Register the runner: `./config.sh --unattended --replace --url
    https://github.com/buzdyk/watchtower --token <token> --labels self-hosted,linux,arm64
-   --name <name>`.
+   --name <name>`. When the VM has a local registration, first run `sudo ./svc.sh stop` and
+   `rm -f .runner .runner_migrated .credentials .credentials_migrated .credentials_rsaparams`.
 5. Add the VM user to the group `docker`: `sudo usermod -aG docker $USER`.
 6. Install and start the service: `sudo ./svc.sh install $USER`, then `sudo ./svc.sh start`.
 7. Install a weekly systemd timer that runs `docker system prune -af --filter until=168h`. The
