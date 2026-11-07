@@ -42,6 +42,9 @@ services:
 
   watchtower-api:
     build: .
+    # The api and the web app run one image. With the same name on both services, compose builds it
+    # once and sends the build context once. The project name keeps the image of each worktree apart.
+    image: ${COMPOSE_PROJECT_NAME}-dev
     restart: unless-stopped
     command: pnpm --filter @watchtower/api dev
     environment:
@@ -68,6 +71,7 @@ services:
 
   watchtower-web:
     build: .
+    image: ${COMPOSE_PROJECT_NAME}-dev
     restart: unless-stopped
     command: pnpm --filter @watchtower/web dev
     environment:
