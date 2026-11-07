@@ -58,6 +58,16 @@ describe("exitAtStart", () => {
     ]);
   });
 
+  // A subreaper is the new parent: its pid is not 1, but it is not `tsx watch`.
+  it("does not signal a new parent that is not PID 1, and still exits 1", () => {
+    const { d, calls } = deps({ WATCHTOWER_API_WATCH: "1" }, () => {}, 777);
+    expect(() => exitAtStart("the store is down", d)).toThrow(new Exit(1));
+    expect(calls).toEqual([
+      "error the store is down",
+      "error The parent of the api changed from pid 4242 to pid 777, so the api does not signal it.",
+    ]);
+  });
+
   it("does not signal PID 1, also when it was the parent at the start", () => {
     const { d, calls } = deps({ WATCHTOWER_API_WATCH: "1" }, () => {}, 1);
     d.startPpid = 1;
