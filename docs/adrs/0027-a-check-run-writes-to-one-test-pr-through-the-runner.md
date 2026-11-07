@@ -43,7 +43,9 @@ A gate in each tool refuses a write to any other PR or watch. Nothing is written
 
 The api applies the checks of its routes. The start route gives 409 when the test watch has an
 active run: `queued`, `running`, `waiting` or `interrupted`. It also gives 409 when the issue of the
-test watch has an active run on another watch.
+test watch has an active run on another watch. The runner also starts runs on the test watch, for
+example a merge run. A 409 is not a failure of the check: the check is `needs-user`. The prompt of
+the check run says this.
 
 A write to GitHub can fail after GitHub stored it, for example on a timeout. The error of
 `test_post` then says that the post can be on the PR, and that the agent reads the PR before a
