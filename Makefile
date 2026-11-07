@@ -8,8 +8,14 @@
 # without it, a worktree takes over the containers of the primary checkout.
 # The test points ENV_FILE at a temp file.
 ENV_FILE ?= .env
-# The last line of a key wins, as with docker --env-file and compose.
-env_of = $(shell sed -n 's/^$(2)=//p' $(1) 2>/dev/null | tail -n 1)
+# $(call env_of,<file>,<key>) is the value of the key in the file, empty when the file or the key
+# is missing. As with compose: the last line of a key wins, a line can start with spaces and export,
+# = or : with spaces around it is between the key and the value, and spaces and a CR at the end are
+# not part of the value. A quoted value ends at its closing quote: the rest of the line is not part of
+# it, and a # in the quotes stays. In a value without quotes, a comment starts at a space and #.
+# Escapes and ${OTHER} are not parsed.
+env_of = $(shell sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?$(2)[[:space:]]*[=:][[:space:]]*//p' '$(1)' 2>/dev/null | tail -n 1 | \
+	sed -E "s/[[:space:]]+$$//; /^[\"']/!s/ \#.*//; s/[[:space:]]+$$//; s/^\"([^\"]*)\".*|^'([^']*)'.*/\1\2/")
 env = $(call env_of,$(ENV_FILE),$(1))
 # make host-check reads the host service URLs from this file when the shell has none.
 # The test points HOST_ENV_FILE at a temp file.
@@ -100,7 +106,7 @@ URL_PORT := $(if $(findstring :,$(URL_HOST)),$(call digits,$(lastword $(subst :,
 nozero = $(if $(filter 0%,$(1)),$(if $(filter 0,$(1)),0,$(call nozero,$(patsubst 0%,%,$(1)))),$(1))
 nozeros = $(foreach w,$(1),$(call nozero,$(w)))
 ifneq ($(WORKTREE),)
-PRIMARY_PORT := $(call nozeros,$(or $(foreach w,$(shell sed -n 's/^WATCHTOWER_API_PORT=//p' '$(PRIMARY_ENV_FILE)' 2>/dev/null),$(call digits,$(w))),8100))
+PRIMARY_PORT := $(call nozeros,$(or $(foreach w,$(call env_of,$(PRIMARY_ENV_FILE),WATCHTOWER_API_PORT),$(call digits,$(w))),8100))
 NO_RUNNER_PORT := $(if $(and $(SET_PORT),$(URL_PORT)),,1)
 PRIMARY_RUNNER_PORT := $(if $(NO_RUNNER_PORT),,$(filter $(PRIMARY_PORT),$(call nozeros,$(URL_PORT))))
 endif
@@ -176,19 +182,19 @@ logs:
 	@mkdir -p $(DATA) && touch $(LOG)
 	tail -f $(LOG)
 
-## The compose services with their health, the runner pid of the pid file, and each runner process of
-## the checkout with its session. "runner: not running" when there is none. The same for the
-## supervisor.
+## The compose services with their health, the pid of the runner pid file when that process is the
+## runner, and each runner process of the checkout with its session. "runner: not running" when there is
+## none. The same for the supervisor.
 status:
 	@$(COMPOSE) ps $(SERVICES)
-	@pid=$$(cat $(PID) 2>/dev/null); pids=$$($(runner_pids)); \
-	if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then echo "runner: $$pid (pid file)"; \
+	@pid=$$($(runner_pid_file)); pids=$$($(runner_pids)); \
+	if [ -n "$$pid" ]; then echo "runner: $$pid (pid file)"; \
 	elif [ -z "$$pids" ]; then echo "runner: not running"; fi; \
 	for p in $$pids; do \
 		echo "runner process: $$p, session $$(ps -o sid= -p "$$p" | tr -d ' '): $$(tr '\0' ' ' <"/proc/$$p/cmdline" 2>/dev/null)"; \
 	done
-	@pid=$$(cat $(SUPERVISOR_PID) 2>/dev/null); pids=$$($(supervisor_pids)); \
-	if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then echo "supervisor: $$pid (pid file)"; \
+	@pid=$$($(supervisor_pid_file)); pids=$$($(supervisor_pids)); \
+	if [ -n "$$pid" ]; then echo "supervisor: $$pid (pid file)"; \
 	elif [ -z "$$pids" ]; then echo "supervisor: not running"; fi; \
 	for p in $$pids; do \
 		echo "supervisor process: $$p, session $$(ps -o sid= -p "$$p" | tr -d ' '): $$(tr '\0' ' ' <"/proc/$$p/cmdline" 2>/dev/null)"; \
@@ -323,8 +329,8 @@ endef
 # a supervisor process (supervisor_pids). The supervisor runs make up itself, and that make up must not start a
 # second one.
 define start_supervisor_once
-pid=$$(cat $(SUPERVISOR_PID) 2>/dev/null); \
-if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null && pgrep -s "$$pid" -f "cli.ts supervise" >/dev/null; then \
+pid=$$($(supervisor_pid_file)); \
+if [ -n "$$pid" ]; then \
 	echo "supervisor: $$pid runs, not restarted. Use make supervisor to restart it."; \
 elif [ -n "$$($(supervisor_pids))" ]; then \
 	echo "supervisor: runs outside the pid file, not restarted. Use make supervisor to restart it."; \
@@ -345,8 +351,7 @@ endef
 # process of each other tree. The supervisor waits for its ops command before it exits. After
 # SUPERVISOR_STOP_TIMEOUT, SIGKILL goes to each process that is left.
 define stop_supervisor
-pid=$$(cat $(SUPERVISOR_PID) 2>/dev/null); sid=""; \
-if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null && pgrep -s "$$pid" -f "cli.ts supervise" >/dev/null; then sid=$$pid; fi; \
+sid=$$($(supervisor_pid_file)); \
 found=" $$($(supervisor_pids) | tr '\n' ' ') "; procs=""; tops=""; for p in $$found; do \
 	[ -n "$$sid" ] && [ "$$(ps -o sid= -p "$$p" 2>/dev/null | tr -d ' ')" = "$$sid" ] && continue; \
 	procs="$$procs $$p"; \
@@ -435,6 +440,23 @@ for p in $(PROC)/[0-9]*; do \
 done
 endef
 
+# The pid of the runner pid file, when that process is alive and its start time (field 22 of
+# /proc/<pid>/stat) is at or before the mtime of the file plus 1 s. Else nothing: after an exit, the
+# system can give the pid to a new process (WT-495).
+define runner_pid_file
+p=$$(cat $(PID) 2>/dev/null); s=$$(sed 's/^.*) //' "/proc/$$p/stat" 2>/dev/null | cut -d' ' -f20); \
+if [ -n "$$p" ] && [ -n "$$s" ] && kill -0 "$$p" 2>/dev/null && \
+	[ $$(( $$(sed -n 's/^btime //p' /proc/stat) + s / $$(getconf CLK_TCK) )) -le $$(( $$(stat -c %Y $(PID) 2>/dev/null || echo 0) + 1 )) ]; then \
+	echo "$$p"; fi
+endef
+
+# The pid of the supervisor pid file, when that process is alive and its session has a "cli.ts supervise"
+# process. Else nothing: after an exit, the system can give the pid to a new process.
+define supervisor_pid_file
+p=$$(cat $(SUPERVISOR_PID) 2>/dev/null); \
+if [ -n "$$p" ] && kill -0 "$$p" 2>/dev/null && pgrep -s "$$p" -f "cli.ts supervise" >/dev/null; then echo "$$p"; fi
+endef
+
 # Stop each runner of the checkout (the pid file and runner_pids) and its session. SIGTERM goes to a
 # session leader or a process group, so the runner interrupts its runs (WT-32), then SIGKILL after
 # STOP_TIMEOUT. A shell that started the runner stays. The stop first lists the running runs that are
@@ -447,9 +469,7 @@ known() { case " $$starts " in *" $$1:"*) ;; *) false ;; esac; }; \
 rec() { known "$$1" && return 0; s=$$(st "$$1"); [ -z "$$s" ] || starts="$$starts $$1:$$s"; }; \
 same() { s=$$(st "$$1"); [ -n "$$s" ] && case " $$starts " in *" $$1:$$s "*) ;; *) false ;; esac; }; \
 other() { s=$$(st "$$1"); [ -n "$$s" ] && case " $$starts " in *" $$1:$$s "*) false ;; esac; }; \
-born() { s=$$(st "$$1"); [ -n "$$s" ] && echo $$(( $$(sed -n 's/^btime //p' /proc/stat) + s / $$(getconf CLK_TCK) )); }; \
-if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null && b=$$(born "$$pid") && \
-	[ "$$b" -le $$(( $$(stat -c %Y $(PID) 2>/dev/null || echo 0) + 1 )) ]; then sids="$$pid"; rec "$$pid"; fi; \
+if [ -n "$$pid" ] && [ "$$($(runner_pid_file))" = "$$pid" ]; then sids="$$pid"; rec "$$pid"; fi; \
 tree() { echo "$$1:$$(st "$$1")"; for c in $$(pgrep -P "$$1"); do tree "$$c"; done; }; \
 add() { for e in $$(tree "$$1"); do [ -n "$${e#*:}" ] || continue; procs="$$procs $${e%%:*}"; known "$${e%%:*}" || starts="$$starts $$e"; done; }; \
 me=$$(ps -o pgid= -p $$$$ | tr -d ' '); \

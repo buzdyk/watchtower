@@ -17,7 +17,8 @@ export class ApiRequestError extends Error {
   }
 }
 
-// The API did not answer within the timeout of the request. The API can still have done the request.
+// The API did not answer within the timeout of the request: the timeoutMs of the call, or else the default of the
+// client. The API can still have done the request.
 export class ApiTimeoutError extends Error {
   constructor(readonly timeoutMs: number) {
     super(`the API did not answer in ${timeoutMs / 1000} s`);
@@ -70,9 +71,14 @@ export type ClientOptions = {
   baseUrl: string;
   token?: string;
   fetch?: typeof fetch;
+  // The timeout of each call of this client that has no timeoutMs. Default DEFAULT_TIMEOUT_MS.
+  timeoutMs?: number;
 };
 
-// timeoutMs stops the request when the API does not answer in time. Without it, a request has no timeout.
+// The default timeout of a request. No route of the api is long by design, so no call needs more.
+export const DEFAULT_TIMEOUT_MS = 30_000;
+
+// timeoutMs stops the request when the API does not answer in time. It replaces the default timeout of the client.
 export type RequestOptions = { timeoutMs?: number };
 
 // The time that live.get waits for the api.
@@ -90,7 +96,7 @@ export function isLivePath(path: string): boolean {
 
 export type Client = ReturnType<typeof createClient>;
 
-export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientOptions) {
+export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs: defaultTimeoutMs = DEFAULT_TIMEOUT_MS }: ClientOptions) {
   const base = baseUrl.replace(/\/$/, "");
 
   // Returns the parsed JSON body, or undefined for a 204 response. With read false, a 2xx body is not read
@@ -102,18 +108,18 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     options: RequestOptions = {},
     read = true,
   ): Promise<unknown> {
-    const { timeoutMs } = options;
+    const { timeoutMs = defaultTimeoutMs } = options;
     const headers: Record<string, string> = {};
     if (token) headers.authorization = `Bearer ${token}`;
     if (body !== undefined) headers["content-type"] = "application/json";
-    const signal = timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs);
+    const signal = AbortSignal.timeout(timeoutMs);
     // The timeout signal is the only signal of the request, so an aborted signal means that the timeout stopped it.
-    const timedOut = (err: unknown) => (signal?.aborted ? new ApiTimeoutError(timeoutMs!) : err);
+    const timedOut = (err: unknown) => (signal.aborted ? new ApiTimeoutError(timeoutMs) : err);
     const res = await doFetch(`${base}${path}`, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-      ...(signal && { signal }),
+      signal,
     }).catch((err: unknown) => {
       throw timedOut(err);
     });
@@ -124,7 +130,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch }: ClientO
     }
     // The timeout also stops a body that comes too slowly.
     const json: unknown = await res.json().catch((err: unknown) => {
-      if (signal?.aborted) throw new ApiTimeoutError(timeoutMs!);
+      if (signal.aborted) throw new ApiTimeoutError(timeoutMs);
       if (res.ok) throw new UnreadableBodyError(res.status, err);
       return null;
     });
