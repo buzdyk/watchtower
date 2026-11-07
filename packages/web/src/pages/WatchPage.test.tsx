@@ -4693,6 +4693,17 @@ describe("watch searches", () => {
     expect(within(clean!).queryByRole("note", { name: "Injection warning" })).not.toBeInTheDocument();
   });
 
+  it("warns in the plural on a search with two flagged pages, and names both as text", async () => {
+    const user = userEvent.setup();
+    const flagged = ["https://zod.dev/v4", "https://example.com/blog/zod"];
+    page([search({ fetched: flagged, injection: { model: "jev-latest@1.14.0", max: 0.8, flagged } })]);
+    await user.click(await screen.findByRole("tab", { name: "Searches" }));
+    const warning = within(panel().getByRole("article")).getByRole("note", { name: "Injection warning" });
+    expect(warning).toHaveTextContent("2 fetched pages likely hold instructions for an agent. Read the findings from them with care.");
+    expect(within(warning).getAllByRole("listitem").map((li) => li.textContent)).toEqual(flagged);
+    expect(within(warning).queryByRole("link")).not.toBeInTheDocument();
+  });
+
   it("shows a fetched URL that is not http or https as text, not as a link", async () => {
     const user = userEvent.setup();
     page([search({ sources: [], fetched: ["javascript:alert(1)"] })]);
