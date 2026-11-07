@@ -490,7 +490,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       });
       return c.json(row satisfies Run);
     })
-    // The runner records a Linear document that the run created or updated. See putRunDocument.
+    // Record a Linear document that the run created or updated. See putRunDocument.
     .put("/:id/documents/:documentId", async (c) => {
       const input = await readBody(c, PutRunDocument);
       const row = await db.write((tx) => putRunDocument(tx, c.req.param("id"), c.req.param("documentId"), input));

@@ -411,8 +411,8 @@ export const runStacks = pgTable("run_stacks", {
   reportedAt: timestamptz("reported_at").notNull(),
 });
 
-// A Linear document that a run created or updated: one row for each run and document. The runner sends what Linear
-// returned. action is the action of the first save.
+// A Linear document that a run created or updated. One row for each run and document. action is the action of the
+// first save.
 export const runDocuments = pgTable(
   "run_documents",
   {
