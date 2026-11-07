@@ -1,0 +1,63 @@
+# 0026. The runner process publishes each done release to GitHub and Linear
+
+Status: accepted
+Date: 2026-11-07
+
+## Context
+
+[ADR 0023](0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md) records a
+release only in the `releases` table of the api. It says that a tag, a GitHub release and a Linear
+record of a release need a new ADR. The ops agent has no GitHub tool and no `GH_TOKEN`.
+
+The runner process already writes to GitHub with its own token: the merge check of
+[ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md) merges a PR with it. The
+runner process also has `LINEAR_TOKEN` and a Linear client. The Linear workspace has no release
+pipeline.
+
+## Decision
+
+The runner process publishes each `done` release to GitHub and Linear, in a publish check.
+
+| Rule | Decision |
+| -- | -- |
+| Which release | Only a `done` release. A `running` or `failed` release gets no number, no tag, no GitHub release and no Linear comment. |
+| Number | A release gets the next serial `number` when it becomes `done`. The number starts at 1 and does not change. |
+| GitHub | One GitHub release with the tag `release-<number>` on the SHA of the release. The notes are the list of the PRs of the release. |
+| Linear | One comment on each issue that the release brings: the issue of the watch of each PR of the release. |
+| Publisher | The publish check of the runner process. It uses the `GH_TOKEN` and the `LINEAR_TOKEN` of the runner process, as the merge check uses its own token. |
+| Order | Each pass publishes the `done` releases that have no `publishedAt`, oldest first. |
+| GitHub fails | The check sets `publishError` and writes no comment. The next pass tries again. |
+| A comment fails | The check sets `publishError` and keeps the issues in `commentedIssues` that got a comment. The next pass skips these issues. |
+| Each step succeeds | The check sets `publishedAt` and clears `publishError`. |
+
+The release records `tag` and `githubUrl` after the GitHub release exists. A pass that finds a
+GitHub release with the tag of the release uses it, and does not make a second one.
+
+No agent and no session publishes. No session gets a new token. The ops agent keeps the tools of
+[ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md).
+
+Rejected:
+
+- A Linear release in a pipeline: the workspace has no release pipeline.
+- A publish in the supervisor process: it has no Linear client, and it needs a retry of its own.
+- A new ops tool: it changes the tools of ADR 0017.
+- A tag from the short SHA: two releases on one SHA get the same tag.
+
+## Consequences
+
+- A GitHub release and a Linear comment exist only for a release that put its SHA on the live
+  stack with a healthy check.
+- A failed publish stays on the release with its error, and the next pass tries again. The web app
+  shows the publish state.
+- A comment goes to an issue at most once for each release, also after a retry.
+- The numbers of the releases have no gaps: a `failed` release gets no number.
+- A runner with no `GH_TOKEN` or no `LINEAR_TOKEN` cannot publish. The release keeps
+  `publishError`.
+
+## Related
+
+- ADRs: [0012](0012-handoff-runs-and-chats-get-the-github-token.md),
+  [0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md),
+  [0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md),
+  [0023](0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md).
+- Issues: WT-637 (epic), WT-647 (ADR).

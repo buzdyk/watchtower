@@ -5,6 +5,8 @@
 
 [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md) lets the runner process merge a PR that passes the merge rule, with its own token. A handoff run still does not merge.
 
+[ADR 0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md) lets the runner process write the GitHub release of a `done` release, with its own token. No session gets a new token.
+
 Status: accepted
 Date: 2026-10-25
 
