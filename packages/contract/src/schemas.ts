@@ -639,7 +639,7 @@ export const RunDocument = z.object({
 // The body of PUT /runs/:runId/documents/:documentId: the document as Linear returned it. The API does not read Linear.
 export const PutRunDocument = z.object({
   issue: IssueKey,
-  url: z.string().trim().pipe(HttpUrl),
+  url: HttpUrl,
   title: z.string().trim().min(1),
   action: RunDocumentAction,
 });

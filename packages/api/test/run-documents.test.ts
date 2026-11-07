@@ -66,6 +66,19 @@ describe("run documents", () => {
     expect(await client.watches.documents(run.watchId)).toEqual([b, a]);
   });
 
+  it("a PUT trims the spaces around the URL and the title", async () => {
+    const { call, client } = await setup();
+    const run = await agentRun(client);
+    const res = await call("PUT", `/runs/${run.id}/documents/doc-1`, {
+      ...doc(1),
+      url: "  https://linear.app/wt/document/plan-1  ",
+      title: "  Plan 1  ",
+    });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ url: "https://linear.app/wt/document/plan-1", title: "Plan 1" });
+    expect(await client.runs.documents(run.id)).toEqual([res.body]);
+  });
+
   it("a PUT for a run that does not exist gets 404", async () => {
     const { call } = await setup();
     expect(await call("PUT", "/runs/nope/documents/doc-1", doc(1))).toEqual({ status: 404, body: { error: "run not found" } });
