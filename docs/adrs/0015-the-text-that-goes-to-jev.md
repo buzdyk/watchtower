@@ -66,7 +66,7 @@ separate work.
 
 ## Related
 
-- ADRs: [0012](0012-handoff-runs-and-chats-get-the-github-token.md), [0028](0028-a-search-session-reads-the-web-for-scoping-runs-and-chats.md).
+- ADRs: [0012](0012-handoff-runs-and-chats-get-the-github-token.md), [0030](0030-a-search-session-reads-the-web-for-scoping-runs-and-chats.md).
 - Issues: WT-441 (the filter), WT-108 (routing hints), WT-440 (extraction checks), WT-400
   (evals), WT-47 (checks), WT-89 (the mask of the runner secrets), WT-683 (injection scores of
   fetched pages).

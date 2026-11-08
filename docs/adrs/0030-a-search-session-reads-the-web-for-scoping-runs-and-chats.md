@@ -1,4 +1,4 @@
-# 0028. A search session reads the web for scoping runs and chats
+# 0030. A search session reads the web for scoping runs and chats
 
 Status: accepted
 Date: 2026-11-07
