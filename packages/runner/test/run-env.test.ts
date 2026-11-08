@@ -37,6 +37,12 @@ describe("sessionEnv", () => {
     expect(sessionEnv({ PATH: "/bin" }, "chat")).toEqual({ PATH: "/bin", WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
   });
 
+  it("gives the session the marker of its run, and never the marker of the runner env", () => {
+    const runnerEnv = { PATH: "/bin", WATCHTOWER_RUN_ID: "outer" };
+    expect(sessionEnv(runnerEnv, "implementation", "run1")).toMatchObject({ PATH: "/bin", WATCHTOWER_RUN_ID: "run1" });
+    expect(sessionEnv(runnerEnv, null)).not.toHaveProperty("WATCHTOWER_RUN_ID");
+  });
+
   it("still masks GH_TOKEN and LINEAR_TOKEN", () => {
     expect(masked("token GH_TOKEN-value LINEAR_TOKEN-value", env)).toBe("token [redacted] [redacted]");
   });

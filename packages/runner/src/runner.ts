@@ -28,6 +28,8 @@ import {
   type ScopingDraft,
   RunKind,
   RUN_IS_RUNNING,
+  RUN_IS_STOPPED,
+  STOPPED_BY_USER,
   WAKEUP_NOT_PENDING,
   SCOPED_STATUS,
   samePr,
@@ -38,6 +40,7 @@ import {
   SIGHTING_DEV_STATUSES,
 } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
+import { abortable } from "./abort.ts";
 import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, failure, toReport } from "./checkout.ts";
 import { type AutoMerge, DEFAULT_CONFIG, type DevAfterScoping, type HandoffAfterDev, type MergeMain } from "./config.ts";
@@ -74,6 +77,7 @@ import {
 import { masked, secretValues, sessionEnv } from "./run-env.ts";
 import { createMergeCheck } from "./merge-check.ts";
 import { createPublishCheck } from "./publish-check.ts";
+import { createProcessPort, type KillResult, type ProcessPort } from "./processes.ts";
 import { ACTIVE, branchFilesOf, createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
 import { prRepo, recordsChecks, type RunnerRepos } from "./repos.ts";
@@ -175,6 +179,8 @@ export type RunnerDeps = {
   log?: (message: string) => void;
   // The ID and the pid of this runner process for the runner lease. The ID is new for each process.
   lease?: { runner: string; pid: number };
+  // Kills the processes of a run that the user stopped, by the env marker of the run. Without it, the port on /proc.
+  processes?: ProcessPort;
 };
 
 // How serve ended: the signal stopped it, or another runner took the lease.
@@ -264,6 +270,8 @@ type TurnEnd = {
   handedBack?: boolean;
   // True when stop() came before the turn started: the runner did not call onStart and query().
   stoppedBeforeStart?: boolean;
+  // True when the user stopped the run (STOPPED_BY_USER). The api failed the run and locked it.
+  stoppedByUser?: boolean;
 };
 
 const STOPPED = "The runner stopped before the turn ended.";
@@ -321,7 +329,7 @@ function failedTurn(replied: boolean): string {
 
 const SERVER = "watchtower";
 // The wakeups that start no agent turn.
-const NO_TURN = new Set<string>(["scoping-complete", "file-extraction", "send-replies"]);
+const NO_TURN = new Set<string>(["scoping-complete", "file-extraction", "send-replies", "run-stopped"]);
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
 const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 // A handoff run starts subagents and runs the skills of /handoff-pr (ADR 0009).
@@ -431,6 +439,7 @@ export function createRunner({
   now = Date.now,
   log = console.error,
   lease = { runner: randomUUID(), pid: process.pid },
+  processes = createProcessPort(),
 }: RunnerDeps) {
   // True when the runs get record_check: the target repo is the repo of Watch Tower (ADR 0024).
   const checks = !repos || recordsChecks(repos);
@@ -507,6 +516,17 @@ export function createRunner({
   const createdDocuments = new Map<string, Set<string>>();
   // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
   const claimedIds = new Set<string>();
+  // Run ID to the work of the claimed run, for the stop of the run: it waits for the end of the work.
+  const claimTasks = new Map<string, Promise<void>>();
+  // Run ID to the controller of the setup and the turn of the run: of a claimed run from the claim, of a resume from its
+  // start. The stop of the run by the user aborts it with STOPPED_BY_USER. Each run has its own controller, so the stop
+  // of one run does not abort the work on another run.
+  const runStops = new Map<string, AbortController>();
+  // Run ID to the stop in progress of the run: the abort and the kills (halt). A run-stopped wakeup and a heartbeat
+  // that gets RUN_IS_STOPPED share it.
+  const halting = new Map<string, Promise<KillResult>>();
+  // Wakeup ID to the work on its run-stopped wakeup. One at a time for each wakeup.
+  const stopping = new Map<string, Promise<void>>();
   // Set when the runner stops claiming: a claimed run has no readable ID, the claim body cannot be read, or the
   // api has another contract version. The runner claims again after a wait. delay: the wait of this stop. A
   // readable run or no run clears it. The same version on GET /health also clears a version stop.
@@ -658,12 +678,15 @@ export function createRunner({
     });
   }
 
-  async function work(r: Run, stopBeats: () => void): Promise<void> {
+  // signal: the stop of the run by the user. It ends the setup step that awaits: the Linear read, the worktree, the
+  // fetch or the checkout update. No turn starts, and the work writes no status: the api failed the run.
+  async function work(r: Run, stopBeats: () => void, signal: AbortSignal): Promise<void> {
+    const step = <T>(promise: Promise<T>) => abortable(promise, signal);
     try {
       if (r.kind === "review") throw new Error("The runner does not start a review run.");
       if (r.kind === "chat") {
         // A chat works in the primary checkout, on main, with or without an issue (ADR 0011).
-        await updateCheckout(true);
+        await step(updateCheckout(true));
         // A chat on a watch that has its issue: the system prompt gives the key, and the note marks the
         // line of issueLinkNote as given for the run. The note posts at the init, as in resume(), so a first turn that
         // fails before the init gives the line on the next turn. The message stays first in the prompt.
@@ -677,8 +700,8 @@ export function createRunner({
       }
       if (r.kind === "check") {
         // A check run reads the primary checkout and the live api, and writes nothing (ADR 0024).
-        await updateCheckout(true);
-        const prompt = withUserMessage(await checkRunPrompt(r), r.prompt);
+        await step(updateCheckout(true));
+        const prompt = withUserMessage(await step(checkRunPrompt(r)), r.prompt);
         await startRun(r, { kind: "check", prompt, cwd: worktrees.root, branch: null, worktree: null }, stopBeats);
         return;
       }
@@ -689,20 +712,20 @@ export function createRunner({
         if (r.kind === "merge") throw new Error("A merge run needs a watch with an issue.");
         if (r.kind === "answer") throw new Error("An answer run needs a watch with an issue.");
         const prompt = chatPrompt(r.prompt);
-        await updateCheckout(true);
+        await step(updateCheckout(true));
         await startRun(r, { kind: "scoping", prompt, cwd: worktrees.root, branch: null, worktree: null }, stopBeats);
         return;
       }
-      const issue = await linear.getIssue(r.issue);
+      const issue = await step(linear.getIssue(r.issue));
       // Linear derives the branch name from the title, so a new title after the dev run gives another name. The
       // branch of the newest run of the watch that has one wins: the dev run made it, and its PR is on it.
-      const branch = (await client.watches.get(r.watchId)).runs.findLast((run) => run.branch)?.branch ?? issue.branch;
+      const branch = (await step(client.watches.get(r.watchId))).runs.findLast((run) => run.branch)?.branch ?? issue.branch;
       if (r.kind === "handoff") {
         // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
         // The runner fetches origin for it: step 0 of /handoff-pr compares origin/main with origin/<base>.
-        const cwd = await ensureWorktree({ key: issue.key, branch: branch });
-        const { url: prUrl } = await watchPr(r.watchId, cwd, branch);
-        await fetchOrigin(cwd);
+        const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
+        const { url: prUrl } = await step(watchPr(r.watchId, cwd, branch));
+        await step(fetchOrigin(cwd));
         const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);
         await startRun(r, { kind: "handoff", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
         return;
@@ -712,10 +735,10 @@ export function createRunner({
         // run does (ADR 0025). The runner fetches origin for it and moves the branch to origin/<branch>, so that
         // /answer-pr pins the head of the PR. A branch that is only ahead keeps its commits: the fix commits of an
         // earlier round that the user did not send. The issue keeps its status.
-        const cwd = await ensureWorktree({ key: issue.key, branch: branch });
-        const { url: prUrl } = await watchPr(r.watchId, cwd, branch);
-        await fetchOrigin(cwd);
-        const { ahead, behind } = await github.fastForward({ cwd, branch: branch });
+        const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
+        const { url: prUrl } = await step(watchPr(r.watchId, cwd, branch));
+        await step(fetchOrigin(cwd));
+        const { ahead, behind } = await step(github.fastForward({ cwd, branch: branch }));
         if (ahead > 0 && behind > 0) {
           throw new Error(
             `${branch} and origin/${branch} diverged: ${ahead} local commits are not on origin, and ` +
@@ -729,14 +752,14 @@ export function createRunner({
       if (r.kind === "merge") {
         // The run merges the base into the PR of the watch, in the worktree of the issue (ADR 0013).
         // The agent has no token, so the runner fetches the base for it. The issue stays in its status.
-        const cwd = await ensureWorktree({ key: issue.key, branch: branch });
-        const open = await watchPr(r.watchId, cwd, branch);
+        const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
+        const open = await step(watchPr(r.watchId, cwd, branch));
         const baseError = mergeBaseError(open);
         if (baseError) throw new Error(baseError);
         const prUrl = open.url;
-        await fetchOrigin(cwd);
+        await step(fetchOrigin(cwd));
         // The runner queues no second merge run on this commit.
-        const baseSha = (await github.head({ cwd, ref: `origin/${prBase}` })) ?? undefined;
+        const baseSha = (await step(github.head({ cwd, ref: `origin/${prBase}` }))) ?? undefined;
         const prompt = withUserMessage(mergePrompt(prNumber(prUrl), prBase), r.prompt);
         await startRun(r, { kind: "merge", prompt, cwd, branch: branch, worktree: cwd, prUrl, baseSha }, stopBeats);
         return;
@@ -751,10 +774,10 @@ export function createRunner({
         // The API gates a scoping run on its issue store, which can be up to one sync old. The live issue decides.
         if (isClosed(issue)) throw new Error(`${issue.key} is ${issue.status || "closed"}. A scoping run needs an open issue.`);
         // The epic: the issue and its children, one level. A child is an epic without children.
-        const children = await linear.children(issue.key);
+        const children = await step(linear.children(issue.key));
         const prompt = withUserMessage(issuePrompt(kind, issue, { children }), r.prompt);
         const epic = [issue, ...children].map(epicMember);
-        await updateCheckout(true);
+        await step(updateCheckout(true));
         await startRun(r, { kind, prompt, cwd: worktrees.root, branch: null, worktree: null, epic }, stopBeats);
         return;
       }
@@ -765,24 +788,28 @@ export function createRunner({
       if (kind === "implementation" && !devStatuses.includes(issue.status)) {
         throw new Error(`${issue.key} has status ${issue.status || "unknown"}. A dev run needs ${devStatuses.join(", ")}.`);
       }
-      const { base, heldBy } = await order.of(r, { atClaim: true });
+      const { base, heldBy } = await step(order.of(r, { atClaim: true }));
       if (heldBy.length) {
         // Linear has an open blocker with an active dev run and no branch on origin, or two or more open blockers
         // with a branch. The run waits in the queue again, and the claim skips it until a check of the queue frees it.
-        await client.runs.update(r.id, { status: "queued", heldBy });
+        await step(client.runs.update(r.id, { status: "queued", heldBy }));
         holdLine(r.id, `waits for ${heldBy.join(", ")}`);
         return;
       }
       const prompt = withUserMessage(issuePrompt(kind, issue), r.prompt);
       // The run keeps its branch and its base before make worktree makes the branch. make does not move an existing
       // branch to a new base, so a later dev run of the issue takes this base also when this run fails.
-      await client.runs.update(r.id, { branch: branch, base });
+      await step(client.runs.update(r.id, { branch: branch, base }));
       // A run with one open blocker that has a branch is stacked on that branch. Its PR goes into that branch.
       const from = base ? { base: `origin/${base}` } : {};
-      const cwd = await ensureWorktree({ key: issue.key, branch: branch, ...from });
-      if (issue.status !== "In Progress") await linear.setStatus(issue.key, "In Progress");
+      const cwd = await step(ensureWorktree({ key: issue.key, branch: branch, ...from }));
+      if (issue.status !== "In Progress") await step(linear.setStatus(issue.key, "In Progress"));
       await startRun(r, { kind, prompt, cwd, branch: branch, worktree: cwd, ...(base ? { base } : {}) }, stopBeats);
     } catch (err) {
+      if (signal.aborted || isStopped(err)) {
+        log(`run ${r.id}: the user stopped the run before its turn. The runner starts no turn.`);
+        return;
+      }
       // The error of gh can hold a secret value, as the other run errors can.
       await client.runs.update(r.id, { status: "failed", error: masked(message(err), env), runner: lease.runner });
     }
@@ -849,18 +876,23 @@ export function createRunner({
         continue;
       }
       claimedIds.add(r.id);
+      const runStop = new AbortController();
+      runStops.set(r.id, runStop);
       // The claim set the run running. The beats start now, not at the turn: the Linear read, the worktree
       // and the checkout update have no time limit, and the heartbeat check of another runner must not find
       // the run stale. The turn of startRun takes these beats and stops them at its end, before the flush.
       const stopBeats = beat(r.id);
-      const task = work(r, stopBeats)
+      const task = work(r, stopBeats, runStop.signal)
         .catch((err) => log(`run ${r.id}: ${err}`))
         .finally(() => {
           stopBeats();
           working.delete(key);
           claimedIds.delete(r.id);
+          claimTasks.delete(r.id);
+          if (runStops.get(r.id) === runStop) runStops.delete(r.id);
         });
       working.set(key, task);
+      claimTasks.set(r.id, task);
     }
   }
 
@@ -1211,8 +1243,24 @@ export function createRunner({
   }
 
   // Resumes the run of the wakeup with its Agent SDK session ID. A done or failed run runs again: the
-  // same run, not a new one.
+  // same run, not a new one. The resume has its own controller of the run (runStops): a stop of the run by the user
+  // ends the setup of the turn and the turn, and the resume then writes no status.
   async function resume(wakeup: Wakeup): Promise<Outcome> {
+    const runStop = new AbortController();
+    runStops.set(wakeup.runId, runStop);
+    try {
+      return await resumeRun(wakeup, runStop.signal);
+    } catch (err) {
+      if (!runStop.signal.aborted) throw err;
+      log(`run ${wakeup.runId}: the user stopped the run before its turn. The runner starts no turn.`);
+      return "failed";
+    } finally {
+      if (runStops.get(wakeup.runId) === runStop) runStops.delete(wakeup.runId);
+    }
+  }
+
+  async function resumeRun(wakeup: Wakeup, signal: AbortSignal): Promise<Outcome> {
+    const step = <T>(promise: Promise<T>) => abortable(promise, signal);
     // Before each read of the run: a change of the runs after it lets a later poll try the wakeup again.
     const seen = streamed ? runsSeen : null;
     // One turn gets each pending answer of the run. The poll starts it only when the run has no open
@@ -1335,6 +1383,16 @@ export function createRunner({
     } catch (err) {
       if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
       readBefore.delete(wakeups[0]!.id);
+      // The user stopped the run: the api failed it and locked it. The wakeups of the batch end, and no turn starts. A
+      // chat message goes back, so that it waits for the next run of the watch, as the api does at the stop.
+      if (err.message === RUN_IS_STOPPED) {
+        for (const w of wakeups) {
+          await (w.reason === "chat-reply" ? client.wakeups.ack(w.id, { delivered: false }) : client.wakeups.ack(w.id));
+          blocked.delete(w.id);
+        }
+        log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} does not resume.`);
+        return "done";
+      }
       // Another process acked the wakeup. The run stays as it is, and the next poll does not list the wakeup.
       if (err.message === WAKEUP_NOT_PENDING) {
         const w = wakeups[0]!;
@@ -1402,16 +1460,16 @@ export function createRunner({
     try {
       let afterTurn: (() => Promise<void>) | undefined;
       if (wakeup.reason === "chat-reply" && draftRun) {
-        ({ prompt, afterTurn } = await withChangedIssues(r.issue!, r.id, prompt));
+        ({ prompt, afterTurn } = await step(withChangedIssues(r.issue!, r.id, prompt)));
       }
       // The run is running now. liveWorktree waits for the slot of the sweep that runs, and makes the worktree again
       // when the sweep removed it (WT-635).
-      const worktree = r.worktree ? await liveWorktree(r, r.worktree) : null;
+      const worktree = r.worktree ? await step(liveWorktree(r, r.worktree)) : null;
       const cwd = worktree ?? worktrees.root;
       // The agent of an implementation run or a merge run has no GitHub token (ADR 0012, ADR 0013), so the runner
       // fetches origin before each resume of these runs. The first turn gets fresh refs from the fetch of
       // ensureWorktree.
-      if ((r.kind === "implementation" || r.kind === "merge") && worktree) await fetchBeforeTurn(r.id, cwd);
+      if ((r.kind === "implementation" || r.kind === "merge") && worktree) await step(fetchBeforeTurn(r.id, cwd));
       // The prompt has each wakeup, so a failed ack does not fail the turn: a later poll acks the wakeup and
       // starts no turn. The acks come before the answer logs, so that a resume that runs again does not log
       // an answer again.
@@ -1432,7 +1490,7 @@ export function createRunner({
       let onInit: (() => Promise<void>) | undefined;
       if (r.kind === "chat" && r.issue) {
         const note = issueLinkNote(r.issue);
-        const given = await hasNote(r.id, r.watchId, [note]);
+        const given = await step(hasNote(r.id, r.watchId, [note]));
         if (!given) prompt = withIssueLine(r.issue, prompt);
         if (given === false) onInit = noteAtInit(r.id, note);
       }
@@ -1454,8 +1512,18 @@ export function createRunner({
 
   // Sends a heartbeat of the run each heartbeatMs, until a call of the function that it returns. A second
   // call does nothing.
+  // A heartbeat that gets 409 RUN_IS_STOPPED stops the work on the run, as a run-stopped wakeup does. The poll acks
+  // that wakeup later.
   function beat(runId: string): () => void {
-    const heartbeat = () => client.runs.heartbeat(runId).catch((err) => log(`heartbeat ${runId}: ${err}`));
+    const heartbeat = () =>
+      client.runs.heartbeat(runId).catch((err) => {
+        log(`heartbeat ${runId}: ${err}`);
+        if (!isStopped(err)) return;
+        halt(runId).then(
+          (result) => log(haltLine(runId, result)),
+          (err) => log(`stop run ${runId}: ${err}`),
+        );
+      });
     const timer = setInterval(heartbeat, heartbeatMs);
     return () => clearInterval(timer);
   }
@@ -1626,7 +1694,9 @@ export function createRunner({
     } finally {
       stop();
     }
-    const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart } = ended;
+    const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser } = ended;
+    // No status and no interrupt: the api failed the run at the stop, and each such write gets 409 RUN_IS_STOPPED.
+    if (stoppedByUser) return "failed";
     // PATCH cannot set interrupted, so an interrupted run is interrupted again: its new runner-restarted wakeup
     // ends at the CUT check. When the PATCH fails, the run stays running, and the heartbeat check of the next
     // runner interrupts it.
@@ -1743,6 +1813,11 @@ export function createRunner({
     controllers.add(abortController);
     if (leaseLapsed) abortController.abort(LEASE_LAPSED);
     else if (turnsStopped && before) abortController.abort();
+    // The stop of the run by the user aborts the turn with STOPPED_BY_USER, also when it came before the turn.
+    const userStop = runStops.get(r.id)?.signal;
+    const stopTurn = () => abortController.abort(STOPPED_BY_USER);
+    if (userStop?.aborted) stopTurn();
+    else userStop?.addEventListener("abort", stopTurn, { once: true });
     // runPr catches its errors.
     const pr = onPr ? await runPr(r, cwd) : undefined;
     const handoff =
@@ -1828,7 +1903,7 @@ export function createRunner({
         ? {
             cwd,
             abortController,
-            env: sessionEnv(env, r.kind),
+            env: sessionEnv(env, r.kind, r.id),
             // The user, project and local settings: AGENTS.md, the skills, the hooks, the deny rules and
             // the MCP servers of .mcp.json. The runner adds only its own server.
             settingSources: CHAT_SETTINGS,
@@ -1858,7 +1933,7 @@ export function createRunner({
         : {
             cwd,
             abortController,
-            env: sessionEnv(env, r.kind),
+            env: sessionEnv(env, r.kind, r.id),
             mcpServers: {
               [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }),
               ...(linearServer ? { [LINEAR_SERVER]: linearServer } : {}),
@@ -1980,12 +2055,14 @@ export function createRunner({
       }
     } catch (err) {
       stopped = abortController.signal.aborted;
-      if (stopped) error = abortController.signal.reason === LEASE_LAPSED ? LEASE_LAPSED : STOPPED;
+      const reason = abortController.signal.reason;
+      if (stopped) error = reason === LEASE_LAPSED || reason === STOPPED_BY_USER ? reason : STOPPED;
       else error = masked(err instanceof TurnError ? err.message : String(err), env);
       notStarted = err instanceof TurnError;
     } finally {
       stopBeats();
       controllers.delete(abortController);
+      userStop?.removeEventListener("abort", stopTurn);
       inRoot.delete(r.id);
     }
     // The last activity of the turn is in the store before the run gets its status, or the wait ends after
@@ -2001,6 +2078,8 @@ export function createRunner({
     if (!flushed) {
       log(`activity ${r.id}: ${activity.pending()} posts not sent after ${ACTIVITY_FLUSH_MS} ms. The run gets its status.`);
     }
+    // The user stopped the run: the api failed it. The end of the turn writes nothing to it.
+    if (abortController.signal.reason === STOPPED_BY_USER) return { outcome: "failed", error: STOPPED_BY_USER, stoppedByUser: true };
     if (error === null && !stopped) await afterTurn?.();
     if (stopped && !started) return { outcome: "interrupted", error, stoppedBeforeStart: true };
 
@@ -2380,11 +2459,26 @@ export function createRunner({
     // turn that the stop or the limit cut, and a later wakeup then resumes the run. Else a chat turn ends the
     // run, and the restart turn then resumes a run that has no work to continue.
     const restarted = (w: Wakeup) => CUT.has(w.reason);
+    // A run-stopped wakeup goes first: the stop ends the work on its run before a later wakeup of the run starts work.
+    const stoppedRun = (w: Wakeup) => w.reason === "run-stopped";
     // A usage limit and a full disk hold the agent turns. A publish and a filing write only to Linear, so
     // they go on.
     const paused = usagePaused();
     const held = pending.some((w) => !NO_TURN.has(w.reason)) && ((await diskHeld()) || paused);
-    for (const wakeup of [...pending.filter(restarted), ...pending.filter((w) => !restarted(w))]) {
+    const ordered = [
+      ...pending.filter(stoppedRun),
+      ...pending.filter(restarted),
+      ...pending.filter((w) => !restarted(w) && !stoppedRun(w)),
+    ];
+    for (const wakeup of ordered) {
+      if (wakeup.reason === "run-stopped") {
+        if (stopping.has(wakeup.id)) continue;
+        const task = stopRun(wakeup)
+          .catch((err) => log(`stop run ${wakeup.runId}: ${err}`))
+          .finally(() => stopping.delete(wakeup.id));
+        stopping.set(wakeup.id, task);
+        continue;
+      }
       if (wakeup.reason === "scoping-complete") {
         // No agent turn and no publish of the run at the same time.
         if (active.has(wakeup.runId)) continue;
@@ -2412,12 +2506,47 @@ export function createRunner({
         if (!turnsStopped) await ackDelivered(wakeup);
         continue;
       }
-      if (held || active.has(wakeup.runId)) continue;
+      if (held || active.has(wakeup.runId) || halting.has(wakeup.runId)) continue;
       if (stillBlocked(wakeup.id, running)) continue;
       // The check awaits. Another caller of poll can start the run in that time.
       if (wakeup.reason === "question-answered" && ((await asking(wakeup)) || active.has(wakeup.runId))) continue;
       exclusive(wakeup.runId, () => resume(wakeup)).catch((err) => log(`resume ${wakeup.runId}: ${err}`));
     }
+  }
+
+  // The work on a run-stopped wakeup: the stop of the work on its run in this runner (halt). When the kills leave no
+  // process of the run, the wakeup gets its ack. Else it stays pending, and the next poll tries again.
+  async function stopRun(wakeup: Wakeup): Promise<void> {
+    const result = await halt(wakeup.runId);
+    if (result.left.length === 0) await client.wakeups.ack(wakeup.id);
+    log(haltLine(wakeup.runId, result));
+  }
+
+  // Stops the work on the run in this runner, and only on this run: aborts its controller with STOPPED_BY_USER, then
+  // kills each process with the marker of the run. When the work on the run in this runner ends, it kills again: a
+  // process can start between the first kill and the end of the turn. A run with no work in this runner (waiting,
+  // interrupted, or after a restart of the runner) gets the kills only. A second call during a stop shares it.
+  function halt(runId: string): Promise<KillResult> {
+    const inFlight = halting.get(runId);
+    if (inFlight) return inFlight;
+    const stop = (async () => {
+      runStops.get(runId)?.abort(STOPPED_BY_USER);
+      const first = await processes.killRun(runId);
+      const tasks = [active.get(runId), claimTasks.get(runId)].filter((t) => t !== undefined);
+      if (tasks.length === 0) return first;
+      await Promise.allSettled(tasks);
+      const second = await processes.killRun(runId);
+      return { killed: first.killed + second.killed, left: second.left };
+    })().finally(() => halting.delete(runId));
+    halting.set(runId, stop);
+    return stop;
+  }
+
+  function haltLine(runId: string, { killed, left }: KillResult): string {
+    if (left.length > 0) {
+      return `stop run ${runId}: processes of the run are left after the kills: ${left.join(", ")}. The next poll tries again.`;
+    }
+    return `stop run ${runId}: the user stopped the run. The runner killed ${killed} processes of the run.`;
   }
 
   // A crash leaves a run running with no agent at work. When no process of this runner runs it and its
@@ -3337,8 +3466,8 @@ export function createRunner({
   }
 
   async function idle(): Promise<void> {
-    while (active.size || working.size || filing.size) {
-      await Promise.allSettled([...active.values(), ...working.values(), ...filing.values()]);
+    while (active.size || working.size || filing.size || stopping.size || halting.size) {
+      await Promise.allSettled([...active.values(), ...working.values(), ...filing.values(), ...stopping.values(), ...halting.values()]);
     }
   }
 
@@ -3387,6 +3516,11 @@ export async function serveUntilStop(
   if (end === "lost") return 1;
   await runner.release();
   return 0;
+}
+
+// The 409 of a write to a run that the user stopped.
+function isStopped(err: unknown): boolean {
+  return err instanceof ApiRequestError && err.status === 409 && err.message === RUN_IS_STOPPED;
 }
 
 function resultError(message: Extract<SDKMessage, { type: "result" }>): string | null {
