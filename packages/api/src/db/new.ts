@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { migrationsFolder } from "./index.ts";
 
 // The name of a new migration: the UTC time to the second, then the slug. Two branches that each add a
@@ -9,8 +10,9 @@ export function migrationName(slug: string, now = new Date()): string {
   return `${now.toISOString().replace(/\D/g, "").slice(0, 14)}_${slug}`;
 }
 
-// pnpm --filter @watchtower/api db:new <slug>: writes an empty migration. See docs/migrations.md.
-if (import.meta.url === `file://${process.argv[1]}`) {
+// pnpm --filter @watchtower/api db:new <slug>: writes an empty migration. See docs/migrations.md. pathToFileURL
+// encodes the path as import.meta.url does, for example a space as %20.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const slug = process.argv[2];
   if (!slug) {
     console.error("Usage: pnpm --filter @watchtower/api db:new <slug>");
