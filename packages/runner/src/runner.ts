@@ -458,7 +458,8 @@ export function createRunner({
   const active = new Map<string, Promise<Outcome>>();
   const controllers = new Set<AbortController>();
   // True after stop(). A resume turn that begins later is aborted at once: stop() came during an await of its
-  // resume. The background jobs start nothing after it.
+  // resume. The background jobs stop on their own stop(). The work of the background jobs that is not a Job (the
+  // ports, the checkout skip and check, the loops in a job) reads it.
   let runnerStopped = false;
   // True from the abort deadline of the lease until the next held renew: the runner aborted its turns. A turn
   // that begins then is aborted at once, also a first turn, and the runner claims no run.
@@ -559,7 +560,7 @@ export function createRunner({
   // The runs with a turn in the primary checkout. The checkout updates only when it has no such turn,
   // so that no agent reads files that change under it.
   const inRoot = new Set<string>();
-  // The update of the checkout. updateCheckout keeps the wait of checkoutMs, as a check of the checkout also starts it.
+  // The update of the checkout. updateCheckout keeps the wait of checkoutMs, because a check of the checkout also restarts that wait.
   const updating = periodic({ name: "checkout", every: 0, run: (signal) => runCheckoutUpdate(signal), now, log });
   // A check of the checkout during a turn there: a fetch and a count, with no fast-forward. No turn waits for it.
   let checking: Promise<void> | undefined;
