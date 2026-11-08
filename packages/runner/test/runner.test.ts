@@ -2372,6 +2372,47 @@ describe("answers to more than one question", () => {
     }
   });
 
+  it("starts no turn when the stop comes while the poll reads the open questions", async () => {
+    const { calls, answer, fake, runner } = api({}, asked(1));
+    answer("q1");
+    const gate = deferred();
+    const list = fake.questions.list.getMockImplementation()!;
+    fake.questions.list.mockImplementationOnce((params) => gate.promise.then(() => list(params)));
+    const polled = runner.poll();
+    await vi.waitFor(() => expect(fake.questions.list).toHaveBeenCalled());
+    await runner.stop();
+    // The run has no open question now, so only the stop holds the turn.
+    gate.resolve();
+    await polled;
+    await settled();
+    expect(calls).toHaveLength(0);
+    expect(fake.runs.get).not.toHaveBeenCalled();
+  });
+
+  it("sends no replies when the stop comes while the poll acks a delivered wakeup", async () => {
+    const { calls, answer, poll, pending, fake, runner } = api({}, asked(1));
+    fake.wakeups.ack.mockImplementationOnce(async () => {
+      throw new Error("api is down");
+    });
+    answer("q1");
+    await poll();
+    expect(calls).toHaveLength(1);
+    // The ack of the next poll waits. The send-replies wakeup comes after it in the loop.
+    const gate = deferred();
+    const ack = fake.wakeups.ack.getMockImplementation()!;
+    fake.wakeups.ack.mockImplementationOnce((...args) => gate.promise.then(() => ack(...args)));
+    pending.push(wakeup({ id: "w-replies", reason: "send-replies", runId: "run2", refId: "rr1" }));
+    const polled = runner.poll();
+    await vi.waitFor(() => expect(fake.wakeups.ack).toHaveBeenCalledTimes(2));
+    // The stop joins the ack in flight, so it ends after the ack.
+    const stopping = runner.stop();
+    gate.resolve();
+    await Promise.all([stopping, polled]);
+    await settled();
+    expect(fake.runs.get.mock.calls.filter(([id]) => id === "run2")).toEqual([]);
+    expect(fake.watches.replyRounds).not.toHaveBeenCalled();
+  });
+
   it("acks after the turns end an answer whose ack fails while the stop cuts its turn", async () => {
     const { pending, answer, fake, runner } = api({}, asked(1));
     const ack = fake.wakeups.ack.getMockImplementation()!;
