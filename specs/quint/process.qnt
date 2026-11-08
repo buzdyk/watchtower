@@ -8,8 +8,8 @@
 // cut the turns of each kind of run. The extractions of a watch block Mark done and the end of the watch, and a Fix
 // here resumes the latest run of the watch.
 // Leaves out: of segment 2, the lost link (partitionStep): a crash and a stop cut the turns here. Of segment 3, the
-// limit of the merge runs, main moves at most twice, and the findings of a review round: a handoff turn opens and
-// closes a round. The push of a merge run comes at its done end, and each send of the replies of an answer run
+// limit of the merge runs and the findings of a review round: a handoff turn opens and closes a round. main moves at
+// most twice. The push of a merge run comes at its done end, and each send of the replies of an answer run
 // pushes. Of segment 4, the blockers, the hold and the stack: no issue of the model has a blocker. Edits: commit
 // gives the branch a commit with no changes left. The push gate.
 // Of segment 5, Scope and Dev of an extraction, the auto actions of Jev, unfix, and a filing that fails: the runner
@@ -293,7 +293,7 @@ module process {
   // The live checks of work(): a dev run needs DEV_STATUSES in Linear, a scoping run an issue that is not closed, and
   // a handoff, merge or answer run an open PR of the watch (watchPr). A refused claim fails the run with no turn.
   // A dev run that a Dev decision queued needs Todo in the store (canDecideSighting). ADR 0003 and the code also take
-  // Backlog for Dev on a sighting. The model leaves this difference for an extraction.
+  // Backlog for Dev on a sighting. The model leaves Backlog out.
   def claimRefused(r: int): bool = {
     val i = issueOf(r)
     or {
@@ -647,8 +647,8 @@ module process {
   def canDecideSighting(d: Answerer, i: int, a: SightingAction): bool = and {
     iss(i).sighting == SightingOpen,
     a != NoSightingAction,
-    // Dev only in Todo (SCOPED_STATUS of issue.qnt). ADR 0003 and the code also take Backlog: the model leaves this
-    // difference for an extraction.
+    // Dev only in Todo (SCOPED_STATUS of issue.qnt). ADR 0003 and the code also take Backlog: the model leaves
+    // Backlog out.
     a == Dev implies iss(i).cache == Todo,
     a == Scope implies not(isClosed(iss(i).cache)),
     a != Dismiss implies openWatchesOf(i).size() == 0,
@@ -1145,7 +1145,7 @@ module process {
       .then(crash(1)).then(start(1)).then(heartbeatCheck(1, 2)).then(resume(1, 2, true))
       .expect(and { inv, not(answerGivenOnce) })
 
-  // --- Fixes of the review of PR #347 ----------------------------------------------------------------
+  // --- Witnesses of the claim, the handoff queue and the merge check ------------------------------
 
   // The store still has the issue in Todo while Linear has it In Review, so insertRun takes a dev run
   // (requireDevStatus reads the store). The claim reads Linear and fails the run with no turn.
