@@ -74,7 +74,6 @@ async function serve(): Promise<void> {
 
   let config: Config;
   try {
-    // The flag goes over max_runs of the file, and the file over the default.
     const loaded = withMaxRunsFlag(await loadConfig(CONFIG_PATH), values["max-runs"]);
     config = loaded.config;
     for (const line of configLog(loaded)) console.error(line);

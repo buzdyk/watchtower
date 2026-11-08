@@ -169,7 +169,6 @@ describe("config", () => {
     }
   });
 
-  // The order: the --max-runs flag of serve, then max_runs of the file, then the default.
   it("puts the --max-runs flag over max_runs of the file, and the file over the default", () => {
     const file = { ...parseConfig("max_runs: 3\n"), read: true };
     const none = { ...parseConfig("merge_main: never\n"), read: true };
