@@ -166,7 +166,7 @@ export const selectRuns = (store: Reader) =>
 export const withStack = async (store: Reader, row: RunRow): Promise<Run> =>
   toRun(
     { run: row, stack: (await first(store.select().from(runStacks).where(eq(runStacks.runId, row.id)).limit(1))) ?? null },
-    isQueuedCheck(row) ? await activeCheckRun(store, row.id) : null,
+    isQueuedCheck(row) ? await activeCheckRun(store) : null,
   );
 
 // A service of the stack is running: the stack is up.

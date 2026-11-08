@@ -440,7 +440,7 @@ describe("release checks", () => {
   });
 
   // A route reads a check run while it is queued, and a claim then makes it running before the route reads the
-  // active check run. The check run does not wait for itself.
+  // active check run.
   it("waitsForCheck of a queued check run is null when the active check run is the run itself", async () => {
     const { client, db } = await setup();
     const source = await runWithPr(client, "WT-7", 7);
