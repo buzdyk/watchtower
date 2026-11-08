@@ -1,0 +1,30 @@
+diff --git a/api.js b/api.js
+index f4ecb91959f62fc938416a0585458c0a710af161..1e1f21cf7bb26f1aa39ff8a0a9608225c01f00fd 100644
+--- a/api.js
++++ b/api.js
+@@ -75272,7 +75272,9 @@ var pushSchema = async (imports, drizzleInstance, schemaFilters, tablesFilter, e
+   );
+   const db = {
+     query: async (query, params) => {
+-      const res = await drizzleInstance.execute(sql.raw(query));
++      // Patched: the params of a query go to the database (the composite primary key query has two).
++      const parts = params?.length ? query.split(/\$(\d+)/) : [query];
++      const res = await drizzleInstance.execute(sql.join(parts.map((p, i) => i % 2 ? sql`${params[Number(p) - 1]}` : sql.raw(p))));
+       return res.rows;
+     }
+   };
+diff --git a/api.mjs b/api.mjs
+index a940272dfb05accf57a472c46c52652ec9ad0080..c31ed9775686e435bfc1f99523122fb5dd029c49 100644
+--- a/api.mjs
++++ b/api.mjs
+@@ -75301,7 +75301,9 @@ var pushSchema = async (imports, drizzleInstance, schemaFilters, tablesFilter, e
+   );
+   const db = {
+     query: async (query, params) => {
+-      const res = await drizzleInstance.execute(sql.raw(query));
++      // Patched: the params of a query go to the database (the composite primary key query has two).
++      const parts = params?.length ? query.split(/\$(\d+)/) : [query];
++      const res = await drizzleInstance.execute(sql.join(parts.map((p, i) => i % 2 ? sql`${params[Number(p) - 1]}` : sql.raw(p))));
+       return res.rows;
+     }
+   };

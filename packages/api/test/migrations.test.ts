@@ -1,53 +1,47 @@
 import { PGlite } from "@electric-sql/pglite";
 import { type SQL, sql } from "drizzle-orm";
+import { pushSchema } from "drizzle-kit/api";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { migrate as drizzleMigrate } from "drizzle-orm/pglite/migrator";
-import { createHash } from "node:crypto";
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, type RunnerTask, type RunnerTestCase } from "vitest";
 import { api, type Db, migrationsFolder } from "../src/db/index.ts";
-import { migrate } from "../src/db/migrate.ts";
+import { migrate, readMigrations } from "../src/db/migrate.ts";
+import { migrationName } from "../src/db/new.ts";
+import * as schema from "../src/db/schema.ts";
 import { activeRunStatuses } from "../src/db/schema.ts";
 import { finishRelease, releaseRoutes } from "../src/routes/releases.ts";
 import { pgliteDb } from "./pglite.ts";
 
-// A copy of the migrations folder that stops after the migration with the tag `last`.
-function migrationsUpTo(last: string): string {
+const hashesFolder = new URL("./migration-hashes", import.meta.url).pathname;
+
+const tempDir = () => {
   const dir = mkdtempSync(join(tmpdir(), "watchtower-migrations-"));
-  cpSync(migrationsFolder, dir, { recursive: true });
-  const path = join(dir, "meta", "_journal.json");
-  const journal = JSON.parse(readFileSync(path, "utf8"));
-  const end = journal.entries.findIndex((e: { tag: string }) => e.tag === last);
-  journal.entries = journal.entries.slice(0, end + 1);
-  writeFileSync(path, JSON.stringify(journal));
+  dirs.push(dir);
+  return dir;
+};
+
+// A copy of the migrations folder with the migrations up to `last`, in name order.
+function migrationsUpTo(last: string): string {
+  const dir = tempDir();
+  for (const name of names().filter((n) => n <= last)) cpSync(join(migrationsFolder, `${name}.sql`), join(dir, `${name}.sql`));
   return dir;
 }
 
-// The tags of the journal, in order.
-function journalTags(folder = migrationsFolder): string[] {
-  const journal = JSON.parse(readFileSync(join(folder, "meta", "_journal.json"), "utf8"));
-  return journal.entries.map((e: { tag: string }) => e.tag);
-}
+// The names of the migrations, in name order.
+const names = (folder = migrationsFolder) => readMigrations(folder).map((m) => m.name);
 
-type Extra = { tag: string; when: number; sql: string };
+type Extra = { name: string; sql: string };
 
-// Adds migrations to the end of the journal in `dir`.
+// Adds migration files to `dir`.
 function addMigrations(dir: string, extra: Extra[]): void {
-  const path = join(dir, "meta", "_journal.json");
-  const journal = JSON.parse(readFileSync(path, "utf8"));
-  for (const m of extra) {
-    writeFileSync(join(dir, `${m.tag}.sql`), m.sql);
-    journal.entries.push({ idx: journal.entries.length, version: "7", when: m.when, tag: m.tag, breakpoints: true });
-  }
-  writeFileSync(path, JSON.stringify(journal));
+  for (const m of extra) writeFileSync(join(dir, `${m.name}.sql`), m.sql);
 }
 
-// A copy of the migrations folder with `extra` after the last migration.
+// A copy of the migrations folder with `extra` in it.
 function withMigrations(extra: Extra[]): string {
-  const dir = migrationsUpTo(journalTags().at(-1)!);
-  dirs.push(dir);
+  const dir = migrationsUpTo(names().at(-1)!);
   addMigrations(dir, extra);
   return dir;
 }
@@ -70,14 +64,50 @@ async function rows<T>(db: Db, query: SQL): Promise<T[]> {
   return ((await db.execute(query)) as { rows: T[] }).rows;
 }
 
-// The tables of the store, without those of drizzle.
+// The tables of the store, without those of the migrator.
 async function tables(db: Db): Promise<string[]> {
   return (await rows<{ name: string }>(db, sql`SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public'`)).map((r) => r.name);
 }
 
-const applied = (db: Db) => rows<{ hash: string; created_at: string }>(db, sql`SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id`);
+// The names in migrations.applied, in name order.
+const applied = async (db: Db) => (await rows<{ name: string }>(db, sql`SELECT name FROM migrations.applied ORDER BY name`)).map((r) => r.name);
 
 const silent = () => {};
+
+// The problems of the hash pins: each migration has a .sha256 with its hash, and each .sha256 has a migration.
+function pinProblems(migrations: string, hashes: string): string[] {
+  const problems: string[] = [];
+  const pins = readdirSync(hashes).filter((f) => f.endsWith(".sha256")).map((f) => f.slice(0, -".sha256".length));
+  for (const m of readMigrations(migrations)) {
+    const pin = join(hashes, `${m.name}.sha256`);
+    if (!existsSync(pin)) problems.push(`${m.name}.sql is not pinned. Write ${m.hash} to test/migration-hashes/${m.name}.sha256.`);
+    else if (readFileSync(pin, "utf8").trim() !== m.hash) problems.push(`${m.name}.sql changed after it was pinned. Add a new migration in its place.`);
+  }
+  for (const name of pins.filter((p) => !existsSync(join(migrations, `${p}.sql`)))) {
+    problems.push(`${name}.sha256 has no migration ${name}.sql.`);
+  }
+  return problems;
+}
+
+// pushSchema of drizzle-kit gives a drop and an add of each multi-column constraint, also when the store has
+// it as schema.ts has it: its introspection does not read the columns of such a constraint as schema.ts gives
+// them. So the drift test skips these statements, and checks each of these constraints in the store itself.
+const pushNoise: Record<string, string> = {
+  findings_review_label_unique: "UNIQUE (review_id, label)",
+  issue_blockers_issue_blocker_pk: "PRIMARY KEY (issue, blocker)",
+  run_documents_run_id_document_id_pk: "PRIMARY KEY (run_id, document_id)",
+  draft_docs_root_ref_pk: "PRIMARY KEY (root, ref)",
+};
+
+// The SQL that makes the public schema of the store equal to schema.ts, without the noise of pushSchema.
+async function drift(db: Db): Promise<string[]> {
+  const { statementsToExecute } = await pushSchema(schema, db as unknown as Parameters<typeof pushSchema>[1]);
+  const noise = (statement: string) =>
+    statement
+      .split("--> statement-breakpoint")
+      .every((part) => (part.trim().match(/^ALTER TABLE "\w+" (?:DROP|ADD) CONSTRAINT "(\w+)"/)?.[1] ?? "") in pushNoise);
+  return statementsToExecute.filter((s) => !noise(s));
+}
 
 // Most tests migrate an empty PGlite of their own: about 5 s on CI, past the 15 s default under heavy load.
 describe("migrations", { timeout: 60_000 }, () => {
@@ -86,153 +116,250 @@ describe("migrations", { timeout: 60_000 }, () => {
     expect(tests(task.suite!).filter((t) => t.timeout !== 60_000).map((t) => t.name)).toEqual([]);
   });
 
-  // drizzle-kit generates a snapshot from the last one. Two branches that each generate a migration
-  // from the same snapshot fork the chain, and the branch that merges second must generate again.
-  it("have one chain of snapshots, from the first migration to the last", () => {
-    const meta = join(migrationsFolder, "meta");
-    const snapshots = readdirSync(meta)
-      .filter((f) => f.endsWith("_snapshot.json"))
-      .map((f) => ({ file: f, ...(JSON.parse(readFileSync(join(meta, f), "utf8")) as { id: string; prevId: string }) }));
-    const again = "Run `pnpm --filter @watchtower/api db:generate` again after the rebase. See docs/migrations.md.";
-    const byPrev = new Map<string, string>();
-    for (const s of snapshots) {
-      const other = byPrev.get(s.prevId);
-      expect(other, `${s.file} and ${other} come from the same snapshot. ${again}`).toBeUndefined();
-      byPrev.set(s.prevId, s.file);
-    }
-    const chain: string[] = [];
-    for (let id = "00000000-0000-0000-0000-000000000000"; byPrev.has(id); ) {
-      const file = byPrev.get(id)!;
-      chain.push(file);
-      id = snapshots.find((s) => s.file === file)!.id;
-    }
-    expect(chain.length, `The chain stops at ${chain.at(-1)}. ${again}`).toBe(snapshots.length);
-    const tags = journalTags();
-    expect(chain.length, `${chain.length} snapshots for ${tags.length} migrations. ${again}`).toBe(tags.length);
-    const last = chain.at(-1)!.replace(/_snapshot\.json$/, "");
-    expect(tags.at(-1)!.split("_")[0], `The last snapshot is ${chain.at(-1)}. ${again}`).toBe(last);
+  it("name each migration <YYYYMMDDHHMMSS>_<slug>", () => {
+    for (const name of names()) expect(name).toMatch(/^\d{14}_[a-z0-9]+(_[a-z0-9]+)*$/);
+    expect(migrationName("watch_flags", new Date("2026-10-25T01:22:31.456Z"))).toBe("20261025012231_watch_flags");
+    expect(() => migrationName("Watch flags")).toThrow(/lower-case/);
   });
 
-  // The store keeps the hash of each migration that it applied, and applies each file whose hash it
-  // does not have. A changed file applies again, so the files must not change after they merge.
-  it("keep the SQL of each migration, as pinned in migration-hashes.json", () => {
-    const pinned = JSON.parse(readFileSync(new URL("./migration-hashes.json", import.meta.url), "utf8"));
-    const hashes = Object.fromEntries(
-      journalTags().map((tag) => [
-        tag,
-        createHash("sha256").update(readFileSync(join(migrationsFolder, `${tag}.sql`))).digest("hex"),
-      ]),
+  // The store keeps the name of each migration that it applied. A changed file does not apply again, so the
+  // files must not change after they merge. One .sha256 for each file: two branches that each add a migration
+  // touch no shared file.
+  it("keep the SQL of each migration, as pinned in test/migration-hashes", () => {
+    expect(pinProblems(migrationsFolder, hashesFolder)).toEqual([]);
+  });
+
+  it("name the file of a changed migration, a migration with no pin and a pin with no migration", () => {
+    const migrations = migrationsUpTo("20261027140344_extraction_sha");
+    const hashes = tempDir();
+    for (const name of names(migrations)) cpSync(join(hashesFolder, `${name}.sha256`), join(hashes, `${name}.sha256`));
+    expect(pinProblems(migrations, hashes)).toEqual([]);
+    writeFileSync(join(migrations, "20261027140344_extraction_sha.sql"), "SELECT 1;");
+    addMigrations(migrations, [{ name: "20990101000000_new", sql: "SELECT 2;" }]);
+    writeFileSync(join(hashes, "20990102000000_gone.sha256"), "00\n");
+    expect(pinProblems(migrations, hashes)).toEqual([
+      "20261027140344_extraction_sha.sql changed after it was pinned. Add a new migration in its place.",
+      `20990101000000_new.sql is not pinned. Write ${readMigrations(migrations).at(-1)!.hash} to test/migration-hashes/20990101000000_new.sha256.`,
+      "20990102000000_gone.sha256 has no migration 20990102000000_gone.sql.",
+    ]);
+  });
+
+  // The migrations are hand-written SQL, and schema.ts gives the types of the queries. pushSchema of
+  // drizzle-kit compares the migrated store with schema.ts.
+  it("make a store equal to schema.ts", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsFolder, silent);
+    const statements = await drift(db);
+    expect(
+      statements,
+      `The migrations and schema.ts differ. Add this SQL to a new migration, or change schema.ts (see docs/migrations.md):\n\n${statements.join("\n--> statement-breakpoint\n")}\n`,
+    ).toEqual([]);
+    const defs = await rows<{ name: string; def: string }>(
+      db,
+      sql`SELECT conname AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conname IN ${Object.keys(pushNoise)}`,
     );
-    for (const [tag, hash] of Object.entries(hashes)) {
-      expect(pinned[tag], `${tag} is not pinned. Add "${tag}": "${hash}" to test/migration-hashes.json.`).toBeDefined();
-      expect(hash, `${tag}.sql changed after it was pinned. Add a new migration in its place.`).toBe(pinned[tag]);
-    }
-    expect(Object.keys(pinned)).toEqual(Object.keys(hashes));
-    // A file with the hash of an applied file reads as applied, and does not run.
-    expect(new Set(Object.values(hashes)).size, "Two migrations have the same SQL.").toBe(journalTags().length);
+    expect(Object.fromEntries(defs.map((d) => [d.name, d.def]))).toEqual(pushNoise);
+  });
+
+  it("give the SQL of a column that is in schema.ts and in no migration, and pass after a migration of that SQL", async () => {
+    const db = emptyDb();
+    // The store as the migrations would leave it if no migration added watches.pr_url.
+    const dir = withMigrations([{ name: "20990101000000_no_pr_url", sql: `ALTER TABLE "watches" DROP COLUMN "pr_url";` }]);
+    await migrate(db, dir, silent);
+    const statements = await drift(db);
+    expect(statements).toEqual([`ALTER TABLE "watches" ADD COLUMN "pr_url" text;`]);
+    addMigrations(dir, [{ name: "20990102000000_pr_url", sql: statements.join("\n--> statement-breakpoint\n") }]);
+    await migrate(db, dir, silent);
+    expect(await drift(db)).toEqual([]);
   });
 
   it("apply the baseline and the later migrations to an empty store", async () => {
     const db = emptyDb();
-    const dir = withMigrations([{ tag: "20990101000000_later", when: 4_000_000_000_000, sql: `CREATE TABLE "later" ("id" text);` }]);
+    const dir = withMigrations([{ name: "20990101000000_later", sql: `CREATE TABLE "later" ("id" text);` }]);
     await migrate(db, dir, silent);
     expect(await tables(db)).toEqual(expect.arrayContaining(["runs", "watches", "questions", "later"]));
-    expect(await applied(db)).toHaveLength(journalTags(dir).length);
+    expect(await applied(db)).toEqual(names(dir));
+    const [at] = await rows<{ now: boolean }>(db, sql`SELECT bool_and(applied_at <= now()) AS now FROM migrations.applied`);
+    expect(at).toEqual({ now: true });
   });
 
-  // The test builds two migrated stores: about 10 s on CI.
-  it("apply a migration that merged after a migration with a later `when`", async () => {
+  it("apply a migration whose name is before the name of the newest applied one", async () => {
     const db = emptyDb();
-    const dir = withMigrations([{ tag: "20990102000000_later", when: 4_100_000_000_000, sql: `CREATE TABLE "later" ("id" text);` }]);
+    const dir = withMigrations([{ name: "20990102000000_later", sql: `CREATE TABLE "later" ("id" text);` }]);
     await migrate(db, dir, silent);
-    // The other branch generated its migration first, and merged second.
-    addMigrations(dir, [{ tag: "20990101000000_earlier", when: 4_000_000_000_000, sql: `CREATE TABLE "earlier" ("id" text);` }]);
+    // The other branch wrote its migration first, and merged second.
+    addMigrations(dir, [{ name: "20990101000000_earlier", sql: `CREATE TABLE "earlier" ("id" text);` }]);
     await migrate(db, dir, silent);
     expect(await tables(db)).toEqual(expect.arrayContaining(["earlier", "later"]));
-
-    // The migrator of drizzle-orm does not apply it.
-    const stock = emptyDb();
-    const before = withMigrations([{ tag: "20990102000000_later", when: 4_100_000_000_000, sql: `CREATE TABLE "later" ("id" text);` }]);
-    await drizzleMigrate(stock, { migrationsFolder: before });
-    addMigrations(before, [{ tag: "20990101000000_earlier", when: 4_000_000_000_000, sql: `CREATE TABLE "earlier" ("id" text);` }]);
-    await drizzleMigrate(stock, { migrationsFolder: before });
-    expect(await tables(stock)).not.toContain("earlier");
+    expect(await applied(db)).toEqual(names(dir));
   });
 
-  it("apply nothing again to a store that the migrator of drizzle-orm migrated", async () => {
-    const db = emptyDb();
-    await drizzleMigrate(db, { migrationsFolder });
-    const before = await applied(db);
-    await migrate(db, migrationsFolder, silent);
-    expect(await applied(db)).toEqual(before);
-    expect(before).toHaveLength(journalTags().length);
+  describe("on a store that drizzle-orm migrated", () => {
+    // The store as the migrator of drizzle-orm left it: the statements of each migration up to `last`, and the
+    // sha256 of each file in drizzle.__drizzle_migrations.
+    async function drizzleStore(last: string) {
+      const db = emptyDb();
+      await db.execute(sql`CREATE SCHEMA "drizzle"`);
+      await db.execute(sql`CREATE TABLE "drizzle"."__drizzle_migrations" (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at bigint)`);
+      for (const m of readMigrations(migrationsFolder).filter((m) => m.name <= last)) {
+        for (const statement of m.sql.split("--> statement-breakpoint")) if (statement.trim()) await db.execute(sql.raw(statement));
+        const when = Date.parse(m.name.replace(/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)_.*/, "$1-$2-$3T$4:$5:$6Z"));
+        await db.execute(sql`INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES (${m.hash}, ${when})`);
+      }
+      return db;
+    }
+    const drizzleRows = (db: Db) => rows(db, sql`SELECT id, hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id`);
+
+    it("apply nothing, and keep the rows of the drizzle table and of the store", async () => {
+      const db = await drizzleStore(names().at(-1)!);
+      await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', '2026-01-01T00:00:00.000Z')`);
+      const before = await drizzleRows(db);
+      const executed: string[] = [];
+      const dialect = new PgDialect();
+      const spied = new Proxy(db, {
+        get(target, prop, receiver) {
+          if (prop !== "transaction") return Reflect.get(target, prop, receiver);
+          return (run: (tx: Db) => Promise<unknown>) =>
+            target.transaction((tx) =>
+              run(new Proxy(tx, { get: (t, p, r) => (p === "execute" ? (q: SQL) => (executed.push(dialect.sqlToQuery(q).sql), t.execute(q)) : Reflect.get(t, p, r)) }) as unknown as Db),
+            );
+      },
+      });
+      await migrate(spied, migrationsFolder, silent);
+      expect(await applied(db)).toEqual(names());
+      expect(await drizzleRows(db)).toEqual(before);
+      expect(before).toHaveLength(names().length);
+      expect(await rows(db, sql`SELECT id FROM watches`)).toEqual([{ id: "w1" }]);
+      // One transaction: the one that creates migrations.applied. No migration runs.
+      expect(executed.filter((s) => s.startsWith("SELECT pg_advisory_xact_lock"))).toHaveLength(1);
+    });
+
+    it("apply only the migrations whose hash is not in the drizzle table", async () => {
+      const last = "20261028192436_ops_follow_up";
+      const db = await drizzleStore(last);
+      await migrate(db, migrationsFolder, silent);
+      expect(await applied(db)).toEqual(names());
+      const [carried] = await rows<{ n: number }>(db, sql`SELECT count(*)::int AS n FROM migrations.applied WHERE name <= ${last}`);
+      expect(carried!.n).toBe(names().indexOf(last) + 1);
+      expect(await drift(db)).toEqual([]);
+    });
   });
 
   it("apply nothing on a second run", async () => {
     const db = emptyDb();
     await migrate(db, migrationsFolder, silent);
     await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', '2026-01-01T00:00:00.000Z')`);
+    const before = await rows(db, sql`SELECT name, applied_at FROM migrations.applied ORDER BY name`);
     await migrate(db, migrationsFolder, silent);
-    expect(await applied(db)).toHaveLength(journalTags().length);
+    expect(await rows(db, sql`SELECT name, applied_at FROM migrations.applied ORDER BY name`)).toEqual(before);
     expect(await rows(db, sql`SELECT id FROM watches`)).toEqual([{ id: "w1" }]);
   });
 
-  // Two api processes that start at the same time: the second waits on the advisory lock of the first,
-  // then reads the hashes that the first applied. The lock must come before that read. The test reads
-  // pg_locks in the transaction of the migrator, just before the read.
-  it("hold the advisory lock while they read the applied hashes", async () => {
+  // Two api processes that start at the same time: the second waits on the advisory lock of the first, then
+  // reads the names that the first applied. The lock must come before each read. The test reads pg_locks in
+  // each transaction of the migrator, just before the read.
+  it("apply each migration in a transaction of its own, which holds the advisory lock while it reads the applied names", async () => {
     const db = emptyDb();
     const dialect = new PgDialect();
-    const statements: string[] = [];
-    let held: unknown[] | undefined;
+    const transactions: string[][] = [];
+    // The names that each transaction inserts into migrations.applied.
+    const inserted: unknown[][] = [];
+    const held: unknown[][] = [];
     const spied = new Proxy(db, {
       get(target, prop, receiver) {
         if (prop !== "transaction") return Reflect.get(target, prop, receiver);
         return (run: (tx: unknown) => Promise<unknown>) =>
-          target.transaction((tx) =>
-            run(
+          target.transaction((tx) => {
+            const statements: string[] = [];
+            const names: unknown[] = [];
+            transactions.push(statements);
+            inserted.push(names);
+            return run(
               new Proxy(tx, {
                 get(txTarget, txProp, txReceiver) {
                   if (txProp !== "execute") return Reflect.get(txTarget, txProp, txReceiver);
                   return async (query: SQL) => {
-                    const text = dialect.sqlToQuery(query).sql;
+                    const { sql: text, params } = dialect.sqlToQuery(query);
                     statements.push(text);
-                    if (text.startsWith("SELECT hash")) {
-                      held = await rows(
-                        txTarget,
-                        sql`SELECT mode FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid()`,
+                    if (text.startsWith(`INSERT INTO "migrations"."applied"`)) names.push(...params);
+                    if (text.startsWith("SELECT name FROM")) {
+                      held.push(
+                        await rows(txTarget, sql`SELECT mode FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid()`),
                       );
                     }
                     return txTarget.execute(query);
                   };
                 },
               }),
-            ),
-          );
+            );
+          });
       },
     });
     await migrate(spied, migrationsFolder, silent);
-    expect(statements[0]).toMatch(/^SELECT pg_advisory_xact_lock\(/);
-    expect(held).toEqual([{ mode: "ExclusiveLock" }]);
+    // The first transaction creates migrations.applied. Then one for each migration.
+    expect(transactions).toHaveLength(1 + names().length);
+    for (const statements of transactions) expect(statements[0]).toMatch(/^SELECT pg_advisory_xact_lock\(/);
+    expect(inserted).toEqual([[], ...names().map((name) => [name])]);
+    expect(held).toHaveLength(transactions.length);
+    for (const h of held) expect(h).toEqual([{ mode: "ExclusiveLock" }]);
     // A transaction lock: the commit lets it go.
     expect(await rows(db, sql`SELECT 1 FROM pg_locks WHERE locktype = 'advisory'`)).toEqual([]);
   });
 
-  // On one PGlite, the transactions run one at a time, so this shows the result and not the wait.
+  // On one PGlite, the transactions run one at a time, so this shows the result and not the wait. The
+  // concurrency tests show the wait on a real Postgres.
   it("apply each migration once when two migrators start at the same time", async () => {
     const db = emptyDb();
     await Promise.all([migrate(db, migrationsFolder, silent), migrate(db, migrationsFolder, silent)]);
-    expect(await applied(db)).toHaveLength(journalTags().length);
+    expect(await applied(db)).toEqual(names());
   });
 
-  it("apply none of the pending migrations when one of them fails", async () => {
+  it("skip a migration that another migrator applied after the first read", async () => {
+    const db = emptyDb();
+    const dir = withMigrations([{ name: "20990101000000_once", sql: `CREATE TABLE "once" ("id" text);` }]);
+    await migrate(db, migrationsUpTo(names().at(-1)!), silent);
+    // The other migrator applies the file between the first read of this one and its transaction of the file.
+    let first = true;
+    const racing = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop !== "transaction") return Reflect.get(target, prop, receiver);
+        return async (run: (tx: never) => Promise<unknown>) => {
+          const result = await target.transaction(run as never);
+          if (first) {
+            first = false;
+            await migrate(db, dir, silent);
+          }
+          return result;
+        };
+      },
+    });
+    await migrate(racing, dir, silent);
+    expect(await applied(db)).toEqual(names(dir));
+  });
+
+  it("keep the migrations before a failed one, roll back the failed one, log the lines of those before it, and fail", async () => {
     const db = emptyDb();
     const dir = withMigrations([
-      { tag: "20990101000000_good", when: 4_000_000_000_000, sql: `CREATE TABLE "good" ("id" text);` },
-      { tag: "20990102000000_bad", when: 4_100_000_000_000, sql: `CREATE TABLE "watches" ("id" text);` },
+      {
+        name: "20990101000000_good",
+        sql: [
+          `CREATE TABLE "good" ("id" text);`,
+          `CREATE TABLE "__migration_log" ("seq" integer GENERATED ALWAYS AS IDENTITY, "line" text NOT NULL);`,
+          `INSERT INTO "__migration_log" ("line") VALUES ('A line.');`,
+        ].join("\n--> statement-breakpoint\n"),
+      },
+      { name: "20990102000000_bad", sql: [`CREATE TABLE "half" ("id" text);`, `CREATE TABLE "watches" ("id" text);`].join("\n--> statement-breakpoint\n") },
+      { name: "20990103000000_after", sql: `CREATE TABLE "after" ("id" text);` },
     ]);
-    await expect(migrate(db, dir, silent)).rejects.toMatchObject({ cause: { message: expect.stringMatching(/already exists/) } });
-    expect(await tables(db)).toEqual([]);
+    const logged: string[] = [];
+    await expect(migrate(db, dir, (line) => logged.push(line))).rejects.toMatchObject({
+      cause: { message: expect.stringMatching(/already exists/) },
+    });
+    expect(logged).toEqual(["migration: A line."]);
+    expect(await tables(db)).toContain("good");
+    expect(await tables(db)).not.toContain("half");
+    expect(await tables(db)).not.toContain("after");
+    expect(await applied(db)).toEqual(names(dir).filter((n) => n <= "20990101000000_good"));
   });
 
   it("log the lines of __migration_log after the commit, in order, and drop the table", async () => {
@@ -243,8 +370,7 @@ describe("migrations", { timeout: 60_000 }, () => {
     );
     const dir = withMigrations([
       {
-        tag: "20990101000000_log",
-        when: 4_000_000_000_000,
+        name: "20990101000000_log",
         sql: [
           `CREATE TABLE "__migration_log" ("seq" integer GENERATED ALWAYS AS IDENTITY, "line" text NOT NULL);`,
           `INSERT INTO "__migration_log" ("line") SELECT 'Watch ' || "id" || ' is dropped.' FROM "watches" ORDER BY "created_at" DESC;`,
@@ -258,22 +384,22 @@ describe("migrations", { timeout: 60_000 }, () => {
     expect(await tables(db)).not.toContain("__migration_log");
   });
 
-  it("log nothing when a migration after the log fails", async () => {
+  it("log nothing for a migration that fails after it wrote to the log", async () => {
     const db = emptyDb();
     const dir = withMigrations([
       {
-        tag: "20990101000000_log",
-        when: 4_000_000_000_000,
+        name: "20990101000000_log_bad",
         sql: [
           `CREATE TABLE "__migration_log" ("seq" integer GENERATED ALWAYS AS IDENTITY, "line" text NOT NULL);`,
           `INSERT INTO "__migration_log" ("line") VALUES ('A line.');`,
+          `CREATE TABLE "watches" ("id" text);`,
         ].join("\n--> statement-breakpoint\n"),
       },
-      { tag: "20990102000000_bad", when: 4_100_000_000_000, sql: `CREATE TABLE "watches" ("id" text);` },
     ]);
     const logged: string[] = [];
     await expect(migrate(db, dir, (line) => logged.push(line))).rejects.toThrow();
     expect(logged).toEqual([]);
+    expect(await tables(db)).not.toContain("__migration_log");
   });
 
   // Before 20261028055536_open_watch_unique, an issue can have two watches that are not done. The
@@ -281,7 +407,6 @@ describe("migrations", { timeout: 60_000 }, () => {
   it("keep one open watch for each issue, mark the others done and log them", async () => {
     const db = emptyDb();
     const dir = migrationsUpTo("20261027175001_question_issue_null");
-    dirs.push(dir);
     await migrate(db, dir, silent);
     const addWatch = (id: string, issue: string, createdAt: string) =>
       db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES (${id}, ${issue}, ${createdAt})`);
@@ -344,7 +469,6 @@ describe("migrations", { timeout: 60_000 }, () => {
     async function textStore(runClaimedAt: string | null = null) {
       const db = emptyDb();
       const dir = migrationsUpTo(before);
-      dirs.push(dir);
       await migrate(db, dir, silent);
       await db.execute(sql`SET timezone = 'Asia/Kolkata'`);
       await db.execute(
@@ -366,7 +490,6 @@ describe("migrations", { timeout: 60_000 }, () => {
       const indexesBefore = await indexes(db);
       // The migrations after this one add indexes.
       const upToTimestamptz = migrationsUpTo("20261027181742_timestamptz");
-      dirs.push(upToTimestamptz);
 
       await migrate(db, upToTimestamptz, silent);
 
@@ -397,7 +520,7 @@ describe("migrations", { timeout: 60_000 }, () => {
         cause: { message: expect.stringMatching(/^Column runs\.claimed_at has a value that is not a time: .*"soon"/) },
       });
       expect(await timestampColumns(db)).toEqual(columns);
-      expect(await applied(db)).toHaveLength(journalTags().indexOf(before) + 1);
+      expect(await applied(db)).toHaveLength(names().indexOf(before) + 1);
       expect(await rows(db, sql`SELECT created_at FROM watches`)).toEqual([{ created_at: "2026-01-01T10:00:00.123Z" }]);
     });
 
@@ -416,7 +539,7 @@ describe("migrations", { timeout: 60_000 }, () => {
       expect(err.message).toMatch(/^Column runs\.claimed_at has a value that is not a time: /);
       expect(err.code).toBe(code);
       expect(await timestampColumns(db)).toEqual(columns);
-      expect(await applied(db)).toHaveLength(journalTags().indexOf(before) + 1);
+      expect(await applied(db)).toHaveLength(names().indexOf(before) + 1);
     });
 
     // The cast takes these special inputs of Postgres as times. 'infinity' then has no ISO string.
@@ -428,7 +551,7 @@ describe("migrations", { timeout: 60_000 }, () => {
         cause: { message: expect.stringMatching(new RegExp(`^Column runs\\.claimed_at has a value that is not a time: "${value}"$`)) },
       });
       expect(await timestampColumns(db)).toEqual(columns);
-      expect(await applied(db)).toHaveLength(journalTags().indexOf(before) + 1);
+      expect(await applied(db)).toHaveLength(names().indexOf(before) + 1);
       expect(await rows(db, sql`SELECT claimed_at FROM runs`)).toEqual([{ claimed_at: value }]);
     });
 
@@ -451,7 +574,7 @@ describe("migrations", { timeout: 60_000 }, () => {
       expect(err.message).not.toMatch(/not a time/);
       expect(err.code).toBe("23505");
       expect(await timestampColumns(db)).toEqual(columns);
-      expect(await applied(db)).toHaveLength(journalTags().indexOf(before) + 1);
+      expect(await applied(db)).toHaveLength(names().indexOf(before) + 1);
     });
   });
 
@@ -511,7 +634,6 @@ describe("migrations", { timeout: 60_000 }, () => {
   it("give decided_at the created_at of each filed, dropped or fixed extraction, and null to the others", async () => {
     const db = emptyDb();
     const before = migrationsUpTo("20261028081934_extraction_hints");
-    dirs.push(before);
     await migrate(db, before, silent);
     const at = "2026-01-01T00:00:00.000Z";
     await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ${at})`);
@@ -542,7 +664,6 @@ describe("migrations", { timeout: 60_000 }, () => {
   it("rename failed_before to chat_before and give each old value the status failed", async () => {
     const db = emptyDb();
     const before = migrationsUpTo("20261028192436_ops_follow_up");
-    dirs.push(before);
     await migrate(db, before, silent);
     const at = "2026-01-01T00:00:00.000Z";
     await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ${at})`);
@@ -567,7 +688,6 @@ describe("migrations", { timeout: 60_000 }, () => {
   it("add runs_active_watch_unique to a store with runs", async () => {
     const db = emptyDb();
     const before = migrationsUpTo("20261027181742_timestamptz");
-    dirs.push(before);
     await migrate(db, before, silent);
     const at = "2026-01-01T00:00:00.000Z";
     await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ${at})`);
@@ -584,7 +704,6 @@ describe("migrations", { timeout: 60_000 }, () => {
   it("mark each extraction that is not unfiled, and each filing one, as decided by the user or by the merge filing", async () => {
     const db = emptyDb();
     const before = migrationsUpTo("20261028081934_extraction_hints");
-    dirs.push(before);
     await migrate(db, before, silent);
     const at = "2026-01-01T00:00:00.000Z";
     await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ${at})`);
@@ -639,7 +758,6 @@ describe("migrations", { timeout: 60_000 }, () => {
   it("give each finding with an answer the status answered, and the others open", async () => {
     const db = emptyDb();
     const before = migrationsUpTo("20261029063946_fix_message_withdrawn");
-    dirs.push(before);
     await migrate(db, before, silent);
     const at = "2026-01-01T00:00:00.000Z";
     await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ${at})`);
@@ -668,7 +786,6 @@ describe("migrations", { timeout: 60_000 }, () => {
   it("give each review-answered wakeup the highest answer seq of its review at or before its time, and null to the others", async () => {
     const db = emptyDb();
     const before = migrationsUpTo("20261101081533_checks");
-    dirs.push(before);
     await migrate(db, before, silent);
     const t = (s: number) => `2026-01-01T00:00:0${s}.000Z`;
     await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w1', 'WT-1', ${t(0)})`);
@@ -722,7 +839,6 @@ describe("migrations", { timeout: 60_000 }, () => {
   it("give from_sighting true to each queued implementation run that is the first run of the watch of a sighting", async () => {
     const db = emptyDb();
     const before = migrationsUpTo("20261107133657_wakeup_answer_seq");
-    dirs.push(before);
     await migrate(db, before, silent);
     const at = "2026-01-01T00:00:00.000Z";
     const addRun = (id: string, watch: string, kind: string, status: string) =>
@@ -757,7 +873,6 @@ describe("migrations", { timeout: 60_000 }, () => {
   it("number each done release from 1 in the order of finishedAt, startedAt and id, and set its publishedAt", async () => {
     const db = emptyDb();
     const before = migrationsUpTo("20261107151452_run_from_sighting");
-    dirs.push(before);
     await migrate(db, before, silent);
     const t = (s: number) => `2026-01-01T00:00:0${s}.000Z`;
     await db.execute(sql`INSERT INTO watches (id, created_at) VALUES ('ops', ${t(0)})`);

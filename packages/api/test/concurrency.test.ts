@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
 import { ChangeFeed } from "../src/changes.ts";
 import { api, type Db, migrationsFolder, openDb, WRITE_LOCK } from "../src/db/index.ts";
-import { LOCK_KEY, migrate } from "../src/db/migrate.ts";
+import { LOCK_KEY, migrate, readMigrations } from "../src/db/migrate.ts";
 import { uniqueConflict } from "../src/http.ts";
 import * as schema from "../src/db/schema.ts";
 import { activity } from "../src/db/schema.ts";
@@ -243,6 +246,37 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
       status: 409,
       body: { error: "the issue already has a watch that is not done" },
     });
+  });
+
+  it("applies each migration once when two api processes start at the same time", async () => {
+    const { rows } = await one.$client.query<{ name: string }>(`SELECT name FROM migrations.applied ORDER BY name`);
+    expect(rows.map((r) => r.name)).toEqual(readMigrations(migrationsFolder).map((m) => m.name));
+  });
+
+  // The CREATE TABLE of the new migration fails when it runs twice, so two migrators that both resolve applied it once.
+  it("makes a second migrator wait on the lock of the first, then skip the migration that the first applied", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "watchtower-migrations-"));
+    try {
+      cpSync(migrationsFolder, dir, { recursive: true });
+      writeFileSync(join(dir, "20990101000000_concurrency_once.sql"), `CREATE TABLE "concurrency_once" ("id" text);`);
+      let both: Promise<unknown>;
+      const holder = await two.$client.connect();
+      try {
+        await holder.query("BEGIN");
+        await holder.query("SELECT pg_advisory_xact_lock($1)", [LOCK_KEY]);
+        both = Promise.all([migrate(one, dir, () => {}), migrate(two, dir, () => {})]);
+        expect(await within(both, 300)).toBe("pending");
+        await holder.query("COMMIT");
+      } finally {
+        holder.release();
+      }
+      // Each migrator waited on the lock of the holder, then took it in turn.
+      expect(await both).toEqual([undefined, undefined]);
+      const { rows } = await one.$client.query(`SELECT name FROM migrations.applied WHERE name = '20990101000000_concurrency_once'`);
+      expect(rows).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("migrates while another connection holds the write lock: the migrator has a key of its own", async () => {

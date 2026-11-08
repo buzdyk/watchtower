@@ -44,7 +44,7 @@ export function api(db: Db): Api {
   };
 }
 
-export const migrationsFolder = fileURLToPath(new URL("../../drizzle", import.meta.url));
+export const migrationsFolder = fileURLToPath(new URL("../../migrations", import.meta.url));
 
 // Opens a pool of four connections to the store at `url` and applies the pending migrations. The write lock of
 // `api` (ADR 0014), not the pool, runs the writes one at a time. A query inside a transaction must use the
