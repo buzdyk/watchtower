@@ -404,7 +404,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           The hold loads the disks only after the watch loads, and not on a done watch. */}
       <div role="status">{state.data && !state.data.watch.doneAt && <DiskHold />}</div>
       {/* On each tab, so a message from the agent is read also while the Runs tab shows. */}
-      <ChatNews key={watchId} entries={state.data?.entries} />
+      <ChatNews entries={state.data?.entries} />
       {/* The verdict of the merge rule on the PR shows on each tab, as the PR does. */}
       {state.data && <MergeVerdict watch={state.data.watch} running={state.data.watch.runs.some(isActive)} />}
       {/* The Linear documents of the runs show on each tab, as the PR does. A watch that does not load shows only its own error. */}
