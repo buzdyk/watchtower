@@ -1055,6 +1055,22 @@ describe("the announcement of new messages", () => {
     await v.findByRole("article", { name: "Which store holds agent messages?" });
     await waitFor(() => expect(status).toHaveTextContent(/^Question: Which store holds agent messages\?$/));
   });
+  it("announces the new messages of a poll oldest first, each with the name of its author", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let messages = [message()];
+    const { v } = chat(async () => [], { messages: async () => messages });
+    await v.findByRole("article", { name: "Agent message" });
+    const status = v.getByRole("status", { name: "New messages" });
+
+    messages = [
+      message({ id: "m3", text: "B", subagent: { id: "a1", label: "Explore" }, createdAt: "2026-10-20T10:06:00.000Z" }),
+      message({ id: "m2", text: "A", createdAt: "2026-10-20T10:05:00.000Z" }),
+      ...messages,
+    ];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent(/^Agent: A Explore: B$/));
+  });
+
   it("clears the status, and announces nothing, when a poll closes the new question", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let questions: ReturnType<typeof question>[] = [];
