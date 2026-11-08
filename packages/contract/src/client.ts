@@ -383,7 +383,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
         call("POST", `/runs/${id(runId)}/interrupt`, s.Run, { reason, ...more } satisfies s.InterruptRun),
       // The user stops a running, waiting or interrupted run that is not an ops run. The run fails with
       // STOPPED_BY_USER and gets stoppedAt, its pending wakeups end, and the runner gets a run-stopped wakeup.
-      // 409 for another status or an ops run.
+      // 409 for another status, an ops run, or while a publish of the draft of the run waits for the runner.
       stop: (runId: string) => call("POST", `/runs/${id(runId)}/stop`, s.Run),
       // The runner starts the agent of the run, and then beats while the agent works. 409 RUN_IS_STOPPED on a
       // stopped run.

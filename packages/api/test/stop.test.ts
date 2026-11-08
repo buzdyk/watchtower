@@ -188,6 +188,20 @@ describe("POST /runs/:id/stop", () => {
     ]);
   });
 
+  it("returns 409 while a publish of the draft of the run waits for the runner, with no write", async () => {
+    const { call, client } = await setup();
+    const run = await runIn(client, "running");
+    await client.drafts.open("WT-1", { runId: run.id, members: [{ key: "WT-1", updatedAt: "2026-10-20T10:00:00.000Z" }] });
+    const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
+    const doc = { runId: run.id, turn: "t1", ref: "WT-1", action: "update", title: "A title", markdown: spec };
+    expect((await call("PUT", "/drafts/WT-1/docs/WT-1", doc)).status).toBe(200);
+    const waiting = await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    expect((await call("POST", "/drafts/WT-1/complete")).status).toBe(202);
+    await expect409(client.runs.stop(run.id), "a publish of the draft waits for the runner");
+    expect(await client.runs.get(run.id)).toEqual(waiting);
+    expect(await pendingOf(client, run.id)).toEqual([expect.objectContaining({ reason: "scoping-complete", refId: "WT-1" })]);
+  });
+
   it("keeps a pending file-extraction and send-replies wakeup", async () => {
     const { client } = await setup();
     const run = await runIn(client, "running");
