@@ -130,6 +130,47 @@ describe("a poll call that hangs at the stop", () => {
     expect(a.linear.createIssue).not.toHaveBeenCalled();
   });
 
+  it("interrupts no stale run when runs.listReadable answers after the stop", async () => {
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    // Another runner can hold the lease after the stop and run a turn of this run.
+    const stale = run({ id: "run-stale", status: "running", lastHeartbeatAt: new Date(Date.now() - 3_600_000).toISOString() });
+    const hung = fake.runs.listReadable.mockImplementationOnce(() => gate.promise.then(() => ({ runs: [stale], unreadable: [] })));
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(() => expect(hung).toHaveBeenCalled());
+    await settled();
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    gate.resolve();
+    await settled();
+    expect(fake.runs.interrupt).not.toHaveBeenCalled();
+  });
+
+  it("interrupts no second stale run when the interrupt of the first answers after the stop", async () => {
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    const beat = new Date(Date.now() - 3_600_000).toISOString();
+    const stale = [run({ id: "run-stale1", status: "running", lastHeartbeatAt: beat }), run({ id: "run-stale2", status: "running", lastHeartbeatAt: beat })];
+    fake.runs.listReadable.mockResolvedValueOnce({ runs: stale, unreadable: [] });
+    const hung = fake.runs.interrupt.mockImplementationOnce((id: string, reason: string) =>
+      gate.promise.then(() => run({ id, status: "interrupted", error: reason })),
+    );
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(() => expect(hung).toHaveBeenCalled());
+    await settled();
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    gate.resolve();
+    await settled();
+    expect(fake.runs.interrupt.mock.calls.map(([id]) => id)).toEqual(["run-stale1"]);
+  });
+
   it("starts no work when the poll ends after the signal and before stop()", async () => {
     const { fake, client } = fakeClient();
     const a = runnerOn(client, A);

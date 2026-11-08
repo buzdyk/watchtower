@@ -2366,7 +2366,7 @@ export function createRunner({
     // Before the wakeups: a pending answer to a run that is running with no turn starts a resume on each
     // poll, and the check skips a run that a resume holds. The interrupt then makes a runner-restarted
     // wakeup that this poll reads, and that goes first.
-    const running = await interruptStale().catch((err) => {
+    const running = await interruptStale(stopped).catch((err) => {
       log(`heartbeat check: ${err}`);
       return null;
     });
@@ -2437,9 +2437,11 @@ export function createRunner({
   // claimed a run beats from the claim, so a slow start in another runner does not go stale.
   // The supervisor checks the ops runs, so the runner skips them (ADR 0017). It skips a run that it cannot
   // read: a newer runner can run it. An unreadable ops run or a run in unfailed does not log.
-  // Returns the readable runs that are running after the check.
-  async function interruptStale(): Promise<Run[]> {
+  // Returns the readable runs that are running after the check. After the stop, the check interrupts no run:
+  // another runner can hold the lease and run the turn of the run.
+  async function interruptStale(stopped: () => boolean): Promise<Run[]> {
     const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
+    if (stopped()) return [];
     for (const err of unreadable) {
       if ((err.runId !== null && unfailed.has(err.runId)) || rawKind(err) === "ops") continue;
       skipUnreadable("heartbeat check", err);
@@ -2450,6 +2452,8 @@ export function createRunner({
       if (r.kind === "ops" || active.has(r.id) || claimedIds.has(r.id)) continue;
       const alive = r.lastHeartbeatAt ?? r.claimedAt;
       if (alive === null || now() - Date.parse(alive) <= STALE_BEATS * heartbeatMs) continue;
+      // An interrupt before this one awaits. The stop can come in that time.
+      if (stopped()) return [];
       try {
         await client.runs.interrupt(r.id, NO_HEARTBEAT);
         log(`run ${r.id}: ${NO_HEARTBEAT}`);
