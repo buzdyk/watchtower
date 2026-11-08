@@ -73,6 +73,18 @@ describe("periodic", () => {
     expect(run).toHaveBeenCalledTimes(2);
   });
 
+  it("starts a run on a kick after the clock steps back past the last start", async () => {
+    const { job, run, settle, clock } = setup();
+    clock.now = 10_000;
+    const first = job.kick();
+    settle();
+    await first;
+    clock.now = 1000;
+    void job.kick();
+    expect(run).toHaveBeenCalledTimes(2);
+    settle();
+  });
+
   it("gives the result of the run", async () => {
     const job = periodic({ name: "job", every: 0, run: async () => 7, log: () => {} });
     expect(await job.kick()).toBe(7);

@@ -6134,6 +6134,16 @@ describe("the primary checkout", () => {
     ]);
   });
 
+  it("updates on the serve tick after the clock steps back past the last update", async () => {
+    const clock = { now: 100_000 };
+    const checkout = fakeCheckout(async () => ({ status: "current", commit: "1111111aaaa" }));
+    const { runner } = setup({ checkout, now: () => clock.now, checkoutMs: 60_000 });
+    await runner.updateCheckout();
+    clock.now = 1000;
+    await runner.updateCheckout();
+    expect(checkout.update).toHaveBeenCalledTimes(2);
+  });
+
   it("logs a fast-forward with the short commits", async () => {
     const log = vi.fn();
     const checkout = fakeCheckout(async () => ({ status: "updated", from: "1111111aaaa", to: "2222222bbbb" }));

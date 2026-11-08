@@ -2520,7 +2520,9 @@ export function createRunner({
     if (updating.active) return updating.kick().then(() => {});
     // A skip in the background reads the checkout that it found blocked. A new update waits for the next call.
     if (skipping) return Promise.resolve();
-    if (!force && now() - lastCheckoutAt < checkoutMs) return Promise.resolve();
+    // A last update in the future means that the clock stepped back. The wait then has passed.
+    const since = now() - lastCheckoutAt;
+    if (!force && since >= 0 && since < checkoutMs) return Promise.resolve();
     if (inRoot.size) {
       checkCheckout(checkout);
       return Promise.resolve();
