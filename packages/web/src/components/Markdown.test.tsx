@@ -241,6 +241,8 @@ describe("Markdown", () => {
     expect(box).not.toHaveTextContent("|");
     expect(rule(".markdown-table")).toMatch(/overflow-x:\s*auto/);
     expect(rule(".markdown-table")).toMatch(/max-width:\s*100%/);
+    // A keyboard user can focus the box and scroll it. A message can have more than one table, so the box is a group.
+    expect(screen.getByRole("group", { name: "Table" })).toHaveAttribute("tabindex", "0");
     // The items of the messages do not grow to the width of the table.
     expect(css).toMatch(/\.chat > li,\s*\.subagent-messages > li\s*\{[^}]*min-width:\s*0/);
     // Above 768px the page is a grid of the sidebar and the content. The content does not grow to the width of the table.
@@ -253,6 +255,9 @@ describe("Markdown", () => {
     expect(box.querySelector("pre > code")!.textContent).toBe("if x:\n    go()\n");
     expect(rule(".message-markdown pre")).toMatch(/white-space:\s*pre;/);
     expect(rule(".message-markdown pre")).toMatch(/overflow-x:\s*auto/);
+    // A keyboard user can focus the code block and scroll it.
+    expect(screen.getByRole("group", { name: "Code" })).toBe(box.querySelector("pre"));
+    expect(box.querySelector("pre")).toHaveAttribute("tabindex", "0");
   });
 
   it("shows a heading below the card title, with no gap in the levels, and smaller than the card title, and bold and italic", () => {

@@ -1,4 +1,5 @@
 import { ACTIVITY_LIST_LIMIT, type Activity, type Run } from "@watchtower/contract";
+import { scrollBox } from "../components/scrollBox.ts";
 import { formatDate, formatMs, formatTime } from "../time.ts";
 
 const EVENTS: Record<Exclude<Activity["kind"], "tool">, string> = {
@@ -27,7 +28,7 @@ export function ActivityList({ activity, runs }: { activity: Activity[]; runs: R
       {activity.length >= ACTIVITY_LIST_LIMIT && (
         <p className="activity-note">The newest {ACTIVITY_LIST_LIMIT} events.</p>
       )}
-      <div className="activity-table">
+      <div className="activity-table" {...scrollBox("Activity table", "region")}>
         <table aria-label="Activity">
           <thead>
             <tr>

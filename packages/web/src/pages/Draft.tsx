@@ -8,6 +8,7 @@ import {
   type ScopingDraft,
 } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
+import { scrollBox } from "../components/scrollBox.ts";
 import { lineDiff } from "../diff.ts";
 import { formatDate } from "../time.ts";
 
@@ -253,12 +254,12 @@ function Spec({ doc }: { doc: DraftDoc }) {
   const id = useId();
   const diff = doc.previous === null ? [] : lineDiff(doc.previous, doc.markdown);
   if (diff.every((line) => line.kind === "same")) {
-    return <pre className="spec">{doc.markdown}</pre>;
+    return <pre className="spec" {...scrollBox("Markdown")}>{doc.markdown}</pre>;
   }
   return (
     <figure className="diff-figure" aria-labelledby={`${id}-caption`}>
       <figcaption id={`${id}-caption`} className="diff-caption">Changes in the last turn</figcaption>
-      <pre className="spec diff">
+      <pre className="spec diff" {...scrollBox("Changes")}>
         {diff.map((line, i) =>
           line.kind === "add" ? (
             <ins key={i}>{`+ ${line.text}`}</ins>

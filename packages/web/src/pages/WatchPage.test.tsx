@@ -1798,6 +1798,16 @@ describe("watch activity", () => {
     expect(row).toHaveClass("activity-denied");
   });
 
+  // The table can be wider than a phone screen. Its box scrolls, so a keyboard user must be able to focus it.
+  it("puts the box of the activity table in the tab order as a named region", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ getWatch: async () => withRuns(started), activity: async () => [activity()] }), "/watches/w1");
+    await user.click(await v.findByRole("tab", { name: "Activity" }));
+    const box = await v.findByRole("region", { name: "Activity table" });
+    expect(box).toHaveAttribute("tabindex", "0");
+    expect(within(box).getByRole("table", { name: "Activity" })).toBeInTheDocument();
+  });
+
   it("shows a new tool call on the next load", async ({ signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
@@ -2306,6 +2316,9 @@ describe("watch draft", () => {
     const created = within(panel).getByRole("article", { name: "Retry the sync" });
     expect(within(created).queryByRole("figure")).toBeNull();
     expect(within(created).getByText(/## What\s+Retry\./)).toBeVisible();
+    // A long line scrolls to the side, so a keyboard user can focus the box of the diff and of the markdown.
+    expect(within(diff).getByRole("group", { name: "Changes" })).toHaveAttribute("tabindex", "0");
+    expect(within(created).getByRole("group", { name: "Markdown" })).toHaveAttribute("tabindex", "0");
   });
 
   it("shows no diff when only a newline at the end changed", async ({ signal }) => {
