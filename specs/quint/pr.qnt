@@ -261,7 +261,11 @@ module pr {
 
   // --- Rules that must always hold ----------------------------------------------------------------
 
-  // The runner queues at most one handoff run of a PR. The user can start more from the watch page.
+  // In this model, the runner queues at most one handoff run of a PR. The user can start more from the watch page.
+  // The code queues more: after a dev run, a failed handoff run does not count (queueHandoff in runner.ts), so a
+  // later done turn of the dev run queues the handoff again. This model leaves out the chat turns of a dev run, and
+  // a second dev run of the watch opens a new PR (devDone), so the bound here is 1. process.qnt has the bound of
+  // the code: oneHandoffPerPr is autoHandoffs <= 1 + failedHandoffs, with handoffAgainAfterFailedHandoffTest.
   val oneHandoffPerPr = PR_WATCHES.forall(watch => pr(watch).autoHandoffs <= 1)
 
   // At most MAX_MERGES merge runs active, and one merge run of a watch for each commit of main.
