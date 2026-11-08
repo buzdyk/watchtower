@@ -2358,9 +2358,8 @@ export function createRunner({
     }
   }
 
-  // The signal is the signal of serve. serve does not wait for a poll after its signal, so the poll can end in
-  // the background, also before the call of stop(). After each await the poll returns when the signal aborted
-  // or stop() came: it then starts no resume, publish, send of replies, filing or ack.
+  // After each await, the poll returns when the signal aborted or stop() came. The poll can end after the stop,
+  // and then starts no resume, publish, send of replies, filing, ack or interrupt.
   async function poll(signal?: AbortSignal): Promise<void> {
     const stopped = () => turnsStopped || signal?.aborted === true;
     // Before the wakeups: a pending answer to a run that is running with no turn starts a resume on each
@@ -3318,8 +3317,8 @@ export function createRunner({
         void checkPublishes();
         sweepStacks();
         await renewDuring(async () => {
-          // A poll call that hangs does not hold the stop: at the signal, serve stops waiting for the poll and goes
-          // on to stop() and the release. The poll can end later, and starts no work then. The claim does not run.
+          // At the signal, serve stops waiting for the poll, so a poll call that hangs does not hold the stop. The
+          // poll ends in the background and starts no work. The claim does not run.
           const polled = poll(signal).catch((err) => log(`poll: ${err}`));
           await abortable(polled, signal).catch(() => {});
           // The renews of the poll can fail, and then another runner can hold the lease: this runner does not
