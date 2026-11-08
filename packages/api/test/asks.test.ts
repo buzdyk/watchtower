@@ -148,9 +148,22 @@ describe("asks", () => {
     expect(await client.asks.dismiss(only.id)).toMatchObject({ url: "http://localhost:5173/watches/1", urlLabel: null });
   });
 
-  it("returns 400 and stores no ask for a url that is not http or https, a label without a url, or a label too long", async () => {
+  it("stores the normalized url, so a url with no slashes after the scheme is not a relative link", async () => {
+    const { client, run } = await running();
+    expect(await client.asks.record({ runId: run.id, ...ask, url: "http:github.com/x" })).toMatchObject({ url: "http://github.com/x" });
+    expect((await client.watches.asks(run.watchId)).map((a) => a.url)).toEqual(["http://github.com/x"]);
+  });
+
+  it("returns 400 and stores no ask for a url that is not http or https or has a password, a label without a url, or a label too long", async () => {
     const { client, call, run } = await running();
-    for (const url of ["javascript:alert(1)", "file:///etc/passwd", "github.com/buzdyk/watchtower/pull/12", "", `https://a.io/${"a".repeat(2000)}`]) {
+    for (const url of [
+      "javascript:alert(1)",
+      "file:///etc/passwd",
+      "github.com/buzdyk/watchtower/pull/12",
+      "",
+      `https://a.io/${"a".repeat(2000)}`,
+      "https://admin:s3cret@github.com/",
+    ]) {
       expect((await call("POST", "/asks", { runId: run.id, ...ask, url })).status).toBe(400);
     }
     expect((await call("POST", "/asks", { runId: run.id, ...ask, urlLabel: "PR #12" })).status).toBe(400);

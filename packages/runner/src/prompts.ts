@@ -58,7 +58,7 @@ function checkRunLines(testTools: boolean): string[] {
   const write = testTools ? "a write that the test tools do not cover, or a browser" : "a write or a browser";
   return [
     "You have Read, Glob and Grep on the primary checkout of the runner, live_get for a GET on the live Watch Tower api, and the Linear read tools. You have no Bash, Edit, Write or Agent, and no GitHub token. Do not try to change the live stack.",
-    `Call record_check_result once for each check: passed when what you saw shows that it passed, failed when it does not, and needs-user when only the user can do the check, for example because it needs ${write}. The body says what you saw. For needs-user, the body gives the steps of the user.`,
+    `Call record_check_result once for each check: passed when what you saw shows that it passed, failed when it does not, and needs-user when only the user can do the check, for example because it needs ${write}. The body says what you saw. For needs-user, the body gives the steps of the user. When the action of the user has a page, give its URL in url and a short label in urlLabel.`,
     "A failed check becomes an extraction and a needs-user check becomes an ask, with the check and the PR. Do not also call record_extraction or record_ask for them.",
   ];
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerPrompt, answersPrompt, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, prNumber, resumePrompt, systemAppend, chatPrompt } from "../src/prompts.ts";
+import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, prNumber, resumePrompt, systemAppend, chatPrompt } from "../src/prompts.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -116,6 +116,16 @@ describe("record_ask in the prompts", () => {
       const enospc = append.split("\n").find((line) => line.startsWith("On ENOSPC"));
       expect(enospc).toContain("call ask_question with its output");
       expect(enospc).not.toContain("record_ask");
+    }
+  });
+});
+
+describe("record_check_result in the prompts", () => {
+  it("tells a check run to give the URL of the page of the action of a needs-user result", () => {
+    for (const append of [checkSystemAppend(false), checkSystemAppend(true, 12)]) {
+      expect(append).toContain(
+        "For needs-user, the body gives the steps of the user. When the action of the user has a page, give its URL in url and a short label in urlLabel.",
+      );
     }
   });
 });

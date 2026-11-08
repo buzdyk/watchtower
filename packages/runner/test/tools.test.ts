@@ -80,10 +80,18 @@ describe("watchtower tools", () => {
     );
   });
 
-  it("record_ask refuses a javascript: url and a label without a url, without a request", async () => {
+  it("record_ask sends the normalized url", async () => {
+    const { fake, call } = setup();
+    const res = await call("record_ask", { title: "Merge PR #12", body: "The checks pass.", url: "http:github.com/x" });
+    expect(res.isError).toBeUndefined();
+    expect(fake.asks.record).toHaveBeenCalledWith(expect.objectContaining({ url: "http://github.com/x" }));
+  });
+
+  it("record_ask refuses a javascript: url, a url with a password and a label without a url, without a request", async () => {
     const { fake, call } = setup();
     for (const args of [
       { title: "Merge PR #12", body: "The checks pass.", url: "javascript:alert(1)", urlLabel: "PR #12" },
+      { title: "Merge PR #12", body: "The checks pass.", url: "https://admin:s3cret@github.com/" },
       { title: "Merge PR #12", body: "The checks pass.", urlLabel: "PR #12" },
     ]) {
       const res = await call("record_ask", args);
@@ -92,7 +100,8 @@ describe("watchtower tools", () => {
     expect(fake.asks.record).not.toHaveBeenCalled();
   });
 
-  it("record_ask gives a 400 of the api for a url back to the agent as a tool error", async () => {
+  // The mock gives the 400: this test checks only that the tool gives an api 400 back to the agent.
+  it("record_ask gives a 400 of the api back to the agent as a tool error", async () => {
     const { fake, call } = setup();
     fake.asks.record.mockRejectedValueOnce(new ApiRequestError(400, { error: "url: an http: or https: URL" }));
     const res = await call("record_ask", { title: "Merge PR #12", body: "The checks pass.", url: "https://a.io" });

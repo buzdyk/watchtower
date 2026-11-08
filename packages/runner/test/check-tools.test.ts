@@ -75,11 +75,30 @@ describe("the tools of a check run", () => {
 
   it.each(["passed", "failed", "needs-user"] as const)("record_check_result sends %s with the run ID of the runner", async (result) => {
     const { fake, find, call, json } = setup("check", null);
-    expect(Object.keys(find("record_check_result")!.inputSchema)).toEqual(["checkId", "result", "body"]);
+    expect(Object.keys(find("record_check_result")!.inputSchema)).toEqual(["checkId", "result", "body", "url", "urlLabel"]);
     const res = await call("record_check_result", { checkId: "c1", result, body: "GET /asks gave 200.", runId: "evil" });
     expect(res.isError).toBeUndefined();
     expect(fake.checks.result).toHaveBeenCalledWith("c1", { runId: "run1", result, body: "GET /asks gave 200." });
     expect(json(res)).toEqual({ checkId: "c1", status: result });
+  });
+
+  it("record_check_result sends the url and the label of the page of the action of a needs-user result", async () => {
+    const { fake, call } = setup("check", null);
+    const url = "https://github.com/buzdyk/watchtower/releases/tag/v1";
+    const res = await call("record_check_result", { checkId: "c1", result: "needs-user", body: "Open the release.", url, urlLabel: "Release v1" });
+    expect(res.isError).toBeUndefined();
+    expect(fake.checks.result).toHaveBeenCalledWith("c1", { runId: "run1", result: "needs-user", body: "Open the release.", url, urlLabel: "Release v1" });
+  });
+
+  it("record_check_result refuses a javascript: url and a label without a url, without a request", async () => {
+    const { fake, call } = setup("check", null);
+    for (const args of [
+      { checkId: "c1", result: "needs-user", body: "x", url: "javascript:alert(1)" },
+      { checkId: "c1", result: "needs-user", body: "x", urlLabel: "Release v1" },
+    ]) {
+      expect((await call("record_check_result", args)).isError).toBe(true);
+    }
+    expect(fake.checks.result).not.toHaveBeenCalled();
   });
 
   it("record_check_result refuses another result without a request, and gives the 409 of a second result back", async () => {
