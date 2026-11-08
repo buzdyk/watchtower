@@ -42,7 +42,7 @@ The user can stop a running, waiting or interrupted run that is not an ops run (
 - a question of the run
 - a finding of a review whose reviewer run is the stopped run
 
-A stopped run gets no wakeup that starts a turn. An answer to an open question of a stopped run is stored, and resumes no run. Thus the open question of a stopped run does not block Mark done of the watch.
+A stopped run gets no wakeup that starts a turn. An answer to an open question of a stopped run is stored, and resumes no run. Thus the open question of a stopped run does not block Mark done of the watch. An open finding of a review whose reviewer run is stopped does not block Mark done, because no verdict comes from that run.
 
 The change to running also carries the first wakeup of the batch (WT-468). After a lost response, the runner sends the change again, and the api gives the run as it is for the same wakeup and runner. Thus one turn starts. When another process acked the wakeup, the change gets 409 `the wakeup is not pending`. Then no turn starts, and the runner acks nothing. `.data/runner.log` says `<reason> <refId>: the wakeup is not pending. Run <id> does not resume for it.`
 
