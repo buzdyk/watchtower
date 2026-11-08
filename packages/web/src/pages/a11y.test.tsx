@@ -282,17 +282,35 @@ describe.each(Object.keys(states) as State[])("each page, %s", (state) => {
 
 // The page list of the tests above has a page for each route of the app. A route that only redirects needs no
 // check. The route "*" needs a path that no other route has.
-it("checks each route of the app, or the route is a redirect", () => {
+type AppRoute = { path: string; element: string };
+const pattern = (route: string) => new RegExp(`^${route === "/*" ? "/no-such-page" : route.replace(/:[^/]+/g, "[^/]+")}$`);
+const dynamic = (route: string) => route.includes(":");
+
+// The routes that no path of the list checks. A path checks a dynamic route only when no static route has the
+// path: "/watches/scoping" checks the route "watches/scoping", not the route "watches/:id".
+function unchecked(routes: AppRoute[], paths: string[]): string[] {
+  const statics = routes.filter((r) => !dynamic(r.path));
+  const checks = (route: string, path: string) =>
+    pattern(route).test(path) && (!dynamic(route) || !statics.some((r) => pattern(r.path).test(path)));
+  return routes
+    .filter((r) => r.element !== "Navigate")
+    .filter((r) => !paths.some((path) => checks(r.path, path)))
+    .map((r) => r.path);
+}
+
+describe("the route sweep", () => {
   const app = readFileSync(resolve(import.meta.dirname, "../App.tsx"), "utf8");
   const routes = [...app.matchAll(/<Route\s+(?:index|path="([^"]*)")[^>]*element=\{<(\w+)/g)].map((m) => ({
     path: m[1] === undefined ? "/" : `/${m[1]}`,
     element: m[2]!,
   }));
-  expect(routes.length).toBeGreaterThan(10);
-  const pattern = (route: string) => new RegExp(`^${route === "/*" ? "/no-such-page" : route.replace(/:[^/]+/g, "[^/]+")}$`);
-  const missing = routes
-    .filter((r) => r.element !== "Navigate")
-    .filter((r) => !Object.keys(pages).some((path) => pattern(r.path).test(path)))
-    .map((r) => r.path);
-  expect(missing).toEqual([]);
+
+  it("checks each route of the app, or the route is a redirect", () => {
+    expect(routes.length).toBeGreaterThan(10);
+    expect(unchecked(routes, Object.keys(pages))).toEqual([]);
+  });
+
+  it("finds the watch route unchecked when the list has no watch page, also with the pages of the stages", () => {
+    expect(unchecked(routes, Object.keys(pages).filter((path) => path !== "/watches/w1"))).toEqual(["/watches/:id"]);
+  });
 });
