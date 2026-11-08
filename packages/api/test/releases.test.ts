@@ -46,6 +46,7 @@ describe("releases", () => {
         prevSha: null,
         failedStep: null,
         prs: [],
+        prsError: null,
         startedAt: run.createdAt,
         finishedAt: null,
         number: null,
@@ -106,10 +107,31 @@ describe("releases", () => {
       sha: SHA2,
       failedStep: "make up",
       prs: [{ ...pr(7), issue: null }],
+      prsError: null,
       finishedAt: "2026-11-01T10:01:00.000Z",
     });
     expect(release.startedAt).toBe("2026-11-01T10:00:00.000Z");
     expect(await client.releases.get(release.id)).toEqual(done);
+  });
+
+  it("stores prsError, the reason why the supervisor could not read the PR list, and null when the body has null or no field", async () => {
+    const { call, client } = await setup();
+    const error = "The release has no PR list: git cannot read the PRs since 111111111111: git log exited with 128.";
+    const failed = await startRelease(client);
+    const withError = await client.releases.finish(failed.run.id, { status: "failed", sha: SHA2, failedStep: "make up", prs: [], prsError: error });
+    expect(withError).toMatchObject({ status: "failed", prs: [], prsError: error });
+    expect(await client.releases.get(withError.id)).toEqual(withError);
+    const retry = { status: "failed", sha: SHA2, failedStep: "make up", prs: [], prsError: error };
+    expect(await call("PUT", `/runs/${failed.run.id}/release`, retry)).toEqual({ status: 200, body: withError });
+    await client.runs.update(failed.run.id, { status: "failed" });
+    const read = await startRelease(client);
+    expect(await client.releases.finish(read.run.id, { status: "done", sha: SHA2, failedStep: null, prs: [], prsError: null })).toMatchObject({ prs: [], prsError: null });
+    await client.runs.update(read.run.id, { status: "done" });
+    // A supervisor from before the field sends no prsError.
+    const old = await startRelease(client);
+    const res = await call("PUT", `/runs/${old.run.id}/release`, { status: "done", sha: SHA3, failedStep: null, prs: [] });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ prs: [], prsError: null });
   });
 
   it("fills the issue of each PR from the newest watch with its PR URL, and null without one", async () => {
@@ -169,6 +191,7 @@ describe("releases", () => {
       { ...body, failedStep: "make install" },
       { ...body, prs: [pr(8), pr(7)] },
       { ...body, prs: [{ ...pr(7), title: "Other" }, pr(8)] },
+      { ...body, prs: [], prsError: "The release has no PR list." },
     ]) {
       expect(await call("PUT", `/runs/${run.id}/release`, other), JSON.stringify(other)).toEqual({
         status: 409,
@@ -179,6 +202,22 @@ describe("releases", () => {
     vi.setSystemTime(new Date("2026-11-01T10:03:00.000Z"));
     expect(await call("PUT", `/runs/${run.id}/release`, body)).toEqual({ status: 200, body: ended });
     expect((await call("PUT", `/runs/${run.id}/release`, { ...body, sha: SHA3 })).status).toBe(409);
+    expect(await client.releases.get(ended.id)).toEqual(ended);
+  });
+
+  it("gives 409 on a retry that changes only prsError, also to null or to no field", async () => {
+    const { call, client } = await setup();
+    const { run } = await startRelease(client);
+    const body: PutRelease = { status: "failed", sha: SHA2, failedStep: "make up", prs: [], prsError: "A." };
+    const ended = await client.releases.finish(run.id, body);
+    expect(await call("PUT", `/runs/${run.id}/release`, body)).toEqual({ status: 200, body: ended });
+    const { prsError: _, ...noField } = body;
+    for (const other of [{ ...body, prsError: "B." }, { ...body, prsError: null }, noField]) {
+      expect(await call("PUT", `/runs/${run.id}/release`, other), JSON.stringify(other)).toEqual({
+        status: 409,
+        body: { error: releaseIs("failed") },
+      });
+    }
     expect(await client.releases.get(ended.id)).toEqual(ended);
   });
 
@@ -250,6 +289,8 @@ describe("releases", () => {
       { ...ok, failedStep: undefined },
       { ...ok, prs: [{ ...pr(1), url: "not a url" }] },
       { ...ok, failedStep: "make up" },
+      { ...ok, prs: [pr(1)], prsError: "The release has no PR list." },
+      { ...ok, prsError: "" },
       ...[`${PR(1)}/`, PR(1).replace("https:", "http:"), PR(1).replace("github.com", "www.github.com"), PR(2)].map((url) => ({
         ...ok,
         prs: [{ ...pr(1), url }],
