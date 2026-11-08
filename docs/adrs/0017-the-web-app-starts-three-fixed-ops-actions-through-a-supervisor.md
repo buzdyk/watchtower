@@ -110,7 +110,7 @@ Rejected:
   `make supervisor` or `make up` in a console.
 - A pull that changes the code of the api or of the web app takes effect at once: `tsx watch` and
   the dev server reload it. A change to the runner takes effect after the `runner` action. A
-  change to a `package.json`, the lockfile, `pnpm-workspace.yaml`, `drizzle/`, `compose.yaml` or
+  change to a `package.json`, the lockfile, `pnpm-workspace.yaml`, `drizzle/`, `packages/api/migrations/` (WT-684), `compose.yaml` or
   a Dockerfile takes effect after the `up` action. The pull installs the dependencies of the
   runner, and they take effect after the `runner` or the `up` action. A change to the supervisor
   takes effect only after `make supervisor`.

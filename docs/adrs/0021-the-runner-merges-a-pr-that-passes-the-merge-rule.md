@@ -48,7 +48,7 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
     each PR that passes the other rows, with the reason "auto_merge is never".
   - `merge_hold_paths`: the globs of the paths that a person merges. The default is
     `docs/adrs/**`, `.github/**`, `.devcontainer/**`, `watchtower.yaml`,
-    `packages/api/drizzle/**`, `packages/contract/src/merge.ts`, `packages/runner/src/gate.ts`,
+    `packages/api/migrations/**`, `packages/contract/src/merge.ts`, `packages/runner/src/gate.ts`,
     `packages/runner/src/config.ts` and `packages/runner/src/merge-check.ts`.
 - A change to the rows of the rule needs a change to this ADR.
 
