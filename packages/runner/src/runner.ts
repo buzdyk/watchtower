@@ -2385,7 +2385,7 @@ export function createRunner({
   }
 
   async function poll(): Promise<void> {
-    // A poll that fails before its wakeups leaves no wakeup that waits, so the claim goes on.
+    // A poll that fails before its wakeups clears the gate, so the claim goes on.
     slotWaiting = false;
     // Before the wakeups: a pending answer to a run that is running with no turn starts a resume on each
     // poll, and the check skips a run that a resume holds. The interrupt then makes a runner-restarted
