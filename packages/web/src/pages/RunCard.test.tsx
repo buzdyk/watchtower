@@ -122,6 +122,20 @@ describe("run card", () => {
     expect(within(failed).getByText("worktree already exists")).toBeInTheDocument();
   });
 
+  // A later write of the run, such as a write of sdkSessionId, does not move the end of a stopped run.
+  it("shows a stopped run failed after the time up to its stop, not up to its last update", () => {
+    const stopped = card(
+      run({
+        status: "failed",
+        error: STOPPED_BY_USER,
+        claimedAt: "2026-10-19T09:00:00.000Z",
+        stoppedAt: "2026-10-19T09:05:00.000Z",
+        updatedAt: "2026-10-19T12:05:00.000Z",
+      }),
+    );
+    expect(within(stopped).getByText("Failed after 5m 0s")).toBeInTheDocument();
+  });
+
   it("shows an interrupted run with an interrupted badge, its reason and no heartbeat icon", () => {
     const interrupted = card(
       run({

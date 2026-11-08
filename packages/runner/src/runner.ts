@@ -1894,7 +1894,7 @@ export function createRunner({
       // prOpenedAt is the open time on GitHub, so a handoff run that failed before the watch took the PR can be
       // later than it: after a dev run, a failed handoff run does not count. After a merge run, it counts, so a
       // failed handoff gets no second queue: the user or the overseer starts it. An update of an earlier handoff
-      // run, or a link of an issue, moves updatedAt: the user then starts the handoff run.
+      // run moves updatedAt: the user then starts the handoff run.
       const counts = (x: Run) => x.kind === "handoff" && (afterMerge || x.status !== "failed") && Date.parse(x.updatedAt) >= opened;
       if (watch.runs.some(counts)) return;
       // After a merge run, only when the last dev run ended done with the PR. The run data stores no hand back: only the

@@ -347,7 +347,8 @@ function workingText(run: Run, now: number): string {
   return healthy(run.lastHeartbeatAt, now) ? "The agent is at work." : "No heartbeat for more than 2 minutes.";
 }
 
-// Runs from the claim (or the creation while queued) to now, or to the last update once finished.
+// Runs from the claim (or the creation while queued) to now, or to the end once finished: the stop of a stopped run,
+// else the last update.
 // A waiting run shows no time: no field of the run tells when it started to wait.
 function elapsed(run: Run): string {
   const from = run.claimedAt ?? run.createdAt;
@@ -363,6 +364,6 @@ function elapsed(run: Run): string {
     case "done":
       return `Ran for ${formatDuration(from, run.updatedAt)}`;
     case "failed":
-      return `Failed after ${formatDuration(from, run.updatedAt)}`;
+      return `Failed after ${formatDuration(from, run.stoppedAt ?? run.updatedAt)}`;
   }
 }
