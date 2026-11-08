@@ -135,7 +135,7 @@ export function createSupervisor({
     // A stop can come while the tick waits on the api. The tick then starts no run: stop() does not wait for it.
     const next = await nextWakeup();
     if (stopped) return;
-    if (next) return track(next.id, () => resume(next));
+    if (next) return track(next.runId, () => resume(next));
     await checkContract();
     if (stopped) return;
     let r: Run | null;

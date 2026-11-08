@@ -927,6 +927,33 @@ describe("the supervisor", () => {
     ]);
   });
 
+  // The api was down for more than STALE_BEATS heartbeats during the turn of a resumed run. The stale check does
+  // not interrupt the run of the supervisor's own turn: the wakeup has another ID than its run.
+  it("does not interrupt its own resumed run while its turn runs", async () => {
+    const at = Date.parse("2026-10-28T10:00:00.000Z");
+    let release!: () => void;
+    const s = await setup([
+      async function* () {
+        yield init("sdk-ops");
+        await new Promise<void>((resolve) => (release = resolve));
+        yield result();
+      },
+    ], { now: () => at });
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
+    s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(GO_ON)]));
+    s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
+    s.fake.runs.get.mockResolvedValue(opsRun({ status: "waiting", sdkSessionId: "sdk-ops" }));
+    await s.supervisor.tick();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    s.fake.runs.list.mockResolvedValue([opsRun({ lastHeartbeatAt: new Date(at - 91_000).toISOString() })]);
+    await s.supervisor.tick();
+    expect(s.fake.runs.interrupt).not.toHaveBeenCalled();
+    release();
+    await s.supervisor.idle();
+    expect(s.calls).toHaveLength(1);
+    expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wk1");
+  });
+
   describe("a run that the contract cannot read", () => {
     const at = Date.parse("2026-10-28T10:00:00.000Z");
     const old = new Date(at - 91_000).toISOString();
@@ -1016,7 +1043,7 @@ describe("the supervisor", () => {
       await tickAndWait(s.supervisor);
       s.fake.runs.get.mockRejectedValue(new Error("the api is down"));
       await tickAndWait(s.supervisor);
-      expect(s.log).toHaveBeenCalledWith("ops run wk9: Error: the api is down");
+      expect(s.log).toHaveBeenCalledWith("ops run ops9: Error: the api is down");
       expect(s.fake.runs.claim).not.toHaveBeenCalled();
     });
 
