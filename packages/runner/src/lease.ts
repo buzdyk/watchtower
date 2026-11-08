@@ -16,8 +16,7 @@ const monotonic = () => performance.now();
 // lost: another runner took the lease from this runner. failed: no answer from the API, so the tick is skipped.
 export type LeaseTake = "held" | "waiting" | "lost" | "failed";
 
-// The runner lease of one runner process: the take, the renew, the lapse and the abort deadline. The other parts
-// of the runner read its state through lapsed, lost, held and heldAge.
+// The runner lease of one runner process: the take, the renew, the lapse and the abort deadline.
 export function createLease({
   client,
   lease,
@@ -28,14 +27,12 @@ export function createLease({
   // The ID and the pid of this runner process.
   lease: { runner: string; pid: number };
   log: (message: string) => void;
-  // Called at the abort deadline: the runner aborts its turns with LEASE_LAPSED.
+  // Called at the abort deadline, once for each lapse.
   onLapse: () => void;
 }) {
-  // True from the abort deadline of the lease until the next held renew: the runner aborted its turns. A turn
-  // that begins then is aborted at once, also a first turn, and the runner claims no run.
+  // True from the abort deadline of the lease until the next held renew.
   let leaseLapsed = false;
-  // True after a take gave lost: another runner took the lease. The runner claims and resumes no run, and serve
-  // ends after the work of the tick.
+  // True after a take gave lost: another runner took the lease from this runner.
   let leaseLost = false;
   // True after the first take of the lease. A 409 after it means that another runner took the lease.
   let leaseHeld = false;
@@ -50,12 +47,11 @@ export function createLease({
   let taking: Promise<LeaseTake> | undefined;
   // The timer of the abort deadline: LEASE_TTL_MS after leaseHeldAt. The API sets the end of the lease with
   // the time that it got the take, which is not before the request, so the abort comes before another runner
-  // can take the lease. It stays after the end of serve, as stop() can wait for a first turn, and the end of
-  // stop() clears it.
+  // can take the lease. clearDeadline clears it.
   let leaseDeadline: ReturnType<typeof setTimeout> | undefined;
 
-  // The abort deadline passed with no held renew. The runner aborts each turn in progress, as stop() does, so
-  // that no second agent runs on the same session and worktree. The next held renew ends the lapse.
+  // The abort deadline passed with no held renew. onLapse aborts the turns, so that no second agent runs on the
+  // same session and worktree. The next held renew ends the lapse.
   function lapseLease(): void {
     leaseDeadline = undefined;
     if (leaseLapsed) return;
@@ -144,7 +140,6 @@ export function createLease({
     held: () => leaseHeld,
     // The time since the request of the last held take, on the monotonic clock. Infinity before the first.
     heldAge: () => monotonic() - leaseHeldAt,
-    // Clears the abort deadline. The end of stop() calls it.
     clearDeadline: () => clearTimeout(leaseDeadline),
   };
 }

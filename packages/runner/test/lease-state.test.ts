@@ -79,7 +79,10 @@ describe("createLease", () => {
     const { leasing, onLapse } = leaseOf([holds(A), new Error("down"), holds(A)]);
     await leasing.renewLease();
     expect(await leasing.renewLease()).toBe("failed");
-    await vi.advanceTimersByTimeAsync(LEASE_TTL_MS);
+    await vi.advanceTimersByTimeAsync(LEASE_TTL_MS - 1);
+    expect(onLapse).not.toHaveBeenCalled();
+    expect(leasing.lapsed()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
     expect(onLapse).toHaveBeenCalledOnce();
     expect(leasing.lapsed()).toBe(true);
     expect(await leasing.renewLease()).toBe("held");
