@@ -1469,7 +1469,7 @@ export const PendingExtractionHint = z.object({
   // out of each message, then cuts the dialog with extractionDialog.
   dialog: z.array(DialogMessage),
   // The worktree of the latest run of the watch. The runner reads the branch files from it. Null when the latest
-  // run has no worktree or is an answer run: Fix here refuses an answer run.
+  // run has no worktree, is an answer run or is stopped: Fix here refuses them.
   worktree: z.string().nullable(),
 });
 

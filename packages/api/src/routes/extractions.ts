@@ -201,7 +201,8 @@ async function dropExtraction(tx: Store, extraction: Extraction, decidedBy: Extr
 
 // Why Fix here is not available on the extraction, or null. A done watch has no unfiled extraction. After the
 // merge of the PR, a fix goes to a merged branch (ADR 0016). Fix here starts no run, so the latest run of the
-// watch needs a worktree. An answer run has a worktree but does not push (ADR 0025), and Fix here pushes.
+// watch needs a worktree. An answer run has a worktree but does not push (ADR 0025), and Fix here pushes. A
+// stopped run gets no wakeup, so no agent reads the Fix here message.
 async function fixHereBlock(tx: Reader, extraction: Extraction): Promise<string | null> {
   const watch = await requireWatch(tx, extraction.watchId);
   if (watch.doneAt) return "the watch is done";
@@ -209,6 +210,7 @@ async function fixHereBlock(tx: Reader, extraction: Extraction): Promise<string 
   const latest = await latestRun(tx, extraction.watchId);
   if (latest?.kind === "answer") return "the latest run of the watch is an answer run, which does not push: file the extraction, or fix it in a handoff run";
   if (!latest?.worktree) return "the latest run of the watch has no worktree";
+  if (latest.stoppedAt) return "the latest run of the watch is stopped: start a new run, or file the extraction";
   return null;
 }
 
@@ -327,7 +329,7 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
     )
     .orderBy(desc(messages.createdAt), desc(messages.seq))
     .limit(DIALOG_MESSAGES);
-  // Fix here refuses an answer run (fixHereBlock), so its worktree gives Jev no branch files.
+  // Fix here refuses an answer run and a stopped run (fixHereBlock), so their worktree gives Jev no branch files.
   const latest = await latestRun(store, row.watchId);
   return {
     extractionId: row.id,
@@ -336,7 +338,7 @@ async function pendingHint(store: Reader, row: Pick<ExtractionRow, "id" | "watch
     body: row.body,
     team: row.team,
     dialog: before.reverse(),
-    worktree: latest?.kind === "answer" ? null : (latest?.worktree ?? null),
+    worktree: latest?.kind === "answer" || latest?.stoppedAt ? null : (latest?.worktree ?? null),
   } satisfies PendingExtractionHint;
 }
 

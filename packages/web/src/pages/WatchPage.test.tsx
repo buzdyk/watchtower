@@ -1306,6 +1306,17 @@ describe("watch extractions", () => {
       expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
     });
 
+    it("shows no Fix here when the latest run is stopped, which gets no wakeup", async ({ signal }) => {
+      const user = setupUser(signal);
+      const stopped = run({ ...inWorktree, id: "r2", status: "failed", stoppedAt: "2026-10-20T11:00:00.000Z" });
+      const { v } = extractions(async () => [extraction()], { getWatch: async () => withRuns(started, stopped) });
+      await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
+      const card = v.getByRole("article", { name: "Retry the Linear sync" });
+      // The watch with its runs has loaded.
+      await v.findByRole("log", { name: "Messages", hidden: true });
+      expect(buttons(card)).toEqual(["Drop", "Scope", "Dev", "File"]);
+    });
+
     it("shows no Fix here after the merge of the PR of the watch", async ({ signal }) => {
       const user = setupUser(signal);
       const merged = { ...withRuns(started, run({ ...inWorktree, id: "r2" })), prMergedAt: "2026-10-20T11:00:00.000Z" };
