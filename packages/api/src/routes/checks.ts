@@ -187,8 +187,8 @@ async function addAsk(
 
 // The result of the check run for a running check of it. passed: nothing goes to the user. failed: an extraction on
 // the watch of the check run. needs-user: an ask there with the steps, and the url and the label of the page of the
-// action. A passed or failed result ignores the url and the label. The same result again gets the stored check, and a
-// different second result gets 409.
+// action. A passed or failed result makes no ask, so it stores no url and no label. The same result again gets the
+// stored check, and a different second result gets 409.
 async function addResult(tx: Store, id: string, input: RecordCheckResult): Promise<Check> {
   const check = await requireCheck(tx, id);
   const run = await requireRun(tx, input.runId);
