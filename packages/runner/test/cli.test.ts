@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cliCheckout } from "../src/cli-checkout.ts";
 import { run } from "./fakes.ts";
 
@@ -108,6 +108,57 @@ describe("cli serve", () => {
       code: 1,
       stderr: "serve needs LINEAR_TOKEN. Set it to a Linear API key.\n",
     });
+  }, 60_000);
+});
+
+// A process that serves with serveThenExit, as cli serve does. Its serve starts a GET /wakeups/pending that the
+// fake api does not answer, as a poll call that hangs, and returns at the signal. Its release posts to the api.
+const hungServe = `
+import { serveThenExit } from "./src/runner.ts";
+const api = process.env.FAKE_API;
+const shutdown = new AbortController();
+process.once("SIGTERM", () => shutdown.abort());
+const serve = async (signal) => {
+  void fetch(api + "/wakeups/pending").catch(() => {});
+  await new Promise((resolve) => signal.addEventListener("abort", resolve));
+  return "stopped";
+};
+const release = async () => void (await fetch(api + "/runner/release", { method: "POST" }));
+void serveThenExit({ serve, stop: async () => {}, release }, shutdown.signal);
+`;
+
+describe("cli serve at the stop", () => {
+  // make runner sends SIGKILL STOP_TIMEOUT (10 s) after its SIGTERM.
+  const stopTimeoutMs = 10_000;
+
+  it("exits 0 after the release while a poll call does not answer", async () => {
+    const requests: string[] = [];
+    const server = createServer((req, res) => {
+      requests.push(`${req.method} ${req.url}`);
+      // The api does not answer the poll call.
+      if (req.url === "/runner/release") res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const child = spawn(join(dir, "node_modules/.bin/tsx"), ["-e", hungServe], {
+      cwd: dir,
+      stdio: ["ignore", "ignore", "pipe"],
+      env: { ...process.env, FAKE_API: `http://127.0.0.1:${port}` },
+    });
+    const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
+    let stderr = "";
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    try {
+      await vi.waitFor(() => expect(requests, stderr).toContain("GET /wakeups/pending"), { timeout: childMs, interval: 50 });
+      child.kill("SIGTERM");
+      const code = await Promise.race([exited, new Promise<string>((resolve) => setTimeout(() => resolve("no exit"), stopTimeoutMs))]);
+      expect(code, stderr).toBe(0);
+      expect(requests).toContain("POST /runner/release");
+    } finally {
+      child.kill("SIGKILL");
+      server.closeAllConnections();
+      server.close();
+    }
   }, 60_000);
 });
 
