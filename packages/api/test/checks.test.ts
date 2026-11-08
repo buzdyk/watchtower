@@ -1,5 +1,8 @@
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { Check, type Client } from "@watchtower/contract";
+import { runs } from "../src/db/schema.ts";
+import { selectRuns, toRuns, withStack } from "../src/routes/runs.ts";
 import { agentRun, setup, startRun } from "./helpers.ts";
 
 const SHA = "a".repeat(40);
@@ -434,6 +437,23 @@ describe("release checks", () => {
     expect(await waitsOf(client, second)).toBeNull();
     // The second check run runs: it waits for nothing.
     expect(await client.runs.claim()).toMatchObject({ id: second.id, waitsForCheck: null });
+  });
+
+  // A route reads a check run while it is queued, and a claim then makes it running before the route reads the
+  // active check run. The check run does not wait for itself.
+  it("waitsForCheck of a queued check run is null when the active check run is the run itself", async () => {
+    const { client, db } = await setup();
+    const source = await runWithPr(client, "WT-7", 7);
+    await client.checks.record({ runId: source.id, ...check });
+    await client.runs.update(source.id, { status: "done" });
+    await release(client, "done", [7]);
+    const [cr] = await checkRuns(client);
+    const rows = await selectRuns(db).where(eq(runs.watchId, cr!.watchId));
+    expect(rows.map((r) => r.run.status)).toEqual(["queued"]);
+
+    expect(await client.runs.claim()).toMatchObject({ id: cr!.id, status: "running" });
+    expect((await toRuns(db, rows))[0]!.waitsForCheck).toBeNull();
+    expect((await withStack(db, rows[0]!.run)).waitsForCheck).toBeNull();
   });
 
   it("PATCH to running of a check run gives 409 that names the active check run, and the run does not change", async () => {

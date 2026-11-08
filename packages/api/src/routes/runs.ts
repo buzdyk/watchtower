@@ -123,14 +123,15 @@ const isQueuedCheck = (run: { kind: RunRow["kind"]; status: RunRow["status"] }) 
 // The run with its last stack report, or with null when the run has no report.
 // Only an ops run has a summary and a follow-up. An old row of another kind can have a summary: the API drops it.
 // Run does not show turnWakeupId and turnRunner: only the change to running and the runner checks read them.
-// waitsForCheck is the wait, or null, and only a queued check run gets it. The wait is the result of
-// activeCheckRun, or null when no row is a queued check run.
+// Only a queued check run gets the wait as its waitsForCheck. Each other run gets null. A route does not read in
+// one transaction: a claim can make the run the active check run after the read of the run. The wait is then the
+// run itself, and the run gets null.
 export function toRun(
   { run: { turnWakeupId: _wakeup, turnRunner: _runner, ...row }, stack }: { run: RunRow; stack: StackRow | null },
   wait: CheckWait,
 ): Run {
   const kind = row.kind === "ops" ? row : { ...row, summary: null, opsFollowUp: null };
-  const run = { ...kind, waitsForCheck: isQueuedCheck(row) ? wait : null };
+  const run = { ...kind, waitsForCheck: isQueuedCheck(row) && wait?.runId !== row.id ? wait : null };
   if (!stack) return { ...run, stack: null };
   const { runId: _, ...report } = stack;
   return { ...run, stack: report satisfies RunStack };
@@ -166,7 +167,7 @@ export const selectRuns = (store: Reader) =>
 export const withStack = async (store: Reader, row: RunRow): Promise<Run> =>
   toRun(
     { run: row, stack: (await first(store.select().from(runStacks).where(eq(runStacks.runId, row.id)).limit(1))) ?? null },
-    isQueuedCheck(row) ? await activeCheckRun(store) : null,
+    isQueuedCheck(row) ? await activeCheckRun(store, row.id) : null,
   );
 
 // A service of the stack is running: the stack is up.
