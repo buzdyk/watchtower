@@ -58,11 +58,10 @@ first ends, and the claim gives the other runs in that time. The rule applies to
 also when `release_test_pr` is not set.
 
 A change to `running` of a check run through `PATCH /runs/:id` gets 409 while another check run is
-active, as with the ops runs of [ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md). The
-error names the active check run. Each `Run` that the api gives has `waitsForCheck`: for a queued
-check run, the active check run and its watch, else null. The watch page and the watches list show
-it next to the hold of a held run, with a link to the watch of the active check run. So a queue
-behind a long usage-limit interrupt does not look stuck.
+active. The error names the active check run. Each `Run` that the api gives has `waitsForCheck`:
+for a queued check run, the active check run and its watch, else null. The watch page and the
+watches list show it, with a link to the watch of the active check run. So a queue behind a long
+usage-limit interrupt does not look stuck.
 
 A write to GitHub can fail after GitHub stored it, for example on a timeout or a network error. The
 error of `test_post` then says that the post can be on the PR, and that the agent reads the PR
@@ -131,4 +130,4 @@ Rejected:
   [0024](0024-a-release-runs-the-release-checks-in-a-read-only-check-run.md),
   [0025](0025-answer-runs-draft-the-replies-of-a-review-round.md),
   [0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md).
-- Issues: WT-646, WT-631, WT-617.
+- Issues: WT-646, WT-631, WT-617, WT-680.
