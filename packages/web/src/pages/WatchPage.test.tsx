@@ -1,4 +1,4 @@
-import { act, type BoundFunctions, cleanup, type queries, render, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useNavigate } from "react-router";
 import { ACTIVITY_LIST_LIMIT, ApiRequestError, type Run, type ScopingDraft } from "@watchtower/contract";
 import { readFileSync } from "node:fs";
@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
 import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, search, watch } from "../test/fixtures.ts";
-import { changes, fakeClient, renderApp, reload, setupUser } from "../test/render.tsx";
+import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
@@ -17,17 +17,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// A test that passes its timeout does not stop. Vitest cleans up and starts the next test, but the body of the
-// late test continues. Two items prevent that the late test acts on the page of the next test:
-// - setupUser stops the user events of the late test at its next key or pointer action, because vitest aborts
-//   the signal of the test. User-event sends each key to the focused element of the document, so a query
-//   cannot stop it.
-// - view gives the queries of the container of the test. The late test finds only its own page, which the
-//   cleanup removed.
-// The act and fake timer calls of a late test continue.
-type View = BoundFunctions<typeof queries>;
 type User = ReturnType<typeof setupUser>;
-const view = (client: ReturnType<typeof fakeClient>, path: string): View => within(renderApp(client, path).container);
 
 const card = (v: View, name = "Which store holds agent messages?") => v.getByRole("article", { name });
 // The run cards are in the Runs tab.
