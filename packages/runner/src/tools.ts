@@ -407,7 +407,7 @@ function searchWebTool(search: NonNullable<ToolContext["search"]>): SdkMcpToolDe
         const signal = (extra as { signal?: AbortSignal } | undefined)?.signal;
         return { content: [{ type: "text", text: await search(parsed.data, signal) }] };
       } catch (err) {
-        return failure(describe(err));
+        return failure(describeError(err));
       }
     },
   );
