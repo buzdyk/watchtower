@@ -1,5 +1,4 @@
 import {
-  ApiRequestError,
   type Client,
   DEV_STATUSES,
   isClosed,
@@ -14,7 +13,8 @@ import {
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { abortable } from "./abort.ts";
 import { contractReader } from "./contract-check.ts";
-import { brief, isStopped, message, unparsed, unreadableLine } from "./errors.ts";
+import { brief, isStopped, message, unparsed } from "./errors.ts";
+import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.ts";
 import type { GitHubPort, OpenPr } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import type { createOrder } from "./order.ts";
@@ -128,10 +128,8 @@ export function createClaim({
   // failed. Nothing else ends such a run. The API does not claim a running run again. interruptStale skips an
   // unreadable run, so the run stays running until failUnfailed fails it. Each claim tries the PATCH again.
   const unfailed = new Map<string, string>();
-  // The IDs of the runs that this runner cannot read and logged, for the life of the process: each such run logs
-  // once. A run without a readable ID logs as null. The runner does not interrupt or fail such a run, and does
-  // not ack its wakeups: a newer runner on the same API can read it.
-  const unreadableLogged = new Set<string | null>();
+  const skipUnreadable = unreadableSkipper(log, "runner");
+  const failUnfailed = () => failUnreadable(client, unfailed, log, "runner", "claim");
 
   // signal: the stop of the run by the user. It ends the setup step that awaits: the Linear read, the worktree, the
   // fetch or the checkout update. No turn starts, and the work writes no status: the api failed the run.
@@ -486,32 +484,6 @@ export function createClaim({
     const at = now();
     const held = usageHit && usageHit.until > at ? usageHit : null;
     usageHit = { since: held?.since ?? at, until: Math.max(until, held?.until ?? 0), limit: limit ?? held?.limit ?? null };
-  }
-
-  // Fails each unreadable run in unfailed. A run stays there until its PATCH succeeds or answers 404. A
-  // failed PATCH does not stop the others or the claim of the readable runs.
-  async function failUnfailed(): Promise<void> {
-    for (const [runId, error] of unfailed) {
-      try {
-        await client.runs.failUnreadable(runId, error);
-        unfailed.delete(runId);
-      } catch (err) {
-        // A 404: the run is gone, so nothing is left to fail.
-        if (err instanceof ApiRequestError && err.status === 404) {
-          unfailed.delete(runId);
-          log(`run ${runId}: the unreadable run is gone: ${err}`);
-          continue;
-        }
-        log(`run ${runId}: the runner cannot fail the unreadable run. The next claim tries again: ${err}`);
-      }
-    }
-  }
-
-  // Logs a run that this runner cannot read, once for each run ID in the life of the process.
-  function skipUnreadable(where: string, err: UnreadableRunError, runId = err.runId): void {
-    if (unreadableLogged.has(runId)) return;
-    unreadableLogged.add(runId);
-    log(`${where}: ${unreadableLine(err, runId)}. The runner skips the run: a newer runner can read it.`);
   }
 
   return {

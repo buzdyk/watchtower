@@ -77,8 +77,6 @@ import { brief, isStopped, message, rawKind } from "./errors.ts";
 import { inWorktrees, type WorktreePort } from "./worktree.ts";
 
 export { LEASE_LAPSED, LEASE_RENEW_MS } from "./lease.ts";
-export { CONTRACT_STOP } from "./claim.ts";
-export { rawKind, unreadableLine } from "./errors.ts";
 
 export type QueryFn = (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
 
