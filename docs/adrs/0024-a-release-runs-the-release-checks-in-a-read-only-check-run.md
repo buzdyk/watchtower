@@ -101,7 +101,8 @@ lands after Mark done, and the next release starts its checks.
 
 The base of a PR in the target repo of the runner is `WATCHTOWER_PR_BASE`. The base of a PR in another
 repo, such as the repo of Watch Tower when the runner targets a product repo, is the default branch of
-that repo. The poll reads the chain of a stacked PR in the repo of the PR.
+that repo. Both polls, of the open watches and of the watches with waiting checks, use this base and
+read the chain of a stacked PR in the repo of the PR (WT-662).
 
 A watch whose PR URL has the name of the repo before a move or a rename gets `other-repo`. No
 release lists that URL, so its checks cannot start.

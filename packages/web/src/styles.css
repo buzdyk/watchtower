@@ -945,7 +945,7 @@ button.primary:disabled {
   display: block;
 }
 
-/* An action box of the chat: its head line with the eye button at the right. A minimized box shows the head only,
+/* An action box of the messages: its head line with the eye button at the right. A minimized box shows the head only,
    on one line, and a long text ends with an ellipsis. */
 .box-head {
   display: flex;
@@ -1112,7 +1112,7 @@ button.link-button:disabled {
   color: var(--danger);
 }
 
-/* The message box is above the chat, so the space is below it. */
+/* The message box is above the messages, so the space is below it. */
 .message-form,
 .message-unsent {
   margin-bottom: var(--space-4);
@@ -1139,6 +1139,30 @@ button.link-button:disabled {
   margin: var(--space-2) 0 0;
   font-size: 0.875rem;
   color: var(--muted);
+}
+
+/* The command that resumes the run in a terminal. A long path wraps. */
+.run-resume-command {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  margin: var(--space-2) 0 0;
+}
+
+.run-resume-command code {
+  overflow-wrap: anywhere;
+}
+
+/* A long command does not make the copy button narrow, so its label stays on one line. */
+.run-resume-command button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.run-resume-field {
+  width: 100%;
+  margin: var(--space-2) 0 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 .search-sources,
@@ -1241,7 +1265,7 @@ button.link-button:disabled {
 }
 
 /* A wide table scrolls in its own box, so the page does not scroll to the side at phone width.
-   An item of a grid grows to the width of its content, so the items of the chat get no minimum width. */
+   An item of a grid grows to the width of its content, so the items of the messages get no minimum width. */
 .chat > li,
 .subagent-messages > li {
   min-width: 0;

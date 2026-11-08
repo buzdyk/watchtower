@@ -4,6 +4,7 @@
 # their length. verify runs the model checker (Apalache) instead of the simulator: it needs Java.
 set -euo pipefail
 cd "$(dirname "$0")"
+command -v quint >/dev/null || PATH="$PWD/node_modules/.bin:$PATH"
 
 # Each spec as <file>:<main module>[:<step>]. A new segment adds its line. The step of the simulator and the
 # model checker is step when the line names none.

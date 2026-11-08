@@ -1,10 +1,9 @@
-import { act, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Question } from "@watchtower/contract";
 import { resetDelivery } from "./questionAlerts.tsx";
 import { question } from "./test/fixtures.ts";
-import { fakeClient, renderApp, reload } from "./test/render.tsx";
+import { fakeClient, renderApp, reload, setupUser, view, type View } from "./test/render.tsx";
 
 // A fake of the browser API. Each notification goes in `shown`.
 type Shown = { title: string; options: NotificationOptions; onclick: (() => void) | null; close: () => void };
@@ -50,8 +49,8 @@ function loaded(initial: Question[]) {
 
 const NOTIFY = { name: "Notify me of new questions" };
 // The status of the notifications. The questions page also has the status of the disk hold, after this one.
-const findNotice = async () => (await screen.findAllByRole("status"))[0]!;
-const getNotice = () => screen.getAllByRole("status")[0]!;
+const findNotice = async (v: View) => (await v.findAllByRole("status"))[0]!;
+const getNotice = (v: View) => v.getAllByRole("status")[0]!;
 
 const tick = () => reload();
 
@@ -78,7 +77,7 @@ describe("question alerts", () => {
   it("notifies once for a new open question, and a click opens the questions", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { state, client } = loaded([question({ id: "q1" })]);
-    renderApp(client, "/watches/done");
+    const v = view(client, "/watches/done");
     await waitFor(() => expect(document.title).toBe("(1) Watch Tower"));
     state.list = [question({ id: "q1" }), question({ id: "q2", issue: "WT-9", question: "Which channel first?" })];
     await tick();
@@ -92,13 +91,13 @@ describe("question alerts", () => {
     act(() => shown[0]!.onclick!());
     expect(focus).toHaveBeenCalled();
     expect(shown[0]!.close).toHaveBeenCalled();
-    expect(await screen.findByRole("heading", { name: "Questions" })).toBeInTheDocument();
+    expect(await v.findByRole("heading", { name: "Questions" })).toBeInTheDocument();
   });
 
   it("names the watch for a new question without an issue, and a click opens the watch", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { state, client } = loaded([]);
-    renderApp(client, "/watches/done");
+    const v = view(client, "/watches/done");
     await waitFor(() => expect(client.questions.list).toHaveBeenCalled());
     state.list = [question({ id: "q2", issue: null, watchId: "w9", question: "Which channel first?" })];
     await tick();
@@ -109,7 +108,7 @@ describe("question alerts", () => {
     vi.spyOn(window, "focus").mockImplementation(() => {});
     act(() => shown[0]!.onclick!());
     expect(shown[0]!.close).toHaveBeenCalled();
-    expect(await screen.findByRole("heading", { level: 1, name: "Watch" })).toBeInTheDocument();
+    expect(await v.findByRole("heading", { level: 1, name: "Watch" })).toBeInTheDocument();
   });
 
   it("does not notify without permission", async () => {
@@ -124,12 +123,13 @@ describe("question alerts", () => {
     expect(shown).toEqual([]);
   });
 
-  it("asks for permission from the questions page, then hides the button", async () => {
+  it("asks for permission from the questions page, then hides the button", async ({ signal }) => {
     permission = "default";
-    renderApp(fakeClient(), "/inbox/questions");
-    await userEvent.click(await screen.findByRole("button", NOTIFY));
+    const v = view(fakeClient(), "/inbox/questions");
+    const user = setupUser(signal);
+    await user.click(await v.findByRole("button", NOTIFY));
     expect(requestPermission).toHaveBeenCalled();
-    await waitFor(() => expect(screen.queryByRole("button", NOTIFY)).toBeNull());
+    await waitFor(() => expect(v.queryByRole("button", NOTIFY)).toBeNull());
   });
 
   it.each([
@@ -137,64 +137,66 @@ describe("question alerts", () => {
     ["denied", "Notifications are blocked in this browser."],
   ] as const)("shows no button and a status line when the user already chose %s", async (choice, text) => {
     permission = choice;
-    renderApp(fakeClient(), "/inbox/questions");
-    expect(await findNotice()).toHaveTextContent(text);
-    expect(screen.queryByRole("button", NOTIFY)).toBeNull();
+    const v = view(fakeClient(), "/inbox/questions");
+    expect(await findNotice(v)).toHaveTextContent(text);
+    expect(v.queryByRole("button", NOTIFY)).toBeNull();
   });
 
-  it.each([
+  it.for([
     ["granted", "Notifications are allowed."],
     ["denied", "Notifications are blocked in this browser."],
-  ] as const)("tells the user the answer %s in a status line after the prompt", async (answer, text) => {
+  ] as const)("tells the user the answer %s in a status line after the prompt", async ([answer, text], { signal }) => {
     permission = "default";
     requestPermission.mockImplementationOnce(async () => (permission = answer));
-    renderApp(fakeClient(), "/inbox/questions");
-    expect(await findNotice()).toBeEmptyDOMElement();
-    await userEvent.click(await screen.findByRole("button", NOTIFY));
-    await waitFor(() => expect(getNotice()).toHaveTextContent(text));
-    expect(screen.queryByRole("button", NOTIFY)).toBeNull();
+    const v = view(fakeClient(), "/inbox/questions");
+    const user = setupUser(signal);
+    expect(await findNotice(v)).toBeEmptyDOMElement();
+    await user.click(await v.findByRole("button", NOTIFY));
+    await waitFor(() => expect(getNotice(v)).toHaveTextContent(text));
+    expect(v.queryByRole("button", NOTIFY)).toBeNull();
   });
 
   it("says notifications are allowed until one notification shows, then says they are on", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { state, client } = loaded([]);
-    renderApp(client, "/inbox/questions");
-    expect(await findNotice()).toHaveTextContent("Notifications are allowed.");
+    const v = view(client, "/inbox/questions");
+    expect(await findNotice(v)).toHaveTextContent("Notifications are allowed.");
     state.list = [question({ id: "q1" })];
     await tick();
     expect(shown).toHaveLength(1);
-    expect(getNotice()).toHaveTextContent("Notifications are on.");
+    expect(getNotice(v)).toHaveTextContent("Notifications are on.");
   });
 
-  it("shows the permission of the browser when the prompt rejects", async () => {
+  it("shows the permission of the browser when the prompt rejects", async ({ signal }) => {
     permission = "default";
     requestPermission.mockImplementationOnce(async () => {
       permission = "denied";
       throw new Error("prompt failed");
     });
-    renderApp(fakeClient(), "/inbox/questions");
-    await userEvent.click(await screen.findByRole("button", NOTIFY));
+    const v = view(fakeClient(), "/inbox/questions");
+    const user = setupUser(signal);
+    await user.click(await v.findByRole("button", NOTIFY));
     await waitFor(() =>
-      expect(getNotice()).toHaveTextContent("Notifications are blocked in this browser."),
+      expect(getNotice(v)).toHaveTextContent("Notifications are blocked in this browser."),
     );
-    expect(screen.queryByRole("button", NOTIFY)).toBeNull();
+    expect(v.queryByRole("button", NOTIFY)).toBeNull();
   });
 
   it("shows a change of the permission in the site settings after the next load", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    renderApp(fakeClient(), "/inbox/questions");
-    expect(await findNotice()).toHaveTextContent("Notifications are allowed.");
+    const v = view(fakeClient(), "/inbox/questions");
+    expect(await findNotice(v)).toHaveTextContent("Notifications are allowed.");
     permission = "denied";
     await tick();
-    expect(getNotice()).toHaveTextContent("Notifications are blocked in this browser.");
+    expect(getNotice(v)).toHaveTextContent("Notifications are blocked in this browser.");
   });
 
   it("tells the user that notifications need a secure page", async () => {
     permission = "default";
     vi.stubGlobal("isSecureContext", false);
-    renderApp(fakeClient(), "/inbox/questions");
-    expect(await findNotice()).toHaveTextContent("Browser notifications need HTTPS or localhost.");
-    expect(screen.queryByRole("button", NOTIFY)).toBeNull();
+    const v = view(fakeClient(), "/inbox/questions");
+    expect(await findNotice(v)).toHaveTextContent("Browser notifications need HTTPS or localhost.");
+    expect(v.queryByRole("button", NOTIFY)).toBeNull();
   });
 
   it("marks the title when the first load fails", async () => {
@@ -227,10 +229,10 @@ describe("question alerts", () => {
   it("shows no button and still counts in the title when the browser has no notifications", async () => {
     vi.unstubAllGlobals();
     expect("Notification" in window).toBe(false);
-    renderApp(fakeClient({ open: () => Promise.resolve([question({ id: "q1" })]) }), "/inbox/questions");
+    const v = view(fakeClient({ open: () => Promise.resolve([question({ id: "q1" })]) }), "/inbox/questions");
     await waitFor(() => expect(document.title).toBe("(1) Watch Tower"));
-    expect(screen.queryByRole("button", NOTIFY)).toBeNull();
-    expect(getNotice()).toHaveTextContent("This browser cannot show notifications from a page.");
+    expect(v.queryByRole("button", NOTIFY)).toBeNull();
+    expect(getNotice(v)).toHaveTextContent("This browser cannot show notifications from a page.");
   });
 
   it("keeps the title count and tells the user when the browser cannot make a notification", async () => {
@@ -245,17 +247,17 @@ describe("question alerts", () => {
       },
     );
     const { state, client } = loaded([]);
-    renderApp(client, "/inbox/questions");
-    expect(await findNotice()).toHaveTextContent("Notifications are allowed.");
+    const v = view(client, "/inbox/questions");
+    expect(await findNotice(v)).toHaveTextContent("Notifications are allowed.");
     state.list = [question({ id: "q1" })];
     await tick();
     expect(document.title).toBe("(1) Watch Tower");
-    expect(getNotice()).toHaveTextContent("This browser cannot show notifications from a page.");
-    expect(screen.queryByRole("button", NOTIFY)).toBeNull();
+    expect(getNotice(v)).toHaveTextContent("This browser cannot show notifications from a page.");
+    expect(v.queryByRole("button", NOTIFY)).toBeNull();
   });
 
   it("shows the granted status line in the test after the constructor threw", async () => {
-    renderApp(fakeClient(), "/inbox/questions");
-    expect(await findNotice()).toHaveTextContent("Notifications are allowed.");
+    const v = view(fakeClient(), "/inbox/questions");
+    expect(await findNotice(v)).toHaveTextContent("Notifications are allowed.");
   });
 });

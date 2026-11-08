@@ -54,6 +54,8 @@ A runner that does not reach the api cannot renew. The turns of its runs go on u
 
 The claim, the change to running, the end of a turn and its interrupt carry the runner of the lease (`runner`). The put back of a run after a stop before its turn also carries it. The supervisor sends its own ID in the same calls. The api keeps the runner of the turn of each run: the claim and a change to running set it, a change to `queued` clears it, and the end of a turn keeps it. An interrupt, or a change to `waiting`, `done` or `failed`, that carries another runner gets 409 `the turn of the run is of another runner`, and the run does not change. Such a change of an interrupted run also gets this 409 when it carries a runner: the heartbeat check interrupted the turn, and the `runner-restarted` wakeup stays pending. Thus a late end of a turn that a runner aborted does not write over the turn of the runner that resumed the run, or over the end of that turn. The runner logs the 409. The heartbeat check, the user and the other callers send no runner, and the api does not check them.
 
+The change to running also carries the first wakeup of the batch (WT-468). After a lost response, the runner sends the change again, and the api gives the run as it is for the same wakeup and runner. Thus one turn starts. When another process acked the wakeup, the change gets 409 `the wakeup is not pending`. Then no turn starts, and the runner acks nothing. `.data/runner.log` says `<reason> <refId>: the wakeup is not pending. Run <id> does not resume for it.`
+
 ## Env
 
 The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN`. The compose project name and the API port come from `.env`, also when the shell sets them, so a worktree stack does not take over the primary one. The token of the shell wins over the token of `.env`, as it does for compose.
@@ -122,6 +124,10 @@ A run can have a kind or a field that is newer than the contract of the runner. 
 The supervisor does the same for the ops runs. It skips the wakeups of an ops run that it cannot read, and goes on to the next wakeup or the claim. At each tick it reads again each skipped run that has a pending wakeup. When the run reads, its wakeups go on.
 
 The check of the queue skips a queued run that the runner cannot read: the runner cannot read its hold. The order of a dev run reads the other runs of the issue and of its blockers. An unreadable run counts there as a dev run when its raw kind is `implementation` or missing and its raw branch is a string. The order then uses its raw branch and base. An unreadable run also counts as an active dev run of a blocker when its raw kind is `implementation` or missing and its raw status is `queued`, `running`, `waiting` or `interrupted`.
+
+## A resume on a closed issue
+
+The claim reads the live issue in Linear only before the first turn. A scoping run on an issue and a dev run read it again before each resume turn. When the issue is closed (Done, Canceled, or an issue with a close time), the runner starts no turn. A chat message gets a note in the chat, and the run keeps its status and its error. Any other wakeup fails the run with the error `<key> is <status>. A <kind> run needs an open issue.` While the run is running, the wakeup stays pending, and the runner reads the issue again when the run stops. When the read of Linear fails, the wakeup stays pending, and a later poll tries it again. `.data/runner.log` logs the failed read once for each wakeup.
 
 ## The usage-limit pause
 

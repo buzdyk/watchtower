@@ -1,4 +1,8 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Run } from "@watchtower/contract";
@@ -6,7 +10,7 @@ import { ClientProvider } from "../client.tsx";
 import { IssueTitlesProvider } from "../issueTitles.tsx";
 import { run } from "../test/fixtures.ts";
 import { fakeClient } from "../test/render.tsx";
-import { AgentWorking, RunCard } from "./RunCard.tsx";
+import { AgentWorking, RunCard, resumeCommand } from "./RunCard.tsx";
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
@@ -39,6 +43,26 @@ describe("run card", () => {
     expect(within(held).getByRole("link", { name: "WT-7" })).toHaveAttribute("href", "/issues/WT-7");
     expect(within(held).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/issues/WT-8");
     expect(within(held).getByText(/^Queued for 2m/)).toBeInTheDocument();
+  });
+
+  it("shows the release of the active check run that a queued check run waits for, with a link to its watch", () => {
+    const release = { id: "rel1", sha: "1a2b3c4".padEnd(40, "0") };
+    const queued = card(run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release } }));
+    expect(queued).toHaveTextContent("Waiting for the check run of release 1a2b3c4. Open the watch of the check run.");
+    expect(within(queued).getByText("1a2b3c4")).toHaveAttribute("title", release.sha);
+    expect(within(queued).getByRole("link", { name: "Open the watch of the check run" })).toHaveAttribute("href", "/watches/w0");
+  });
+
+  it("shows the release id when the release has no SHA, and another release when the check run has no release", () => {
+    const noSha = card(run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release: { id: "rel1", sha: null } } }));
+    expect(noSha).toHaveTextContent("Waiting for the check run of release rel1. Open the watch of the check run.");
+    cleanup();
+    const none = card(run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release: null } }));
+    expect(none).toHaveTextContent("Waiting for the check run of another release. Open the watch of the check run.");
+  });
+
+  it("shows no check wait on a run whose waitsForCheck is null", () => {
+    expect(card(run({ kind: "check", issue: null }))).not.toHaveTextContent("check run");
   });
 
   it("shows no wait on a queued run that is not held", () => {
@@ -204,6 +228,18 @@ describe("agent status card", () => {
     expect(card()).toHaveTextContent("Queued. No runner has claimed the run yet.");
   });
 
+  it("says which check run a queued check run waits for, with a link to its watch", () => {
+    render(
+      <MemoryRouter>
+        <AgentWorking
+          run={run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release: { id: "rel1", sha: "1a2b3c4".padEnd(40, "0") } } })}
+        />
+      </MemoryRouter>,
+    );
+    expect(card()).toHaveTextContent(/Queued\. Waiting for the check run of release 1a2b3c4\. Open the watch of the check run\.$/);
+    expect(within(card()).getByRole("link", { name: "Open the watch of the check run" })).toHaveAttribute("href", "/watches/w0");
+  });
+
   it("says that the runner resumes an interrupted run", () => {
     render(<AgentWorking run={run({ status: "interrupted" })} />);
     expect(card()).toHaveTextContent("Interrupted. The runner resumes the run.");
@@ -226,5 +262,124 @@ describe("agent status card", () => {
   it("shows nothing for a watch with no run", () => {
     const { container } = render(<AgentWorking run={undefined} />);
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("resume command", () => {
+  const session = { sdkSessionId: "sdk-1", cwd: "/repo/.worktrees/wt-12" };
+  const command = "cd '/repo/.worktrees/wt-12' && claude --resume 'sdk-1'";
+  const withClipboard = (writeText: (text: string) => Promise<void>) =>
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+
+  beforeEach(() => withClipboard(async () => {}));
+  afterEach(() => {
+    cleanup();
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    vi.useRealTimers();
+  });
+
+  const warning = "Watch Tower can resume this session too: do not send a message or an answer here while the terminal works on it.";
+
+  it.each(["done", "failed", "waiting"] as const)("shows the command, a copy button and the warning on a %s run", (status) => {
+    const c = card(run({ status, ...session }));
+    expect(within(c).getByText(command)).toBeInTheDocument();
+    expect(within(c).getByRole("button", { name: "Copy the command that resumes the run" })).toBeInTheDocument();
+    expect(c).toHaveTextContent(warning);
+  });
+
+  it.each(["queued", "running", "interrupted"] as const)("shows no command on a %s run: the runner has the session", (status) => {
+    const c = card(run({ status, ...session }));
+    expect(c).not.toHaveTextContent("claude --resume");
+    expect(within(c).queryByRole("button", { name: /Copy/ })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["no session", { sdkSessionId: null, cwd: "/repo" }],
+    ["no cwd", { sdkSessionId: "sdk-1", cwd: null }],
+  ])("shows no command on a run with %s", (_, fields) => {
+    const c = card(run({ status: "done", ...fields }));
+    expect(c).not.toHaveTextContent("claude --resume");
+    expect(within(c).queryByRole("button", { name: /Copy/ })).not.toBeInTheDocument();
+  });
+
+  it("quotes a cwd with a space or a single quote", () => {
+    expect(resumeCommand({ sdkSessionId: "s", cwd: "/a b/it's" })).toBe("cd '/a b/it'\\''s' && claude --resume 's'");
+  });
+
+  // A fake claude on the PATH prints its directory and its arguments.
+  it("runs in the cwd in bash, also with a space and a single quote in it", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "resume-")));
+    try {
+      const bin = join(root, "bin");
+      mkdirSync(bin);
+      writeFileSync(join(bin, "claude"), '#!/bin/sh\necho "$(pwd) $*"\n');
+      chmodSync(join(bin, "claude"), 0o755);
+      const cwd = join(root, "it's a dir");
+      mkdirSync(cwd);
+      const out = execFileSync("bash", ["-c", resumeCommand({ sdkSessionId: "sdk-1", cwd })!], {
+        env: { PATH: `${bin}:${process.env.PATH}` },
+        encoding: "utf8",
+      });
+      expect(out.trim()).toBe(`${cwd} --resume sdk-1`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // The API accepts any string as the session ID. The fake claude prints each argument on its own line, and a
+  // second command prints pwned.
+  it("gives a session ID with shell syntax to claude as one argument, and runs no other command", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "resume-")));
+    try {
+      const bin = join(root, "bin");
+      mkdirSync(bin);
+      writeFileSync(join(bin, "claude"), '#!/bin/sh\nprintf "%s\\n" "$@"\n');
+      chmodSync(join(bin, "claude"), 0o755);
+      const out = execFileSync("bash", ["-c", resumeCommand({ sdkSessionId: "x; echo pwned", cwd: root })!], {
+        env: { PATH: `${bin}:${process.env.PATH}` },
+        encoding: "utf8",
+      });
+      expect(out).toBe("--resume\nx; echo pwned\n");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("copies the command, and the button says Copied for a short time", async () => {
+    vi.useFakeTimers();
+    const writeText = vi.fn(async () => {});
+    withClipboard(writeText);
+    const c = card(run({ status: "done", ...session }));
+    const button = within(c).getByRole("button", { name: "Copy the command that resumes the run" });
+    expect(button).toHaveTextContent("Copy");
+    await act(async () => fireEvent.click(button));
+    expect(writeText).toHaveBeenCalledWith(command);
+    expect(button).toHaveTextContent("Copied");
+    act(() => vi.advanceTimersByTime(1500));
+    expect(button).toHaveTextContent(/^Copy$/);
+  });
+
+  it("says Could not copy when the clipboard write fails, and Copy again after a short time", async () => {
+    vi.useFakeTimers();
+    withClipboard(
+      vi.fn(async () => {
+        throw new Error("denied");
+      }),
+    );
+    const c = card(run({ status: "done", ...session }));
+    const button = within(c).getByRole("button", { name: "Copy the command that resumes the run" });
+    await act(async () => fireEvent.click(button));
+    expect(button).toHaveTextContent("Could not copy");
+    act(() => vi.advanceTimersByTime(1500));
+    expect(button).toHaveTextContent(/^Copy$/);
+  });
+
+  it("shows the command in a read-only field with no button when the page has no Clipboard API", () => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    const c = card(run({ status: "done", ...session }));
+    const field = within(c).getByRole("textbox", { name: "Command that resumes the run" });
+    expect(field).toHaveValue(command);
+    expect(field).toHaveAttribute("readonly");
+    expect(within(c).queryByRole("button", { name: /Copy/ })).not.toBeInTheDocument();
   });
 });

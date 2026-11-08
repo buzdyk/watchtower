@@ -1,10 +1,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { extraction, inProgressWatch, issue, question, run, sighting, watch } from "../test/fixtures.ts";
-import { changes, fakeClient, renderApp, reload } from "../test/render.tsx";
+import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
 const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
@@ -32,18 +31,19 @@ function expectNoTitle(key: HTMLElement) {
 
 // A card of the Events page shows "Store the runs" only through IssueLink. When it shows, the
 // titles are on the page.
-const anchor = () => screen.findByRole("article", { name: "WT-12 Run done." });
-async function titlesLanded() {
-  expect(await within(await anchor()).findByText("Store the runs")).toBeInTheDocument();
+const anchor = (v: View) => v.findByRole("article", { name: "WT-12 Run done." });
+async function titlesLanded(v: View) {
+  expect(await within(await anchor(v)).findByText("Store the runs")).toBeInTheDocument();
 }
 
 // Loads the titles on the Events page, then goes to the page through the main menu.
-async function openAfterTitles(client: ReturnType<typeof fakeClient>, link: string) {
-  const user = userEvent.setup();
-  renderApp(client, "/events");
-  await titlesLanded();
-  const menu = screen.getAllByRole("navigation", { name: "Main" })[0]!;
+async function openAfterTitles(signal: AbortSignal, client: ReturnType<typeof fakeClient>, link: string) {
+  const user = setupUser(signal);
+  const v = view(client, "/events");
+  await titlesLanded(v);
+  const menu = v.getAllByRole("navigation", { name: "Main" })[0]!;
   await user.click(within(menu).getByRole("link", { name: new RegExp(`^${link}`) }));
+  return v;
 }
 
 const answered = question({
@@ -54,8 +54,8 @@ const answered = question({
 describe("issue title next to the key", () => {
   it("loads the titles from GET /issues/titles, not from GET /issues, on mount and on each change of the issues", async () => {
     const client = fakeClient({ runs: async () => [done()], issues: async () => synced });
-    renderApp(client, "/events");
-    await titlesLanded();
+    const v = view(client, "/events");
+    await titlesLanded(v);
     const calls = client.issues.titles.mock.calls.length;
     await act(async () => changes.change("issues"));
     await waitFor(() => expect(client.issues.titles.mock.calls.length).toBeGreaterThan(calls));
@@ -64,8 +64,8 @@ describe("issue title next to the key", () => {
 
   it("does not load the titles again on a change of the blockers only", async () => {
     const client = fakeClient({ runs: async () => [done()], issues: async () => synced });
-    renderApp(client, "/events");
-    await titlesLanded();
+    const v = view(client, "/events");
+    await titlesLanded(v);
     const calls = client.issues.titles.mock.calls.length;
     await act(async () => changes.change("issue_blockers"));
     // A load starts in the listener of the change. The empty act gives a pending load time to run.
@@ -74,19 +74,19 @@ describe("issue title next to the key", () => {
   });
 
   it("shows the title on the run and the question events of the Events page", async () => {
-    renderApp(
+    const v = view(
       fakeClient({ runs: async () => [done()], all: async () => [question()], issues: async () => synced }),
       "/events",
     );
-    const cards = await screen.findAllByRole("article");
+    const cards = await v.findAllByRole("article");
     expect(cards).toHaveLength(2);
-    await screen.findAllByText("Store the runs");
+    await v.findAllByText("Store the runs");
     for (const card of cards) expectTitle(card, "WT-12", "Store the runs");
   });
 
-  it("shows the title on the run card and the question card of the watch chat", async () => {
-    const user = userEvent.setup();
-    renderApp(
+  it("shows the title on the run card and the question card of the watch messages", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(
       fakeClient({
         getWatch: async () => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [run()] }),
         ofRun: async () => [question()],
@@ -94,26 +94,27 @@ describe("issue title next to the key", () => {
       }),
       "/watches/w1",
     );
-    const questionCard = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    const questionCard = await v.findByRole("article", { name: "Which store holds agent messages?" });
     await within(questionCard).findByText("Store the runs");
     expectTitle(questionCard, "WT-12", "Store the runs");
-    await user.click(screen.getByRole("tab", { name: "Runs" }));
-    const runCard = screen.getByRole("article", { name: "WT-12 scoping" });
+    await user.click(v.getByRole("tab", { name: "Runs" }));
+    const runCard = v.getByRole("article", { name: "WT-12 scoping" });
     expectTitle(runCard, "WT-12", "Store the runs");
   });
 
-  it("shows the title in the heading of the issue page, not on its decisions", async () => {
+  it("shows the title in the heading of the issue page, not on its decisions", async ({ signal }) => {
+    const user = setupUser(signal);
     const client = fakeClient({
       answered: async () => [answered],
       runs: async () => [run()],
       issues: async () => synced,
       getIssue: async () => issue({ key: "WT-12", title: "Store the runs" }),
     });
-    renderApp(client, "/issues/WT-12");
-    expect(await screen.findByRole("heading", { level: 1, name: /Store the runs/ })).toBeInTheDocument();
+    const v = view(client, "/issues/WT-12");
+    expect(await v.findByRole("heading", { level: 1, name: /Store the runs/ })).toBeInTheDocument();
     // The answered questions are in the Answers tab.
-    await userEvent.click(await screen.findByRole("tab", { name: "Answers" }));
-    const decision = await screen.findByRole("article", { name: "Which store holds agent messages?" });
+    await user.click(await v.findByRole("tab", { name: "Answers" }));
+    const decision = await v.findByRole("article", { name: "Which store holds agent messages?" });
     // The titles are loaded, so a title would show by now.
     await waitFor(() => expect(client.issues.titles).toHaveBeenCalled());
     await act(async () => {});
@@ -122,9 +123,9 @@ describe("issue title next to the key", () => {
   });
 
   // The extraction has the title "Retry the Linear sync".
-  async function extractionCard(issueTitle: string) {
-    const user = userEvent.setup();
-    renderApp(
+  async function extractionCard(signal: AbortSignal, issueTitle: string) {
+    const user = setupUser(signal);
+    const v = view(
       fakeClient({
         getWatch: async () => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [run()] }),
         extractions: async () => [extraction({ status: "filed", issue: "WT-200" })],
@@ -133,41 +134,41 @@ describe("issue title next to the key", () => {
       "/watches/w1",
     );
     // The issue titles have loaded.
-    await screen.findAllByText("Store the runs");
-    await user.click(screen.getByRole("tab", { name: /^Extractions/ }));
-    return within(screen.getByRole("tabpanel", { name: /^Extractions/ })).getByRole("article");
+    await v.findAllByText("Store the runs");
+    await user.click(v.getByRole("tab", { name: /^Extractions/ }));
+    return within(v.getByRole("tabpanel", { name: /^Extractions/ })).getByRole("article");
   }
 
-  it("shows the title of the issue of a filed extraction when the issue has a new title", async () => {
-    const card = await extractionCard("Retry the sync");
+  it("shows the title of the issue of a filed extraction when the issue has a new title", async ({ signal }) => {
+    const card = await extractionCard(signal, "Retry the sync");
     expectTitle(card, "WT-200", "Retry the sync");
     expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toBeInTheDocument();
   });
 
-  it("shows the title one time on a filed extraction when the issue has the same title", async () => {
-    const card = await extractionCard(" Retry the Linear sync ");
+  it("shows the title one time on a filed extraction when the issue has the same title", async ({ signal }) => {
+    const card = await extractionCard(signal, " Retry the Linear sync ");
     expect(within(card).getAllByText("Retry the Linear sync")).toHaveLength(1);
     expect(within(card).getByRole("link", { name: "WT-200" }).nextElementSibling?.tagName).toBe("TIME");
   });
 
   it("shows only the key when the store has no row for the issue", async () => {
-    renderApp(fakeClient({ runs: async () => [done("WT-99"), done()], issues: async () => synced }), "/events");
-    await titlesLanded();
-    const card = screen.getByRole("article", { name: "WT-99 Run done." });
+    const v = view(fakeClient({ runs: async () => [done("WT-99"), done()], issues: async () => synced }), "/events");
+    await titlesLanded(v);
+    const card = v.getByRole("article", { name: "WT-99 Run done." });
     expectNoTitle(within(card).getByRole("link", { name: "WT-99" }));
   });
 
   it("shows No issue and no title for a run of a watch without an issue", async () => {
-    renderApp(fakeClient({ runs: async () => [done(null), done()], issues: async () => synced }), "/events");
-    await titlesLanded();
-    const card = screen.getByRole("article", { name: "No issue Run done." });
+    const v = view(fakeClient({ runs: async () => [done(null), done()], issues: async () => synced }), "/events");
+    await titlesLanded(v);
+    const card = v.getByRole("article", { name: "No issue Run done." });
     expectNoTitle(within(card).getByText("No issue"));
   });
 
   it("gives the title the rule that wraps a long word", async () => {
     const long = "A".repeat(300);
-    renderApp(fakeClient({ runs: async () => [done()], issues: async () => [issue({ key: "WT-12", title: long })] }), "/events");
-    const title = await screen.findByText(long);
+    const v = view(fakeClient({ runs: async () => [done()], issues: async () => [issue({ key: "WT-12", title: long })] }), "/events");
+    const title = await v.findByText(long);
     expect(title).toHaveClass("issue-title");
     // jsdom does no layout: the rule of the class is what wraps a word longer than the card.
     const rule = /\.issue-title\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
@@ -179,11 +180,11 @@ describe("issue title next to the key", () => {
   it("shows the new title after the next load when the title changes in Linear", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let title = "Store the runs";
-    renderApp(
+    const v = view(
       fakeClient({ runs: async () => [done()], issues: async () => [issue({ key: "WT-12", title })] }),
       "/events",
     );
-    const card = await screen.findByRole("article");
+    const card = await v.findByRole("article");
     await within(card).findByText("Store the runs");
 
     title = "Store the runs in SQLite";
@@ -210,21 +211,21 @@ describe("issue title next to the key", () => {
         issues,
       });
 
-    it("shows the title one time on a sighting", async () => {
-      await openAfterTitles(client(), "Routing");
-      const card = await screen.findByRole("article", { name: "WT-30 New issue" });
+    it("shows the title one time on a sighting", async ({ signal }) => {
+      const v = await openAfterTitles(signal, client(), "Routing");
+      const card = await v.findByRole("article", { name: "WT-30 New issue" });
       expect(within(card).getAllByText("Show the new issues in the inbox")).toHaveLength(1);
     });
 
-    it("shows the title one time on a watch in progress", async () => {
-      await openAfterTitles(client(), "Scoping");
-      const card = await screen.findByRole("article", { name: "WT-13 watch" });
+    it("shows the title one time on a watch in progress", async ({ signal }) => {
+      const v = await openAfterTitles(signal, client(), "Scoping");
+      const card = await v.findByRole("article", { name: "WT-13 watch" });
       expect(within(card).getAllByText("Sync the issues")).toHaveLength(1);
     });
 
-    it("shows the title one time on a closed issue of the Done page", async () => {
-      await openAfterTitles(client(), "Done");
-      const card = await screen.findByRole("article", { name: "WT-40" });
+    it("shows the title one time on a closed issue of the Done page", async ({ signal }) => {
+      const v = await openAfterTitles(signal, client(), "Done");
+      const card = await v.findByRole("article", { name: "WT-40" });
       expect(within(card).getAllByText("Show the done issues")).toHaveLength(1);
     });
   });

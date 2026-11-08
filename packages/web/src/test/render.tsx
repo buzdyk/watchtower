@@ -1,4 +1,4 @@
-import { act, render } from "@testing-library/react";
+import { act, type BoundFunctions, type queries, render, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
@@ -290,6 +290,13 @@ export function renderApp(client: WebClient, path = "/") {
     </ClientProvider>,
   );
 }
+
+// The queries of the container of one test. A test that passes its timeout goes on after vitest cleans up and
+// starts the next test. Through view, the late test finds only its own page, which the cleanup removed. setupUser
+// stops its user events. Its fireEvent, act and fake timer calls go on.
+// BoundFunctions keeps the types of the query callbacks, which ReturnType<typeof within> loses.
+export type View = BoundFunctions<typeof queries>;
+export const view = (client: WebClient, path = "/"): View => within(renderApp(client, path).container);
 
 // A user for one test. Vitest aborts the signal of a test at its timeout, but the body of the test goes on.
 // User-event waits for the delay before each key and each pointer action, and sends the action when the wait

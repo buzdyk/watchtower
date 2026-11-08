@@ -334,8 +334,9 @@ describe("a usage limit", () => {
     // The heartbeat check interrupts the run that stays running, and its wakeup waits for the end of the pause.
     fake.runs.list.mockResolvedValue([run({ id: "run1", lastHeartbeatAt: iso(T0) })]);
     await runner.poll();
+    await runner.idle();
     expect(store.pending).toEqual([expect.objectContaining({ reason: "runner-restarted", dueAt: null })]);
-    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", { status: "running", error: null });
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running" }));
     store.clock.now = RESET;
     fake.runs.list.mockResolvedValue([]);
     await runner.poll();
@@ -404,7 +405,7 @@ describe("a usage limit", () => {
     await runner.idle();
     expect(calls.map((c) => c.prompt.split("\n")[0])).toEqual([
       PROMPT,
-      "The user wrote in the chat of the watch. Answer the message. Then stop and wait for the next message.",
+      "The user wrote in the messages of the watch. Answer the message. Then stop and wait for the next message.",
     ]);
     expect(store.pending).toEqual([]);
   });
@@ -753,7 +754,7 @@ describe("a usage limit", () => {
       expect(first.store.current.status).toBe("waiting");
     });
 
-    it("leaves a done handoff run done after a restart when its PR merged while the run was interrupted, and tells the user in the chat", async () => {
+    it("leaves a done handoff run done after a restart when its PR merged while the run was interrupted, and tells the user in the messages", async () => {
       const handoff = run({ kind: "handoff", status: "done", branch: "greg/wt-12", worktree: "/wt", sdkSessionId: "sdk-1" });
       const first = await cut(handoff, chatReply);
       expect(first.store.current.chatBefore).toEqual({ status: "done", error: null });
