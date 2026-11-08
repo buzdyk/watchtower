@@ -20,7 +20,7 @@ export type GateContext = {
   // A merge run (merge: true) has the same rules, and only push_branch of these tools (ADR 0013).
   // An answer run (answer: true) has the same rules, and no tool that pushes or posts (ADR 0025).
   handoff?: { pr: number; merge?: boolean; answer?: boolean };
-  // True for a run with save_issue_document. Its Linear deny reason names the tool.
+  // True for a run with save_issue_document and upload_proof (ADR 0028). Its Linear deny reason names both.
   documents?: boolean;
   // True for a tool call of a subagent. A subagent does not ask the user, does not hand back and does not save
   // the replies.
@@ -151,7 +151,7 @@ function checkLinear(name: string, ctx: GateContext): GateDecision {
   }
   if (ctx.documents) {
     return deny(
-      `Linear ${name} is blocked: Linear is read-only in a run. Call ${SAVE_ISSUE_DOCUMENT} to create or update a document of the issue, comment to comment, and record_extraction to file work.`,
+      `Linear ${name} is blocked: Linear is read-only in a run. Call upload_proof to attach a file of the worktree to the issue, ${SAVE_ISSUE_DOCUMENT} to create or update a document of the issue, comment to comment, and record_extraction to file work.`,
     );
   }
   return deny(

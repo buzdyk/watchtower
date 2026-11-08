@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
@@ -968,6 +968,35 @@ describe("implementation runs", () => {
       { signal: new AbortController().signal },
     );
     expect(decision).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+  });
+
+  it("get upload_proof, with the secrets of the runner env, for a file of the worktree only (WT-686)", async () => {
+    const root = mkdtempSync(join(tmpdir(), "wt-dev-"));
+    const dir = join(root, "wt");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "style-a.png"), Buffer.from([137, 80, 78, 71]));
+    writeFileSync(join(dir, "out.log"), "token gh-secret-123");
+    writeFileSync(join(root, "outside.png"), Buffer.from([137, 80, 78, 71]));
+    const res: Record<string, unknown> = {};
+    const { runner, calls, linear, worktrees } = setup({
+      env: { GH_TOKEN: "gh-secret-123", PATH: "/bin" },
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        res.inside = await call("upload_proof", { path: "style-a.png" });
+        res.outside = await call("upload_proof", { path: "../outside.png" });
+        res.secret = await call("upload_proof", { path: "out.log" });
+        yield result();
+      },
+    });
+    worktrees.ensureWorktree.mockResolvedValue(dir);
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__upload_proof");
+    expect(res.inside).not.toHaveProperty("isError");
+    expect(res.outside).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("is outside the worktree") }] });
+    expect(res.secret).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("contains the value of GH_TOKEN") }] });
+    expect(linear.uploadAttachment).toHaveBeenCalledTimes(1);
+    expect(linear.uploadAttachment).toHaveBeenCalledWith(expect.objectContaining({ issue: "WT-12", filename: "style-a.png" }));
   });
 
   it("get the implementation prompt with the steps", async () => {
