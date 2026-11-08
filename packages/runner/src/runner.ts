@@ -1300,7 +1300,7 @@ export function createRunner({
         const status = issue.status || "closed";
         // The run has a turn of another wakeup, or the heartbeat check interrupts it. As after a 409 RUN_IS_RUNNING
         // below, nothing is written or acked, and a later resume reads the issue again. A retry after a lost response
-        // has its earlier status, so it does not get here.
+        // has the status of its first read. It gets here only when that read was also running.
         if (r.status === "running") {
           for (const w of wakeups) {
             const block = blocked.get(w.id);

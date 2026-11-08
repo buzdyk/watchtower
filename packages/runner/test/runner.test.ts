@@ -2184,6 +2184,39 @@ describe("a resume on a closed issue", () => {
       await runner.idle();
       expect(calls).toHaveLength(1);
     });
+
+    // A read that succeeds ends the log mark of the wakeup, and so does a poll that has no such wakeup.
+    it("logs a failed read of the issue again after a read that succeeds", async () => {
+      const { fake, runner, calls, linear, logs } = resumeSetup(kind, "chat-reply", open);
+      const read = (l: string) => l.includes("resume run1: read WT-12 in Linear: Linear is down.");
+      const poll = async (pending: ReturnType<typeof wakeup>[]) => {
+        fake.wakeups.pending.mockResolvedValueOnce(pending);
+        await runner.poll();
+        await runner.idle();
+      };
+      // The read succeeds, and the 409 keeps the wakeup pending.
+      fake.runs.update.mockRejectedValue(new ApiRequestError(409, { error: RUN_IS_RUNNING }));
+      linear.getIssue
+        .mockRejectedValueOnce(new Error("Linear is down"))
+        .mockResolvedValueOnce(issue(open))
+        .mockRejectedValueOnce(new Error("Linear is down"))
+        .mockRejectedValueOnce(new Error("Linear is down"));
+      await runner.poll();
+      await runner.idle();
+      expect(logs.filter(read)).toHaveLength(1);
+      await poll([wakeup({ reason: "chat-reply", refId: "m1" })]);
+      expect(fake.runs.update).toHaveBeenCalledTimes(1);
+      expect(logs.filter(read)).toHaveLength(1);
+      await poll([wakeup({ reason: "chat-reply", refId: "m1" })]);
+      expect(logs.filter(read)).toHaveLength(2);
+      // The wakeup is not pending for one poll, then comes back.
+      await poll([]);
+      await poll([wakeup({ reason: "chat-reply", refId: "m1" })]);
+      expect(linear.getIssue).toHaveBeenCalledTimes(4);
+      expect(logs.filter(read)).toHaveLength(3);
+      expect(calls).toHaveLength(0);
+      expect(fake.wakeups.ack).not.toHaveBeenCalled();
+    });
   });
 
   it.each([
