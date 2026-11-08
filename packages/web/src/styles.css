@@ -2083,7 +2083,7 @@ button.secondary:disabled {
   border-left: 2px solid var(--border);
 }
 
-.replies h3 {
+.replies-title {
   margin: 0 0 var(--space-2);
 }
 

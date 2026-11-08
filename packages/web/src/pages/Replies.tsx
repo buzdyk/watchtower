@@ -64,11 +64,13 @@ export function RepliesPanel({ round, running, onChange }: Props) {
   };
   return (
     <section className="replies" aria-labelledby={`${id}-title`}>
-      <h3 id={`${id}-title`} ref={title} tabIndex={-1} className="card-meta">
+      {/* The run cards have no heading, so the title of the panel is an h2 below the page title, as the cards of
+          the other tabs. */}
+      <h2 id={`${id}-title`} ref={title} tabIndex={-1} className="card-meta replies-title">
         <span>Replies</span>
         <span className={`badge badge-${round.status}`}>{round.status}</span>
         <code title={round.headSha}>{round.headSha.slice(0, 7)}</code>
-      </h3>
+      </h2>
       <div role="status">
         <span className="visually-hidden">The round is {round.status}.</span>
         {round.error && <p className="run-error">{round.error}</p>}
@@ -195,7 +197,7 @@ function ReplyCard({ reply, pr, editable, editing, disabled, onEditing, onChange
         </form>
       ) : (
         <>
-          {reply.body ? <Markdown text={reply.body} top={4} /> : <p className="card-meta">No text: the runner only resolves the thread.</p>}
+          {reply.body ? <Markdown text={reply.body} top={3} /> : <p className="card-meta">No text: the runner only resolves the thread.</p>}
           {editable && (
             <div className="actions">
               <button type="button" className="secondary" disabled={busy} onClick={() => update({ dropped: !reply.dropped })}>

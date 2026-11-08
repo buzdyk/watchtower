@@ -1,18 +1,40 @@
-import { act, screen, waitFor } from "@testing-library/react";
-import type { DoneRow } from "@watchtower/contract";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import type { DoneRow, OpsState, Release } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { axeViolations, headingFaults } from "../test/a11y.ts";
-import { activity, ask, extraction, inProgressWatch, issue, message, question, run, sighting, watch } from "../test/fixtures.ts";
+import {
+  activity,
+  ask,
+  check,
+  draft,
+  draftDoc,
+  extraction,
+  inProgressWatch,
+  issue,
+  message,
+  question,
+  replyRound,
+  run,
+  runDocument,
+  search,
+  sighting,
+  watch,
+} from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
 
 type Overrides = NonNullable<Parameters<typeof fakeClient>[0]>;
+type State = "empty" | "data" | "error";
 
 const down = async (): Promise<never> => {
   throw new Error("down");
 };
 
-const started = run({ status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:58:00.000Z" });
-const withRuns = (...runs: ReturnType<typeof run>[]) => ({
+const started = run({ id: "r2", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:58:00.000Z" });
+// The answer run of the reply round rr1 of the fixtures.
+const answer = run({ id: "r1", kind: "answer", status: "done" });
+const withRuns = (runs: ReturnType<typeof run>[], searches: ReturnType<typeof search>[] = []) => ({
   ...watch(),
   messageWaits: false,
   answerWaits: false,
@@ -20,7 +42,7 @@ const withRuns = (...runs: ReturnType<typeof run>[]) => ({
   draftWaitRunId: null,
   issueStatus: null as string | null,
   suggestions: [],
-  searches: [],
+  searches,
   runs,
 });
 const doneRows = (): DoneRow[] => {
@@ -30,11 +52,40 @@ const doneRows = (): DoneRow[] => {
     { kind: "watch", watch: { ...watch({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z" }), issueTitle: null, prompt: "" } },
   ];
 };
+// One watch in progress for each stage: the kind of its newest run picks the stage.
+const inProgress = () => [
+  inProgressWatch({ id: "w1", issue: "WT-12", latestRun: run({ kind: "scoping" }) }),
+  inProgressWatch({ id: "w2", issue: "WT-13", latestRun: run({ id: "r3", watchId: "w2", issue: "WT-13", kind: "implementation" }) }),
+  inProgressWatch({ id: "w3", issue: "WT-14", latestRun: run({ id: "r4", watchId: "w3", issue: "WT-14", kind: "handoff" }) }),
+  inProgressWatch({ id: "w4", issue: null, latestRun: run({ id: "r5", watchId: "w4", issue: null, kind: "chat" }) }),
+];
+const opsState = (): OpsState => ({
+  supervisor: { pid: 42, reportedAt: new Date().toISOString() },
+  last: { runner: null, pull: run({ id: "op1", watchId: "w9", issue: null, kind: "ops", opsAction: "pull", status: "done" }), up: null, release: null },
+});
+const release = (): Release => ({
+  id: "rl1",
+  runId: "op2",
+  status: "done",
+  sha: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  prevSha: null,
+  failedStep: null,
+  prs: [],
+  prsError: null,
+  startedAt: "2026-11-01T10:00:00.000Z",
+  finishedAt: "2026-11-01T10:05:00.000Z",
+  number: 1,
+  tag: null,
+  githubUrl: null,
+  commentedIssues: [],
+  publishedAt: null,
+  publishError: null,
+});
 
 // Each state of the pages: no items, items, and loads that fail.
-const states: Record<"empty" | "data" | "error", Overrides> = {
+const states: Record<State, Overrides> = {
   empty: {
-    getWatch: async () => withRuns(),
+    getWatch: async () => withRuns([]),
     getIssue: async () => issue({ key: "WT-12" }),
   },
   data: {
@@ -50,8 +101,9 @@ const states: Record<"empty" | "data" | "error", Overrides> = {
     ],
     ofRun: async () => [question()],
     runs: async () => [started],
+    getRun: async () => started,
     watches: async () => [watch()],
-    getWatch: async () => withRuns(started),
+    getWatch: async () => withRuns([answer, started], [search()]),
     // A heading in a message has no card title above it.
     messages: async () => [message({ text: "## The logs\n\nThe runner restarted." })],
     activity: async () => [activity()],
@@ -59,10 +111,17 @@ const states: Record<"empty" | "data" | "error", Overrides> = {
     extractions: async () => [extraction()],
     allAsks: async () => [ask()],
     asks: async () => [ask()],
+    // The Markdown of a check result, a reply and a draft doc go below the headings above them.
+    checks: async () => [check({ status: "passed", doneAt: "2026-10-21T10:00:00.000Z", resultBody: "# Seen\n\nThe list shows." })],
+    documents: async () => [runDocument()],
+    replyRounds: async () => [replyRound({ replies: [{ ...replyRound().replies[0]!, body: "# Plan\n\nFixed." }] })],
+    getDraft: async () => draft({ docs: [draftDoc()] }),
     issues: async () => [issue({ key: "WT-12" })],
     getIssue: async () => issue({ key: "WT-12" }),
-    inProgress: async () => [inProgressWatch()],
+    inProgress: async () => inProgress(),
     done: async () => doneRows(),
+    ops: async () => opsState(),
+    releases: async () => [release()],
   },
   error: {
     sightings: down,
@@ -71,6 +130,7 @@ const states: Record<"empty" | "data" | "error", Overrides> = {
     all: down,
     ofRun: down,
     runs: down,
+    getRun: down,
     watches: down,
     getWatch: down,
     messages: down,
@@ -79,6 +139,10 @@ const states: Record<"empty" | "data" | "error", Overrides> = {
     extractions: down,
     allAsks: down,
     asks: down,
+    checks: down,
+    documents: down,
+    replyRounds: down,
+    getDraft: down,
     issues: down,
     syncStatus: down,
     getIssue: down,
@@ -91,32 +155,144 @@ const states: Record<"empty" | "data" | "error", Overrides> = {
   },
 };
 
-const pages = [
-  "/",
-  "/inbox/routing",
-  "/inbox/questions",
-  "/inbox/extractions",
-  "/inbox/asks",
-  "/events",
-  "/process",
-  "/ops",
-  "/watches/scoping",
-  "/watches/dev",
-  "/watches/handoff",
-  "/watches/chats",
-  "/watches/done",
-  "/watches/w1",
-  "/issues/WT-12",
-  "/no-such-page",
-];
+const main = () => screen.getByRole("main");
+const text = (t: string | RegExp) => () => within(main()).findAllByText(t);
+const article = (name: string | RegExp) => () => within(main()).findAllByRole("article", { name });
+const alert = () => within(main()).findAllByRole("alert");
 
-describe.each(Object.keys(states) as (keyof typeof states)[])("each page, %s", (state) => {
-  it.each(pages)("%s has no axe violations and its headings have no gaps", async (path) => {
+// What each page shows in each state when its loads end. The test waits for it, so axe sees the page after the
+// loads, and the data state is not an empty page.
+type Shows = Record<State, () => Promise<unknown>>;
+const pages: Record<string, Shows> = {
+  "/": { empty: text("0 open"), data: text("1 open"), error: alert },
+  "/inbox/routing": { empty: text("No open sightings."), data: article("WT-30 New issue"), error: alert },
+  "/inbox/questions": { empty: text("No open questions."), data: article("Which store holds agent messages?"), error: alert },
+  "/inbox/extractions": { empty: text(/^No /), data: article(/./), error: alert },
+  "/inbox/asks": { empty: text("No open asks."), data: article(/./), error: alert },
+  "/events": { empty: text("Nothing happened yet."), data: article(/./), error: alert },
+  "/process": { empty: () => within(main()).findByRole("region", { name: /^Run base/ }), data: () => within(main()).findAllByRole("link", { name: /WT-12/ }), error: alert },
+  "/ops": { empty: () => within(main()).findByRole("list", { name: "Ops actions" }), data: () => within(main()).findByRole("list", { name: "Releases" }), error: alert },
+  "/watches/scoping": { empty: text("No watches in scoping."), data: article(/./), error: alert },
+  "/watches/dev": { empty: text("No watches in dev."), data: article(/./), error: alert },
+  "/watches/handoff": { empty: text("No watches in handoff."), data: article(/./), error: alert },
+  "/watches/chats": { empty: text("No chats in progress."), data: article(/./), error: alert },
+  "/watches/done": { empty: text("Nothing is done yet."), data: () => within(main()).findAllByRole("link", { name: "WT-50" }), error: alert },
+  "/watches/w1": { empty: text("No messages yet."), data: article("Agent message"), error: alert },
+  // The run page goes to the page of the watch of the run, or to the watches when the run is not found. It shows
+  // only a load that fails.
+  "/runs/r2": { empty: text("No watches in scoping."), data: article("Agent message"), error: alert },
+  "/issues/WT-12": {
+    empty: text("No watches on this issue."),
+    data: async () => {
+      await within(main()).findAllByText("Show the done issues");
+      await waitFor(() => expect(within(main()).queryByText("No watches on this issue.")).not.toBeInTheDocument());
+    },
+    error: alert,
+  },
+  "/no-such-page": {
+    empty: () => screen.findByRole("heading", { level: 1, name: "Page not found" }),
+    data: () => screen.findByRole("heading", { level: 1, name: "Page not found" }),
+    error: () => screen.findByRole("heading", { level: 1, name: "Page not found" }),
+  },
+};
+
+// What each tab of the watch page shows in each state, in its panel.
+const tabs: Record<string, Record<State, (panel: HTMLElement) => Promise<unknown>>> = {
+  Messages: {
+    empty: (p) => within(p).findByText("No messages yet."),
+    data: (p) => within(p).findByRole("article", { name: "Agent message" }),
+    error: (p) => within(p).findAllByRole("alert"),
+  },
+  Runs: {
+    empty: (p) => within(p).findByText("No runs yet."),
+    data: (p) => within(p).findByRole("region", { name: /^Replies/ }),
+    error: (p) => within(p).findAllByRole("alert"),
+  },
+  Extractions: {
+    empty: (p) => within(p).findByText(/^No /),
+    data: (p) => within(p).findAllByRole("article"),
+    error: (p) => within(p).findAllByRole("alert"),
+  },
+  Asks: {
+    empty: (p) => within(p).findByText(/^No /),
+    data: (p) => within(p).findAllByRole("article"),
+    error: (p) => within(p).findAllByRole("alert"),
+  },
+  Checks: {
+    empty: (p) => within(p).findByText(/^No /),
+    data: (p) => within(p).findByRole("region", { name: "Result" }),
+    error: (p) => within(p).findAllByRole("alert"),
+  },
+  Searches: {
+    empty: (p) => within(p).findByText(/^No /),
+    data: (p) => within(p).findAllByRole("article"),
+    error: (p) => within(p).findAllByRole("alert"),
+  },
+  Activity: {
+    empty: (p) => within(p).findByText(/^No /),
+    data: (p) => within(p).findByText("pnpm test"),
+    error: (p) => within(p).findAllByRole("alert"),
+  },
+  Draft: {
+    empty: (p) => within(p).findByText(/^No /),
+    data: (p) => within(p).findByRole("article", { name: /Store the runs/ }),
+    error: (p) => within(p).findAllByRole("alert"),
+  },
+  Actions: {
+    empty: (p) => within(p).findByRole("button", { name: "Mark done" }),
+    data: (p) => within(p).findByRole("button", { name: "Mark done" }),
+    error: (p) => within(p).findAllByRole("alert"),
+  },
+};
+
+// The tabs of the watch page in each state. The data state has each tab. A watch with no items has no Checks
+// and no Searches tab. A watch that does not load has no Draft tab, and a Checks tab with the error.
+const tabsOf: Record<State, string[]> = {
+  empty: ["Messages", "Runs", "Extractions", "Asks", "Activity", "Draft", "Actions"],
+  data: Object.keys(tabs),
+  error: ["Messages", "Runs", "Extractions", "Asks", "Checks", "Activity", "Actions"],
+};
+
+async function checkA11y() {
+  expect(await axeViolations(document.body)).toEqual([]);
+  expect(headingFaults(document.body)).toEqual([]);
+}
+
+describe.each(Object.keys(states) as State[])("each page, %s", (state) => {
+  it.each(Object.keys(pages))("%s has no axe violations and its headings have no gaps", async (path) => {
     renderApp(fakeClient(states[state]), path);
+    await pages[path]![state]();
     await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
-    // The loads that start after the first ones end.
-    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(await axeViolations(document.body)).toEqual([]);
-    expect(headingFaults(document.body)).toEqual([]);
+    await checkA11y();
   });
+
+  it("each tab of the watch page has no axe violations and its headings have no gaps", async () => {
+    renderApp(fakeClient(states[state]), "/watches/w1");
+    const names = () => screen.queryAllByRole("tab").map((t) => /^\w+/.exec(t.textContent ?? "")?.[0]);
+    await waitFor(() => expect(names()).toEqual(tabsOf[state]));
+    for (const name of tabsOf[state]) {
+      const tab = screen.getByRole("tab", { name: new RegExp(`^${name}`) });
+      act(() => fireEvent.click(tab));
+      await tabs[name]![state](document.getElementById(tab.getAttribute("aria-controls")!)!);
+      await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
+      await checkA11y();
+    }
+  });
+});
+
+// The page list of the tests above has a page for each route of the app. A route that only redirects needs no
+// check. The route "*" needs a path that no other route has.
+it("checks each route of the app, or the route is a redirect", () => {
+  const app = readFileSync(resolve(import.meta.dirname, "../App.tsx"), "utf8");
+  const routes = [...app.matchAll(/<Route\s+(?:index|path="([^"]*)")[^>]*element=\{<(\w+)/g)].map((m) => ({
+    path: m[1] === undefined ? "/" : `/${m[1]}`,
+    element: m[2]!,
+  }));
+  expect(routes.length).toBeGreaterThan(10);
+  const pattern = (route: string) => new RegExp(`^${route === "/*" ? "/no-such-page" : route.replace(/:[^/]+/g, "[^/]+")}$`);
+  const missing = routes
+    .filter((r) => r.element !== "Navigate")
+    .filter((r) => !Object.keys(pages).some((path) => pattern(r.path).test(path)))
+    .map((r) => r.path);
+  expect(missing).toEqual([]);
 });
