@@ -513,6 +513,9 @@ export function createRunner({
   const resuming = new Set<string>();
   // IDs of the pending wakeups that wait for a free slot. The runner logged them.
   const slotWaits = new Set<string>();
+  // True when the last poll left a wakeup of an agent turn for lack of a slot. The claim then claims no run, so
+  // that a slot that frees goes to that wakeup at the next poll. Each poll sets it again.
+  let slotWaiting = false;
   // Called when a claimed run or a resume turn frees its slot. serve sets it to start a tick at once, so that a
   // wakeup that waits for a slot does not wait for pollMs.
   let slotFreed: () => void = () => {};
@@ -830,7 +833,8 @@ export function createRunner({
       claimStop = null;
       await reportClaim();
     }
-    while (slotsInUse() < maxRuns && !leaseLapsed && !leaseLost) {
+    // The awaits above can free a slot. A wakeup that waits for a slot gets it before a queued run.
+    while (slotsInUse() < maxRuns && !slotWaiting && !leaseLapsed && !leaseLost) {
       let r: Run | null;
       try {
         r = await client.runs.claim({ runner: lease.runner });
@@ -2374,6 +2378,8 @@ export function createRunner({
   }
 
   async function poll(): Promise<void> {
+    // A poll that fails before its wakeups leaves no wakeup that waits, so the claim goes on.
+    slotWaiting = false;
     // Before the wakeups: a pending answer to a run that is running with no turn starts a resume on each
     // poll, and the check skips a run that a resume holds. The interrupt then makes a runner-restarted
     // wakeup that this poll reads, and that goes first.
@@ -2400,9 +2406,9 @@ export function createRunner({
     // they go on.
     const paused = usagePaused();
     const held = pending.some((w) => !NO_TURN.has(w.reason)) && ((await diskHeld()) || paused);
-    // Run IDs of the wakeups that this poll left for lack of a slot. The poll resumes no later wakeup of such a
-    // run: a slot can free during an await of the poll, and a later wakeup then goes before the restart wakeup.
-    const noSlot = new Set<string>();
+    // True after this poll left a wakeup for lack of a slot. The poll then starts no later resume: a slot can free
+    // during an await of the poll, and a later wakeup must not take it before the wakeup that waits.
+    let waiting = false;
     for (const wakeup of [...pending.filter(restarted), ...pending.filter((w) => !restarted(w))]) {
       if (wakeup.reason === "scoping-complete") {
         // No agent turn and no publish of the run at the same time.
@@ -2431,14 +2437,16 @@ export function createRunner({
         if (!turnsStopped) await ackDelivered(wakeup);
         continue;
       }
-      if (held || active.has(wakeup.runId) || noSlot.has(wakeup.runId)) continue;
+      if (held || active.has(wakeup.runId)) continue;
       if (stillBlocked(wakeup.id, running)) continue;
       // The check awaits. Another caller of poll can start the run in that time.
       if (wakeup.reason === "question-answered" && ((await asking(wakeup)) || active.has(wakeup.runId))) continue;
-      // No free slot: the wakeup stays pending, and a later poll tries it again. The poll runs before the claim,
-      // so the resumes take the free slots first.
-      if (slotsInUse() >= maxRuns) {
-        noSlot.add(wakeup.runId);
+      // No free slot, or an earlier wakeup waits for one: the wakeup stays pending, and a later poll tries it again.
+      // The order of the wakeups thus holds, and a restart wakeup goes first. The poll runs before the claim, and
+      // slotWaiting stops the claim, so the resumes take the free slots first.
+      if (waiting || slotsInUse() >= maxRuns) {
+        waiting = true;
+        slotWaiting = true;
         if (!slotWaits.has(wakeup.id)) {
           slotWaits.add(wakeup.id);
           log(`${wakeup.reason} ${wakeup.refId}: run ${wakeup.runId} waits for a free slot: max_runs is ${maxRuns}.`);

@@ -620,6 +620,69 @@ describe("claim", () => {
       await runner.idle();
     });
 
+    it("resumes no wakeup of another run in the poll that left a restart wakeup for lack of a slot", async () => {
+      const { fake, runner, calls, pending, end } = interrupted(1);
+      fake.wakeups.pending.mockResolvedValue(pending.slice(0, 1));
+      await runner.poll();
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      // The restart wakeup of run2 waits for a slot. When the poll reads the open questions of run3 for its
+      // question-answered wakeup, the turn of run1 ends and frees the slot.
+      const answered = wakeup({ id: "w4", runId: "run3", reason: "question-answered", refId: "q1" });
+      fake.wakeups.pending.mockResolvedValue([pending[1]!, answered]);
+      let read = false;
+      fake.questions.list.mockImplementation(async () => {
+        if (!read) {
+          read = true;
+          await end("sdk-run1");
+          await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "waiting" })));
+          await settled();
+        }
+        return [];
+      });
+      await runner.poll();
+      await settled();
+      expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1"]);
+      // The next poll gives the slot to the restart wakeup of run2, not to the wakeup of run3.
+      await runner.poll();
+      await vi.waitFor(() => expect(calls).toHaveLength(2));
+      await settled();
+      expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2"]);
+      fake.wakeups.pending.mockResolvedValue([]);
+      await end("sdk-run2");
+      await runner.idle();
+    });
+
+    it("claims no run while a wakeup waits for a slot, also when the slot frees during the claim", async () => {
+      const { fake, runner, calls, pending, end } = interrupted(1, [run({ id: "r9", issue: "WT-9" })]);
+      fake.wakeups.pending.mockResolvedValue(pending.slice(0, 2));
+      await runner.poll();
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      // The restart wakeup of run2 waits for a slot.
+      await runner.poll();
+      // The turn of run1 ends while the claim reads the queued runs, before the claim loop.
+      const list = fake.runs.listReadable.getMockImplementation()!;
+      let read = false;
+      fake.runs.listReadable.mockImplementation(async (params) => {
+        if (params?.status === "queued" && !read) {
+          read = true;
+          await end("sdk-run1");
+          await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "waiting" })));
+          await settled();
+        }
+        return list(params);
+      });
+      await runner.claim();
+      expect(read).toBe(true);
+      expect(fake.runs.claim).not.toHaveBeenCalled();
+      // The next poll gives the slot to the restart wakeup of run2.
+      fake.wakeups.pending.mockResolvedValue(pending.slice(1, 2));
+      await runner.poll();
+      await vi.waitFor(() => expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2"]));
+      fake.wakeups.pending.mockResolvedValue([]);
+      await end("sdk-run2");
+      await runner.idle();
+    });
+
     it("stops the claim loop at claimed runs + resume turns", async () => {
       const s = interrupted(3, [run({ id: "r8", issue: "WT-8" }), run({ id: "r9", issue: "WT-9" })]);
       const { fake, runner, calls, gates, end } = s;
