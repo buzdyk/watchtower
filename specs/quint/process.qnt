@@ -839,10 +839,10 @@ module process {
     { nondet watch = ISSUE_WATCHES.oneOf() nondet r = runsOf(watch).oneOf() any { queueHandoff(watch, r), mergePr(ByRunner, watch) } },
   }
 
-  // way has four times the weight of progress, and progress three times the weight of noise. With this weight, a
-  // merge by the runner comes in about one of 30 traces of 100 steps. Then the simulator checks the rules after a
-  // merge by the runner: mergeEndsOnce, doneWatchIsIdle of the base, noScopingOrDevOnClosed on the issue that the
-  // merge moves to Done, and oneHandoffPerPr up to the merge.
+  // way has four times the weight of progress, and progress three times the weight of noise. With this weight, a merge
+  // by the runner comes in about one of 20 traces of 100 steps (quint run --witnesses on 10 seeds of 1000 traces: 4.6
+  // to 6.8 percent). Then the simulator checks the rules after a merge by the runner: mergeEndsOnce, doneWatchIsIdle of
+  // the base, noScopingOrDevOnClosed on the issue that the merge moves to Done, and oneHandoffPerPr up to the merge.
   action step = any {
     progress, progress, progress,
     way, way, way, way, way, way, way, way, way, way, way, way,
