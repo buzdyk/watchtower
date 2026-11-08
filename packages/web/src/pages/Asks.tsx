@@ -2,6 +2,7 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { Ask } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { NewCount } from "../components/Announce.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { useOpenAsks, withAskChange } from "../openAsks.tsx";
@@ -23,9 +24,12 @@ export function AsksPage() {
       state={state}
       empty="No open asks."
       intro={
-        <p className="visually-hidden" role="status">
-          {announcement}
-        </p>
+        <>
+          <p className="visually-hidden" role="status">
+            {announcement}
+          </p>
+          <NewCount list={state.data} one="ask" many="asks" />
+        </>
       }
     >
       {(list) => (

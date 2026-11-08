@@ -1,9 +1,10 @@
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { watchAdditions, watchChanges } from "../test/a11y.ts";
 import { extraction, extractionHint, run, watch } from "../test/fixtures.ts";
 import { percentText } from "./Extractions.tsx";
 import { formatDate } from "../time.ts";
-import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
+import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 
 const page = (v: View) => v.getByRole("region", { name: "Extractions" });
 
@@ -996,5 +997,58 @@ describe("extractions page", () => {
       expect(percentText(hint, "dev")).toBe("0%");
       expect(percentText(extractionHint({ answer: "drop", probabilities: { file: 0, drop: 0.9, fix: 0, scope: 0, dev: 0.1 } }), "drop")).toBe("90%");
     });
+  });
+});
+
+describe("the new count on the extractions page", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("announces the new count of the unfiled extractions when a poll adds one, and nothing when a poll changes nothing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let all = [extraction(), extraction({ id: "e4", title: "Fixing", status: "fixing" })];
+    const client = fakeClient({ allExtractions: async () => all, watches: async () => [watch()] });
+    const v = view(client, "/inbox/extractions");
+    await within(page(v)).findByRole("heading", { name: "Retry the Linear sync" });
+    const status = within(page(v)).getByRole("status", { name: "New extractions" });
+    // The first load announces nothing.
+    expect(status).toBeEmptyDOMElement();
+
+    // A new fixing extraction is not unfiled, so the count does not change.
+    all = [...all, extraction({ id: "e5", title: "Other fixing", status: "fixing" })];
+    await reload();
+    await within(page(v)).findByRole("heading", { name: "Other fixing" });
+    expect(status).toBeEmptyDOMElement();
+
+    all = [extraction({ id: "e2", title: "Newer", createdAt: "2026-10-20T11:00:00.000Z" }), ...all];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent("2 unfiled extractions, 1 new."));
+
+    const changed = watchChanges(status);
+    const loads = client.extractions.list.mock.calls.length;
+    await reload();
+    await waitFor(() => expect(client.extractions.list.mock.calls.length).toBeGreaterThan(loads));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(changed()).toBe(0);
+  });
+
+  it("clears the new count, and announces nothing, when a poll takes the new extraction out", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let all = [extraction()];
+    const v = view(fakeClient({ allExtractions: async () => all, watches: async () => [watch()] }), "/inbox/extractions");
+    await within(page(v)).findByRole("heading", { name: "Retry the Linear sync" });
+    const status = within(page(v)).getByRole("status", { name: "New extractions" });
+
+    all = [extraction({ id: "e2", title: "Newer", createdAt: "2026-10-20T11:00:00.000Z" }), extraction()];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent("2 unfiled extractions, 1 new."));
+
+    const added = watchAdditions(status);
+    all = [extraction()];
+    await reload();
+    await waitFor(() => expect(within(page(v)).queryByRole("heading", { name: "Newer" })).not.toBeInTheDocument());
+    expect(status).toBeEmptyDOMElement();
+    expect(added()).toBe(0);
   });
 });

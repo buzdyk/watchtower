@@ -1,8 +1,9 @@
 import { act, waitFor, within } from "@testing-library/react";
 import { ApiRequestError } from "@watchtower/contract";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { watchAdditions, watchChanges } from "../test/a11y.ts";
 import { ask } from "../test/fixtures.ts";
-import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
+import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 
 const page = (v: View) => v.getByRole("region", { name: "Asks" });
 const side = (v: View) => v.getByRole("navigation", { name: "Main" });
@@ -110,7 +111,8 @@ describe("asks page", () => {
     await user.click(await within(page(v)).findByRole("button", { name: label }));
     expect(client.asks[method]).toHaveBeenCalledWith("k1");
     expect(await within(page(v)).findByText("No open asks.")).toBeInTheDocument();
-    expect(within(page(v)).getByRole("status")).toHaveTextContent(`The ask "Merge PR #12" is ${status}.`);
+    // The status of the page has no name. The new count has one.
+    expect(within(page(v)).getByRole("status", { name: "" })).toHaveTextContent(`The ask "Merge PR #12" is ${status}.`);
     expect(within(page(v)).getByRole("heading", { level: 1, name: "Asks" })).toHaveFocus();
     expect(within(side(v)).getByRole("link", { name: "Asks" })).toBeInTheDocument();
   });
@@ -196,5 +198,52 @@ describe("asks page", () => {
   it("shows the empty state", async () => {
     const v = view(fakeClient(), "/inbox/asks");
     expect(await within(page(v)).findByText("No open asks.")).toBeInTheDocument();
+  });
+});
+
+describe("the new count on the asks page", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("announces the new count of the open asks when a poll adds one, and nothing when a poll changes nothing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let all = [ask()];
+    const client = fakeClient({ allAsks: async () => all });
+    const v = view(client, "/inbox/asks");
+    await within(page(v)).findByRole("article", { name: "Merge PR #12" });
+    const status = within(page(v)).getByRole("status", { name: "New asks" });
+    // The first load announces nothing.
+    expect(status).toBeEmptyDOMElement();
+
+    all = [ask({ id: "k2", title: "Set the token", createdAt: "2026-10-20T11:00:00.000Z" }), ask()];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent("2 open asks, 1 new."));
+
+    const changed = watchChanges(status);
+    const loads = client.asks.list.mock.calls.length;
+    await reload();
+    await waitFor(() => expect(client.asks.list.mock.calls.length).toBeGreaterThan(loads));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(changed()).toBe(0);
+  });
+
+  it("clears the new count, and announces nothing, when a poll takes the new ask out", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let all = [ask()];
+    const v = view(fakeClient({ allAsks: async () => all }), "/inbox/asks");
+    await within(page(v)).findByRole("article", { name: "Merge PR #12" });
+    const status = within(page(v)).getByRole("status", { name: "New asks" });
+
+    all = [ask({ id: "k2", title: "Set the token", createdAt: "2026-10-20T11:00:00.000Z" }), ask()];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent("2 open asks, 1 new."));
+
+    const added = watchAdditions(status);
+    all = [ask()];
+    await reload();
+    await waitFor(() => expect(within(page(v)).queryByRole("article", { name: "Set the token" })).not.toBeInTheDocument());
+    expect(status).toBeEmptyDOMElement();
+    expect(added()).toBe(0);
   });
 });

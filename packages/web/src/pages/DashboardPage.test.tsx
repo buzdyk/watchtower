@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import type { CheckoutReport, RunnerReport } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ask, question, sighting } from "../test/fixtures.ts";
+import { ask, extraction, question, sighting } from "../test/fixtures.ts";
 import { watchAdditions, watchChanges } from "../test/a11y.ts";
 import { fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
@@ -129,6 +129,67 @@ describe("the new count on the dashboard", () => {
     expect(await within(line).findByText("1 open")).toBeInTheDocument();
     expect(status).toBeEmptyDOMElement();
     expect(added()).toBe(0);
+  });
+
+  it("announces the new count when a poll adds an unfiled extraction or an open ask, and nothing when a poll changes nothing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let extractions = [extraction()];
+    let asks = [ask()];
+    const client = fakeClient({ allExtractions: async () => extractions, allAsks: async () => asks });
+    renderApp(client);
+    const page = screen.getByRole("region", { name: "Dashboard" });
+    const lines = within(page).getAllByRole("listitem");
+    expect(await within(lines[2]!).findByText("1 open")).toBeInTheDocument();
+    expect(await within(lines[3]!).findByText("1 open")).toBeInTheDocument();
+    const newExtractions = within(page).getByRole("status", { name: "New extractions" });
+    const newAsks = within(page).getByRole("status", { name: "New asks" });
+    expect(newExtractions).toBeEmptyDOMElement();
+    expect(newAsks).toBeEmptyDOMElement();
+
+    extractions = [extraction({ id: "e2" }), extraction()];
+    await reload();
+    expect(await within(newExtractions).findByText("2 unfiled extractions, 1 new.")).toBeInTheDocument();
+    expect(newAsks).toBeEmptyDOMElement();
+
+    asks = [ask(), ask({ id: "k2" }), ask({ id: "k3" })];
+    await reload();
+    expect(await within(newAsks).findByText("3 open asks, 2 new.")).toBeInTheDocument();
+
+    const changed = [watchChanges(newExtractions), watchChanges(newAsks)];
+    const loads = client.asks.list.mock.calls.length;
+    await reload();
+    await waitFor(() => expect(client.asks.list.mock.calls.length).toBeGreaterThan(loads));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(changed.map((c) => c())).toEqual([0, 0]);
+  });
+
+  it("clears the new count, and announces nothing, when a poll takes the new extraction and the new ask out", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let extractions = [extraction()];
+    let asks = [ask()];
+    renderApp(fakeClient({ allExtractions: async () => extractions, allAsks: async () => asks }));
+    const page = screen.getByRole("region", { name: "Dashboard" });
+    const lines = within(page).getAllByRole("listitem");
+    expect(await within(lines[2]!).findByText("1 open")).toBeInTheDocument();
+    expect(await within(lines[3]!).findByText("1 open")).toBeInTheDocument();
+    const newExtractions = within(page).getByRole("status", { name: "New extractions" });
+    const newAsks = within(page).getByRole("status", { name: "New asks" });
+
+    extractions = [extraction({ id: "e2" }), extraction()];
+    asks = [ask({ id: "k2" }), ask()];
+    await reload();
+    expect(await within(newExtractions).findByText("2 unfiled extractions, 1 new.")).toBeInTheDocument();
+    expect(await within(newAsks).findByText("2 open asks, 1 new.")).toBeInTheDocument();
+
+    const added = [watchAdditions(newExtractions), watchAdditions(newAsks)];
+    extractions = [extraction()];
+    asks = [ask()];
+    await reload();
+    expect(await within(lines[2]!).findByText("1 open")).toBeInTheDocument();
+    expect(await within(lines[3]!).findByText("1 open")).toBeInTheDocument();
+    expect(newExtractions).toBeEmptyDOMElement();
+    expect(newAsks).toBeEmptyDOMElement();
+    expect(added.map((a) => a())).toEqual([0, 0]);
   });
 });
 
