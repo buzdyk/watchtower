@@ -2,22 +2,11 @@ import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, type DoneIssue, type DoneRow } from "@watchtower/contract";
 import { inProgressWatch, issue, run, watch } from "../test/fixtures.ts";
-import { changes, fakeClient, renderApp, setupUser } from "../test/render.tsx";
+import { changes, fakeClient, renderApp, setupUser, type View, view } from "../test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
 });
-
-// A test that passes its timeout does not stop. Vitest cleans up and starts the next test, but the body of the
-// late test continues. Two items prevent that the late test acts on the page of the next test:
-// - setupUser stops the user events of the late test at its next key or pointer action, because vitest aborts
-//   the signal of the test. User-event sends each key to the focused element of the document, so a query
-//   cannot stop it.
-// - view gives the queries of the container of the test. The late test finds only its own page, which the
-//   cleanup removed.
-// The fireEvent, act and fake timer calls of a late test continue.
-type View = ReturnType<typeof within>;
-const view = (client: ReturnType<typeof fakeClient>, path: string): View => within(renderApp(client, path).container);
 
 const promptBox = (v: View) => v.getByRole("textbox", { name: "Prompt" });
 const keyField = (v: View) => v.getByRole("textbox", { name: "Issue key" });
