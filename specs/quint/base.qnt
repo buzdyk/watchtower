@@ -248,8 +248,10 @@ module base {
     watchIssue: int -> int,
     // A user message of the watch has no chat-reply wakeup that waits or that the agent read.
     msgWaits: int -> bool,
-    // The runs whose claim started a turn while Linear had their issue Done or Canceled.
+    // The runs whose claim or resume started a turn while Linear had their issue Done or Canceled.
     startsOnClosed: Set[int],
+    // The wakeups that a resume acked with no turn, as Linear had the issue of the run Done or Canceled.
+    refusedOnClosed: Set[int],
   }
 
   pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false, turnBy: 0, updatedAt: 0, baseSha: 0, forPr: 0,
@@ -301,6 +303,7 @@ module base {
     watchIssue: WATCHES.mapBy(_ => 0),
     msgWaits: WATCHES.mapBy(_ => false),
     startsOnClosed: Set(),
+    refusedOnClosed: Set(),
   }
 
   // --- Segment 4 (implementation) ---

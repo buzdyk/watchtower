@@ -1033,9 +1033,32 @@ describe("migrations", { timeout: 60_000 }, () => {
     ]);
   });
 
-  it("give each old run a null stopped_at", async () => {
+  // A run from before the cwd column ran in its worktree. A run with no worktree ran in the checkout of the runner,
+  // which the store does not know, so its cwd stays null.
+  it("give cwd the worktree of each old run that has a session and a worktree, and null to the others", async () => {
     const db = emptyDb();
     const before = migrationsUpTo("20261108015029_search_injection");
+    await migrate(db, before, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w', 'WT-1', ${at})`);
+    const addRun = (id: string, worktree: string | null, session: string | null) =>
+      db.execute(
+        sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, worktree, sdk_session_id, created_at, updated_at) VALUES (${id}, 'w', 'WT-1', 'implementation', '', 'done', ${worktree}, ${session}, ${at}, ${at})`,
+      );
+    await addRun("both", "/repo/.worktrees/wt-1", "sdk-1");
+    await addRun("no-session", "/repo/.worktrees/wt-1", null);
+    await addRun("no-worktree", null, "sdk-2");
+    await migrate(db, migrationsFolder, silent);
+    expect(await rows(db, sql`SELECT id, cwd FROM runs ORDER BY id`)).toEqual([
+      { id: "both", cwd: "/repo/.worktrees/wt-1" },
+      { id: "no-session", cwd: null },
+      { id: "no-worktree", cwd: null },
+    ]);
+  });
+
+  it("give each old run a null stopped_at", async () => {
+    const db = emptyDb();
+    const before = migrationsUpTo("20261108033258_run_cwd");
     await migrate(db, before, silent);
     const at = "2026-01-01T00:00:00.000Z";
     // One watch for each run: a watch has one active run at most.

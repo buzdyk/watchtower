@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  isClosed,
   Team,
   type Client,
   type DocPublishStep,
@@ -148,6 +149,15 @@ export async function publishDraft(client: Client, linear: LinearPort, wakeup: W
   let epic: LinearIssue[] = [];
   if (draft.docs.some((d) => d.publishedAt === null)) {
     epic = await step("check", null, () => readEpic(linear, root));
+    // The user can close the root in Linear during the turn, before the sync stores the new status.
+    const rootIssue = epic[0]!;
+    if (isClosed(rootIssue)) {
+      throw new PublishError(
+        "check",
+        root,
+        `${root} is ${rootIssue.status || "closed"} in Linear. A publish writes only to an open issue: open ${root} again in Linear to publish.`,
+      );
+    }
     const changed = changedIssues(draft, epic);
     if (changed.length) {
       throw new PublishError("check", null, `${changed.join(", ")} changed in Linear after the run read the epic.`, changed);

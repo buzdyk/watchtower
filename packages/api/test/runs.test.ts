@@ -39,6 +39,7 @@ describe("runs", () => {
       base: null,
       error: null,
       sdkSessionId: null,
+      cwd: null,
       lastHeartbeatAt: null,
       claimedAt: null,
     });
@@ -460,6 +461,16 @@ describe("runs", () => {
     const invalid = await call("PATCH", `/runs/${run.id}`, { status: "paused", prUrl: "not a url", branch: 5 });
     expect(invalid.status).toBe(400);
     expect(invalid.body.issues.map((i: { path: string }) => i.path).sort()).toEqual(["branch", "prUrl", "status"]);
+  });
+
+  // The runner sends the directory of each turn, so the run card can show the command that resumes the session.
+  it("sets cwd on an update, and refuses an empty cwd", async () => {
+    const { call, client } = await setup();
+    const run = await startRun(client, "WT-1");
+    await client.runs.claim();
+    expect(await client.runs.update(run.id, { cwd: "/repo/.worktrees/wt-1" })).toMatchObject({ status: "running", cwd: "/repo/.worktrees/wt-1" });
+    expect((await client.runs.get(run.id)).cwd).toBe("/repo/.worktrees/wt-1");
+    expect((await call("PATCH", `/runs/${run.id}`, { cwd: "" })).status).toBe(400);
   });
 
   // The runner claims the run, then starts the agent with a first heartbeat. A claim or an update without a

@@ -34,6 +34,9 @@ export type Config = {
   // The number of the test PR in WATCHTOWER_REPO: a check run gets the test tools, which write only to this PR and
   // its watch (ADR 0027). Null: a check run has no test tools.
   releaseTestPr: number | null;
+  // The most agent turns of the runner at a time: claimed runs and resume turns. The --max-runs flag of serve
+  // goes over it (withMaxRunsFlag).
+  maxRuns: number;
 };
 
 // The globs of the paths that hold a PR from a merge by the runner: a person merges it. They include the merge
@@ -63,6 +66,7 @@ export const DEFAULT_CONFIG: Config = {
   autoMerge: "never",
   mergeHoldPaths: [...DEFAULT_MERGE_HOLD_PATHS],
   releaseTestPr: null,
+  maxRuns: 5,
 };
 
 // The values of each setting of watchtower.yaml that takes one of a list of values.
@@ -72,10 +76,11 @@ const SETTINGS = {
   dev_after_scoping: DEV_AFTER_SCOPING,
   auto_merge: AUTO_MERGE,
 } as const;
-export type Setting = keyof typeof SETTINGS | "merge_hold_paths" | "release_test_pr";
+export type Setting = keyof typeof SETTINGS | "merge_hold_paths" | "release_test_pr" | "max_runs";
 
-// The config and the settings that the file sets. read is false when the file does not exist.
-export type LoadedConfig = { config: Config; read: boolean; set: Setting[] };
+// The config and the settings that the file sets. read is false when the file does not exist. flags: the
+// settings that a flag of serve sets, over the file.
+export type LoadedConfig = { config: Config; read: boolean; set: Setting[]; flags?: Setting[] };
 
 // watchtower.yaml at the root of this checkout, not of the target repo of the runner.
 export const CONFIG_PATH = fileURLToPath(new URL("../../../watchtower.yaml", import.meta.url));
@@ -95,9 +100,15 @@ export async function loadConfig(path: string): Promise<LoadedConfig> {
 
 // The lines of the start log: each setting, its value and its source. A setting that the file does not set
 // has the default.
-export function configLog({ config, read, set }: LoadedConfig, path = CONFIG_PATH): string[] {
+export function configLog({ config, read, set, flags = [] }: LoadedConfig, path = CONFIG_PATH): string[] {
   const source = (key: Setting) =>
-    !read ? `default: ${path} does not exist` : set.includes(key) ? path : `default: not set in ${path}`;
+    flags.includes(key)
+      ? `flag --${key.replaceAll("_", "-")}`
+      : !read
+        ? `default: ${path} does not exist`
+        : set.includes(key)
+          ? path
+          : `default: not set in ${path}`;
   return [
     `merge_main: ${config.mergeMain} (${source("merge_main")})`,
     `handoff_after_dev: ${config.handoffAfterDev} (${source("handoff_after_dev")})`,
@@ -105,7 +116,17 @@ export function configLog({ config, read, set }: LoadedConfig, path = CONFIG_PAT
     `auto_merge: ${config.autoMerge} (${source("auto_merge")})`,
     `merge_hold_paths: ${config.mergeHoldPaths.length > 0 ? config.mergeHoldPaths.join(", ") : "none"} (${source("merge_hold_paths")})`,
     `release_test_pr: ${config.releaseTestPr === null ? "none" : `#${config.releaseTestPr}`} (${source("release_test_pr")})`,
+    `max_runs: ${config.maxRuns} (${source("max_runs")})`,
   ];
+}
+
+// The loaded config with the --max-runs flag of serve over max_runs of the file. No flag (undefined) leaves the
+// file or the default. Throws on a flag that is not a whole number of 1 or more.
+export function withMaxRunsFlag(loaded: LoadedConfig, flag: string | undefined): LoadedConfig {
+  if (flag === undefined) return loaded;
+  const maxRuns = /^\d+$/.test(flag) ? Number(flag) : NaN;
+  if (!Number.isSafeInteger(maxRuns) || maxRuns < 1) throw new Error("--max-runs must be a whole number of 1 or more.");
+  return { ...loaded, config: { ...loaded.config, maxRuns }, flags: [...(loaded.flags ?? []), "max_runs"] };
 }
 
 // The config from the text of the file, and the settings that the text sets.
@@ -139,6 +160,14 @@ export function parseConfig(text: string, path = "watchtower.yaml"): { config: C
         throw new Error(`${path}: release_test_pr must be the number of a PR in WATCHTOWER_REPO.`);
       }
       config.releaseTestPr = value as number | null;
+      set.push(key);
+      continue;
+    }
+    if (key === "max_runs") {
+      if (!(Number.isSafeInteger(value) && (value as number) >= 1)) {
+        throw new Error(`${path}: max_runs must be a whole number of 1 or more.`);
+      }
+      config.maxRuns = value as number;
       set.push(key);
       continue;
     }
