@@ -348,6 +348,28 @@ check "a port that is not only digits after the parse is not avoided" \
 check "the primary .env: export, spaces, quotes, a comment and : are read" 'avoided 40301 && avoided 40302'
 rm -rf "$repo/.worktrees/f"[1-8] "$repo/.env"
 
+# A worktree .env that is not readable gives no ports, and the script reads the .env files after
+# it. The unreadable file is the first of the two in the order of find. root reads a file with
+# mode 000, so the check is skipped for root.
+if [ "$(id -u)" -eq 0 ]; then
+  echo "skip a worktree .env that is not readable: root reads a file with mode 000"
+else
+  mkdir -p "$repo/.worktrees/u1" "$repo/.worktrees/u2"
+  : >"$repo/.worktrees/u1/.env"
+  : >"$repo/.worktrees/u2/.env"
+  mapfile -t uenv < <(cd "$repo" && find -H .worktrees -path '*/u[12]/.env' -type f)
+  printf 'WATCHTOWER_API_PORT=40401\nWATCHTOWER_WEB_PORT=40501\n' >"$repo/${uenv[0]}"
+  printf 'WATCHTOWER_API_PORT=40402\nWATCHTOWER_WEB_PORT=40502\n' >"$repo/${uenv[1]}"
+  chmod 000 "$repo/${uenv[0]}"
+  rm -f "$tmp/node-args"
+  out=$(PATH="$tmp/bin:$PATH" mw NAME=unread 2>&1); rc=$?
+  args=" $(cat "$tmp/node-args" 2>/dev/null) "
+  check "a worktree .env that is not readable: the run passes, and the ports of the next .env are avoided" \
+    '[ $rc -eq 0 ] && avoided 40402 && avoided 40502'
+  chmod 644 "$repo/${uenv[0]}"
+  rm -rf "$repo/.worktrees/u1" "$repo/.worktrees/u2"
+fi
+
 # Each form of the COMPOSE_PROJECT_NAME line in the main checkout gives the prefix x.
 n=0
 for line in 'export COMPOSE_PROJECT_NAME=x' 'COMPOSE_PROJECT_NAME="x"' "COMPOSE_PROJECT_NAME='x'" \

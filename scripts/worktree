@@ -85,9 +85,9 @@ reinstall_fix() { echo "Run pnpm install --frozen-lockfile in $1 again."; }
 # at its closing quote. In a value without quotes, a comment starts at a space and #. Escapes and
 # ${OTHER} are not parsed.
 env_of() {
-  # A missing file gives an empty value, not a failure of the pipe under pipefail.
-  [[ -f "$1" ]] || return 0
-  sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?'"$2"'[[:space:]]*[=:][[:space:]]*//p' "$1" 2>/dev/null | tail -n 1 |
+  # A file that is missing or not readable gives an empty value, not a failure of the pipe under
+  # pipefail. A failure stops the caller under set -e: taken_ports then skips the .env files after it.
+  { sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?'"$2"'[[:space:]]*[=:][[:space:]]*//p' "$1" 2>/dev/null || true; } | tail -n 1 |
     sed -E "s/[[:space:]]+$//; /^[\"']/!s/ #.*//; s/[[:space:]]+$//; s/^\"([^\"]*)\".*|^'([^']*)'.*/\1\2/"
 }
 
