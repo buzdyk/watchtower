@@ -450,6 +450,8 @@ export const PostedReply = z.object({ wakeupId: Id, replyId: Id });
 // the root of the draft, and its runId is the run of the draft.
 // A send-replies wakeup resumes no run: the runner posts the replies of the round to GitHub. Its refId is
 // the reply round, and its runId is the run of the round.
+// run-stopped: the user stopped the run (POST /runs/:id/stop). Its runId and its refId are the run. The runner
+// stops the turn of the run, and starts no turn of it.
 export const WakeupReason = z.enum([
   "question-answered",
   "review-answered",
@@ -460,6 +462,7 @@ export const WakeupReason = z.enum([
   "scoping-complete",
   "usage-limit",
   "send-replies",
+  "run-stopped",
 ]);
 
 // What starts after the filing of an extraction. scope: the new issue is in Scoping, and the link starts
@@ -790,6 +793,9 @@ export const Run = z.object({
   // True only for the dev run that Dev on a sighting starts (POST /sightings/:id/decision, action dev).
   // The runner then accepts the live status in SIGHTING_DEV_STATUSES also. False for each other run.
   fromSighting: z.boolean(),
+  // When the user stopped the run (POST /runs/:id/stop). A stopped run is failed, and no later write makes it
+  // active again. Null: the user did not stop the run.
+  stoppedAt: Timestamp.nullable(),
 });
 
 export const CreateRun = z
@@ -980,6 +986,11 @@ export const WAKEUP_NOT_PENDING = "the wakeup is not pending";
 // of the turn of the run, and of such a change of an interrupted run. The turn of the caller ended, for example
 // when it lost the api, and another runner resumed the run.
 export const RUN_TURN_OF_OTHER_RUNNER = "the turn of the run is of another runner";
+// The error of the 409 of a write that can make a stopped run active again: a change of status, a heartbeat, or a
+// publish of the draft of the run.
+export const RUN_IS_STOPPED = "the run is stopped";
+// The error of a run that the user stopped.
+export const STOPPED_BY_USER = "Stopped by the user.";
 
 // --- Issues ----------------------------------------------------------------
 

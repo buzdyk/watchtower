@@ -398,6 +398,9 @@ export const runs = pgTable(
     // Run does not show them.
     turnWakeupId: text("turn_wakeup_id"),
     turnRunner: text("turn_runner"),
+    // When the user stopped the run. The lock of the stop: no later change of status, heartbeat or wakeup makes
+    // the run active again.
+    stoppedAt: timestamptz("stopped_at"),
   },
   (t) => [
     index("runs_status_idx").on(t.status),

@@ -379,7 +379,12 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // 409 when the run is not running, or, with a runner, when the turn of the run is of another runner.
       interrupt: (runId: string, reason: string, more: Omit<s.InterruptRun, "reason"> = {}) =>
         call("POST", `/runs/${id(runId)}/interrupt`, s.Run, { reason, ...more } satisfies s.InterruptRun),
-      // The runner starts the agent of the run, and then beats while the agent works.
+      // The user stops a running, waiting or interrupted run that is not an ops run. The run fails with
+      // STOPPED_BY_USER and gets stoppedAt, its pending wakeups end, and the runner gets a run-stopped wakeup.
+      // 409 for another status or an ops run.
+      stop: (runId: string) => call("POST", `/runs/${id(runId)}/stop`, s.Run),
+      // The runner starts the agent of the run, and then beats while the agent works. 409 RUN_IS_STOPPED on a
+      // stopped run.
       heartbeat: (runId: string) => call("POST", `/runs/${id(runId)}/heartbeat`, s.Run),
       // The text the agent writes in the run. It goes into the chat of the watch of the run.
       addMessage: (runId: string, input: s.CreateAgentMessage, options?: RequestOptions) =>

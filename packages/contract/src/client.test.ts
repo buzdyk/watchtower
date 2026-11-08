@@ -22,6 +22,7 @@ const run = {
   opsFollowUp: null,
   heldBy: [],
   fromSighting: false,
+  stoppedAt: null,
   error: null,
   chatBefore: null,
   sdkSessionId: null,

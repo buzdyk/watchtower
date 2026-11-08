@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { PublishFailure } from "@watchtower/contract";
+import { RUN_IS_STOPPED, type PublishFailure } from "@watchtower/contract";
 import { and, eq } from "drizzle-orm";
 import { draftDocs } from "../src/db/schema.ts";
 import { agentRun, issueInput, questionInput, setup, syncTodo } from "./helpers.ts";
@@ -348,6 +348,22 @@ describe("draft publish", () => {
       expect((await t.call("POST", "/drafts/WT-1/complete")).status).toBe(202);
     });
   }
+
+  it("returns 202 for the parent while the draft of a child belongs to a stopped run", async () => {
+    const t = await opened();
+    await t.rooted();
+    const child = await childDraft(t);
+    await t.client.runs.stop(child.run.id);
+    expect((await t.call("POST", "/drafts/WT-1/complete")).status).toBe(202);
+  });
+
+  it("returns 409 RUN_IS_STOPPED for the draft of a stopped run, with no wakeup", async () => {
+    const t = await opened();
+    await t.rooted();
+    await t.client.runs.stop(t.run.id);
+    expect(await t.call("POST", "/drafts/WT-1/complete")).toEqual({ status: 409, body: { error: RUN_IS_STOPPED } });
+    expect((await t.client.wakeups.pending()).map((w) => w.reason)).toEqual(["run-stopped"]);
+  });
 
   it("returns 409 for the parent again when a new run on the child opens its draft", async () => {
     const t = await opened();

@@ -18,11 +18,19 @@ const columns = {
   createdAt: wakeups.createdAt,
 };
 
-// then: only a file-extraction wakeup has it. dueAt: only a usage-limit wakeup has it.
+// The wakeups that a stopped run still gets: they start no agent turn.
+const toStoppedRun: ReadonlySet<WakeupReason> = new Set(["file-extraction", "send-replies", "run-stopped"]);
+
+// then: only a file-extraction wakeup has it. dueAt: only a usage-limit wakeup has it. A stopped run gets no
+// wakeup that starts a turn: the answer, the verdict or the message is stored, and the wakeup is not.
 export async function addWakeup(
   store: Store,
   wakeup: { reason: WakeupReason; runId: string; refId: string; then?: FileThen | null; dueAt?: string | null; answerSeq?: number | null },
 ) {
+  if (!toStoppedRun.has(wakeup.reason)) {
+    const run = await first(store.select({ stoppedAt: runs.stoppedAt }).from(runs).where(eq(runs.id, wakeup.runId)).limit(1));
+    if (run?.stoppedAt) return;
+  }
   await store.insert(wakeups).values({ id: randomUUID(), then: null, dueAt: null, answerSeq: null, ...wakeup, createdAt: now() });
 }
 
