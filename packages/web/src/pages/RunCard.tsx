@@ -1,4 +1,5 @@
 import { Heart, HeartCrack, HeartPulse } from "lucide-react";
+import { Link } from "react-router";
 import type { Run } from "@watchtower/contract";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate, formatDuration, formatRelative } from "../time.ts";
@@ -27,6 +28,7 @@ export function RunCard({ run }: RunCardProps) {
       </p>
       <p className="run-time">{elapsed(run)}</p>
       <HeldBy run={run} />
+      <WaitsForCheck run={run} />
       {run.error && <p className={run.status === "interrupted" ? "run-reason" : "run-error"}>{run.error}</p>}
     </article>
   );
@@ -46,6 +48,25 @@ export function HeldBy({ run }: { run: Run }) {
         </span>
       ))}
     </p>
+  );
+}
+
+// The active check run that a queued check run waits for: the claim gives one check run at a time (ADR 0027).
+// Null when the run waits for no check run.
+export function WaitsForCheck({ run }: { run: Run }) {
+  if (!run.waitsForCheck) return null;
+  return (
+    <p className="run-held">
+      <WaitsForCheckText wait={run.waitsForCheck} />
+    </p>
+  );
+}
+
+function WaitsForCheckText({ wait }: { wait: NonNullable<Run["waitsForCheck"]> }) {
+  return (
+    <>
+      Waiting for the check run of <Link to={`/watches/${encodeURIComponent(wait.watchId)}`}>another release</Link>.
+    </>
   );
 }
 
@@ -98,7 +119,15 @@ export function AgentWorking({ run }: { run: Run | undefined }) {
           </span>
         )}
       </p>
-      <p className="message-text">{workingText(run, now)}</p>
+      <p className="message-text">
+        {run.status === "queued" && run.waitsForCheck ? (
+          <>
+            Queued. <WaitsForCheckText wait={run.waitsForCheck} />
+          </>
+        ) : (
+          workingText(run, now)
+        )}
+      </p>
     </aside>
   );
 }

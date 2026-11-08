@@ -41,6 +41,16 @@ describe("run card", () => {
     expect(within(held).getByText(/^Queued for 2m/)).toBeInTheDocument();
   });
 
+  it("shows the active check run that a queued check run waits for, with a link to its watch", () => {
+    const queued = card(run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0" } }));
+    expect(queued).toHaveTextContent("Waiting for the check run of another release.");
+    expect(within(queued).getByRole("link", { name: "another release" })).toHaveAttribute("href", "/watches/w0");
+  });
+
+  it("shows no check wait on a run whose waitsForCheck is null", () => {
+    expect(card(run({ kind: "check", issue: null }))).not.toHaveTextContent("check run");
+  });
+
   it("shows no wait on a queued run that is not held", () => {
     expect(card(run({ kind: "implementation" }))).not.toHaveTextContent("Waiting for");
   });
@@ -202,6 +212,16 @@ describe("agent status card", () => {
   it("says that no runner has claimed a queued run", () => {
     render(<AgentWorking run={run({ status: "queued" })} />);
     expect(card()).toHaveTextContent("Queued. No runner has claimed the run yet.");
+  });
+
+  it("says which check run a queued check run waits for, with a link to its watch", () => {
+    render(
+      <MemoryRouter>
+        <AgentWorking run={run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0" } })} />
+      </MemoryRouter>,
+    );
+    expect(card()).toHaveTextContent(/Queued\. Waiting for the check run of another release\.$/);
+    expect(within(card()).getByRole("link", { name: "another release" })).toHaveAttribute("href", "/watches/w0");
   });
 
   it("says that the runner resumes an interrupted run", () => {
