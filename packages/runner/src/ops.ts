@@ -284,7 +284,7 @@ export function pullFollowUp(files: string[]): OpsFollowUp | null {
     const base = f.split("/").at(-1)!;
     if (base === "package.json") return !f.startsWith("packages/runner/");
     if (base === "Dockerfile" || base.startsWith("Dockerfile.") || base.endsWith(".Dockerfile")) return true;
-    // The api applies its migrations at its start (packages/api/migrations, and drizzle/ before WT-684).
+    // The api applies its migrations at its start.
     if (f.startsWith("packages/api/migrations/")) return true;
     return ["pnpm-lock.yaml", "pnpm-workspace.yaml", "compose.yaml"].includes(f) || f.split("/").includes("drizzle");
   };

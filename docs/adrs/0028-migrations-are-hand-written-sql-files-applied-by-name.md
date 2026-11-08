@@ -50,13 +50,11 @@ Rejected:
 ## Consequences
 
 A change to `schema.ts` needs a migration that you write by hand. The drift test gives its SQL.
-`pushSchema` reports each multi-column constraint as changed, so the drift test keeps a list of
-these constraints and checks them in the store itself. drizzle-kit 0.31.11 has a patch in
-`patches/`, so that `pushSchema` gives the query parameters to the database.
+`pushSchema` reports each multi-column constraint as changed, so the drift test skips a drop and
+an add of such a constraint only when the add has the definition that the store has. drizzle-kit
+0.31.11 has a patch in `patches/`, so that `pushSchema` gives the query parameters to the database.
 
-A migration of an open branch in `packages/api/drizzle/` moves to `packages/api/migrations/` in
-its rebase, with a `.sha256` (see `docs/migrations.md`). The `drizzle` schema stays in the live
-store.
+The `drizzle` schema stays in the live store.
 
 ## Related
 
