@@ -6,7 +6,7 @@ import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
 const page = (v: View) => v.getByRole("region", { name: "Process" });
 const machine = (v: View, name: string) => within(page(v)).getByRole("region", { name: new RegExp(`^${name} \\w+\\.qnt$`) });
 const diagram = (v: View, name: string) => within(machine(v, name)).getByRole("group", { name: `${name} states` });
-const node = (v: View, name: string, state: string) => within(diagram(v, name)).getByRole("button", { name: new RegExp(`^${name} ${state} `) });
+const node = (v: View, name: string, state: string) => within(diagram(v, name)).getByRole("button", { name: new RegExp(`^${name} ${state}( |$)`) });
 // The chips of a node: a list next to its button, not in it.
 const chips = (v: View, name: string, state: string) => within(diagram(v, name)).getByRole("list", { name: `${name} ${state} entities` });
 const phoneList = (v: View, name: string) => within(machine(v, name)).getByRole("list", { name: `${name} by state` });
@@ -55,7 +55,7 @@ describe("process page", () => {
       "PR pr.qnt",
     ]);
     expect(within(diagram(v, "Run")).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Run NoRun 0",
+      "Run NoRun",
       "Run Queued queued 1",
       "Run Running running 2",
       "Run Waiting waiting 1",
@@ -94,7 +94,7 @@ describe("process page", () => {
     const v = view(client(), "/process");
     await within(page(v)).findByRole("region", { name: /^PR pr/ });
     expect(within(diagram(v, "PR")).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-      "PR NoPr 0",
+      "PR NoPr",
       "PR PrOpen open · live only 1",
       "PR PrMerged merged · live only 1",
       "PR PrClosed not in the api 0",

@@ -150,8 +150,8 @@ export function ProcessDiagram({
           tabIndex={0}
           aria-pressed={isSelected(state)}
           // The name has the visible text of the node, in its order, after the machine: voice control finds the
-          // node by the words on it.
-          aria-label={[machine.title, name, sub, list.length].filter((part) => part !== "").join(" ")}
+          // node by the words on it. The initial node shows only its name.
+          aria-label={(initial ? [machine.title, name] : [machine.title, name, sub, list.length]).filter((part) => part !== "").join(" ")}
           onClick={() => onSelect({ machine: machine.id, state })}
           onKeyDown={keyDown(state)}
         >
