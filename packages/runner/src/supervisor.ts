@@ -10,6 +10,7 @@ import {
   type Run,
   UnreadableRunError,
   type Wakeup,
+  WAKEUP_NOT_PENDING,
 } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { contractReader } from "./contract-check.ts";
@@ -134,7 +135,7 @@ export function createSupervisor({
     // A stop can come while the tick waits on the api. The tick then starts no run: stop() does not wait for it.
     const next = await nextWakeup();
     if (stopped) return;
-    if (next) return track(next.id, () => resume(next));
+    if (next) return track(next.runId, () => resume(next));
     await checkContract();
     if (stopped) return;
     let r: Run | null;
@@ -303,9 +304,17 @@ export function createSupervisor({
     // to one run.
     const first = found.sdkSessionId ? (restart ? [OPS_RESTART_PROMPT] : []) : [opsPrompt(action.data)];
     const prompt = [...first, ...(answered ? [answered] : [])].join("\n\n");
+    // patientClient sends the change again after a lost response: the api gives the run as it is for the same
+    // wakeup and runner.
     try {
-      await client.runs.update(found.id, { status: "running", error: null, runner: id });
+      await client.runs.update(found.id, { status: "running", error: null, wakeupId: wakeups[0]!.id, runner: id });
     } catch (err) {
+      // Another process acked the wakeup. No turn and no ack: the next tick does not read the wakeup.
+      if (err instanceof ApiRequestError && err.status === 409 && err.message === WAKEUP_NOT_PENDING) {
+        const x = wakeups[0]!;
+        log(`${x.reason} ${x.refId}: ${err.message}. Run ${found.id} does not resume for it.`);
+        return;
+      }
       // The run is running, or another ops run is active. The wakeup stays, and a later tick tries again.
       if (err instanceof ApiRequestError && err.status === 409) {
         log(`ops run ${found.id}: ${err.message}. It resumes later.`);

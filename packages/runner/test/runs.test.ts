@@ -3095,7 +3095,7 @@ describe("handoff runs", () => {
     const first = setup({ script: asks, queue: [handoffRun()], found: inReview });
     await first.runner.claim();
     await first.runner.idle();
-    expect(first.runUpdates().map(([, update]) => update)).not.toContainEqual({ status: "done" });
+    expect(first.runUpdates().map(([, update]) => update)).not.toContainEqual(expect.objectContaining({ status: "done" }));
 
     const second = setup({ queue: [], script: async function* () { yield result(); } });
     second.fake.runs.get.mockResolvedValue(second.stored({ kind: "handoff", branch: "greg/wt-12", worktree: "/wt" }));
@@ -3890,6 +3890,75 @@ describe("merge runs", () => {
     expect(calls).toHaveLength(0);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "A merge run has no branch.", runner: RUNNER_ID }]);
   });
+
+  // The agent has no GitHub token (ADR 0013), so the runner fetches origin before each resume of a merge run (WT-587).
+  it("fetch origin in the worktree before the turn of a resumed merge run, in the queue of the fetches", async () => {
+    const { fake, runner, github, calls, stored } = setup({ queue: [], mergeMain: "always", script: async function* () { yield result(); } });
+    fake.runs.get.mockResolvedValue(stored({ kind: "merge", branch: "greg/wt-12-store-the-runs", worktree: "/repo/.worktrees/wt-12" }));
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+    // The fetch of a merge check holds the queue: the fetch of the resume waits for its end.
+    const pending = deferred();
+    github.fetch.mockImplementationOnce(() => pending.promise);
+    const check = runner.queueMerges();
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w1" })]);
+    await runner.poll();
+    await settled();
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
+    expect(calls).toHaveLength(0);
+    pending.resolve();
+    await check;
+    await runner.idle();
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    // The fetch ends before the turn starts: the ack of the wakeup is at the start of the turn.
+    expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.resume).toBe("sdk-1");
+  });
+
+  it("start the turn of a resumed merge run when the fetch of origin fails, and log the error", async () => {
+    const log = vi.fn();
+    const { fake, runner, github, calls, stored } = setup({ log, queue: [], script: async function* () { yield result(); } });
+    fake.runs.get.mockResolvedValue(stored({ kind: "merge", branch: "greg/wt-12-store-the-runs", worktree: "/repo/.worktrees/wt-12" }));
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+    github.fetch.mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(log).toHaveBeenCalledWith(
+      "run run1: git fetch origin failed: git fetch failed: fatal: unable to access. The turn starts on the refs that it has.",
+    );
+  });
+
+  it("not fetch origin for a resumed merge run when the runner stops before the fetch", async () => {
+    const { fake, runner, github, stored } = setup({ queue: [], script: async function* () { yield result(); } });
+    const worktree = "/repo/.worktrees/wt-12";
+    fake.runs.get.mockResolvedValue(stored({ kind: "merge", branch: "greg/wt-12-store-the-runs", worktree }));
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    let stopping: Promise<void> | undefined;
+    fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
+      const patch = input as Partial<Run>;
+      if (patch.status === "running" && !stopping) stopping = runner.stop();
+      return stored({ kind: "merge", branch: "greg/wt-12-store-the-runs", worktree, ...patch });
+    });
+    await runner.poll();
+    await runner.idle();
+    await stopping;
+    expect(stopping).toBeDefined();
+    expect(github.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["handoff", "answer"] as const)("not fetch origin before the turn of a resumed %s run", async (kind) => {
+    const { fake, runner, github, calls, stored } = setup({ queue: [], script: async function* () { yield result(); } });
+    fake.runs.get.mockResolvedValue(stored({ kind, branch: "greg/wt-12-store-the-runs", worktree: "/repo/.worktrees/wt-12" }));
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(github.fetch).not.toHaveBeenCalled();
+  });
 });
 
 describe("merge runs that the runner queues", () => {
@@ -4533,10 +4602,10 @@ describe("watches that the merge of their PR ends", () => {
     ...over,
   });
   // A runner with a clock that the test moves. mergeMain is never, so the check of merged PRs runs alone.
-  function open(rows: InProgressWatch[], repos?: RunnerDeps["repos"]) {
+  function open(rows: InProgressWatch[], repos?: RunnerDeps["repos"], prBase?: string) {
     let at = 0;
     const lines: string[] = [];
-    const ctx = setup({ queue: [], now: () => at, mergeMain: "never", log: (line) => lines.push(line), repos });
+    const ctx = setup({ queue: [], now: () => at, mergeMain: "never", log: (line) => lines.push(line), repos, prBase });
     ctx.fake.inProgress.list.mockResolvedValue(rows);
     const later = () => (at += 60_000);
     return { ...ctx, lines, later };
@@ -4913,6 +4982,7 @@ describe("watches that the merge of their PR ends", () => {
       bases(github, { "greg/wt-11": openPr(8, "main") });
       await runner.checkMergedPrs();
       expect(github.branchPrs).toHaveBeenCalledWith({ cwd: "/repo", branch: "greg/wt-11" });
+      expect(github.defaultBranch).not.toHaveBeenCalled();
       expect(github.retargetPr).not.toHaveBeenCalled();
       expect(fake.watches.merged).not.toHaveBeenCalled();
       expect(lines).toEqual([]);
@@ -5179,6 +5249,141 @@ describe("watches that the merge of their PR ends", () => {
         await runner.checkMergedPrs();
         expect(github.retargetPr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, base: "main" });
       });
+    });
+  });
+
+  // A runner that targets a product repo whose base is develop. The PR of Watch Tower merges into main, the default
+  // branch of its repo, and its chain is in its repo (WT-662, ADR 0024).
+  describe("of a PR in another repo than the target repo", () => {
+    const product = { watchtower: "buzdyk/watchtower", target: "buzdyk/hapsland" };
+    const landedAt = "2026-10-28T10:00:00.000Z";
+    const baseUrl = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
+    // The PR of greg/wt-11 in the repo of Watch Tower. The product repo has a branch with the same name, whose PR
+    // merged into develop: a walk in the product repo would land.
+    function chain(github: ReturnType<typeof fakeGitHub>, state: "OPEN" | "MERGED" | "CLOSED") {
+      github.branchPrs.mockImplementation(async ({ branch, repo }) => {
+        if (branch !== "greg/wt-11") return [];
+        if (repo !== "buzdyk/watchtower") {
+          return [{ url: "https://github.com/buzdyk/hapsland/pull/8", state: "MERGED", mergedAt: landedAt, base: "develop" }];
+        }
+        if (state === "MERGED") return [{ url: baseUrl(8), state, mergedAt: landedAt, base: "main" }];
+        return [{ url: baseUrl(8), state, mergedAt: null, base: "main" }];
+      });
+    }
+    const other = (rows = [watchRow()]) => open(rows, product, "develop");
+
+    it("do nothing for an open PR on the default branch of its repo", async () => {
+      const { fake, runner, github, lines } = other();
+      github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "main" });
+      await runner.checkMergedPrs();
+      expect(github.defaultBranch).toHaveBeenCalledWith({ cwd: "/repo", repo: "buzdyk/watchtower" });
+      expect(github.branchPrs).not.toHaveBeenCalled();
+      expect(github.retargetPr).not.toHaveBeenCalled();
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([]);
+    });
+
+    it("end the watch of a PR that merged into the default branch of its repo", async () => {
+      const { fake, runner, github, lines } = other();
+      github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
+      await runner.checkMergedPrs();
+      expect(github.branchPrs).not.toHaveBeenCalled();
+      expect(fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl, mergedAt });
+      expect(lines).toEqual([`merged check WT-12: ${prUrl} merged, so the watch is done`]);
+    });
+
+    it("end the watch of a stacked PR whose chain lands on the default branch in the repo of the PR, with the time of the landing", async () => {
+      const { fake, runner, github } = other();
+      github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "greg/wt-11" });
+      chain(github, "MERGED");
+      await runner.checkMergedPrs();
+      expect(github.branchPrs.mock.calls).toEqual([[{ cwd: "/repo", branch: "greg/wt-11", repo: "buzdyk/watchtower" }]]);
+      expect(fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl, mergedAt: landedAt });
+    });
+
+    it("keep the watch open with one line when the chain does not land in the repo of the PR", async () => {
+      const { fake, runner, github, lines } = other();
+      github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "greg/wt-11" });
+      chain(github, "CLOSED");
+      await runner.checkMergedPrs();
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([
+        `merged check WT-12: ${prUrl} merged into greg/wt-11, but the watch stays open: the PR of greg/wt-11, ${baseUrl(8)}, closed without a merge`,
+      ]);
+    });
+
+    it("retarget an open stacked PR to the default branch of its repo, not to prBase, when its chain lands", async () => {
+      const { fake, runner, github, lines } = other();
+      github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+      chain(github, "MERGED");
+      await runner.checkMergedPrs();
+      expect(github.branchPrs).toHaveBeenCalledWith({ cwd: "/repo", branch: "greg/wt-11", repo: "buzdyk/watchtower" });
+      expect(github.retargetPr).toHaveBeenCalledWith({ cwd: "/repo", url: prUrl, base: "main" });
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([`merged check WT-12: the base PR of ${prUrl} landed, so the runner retargets it to main`]);
+    });
+
+    it("not retarget an open stacked PR, with one line, when its chain does not land in the repo of the PR", async () => {
+      const { runner, github, lines } = other();
+      github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+      chain(github, "CLOSED");
+      await runner.checkMergedPrs();
+      expect(github.retargetPr).not.toHaveBeenCalled();
+      expect(lines).toEqual([`merged check WT-12: no retarget of ${prUrl}: the PR of greg/wt-11, ${baseUrl(8)}, closed without a merge`]);
+    });
+
+    it("keep the entry of the merge check after the merged check sees the PR open on the default branch of its repo, not on prBase", async () => {
+      let at = 0;
+      const { fake, runner, github } = setup({ queue: [], now: () => at, mergeMain: "always", repos: product, prBase: "develop" });
+      fake.inProgress.list.mockResolvedValue([watchRow()]);
+      github.behind.mockResolvedValue(3);
+      github.findOpenPr.mockResolvedValue({ url: prUrl, base: "main", createdAt: PR_OPENED_AT });
+      github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "main" });
+      await runner.queueMerges();
+      await runner.checkMergedPrs();
+      at += 60_000;
+      await runner.queueMerges();
+      expect(github.findOpenPr).toHaveBeenCalledTimes(1);
+      expect(fake.runs.create).not.toHaveBeenCalled();
+    });
+
+    it("do nothing for a closed PR", async () => {
+      const { fake, runner, github, lines } = other();
+      github.prState.mockResolvedValue({ state: "CLOSED", mergedAt: null, base: "greg/wt-11" });
+      await runner.checkMergedPrs();
+      expect(github.defaultBranch).not.toHaveBeenCalled();
+      expect(github.branchPrs).not.toHaveBeenCalled();
+      expect(github.retargetPr).not.toHaveBeenCalled();
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([]);
+    });
+
+    it("use prBase and walk the target repo for a PR of the target repo", async () => {
+      const target = "https://github.com/buzdyk/hapsland/pull/4";
+      const { fake, runner, github, lines } = other([watchRow({ prUrl: target }), watchRow({ id: "w2", issue: "WT-13", prUrl: target })]);
+      github.prState.mockResolvedValueOnce({ state: "OPEN", mergedAt: null, base: "develop" });
+      github.prState.mockResolvedValueOnce({ state: "OPEN", mergedAt: null, base: "greg/wt-11" });
+      chain(github, "OPEN");
+      await runner.checkMergedPrs();
+      expect(github.defaultBranch).not.toHaveBeenCalled();
+      expect(github.branchPrs.mock.calls).toEqual([[{ cwd: "/repo", branch: "greg/wt-11" }]]);
+      expect(github.retargetPr).toHaveBeenCalledWith({ cwd: "/repo", url: target, base: "develop" });
+      expect(fake.watches.merged).not.toHaveBeenCalled();
+      expect(lines).toEqual([`merged check WT-13: the base PR of ${target} landed, so the runner retargets it to develop`]);
+    });
+
+    it("use prBase when the runner cannot read the target repo, or the URL is not a GitHub PR", async () => {
+      const url = "https://gitlab.com/buzdyk/watchtower/-/merge_requests/9";
+      const unread = open([watchRow()], { watchtower: "buzdyk/watchtower", target: null }, "develop");
+      unread.github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "develop" });
+      await unread.runner.checkMergedPrs();
+      expect(unread.github.defaultBranch).not.toHaveBeenCalled();
+      expect(unread.fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl, mergedAt });
+      const notGitHub = other([watchRow({ prUrl: url })]);
+      notGitHub.github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "develop" });
+      await notGitHub.runner.checkMergedPrs();
+      expect(notGitHub.github.defaultBranch).not.toHaveBeenCalled();
+      expect(notGitHub.fake.watches.merged).toHaveBeenCalledWith("w1", { prUrl: url, mergedAt });
     });
   });
 

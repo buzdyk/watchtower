@@ -12,6 +12,7 @@ import {
   type Run,
   UnreadableRunError,
   type Wakeup,
+  WAKEUP_NOT_PENDING,
 } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { z } from "zod";
@@ -67,7 +68,7 @@ const SUPERVISOR_ID = "00000000-0000-4000-8000-0000000000c3";
 
 async function setup(
   turns: Turn[],
-  over: { exec?: Parameters<typeof fakeExec>[0]; now?: () => number; probe?: Client; heartbeatMs?: number } = {},
+  over: { exec?: Parameters<typeof fakeExec>[0]; now?: () => number; probe?: Client; heartbeatMs?: number; wrap?: (c: Client) => Client } = {},
 ) {
   const { fake, client, lease } = fakeClient();
   const exec = fakeExec(over.exec);
@@ -75,7 +76,7 @@ async function setup(
   const q = fakeOpsQuery(turns);
   const log = vi.fn();
   const supervisor = createSupervisor({
-    client,
+    client: over.wrap ? over.wrap(client) : client,
     query: q.query,
     ops: createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin" } }),
     cwd,
@@ -656,7 +657,7 @@ describe("the supervisor", () => {
         yield result();
       });
       expect(s.calls[1]!.options.resume).toBe("sdk-ops");
-      expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null, runner: SUPERVISOR_ID });
+      expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null, wakeupId: "wk1", runner: SUPERVISOR_ID });
       expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wk1");
       expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([`make ${action}`]);
     });
@@ -962,6 +963,33 @@ describe("the supervisor", () => {
     expect(s.fake.runs.interrupt.mock.calls.map(([id]) => id)).toEqual(["ops1"]);
   });
 
+  // The api was down for more than STALE_BEATS heartbeats during the turn of a resumed run. The stale check does
+  // not interrupt the run of the supervisor's own turn: the wakeup has another ID than its run.
+  it("does not interrupt its own resumed run while its turn runs", async () => {
+    const at = Date.parse("2026-10-28T10:00:00.000Z");
+    let release!: () => void;
+    const s = await setup([
+      async function* () {
+        yield init("sdk-ops");
+        await new Promise<void>((resolve) => (release = resolve));
+        yield result();
+      },
+    ], { now: () => at });
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
+    s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(GO_ON)]));
+    s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
+    s.fake.runs.get.mockResolvedValue(opsRun({ status: "waiting", sdkSessionId: "sdk-ops" }));
+    await s.supervisor.tick();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    s.fake.runs.list.mockResolvedValue([opsRun({ lastHeartbeatAt: new Date(at - 91_000).toISOString() })]);
+    await s.supervisor.tick();
+    expect(s.fake.runs.interrupt).not.toHaveBeenCalled();
+    release();
+    await s.supervisor.idle();
+    expect(s.calls).toHaveLength(1);
+    expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wk1");
+  });
+
   describe("a run that the contract cannot read", () => {
     const at = Date.parse("2026-10-28T10:00:00.000Z");
     const old = new Date(at - 91_000).toISOString();
@@ -1051,7 +1079,7 @@ describe("the supervisor", () => {
       await tickAndWait(s.supervisor);
       s.fake.runs.get.mockRejectedValue(new Error("the api is down"));
       await tickAndWait(s.supervisor);
-      expect(s.log).toHaveBeenCalledWith("ops run wk9: Error: the api is down");
+      expect(s.log).toHaveBeenCalledWith("ops run ops9: Error: the api is down");
       expect(s.fake.runs.claim).not.toHaveBeenCalled();
     });
 
@@ -1188,7 +1216,7 @@ describe("the supervisor", () => {
     s.fake.runs.get.mockResolvedValue(opsRun({ status: "interrupted", sdkSessionId: null }));
     await tickAndWait(s.supervisor);
     expect(s.calls).toHaveLength(1);
-    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null, runner: SUPERVISOR_ID });
+    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null, wakeupId: "wk2", runner: SUPERVISOR_ID });
     expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { sdkSessionId: "sdk-new" });
     expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ error: "No Agent SDK session to resume." }));
     expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done" }));
@@ -1448,6 +1476,8 @@ describe("the supervisor", () => {
     expect(s.calls).toEqual([]);
     expect(current.status).toBe("waiting");
     expect(pending.map((w) => w.id)).toEqual(["wk1"]);
+    // The change to running of the restart that only waits carries the restart wakeup.
+    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null, wakeupId: "wr", runner: SUPERVISOR_ID });
 
     // The user answers the open question.
     open.length = 0;
@@ -1456,7 +1486,74 @@ describe("the supervisor", () => {
     expect(s.calls).toHaveLength(1);
     expect(s.fake.questions.get).toHaveBeenCalledWith("q1");
     expect(s.fake.questions.get).toHaveBeenCalledWith("q2");
+    // The answer turn carries the first wakeup of its batch.
+    expect(s.fake.runs.update).toHaveBeenCalledWith("ops1", { status: "running", error: null, wakeupId: "wk1", runner: SUPERVISOR_ID });
     expect(pending).toEqual([]);
+  });
+
+  // The api applies the change to running, and its response is lost. patientClient sends it again, and the api
+  // gives the run as it is for the same wakeup and runner.
+  it("starts one turn when the response to the change to running is lost and the retry gets the run", async () => {
+    const s = await setup(
+      [
+        async function* () {
+          yield init("sdk-ops");
+          yield result();
+        },
+      ],
+      { wrap: (c) => patientClient(c, { retryMs: 1, log: () => {} }) },
+    );
+    let current = opsRun({ status: "waiting", sdkSessionId: "sdk-ops" });
+    let turnOf: { wakeupId: unknown; runner: unknown } | null = null;
+    let lost = true;
+    const pending = [wakeup({ id: "wk1", runId: "ops1", refId: "q1" })];
+    s.fake.runs.get.mockImplementation(async () => current);
+    s.fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
+      const change = input as Partial<Run> & { wakeupId?: string; runner?: string };
+      if (change.status === "running") {
+        if (current.status === "running") {
+          if (change.wakeupId !== undefined && turnOf?.wakeupId === change.wakeupId && turnOf?.runner === change.runner)
+            return current;
+          throw new ApiRequestError(409, { error: "the run is running" });
+        }
+        current = { ...current, status: "running", error: null };
+        turnOf = { wakeupId: change.wakeupId, runner: change.runner };
+        if (lost) {
+          lost = false;
+          throw new TypeError("fetch failed", { cause: new Error("read ECONNRESET") });
+        }
+        return current;
+      }
+      return (current = { ...current, ...change });
+    });
+    s.fake.questions.list.mockResolvedValue([]);
+    s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
+    s.fake.wakeups.pending.mockImplementation(async () => [...pending]);
+    s.fake.wakeups.ack.mockImplementation(async (id: string) => pending.splice(pending.findIndex((w) => w.id === id), 1)[0]!);
+
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update.mock.calls.filter(([, u]) => (u as Partial<Run>).status === "running")).toEqual([
+      ["ops1", { status: "running", error: null, wakeupId: "wk1", runner: SUPERVISOR_ID }],
+      ["ops1", { status: "running", error: null, wakeupId: "wk1", runner: SUPERVISOR_ID }],
+    ]);
+    expect(s.calls).toHaveLength(1);
+    expect(s.fake.runs.interrupt).not.toHaveBeenCalled();
+    expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wk1");
+    expect(pending).toEqual([]);
+  });
+
+  // Another process ended the turn of the wakeup after this supervisor read it.
+  it("starts no turn and acks nothing when the change to running gets 409 WAKEUP_NOT_PENDING", async () => {
+    const s = await setup([]);
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
+    s.fake.questions.list.mockResolvedValue([]);
+    s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
+    s.fake.runs.get.mockResolvedValue(opsRun({ status: "waiting", sdkSessionId: "sdk-ops" }));
+    s.fake.runs.update.mockRejectedValueOnce(new ApiRequestError(409, { error: WAKEUP_NOT_PENDING }));
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toEqual([]);
+    expect(s.fake.wakeups.ack).not.toHaveBeenCalled();
+    expect(s.log).toHaveBeenCalledWith(`question-answered q1: ${WAKEUP_NOT_PENDING}. Run ops1 does not resume for it.`);
   });
 
   it("gives a chat message back, and acks a runner-restarted wakeup of a run that is not interrupted", async () => {
