@@ -22,7 +22,7 @@ import {
 import { z } from "zod";
 import { decisionComment } from "./activity.ts";
 import { createAnswerTools, type SavedReplies } from "./answer-tools.ts";
-import { createHandoffTools, PUSH_BRANCH } from "./handoff-tools.ts";
+import { createHandoffTools, PUSH_BRANCH, uploadProofTool } from "./handoff-tools.ts";
 import { createIssueTools, type IssueToolContext } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
 import { describeError } from "./post.ts";
@@ -47,8 +47,10 @@ export type ToolContext = {
   work?: Omit<IssueToolContext, "client" | "issue">;
   // A handoff run gets the handoff tools for the PR, and no open_pr and no hand_back. A merge run
   // (merge: true) gets only push_branch of them (ADR 0013). An answer run (answer: true) gets none of them, and
-  // save_replies (ADR 0025).
-  handoff?: { prUrl: string; secrets?: Record<string, string>; merge?: boolean; answer?: boolean };
+  // save_replies (ADR 0025). A dev run gets upload_proof of them (ADR 0028).
+  handoff?: { prUrl: string; merge?: boolean; answer?: boolean };
+  // The values of the runner secrets, by name. upload_proof sends no file that contains one.
+  secrets?: Record<string, string>;
   // Only a scoping run on an issue gets the draft tools. The issue is the root of the draft.
   scoping?: Omit<ScopingToolContext, "client" | "runId" | "root">;
   // Applied to each string of each tool input before the tool runs.
@@ -147,6 +149,7 @@ export function createToolset({
   checks = true,
   test,
   search,
+  secrets,
 }: ToolContext): Toolset {
   let asked = false;
 
@@ -347,9 +350,12 @@ export function createToolset({
   } else if (handoff && work && issue) {
     const { run: r, linear: l, github } = work;
     const { merge, answer: _answer, ...pr } = handoff;
-    const context = { issue, branch: r.branch, worktree: r.worktree, ...pr, linear: l, github };
+    const context = { issue, branch: r.branch, worktree: r.worktree, ...pr, linear: l, github, secrets };
     const handoffTools = createHandoffTools(context, run);
     tools.push(...(merge ? handoffTools.filter((t) => t.name === PUSH_BRANCH) : handoffTools));
+  } else if (kind === "implementation" && work && issue) {
+    // A dev run uploads a file of its worktree for its document (ADR 0028).
+    tools.push(uploadProofTool({ issue, worktree: work.run.worktree, linear: work.linear, secrets }, run));
   }
   if (scoping && issue) tools.push(...createScopingTools({ ...scoping, client, runId, root: issue }, call, run).tools);
   if (search && (kind === "scoping" || kind === "chat")) tools.push(searchWebTool(search));

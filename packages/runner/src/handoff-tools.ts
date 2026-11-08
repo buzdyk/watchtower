@@ -102,23 +102,32 @@ export function createHandoffTools(ctx: HandoffToolContext, run: Run): SdkMcpToo
           return { prUrl, body: body !== undefined ? "set" : "unchanged", ready: Boolean(ready) };
         }),
     ),
-    tool(
-      UPLOAD_PROOF,
-      `Upload a file of the worktree as an attachment on ${issue}. Returns the asset URL of the file, for the proof document.`,
-      { path: z.string().min(1), title: z.string().min(1).optional() },
-      ({ path, title }) =>
-        run(async () => {
-          const real = fileInWorktree(worktree, path);
-          const data = proofData(path, real, secrets);
-          const url = await linear.uploadAttachment({
-            issue,
-            filename: basename(real),
-            contentType: contentType(real),
-            data,
-            title: title ?? basename(real),
-          });
-          return { url };
-        }),
-    ),
+    uploadProofTool({ issue, worktree, linear, secrets }, run),
   ];
+}
+
+// upload_proof: a file of the worktree goes to the issue of the run. A handoff run and a dev run have it (ADR 0009,
+// ADR 0028).
+export function uploadProofTool(
+  { issue, worktree, linear, secrets = {} }: Pick<HandoffToolContext, "issue" | "worktree" | "linear" | "secrets">,
+  run: Run,
+): SdkMcpToolDefinition<any> {
+  return tool(
+    UPLOAD_PROOF,
+    `Upload a file of the worktree as an attachment on ${issue}. Returns the asset URL of the file, for the proof document.`,
+    { path: z.string().min(1), title: z.string().min(1).optional() },
+    ({ path, title }) =>
+      run(async () => {
+        const real = fileInWorktree(worktree, path);
+        const data = proofData(path, real, secrets);
+        const url = await linear.uploadAttachment({
+          issue,
+          filename: basename(real),
+          contentType: contentType(real),
+          data,
+          title: title ?? basename(real),
+        });
+        return { url };
+      }),
+  );
 }
