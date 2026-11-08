@@ -386,6 +386,83 @@ describe("release checks", () => {
     await client.runs.update(first!.id, { status: "failed", error: "Stopped." });
     expect(await client.runs.claim()).toMatchObject({ id: second!.id, status: "running" });
   });
+
+  // Two queued check runs of two releases, oldest first.
+  async function twoCheckRuns(client: Client) {
+    for (const n of [7, 8]) {
+      const source = await runWithPr(client, `WT-${n}`, n);
+      await client.checks.record({ runId: source.id, ...check });
+      await client.runs.update(source.id, { status: "done" });
+      await release(client, "done", [n]);
+    }
+    const [second, first] = await checkRuns(client);
+    return { first: first!, second: second! };
+  }
+
+  // Each route that gives the run: GET /runs/:id, GET /runs, GET /watches/:id and GET /in-progress.
+  async function waitsOf(client: Client, run: { id: string; watchId: string }) {
+    const listed = (await client.runs.list()).find((r) => r.id === run.id)!;
+    const ofWatch = (await client.watches.get(run.watchId)).runs.find((r) => r.id === run.id)!;
+    const latest = (await client.inProgress.list()).find((w) => w.id === run.watchId)!.latestRun!;
+    const waits = [(await client.runs.get(run.id)).waitsForCheck, listed.waitsForCheck, ofWatch.waitsForCheck, latest.waitsForCheck];
+    expect(new Set(waits.map((w) => JSON.stringify(w))).size).toBe(1);
+    return waits[0];
+  }
+
+  it("waitsForCheck names the active check run and its watch on a queued check run, and is null after it ends", async () => {
+    const { client } = await setup();
+    const { first, second } = await twoCheckRuns(client);
+    // No check run is active.
+    expect(await waitsOf(client, first)).toBeNull();
+    expect(await waitsOf(client, second)).toBeNull();
+
+    await client.runs.claim();
+    const wait = { runId: first.id, watchId: first.watchId };
+    expect(await waitsOf(client, second)).toEqual(wait);
+    // The active check run itself does not wait, and a run of another kind does not wait.
+    expect(await waitsOf(client, first)).toBeNull();
+    const dev = await startRun(client, "WT-9");
+    expect(await waitsOf(client, dev)).toBeNull();
+
+    await client.runs.update(first.id, { status: "waiting" });
+    expect(await waitsOf(client, second)).toEqual(wait);
+    await client.runs.update(first.id, { status: "running" });
+    await client.runs.interrupt(first.id, "The runner stopped.");
+    expect(await waitsOf(client, second)).toEqual(wait);
+
+    await client.runs.update(first.id, { status: "done" });
+    expect(await waitsOf(client, second)).toBeNull();
+    // The second check run runs: it waits for nothing.
+    expect(await client.runs.claim()).toMatchObject({ id: second.id, waitsForCheck: null });
+  });
+
+  it("PATCH to running of a check run gives 409 that names the active check run, and the run does not change", async () => {
+    const { call, client } = await setup();
+    const { first, second } = await twoCheckRuns(client);
+    await client.runs.claim();
+    const before = await client.runs.get(second.id);
+    for (const status of ["running", "waiting", "interrupted"] as const) {
+      if (status === "waiting") await client.runs.update(first.id, { status: "waiting" });
+      if (status === "interrupted") {
+        await client.runs.update(first.id, { status: "running" });
+        await client.runs.interrupt(first.id, "The runner stopped.");
+      }
+      expect(await call("PATCH", `/runs/${second.id}`, { status: "running" })).toEqual({
+        status: 409,
+        body: { error: `another check run is active: ${first.id}` },
+      });
+      expect(await client.runs.get(second.id)).toEqual(before);
+    }
+    // A change to queued, and a change to running of a run of another kind, are as before.
+    expect(await client.runs.update(second.id, { status: "queued" })).toMatchObject({ status: "queued" });
+    const dev = await startRun(client, "WT-9");
+    expect(await client.runs.update(dev.id, { status: "running" })).toMatchObject({ status: "running" });
+    // The active check run itself goes running again: it is not another check run.
+    expect(await client.runs.update(first.id, { status: "running" })).toMatchObject({ status: "running" });
+
+    await client.runs.update(first.id, { status: "done" });
+    expect(await client.runs.update(second.id, { status: "running" })).toMatchObject({ status: "running", waitsForCheck: null });
+  });
 });
 
 // The merged-PR poll of the runner reads the watches with waiting checks, and drops them for a closed PR or a PR in

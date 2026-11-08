@@ -115,14 +115,48 @@ export async function endOpsWatchAfterAck(tx: Store, wakeup: { runId: string; cr
   await closeOpsWatch(tx, row);
 }
 
+// The active check run that a queued check run waits for. See activeCheckRun.
+export type CheckWait = Run["waitsForCheck"];
+
+const isQueuedCheck = (run: { kind: RunRow["kind"]; status: RunRow["status"] }) => run.kind === "check" && run.status === "queued";
+
 // The run with its last stack report, or with null when the run has no report.
 // Only an ops run has a summary and a follow-up. An old row of another kind can have a summary: the API drops it.
 // Run does not show turnWakeupId and turnRunner: only the change to running and the runner checks read them.
-export function toRun({ run: { turnWakeupId: _wakeup, turnRunner: _runner, ...row }, stack }: { run: RunRow; stack: StackRow | null }): Run {
-  const run = row.kind === "ops" ? row : { ...row, summary: null, opsFollowUp: null };
+// waitsForCheck is the wait, or null, and only a queued check run gets it. The wait is the result of
+// activeCheckRun, or null when no row is a queued check run.
+export function toRun(
+  { run: { turnWakeupId: _wakeup, turnRunner: _runner, ...row }, stack }: { run: RunRow; stack: StackRow | null },
+  wait: CheckWait,
+): Run {
+  const kind = row.kind === "ops" ? row : { ...row, summary: null, opsFollowUp: null };
+  const run = { ...kind, waitsForCheck: isQueuedCheck(row) ? wait : null };
   if (!stack) return { ...run, stack: null };
   const { runId: _, ...report } = stack;
   return { ...run, stack: report satisfies RunStack };
+}
+
+// A check run is active: running, waiting or interrupted. A queued check run does not count. The check runs
+// share the one test watch, so the claim skips a queued check run while one is active (ADR 0027).
+const activeCheck = and(eq(runs.kind, "check"), inArray(runs.status, active.filter((s) => s !== "queued")));
+
+// The active check run, other than exceptId, or null. The oldest one when there are more.
+export async function activeCheckRun(store: Reader, exceptId?: string): Promise<CheckWait> {
+  const row = await first(
+    store
+      .select({ runId: runs.id, watchId: runs.watchId })
+      .from(runs)
+      .where(and(activeCheck, exceptId ? ne(runs.id, exceptId) : undefined))
+      .orderBy(asc(runs.createdAt), asc(runs.seq))
+      .limit(1),
+  );
+  return row ?? null;
+}
+
+// The runs, each with its waitsForCheck. One read of the active check run, and only when a row is a queued check run.
+export async function toRuns(store: Reader, rows: { run: RunRow; stack: StackRow | null }[]): Promise<Run[]> {
+  const wait = rows.some((r) => isQueuedCheck(r.run)) ? await activeCheckRun(store) : null;
+  return rows.map((r) => toRun(r, wait));
 }
 
 // The runs, each with its last stack report in the same row. One join, so the count of runs has no limit.
@@ -130,7 +164,10 @@ export const selectRuns = (store: Reader) =>
   store.select({ run: fields(runs), stack: runStacks }).from(runs).leftJoin(runStacks, eq(runStacks.runId, runs.id));
 
 export const withStack = async (store: Reader, row: RunRow): Promise<Run> =>
-  toRun({ run: row, stack: (await first(store.select().from(runStacks).where(eq(runStacks.runId, row.id)).limit(1))) ?? null });
+  toRun(
+    { run: row, stack: (await first(store.select().from(runStacks).where(eq(runStacks.runId, row.id)).limit(1))) ?? null },
+    isQueuedCheck(row) ? await activeCheckRun(store) : null,
+  );
 
 // A service of the stack is running: the stack is up.
 const hasRunningService = sql`${runStacks.services} @> '[{"state": "running"}]'::jsonb`;
@@ -211,7 +248,7 @@ export async function activeOpsRun(store: Reader, exceptId?: string): Promise<Ru
       .orderBy(desc(runs.createdAt), desc(runs.seq))
       .limit(1),
   );
-  return row && toRun(row);
+  return row && toRun(row, null);
 }
 
 const badKind = (error: string) => new HttpError(400, { error, issues: [{ path: "kind", message: error }] });
@@ -265,7 +302,7 @@ export async function insertRun(
     .insert(runs)
     .values({ id: randomUUID(), ...run, kind, prompt, baseSha, fromSighting, status: "queued", createdAt: at, updatedAt: at })
     .returning(fields(runs));
-  return toRun({ run: row!, stack: null });
+  return toRun({ run: row!, stack: null }, null);
 }
 
 export type RunRouteOptions = {
@@ -308,7 +345,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       const rows = await selectRuns(db)
         .where(and(issue ? onIssue(issue) : undefined, status ? eq(runs.status, status) : undefined))
         .orderBy(desc(runs.createdAt), desc(runs.seq));
-      return c.json(rows.map(toRun) satisfies Run[]);
+      return c.json((await toRuns(db, rows)) satisfies Run[]);
     })
     // The stacks that stay up after their watch: each run that is the newest run of its worktree, of a done
     // watch, whose last report has a running service. Newest report first.
@@ -320,7 +357,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         .innerJoin(watches, eq(watches.id, runs.watchId))
         .where(and(newestOfWorktree(db), isNotNull(watches.doneAt), hasRunningService))
         .orderBy(desc(runStacks.reportedAt), desc(runs.seq));
-      return c.json(rows.map(toRun) satisfies Run[]);
+      return c.json((await toRuns(db, rows)) satisfies Run[]);
     })
     // The write lock comes before the select of the oldest queued run, so two claims never get the same run.
     // The WHERE also checks that the run is still queued, as a second check on the claim. A held run waits for
@@ -331,13 +368,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       const { kind, runner = null } = validate(ClaimQuery, c.req.query());
       const run = await db.write(async (tx) => {
         const at = now();
-        const checkBusy = await first(
-          tx
-            .select({ id: runs.id })
-            .from(runs)
-            .where(and(eq(runs.kind, "check"), inArray(runs.status, active.filter((s) => s !== "queued"))))
-            .limit(1),
-        );
+        const checkBusy = await activeCheckRun(tx);
         const oldest = tx
           .select({ id: runs.id })
           .from(runs)
@@ -396,6 +427,12 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           // An ops run also stays inactive while another ops run is active: 409 that names that run.
           const busy = run.kind === "ops" ? await activeOpsRun(tx, run.id) : undefined;
           if (busy) throw conflict(`another ops run is active: ${busy.id}`);
+        }
+        // A check run does not start while another check run is active, as in the claim (ADR 0027): 409 that
+        // names that run. A change to waiting or interrupted comes only from running, so only running needs it.
+        if (input.status === "running" && run.kind === "check") {
+          const check = await activeCheckRun(tx, run.id);
+          if (check) throw conflict(`another check run is active: ${check.runId}`);
         }
         // The change to running also sets the heartbeat. A waiting run keeps the heartbeat of its last turn,
         // and the heartbeat check of another runner must not find the new turn stale before its first beat.
