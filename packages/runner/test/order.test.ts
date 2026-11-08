@@ -405,7 +405,7 @@ describe("the order of a dev run", () => {
     await claimOnce(runner);
     expect(fake.runs.update.mock.calls.slice(0, 2)).toEqual([
       ["run1", { branch: "greg/wt-12-store-the-runs", base: "greg/wt-7-work" }],
-      ["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", base: "greg/wt-7-work" }],
+      ["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12", base: "greg/wt-7-work" }],
     ]);
   });
 

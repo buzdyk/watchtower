@@ -26,6 +26,7 @@ const run = {
   error: null,
   chatBefore: null,
   sdkSessionId: null,
+  cwd: null,
   lastHeartbeatAt: null,
   createdAt: "2026-10-26T10:00:00.000Z",
   updatedAt: "2026-10-26T10:00:00.000Z",

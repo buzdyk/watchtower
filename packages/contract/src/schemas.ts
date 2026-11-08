@@ -770,6 +770,10 @@ export const Run = z.object({
   chatBefore: ChatBefore.nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.
   sdkSessionId: z.string().nullable(),
+  // The directory that the session of the run runs in: the worktree, or the primary checkout of the
+  // runner for a run with no worktree (scoping, check, chat). The runner sets it at the start of each
+  // turn, with the sdkSessionId. Null before the first turn.
+  cwd: z.string().min(1).nullable(),
   // Null until the runner starts the agent.
   lastHeartbeatAt: Timestamp.nullable(),
   createdAt: Timestamp,
@@ -936,6 +940,7 @@ export const UpdateRun = z
     base: z.string().min(1).nullable(),
     error: z.string().nullable(),
     sdkSessionId: z.string().nullable(),
+    cwd: z.string().min(1).nullable(),
     // Only with the change to running. A change to running without it sets it null.
     chatBefore: ChatBefore.nullable(),
     // The runner sets it on a held run and clears it when the run is not held. A change to a status other
