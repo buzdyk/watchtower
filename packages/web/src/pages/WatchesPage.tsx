@@ -267,17 +267,29 @@ export function DonePage() {
 }
 
 // The stacks of done watches that are still up, for example in a target repo with no down target, so the sweep
-// of ADR 0022 did not stop them. The list only reads: the user stops a stack in a terminal. No list when the API
-// gives no run. The text is not a live region: a screen reader does not announce a change of a stack.
+// of ADR 0022 did not stop them. The list only reads: the user stops a stack in a terminal. The list is not a
+// live region: a screen reader does not announce a change of a stack. An error of a load is an alert, as in
+// PageState.
 function StacksStillUp({ state }: { state: Live<Run[]> }) {
   const { data, error } = state;
-  if (error && !data) return <p className="state-error">Could not load the stacks still up: {error.message}</p>;
+  if (error && !data) {
+    return (
+      <p className="state state-error" role="alert">
+        Could not load the stacks still up: {error.message}
+      </p>
+    );
+  }
   if (!data || data.length === 0) return null;
   return (
     <section className="stacks-up" aria-labelledby="stacks-up-title">
       <h2 id="stacks-up-title" className="section-title">
         Stacks still up
       </h2>
+      {error && (
+        <p className="state state-error" role="alert">
+          Could not refresh the stacks still up. Showing the last data.
+        </p>
+      )}
       <ul className="stack">
         {data.map((run) => (
           <li key={run.id}>
@@ -289,7 +301,6 @@ function StacksStillUp({ state }: { state: Live<Run[]> }) {
   );
 }
 
-// An old report shows as unknown, as on the run card: its running services can be gone (ADR 0010).
 function StackUpCard({ run }: { run: Run }) {
   const now = useStackNow();
   const stack = run.stack;

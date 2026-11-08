@@ -1055,8 +1055,19 @@ describe("done list", () => {
         fakeClient({ done: async () => [issueRow({ key: "WT-50" })], stacks: () => Promise.reject(new Error("HTTP 500")) }),
         "/watches/done",
       );
-      expect(await v.findByText("Could not load the stacks still up: HTTP 500")).toBeInTheDocument();
+      expect(await v.findByRole("alert")).toHaveTextContent("Could not load the stacks still up: HTTP 500");
       expect(await v.findByRole("article", { name: "WT-50" })).toBeInTheDocument();
+    });
+
+    it("says so when the stacks could not refresh, and still shows the last list", async () => {
+      let stacks = () => Promise.resolve([up({ id: "r1", watchId: "w2", issue: "WT-2" }, [["api", "running"]])]);
+      const v = view(fakeClient({ done: async () => [issueRow()], stacks: () => stacks() }), "/watches/done");
+      await v.findByRole("region", { name: "Stacks still up" });
+      stacks = () => Promise.reject(new Error("HTTP 500"));
+      await act(async () => changes.change("run_stacks"));
+      const region = v.getByRole("region", { name: "Stacks still up" });
+      expect(await within(region).findByRole("alert")).toHaveTextContent("Could not refresh the stacks still up. Showing the last data.");
+      expect(within(region).getByRole("listitem")).toHaveTextContent("Running: api");
     });
 
     it("is not a live region: a screen reader does not announce a change of a stack", async () => {
