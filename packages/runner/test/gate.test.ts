@@ -112,11 +112,14 @@ describe("push gate: Linear", () => {
 });
 
 describe("push gate: Linear in a dev run", () => {
-  it("denies save_document and names save_issue_document", () => {
-    const decision = checkToolUse("mcp__linear__save_document", {}, { worktree, documents: true });
-    expect(decision).toEqual({ allow: false, reason: expect.stringContaining("save_issue_document") });
-    expect(decision).toEqual({ allow: false, reason: expect.not.stringContaining("upload_proof") });
-  });
+  it.each(["save_document", "create_attachment_from_upload", "prepare_attachment_upload"])(
+    "denies %s and names save_issue_document and upload_proof",
+    (name) => {
+      const decision = checkToolUse(`mcp__linear__${name}`, {}, { worktree, documents: true });
+      expect(decision).toEqual({ allow: false, reason: expect.stringContaining("save_issue_document") });
+      expect(decision).toEqual({ allow: false, reason: expect.stringContaining("upload_proof") });
+    },
+  );
 
   it("does not name save_issue_document in a run without it", () => {
     const decision = checkToolUse("mcp__linear__save_document", {}, { worktree });

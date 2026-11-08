@@ -1784,9 +1784,8 @@ export function createRunner({
       readsLinear: withLinear || chatRun,
       linear,
       work: workFor(r),
-      ...(handoff
-        ? { handoff: { prUrl: handoff.prUrl, secrets: secretValues(env), merge: handoff.merge, answer: handoff.answer } }
-        : {}),
+      ...(handoff ? { handoff: { prUrl: handoff.prUrl, merge: handoff.merge, answer: handoff.answer } } : {}),
+      secrets: secretValues(env),
       mask: (text) => masked(text, env),
       kind: r.kind,
       checks,

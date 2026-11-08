@@ -29,11 +29,17 @@ row: an issue is also In Review with a document of the issue and no PR.
     and nothing changes in Linear.
 - A dev run and a handoff run have the tool. A merge run, an answer run, a scoping run, a check run
   and a chat do not.
+- A dev run and a handoff run have `upload_proof({ path, title? })`
+  ([ADR 0009](0009-runner-handoff-runs.md)). The path is a file in the worktree of the run. The
+  file goes to the issue of the run, and the tool returns its asset URL. The agent puts the URL in
+  the document with `save_issue_document`. A path outside the worktree, an env file and a file with
+  the value of a runner secret get a tool error. A merge run, an answer run, a scoping run, a check
+  run and a chat do not have the tool. No run uploads a file from a URL.
 - After each save in Linear, the runner records the document in the api, with the action
   `created` or `updated`. When the record fails, the tool error names the id and the URL of the
   document, so the agent calls the tool again with the `id`.
-- The push gate denies `mcp__linear__save_document`. In a dev run and a handoff run, the deny
-  reason names `save_issue_document`.
+- The push gate denies `mcp__linear__save_document` and the Linear attachment writes. In a dev run
+  and a handoff run, the deny reason names `save_issue_document` and `upload_proof`.
 - A dev run that ends with no `open_pr` call and no PR, and that has a document in the api, ends
   done when its branch has no commits ahead of the base of its PR and no uncommitted changes. The
   runner moves the issue to In Review. When the move fails, the runner logs it, and the run stays
@@ -67,7 +73,9 @@ Rejected: a patch of a part of the document body. A whole body in each call keep
 - A chat turn can fix a dev run that failed with "The agent ended without a PR.": the agent saves the
   document, and the run ends done when its branch has no work. A chat turn with no save, no
   `open_pr` call and no hand back leaves the run failed.
-- A run cannot write a project document, and a dev run cannot call `upload_proof`.
+- A run cannot write a project document.
+- A document of a dev run can show images, for example screenshots of the web app that the run
+  made in its worktree. Only a file in the worktree goes to the issue.
 
 ## Related
 
