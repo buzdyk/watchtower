@@ -1,5 +1,7 @@
 import { Heart, HeartCrack, HeartPulse } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { Run } from "@watchtower/contract";
+import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate, formatDuration, formatRelative } from "../time.ts";
 import { CLOCK_MS, useNow } from "../useLive.ts";
@@ -12,10 +14,12 @@ const HEARTBEAT_LIMIT_MS = 2 * 60_000;
 
 type RunCardProps = {
   run: Run;
+  // Gets the failed run after a stop, so the page shows it before the next load.
+  onStopped?: (run: Run) => void;
 };
 
 // The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted.
-export function RunCard({ run }: RunCardProps) {
+export function RunCard({ run, onStopped }: RunCardProps) {
   const kind = run.kind ?? "from status";
   return (
     <article className="card" aria-label={`${run.issue ?? "No issue"} ${kind}`}>
@@ -28,7 +32,87 @@ export function RunCard({ run }: RunCardProps) {
       <p className="run-time">{elapsed(run)}</p>
       <HeldBy run={run} />
       {run.error && <p className={run.status === "interrupted" ? "run-reason" : "run-error"}>{run.error}</p>}
+      <StopRun run={run} onStopped={onStopped} />
     </article>
+  );
+}
+
+// The user can stop a running, waiting or interrupted run that is not an ops run. A queued run has no
+// runner yet, and the supervisor owns an ops run.
+const stoppable = (run: Run) =>
+  run.kind !== "ops" && (run.status === "running" || run.status === "waiting" || run.status === "interrupted");
+
+// The user stops the run after a confirm, as Mark done of the watch. The run fails with "Stopped by the user."
+// and never resumes. The error of the API, such as the 409 of a run that ended, shows on the card.
+function StopRun({ run, onStopped }: { run: Run; onStopped?: (run: Run) => void }) {
+  const client = useClient();
+  const id = useId();
+  const [confirming, setConfirming] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The button that gets the focus after the next render: Confirm when the group opens, Stop when it closes.
+  const focusNext = useRef<"confirm" | "button" | null>(null);
+  const confirmButton = useRef<HTMLButtonElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
+
+  useLayoutEffect(() => {
+    const target = focusNext.current;
+    if (!target) return;
+    focusNext.current = null;
+    if (target === "confirm") confirmButton.current?.focus();
+    if (target === "button") stopButton.current?.focus();
+  });
+
+  if (!stoppable(run)) return null;
+
+  const ask = () => {
+    setError(null);
+    setConfirming(true);
+    focusNext.current = "confirm";
+  };
+  const cancel = () => {
+    setConfirming(false);
+    focusNext.current = "button";
+  };
+  const stop = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      const stopped = await client.runs.stop(run.id);
+      setConfirming(false);
+      onStopped?.(stopped);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setConfirming(false);
+      focusNext.current = "button";
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="run-stop">
+      {confirming ? (
+        <div className="watch-confirm" role="group" aria-labelledby={`${id}-confirm`}>
+          <p id={`${id}-confirm`}>Stop this run? It ends failed and never resumes.</p>
+          <button ref={confirmButton} type="button" className="primary" disabled={sending} onClick={stop}>
+            {sending ? "Stopping…" : "Confirm"}
+          </button>
+          <button type="button" className="secondary" disabled={sending} onClick={cancel}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <button ref={stopButton} type="button" className="secondary" onClick={ask}>
+          Stop
+        </button>
+      )}
+      {error && (
+        <p className="state-error" role="alert">
+          Could not stop the run: {error}
+        </p>
+      )}
+    </div>
   );
 }
 

@@ -330,6 +330,12 @@ function WatchChat({ watchId }: { watchId: string }) {
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: [...chat.watch.runs, run], latestRunUnstarted: false } }));
     reloadWatch();
   };
+  // The stopped run shows failed at once. The watch then tells what waits, as after a new run.
+  const runStopped = (run: Run) => {
+    watchWrites.current += 1;
+    state.update((chat) => ({ ...chat, watch: { ...chat.watch, runs: chat.watch.runs.map((r) => (r.id === run.id ? run : r)) } }));
+    reloadWatch();
+  };
   // The new run shows at once and hides Start dev run, and disables Hand off, Merge main and Mark done, so the page does not wait for the next load.
   const handedOff = (r: Run) => {
     watchWrites.current += 1;
@@ -456,6 +462,7 @@ function WatchChat({ watchId }: { watchId: string }) {
             runs={state.data.watch.runs}
             rounds={rounds.data ?? []}
             onRound={(round) => rounds.update((list) => list.map((r) => (r.id === round.id ? round : r)))}
+            onStopped={runStopped}
           />
         )}
       </div>
@@ -730,8 +737,15 @@ function WatchPr({ prUrl, onSet }: { prUrl: string | null; onSet: (url: string) 
   );
 }
 
+type RunListProps = {
+  runs: Run[];
+  rounds: ReplyRound[];
+  onRound: (round: ReplyRound) => void;
+  onStopped: (run: Run) => void;
+};
+
 // The runs of the watch, newest first. Under an answer run, the newest reply round of the run.
-function RunList({ runs, rounds, onRound }: { runs: Run[]; rounds: ReplyRound[]; onRound: (round: ReplyRound) => void }) {
+function RunList({ runs, rounds, onRound, onStopped }: RunListProps) {
   if (runs.length === 0) return <p className="state">No runs yet.</p>;
   const running = runs.some(isActive);
   return (
@@ -741,7 +755,7 @@ function RunList({ runs, rounds, onRound }: { runs: Run[]; rounds: ReplyRound[];
         const round = rounds.find((x) => x.runId === r.id);
         return (
           <li key={r.id}>
-            <RunCard run={r} />
+            <RunCard run={r} onStopped={onStopped} />
             {round && <RepliesPanel round={round} running={running} onChange={onRound} />}
           </li>
         );

@@ -1,11 +1,14 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Run } from "@watchtower/contract";
+import { ApiRequestError, STOPPED_BY_USER, type Run } from "@watchtower/contract";
 import { ClientProvider } from "../client.tsx";
 import { IssueTitlesProvider } from "../issueTitles.tsx";
 import { run } from "../test/fixtures.ts";
 import { fakeClient } from "../test/render.tsx";
+import type { WebClient } from "../client.tsx";
 import { AgentWorking, RunCard } from "./RunCard.tsx";
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -123,6 +126,83 @@ describe("run card", () => {
     const error = within(failed).getByText("worktree already exists");
     expect(error).toHaveClass("run-error");
     expect(error).not.toHaveClass("run-reason");
+  });
+});
+
+describe("run card stop", () => {
+  afterEach(cleanup);
+
+  // The card as the watch page shows it: a stop puts the failed run in place of the run.
+  function StatefulCard({ initial }: { initial: Run }) {
+    const [r, setR] = useState(initial);
+    return <RunCard run={r} onStopped={setR} />;
+  }
+
+  function stopCard(r: Run, stopRun?: WebClient["runs"]["stop"]) {
+    const client = fakeClient({ stopRun });
+    render(
+      <ClientProvider client={client}>
+        <IssueTitlesProvider>
+          <MemoryRouter>
+            <StatefulCard initial={r} />
+          </MemoryRouter>
+        </IssueTitlesProvider>
+      </ClientProvider>,
+    );
+    return { client, article: screen.getByRole("article") };
+  }
+
+  it.each(["running", "waiting", "interrupted"] as const)("shows Stop on a %s run", (status) => {
+    const { article } = stopCard(run({ kind: "implementation", status }));
+    expect(within(article).getByRole("button", { name: "Stop" })).toBeInTheDocument();
+  });
+
+  it.each(["queued", "done", "failed"] as const)("shows no Stop on a %s run", (status) => {
+    const { article } = stopCard(run({ kind: "implementation", status }));
+    expect(within(article).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+  });
+
+  it("shows no Stop on an ops run", () => {
+    const { article } = stopCard(run({ kind: "ops", status: "running" }));
+    expect(within(article).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+  });
+
+  it("asks to confirm, and a cancel sends no call", async () => {
+    const user = userEvent.setup();
+    const { client, article } = stopCard(run({ kind: "implementation", status: "running" }));
+    await user.click(within(article).getByRole("button", { name: "Stop" }));
+    const group = within(article).getByRole("group", { name: "Stop this run? It ends failed and never resumes." });
+    expect(within(group).getByRole("button", { name: "Confirm" })).toHaveFocus();
+    await user.click(within(group).getByRole("button", { name: "Cancel" }));
+    expect(within(article).queryByRole("group")).not.toBeInTheDocument();
+    expect(within(article).getByRole("button", { name: "Stop" })).toHaveFocus();
+    expect(client.runs.stop).not.toHaveBeenCalled();
+  });
+
+  it("stops the run once on a confirm and shows the failed run with its reason", async () => {
+    const user = userEvent.setup();
+    const r = run({ id: "r1", kind: "implementation", status: "waiting" });
+    const { client, article } = stopCard(r, async () => ({ ...r, status: "failed", error: STOPPED_BY_USER, stoppedAt: r.updatedAt }));
+    await user.click(within(article).getByRole("button", { name: "Stop" }));
+    await user.click(within(article).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(within(article).getByText("failed")).toBeInTheDocument());
+    expect(client.runs.stop).toHaveBeenCalledOnce();
+    expect(client.runs.stop).toHaveBeenCalledWith("r1");
+    expect(within(article).getByText("Stopped by the user.")).toHaveClass("run-error");
+    expect(within(article).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+  });
+
+  it("shows the error of a 409 on the card and keeps the run", async () => {
+    const user = userEvent.setup();
+    const { client, article } = stopCard(run({ kind: "implementation", status: "running" }), () =>
+      Promise.reject(new ApiRequestError(409, { error: "run is not active" })),
+    );
+    await user.click(within(article).getByRole("button", { name: "Stop" }));
+    await user.click(within(article).getByRole("button", { name: "Confirm" }));
+    expect(await within(article).findByRole("alert")).toHaveTextContent("Could not stop the run: run is not active");
+    expect(client.runs.stop).toHaveBeenCalledOnce();
+    expect(within(article).getByText("running")).toBeInTheDocument();
+    expect(within(article).getByRole("button", { name: "Stop" })).toHaveFocus();
   });
 });
 
