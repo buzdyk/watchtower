@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { issueUrl } from "./IssueLink.tsx";
+import { useScrollBox } from "./scrollBox.ts";
 
 const schemes = new Set(["http:", "https:", "mailto:"]);
 // The URL of a Linear issue of the workspace, without the key.
@@ -42,11 +43,18 @@ function MessageLink({ href, children }: ComponentProps<"a">) {
 
 // A wide table scrolls in its own box, so the page does not scroll to the side.
 function MessageTable({ children }: ComponentProps<"table">) {
+  const box = useScrollBox<HTMLDivElement>("Table");
   return (
-    <div className="markdown-table">
+    <div className="markdown-table" {...box}>
       <table>{children}</table>
     </div>
   );
+}
+
+// A code block scrolls to the side.
+function CodeBlock({ children }: ComponentProps<"pre">) {
+  const box = useScrollBox<HTMLPreElement>("Code");
+  return <pre {...box}>{children}</pre>;
 }
 
 const components: Components = {
@@ -57,6 +65,7 @@ const components: Components = {
     <MessageLink href={typeof src === "string" ? src : undefined}>{alt || src || "image"}</MessageLink>
   ),
   table: ({ children }) => <MessageTable>{children}</MessageTable>,
+  pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
 };
 
 type Node = {
@@ -90,14 +99,36 @@ function htmlAsText() {
   return walk;
 }
 
-// A heading in a message is two levels below its Markdown level, so it is below the page title (h1)
-// and the card title (h2). Level 6 is the lowest level.
-function headingLevels() {
-  const walk = (node: Node) => {
-    if (node.type === "heading") node.depth = Math.min((node.depth ?? 1) + 2, 6);
-    node.children?.forEach(walk);
+// The headings of a text start at top: its highest Markdown level becomes top, and the others keep their steps
+// from it. A heading goes at most one level below the one before it, so the levels have no gap. Level 6 is the lowest.
+// For example, with top 3, "# A" then "### B" gives h3 then h4.
+// The footnotes show at the end, in the order of their first reference, so their headings count in that order.
+// A footnote with no reference does not show, so its headings do not count.
+function headingLevels({ top }: { top: number }) {
+  return (tree: Node) => {
+    const headings: Node[] = [];
+    const notes = new Map<string, Node>();
+    const order: string[] = [];
+    const walk = (node: Node) => {
+      if (node.type === "heading") headings.push(node);
+      if (node.type === "footnoteDefinition") {
+        if (node.identifier !== undefined && !notes.has(node.identifier)) notes.set(node.identifier, node);
+        return;
+      }
+      if (node.type === "footnoteReference" && node.identifier !== undefined && !order.includes(node.identifier))
+        order.push(node.identifier);
+      node.children?.forEach(walk);
+    };
+    walk(tree);
+    // A footnote can refer to a footnote, so the order grows in the loop.
+    for (let at = 0; at < order.length; at++) notes.get(order[at]!)?.children?.forEach(walk);
+    const highest = Math.min(...headings.map((h) => h.depth ?? 1));
+    let before = top - 1;
+    for (const heading of headings) {
+      before = Math.min((heading.depth ?? 1) - highest + top, before + 1, 6);
+      heading.depth = before;
+    }
   };
-  return walk;
 }
 
 function textOf(node: Node): string {
@@ -169,12 +200,14 @@ function trimEnd(nodes: Node[]) {
 // A single tilde does not strike through text, so a path such as ~/repo stays as it is.
 // The footnotes of a message have ids with the prefix of the message. The footnote label is not a heading.
 // The chat shows again at each load. A message with the same text is not parsed again.
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+// top: the level of the first heading of the text, one below the heading above the text. The default is below the
+// page title (h1) and the card title (h2).
+export const Markdown = memo(function Markdown({ text, top = 3 }: { text: string; top?: number }) {
   const prefix = `${useId()}-`;
   return (
     <div className="message-markdown">
       <ReactMarkdown
-        remarkPlugins={[[remarkGfm, { singleTilde: false }], htmlAsText, headingLevels, remarkBreaks, linkText]}
+        remarkPlugins={[[remarkGfm, { singleTilde: false }], htmlAsText, [headingLevels, { top }], remarkBreaks, linkText]}
         rehypePlugins={[footnotes(prefix)]}
         remarkRehypeOptions={{
           clobberPrefix: prefix,

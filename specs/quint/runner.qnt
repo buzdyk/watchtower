@@ -9,20 +9,22 @@
 // does not count the 3 heartbeats of 30 s, or the 60 s of the lease. A stop that comes before the agent
 // starts. Chat messages. The claim backoff and the contract version.
 // Maps to the code (packages/runner/src/runner.ts unless named):
-//   takeLease       takeLease() and POST /runner/lease (packages/api/src/routes/runner.ts). A lease
-//                   that its holder does not renew ends: a down or unlinked holder does not renew. The
-//                   holder aborts its turns before the end (abortTurns), so a new holder needs a holder
-//                   with no turns.
-//   abortTurns      the abort deadline of serve(): a runner with no held renew for LEASE_TTL_MS aborts
-//                   its turns. Its link is down, so no write reaches the api.
-//   claim, resume   claim() and resume(). A runner works only while it holds the lease. The
-//                   supervisor works only on ops runs, and the runner never does (ofClaimer).
-//   startTurn       the change to running, then onStart of resume(): the agent gets the batch, and
+//   takeLease       takeLease() (packages/runner/src/lease.ts) and PUT /runner/lease
+//                   (packages/api/src/routes/runner.ts). A lease that its holder does not renew ends: a
+//                   down or unlinked holder does not renew. The holder aborts its turns before the end
+//                   (abortTurns), so a new holder needs a holder with no turns.
+//   abortTurns      the abort deadline (armLeaseDeadline and lapseLease, packages/runner/src/lease.ts): a
+//                   runner with no held renew for LEASE_TTL_MS aborts its turns through onLapse. Its link
+//                   is down, so no write reaches the api.
+//   claim, resume   claim() (packages/runner/src/claim.ts) and resume() (packages/runner/src/poll.ts). A
+//                   runner works only while it holds the lease. The supervisor works only on ops runs, and
+//                   the runner never does (ofClaimer).
+//   startTurn       the change to running, then onStart of resume() (poll.ts): the agent gets the batch, and
 //                   the runner acks it. After a failed ack, the wakeup stays pending in the delivered
 //                   set of the process, which a crash loses.
-//   ack             ackDelivered(): the ack of a later poll after a failed ack.
-//   heartbeatCheck  interruptStale(): a running run that no process of this runner runs, with no
-//                   heartbeat, is interrupted.
+//   ack             ackDelivered() (packages/runner/src/acks.ts): the ack of a later poll after a failed ack.
+//   heartbeatCheck  interruptStale() (poll.ts): a running run that no process of this runner runs, with
+//                   no heartbeat, is interrupted.
 //   interrupt       POST /runs/:id/interrupt (packages/api/src/routes/runs.ts): a runner-restarted
 //                   wakeup, or failed after INTERRUPT_LIMIT of them in a row. A usage-limit wakeup is
 //                   not counted. The interrupt of a turn carries its runner: 409
@@ -30,7 +32,7 @@
 //                   check carries none.
 //   stop            the SIGTERM of make runner, and the stop after a lost lease (serveUntilStop):
 //                   stop() acks each wakeup of the delivered set, with the interrupts of the turns.
-//   endTurn         run(): PATCH /runs/:id with the runner of the turn. Only the change to waiting
+//   endTurn         run() (packages/runner/src/turns.ts): PATCH /runs/:id with the runner of the turn. Only the change to waiting
 //                   checks the status. The end of a turn that is not current gets 409
 //                   RUN_TURN_OF_OTHER_RUNNER: no change to the run. The api keeps turnRunner at the
 //                   end of a turn and refuses an end of an interrupted run, so a late end after the

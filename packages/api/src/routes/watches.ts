@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, desc, eq, inArray, isNull, ne, notExists } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, ne, notExists, notInArray } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
@@ -401,7 +401,9 @@ async function linkIssue(store: Store, id: string, issue: string): Promise<Watch
   );
   if (run) throw issueHasActiveRun(issue);
   const at = now();
-  await store.update(runs).set({ issue, updatedAt: at }).where(eq(runs.watchId, watch.id));
+  // A finished run keeps its updatedAt: the run card shows it as the end of the run.
+  await store.update(runs).set({ issue, updatedAt: at }).where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)));
+  await store.update(runs).set({ issue }).where(and(eq(runs.watchId, watch.id), notInArray(runs.status, active)));
   const runIds = store.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watch.id));
   await store.update(questions).set({ issue }).where(and(inArray(questions.runId, runIds), isNull(questions.issue)));
   await store

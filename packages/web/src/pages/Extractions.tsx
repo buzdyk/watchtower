@@ -24,6 +24,7 @@ import {
   type Run,
 } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { NewCount } from "../components/Announce.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { PageState } from "../components/PageBody.tsx";
@@ -54,6 +55,8 @@ const TABS: { key: Tab; label: string; status: ExtractionStatus[]; empty: string
 // rows. Older loads the page after the shown one, Newer the page before it. A change of tab goes to page 1.
 export function ExtractionsPage() {
   const id = useId();
+  // The shared list of the unfiled extractions, for the new count. It does not change with the tab or the page.
+  const unfiled = useUnfiledExtractions();
   // The drafts of the open forms, by extraction ID. They stay above the key of the cursor, so a card that
   // mounts again after a change of tab or page opens its form with its draft. They go when the page closes.
   const [drafts, setDrafts] = useState<Drafts>(() => new Map());
@@ -92,6 +95,7 @@ export function ExtractionsPage() {
       <h1 id="page-title" tabIndex={-1}>
         Extractions
       </h1>
+      <NewCount list={unfiled.data} one="extraction" many="extractions" status="unfiled" />
       <div className="tabs" role="tablist" aria-label="Extractions" onKeyDown={onKeyDown}>
         {TABS.map((t) => (
           <button

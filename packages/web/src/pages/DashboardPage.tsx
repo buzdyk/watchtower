@@ -1,4 +1,5 @@
 import { Link } from "react-router";
+import { NewCount } from "../components/Announce.tsx";
 import { CheckoutLine } from "../components/CheckoutLine.tsx";
 import { ClaimLine } from "../components/ClaimLine.tsx";
 import { DiskLine } from "../components/DiskLine.tsx";
@@ -20,6 +21,10 @@ export function DashboardPage() {
       <h1 id="page-title" tabIndex={-1}>
         Dashboard
       </h1>
+      <NewCount list={sightings.data} one="sighting" many="sightings" />
+      <NewCount list={questions.data} one="question" many="questions" />
+      <NewCount list={extractions.data} one="extraction" many="extractions" status="unfiled" />
+      <NewCount list={asks.data} one="ask" many="asks" />
       <ul className="stack dashboard">
         <li>
           <Link to="/inbox/routing">Routing</Link>

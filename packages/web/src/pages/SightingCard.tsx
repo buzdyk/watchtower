@@ -133,7 +133,7 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
           className={`sighting-description${long && !expanded ? " clamped" : ""}`}
           aria-label={`Description of ${sighting.issue}`}
         >
-          <Markdown text={description} />
+          <Markdown text={description} top={sighting.issueTitle ? 3 : 2} />
         </section>
       ) : (
         sighting.issueTitle && <p className="sighting-note">No description.</p>

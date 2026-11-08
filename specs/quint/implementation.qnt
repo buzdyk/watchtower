@@ -15,7 +15,7 @@
 // new dev run starts with no changes and no commits. In the code it takes the worktree of the earlier run, with
 // its changes and commits. An error after the make of the worktree: the code keeps the branch, so a later run
 // takes its base and is not held. The model holds such a run more often than the code, and breaks no rule.
-// Maps to the code (packages/runner/src/runner.ts unless named):
+// Maps to the code (packages/runner/src unless named):
 //   startDev     POST /watches/:id/runs {"kind":"implementation"} (startRun in packages/api/src/routes/watches.ts),
 //                and POST /runs (packages/api/src/routes/runs.ts). requireDevStatus: the issue store has the
 //                issue in DEV_STATUSES (Todo or In Progress, packages/contract/src/schemas.ts). insertRun:
@@ -23,13 +23,14 @@
 //   startOther   insertRun of a scoping run on the issue: the same run checks, and no status check.
 //   claim        POST /runs/claim (runs.ts): a queued run with an empty heldBy. The model leaves out the
 //                order of the claim (the oldest first).
-//   begin        work(): the live Linear status must be in DEV_STATUSES, else the run fails. Then order.of with
-//                atClaim (orderOf in packages/runner/src/order.ts, pickOrder): a held run goes back to the
-//                queue with heldBy. Else the run keeps its branch and its base, ensureWorktree makes the
-//                worktree, and the issue goes to In Progress. ok false: an error before the turn fails the run.
-//   holdCheck    holdQueued() with order.check(): the copy of the blockers in the api. A held run stays held
-//                while the last sync is not newer than the hold (updatedAt), or the copy does not have the
-//                issue.
+//   begin        work() (packages/runner/src/claim.ts): the live Linear status must be in DEV_STATUSES, else
+//                the run fails. Then order.of with atClaim (orderOf in packages/runner/src/order.ts, pickOrder):
+//                a held run goes back to the queue with heldBy. Else the run keeps its branch and its base,
+//                ensureWorktree makes the worktree, and the issue goes to In Progress. ok false: an error
+//                before the turn fails the run.
+//   holdCheck    holdQueued() (claim.ts) with order.check(): the copy of the blockers in the api. A held run
+//                stays held while the last sync is not newer than the hold (updatedAt), or the copy does not
+//                have the issue.
 //   blockerDev   a dev run of a blocker is queued, or ends: the runs of the blocker in the api (blockerRuns in
 //                order.ts).
 //   sync         the sync of the issue store (packages/runner/src/sync.ts): the copy takes Linear.
@@ -39,10 +40,11 @@
 //                commit ahead of the base, else an error. Then the push of the branch of the run, the PR into
 //                the base (onOrigin of r.base, else main), setPr of the watch, prUrl of the run, In Review.
 //   handBack     hand_back (issue-tools.ts): the issue goes to Scoping, and stopAfterHandBack ends the turn.
-//   endTurn      the end of turn() and run(): a chat turn on a failed dev run that is not fixed stays failed.
-//                Else missingPr: a dev run with no PR and no hand back fails. err: the turn ended with an error.
+//   endTurn      the end of turn() (agent-turn.ts) and run() (turns.ts): a chat turn on a failed dev run that
+//                is not fixed stays failed. Else missingPr (agent-turn.ts): a dev run with no PR and no hand back
+//                fails. err: the turn ended with an error.
 //   userMessage  addUserMessage (packages/api/src/routes/messages.ts): a chat-reply wakeup for the latest run of
-//                the watch with a session. resume(): the change to running checks the watch and the active runs
+//                the watch with a session. resume() (poll.ts): the change to running checks the watch and the active runs
 //                (PATCH /runs/:id), and sets chatBefore.
 //   markDone     POST /watches/:id/done with the checks of the base.
 module implementation {

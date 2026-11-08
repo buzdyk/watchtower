@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
 import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, search, watch } from "../test/fixtures.ts";
+import { headingFaults, mockOverflow, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
@@ -369,6 +370,47 @@ describe("watch messages", () => {
       .map((a) => within(a).getByText(/^(done|queued)$/).textContent);
     expect(shown).toEqual(["queued", "done"]);
     expect(client.watches.messages).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the stack of a run on its card, and loads again when a stack report changes", async ({ signal }) => {
+    const user = setupUser(signal);
+    const report = (state: string) => ({
+      project: "wt-12",
+      services: [{ name: "api", state, health: null }],
+      worktreeRunnerPid: null,
+      error: null,
+      reportedAt: new Date().toISOString(),
+    });
+    let current = withRuns(run({ ...started, stack: report("running") }));
+    const client = fakeClient({ getWatch: async () => current });
+    const v = view(client, "/watches/w1");
+    await openRuns(user, v);
+    const list = v.getByRole("list", { name: "Runs" });
+    expect(await within(list).findByText(/^Stack up, reported/)).toBeInTheDocument();
+    current = withRuns(run({ ...started, stack: report("exited") }));
+    await act(async () => changes.change("run_stacks"));
+    expect(await within(list).findByText(/^Stack down, reported/)).toBeInTheDocument();
+  });
+
+  it("shows the stack only on the newest run of a worktree: the runner reports to that run only", async ({ signal }) => {
+    const user = setupUser(signal);
+    const report = (reportedAt: string) => ({
+      project: "wt-12",
+      services: [{ name: "api", state: "running", health: null }],
+      worktreeRunnerPid: null,
+      error: null,
+      reportedAt,
+    });
+    const older = run({ id: "r1", kind: "implementation", status: "done", worktree: "wt-12", stack: report("2026-10-20T09:00:00.000Z") });
+    const newer = run({ ...started, id: "r2", kind: "answer", worktree: "wt-12", stack: report(new Date().toISOString()) });
+    const v = view(fakeClient({ getWatch: async () => withRuns(older, newer) }), "/watches/w1");
+    await openRuns(user, v);
+    const list = v.getByRole("list", { name: "Runs" });
+    const newerCard = await within(list).findByRole("article", { name: "WT-12 answer" });
+    expect(newerCard).toHaveTextContent(/Stack up, reported/);
+    const olderCard = within(list).getByRole("article", { name: "WT-12 implementation" });
+    expect(olderCard).not.toHaveTextContent(/stack/i);
+    expect(v.queryByText(/Stack unknown/)).not.toBeInTheDocument();
   });
 
   it("shows an agent message as Markdown and a user message as plain text", async () => {
@@ -984,6 +1026,14 @@ describe("agent messages of the watch", () => {
     expect(localStorage.getItem(key)).toBe("open");
   });
 
+  it("puts the headings of an agent message right below the page title, with no gap", async () => {
+    const { v } = chat(async () => [], { messages: async () => [message({ text: "## The plan\n\n#### Steps\n\nRead the routes." })] });
+    const agent = await v.findByRole("article", { name: "Agent message" });
+    expect(within(agent).getByRole("heading", { level: 2, name: "The plan" })).toBeInTheDocument();
+    expect(within(agent).getByRole("heading", { level: 3, name: "Steps" })).toBeInTheDocument();
+    expect(headingFaults(document.body)).toEqual([]);
+  });
+
   it("starts an agent message minimized when the store says so", async () => {
     localStorage.setItem(key, "min");
     const { v } = chat(async () => [], { messages: async () => [message({ text })] });
@@ -1005,6 +1055,85 @@ describe("agent messages of the watch", () => {
     expect(body(v, name)).not.toBeVisible();
     expect(within(article(v, name)).getByText("Grill: State")).toBeVisible();
     expect(localStorage.getItem(key)).toBe("min");
+  });
+});
+
+describe("the announcement of new messages", () => {
+  it("announces a new agent message of a poll once, and nothing when a poll changes nothing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let messages = [message()];
+    const { client, v } = chat(async () => [], { messages: async () => messages });
+    await v.findByRole("article", { name: "Agent message" });
+    // The log does not announce by itself: ChatNews says each message once.
+    expect(v.getByRole("log", { name: "Messages" })).toHaveAttribute("aria-live", "off");
+    const status = v.getByRole("status", { name: "New messages" });
+    // The first load announces nothing.
+    expect(status).toBeEmptyDOMElement();
+
+    messages = [message({ id: "m2", text: "## Done\n\nThe tests pass.", createdAt: "2026-10-20T10:05:00.000Z" }), ...messages];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent(/^Agent: Done$/));
+
+    const changed = watchChanges(status);
+    const loads = client.watches.messages.mock.calls.length;
+    await reload();
+    await waitFor(() => expect(client.watches.messages.mock.calls.length).toBeGreaterThan(loads));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(changed()).toBe(0);
+  });
+
+  it("announces a new open question, and not a message of the user", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let questions: ReturnType<typeof question>[] = [];
+    let messages = [message()];
+    const { v } = chat(async () => questions, { messages: async () => messages });
+    await v.findByRole("article", { name: "Agent message" });
+    const status = v.getByRole("status", { name: "New messages" });
+
+    messages = [message({ id: "m2", author: "user", text: "Go on.", createdAt: "2026-10-20T10:01:00.000Z" }), ...messages];
+    questions = [question({ createdAt: "2026-10-20T10:02:00.000Z" })];
+    await reload();
+    await v.findByRole("article", { name: "Which store holds agent messages?" });
+    await waitFor(() => expect(status).toHaveTextContent(/^Question: Which store holds agent messages\?$/));
+  });
+  it("announces the new messages of a poll oldest first, each with the name of its author", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let messages = [message()];
+    const { v } = chat(async () => [], { messages: async () => messages });
+    await v.findByRole("article", { name: "Agent message" });
+    const status = v.getByRole("status", { name: "New messages" });
+
+    messages = [
+      message({ id: "m3", text: "B", subagent: { id: "a1", label: "Explore" }, createdAt: "2026-10-20T10:06:00.000Z" }),
+      message({ id: "m2", text: "A", createdAt: "2026-10-20T10:05:00.000Z" }),
+      ...messages,
+    ];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent(/^Agent: A Explore: B$/));
+  });
+
+  it("clears the status, and announces nothing, when a poll closes the new question", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let questions: ReturnType<typeof question>[] = [];
+    const { v } = chat(async () => questions, { messages: async () => [message()] });
+    await v.findByRole("article", { name: "Agent message" });
+    const status = v.getByRole("status", { name: "New messages" });
+
+    questions = [question({ createdAt: "2026-10-20T10:02:00.000Z" })];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent(/^Question: Which store holds agent messages\?$/));
+
+    const added = watchAdditions(status);
+    questions = [
+      question({
+        createdAt: "2026-10-20T10:02:00.000Z",
+        status: "answered",
+        answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:03:00.000Z" },
+      }),
+    ];
+    await reload();
+    await waitFor(() => expect(status).toBeEmptyDOMElement());
+    expect(added()).toBe(0);
   });
 });
 
@@ -1710,6 +1839,17 @@ describe("watch activity", () => {
     expect(row).toHaveClass("activity-denied");
   });
 
+  // The table can be wider than a phone screen. Its box scrolls, so a keyboard user must be able to focus it.
+  // The table has the name "Activity", so the region has a different name: a screen reader reads each name one time.
+  it("puts the box of the activity table in the tab order as a named region", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ getWatch: async () => withRuns(started), activity: async () => [activity()] }), "/watches/w1");
+    await user.click(await v.findByRole("tab", { name: "Activity" }));
+    const box = await v.findByRole("region", { name: "Activity table" });
+    expect(box).toHaveAttribute("tabindex", "0");
+    expect(within(box).getByRole("table", { name: "Activity" })).toBeInTheDocument();
+  });
+
   it("shows a new tool call on the next load", async ({ signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
@@ -2218,6 +2358,44 @@ describe("watch draft", () => {
     const created = within(panel).getByRole("article", { name: "Retry the sync" });
     expect(within(created).queryByRole("figure")).toBeNull();
     expect(within(created).getByText(/## What\s+Retry\./)).toBeVisible();
+    // jsdom has no layout, so no box is wider than its content, and no box is a tab stop.
+    expect(within(diff).queryByRole("group")).toBeNull();
+    expect(within(created).queryByRole("group")).toBeNull();
+    expect(panel.querySelectorAll("pre.spec[tabindex]")).toHaveLength(0);
+  });
+
+  // .spec wraps its lines, so only a long word, for example a URL, makes a box scroll to the side.
+  // A keyboard user can then focus the box of the diff and of the markdown, and scroll it.
+  it("puts the box of the diff and of the markdown in the tab order only while the content is wider than the box", async ({ signal }) => {
+    const layout = mockOverflow({ scrollWidth: 300, clientWidth: 300 });
+    try {
+      const user = setupUser(signal);
+      const { v } = drafted({ getDraft: async () => epic });
+      await user.click(await v.findByRole("tab", { name: "Draft" }));
+      const panel = v.getByRole("tabpanel", { name: "Draft" });
+      const diff = within(await within(panel).findByRole("region", { name: "Parent" })).getByRole("figure", { name: "Changes in the last turn" });
+      const created = within(panel).getByRole("article", { name: "Retry the sync" });
+      const boxes = [diff.querySelector("pre.spec")!, created.querySelector("pre.spec")!];
+      for (const box of boxes) {
+        expect(box).not.toHaveAttribute("tabindex");
+        expect(box).not.toHaveAttribute("role");
+        expect(box).not.toHaveAttribute("aria-label");
+      }
+
+      act(() => layout.resize({ scrollWidth: 600, clientWidth: 300 }));
+      expect(within(diff).getByRole("group", { name: "Changes" })).toBe(boxes[0]);
+      expect(within(created).getByRole("group", { name: "Markdown" })).toBe(boxes[1]);
+      for (const box of boxes) expect(box).toHaveAttribute("tabindex", "0");
+
+      act(() => layout.resize({ scrollWidth: 300, clientWidth: 300 }));
+      for (const box of boxes) {
+        expect(box).not.toHaveAttribute("tabindex");
+        expect(box).not.toHaveAttribute("role");
+        expect(box).not.toHaveAttribute("aria-label");
+      }
+    } finally {
+      layout.restore();
+    }
   });
 
   it("shows no diff when only a newline at the end changed", async ({ signal }) => {
@@ -4726,6 +4904,33 @@ describe("watch checks", () => {
     );
     expect(within(closed!).queryByRole("region", { name: "Result" })).not.toBeInTheDocument();
     expect(within(older!).getByRole("region", { name: "Reason" })).toHaveTextContent("The watch closed with no PR, so no release brings it.");
+  });
+});
+
+describe("the headings of a check", () => {
+  it("puts the headings of a result and of a reason below the heading of their section, with no gap", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      getWatch: async () => withRuns(started),
+      checks: async () => [
+        check({ id: "c1", status: "passed", resultBody: "# Seen\n\nIt gave 200.", doneAt: "2026-10-21T10:00:00.000Z" }),
+        check({ id: "c2", title: "Older", status: "dropped", resultBody: "# Why\n\nThe PR closed.", doneAt: "2026-10-21T10:00:00.000Z" }),
+      ],
+    });
+    const v = view(client, "/watches/w1");
+    await user.click(await v.findByRole("tab", { name: "Checks" }));
+    const [passed, dropped] = within(v.getByRole("tabpanel", { name: /^Checks/ })).getAllByRole("article");
+    const result = within(passed!).getByRole("region", { name: "Result" });
+    expect(within(result).getAllByRole("heading").map((h) => [h.tagName, h.textContent])).toEqual([
+      ["H3", "What the check run saw"],
+      ["H4", "Seen"],
+    ]);
+    const reason = within(dropped!).getByRole("region", { name: "Reason" });
+    expect(within(reason).getAllByRole("heading").map((h) => [h.tagName, h.textContent])).toEqual([
+      ["H3", "Why the check was dropped"],
+      ["H4", "Why"],
+    ]);
+    expect(headingFaults(document.body)).toEqual([]);
   });
 });
 

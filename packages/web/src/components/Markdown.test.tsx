@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
+import { mockOverflow } from "../test/a11y.ts";
 import { Markdown } from "./Markdown.tsx";
 
 // The test counts the times that the message is parsed. The renderer stays the real one.
@@ -241,6 +242,8 @@ describe("Markdown", () => {
     expect(box).not.toHaveTextContent("|");
     expect(rule(".markdown-table")).toMatch(/overflow-x:\s*auto/);
     expect(rule(".markdown-table")).toMatch(/max-width:\s*100%/);
+    // jsdom has no layout, so the table is not wider than its box, and the box is not a tab stop.
+    expect(box.querySelector(".markdown-table")).not.toHaveAttribute("tabindex");
     // The items of the messages do not grow to the width of the table.
     expect(css).toMatch(/\.chat > li,\s*\.subagent-messages > li\s*\{[^}]*min-width:\s*0/);
     // Above 768px the page is a grid of the sidebar and the content. The content does not grow to the width of the table.
@@ -255,10 +258,160 @@ describe("Markdown", () => {
     expect(rule(".message-markdown pre")).toMatch(/overflow-x:\s*auto/);
   });
 
-  it("shows a heading two levels below its Markdown level and smaller than the card title, and bold and italic", () => {
+  // A keyboard user can focus a box that scrolls and scroll it with the arrow keys. A box that does not scroll
+  // is not a tab stop and has no name. A message can have more than one table or code block, so the box is a group.
+  it.each([
+    { name: "Table", text: "| Case | Result |\n| -- | -- |\n| A | B |", selector: ".markdown-table" },
+    { name: "Code", text: "```\nif x:\n    go()\n```", selector: "pre" },
+  ])("puts the box of a $name in the tab order only while its content is wider than the box", ({ name, text, selector }) => {
+    const layout = mockOverflow({ scrollWidth: 300, clientWidth: 300 });
+    try {
+      const box = show(text).querySelector(selector)!;
+      expect(box).not.toHaveAttribute("tabindex");
+      expect(box).not.toHaveAttribute("role");
+      expect(box).not.toHaveAttribute("aria-label");
+
+      act(() => layout.resize({ scrollWidth: 600, clientWidth: 300 }));
+      expect(screen.getByRole("group", { name })).toBe(box);
+      expect(box).toHaveAttribute("tabindex", "0");
+
+      act(() => layout.resize({ scrollWidth: 300, clientWidth: 300 }));
+      expect(box).not.toHaveAttribute("tabindex");
+      expect(box).not.toHaveAttribute("role");
+      expect(box).not.toHaveAttribute("aria-label");
+    } finally {
+      layout.restore();
+    }
+  });
+
+  // A browser moves the focus to the body when the element with the focus loses its tabindex. jsdom keeps the
+  // focus, so the test checks the attributes.
+  it("keeps the box with the focus in the tab order when the content gets narrower, and takes it out on blur", () => {
+    const layout = mockOverflow({ scrollWidth: 600, clientWidth: 300 });
+    try {
+      const box = show("```\nif x:\n    go()\n```").querySelector("pre")! as HTMLElement;
+      act(() => screen.getByRole("group", { name: "Code" }).focus());
+      expect(box).toHaveFocus();
+
+      act(() => layout.resize({ scrollWidth: 300, clientWidth: 300 }));
+      expect(screen.getByRole("group", { name: "Code" })).toBe(box);
+      expect(box).toHaveAttribute("tabindex", "0");
+
+      act(() => box.blur());
+      expect(box).not.toHaveAttribute("tabindex");
+      expect(box).not.toHaveAttribute("role");
+      expect(box).not.toHaveAttribute("aria-label");
+    } finally {
+      layout.restore();
+    }
+  });
+
+  // The text of a code block has no box that is as wide as the text, so no ResizeObserver sees a font make it wider.
+  it("checks the width of the box again when a font loads", () => {
+    const widths = { scrollWidth: 300, clientWidth: 300 };
+    const layout = mockOverflow(widths);
+    const fonts = new EventTarget();
+    Object.defineProperty(document, "fonts", { configurable: true, value: fonts });
+    try {
+      const box = show("```\nif x:\n    go()\n```").querySelector("pre")!;
+      expect(box).not.toHaveAttribute("tabindex");
+      widths.scrollWidth = 600;
+      act(() => fonts.dispatchEvent(new Event("loadingdone")));
+      expect(screen.getByRole("group", { name: "Code" })).toBe(box);
+    } finally {
+      delete (document as unknown as Record<string, unknown>).fonts;
+      layout.restore();
+    }
+  });
+
+  it("observes the table in the box of a table, and disconnects each ResizeObserver on unmount", () => {
+    const layout = mockOverflow({ scrollWidth: 300, clientWidth: 300 });
+    try {
+      const { container, unmount } = render(
+        <MemoryRouter>
+          <Markdown text={"| Case | Result |\n| -- | -- |\n| A | B |"} />
+        </MemoryRouter>,
+      );
+      const box = container.querySelector(".markdown-table")!;
+      expect(layout.observed()).toEqual([box, box.querySelector("table")]);
+      unmount();
+      expect(layout.live()).toBe(0);
+    } finally {
+      layout.restore();
+    }
+  });
+
+  it("removes the listeners of the font load and of the blur on unmount", () => {
+    const layout = mockOverflow({ scrollWidth: 300, clientWidth: 300 });
+    const fonts = new EventTarget();
+    const live = new Set<EventListenerOrEventListenerObject>();
+    fonts.addEventListener = (_type: string, listener: EventListenerOrEventListenerObject | null) => {
+      if (listener) live.add(listener);
+    };
+    fonts.removeEventListener = (_type: string, listener: EventListenerOrEventListenerObject | null) => {
+      if (listener) live.delete(listener);
+    };
+    Object.defineProperty(document, "fonts", { configurable: true, value: fonts });
+    const blur = { added: 0, removed: 0 };
+    const add = vi.spyOn(HTMLElement.prototype, "addEventListener").mockImplementation(function (this: HTMLElement, type) {
+      if (type === "blur" && this.tagName === "PRE") blur.added += 1;
+    });
+    const remove = vi.spyOn(HTMLElement.prototype, "removeEventListener").mockImplementation(function (this: HTMLElement, type) {
+      if (type === "blur" && this.tagName === "PRE") blur.removed += 1;
+    });
+    try {
+      const { unmount } = render(
+        <MemoryRouter>
+          <Markdown text={"```\nif x:\n    go()\n```"} />
+        </MemoryRouter>,
+      );
+      expect(live.size).toBe(1);
+      expect(blur.added).toBe(1);
+      unmount();
+      expect(live.size).toBe(0);
+      expect(blur.removed).toBe(1);
+    } finally {
+      add.mockRestore();
+      remove.mockRestore();
+      delete (document as unknown as Record<string, unknown>).fonts;
+      layout.restore();
+    }
+  });
+
+  it("checks the width of the box again when the text changes", () => {
+    const widths = { scrollWidth: 300, clientWidth: 300 };
+    const layout = mockOverflow(widths);
+    try {
+      const page = (text: string) => (
+        <MemoryRouter>
+          <Markdown text={text} />
+        </MemoryRouter>
+      );
+      const { container, rerender } = render(page("```\nshort\n```"));
+      expect(container.querySelector("pre")).not.toHaveAttribute("tabindex");
+      // A new text gives no resize to the observer of the box, for example when the box has a fixed width.
+      widths.scrollWidth = 600;
+      rerender(page("```\na very long line\n```"));
+      expect(container.querySelector("pre")).toHaveAttribute("tabindex", "0");
+    } finally {
+      layout.restore();
+    }
+  });
+
+  it("puts a box in the tab order when its content is wider than the box at the first render", () => {
+    const layout = mockOverflow({ scrollWidth: 600, clientWidth: 300 });
+    try {
+      const box = show("```\nif x:\n    go()\n```");
+      expect(screen.getByRole("group", { name: "Code" })).toBe(box.querySelector("pre"));
+      expect(box.querySelector("pre")).toHaveAttribute("tabindex", "0");
+    } finally {
+      layout.restore();
+    }
+  });
+
+  it("shows a heading below the card title, with no gap in the levels, and smaller than the card title, and bold and italic", () => {
     const box = show("# Plan\n\n## Steps\n\n### Three\n\n#### Four\n\n###### Six\n\nA **bold** and an *italic* word.");
-    const headings = [...box.querySelectorAll("h1, h2, h3, h4, h5, h6")];
-    expect(headings.map((h) => [h.tagName, h.textContent])).toEqual([
+    expect(screen.getAllByRole("heading").map((h) => [h.tagName, h.textContent])).toEqual([
       ["H3", "Plan"],
       ["H4", "Steps"],
       ["H5", "Three"],
@@ -269,6 +422,28 @@ describe("Markdown", () => {
     expect(box.querySelector("em")).toHaveTextContent("italic");
     const size = (body: string) => Number(/font-size:\s*([\d.]+)rem/.exec(body)?.[1]);
     expect(size(rule(".message-markdown :is(h1, h2, h3, h4, h5, h6)"))).toBeLessThan(size(rule(".card-title")));
+  });
+
+  it("starts the headings at the top level, and closes the gaps between the levels", () => {
+    render(
+      <MemoryRouter>
+        <Markdown text={"## Plan\n\n#### Steps\n\n### Back"} top={2} />
+      </MemoryRouter>,
+    );
+    expect(screen.getAllByRole("heading").map((h) => [h.tagName, h.textContent])).toEqual([
+      ["H2", "Plan"],
+      ["H3", "Steps"],
+      ["H3", "Back"],
+    ]);
+  });
+
+  it("gives the headings of a footnote their levels in the order of the page, where the footnotes show at the end", () => {
+    const box = show("Text[^1].\n\n[^1]: A note.\n\n    # Note title\n\n### Deep");
+    expect(screen.getAllByRole("heading").map((h) => [h.tagName, h.textContent])).toEqual([
+      ["H3", "Deep"],
+      ["H3", "Note title"],
+    ]);
+    expect(box.querySelector("section.footnotes h3")).toHaveTextContent("Note title");
   });
 
   it("shows an image as a link to it, not as an image", () => {

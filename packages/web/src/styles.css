@@ -87,6 +87,28 @@ a {
 
 /* Shell */
 
+/* Hidden until it has the focus. The first Tab of a page shows it. */
+.skip-link {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: 100;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--accent-text);
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+/* The skip link moves the focus to main. Main is not a control, so it shows no ring. */
+.content:focus {
+  outline: none;
+}
+
 .shell {
   min-height: 100vh;
 }
@@ -332,14 +354,10 @@ a {
   border-top: 1px solid var(--border);
 }
 
+/* Smaller than the main links. The color stays the muted one: a lighter color does not have the contrast
+   that axe asks for. */
 .nav-minor > ul > li > a {
   font-size: 0.875rem;
-  opacity: 0.7;
-}
-
-.nav-minor > ul > li > a:hover,
-.nav-minor > ul > li > a[aria-current="page"] {
-  opacity: 1;
 }
 
 /* A nav label with an icon in front of it. */
@@ -2065,7 +2083,7 @@ button.secondary:disabled {
   border-left: 2px solid var(--border);
 }
 
-.replies h3 {
+.replies-title {
   margin: 0 0 var(--space-2);
 }
 
@@ -2088,4 +2106,13 @@ button.secondary:disabled {
 .reply-dropped > p:not(.card-meta) {
   color: var(--muted);
   text-decoration: line-through;
+}
+
+/* The stacks of done watches that are still up, above the done watches. */
+.stacks-up {
+  margin-bottom: var(--space-4);
+}
+
+.stack-up.card-meta {
+  margin: 0;
 }

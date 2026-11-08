@@ -11,6 +11,7 @@ import { ClientProvider } from "../client.tsx";
 import { IssueTitlesProvider } from "../issueTitles.tsx";
 import { run } from "../test/fixtures.ts";
 import { fakeClient, setupUser } from "../test/render.tsx";
+import { formatDate } from "../time.ts";
 import type { WebClient } from "../client.tsx";
 import { AgentWorking, RunCard, resumeCommand } from "./RunCard.tsx";
 
@@ -120,6 +121,20 @@ describe("run card", () => {
     expect(within(failed).getByText("failed")).toBeInTheDocument();
     expect(within(failed).getByText("Failed after 30s")).toBeInTheDocument();
     expect(within(failed).getByText("worktree already exists")).toBeInTheDocument();
+  });
+
+  // A later write of the run, such as a write of sdkSessionId, does not move the end of a stopped run.
+  it("shows a stopped run failed after the time up to its stop, not up to its last update", () => {
+    const stopped = card(
+      run({
+        status: "failed",
+        error: STOPPED_BY_USER,
+        claimedAt: "2026-10-19T09:00:00.000Z",
+        stoppedAt: "2026-10-19T09:05:00.000Z",
+        updatedAt: "2026-10-19T12:05:00.000Z",
+      }),
+    );
+    expect(within(stopped).getByText("Failed after 5m 0s")).toBeInTheDocument();
   });
 
   it("shows an interrupted run with an interrupted badge, its reason and no heartbeat icon", () => {
@@ -600,5 +615,79 @@ describe("resume command", () => {
     expect(field).toHaveValue(command);
     expect(field).toHaveAttribute("readonly");
     expect(within(c).queryByRole("button", { name: /Copy/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("run card stack", () => {
+  const secondsAgo = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
+  const service = (name: string, state = "running") => ({ name, state, health: null });
+  const stack = (over: Partial<NonNullable<Run["stack"]>> = {}): NonNullable<Run["stack"]> => ({
+    project: "wt-12",
+    services: [service("api"), service("db")],
+    worktreeRunnerPid: null,
+    error: null,
+    reportedAt: secondsAgo(20),
+    ...over,
+  });
+  // The <time> splits the text of the line, so a plain text match does not find it.
+  const line = (c: HTMLElement) =>
+    within(c).queryByText((_, el) => el?.tagName === "P" && /^(Stack|Could not read the stack)/.test(el.textContent ?? ""));
+
+  afterEach(() => vi.useRealTimers());
+
+  it("shows nothing about a stack before the first report", () => {
+    const c = card(run({ stack: null }));
+    expect(c).not.toHaveTextContent(/stack/i);
+    expect(line(c)).toBeNull();
+  });
+
+  it("shows Stack up and the age of the report when each service is running", () => {
+    const c = card(run({ stack: stack() }));
+    expect(line(c)).toHaveTextContent(/^Stack up, reported 20 seconds ago$/);
+  });
+
+  it("shows Stack partly up and the name and the state of each service that is not running", () => {
+    const c = card(run({ stack: stack({ services: [service("api"), service("db", "exited"), service("web", "restarting")] }) }));
+    expect(line(c)).toHaveTextContent(/^Stack partly up: db exited, web restarting, reported/);
+    expect(line(c)).not.toHaveTextContent("api");
+  });
+
+  it("shows Stack down when the stack has no service, or no service is running", () => {
+    expect(line(card(run({ stack: stack({ services: [] }) })))).toHaveTextContent(/^Stack down, reported/);
+    cleanup();
+    expect(line(card(run({ stack: stack({ services: [service("api", "exited")] }) })))).toHaveTextContent(/^Stack down, reported/);
+  });
+
+  it("shows Could not read the stack and the error, not Stack down, when services is null", () => {
+    const c = card(run({ stack: stack({ services: null, error: "docker: permission denied" }) }));
+    expect(line(c)).toHaveTextContent(/^Could not read the stack: docker: permission denied, reported/);
+    expect(c).not.toHaveTextContent("Stack down");
+  });
+
+  it("shows Stack unknown since the time of an old report, not its state", () => {
+    const at = secondsAgo(91);
+    const c = card(run({ stack: stack({ reportedAt: at, worktreeRunnerPid: 42 }) }));
+    expect(line(c)).toHaveTextContent(`Stack unknown since ${formatDate(at)}`);
+    expect(c).not.toHaveTextContent("Stack up");
+    expect(c).not.toHaveTextContent("A runner runs in this worktree");
+  });
+
+  it("shows Stack unknown when the report gets old while the card shows", () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const c = card(run({ stack: stack({ reportedAt: secondsAgo(85) }) }));
+    expect(line(c)).toHaveTextContent(/^Stack up/);
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(line(c)).toHaveTextContent(/^Stack unknown since /);
+  });
+
+  it("shows that a runner runs in the worktree when the report has its pid", () => {
+    expect(card(run({ stack: stack({ worktreeRunnerPid: 4242 }) }))).toHaveTextContent("A runner runs in this worktree");
+    cleanup();
+    expect(card(run({ stack: stack() }))).not.toHaveTextContent("A runner runs in this worktree");
+  });
+
+  it("is not a live region: a screen reader does not announce a change of the stack", () => {
+    const c = card(run({ stack: stack() }));
+    expect(line(c)!.closest("[aria-live], [role=status], [role=alert]")).toBeNull();
   });
 });

@@ -1,13 +1,17 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import type { CheckoutReport, RunnerReport } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ask, question, sighting } from "../test/fixtures.ts";
+import { ask, extraction, question, sighting } from "../test/fixtures.ts";
+import { watchAdditions, watchChanges } from "../test/a11y.ts";
 import { fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
 afterEach(() => {
   vi.useRealTimers();
 });
+
+// The statuses of the lines of the checkout and the claim have no name. The new counts have one.
+const unnamed = { name: "" };
 
 const down = async (): Promise<never> => {
   throw new Error("down");
@@ -73,6 +77,122 @@ describe("dashboard", () => {
   });
 });
 
+describe("the new count on the dashboard", () => {
+  it("announces the new count when a poll adds a sighting or a question, and nothing when a poll changes nothing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let sightings = [sighting()];
+    let open = [question()];
+    const client = fakeClient({ sightings: async () => sightings, open: async () => open });
+    renderApp(client);
+    const page = screen.getByRole("region", { name: "Dashboard" });
+    const lines = within(page).getAllByRole("listitem");
+    expect(await within(lines[0]!).findByText("1 open")).toBeInTheDocument();
+    expect(await within(lines[1]!).findByText("1 open")).toBeInTheDocument();
+    const newSightings = within(page).getByRole("status", { name: "New sightings" });
+    const newQuestions = within(page).getByRole("status", { name: "New questions" });
+    expect(newSightings).toBeEmptyDOMElement();
+    expect(newQuestions).toBeEmptyDOMElement();
+
+    sightings = [sighting(), sighting({ id: "si2", issue: "WT-31" })];
+    await reload();
+    expect(await within(newSightings).findByText("2 open sightings, 1 new.")).toBeInTheDocument();
+    expect(newQuestions).toBeEmptyDOMElement();
+
+    open = [question(), question({ id: "q2" }), question({ id: "q3" })];
+    await reload();
+    expect(await within(newQuestions).findByText("3 open questions, 2 new.")).toBeInTheDocument();
+
+    const changed = [watchChanges(newSightings), watchChanges(newQuestions)];
+    const loads = client.sightings.list.mock.calls.length;
+    await reload();
+    await waitFor(() => expect(client.sightings.list.mock.calls.length).toBeGreaterThan(loads));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(changed.map((c) => c())).toEqual([0, 0]);
+  });
+
+  it("clears the new count, and announces nothing, when a poll takes the new sighting out", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let sightings = [sighting()];
+    renderApp(fakeClient({ sightings: async () => sightings }));
+    const page = screen.getByRole("region", { name: "Dashboard" });
+    const line = within(page).getAllByRole("listitem")[0]!;
+    expect(await within(line).findByText("1 open")).toBeInTheDocument();
+    const status = within(page).getByRole("status", { name: "New sightings" });
+
+    sightings = [sighting(), sighting({ id: "si2", issue: "WT-31" })];
+    await reload();
+    expect(await within(status).findByText("2 open sightings, 1 new.")).toBeInTheDocument();
+
+    const added = watchAdditions(status);
+    sightings = [sighting()];
+    await reload();
+    expect(await within(line).findByText("1 open")).toBeInTheDocument();
+    expect(status).toBeEmptyDOMElement();
+    expect(added()).toBe(0);
+  });
+
+  it("announces the new count when a poll adds an unfiled extraction or an open ask, and nothing when a poll changes nothing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let extractions = [extraction()];
+    let asks = [ask()];
+    const client = fakeClient({ allExtractions: async () => extractions, allAsks: async () => asks });
+    renderApp(client);
+    const page = screen.getByRole("region", { name: "Dashboard" });
+    const lines = within(page).getAllByRole("listitem");
+    expect(await within(lines[2]!).findByText("1 open")).toBeInTheDocument();
+    expect(await within(lines[3]!).findByText("1 open")).toBeInTheDocument();
+    const newExtractions = within(page).getByRole("status", { name: "New extractions" });
+    const newAsks = within(page).getByRole("status", { name: "New asks" });
+    expect(newExtractions).toBeEmptyDOMElement();
+    expect(newAsks).toBeEmptyDOMElement();
+
+    extractions = [extraction({ id: "e2" }), extraction()];
+    await reload();
+    expect(await within(newExtractions).findByText("2 unfiled extractions, 1 new.")).toBeInTheDocument();
+    expect(newAsks).toBeEmptyDOMElement();
+
+    asks = [ask(), ask({ id: "k2" }), ask({ id: "k3" })];
+    await reload();
+    expect(await within(newAsks).findByText("3 open asks, 2 new.")).toBeInTheDocument();
+
+    const changed = [watchChanges(newExtractions), watchChanges(newAsks)];
+    const loads = client.asks.list.mock.calls.length;
+    await reload();
+    await waitFor(() => expect(client.asks.list.mock.calls.length).toBeGreaterThan(loads));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(changed.map((c) => c())).toEqual([0, 0]);
+  });
+
+  it("clears the new count, and announces nothing, when a poll takes the new extraction and the new ask out", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let extractions = [extraction()];
+    let asks = [ask()];
+    renderApp(fakeClient({ allExtractions: async () => extractions, allAsks: async () => asks }));
+    const page = screen.getByRole("region", { name: "Dashboard" });
+    const lines = within(page).getAllByRole("listitem");
+    expect(await within(lines[2]!).findByText("1 open")).toBeInTheDocument();
+    expect(await within(lines[3]!).findByText("1 open")).toBeInTheDocument();
+    const newExtractions = within(page).getByRole("status", { name: "New extractions" });
+    const newAsks = within(page).getByRole("status", { name: "New asks" });
+
+    extractions = [extraction({ id: "e2" }), extraction()];
+    asks = [ask({ id: "k2" }), ask()];
+    await reload();
+    expect(await within(newExtractions).findByText("2 unfiled extractions, 1 new.")).toBeInTheDocument();
+    expect(await within(newAsks).findByText("2 open asks, 1 new.")).toBeInTheDocument();
+
+    const added = [watchAdditions(newExtractions), watchAdditions(newAsks)];
+    extractions = [extraction()];
+    asks = [ask()];
+    await reload();
+    expect(await within(lines[2]!).findByText("1 open")).toBeInTheDocument();
+    expect(await within(lines[3]!).findByText("1 open")).toBeInTheDocument();
+    expect(newExtractions).toBeEmptyDOMElement();
+    expect(newAsks).toBeEmptyDOMElement();
+    expect(added.map((a) => a())).toEqual([0, 0]);
+  });
+});
+
 describe("the primary checkout", () => {
   const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
   const report = (over: Partial<CheckoutReport> = {}): CheckoutReport => ({
@@ -85,7 +205,7 @@ describe("the primary checkout", () => {
     ...over,
   });
   // The status holds the state of the checkout with no time. The line around it adds the time.
-  const status = () => screen.findByRole("status");
+  const status = () => screen.findByRole("status", unnamed);
   const line = async () => (await status()).closest("p")!;
 
   it("shows the short commit and the time of the check when the checkout is current", async () => {
@@ -93,7 +213,7 @@ describe("the primary checkout", () => {
     renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
     const p = await line();
     expect(p).toHaveTextContent("Checkout at abc1234, current with origin/main. Checked 2 minutes ago.");
-    expect(within(p).getByRole("status")).toHaveTextContent(/^Checkout at abc1234, current with origin\/main\.$/);
+    expect(within(p).getByRole("status", unnamed)).toHaveTextContent(/^Checkout at abc1234, current with origin\/main\.$/);
     expect(within(p).getByText("2 minutes ago")).toHaveAttribute("dateTime", r.reportedAt);
     expect(within(p).getByText("2 minutes ago")).toHaveAttribute("title", formatDate(r.reportedAt));
   });
@@ -110,7 +230,7 @@ describe("the primary checkout", () => {
     expect(p).toHaveTextContent(
       "Checkout behind origin/main by 3 commits: not updated: the checkout has uncommitted changes. Checked 2 minutes ago.",
     );
-    expect(within(p).getByRole("status")).toHaveTextContent(
+    expect(within(p).getByRole("status", unnamed)).toHaveTextContent(
       /^Checkout behind origin\/main by 3 commits: not updated: the checkout has uncommitted changes\.$/,
     );
   });
@@ -177,11 +297,11 @@ describe("the primary checkout", () => {
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = () => new Promise((done) => (resolve = done));
     await reload();
-    expect(screen.getByRole("status")).toHaveTextContent("Checkout at abc1234");
+    expect(screen.getByRole("status", unnamed)).toHaveTextContent("Checkout at abc1234");
     // No timer runs, so the clock stays old. The load that ends renders the line again.
     vi.setSystemTime(Date.now() + 6 * 60_000);
     await act(async () => resolve({ report: r }));
-    expect(screen.getByRole("status")).toHaveTextContent(/^No report from the runner\.$/);
+    expect(screen.getByRole("status", unnamed)).toHaveTextContent(/^No report from the runner\.$/);
   });
 
   it("turns a report into no report when it grows old, also when no load ends", async () => {
@@ -192,8 +312,8 @@ describe("the primary checkout", () => {
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = () => new Promise(() => {});
     await act(() => vi.advanceTimersByTimeAsync(60_000));
-    expect(screen.getByRole("status")).toHaveTextContent(/^No report from the runner\.$/);
-    expect(screen.getByRole("status").closest("p")).toHaveTextContent("Last report: 5 minutes ago.");
+    expect(screen.getByRole("status", unnamed)).toHaveTextContent(/^No report from the runner\.$/);
+    expect(screen.getByRole("status", unnamed).closest("p")).toHaveTextContent("Last report: 5 minutes ago.");
   });
 
   it("says that it could not refresh, and does not blame the runner, when the api fails until the report is old", async () => {
@@ -203,8 +323,8 @@ describe("the primary checkout", () => {
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = down;
     await reload(5 * 60_000);
-    expect(screen.getByRole("status")).toHaveTextContent(/^Could not refresh the state of the checkout\.$/);
-    expect(screen.getByRole("status").closest("p")).toHaveTextContent("Last report: 7 minutes ago.");
+    expect(screen.getByRole("status", unnamed)).toHaveTextContent(/^Could not refresh the state of the checkout\.$/);
+    expect(screen.getByRole("status", unnamed).closest("p")).toHaveTextContent("Last report: 7 minutes ago.");
     expect(screen.queryByText(/No report from the runner/)).not.toBeInTheDocument();
   });
 
@@ -215,7 +335,7 @@ describe("the primary checkout", () => {
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = down;
     await reload();
-    expect(screen.getByRole("status")).toHaveTextContent("Checkout at abc1234, current with origin/main.");
+    expect(screen.getByRole("status", unnamed)).toHaveTextContent("Checkout at abc1234, current with origin/main.");
     unmount();
 
     renderApp(fakeClient({ checkout: down }));
@@ -310,7 +430,7 @@ describe("the claim of the runner", () => {
     };
     renderApp(fakeClient({ checkout: async () => ({ report }), runner: down }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/^Could not load the state of the claim of the runner\.$/);
-    expect(screen.getByRole("status")).toHaveTextContent("Checkout at abc1234, current with origin/main.");
+    expect(screen.getByRole("status", unnamed)).toHaveTextContent("Checkout at abc1234, current with origin/main.");
   });
 
   it("keeps the stop and says that it could not refresh when a refresh fails", async () => {

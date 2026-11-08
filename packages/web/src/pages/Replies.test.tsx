@@ -1,6 +1,7 @@
 import { act, waitFor, within } from "@testing-library/react";
 import { ApiRequestError, type ReplyRound, type ReplyRoundStatus, type Run } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
+import { headingFaults } from "../test/a11y.ts";
 import { reply, replyRound, run, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, setupUser, view } from "../test/render.tsx";
 
@@ -38,6 +39,14 @@ describe("replies panel", () => {
     expect(within(card).getByText("Fixed in abc1234.")).toBeInTheDocument();
     expect(within(card).getByText("resolves the thread")).toBeInTheDocument();
     expect(panel.getByText("draft")).toBeInTheDocument();
+  });
+
+  it("puts the title of the panel right below the page title, and the headings of a reply below it, with no gap", async ({ signal }) => {
+    const { panel } = await show(signal, replyRound({ replies: [reply({ body: "# Plan\n\nFixed in abc1234." })] }));
+    expect(panel.getByRole("heading", { level: 2, name: /^Replies/ })).toBeInTheDocument();
+    const card = panel.getByRole("article", { name: "Reply B1 src/a.ts" });
+    expect(within(card).getByRole("heading", { level: 3, name: "Plan" })).toBeInTheDocument();
+    expect(headingFaults(document.body)).toEqual([]);
   });
 
   it.for(["draft", "failed"] as const)("edits, drops and sends a round in %s", async (status, { signal }) => {
@@ -111,7 +120,7 @@ describe("replies panel", () => {
     });
     expect(panel.getByRole("status")).toHaveTextContent("The round is draft.");
     await user.click(panel.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(region.querySelector("h3")).toHaveFocus());
+    await waitFor(() => expect(region.querySelector("h2")).toHaveFocus());
     expect(panel.getByRole("status")).toHaveTextContent("The round is failed.gh api failed: HTTP 502");
   });
 

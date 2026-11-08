@@ -71,7 +71,7 @@ export function isWorktreeCheckout(dir: string): boolean {
 }
 
 // The real path of a directory, or its resolved path when it does not exist.
-function realDir(dir: string): string {
+export function realDir(dir: string): string {
   try {
     return realpathSync(dir);
   } catch {
@@ -123,9 +123,14 @@ export type Serial = <T>(fn: () => Promise<T>) => Promise<T>;
 // The project name of a checkout: the last COMPOSE_PROJECT_NAME of its .env, as in the Makefile, else the name that
 // compose gives the directory.
 export async function composeProject(dir: string): Promise<string> {
+  return (await envProject(dir)) ?? basename(dir).toLowerCase().replace(/[^a-z0-9_-]/g, "");
+}
+
+// The last COMPOSE_PROJECT_NAME of the .env of a checkout, or null when the .env does not have one.
+export async function envProject(dir: string): Promise<string | null> {
   const text = await readFile(join(dir, ".env"), "utf8").catch(() => "");
   const values = text.split("\n").flatMap((l) => (l.startsWith("COMPOSE_PROJECT_NAME=") ? [l.slice("COMPOSE_PROJECT_NAME=".length).trim()] : []));
-  return values.at(-1) || basename(dir).toLowerCase().replace(/[^a-z0-9_-]/g, "");
+  return values.at(-1) || null;
 }
 
 export function createStackSweep({
