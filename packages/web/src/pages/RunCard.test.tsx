@@ -236,6 +236,17 @@ describe("run card stop", () => {
     await waitFor(() => expect(within(article).getByText("Stopped by the user.")).toHaveFocus());
   });
 
+  it("sends one stop when the user clicks Stopping… again", async () => {
+    const user = userEvent.setup();
+    const { client, article } = stopCard(run({ kind: "implementation", status: "running" }), () => new Promise<Run>(() => {}));
+    await user.click(within(article).getByRole("button", { name: "Stop" }));
+    await user.click(within(article).getByRole("button", { name: "Confirm" }));
+    const stopping = within(article).getByRole("button", { name: "Stopping…" });
+    expect(stopping).toBeDisabled();
+    await user.click(stopping);
+    expect(client.runs.stop).toHaveBeenCalledOnce();
+  });
+
   // An answer or a message can make a done run active again, and the card stays on the page.
   function rerenderCard(r: Run, stopRun?: WebClient["runs"]["stop"]) {
     const client = fakeClient({ stopRun });
