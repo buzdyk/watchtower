@@ -20,7 +20,8 @@
 //   hint          createHints() in packages/runner/src/hints.ts, POST /sightings/:id/hints: only an open
 //                 sighting, one hint for each version of the issue.
 //   decide        POST /sightings/:id/decision: only an open sighting. Dismiss changes only the sighting. Dev
-//                 needs SCOPED_STATUS (Todo) in the store. Scope and dev call startWatch().
+//                 needs SIGHTING_DEV_STATUSES (Backlog or Todo) in the store. Scope and dev call startWatch(). The
+//                 dev run of Dev has fromSighting.
 //   createWatch   POST /watches (watches.ts): a dev run needs DEV_STATUSES (Todo or In Progress) in the store
 //                 (requireDevStatus). startWatch(): a scoping run needs an issue that is not closed in the
 //                 store (requireOpenIssue), requireNoOpenWatch, and the open sighting becomes watched.
@@ -31,7 +32,8 @@
 //                 only chat runs, also after the link. A dev run needs DEV_STATUSES in the store, and a scoping
 //                 run an issue that is not closed in the store (requireOpenIssue).
 //   claim         claim() and work() in packages/runner/src/runner.ts. A dev run reads the live status: not in
-//                 DEV_STATUSES fails the run, else the runner moves the issue to In Progress. A scoping run
+//                 DEV_STATUSES fails the run, else the runner moves the issue to In Progress. The dev run of Dev
+//                 on a sighting (fromSighting) also takes Backlog (SIGHTING_DEV_RUN_STATUSES). A scoping run
 //                 reads the live issue: closed (isClosed) fails the run, else it opens the draft
 //                 (POST /drafts/:root).
 //   saveSpec      save_draft of the root (PUT /drafts/:root/docs/:ref, requireOpenDraft).
@@ -82,8 +84,12 @@ module issue {
   pure val ISSUE_WATCHES = Set(2, 3, 4)
   // The statuses of an issue that waits for work (WAITING in sightings.ts).
   pure val WAITING = Set(Backlog, InScoping, Todo)
-  // DEV_STATUSES and SCOPED_STATUS in packages/contract/src/schemas.ts.
+  // DEV_STATUSES and SIGHTING_DEV_STATUSES in packages/contract/src/schemas.ts.
   pure val DEV_STATUSES = Set(Todo, InProgress)
+  pure val SIGHTING_DEV_STATUSES = Set(Backlog, Todo)
+  // SIGHTING_DEV_RUN_STATUSES in packages/runner/src/runner.ts: the live statuses in which the claim takes the dev
+  // run of Dev on a sighting.
+  pure val SIGHTING_DEV_RUN_STATUSES = SIGHTING_DEV_STATUSES.union(DEV_STATUSES)
   pure def isClosed(s: IssueStatus): bool = s == IssueDone or s == IssueCanceled
   pure val STATUSES = Set(Backlog, InScoping, Todo, InProgress, InReview, IssueDone, IssueCanceled)
 
@@ -183,11 +189,12 @@ module issue {
   def canDecide(d: Answerer, i: int, a: SightingAction): bool = and {
     iss(i).sighting == SightingOpen,
     a != NoSightingAction,
-    a == Dev implies iss(i).cache == Todo,
+    a == Dev implies SIGHTING_DEV_STATUSES.contains(iss(i).cache),
     a == Scope implies not(isClosed(iss(i).cache)),
     a != Dismiss implies openWatchesOf(i).size() == 0,
     d == ByUser or (iss(i).hint == HintDev and a == Dev) or (iss(i).hint == HintScoping and a == Scope),
   }
+  // Only the dev run of Dev gets fromSighting.
   action decide(d: Answerer, i: int, a: SightingAction, watch: int, r: int): bool = {
     val y = setIssue(w, i, x => { ...x, decision: a, decidedBy: d, decidedHint: x.hint })
     all {
@@ -198,7 +205,7 @@ module issue {
         not(w.watchStarted.get(watch)),
         free(watch, r),
         val z = startWatch(y, watch, r, i, if (a == Dev) Implementation else Scoping)
-        S1::w' = z.tick(),
+        S1::w' = z.setRun(r, x => { ...x, fromSighting: a == Dev }).tick(),
       },
     }
   }
@@ -328,7 +335,9 @@ module issue {
 
   // The claim. A dev run reads the live status of its issue, and a scoping run reads if its issue is closed. The
   // session of the run wakes the messages that wait, when the run is the latest of its watch.
-  def devRefused(r: int): bool = w.runs.get(r).kind == Implementation and not(DEV_STATUSES.contains(iss(issueOf(r)).linear))
+  // fromSighting picks the statuses of the dev run.
+  def devStatusesOf(r: int): Set[IssueStatus] = if (w.runs.get(r).fromSighting) SIGHTING_DEV_RUN_STATUSES else DEV_STATUSES
+  def devRefused(r: int): bool = w.runs.get(r).kind == Implementation and not(devStatusesOf(r).contains(iss(issueOf(r)).linear))
   def scopingRefused(r: int): bool = w.runs.get(r).kind == Scoping and issueOf(r) != 0 and isClosed(iss(issueOf(r)).linear)
   action claim(r: int): bool = {
     val x = w.runs.get(r)
@@ -635,7 +644,7 @@ module issue {
       .then(decide(ByOverseer, 1, Dev, 2, 2)).then(claim(2))
       .expect(and { inv, w.runs.get(2).status == Running, w.runs.get(2).kind == Implementation, iss(1).linear == InProgress })
 
-  // A dev decision needs Todo in the store.
+  // A dev decision needs Backlog or Todo in the store.
   run devNeedsTodoTest =
     init
       .then(createIssue(1, InScoping)).then(sync(1))
@@ -645,6 +654,28 @@ module issue {
       .expect(not(canDecide(ByUser, 1, Dev)))
       .then(sync(1))
       .expect(canDecide(ByUser, 1, Dev))
+
+  // Dev on a sighting also takes an issue in Backlog (ADR 0003). The dev run has fromSighting, and the claim moves
+  // the issue to In Progress.
+  run devFromBacklogSightingTest =
+    init
+      .then(createIssue(1, Backlog)).then(sync(1))
+      .expect(canDecide(ByUser, 1, Dev))
+      .then(decide(ByUser, 1, Dev, 2, 2))
+      .expect(and { w.runs.get(2).kind == Implementation, w.runs.get(2).fromSighting })
+      .then(claim(2))
+      .expect(and { inv, w.runs.get(2).status == Running, iss(1).linear == InProgress })
+
+  // A dev run that is not from a sighting needs DEV_STATUSES. The api refuses it while the store has the issue in
+  // Backlog. When Linear has the issue in Backlog at the claim, the claim fails the run.
+  run devNotFromSightingOnBacklogTest =
+    init
+      .then(createIssue(1, Backlog)).then(sync(1))
+      .expect(not(canCreateWatch(1, Implementation)))
+      .then(moveIssue(1, Todo)).then(sync(1)).then(createWatch(1, Implementation, 2, 2))
+      .expect(not(w.runs.get(2).fromSighting))
+      .then(moveIssue(1, Backlog)).then(claim(2))
+      .expect(and { inv, w.runs.get(2).status == Failed, iss(1).linear == Backlog })
 
   // The user cancels the issue after the sync of Todo. The dev decision passes on the store, and the claim
   // reads Linear and fails the run with no turn.

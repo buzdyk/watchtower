@@ -38,9 +38,13 @@ module process {
   pure val OPS_RUN = 4
   // The kinds that a person starts in a watch.
   pure val USER_KINDS = Set(Scoping, Implementation, Answer, Chat)
-  // WAITING in sightings.ts, DEV_STATUSES in packages/contract/src/schemas.ts.
+  // WAITING in sightings.ts, DEV_STATUSES and SIGHTING_DEV_STATUSES in packages/contract/src/schemas.ts.
   pure val WAITING = Set(Backlog, InScoping, Todo)
   pure val DEV_STATUSES = Set(Todo, InProgress)
+  pure val SIGHTING_DEV_STATUSES = Set(Backlog, Todo)
+  // SIGHTING_DEV_RUN_STATUSES in packages/runner/src/runner.ts: the live statuses in which the claim takes the dev
+  // run of Dev on a sighting.
+  pure val SIGHTING_DEV_RUN_STATUSES = SIGHTING_DEV_STATUSES.union(DEV_STATUSES)
   pure val CLOSED = Set(IssueDone, IssueCanceled)
   pure def isClosed(s: IssueStatus): bool = CLOSED.contains(s)
   // main moves at most twice.
@@ -292,12 +296,12 @@ module process {
 
   // The live checks of work(): a dev run needs DEV_STATUSES in Linear, a scoping run an issue that is not closed, and
   // a handoff, merge or answer run an open PR of the watch (watchPr). A refused claim fails the run with no turn.
-  // A dev run that a Dev decision queued needs Todo in the store (canDecideSighting). ADR 0003 and the code also take
-  // Backlog for Dev on a sighting. The model leaves Backlog out.
+  // The dev run of Dev on a sighting (fromSighting) also takes Backlog: SIGHTING_DEV_RUN_STATUSES (ADR 0003).
+  def devStatusesOf(r: int): Set[IssueStatus] = if (at(r).fromSighting) SIGHTING_DEV_RUN_STATUSES else DEV_STATUSES
   def claimRefused(r: int): bool = {
     val i = issueOf(r)
     or {
-      at(r).kind == Implementation and not(DEV_STATUSES.contains(iss(i).linear)),
+      at(r).kind == Implementation and not(devStatusesOf(r).contains(iss(i).linear)),
       at(r).kind == Scoping and i != 0 and isClosed(iss(i).linear),
       Set(Handoff, Merge, Answer).contains(at(r).kind) and pr(runWatch.get(r)).status != PrOpen,
     }
@@ -648,9 +652,8 @@ module process {
   def canDecideSighting(d: Answerer, i: int, a: SightingAction): bool = and {
     iss(i).sighting == SightingOpen,
     a != NoSightingAction,
-    // Dev only in Todo (SCOPED_STATUS of issue.qnt). ADR 0003 and the code also take Backlog: the model leaves
-    // Backlog out.
-    a == Dev implies iss(i).cache == Todo,
+    // Dev only in Backlog or Todo (SIGHTING_DEV_STATUSES, ADR 0003).
+    a == Dev implies SIGHTING_DEV_STATUSES.contains(iss(i).cache),
     a == Scope implies not(isClosed(iss(i).cache)),
     a != Dismiss implies openWatchesOf(i).size() == 0,
     d == ByUser or (iss(i).hint == HintDev and a == Dev) or (iss(i).hint == HintScoping and a == Scope),
@@ -662,7 +665,9 @@ module process {
       if (a == Dismiss) w' = setIssue(y, i, x => { ...x, sighting: Dismissed }).tick()
       else all {
         ISSUE_WATCHES.contains(watch), not(w.watchStarted.get(watch)), free(watch, r),
-        w' = startWatch(y, watch, r, i, if (a == Dev) Implementation else Scoping).tick(),
+        // Only the dev run of Dev gets fromSighting.
+        val z = startWatch(y, watch, r, i, if (a == Dev) Implementation else Scoping)
+        w' = z.setRun(r, x => { ...x, fromSighting: a == Dev }).tick(),
       },
     }
   }
@@ -1067,6 +1072,26 @@ module process {
       .then(claim(1, 2)).then(saveSpec(2))
       .then(stop(2))
       .expect(and { inv, at(2).stopped, draftOpen(1), iss(1).spec, not(canComplete(1)), iss(1).linear == InScoping })
+
+  // Dev on a sighting of an issue in Backlog (ADR 0003): the dev run has fromSighting, and the claim takes it and
+  // moves the issue to In Progress.
+  run devFromBacklogSightingTest =
+    init
+      .then(createIssue(1, Backlog)).then(sync(1))
+      .expect(canDecideSighting(ByUser, 1, Dev))
+      .then(decideSighting(ByUser, 1, Dev, 2, 2))
+      .expect(and { at(2).kind == Implementation, at(2).fromSighting })
+      .then(claim(1, 2))
+      .expect(and { inv, at(2).status == Running, at(2).inTurn, iss(1).linear == InProgress })
+
+  // A dev run that the user starts in the watch is not from a sighting: insertRun refuses it while the store has the
+  // issue in Backlog (requireDevStatus). The watch takes a scoping run after the stop of the first one.
+  run devNotFromSightingOnBacklogTest =
+    init
+      .then(createIssue(1, Backlog)).then(sync(1)).then(decideSighting(ByUser, 1, Scope, 2, 2))
+      .expect(not(at(2).fromSighting))
+      .then(claim(1, 2)).then(stop(2))
+      .expect(and { inv, iss(1).cache == Backlog, not(canInsert(2, Implementation)), canInsert(2, Scoping) })
 
   // A closed issue: the claim of a dev run and the resume of a scoping run read Linear, and start no turn.
   run closedDevClaimTest =

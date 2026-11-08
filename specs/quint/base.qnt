@@ -132,6 +132,8 @@ module base {
     // createdAt and session above are also of segment 6.
     // A chat-reply turn on a waiting run: the run waits again after the turn (keepWaiting in runner.ts).
     keepWaiting: bool,
+    // The dev run that Dev on a sighting started (Run.fromSighting). Its claim also takes an issue in Backlog.
+    fromSighting: bool,
     // --- Stop (WT-697) ---
     // The user stopped the run (Run.stoppedAt): the lock against each write that makes the run active again.
     stopped: bool,
@@ -280,7 +282,7 @@ module base {
     handedBack: false, pushed: Set(), chatBefore: NoRun, turnPr: NoCall, turnHandedBack: false,
     claimedHeld: false, startedHeld: false, startedOnComing: false,
     // --- Segment 6 (issues and sightings) ---
-    keepWaiting: false,
+    keepWaiting: false, fromSighting: false,
     // --- Stop (WT-697) ---
     stopped: false,
   }

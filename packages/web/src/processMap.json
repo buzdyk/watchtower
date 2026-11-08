@@ -171,6 +171,13 @@
           "test": "issueClaimTest"
         },
         {
+          "name": "claim",
+          "from": "Backlog",
+          "to": "InProgress",
+          "what": "The claim of the dev run of Dev on a sighting moves the issue to In Progress.",
+          "test": "issueClaimBacklogTest"
+        },
+        {
           "name": "moveIssue",
           "from": "InProgress",
           "to": "InReview",
