@@ -700,6 +700,30 @@ describe("claim", () => {
       await runner.idle();
     });
 
+    it("claims again after a poll whose wakeup waited for a slot and a later poll that resumed it", async () => {
+      const { fake, runner, calls, pending, end } = interrupted(1, [run({ id: "r9", issue: "WT-9" })]);
+      fake.wakeups.pending.mockResolvedValue(pending.slice(0, 2));
+      await runner.poll();
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      // The restart wakeup of run2 waits for a slot.
+      await runner.poll();
+      await end("sdk-run1");
+      await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "waiting" })));
+      // The next poll resumes run2, and no wakeup waits.
+      fake.wakeups.pending.mockResolvedValue(pending.slice(1, 2));
+      await runner.poll();
+      await vi.waitFor(() => expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2"]));
+      fake.wakeups.pending.mockResolvedValue([]);
+      await end("sdk-run2");
+      await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run2", expect.objectContaining({ status: "waiting" })));
+      await settled();
+      await runner.poll();
+      await runner.claim();
+      expect(fake.runs.claim).toHaveBeenCalled();
+      await end("claimed");
+      await runner.idle();
+    });
+
     it("serve does not poll again at once when a resume throws", async () => {
       const { fake, runner } = interrupted(1, [], undefined, { pollMs: 30_000 });
       // The message of the chat reply does not exist, so the resume throws. Each read of the wakeups waits for a
