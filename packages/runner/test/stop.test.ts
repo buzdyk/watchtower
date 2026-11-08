@@ -1,6 +1,7 @@
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { ApiRequestError, type Run, RUN_IS_STOPPED, STOPPED_BY_USER } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
+import type { DiskPort } from "../src/disk.ts";
 import { createRunner } from "../src/runner.ts";
 import {
   deferred,
@@ -15,6 +16,7 @@ import {
   run,
   settled,
   TEST_LEASE,
+  message,
   wakeup,
   type Script,
 } from "./fakes.ts";
@@ -38,7 +40,13 @@ function untilAborted(events: string[], started: { resolve: () => void }): Scrip
   };
 }
 
-function setup({ script, queue = [], heartbeatMs, maxRuns }: { script?: Script; queue?: Run[]; heartbeatMs?: number; maxRuns?: number } = {}) {
+function setup({
+  script,
+  queue = [],
+  heartbeatMs,
+  maxRuns,
+  disk,
+}: { script?: Script; queue?: Run[]; heartbeatMs?: number; maxRuns?: number; disk?: DiskPort } = {}) {
   const { fake, client } = fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
   const q = fakeQuery(script ?? (async function* () {
@@ -61,6 +69,7 @@ function setup({ script, queue = [], heartbeatMs, maxRuns }: { script?: Script; 
     processes,
     heartbeatMs,
     maxRuns,
+    disk,
     log: (line) => lines.push(line),
   });
   const statusWrites = () => fake.runs.update.mock.calls.filter(([, input]) => (input as object) && "status" in (input as object));
@@ -159,6 +168,18 @@ describe("stop of a run", () => {
     expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
   });
 
+  it("in a resume, before the change to running: a chat-reply goes back with delivered false", async () => {
+    const { fake, runner, calls } = setup();
+    fake.runs.get.mockResolvedValue(run({ kind: "implementation", status: "done", sdkSessionId: "sdk-1" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Rename the table." })]);
+    fake.runs.update.mockRejectedValueOnce(isStopped());
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "c1", reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.wakeups.ack.mock.calls).toEqual([["c1", { delivered: false }]]);
+    expect(calls).toEqual([]);
+  });
+
   it("in a resume, the stop ends the setup of the turn: no turn starts, and the resume writes no status", async () => {
     const { fake, runner, calls, worktrees, processes, statusWrites } = setup();
     fake.runs.get.mockResolvedValue(run({ status: "waiting", sdkSessionId: "sdk-1", worktree: "/repo/.worktrees/wt-12", branch: "b" }));
@@ -196,6 +217,8 @@ describe("stop of a run", () => {
     fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
     await runner.poll();
     await runner.idle();
+    // The stop does not read the run.
+    expect(fake.runs.get).not.toHaveBeenCalled();
     expect(processes.killRun.mock.calls).toEqual([["run1"]]);
     expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
     expect(fake.runs.update).not.toHaveBeenCalled();
@@ -225,6 +248,54 @@ describe("stop of a run", () => {
     expect(processes.killRun).toHaveBeenCalledTimes(2);
     expect(lines).toContain("stop run run1: the user stopped the run. The runner killed 1 processes of the run.");
     expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
+  });
+
+  it("two polls and a heartbeat during one stop: one halt and one ack", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const gate = deferred();
+      const started = deferred();
+      // The turn does not end at the abort: it ends when the gate opens.
+      const { fake, runner, processes } = setup({
+        queue: [run({ kind: "implementation" })],
+        heartbeatMs: 1_000,
+        script: async function* () {
+          yield init("sdk-1");
+          started.resolve();
+          await gate.promise;
+          yield result();
+        },
+      });
+      await runner.claim();
+      await started.promise;
+      fake.wakeups.pending.mockResolvedValue([stoppedWakeup()]);
+      await runner.poll();
+      await settled();
+      await runner.poll();
+      fake.runs.heartbeat.mockRejectedValue(isStopped());
+      await vi.advanceTimersByTimeAsync(1_000);
+      gate.resolve();
+      await runner.idle();
+      expect(processes.killRun.mock.calls).toEqual([["run1"], ["run1"]]);
+      expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("during a disk hold: the stop kills and acks, and the other wakeups wait", async () => {
+    const disk: DiskPort = { minFree: 10, check: async () => [{ path: "/", free: 1, size: 100, error: null }] };
+    const { fake, runner, calls, processes } = setup({ disk });
+    fake.wakeups.pending.mockResolvedValueOnce([
+      wakeup({ id: "w2", runId: "run2", reason: "question-answered", refId: "q2" }),
+      stoppedWakeup(),
+    ]);
+    await runner.poll();
+    await runner.idle();
+    expect(processes.killRun.mock.calls).toEqual([["run1"]]);
+    expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
+    expect(fake.runs.get).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
   });
 
   it("with processes left after the kills: logs the pids, and the wakeup stays pending until a later poll kills them all", async () => {
