@@ -34,7 +34,7 @@ sudo apt-get update && sudo apt-get install -y openjdk-17-jre-headless
 
 | File | Main module | What |
 |---|---|---|
-| `base.qnt` | `base_machine` | The shared state and the rules of every segment (module `base`), and the run status machine alone. |
+| `base.qnt` | `base_machine` | The shared state and the rules of every segment (module `base`), and the run status machine alone, with the stop of a run by the user and its lock. |
 | `ask_resume.qnt` | `ask_resume` | Segment 1: a question, its answer by the user or the overseer, the wakeup and the resume. |
 | `runner.qnt` | `runner` | Segment 2: two runners and the supervisor that start, stop, crash and lose the api, the lease, the heartbeat check, the interrupt limit and the usage-limit pause. `partitionStep` adds the lost link and the abort of the turns, and `check.sh` runs the simulator with it. |
 | `pr.qnt` | `pr` | Segment 3: the PR stage. The handoff after a dev run, the merge runs when main moves, the merge by the user, the overseer or the merge check of the runner, and the merge that ends a watch once. |

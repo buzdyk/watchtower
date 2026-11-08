@@ -34,7 +34,7 @@ A runner that does not reach the api cannot renew. The turns of its runs go on u
 
 The claim, the change to running, the end of a turn and its interrupt carry the runner of the lease (`runner`). The put back of a run after a stop before its turn also carries it. The supervisor sends its own ID in the same calls. The api keeps the runner of the turn of each run: the claim and a change to running set it, a change to `queued` clears it, and the end of a turn keeps it. An interrupt, or a change to `waiting`, `done` or `failed`, that carries another runner gets 409 `the turn of the run is of another runner`, and the run does not change. Such a change of an interrupted run also gets this 409 when it carries a runner: the heartbeat check interrupted the turn, and the `runner-restarted` wakeup stays pending. Thus a late end of a turn that a runner aborted does not write over the turn of the runner that resumed the run, or over the end of that turn. The runner logs the 409. The heartbeat check, the user and the other callers send no runner, and the api does not check them.
 
-The user can stop a running, waiting or interrupted run that is not an ops run (`POST /runs/:id/stop`). In one write, the api fails the run with `Stopped by the user.`, sets `stoppedAt`, acks each pending wakeup of the run except `file-extraction` and `send-replies`, and adds one `run-stopped` wakeup. Each wakeup that the stop acks gets `delivered: false`, because no agent got it. A `chat-reply` gets `delivered: false`, so its message goes to a later run of the watch. `stoppedAt` is a lock: these writes get 409 `the run is stopped`, also with the runner of the turn:
+The user can stop a running, waiting or interrupted run that is not an ops run (`POST /runs/:id/stop`). In one write, the api fails the run with `Stopped by the user.`, sets `stoppedAt`, acks each pending wakeup of the run except `file-extraction` and `send-replies`, and adds one `run-stopped` wakeup. Each wakeup that the stop acks gets `delivered: false`, because no agent got it: the message of a `chat-reply` goes to a later run of the watch. While a publish of the draft of the run waits for the runner (a pending `scoping-complete` wakeup of the run), the stop gets 409 `a publish of the draft waits for the runner`, and the run does not change. `stoppedAt` is a lock: these writes get 409 `the run is stopped`, also with the runner of the turn:
 
 - a PATCH of the run with a status or an error
 - a heartbeat
@@ -42,7 +42,7 @@ The user can stop a running, waiting or interrupted run that is not an ops run (
 - a question of the run
 - a finding of a review whose reviewer run is the stopped run
 
-A stopped run gets no wakeup that starts a turn.
+A stopped run gets no wakeup that starts a turn. An answer to an open question of a stopped run is stored, and resumes no run. Thus the open question of a stopped run does not block Mark done of the watch.
 
 The change to running also carries the first wakeup of the batch (WT-468). After a lost response, the runner sends the change again, and the api gives the run as it is for the same wakeup and runner. Thus one turn starts. When another process acked the wakeup, the change gets 409 `the wakeup is not pending`. Then no turn starts, and the runner acks nothing. `.data/runner.log` says `<reason> <refId>: the wakeup is not pending. Run <id> does not resume for it.`
 
