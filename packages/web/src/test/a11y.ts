@@ -2,7 +2,7 @@ import axe from "axe-core";
 import { getAllByRole } from "@testing-library/react";
 
 // The axe violations in the element, one line each: the rule and the selectors of the nodes.
-// jsdom has no layout and no canvas, so the check of the color contrast is off. The proof checks it in a browser.
+// jsdom has no layout and no canvas, so the check of the color contrast is off.
 export async function axeViolations(element: Element): Promise<string[]> {
   const result = await axe.run(element, { resultTypes: ["violations"], rules: { "color-contrast": { enabled: false } } });
   return result.violations.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(" ")).join(", ")})`);
