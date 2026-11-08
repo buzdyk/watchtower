@@ -9,7 +9,7 @@ import { masked } from "./run-env.ts";
 const TURN_IN_CHECKOUT = "a turn runs in the checkout";
 
 // The update of the primary checkout in the background: the update, the skip, the check during a turn there and
-// the report. The turns tell it when they run in the checkout through enter and leave.
+// the report. Between enter and leave of a run, no update starts: a check runs in its place.
 export function createCheckoutJob({
   client,
   port,
@@ -152,7 +152,7 @@ export function createCheckoutJob({
     // A turn of the run starts in the primary checkout: no update starts until leave.
     enter: (runId: string) => void inRoot.add(runId),
     leave: (runId: string) => void inRoot.delete(runId),
-    // The update that runs, or undefined when none runs. A turn in the checkout waits for it.
+    // The update that runs, or undefined when none runs.
     running: () => (updating.active ? updating.kick() : undefined),
     // Aborts the update, and waits for it, the skip, the check and then the reports.
     async stop(): Promise<void> {

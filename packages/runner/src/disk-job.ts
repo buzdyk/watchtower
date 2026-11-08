@@ -7,7 +7,7 @@ import { periodic } from "./periodic.ts";
 const PRUNE_LOG_LINES = 10;
 
 // The check of the disks in the background: the check, the report, the hold of the runs, and the prune of a low
-// docker disk with its cooldown. The claim and the resumes read the hold through held.
+// docker disk with its cooldown.
 export function createDiskJob({
   client,
   port,

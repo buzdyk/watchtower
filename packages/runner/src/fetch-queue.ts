@@ -1,7 +1,7 @@
 import type { GitHubPort } from "./github.ts";
 
-// The fetches and pushes of the runner and the updates and checks of the checkout run one at a time, in one
-// queue: the worktrees share the refs of the repo, and two of them at a time can fail on a ref lock.
+// Work that writes the refs of the repo runs one at a time, in one queue: the worktrees share the refs, and two
+// writes at a time can fail on a ref lock.
 export function createFetchQueue(github: GitHubPort) {
   let fetching: Promise<unknown> = Promise.resolve();
 
@@ -16,7 +16,7 @@ export function createFetchQueue(github: GitHubPort) {
     return inFetchQueue(() => github.fetch({ cwd }));
   }
 
-  // The github of the issue tools: a push writes refs/remotes/origin/<branch>, so it waits in the queue too.
+  // The github port with push and pushHead in the queue: a push writes refs/remotes/origin/<branch>.
   const queuedGithub: GitHubPort = {
     ...github,
     push: (input) => inFetchQueue(() => github.push(input)),
