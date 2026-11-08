@@ -569,7 +569,7 @@ export function createRunner({
   const diskJob = disk && createDiskJob({ client, port: disk, diskReportMs, now, log });
   // The sweep and the report of the stacks.
   const stacksJob = createStacksJob({ stacks, stackSweepMs, stacksReport, stackReportMs, now, log });
-  // The merge queue, the merged PRs, the waiting checks, the leftover extractions, the merge check and the publish check.
+  // The PR flow (pr-flow.ts).
   const prFlow = createPrFlow({
     client,
     github,

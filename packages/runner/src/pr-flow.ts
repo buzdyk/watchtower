@@ -72,7 +72,7 @@ export function createPrFlow({
   releaseTestPr: number | null;
   // Without it, the runner publishes no release.
   publishCwd: string | undefined;
-  // True after stop() of the runner. The loops of the checks read it.
+  // True after stop() of the runner.
   stopped: () => boolean;
   // True after the abort deadline of the lease, or after a lost lease.
   leaseGone: () => boolean;
