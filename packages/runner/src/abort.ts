@@ -9,9 +9,10 @@ export function abortable<T>(promise: Promise<T>, signal: AbortSignal | undefine
   });
 }
 
-// Resolves after ms, or at once when the signal aborts.
+// Resolves after ms, or at once when the signal aborts. A signal that aborted before the call also resolves at once.
 export function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
     const timer = setTimeout(done, ms);
     signal.addEventListener("abort", done, { once: true });
     function done() {
