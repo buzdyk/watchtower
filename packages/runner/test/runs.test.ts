@@ -149,7 +149,7 @@ describe("claim", () => {
     expect(calls[0]!.prompt).toContain("Keep each run in SQLite.");
     expect(runUpdates()).toEqual([
       ["run1", { branch: "greg/wt-12-store-the-runs", base: null }],
-      ["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" , cwd: "/repo/.worktrees/wt-12"}],
+      ["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }],
       ["run1", { sdkSessionId: "sdk-1" }],
       ["run1", { prUrl: "https://github.com/buzdyk/watchtower/pull/9" }],
       ["run1", { status: "done", runner: RUNNER_ID }],
@@ -309,7 +309,7 @@ describe("claim", () => {
     expect(calls).toHaveLength(0);
     expect(runUpdates()).toEqual([
       ["run1", { branch: "greg/wt-12-store-the-runs", base: null }],
-      ["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" , cwd: "/repo/.worktrees/wt-12"}],
+      ["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }],
       ["run1", { status: "failed", error: "HTTP 500", runner: RUNNER_ID }],
     ]);
   });
@@ -2325,7 +2325,7 @@ describe("handoff runs that the runner queues", () => {
     await runner.idle();
     expect(calls[1]!.prompt).toBe("/handoff-pr 9");
     expect(calls[1]!.options.cwd).toBe("/repo/.worktrees/wt-12");
-    expect(runUpdates()).toContainEqual(["run9", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" , cwd: "/repo/.worktrees/wt-12"}]);
+    expect(runUpdates()).toContainEqual(["run9", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
   });
 
   it("runs a handoff on the branch of the dev run of the watch when Linear gives a new branch name after a new title (WT-659)", async () => {
@@ -2337,7 +2337,7 @@ describe("handoff runs that the runner queues", () => {
     await runner.claim();
     await runner.idle();
     expect(github.findOpenPr.mock.calls.map(([input]) => input.branch)).toEqual([devBranch]);
-    expect(runUpdates()).toContainEqual(["run9", { worktree: "/repo/.worktrees/wt-12", branch: devBranch , cwd: "/repo/.worktrees/wt-12"}]);
+    expect(runUpdates()).toContainEqual(["run9", { worktree: "/repo/.worktrees/wt-12", branch: devBranch, cwd: "/repo/.worktrees/wt-12" }]);
   });
 
   it("queue a handoff run when the write of the PR to the run fails after the watch holds it", async () => {
@@ -2860,7 +2860,7 @@ describe("handoff runs", () => {
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     // A subagent of the handoff runs in the foreground, so the end of the main turn does not cancel it.
     expect(calls[0]!.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
-    expect(runUpdates()[0]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" , cwd: "/repo/.worktrees/wt-12"}]);
+    expect(runUpdates()[0]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
     // The agent ends: the run is done, and the issue stays In Review.
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(linear.setStatus).not.toHaveBeenCalled();
@@ -3295,7 +3295,7 @@ describe("answer runs", () => {
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
     expect(calls[0]!.prompt).toBe("/answer-pr 9");
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
-    expect(runUpdates()[0]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" , cwd: "/repo/.worktrees/wt-12"}]);
+    expect(runUpdates()[0]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
   });
 
   it("fast-forward the branch to origin before the agent starts", async () => {
