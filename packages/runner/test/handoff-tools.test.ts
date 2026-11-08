@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { RunKind } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { contentType } from "../src/handoff-tools.ts";
 import { createToolset } from "../src/tools.ts";
@@ -18,7 +19,13 @@ symlinkSync(join(worktree, ".env.local"), join(worktree, "proof.txt"));
 
 const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
 
-function setup({ handoff = true, merge = false, answer = false, secrets = { GH_TOKEN: "gh-secret-123" } } = {}) {
+function setup({
+  handoff = true,
+  merge = false,
+  answer = false,
+  secrets = { GH_TOKEN: "gh-secret-123" },
+  kind,
+}: { handoff?: boolean; merge?: boolean; answer?: boolean; secrets?: Record<string, string>; kind?: RunKind } = {}) {
   const { fake, client } = fakeClient();
   const linear = fakeLinear();
   const github = fakeGitHub();
@@ -29,7 +36,9 @@ function setup({ handoff = true, merge = false, answer = false, secrets = { GH_T
     issue: "WT-12",
     linear,
     work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree }, linear, github, base: async () => "main" },
-    ...(handoff || merge || answer ? { handoff: { prUrl, secrets, merge, answer } } : {}),
+    ...(handoff || merge || answer ? { handoff: { prUrl, merge, answer } } : {}),
+    secrets,
+    kind: kind ?? (merge ? "merge" : answer ? "answer" : handoff ? "handoff" : "implementation"),
   });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
@@ -46,7 +55,8 @@ describe("handoff tools", () => {
     expect(setup().names).not.toContain("open_pr");
     expect(setup().names).not.toContain("hand_back");
     expect(setup({ handoff: false }).names).toContain("hand_back");
-    expect(setup({ handoff: false }).names).not.toEqual(expect.arrayContaining(["push_branch"]));
+    expect(setup({ handoff: false }).names).not.toContain("push_branch");
+    expect(setup({ handoff: false }).names).not.toContain("update_pr");
     expect(setup({ handoff: false }).names).toContain("open_pr");
   });
 
@@ -88,8 +98,11 @@ describe("handoff tools", () => {
     expect(github.setPrBody).not.toHaveBeenCalled();
   });
 
-  it("upload_proof uploads a file of the worktree to the issue of the run and returns its URL", async () => {
-    const { linear, call, text } = setup();
+  it.each([
+    ["a handoff run", true],
+    ["a dev run", false],
+  ])("upload_proof in %s uploads a file of the worktree to the issue of the run and returns its URL", async (_run, handoff) => {
+    const { linear, call, text } = setup({ handoff });
     const res = await call("upload_proof", { path: ".walkthrough/01-chat.png", title: "Chat, 1280x720" });
     expect(res.isError).toBeUndefined();
     expect(linear.uploadAttachment).toHaveBeenCalledWith({
@@ -112,12 +125,31 @@ describe("handoff tools", () => {
     ["a link to an env file", "proof.txt", "proof.txt is an env file."],
     ["a file with the value of a secret", "out.log", "out.log contains the value of GH_TOKEN."],
   ])("upload_proof refuses %s", async (_case, path, reason = "") => {
-    const { linear, call, text } = setup();
-    const res = await call("upload_proof", { path });
-    expect(res.isError).toBe(true);
-    expect(text(res)).toContain(reason);
-    expect(text(res)).not.toContain("gh-secret-123");
-    expect(linear.uploadAttachment).not.toHaveBeenCalled();
+    for (const handoff of [true, false]) {
+      const { linear, call, text } = setup({ handoff });
+      const res = await call("upload_proof", { path });
+      expect(res.isError).toBe(true);
+      expect(text(res)).toContain(reason);
+      expect(text(res)).not.toContain("gh-secret-123");
+      expect(linear.uploadAttachment).not.toHaveBeenCalled();
+    }
+  });
+
+  it("upload_proof is in a handoff and a dev run, and not in a merge, an answer, a scoping run or a chat", () => {
+    expect(setup().names).toContain("upload_proof");
+    expect(setup({ handoff: false }).names).toContain("upload_proof");
+    expect(setup({ merge: true }).names).not.toContain("upload_proof");
+    expect(setup({ answer: true }).names).not.toContain("upload_proof");
+    expect(setup({ handoff: false, kind: "scoping" }).names).not.toContain("upload_proof");
+    expect(setup({ handoff: false, kind: "chat" }).names).not.toContain("upload_proof");
+  });
+
+  it("upload_proof of a dev run says to delete the file, or to write it to a path that git ignores, for each run", () => {
+    const { description } = setup({ handoff: false }).toolset.tools.find((t) => t.name === "upload_proof")!;
+    expect(description).toContain("for a document of the issue.");
+    expect(description).toContain("Delete the file after the upload, or write it to a path that git ignores");
+    expect(description).toContain("a proof file goes into no commit.");
+    expect(description).not.toContain("and no PR");
   });
 
   it("upload_proof skips an empty secret", async () => {
@@ -126,6 +158,27 @@ describe("handoff tools", () => {
     expect(linear.uploadAttachment).toHaveBeenCalled();
   });
 
+  it.each([
+    ["a handoff run", "handoff", true],
+    ["a dev run", "implementation", false],
+  ] as const)("upload_proof is not in %s without the secrets, so no file goes out unchecked", (_run, kind, handoff) => {
+    const { client } = fakeClient();
+    const linear = fakeLinear();
+    const toolset = createToolset({
+      client,
+      runId: "run1",
+      watchId: "w1",
+      issue: "WT-12",
+      linear,
+      work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree }, linear, github: fakeGitHub(), base: async () => "main" },
+      ...(handoff ? { handoff: { prUrl } } : {}),
+      kind,
+    });
+    const names = toolset.tools.map((t) => t.name);
+    expect(names).not.toContain("upload_proof");
+    expect(names).toContain("save_issue_document");
+    if (handoff) expect(names).toEqual(expect.arrayContaining(["push_branch", "update_pr"]));
+  });
 });
 
 describe("save_issue_document", () => {
