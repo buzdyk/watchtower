@@ -18,8 +18,8 @@ symlinkSync(join(worktree, ".env.local"), join(worktree, "proof.txt"));
 
 const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
 
-function setup({ handoff = true, secrets = { GH_TOKEN: "gh-secret-123" } } = {}) {
-  const { client } = fakeClient();
+function setup({ handoff = true, merge = false, answer = false, secrets = { GH_TOKEN: "gh-secret-123" } } = {}) {
+  const { fake, client } = fakeClient();
   const linear = fakeLinear();
   const github = fakeGitHub();
   const toolset = createToolset({
@@ -29,18 +29,20 @@ function setup({ handoff = true, secrets = { GH_TOKEN: "gh-secret-123" } } = {})
     issue: "WT-12",
     linear,
     work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree }, linear, github, base: async () => "main" },
-    ...(handoff ? { handoff: { prUrl, secrets } } : {}),
+    ...(handoff || merge || answer ? { handoff: { prUrl, secrets, merge, answer } } : {}),
   });
   const call = (name: string, args: Record<string, unknown>) =>
     toolset.tools.find((t) => t.name === name)!.handler(args, {});
   const text = (res: Awaited<ReturnType<typeof call>>) => (res.content[0] as { text: string }).text;
-  return { toolset, linear, github, call, text, names: toolset.tools.map((t) => t.name) };
+  return { toolset, client: fake, linear, github, call, text, names: toolset.tools.map((t) => t.name) };
 }
 
 describe("handoff tools", () => {
   it("are only in a handoff toolset, which has no open_pr and no hand_back", () => {
-    const tools = ["push_branch", "update_pr", "upload_proof", "save_proof_document"];
-    expect(setup().names).toEqual(expect.arrayContaining([...tools, "comment", "ask_question", "record_extraction", "link_adr"]));
+    const tools = ["push_branch", "update_pr", "upload_proof"];
+    expect(setup().names).toEqual(
+      expect.arrayContaining([...tools, "comment", "save_issue_document", "ask_question", "record_extraction", "link_adr"]),
+    );
     expect(setup().names).not.toContain("open_pr");
     expect(setup().names).not.toContain("hand_back");
     expect(setup({ handoff: false }).names).toContain("hand_back");
@@ -124,19 +126,118 @@ describe("handoff tools", () => {
     expect(linear.uploadAttachment).toHaveBeenCalled();
   });
 
-  it("save_proof_document creates, or updates by id, a document on the issue of the run", async () => {
-    const { linear, call, text } = setup();
-    const created = await call("save_proof_document", { title: "WT-12 proof: Store the runs", content: "# Proof" });
+});
+
+describe("save_issue_document", () => {
+  it("creates a document on the issue of the run, and records it as created", async () => {
+    const { client, linear, call, text } = setup({ handoff: false });
+    const created = await call("save_issue_document", { title: "WT-12 proof: Store the runs", content: "# Proof" });
     expect(linear.saveDocument).toHaveBeenLastCalledWith({ issue: "WT-12", title: "WT-12 proof: Store the runs", content: "# Proof" });
     expect(JSON.parse(text(created))).toEqual({ id: "doc1", url: "https://linear.app/vibegarage/document/doc1" });
-    await call("save_proof_document", { title: "T", content: "C", id: "doc7", issue: "WT-1" });
-    expect(linear.saveDocument).toHaveBeenLastCalledWith({ issue: "WT-12", title: "T", content: "C", id: "doc7" });
+    expect(client.runs.putDocument).toHaveBeenLastCalledWith("run1", "doc1", {
+      issue: "WT-12",
+      url: "https://linear.app/vibegarage/document/doc1",
+      title: "WT-12 proof: Store the runs",
+      action: "created",
+    });
   });
 
-  it("save_proof_document returns a Linear error as a tool error", async () => {
-    const { linear, call } = setup();
-    linear.saveDocument.mockRejectedValueOnce(new Error("The document doc9 is not a document of WT-12."));
-    expect((await call("save_proof_document", { title: "T", content: "C", id: "doc9" })).isError).toBe(true);
+  it("updates the document of the issue with the id, and records it as updated", async () => {
+    const { client, linear, call, text } = setup({ handoff: false });
+    const updated = await call("save_issue_document", { title: "T", content: "C", id: "doc7", issue: "WT-1" });
+    expect(linear.saveDocument).toHaveBeenLastCalledWith({ issue: "WT-12", title: "T", content: "C", id: "doc7" });
+    expect(JSON.parse(text(updated))).toEqual({ id: "doc7", url: "https://linear.app/vibegarage/document/doc7" });
+    expect(client.runs.putDocument).toHaveBeenLastCalledWith("run1", "doc7", {
+      issue: "WT-12",
+      url: "https://linear.app/vibegarage/document/doc7",
+      title: "T",
+      action: "updated",
+    });
+  });
+
+  it("records the save under the id that Linear returns, also when the agent gives a slug", async () => {
+    const { client, linear, call } = setup({ handoff: false });
+    await call("save_issue_document", { title: "T", content: "C" });
+    linear.saveDocument.mockResolvedValueOnce({ id: "doc1", url: "https://linear.app/vibegarage/document/t-0a1b2c" });
+    await call("save_issue_document", { title: "T2", content: "C2", id: "t-0a1b2c" });
+    expect(linear.saveDocument).toHaveBeenLastCalledWith({ issue: "WT-12", title: "T2", content: "C2", id: "t-0a1b2c" });
+    expect(client.runs.putDocument).toHaveBeenLastCalledWith("run1", "doc1", {
+      issue: "WT-12",
+      url: "https://linear.app/vibegarage/document/t-0a1b2c",
+      title: "T2",
+      action: "created",
+    });
+  });
+
+  it.each([
+    ["a document of another issue", "The document doc9 is not a document of WT-12."],
+    ["an unknown document", "Linear has no document doc9."],
+  ])("returns a tool error for %s, and records nothing", async (_case, error) => {
+    const { client, linear, call, text } = setup({ handoff: false });
+    linear.saveDocument.mockRejectedValueOnce(new Error(error));
+    const res = await call("save_issue_document", { title: "T", content: "C", id: "doc9" });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain(error);
+    expect(client.runs.putDocument).not.toHaveBeenCalled();
+  });
+
+  it("names the id and the URL when Linear saved and the record failed", async () => {
+    const { client, call, text } = setup({ handoff: false });
+    client.runs.putDocument.mockRejectedValueOnce(new Error("HTTP 503"));
+    const res = await call("save_issue_document", { title: "T", content: "C" });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("doc1");
+    expect(text(res)).toContain("https://linear.app/vibegarage/document/doc1");
+    expect(text(res)).toContain('id "doc1"');
+  });
+
+  it("refuses a blank title before the save in Linear", async () => {
+    const { client, linear, call, text } = setup({ handoff: false });
+    const res = await call("save_issue_document", { title: "   ", content: "C" });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("title");
+    expect(linear.saveDocument).not.toHaveBeenCalled();
+    expect(client.runs.putDocument).not.toHaveBeenCalled();
+  });
+
+  it("names the reason of the api when the api refuses the record", async () => {
+    const { linear, call, text } = setup({ handoff: false });
+    linear.saveDocument.mockResolvedValueOnce({ id: "doc1", url: "not a URL" });
+    const res = await call("save_issue_document", { title: "T", content: "C" });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toMatch(/Watch Tower API error 400: validation failed; url: \S/);
+    expect(text(res)).toContain('id "doc1"');
+  });
+
+  it("records a document as created when the record of the create failed and the save with the id records it", async () => {
+    const { client, call } = setup({ handoff: false });
+    client.runs.putDocument.mockRejectedValueOnce(new Error("HTTP 503"));
+    expect((await call("save_issue_document", { title: "T", content: "C" })).isError).toBe(true);
+    const res = await call("save_issue_document", { title: "T", content: "C", id: "doc1" });
+    expect(res.isError).toBeUndefined();
+    expect(client.runs.putDocument).toHaveBeenLastCalledWith("run1", "doc1", expect.objectContaining({ action: "created" }));
+    expect(await client.runs.documents("run1")).toEqual([expect.objectContaining({ documentId: "doc1", action: "created" })]);
+  });
+
+  it("is a tool of a dev and a handoff run, and not of a merge or an answer run", () => {
+    expect(setup({ handoff: false }).names).toContain("save_issue_document");
+    expect(setup().names).toContain("save_issue_document");
+    expect(setup({ merge: true }).names).not.toContain("save_issue_document");
+    expect(setup({ answer: true }).names).not.toContain("save_issue_document");
+  });
+
+  it.each(["scoping", "check", "chat"] as const)("is not a tool of a %s run", (kind) => {
+    const { client } = fakeClient();
+    const toolset = createToolset({
+      client,
+      runId: "run1",
+      watchId: "w1",
+      issue: "WT-12",
+      linear: fakeLinear(),
+      kind,
+      ...(kind === "scoping" ? { scoping: { turn: "t1" } } : {}),
+    });
+    expect(toolset.tools.map((t) => t.name)).not.toContain("save_issue_document");
   });
 });
 

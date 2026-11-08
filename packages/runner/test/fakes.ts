@@ -26,6 +26,7 @@ import type {
   MarkDraftDoc,
   MergedWatchResult,
   PutMergeVerdict,
+  PutRunDocument,
   RequestOptions,
   ReportCheckout,
   ReportDisk,
@@ -38,6 +39,7 @@ import type {
   Question,
   Review,
   Run,
+  RunDocument,
   SaveDraftDocRequest,
   ScopingDraft,
   SightingHint,
@@ -47,7 +49,7 @@ import type {
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
-import { CreateActivity, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, CreateActivity, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { vi } from "vitest";
 import type {
   CreateIssueInput,
@@ -509,6 +511,8 @@ export function fakeClient() {
     ...round,
     replies: round.replies.map((reply) => ({ ...reply, postedAt: reply.postedAt ?? postedAt.get(reply.id) ?? null })),
   });
+  // The documents that the runs saved, as the API keeps them: one row for each run and document.
+  const documents: RunDocument[] = [];
   const fake = {
     questions: {
       create: vi.fn(async () => question({ status: "open", answer: null })),
@@ -572,6 +576,24 @@ export function fakeClient() {
         runId,
         createdAt: now,
       })),
+      // A second save of the same document keeps the action and createdAt, as the API does. The watch is w1. The
+      // rule of the API: the body must parse, else a 400 with the issues.
+      putDocument: vi.fn(async (runId: string, documentId: string, body: PutRunDocument): Promise<RunDocument> => {
+        const parsed = PutRunDocumentBody.safeParse(body);
+        if (!parsed.success) {
+          const issues = parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message }));
+          throw new ApiRequestError(400, { error: "validation failed", issues });
+        }
+        const input = parsed.data;
+        const old = documents.find((d) => d.runId === runId && d.documentId === documentId);
+        const row: RunDocument = old
+          ? { ...old, title: input.title, url: input.url, updatedAt: now }
+          : { runId, watchId: "w1", documentId, ...input, createdAt: now, updatedAt: now };
+        if (old) documents.splice(documents.indexOf(old), 1, row);
+        else documents.push(row);
+        return row;
+      }),
+      documents: vi.fn(async (runId: string, _options?: RequestOptions): Promise<RunDocument[]> => documents.filter((d) => d.runId === runId)),
       // The rule of the API: the body of the round must parse. The round is a draft of the watch w1.
       saveReplyRound: vi.fn(async (runId: string, input: CreateReplyRound) => {
         const { replies, ...round } = CreateReplyRound.parse(input);
