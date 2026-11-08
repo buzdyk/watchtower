@@ -3,6 +3,9 @@
 Status: accepted
 Date: 2026-10-27
 
+[ADR 0029](0029-migrations-are-hand-written-sql-files-applied-by-name.md) replaces the migration
+part of this ADR: the migration files, the migrator and its lock.
+
 ## Context
 
 The api keeps its store in SQLite, in `.data/watchtower.db` of the checkout, through drizzle

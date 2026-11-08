@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  drizzle-kit@0.31.11: e218a6fa8acacaeca4145dce8657bef71bf6394280b0b848c2d5dffe5fc4a612
+
 importers:
 
   .:
@@ -46,8 +49,8 @@ importers:
         specifier: ^8.23.1
         version: 8.23.1
       drizzle-kit:
-        specifier: ^0.31.11
-        version: 0.31.11
+        specifier: 0.31.11
+        version: 0.31.11(patch_hash=e218a6fa8acacaeca4145dce8657bef71bf6394280b0b848c2d5dffe5fc4a612)
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -3551,7 +3554,7 @@ snapshots:
 
   dom-accessibility-api@0.6.3: {}
 
-  drizzle-kit@0.31.11:
+  drizzle-kit@0.31.11(patch_hash=e218a6fa8acacaeca4145dce8657bef71bf6394280b0b848c2d5dffe5fc4a612):
     dependencies:
       '@drizzle-team/brocli': 0.10.2
       '@esbuild-kit/esm-loader': 2.6.5

@@ -52,7 +52,7 @@ The supervisor reports the release of a release run with `reportRelease` in `src
 
 | The pull changed | Follow-up |
 | -- | -- |
-| A `package.json` outside `packages/runner`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, a `drizzle/` directory, `compose.yaml` or a Dockerfile | `up` |
+| A `package.json` outside `packages/runner`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `packages/api/migrations/`, a `drizzle/` directory, `compose.yaml` or a Dockerfile | `up` |
 | `packages/runner` or `packages/contract`, and no file of the `up` row | `runner` |
 | Other files: the api and the web app reload them | none |
 

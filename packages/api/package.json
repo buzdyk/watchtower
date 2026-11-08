@@ -7,12 +7,12 @@
     "start": "tsx src/server.ts",
     "test": "vitest run",
     "typecheck": "tsc -p .",
-    "db:generate": "drizzle-kit generate"
+    "db:new": "tsx src/db/new.ts"
   },
   "devDependencies": {
     "@electric-sql/pglite": "~0.5.11",
     "@types/pg": "^8.23.1",
-    "drizzle-kit": "^0.31.11",
+    "drizzle-kit": "0.31.11",
     "tsx": "^4.23.15"
   },
   "dependencies": {

@@ -603,13 +603,14 @@ describe("the fetch of a pull", () => {
 });
 
 describe("the follow-up of a pull", () => {
-  it("is up for a package.json outside packages/runner, the lockfile, pnpm-workspace.yaml, drizzle/, compose.yaml or a Dockerfile", () => {
+  it("is up for a package.json outside packages/runner, the lockfile, pnpm-workspace.yaml, a migration, drizzle/, compose.yaml or a Dockerfile", () => {
     for (const f of [
       "package.json",
       "packages/api/package.json",
       "packages/web/package.json",
       "pnpm-lock.yaml",
       "pnpm-workspace.yaml",
+      "packages/api/migrations/20261028192436_ops_follow_up.sql",
       "packages/api/drizzle/20261028192436_ops_follow_up.sql",
       "compose.yaml",
       "Dockerfile",

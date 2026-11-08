@@ -4,6 +4,8 @@
 
 [ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) makes the merge check hold the test PR of `release_test_pr`, also when the rule gives merge. It adds the file of the test tools, `packages/runner/src/test-tools.ts`, and the file of the PR URL match of the gate, `packages/runner/src/pr-url.ts`, to the default hold paths and to `merge_hold_paths` of `watchtower.yaml`: the test tools write to GitHub and to the live stack with the tokens of the runner process.
 
+[ADR 0030](0030-a-search-session-reads-the-web-for-scoping-runs-and-chats.md) adds the file of the search session, `packages/runner/src/search.ts`, to the default hold paths and to `merge_hold_paths` of `watchtower.yaml`: it holds the limits of the search session.
+
 Status: accepted
 Date: 2026-10-31
 
@@ -48,8 +50,10 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
     each PR that passes the other rows, with the reason "auto_merge is never".
   - `merge_hold_paths`: the globs of the paths that a person merges. The default is
     `docs/adrs/**`, `.github/**`, `.devcontainer/**`, `watchtower.yaml`,
-    `packages/api/drizzle/**`, `packages/contract/src/merge.ts`, `packages/runner/src/gate.ts`,
-    `packages/runner/src/config.ts` and `packages/runner/src/merge-check.ts`.
+    `packages/api/migrations/**`, `packages/contract/src/merge.ts`, `packages/runner/src/gate.ts`,
+    `packages/runner/src/config.ts`, `packages/runner/src/merge-check.ts`,
+    `packages/runner/src/publish-check.ts`, `packages/runner/src/test-tools.ts`,
+    `packages/runner/src/pr-url.ts` and `packages/runner/src/search.ts`.
 - A change to the rows of the rule needs a change to this ADR.
 
 Rejected: a merge tool for the agent of a handoff run. The decision then comes from a model,

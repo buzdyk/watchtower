@@ -10,7 +10,7 @@ const HOLD_PATHS = [
   ".github/**",
   ".devcontainer/**",
   "watchtower.yaml",
-  "packages/api/drizzle/**",
+  "packages/api/migrations/**",
   "packages/contract/src/merge.ts",
   "packages/runner/src/gate.ts",
   "packages/runner/src/config.ts",
@@ -68,10 +68,10 @@ describe("mergeVerdict", () => {
   });
 
   it("holds a PR that touches a hold path, and names the files", () => {
-    const files = ["docs/adrs/0020-x.md", "src/a.ts", ".github/workflows/ci.yml", "watchtower.yaml", "packages/api/drizzle/0001.sql"];
+    const files = ["docs/adrs/0020-x.md", "src/a.ts", ".github/workflows/ci.yml", "watchtower.yaml", "packages/api/migrations/0001.sql"];
     expect(mergeVerdict(input({ files }))).toEqual({
       decision: "hold",
-      reasons: ["the PR touches hold paths: docs/adrs/0020-x.md, .github/workflows/ci.yml, watchtower.yaml, packages/api/drizzle/0001.sql"],
+      reasons: ["the PR touches hold paths: docs/adrs/0020-x.md, .github/workflows/ci.yml, watchtower.yaml, packages/api/migrations/0001.sql"],
     });
     expect(mergeVerdict(input({ files: ["docs/watchtower.yaml", "docs/adrs.md"] })).decision).toBe("merge");
   });
