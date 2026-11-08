@@ -13,6 +13,7 @@ import {
   WAKEUP_NOT_PENDING,
 } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
+import { sleep } from "./abort.ts";
 import { contractReader } from "./contract-check.ts";
 import { createOpsTools, OP_FINISH, OPS_TOOLS, type OpsToolset } from "./ops-tools.ts";
 import type { OpsPort } from "./ops.ts";
@@ -565,7 +566,7 @@ export function patientClient(
                 if (err instanceof ApiTimeoutError && hasTimeout(args)) throw err;
                 if (!down) log(`api: no answer (${err}). The supervisor tries again each ${retryMs / 1000} s.`);
                 down = true;
-                await sleep(retryMs, signal);
+                await sleep(retryMs, signal ?? new AbortController().signal);
               }
             }
           };
@@ -580,16 +581,4 @@ export function patientClient(
 function hasTimeout(args: unknown[]): boolean {
   const last = args.at(-1);
   return typeof last === "object" && last !== null && typeof (last as { timeoutMs?: unknown }).timeoutMs === "number";
-}
-
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(done, ms);
-    signal?.addEventListener("abort", done, { once: true });
-    function done() {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", done);
-      resolve();
-    }
-  });
 }
