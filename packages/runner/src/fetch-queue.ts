@@ -16,7 +16,7 @@ export function createFetchQueue(github: GitHubPort) {
     return inFetchQueue(() => github.fetch({ cwd }));
   }
 
-  // The github of the issue tools: a push writes refs/remotes/origin/<branch>, so it waits in the queue too.
+  // The github port with push and pushHead in the queue: a push writes refs/remotes/origin/<branch>.
   const queuedGithub: GitHubPort = {
     ...github,
     push: (input) => inFetchQueue(() => github.push(input)),

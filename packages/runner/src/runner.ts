@@ -3289,7 +3289,7 @@ export function createRunner({
   async function stop(): Promise<void> {
     runnerStopped = true;
     for (const controller of controllers) controller.abort();
-    // Job.stop aborts at once, before the ports stop their commands.
+    // Each stop() aborts its jobs at once, before it stops the commands of its ports.
     const jobs = [syncing, checkoutJob, queueing, endingMerged, checkingVerdicts, publishing, diskJob, stacksJob].map((j) => j?.stop());
     // A SIGTERM runs stop() two times. The acks start at the first stop only, so that a failed ack is sent
     // and logged once.
