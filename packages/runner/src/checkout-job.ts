@@ -9,7 +9,7 @@ import { masked } from "./run-env.ts";
 const TURN_IN_CHECKOUT = "a turn runs in the checkout";
 
 // The update of the primary checkout in the background: the update, the skip, the check during a turn there and
-// the report. A run in the checkout between enter and leave stops the update.
+// the report. Between enter and leave of a run, no update starts: a check runs in its place.
 export function createCheckoutJob({
   client,
   port,
