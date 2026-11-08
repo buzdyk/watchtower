@@ -534,9 +534,8 @@ export const SearchSource = z
 // The Jev score of the fetched pages for instructions to an agent (WT-683). It is a warning only: it blocks
 // nothing. Null only when the runner has no Jev. model: the model that answered, and max: the highest p of a scored
 // page. They are both null when no page got a score: each Jev call failed, or the search fetched no page. flagged:
-// the fetched URLs with a p at the threshold of the runner or over it. unscored: the fetched URLs with no score,
-// because each Jev call for the URL failed. A URL with a score for one fetch is not unscored, so no URL is in
-// flagged and in unscored.
+// the fetched URLs with a p at the threshold of the runner or over it. unscored: the fetched URLs that are not flagged
+// and have a text with no score, because its Jev call failed. So no URL is in flagged and in unscored.
 export const SearchInjection = z
   .object({
     model: z.string().min(1).max(100).nullable(),

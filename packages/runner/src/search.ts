@@ -153,7 +153,7 @@ export function createWebSearch({
     // The Jev score of each fetched page, through the filter of ADR 0015. The calls run in the background, and the
     // search waits for them at the end. A stop of the run stops them. The time limit of the session does not.
     // A page that the session fetches again with the same text gets no second call. A new text gets a call.
-    const scores: Promise<PageScore | null>[] = [];
+    const scores: Promise<PageCall>[] = [];
     const scoredPages = new Set<string>();
     const onPage = jev
       ? (url: string, text: string) => {
@@ -165,7 +165,7 @@ export function createWebSearch({
               (answer) => ({ url, ...answer }),
               (err) => {
                 log(`search_web of run ${runId}: the Jev injection score of ${url} failed: ${describe(err)}`);
-                return null;
+                return { url, failed: true as const };
               },
             ),
           );
@@ -350,14 +350,18 @@ type PageScore = { url: string; model: string; p: number };
 // The injection of the store, and the scores of the pages for the log.
 type Injection = SearchInjection & { scored: PageScore[] };
 
-// The injection of a search with Jev, from the fetched URLs and the scores of their pages. A null score is a Jev call
-// that failed. model and max are null when no page got a score, also when the search fetched no page. A URL that the
-// session fetched twice is flagged once. A fetched URL is unscored only when no fetch of it got a score, so a URL is
-// never flagged and unscored.
-export function injectionOf(fetched: string[], scores: (PageScore | null)[]): Injection {
-  const scored = scores.filter((s) => s !== null);
+// One Jev call for a fetched page: its score, or failed.
+type PageCall = PageScore | { url: string; failed: true };
+
+// The injection of a search with Jev, from the fetched URLs and the Jev calls of their pages. model and max are null
+// when no page got a score, also when the search fetched no page. A URL that the session fetched twice is flagged
+// once. A fetched URL is unscored when a Jev call for one of its texts failed and the URL is not flagged: the agent
+// read a text that nobody checked. So a URL is never flagged and unscored.
+export function injectionOf(fetched: string[], calls: PageCall[]): Injection {
+  const scored = calls.filter((c): c is PageScore => !("failed" in c));
   const flagged = [...new Set(scored.filter((s) => s.p >= INJECTION_THRESHOLD).map((s) => s.url))];
-  const unscored = fetched.filter((url) => !scored.some((s) => s.url === url));
+  const failed = new Set(calls.filter((c) => "failed" in c).map((c) => c.url));
+  const unscored = fetched.filter((url) => failed.has(url) && !flagged.includes(url));
   const max = scored.length === 0 ? null : Math.max(...scored.map((s) => s.p));
   return { model: scored[0]?.model ?? null, max, flagged, unscored, scored };
 }

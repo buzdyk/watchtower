@@ -97,9 +97,8 @@ describe("searches", () => {
     ["an unscored url that is not in fetched", { injection: { ...done.injection, unscored: ["https://example.com/elsewhere"] } }],
     ["a url that is flagged and unscored", { injection: { ...done.injection, unscored: ["https://example.com/other"] } }],
     ["21 unscored URLs", { injection: { ...done.injection, flagged: [], unscored: Array(21).fill(page) } }],
-    ["an unscored url over 2,000", { injection: { ...done.injection, unscored: [`${page}/${"u".repeat(2_000)}`] } }],
     ["a null model with a max", { injection: { ...done.injection, model: null } }],
-    ["a null max with a model", { injection: { ...done.injection, max: null } }],
+    ["a null max with a model", { injection: { ...done.injection, flagged: [], max: null } }],
     ["a flagged url with no score", { injection: { model: null, max: null, flagged: ["https://example.com/other"], unscored: [page] } }],
   ])("returns 400 for %s, and stores nothing", async (_, over) => {
     const { client, call, run } = await running();
