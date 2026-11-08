@@ -42,11 +42,12 @@
 //   complete      Scoping complete, POST /drafts/:root/complete: a spec of the root, no publish that waits,
 //                 not out of date (outdated: the issue is closed in the store, or a dev run on the issue
 //                 started after the run of the draft), and no open question of the issue.
-//   publish       poll() and publish() in runner.ts, publishDraft() in packages/runner/src/publish.ts: no turn
-//                 of the run at the same time (exclusive). Another run took the draft, or an open question,
+//   publish       poll() in packages/runner/src/poll.ts, publish() in packages/runner/src/wakeup-actions.ts,
+//                 publishDraft() in packages/runner/src/publish.ts: no turn of the run at the same time
+//                 (exclusive in packages/runner/src/turns.ts). Another run took the draft, or an open question,
 //                 stops it. Else step 4 moves the issue to Todo from Backlog or Scoping, and step 5 ends the
 //                 run done and sets completedAt.
-//   queueDev      queueDevRuns() in runner.ts after a publish that ends done, with dev_after_scoping auto
+//   queueDev      queueDevRuns() in wakeup-actions.ts after a publish that ends done, with dev_after_scoping auto
 //                 (ADR 0020): after a sync, a dev run in the watch of the scoping run for an issue in Todo. A
 //                 refused run (409) is dropped.
 //   endWaiting    the overseer ends a waiting run with no open question (PATCH /runs/:id), for example a
@@ -54,10 +55,10 @@
 //   sendMessage   POST /watches/:id/messages, addUserMessage() in packages/api/src/routes/messages.ts: a
 //                 chat-reply wakeup for the latest run when it has a session. Else the message waits, and
 //                 the session of the latest run wakes it (wakeForWaitingMessages).
-//   resume        resume() in runner.ts with the answers of segment 1, and ackStart their acks at the start of the
+//   resume        resume() in poll.ts with the answers of segment 1, and ackStart their acks at the start of the
 //                 turn. A scoping run on an issue and a dev run read the live issue first: closed (isClosed) fails
 //                 the run and acks the answers, with no turn (WT-674).
-//   resumeChat    resume() in runner.ts with a chat-reply wakeup, and ackChat its ack at the start of the turn. A
+//   resumeChat    resume() in poll.ts with a chat-reply wakeup, and ackChat its ack at the start of the turn. A
 //                 scoping run on an issue and a dev run read the live issue first: closed (isClosed) acks the
 //                 messages, with no turn, and the run keeps its status (WT-674).
 //   markDone      markDone() and doneBlocker() in watches.ts: outside a chat, a message that waits blocks. A
@@ -406,7 +407,7 @@ module issue {
     val i = issueOf(r)
     all {
       x.inTurn,
-      // An error fails the turn before the check of the draft (turn() in runner.ts), but not after a question.
+      // An error fails the turn before the check of the draft (turn() in packages/runner/src/agent-turn.ts), but not after a question.
       if (x.asked or x.keepWaiting) s == Waiting else if (drafting(r)) Set(Waiting, Failed).contains(s) else Set(Done, Failed).contains(s),
       val y = setRun(w, r, z => { ...z, status: s, inTurn: false, asked: false, keepWaiting: false })
       val auto = s == Waiting and not(x.asked) and not(x.keepWaiting) and drafting(r) and turnWakeups(r).size() == 0 and canComplete(i)
@@ -461,7 +462,7 @@ module issue {
     }
   }
 
-  // The queue of the dev run after a publish that ended the scoping run done (queueDevRuns in runner.ts). With
+  // The queue of the dev run after a publish that ended the scoping run done (queueDevRuns in packages/runner/src/wakeup-actions.ts). With
   // dev_after_scoping auto, a dev run in the watch of the scoping run, when Linear has the issue in Todo and the
   // api takes the run: the copy has it in DEV_STATUSES, and the watch is open with no active run. Else, and with
   // manual, no run. The code waits for a sync first. The model leaves out the children of an epic.
