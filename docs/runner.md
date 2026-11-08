@@ -13,7 +13,21 @@ pnpm dev:runner run WT-12 --prompt "..."  # start a watch with a scoping run; th
 
 ## Detach and pid
 
-The runner of make runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the runs that are running. The command prints them. It claims at most `MAX_RUNS` runs at a time, 5 by default. For a worktree and a run of the runner, see [worktrees.md](worktrees.md).
+The runner of make runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the runs that are running. The command prints them. For the limit of the runs at a time, see [The limit of the turns](#the-limit-of-the-turns). For a worktree and a run of the runner, see [worktrees.md](worktrees.md).
+
+## The limit of the turns
+
+The runner has at most `max_runs` agent turns at a time. A claimed run takes a slot from its claim to its end. A resume turn takes a slot from the start of the resume to its end, also the resume of an interrupted run after a restart. A publish, a send of replies and a filing start no agent turn and take no slot.
+
+Each tick polls the wakeups before it claims. The poll resumes the runner-restarted and usage-limit wakeups first, then the other wakeups, up to the limit. The claim takes only the slots that stay free. A wakeup with no free slot stays pending, the runner logs it once, and a later poll tries it again.
+
+The limit comes from, in this order:
+
+- `make runner MAX_RUNS=N`, which passes `--max-runs N` to `serve`.
+- `max_runs: N` in `watchtower.yaml`. A plain `make runner` and the runner action of the Ops page pass no flag, so the file keeps the limit across restarts.
+- The default, 5.
+
+A `max_runs` that is not a whole number of 1 or more stops the start: `watchtower.yaml: max_runs must be a whole number of 1 or more.` The start log has one line `max_runs: N (<source>)`.
 
 ## The stop
 
