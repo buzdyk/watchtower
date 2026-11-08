@@ -536,6 +536,66 @@ describe("publish of a draft", () => {
     expect(state.pending).toEqual([]);
   });
 
+  // The user closed the root in Linear during the turn, before the sync stored the new status.
+  it.each([
+    ["Done", { status: "Done", closedAt: later }],
+    ["Canceled", { status: "Canceled", closedAt: later }],
+    ["Duplicate", { status: "Duplicate", closedAt: later }],
+    ["Scoping", { status: "Scoping", closedAt: later }],
+  ])("writes nothing when the root is closed in Linear at the check: %s", async (status, closed) => {
+    const { fake, linear, state, issues, publish } = setup();
+    issues.set("WT-12", { ...issues.get("WT-12")!, ...closed });
+    await publish();
+    expect(state.draft.publishFailure).toEqual({
+      step: "check",
+      ref: "WT-12",
+      error: `WT-12 is ${status} in Linear. A publish writes only to an open issue: open WT-12 again in Linear to publish.`,
+      changed: [],
+    });
+    expect(linear.createIssue).not.toHaveBeenCalled();
+    expect(linear.setDescription).not.toHaveBeenCalled();
+    expect(linear.setBlockedBy).not.toHaveBeenCalled();
+    expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(fake.drafts.markDoc).not.toHaveBeenCalled();
+    // The run stays waiting.
+    expect(fake.runs.update).not.toHaveBeenCalled();
+    expect(state.pending).toEqual([]);
+    expect(state.draft.completedAt).toBeNull();
+  });
+
+  it("keeps the done steps of an earlier click when the root is closed at the next check, and goes on after the root is open again", async () => {
+    const { fake, linear, state, issues, click, publish } = setup();
+    linear.setBlockedBy.mockRejectedValueOnce(new Error("Linear could not make WT-14 block WT-200: HTTP 503"));
+    await publish();
+    expect(state.draft.publishFailure).toMatchObject({ step: "relate", ref: "new-a" });
+    const done = structuredClone(state.draft.docs);
+
+    issues.set("WT-12", { ...issues.get("WT-12")!, status: "Canceled", closedAt: later });
+    click("w2");
+    await publish();
+    expect(state.draft.publishFailure).toEqual({
+      step: "check",
+      ref: "WT-12",
+      error: "WT-12 is Canceled in Linear. A publish writes only to an open issue: open WT-12 again in Linear to publish.",
+      changed: [],
+    });
+    expect(state.draft.docs).toEqual(done);
+    expect(linear.createIssue).toHaveBeenCalledTimes(1);
+    expect(linear.setDescription).toHaveBeenCalledTimes(2);
+    expect(linear.setBlockedBy).toHaveBeenCalledTimes(1);
+    expect(linear.setStatus).not.toHaveBeenCalled();
+    expect(fake.runs.update).not.toHaveBeenCalled();
+
+    issues.set("WT-12", { ...issues.get("WT-12")!, status: "Scoping", closedAt: null });
+    click("w3");
+    await publish();
+    expect(state.draft.publishFailure).toBeNull();
+    expect(linear.createIssue).toHaveBeenCalledTimes(1);
+    expect(linear.setDescription).toHaveBeenCalledTimes(2);
+    expect(state.draft.completedAt).not.toBeNull();
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", error: null });
+  });
+
   it("writes nothing when a turn after the click saved a doc with problems or asked a question", async () => {
     const problems = setup(drafted({ docs: [draftDoc({ ref: "WT-12", problems: ["The spec has no Scope."] })] }));
     await problems.publish();
