@@ -23,7 +23,7 @@
 //                   pushes nothing and does not change the PR.
 //   queueMerge      checkMerges() and queueMerge() (pr-flow.ts): a watch with no active run, whose PR is
 //                   behind main and has a conflict, and no merge run of the watch for this commit of main. At
-//                   most MAX_MERGES merge runs active.
+//                   most maxMergeRuns merge runs active.
 //   mergePr         the merge on GitHub. The overseer merges only after a handoff run of the PR ends done,
 //                   with no active run. ByRunner: the merge check (packages/runner/src/merge-check.ts and
 //                   mergeVerdict in packages/contract/src/merge.ts) merges an open PR with no conflict of a watch

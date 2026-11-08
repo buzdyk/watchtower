@@ -169,15 +169,16 @@ export function createAgentTurn({
   // of the run, done or failed, clears its entry. A restart of the runner loses the sets.
   const createdDocuments = new Map<string, Set<string>>();
 
-  // The issue tools need an implementation, a handoff, a merge or an answer run with a branch and a worktree. The PR of
-  // a dev run goes into the base of the run: the branch of its blocker for a stacked run, else prBase. When
-  // origin does not have that branch at open_pr, the PR goes into prBase.
+  // The documents that save_issue_document created in the run.
   function createdOf(runId: string): Set<string> {
     let set = createdDocuments.get(runId);
     if (!set) createdDocuments.set(runId, (set = new Set()));
     return set;
   }
 
+  // The issue tools need an implementation, a handoff, a merge or an answer run with a branch and a worktree. The PR of
+  // a dev run goes into the base of the run: the branch of its blocker for a stacked run, else prBase. When
+  // origin does not have that branch at open_pr, the PR goes into prBase.
   function workFor(r: Run): Parameters<typeof toolset>[0]["work"] {
     if (r.kind !== "implementation" && r.kind !== "handoff" && r.kind !== "merge" && r.kind !== "answer") return undefined;
     if (!r.branch || !r.worktree) return undefined;
@@ -623,11 +624,11 @@ export function createAgentTurn({
   // of answerWait comes first: the publish waits for the turn of the answer. A draft that is complete, out of
   // date or that publishes does not wait for Scoping complete: the web shows no Scoping complete. When the
   // read of the draft fails, the sentence is empty.
-  async function draftWait(root: string, runId: string): Promise<string> {
+  async function draftWait(issue: string, runId: string): Promise<string> {
     const answered = await answerWait(runId);
     if (answered) return answered;
-    const draft = await client.drafts.get(root).catch((err) => {
-      log(`read draft ${root}: ${err}`);
+    const draft = await client.drafts.get(issue).catch((err) => {
+      log(`read draft ${issue}: ${err}`);
       return null;
     });
     return draft && !draft.completedAt && !draft.outdated && !draft.publishing ? " The draft waits for Scoping complete." : "";
@@ -650,21 +651,21 @@ export function createAgentTurn({
   // Publishes the draft at the end of its run. The API refuses a draft with no spec of the root, with
   // problems, with open questions or with a proposed child draft. A message to the agent that waits can
   // change the draft, so the draft waits for that turn.
-  async function autoPublish(root: string, runId: string): Promise<void> {
+  async function autoPublish(issue: string, runId: string): Promise<void> {
     try {
       const pending = await client.wakeups.pending();
       // A delivered wakeup gets no turn.
       if (pending.some((w) => w.runId === runId && !NO_TURN.has(w.reason) && !delivered(w.id))) return;
-      await client.drafts.complete(root);
+      await client.drafts.complete(issue);
     } catch (err) {
-      log(`auto-publish ${root}: ${err}`);
+      log(`auto-publish ${issue}: ${err}`);
     }
   }
 
   // True when the run holds the draft of the issue. A failed load other than a 404 gives true: the
   // draft tools then tell the error to the agent.
-  async function holdsDraft(root: string, runId: string): Promise<boolean> {
-    return client.drafts.get(root).then(
+  async function holdsDraft(issue: string, runId: string): Promise<boolean> {
+    return client.drafts.get(issue).then(
       (draft) => draft.runId === runId,
       (err: unknown) => !(err instanceof ApiRequestError && err.status === 404),
     );
@@ -771,8 +772,7 @@ export function createAgentTurn({
     turn,
     watchPr,
     mergeBaseError,
-    prBaseOf,
-    // A done or failed run ends: its created documents go.
+    // Forgets the documents that the run created.
     dropDocuments: (runId: string) => void createdDocuments.delete(runId),
     // Aborts each turn in progress with the reason.
     abortAll(reason?: unknown): void {
