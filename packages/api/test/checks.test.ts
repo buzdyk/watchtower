@@ -291,6 +291,34 @@ describe("release checks", () => {
     for (const part of [steps, check.body, PR(7), SHA]) expect(ask!.body).toContain(part);
   });
 
+  it("a needs-user result copies the url and the label of the page of the action to the ask", async () => {
+    const { client, recorded, checkRun } = await running();
+    const url = "https://github.com/buzdyk/watchtower/releases/tag/v1";
+    const done = await client.checks.result(recorded.id, { runId: checkRun.id, result: "needs-user", body: "Open the release.", url, urlLabel: "Release v1" });
+    expect(await client.asks.list()).toEqual([
+      expect.objectContaining({ id: done.askId, url, urlLabel: "Release v1", runKind: "check", watchIssue: null, watchIssueTitle: null }),
+    ]);
+  });
+
+  it("a passed result ignores the url and the label: it makes no ask", async () => {
+    const { client, recorded, checkRun } = await running();
+    const page = { url: "https://a.io/x", urlLabel: "A" };
+    expect(await client.checks.result(recorded.id, { runId: checkRun.id, result: "passed", body: "It passed.", ...page })).toMatchObject({ status: "passed", askId: null });
+    expect(await client.asks.list()).toEqual([]);
+  });
+
+  it("a needs-user result with a javascript: url gives 400, with no ask and no result", async () => {
+    const { client, call, recorded, checkRun } = await running();
+    for (const body of [
+      { runId: checkRun.id, result: "needs-user", body: "Open the release.", url: "javascript:alert(1)" },
+      { runId: checkRun.id, result: "needs-user", body: "Open the release.", urlLabel: "Release v1" },
+    ]) {
+      expect((await call("POST", `/checks/${recorded.id}/result`, body)).status).toBe(400);
+    }
+    expect(await client.asks.list()).toEqual([]);
+    expect((await client.watches.checks(checkRun.watchId))[0]).toMatchObject({ id: recorded.id, status: "running", askId: null, resultBody: null });
+  });
+
   it("the end of the check run gives each check that is still running to the user, and the watch closes as an ops watch", async () => {
     const { client, source, recorded, checkRun } = await running();
     const other = await client.checks.record({ runId: source.id, ...check, title: "Too late" });

@@ -1578,20 +1578,63 @@ export const Ask = z.object({
   title: z.string(),
   body: z.string(),
   status: AskStatus,
+  // The page where the user does the action, and its label. Null when the agent gave no page.
+  url: z.string().nullable(),
+  urlLabel: z.string().nullable(),
+  // The issue of the watch that asked. Null for a watch with no issue: a chat, an ops watch or a check watch.
+  watchIssue: IssueKey.nullable(),
+  // The title of that issue in the synced issues. Null when the store has no row for it.
+  watchIssueTitle: z.string().nullable(),
+  // The kind of the run that recorded the ask.
+  runKind: RunKind.nullable(),
   createdAt: Timestamp,
   // When the user marked the ask done or dismissed it. Null for an open ask.
   closedAt: Timestamp.nullable(),
 });
 
+// The URL of the page of an action: http: or https: only, so a link on the card cannot run code or open a file. No
+// user name or password: the card shows the URL to the user. The API stores the normalized URL, so "http:github.com/x"
+// becomes "http://github.com/x" and is not a relative link. The 2000 characters are of the normalized URL.
+const actionUrl = (url: string): URL | undefined => {
+  try {
+    return new URL(url);
+  } catch {
+    return undefined;
+  }
+};
+const ActionUrl = z
+  .string()
+  .trim()
+  .refine((url) => {
+    const parsed = actionUrl(url);
+    return parsed !== undefined && ["http:", "https:"].includes(parsed.protocol) && !parsed.username && !parsed.password;
+  }, "an http: or https: URL with no user name or password")
+  .overwrite((url) => actionUrl(url)?.href ?? url)
+  .max(2000);
+
+// A short label for the link to the url, for example "PR #12".
+const UrlLabel = z.string().trim().min(1).max(40);
+
+// The url of an action needs no label, but a label needs a url.
+const hasUrlForLabel = (a: { url?: string; urlLabel?: string }) => a.urlLabel === undefined || a.url !== undefined;
+const LABEL_NEEDS_URL = { message: "urlLabel needs a url", path: ["urlLabel"] };
+
 // The API finds the watch from the run.
-export const RecordAsk = z.object({
-  runId: Id,
-  title: z.string().trim().min(1),
-  // The steps of the action. An ask without steps does not tell the user what to do.
-  body: z.string().trim().min(1),
-  // As in CreateQuestion.
-  toolCallId: z.string().min(1).optional(),
-});
+export const RecordAsk = z
+  .object({
+    runId: Id,
+    title: z.string().trim().min(1),
+    // The steps of the action. An ask without steps does not tell the user what to do.
+    body: z.string().trim().min(1),
+    // The page where the user does the action: a PR, a Linear issue or document, a GitHub release, a page of the web
+    // app. Give it whenever the action has a page.
+    url: ActionUrl.optional(),
+    // Only with url. Without it the card shows "Open the page".
+    urlLabel: UrlLabel.optional(),
+    // As in CreateQuestion.
+    toolCallId: z.string().min(1).optional(),
+  })
+  .refine(hasUrlForLabel, LABEL_NEEDS_URL);
 
 // --- Release checks ----------------------------------------------------------
 
@@ -1641,12 +1684,18 @@ export const RecordCheck = z.object({
 });
 
 // The body of POST /checks/:id/result. runId: the check run of the check. A second result gives 409.
-export const RecordCheckResult = z.object({
-  runId: Id,
-  result: CheckResultKind,
-  // What the agent saw. For needs-user: the steps of the user.
-  body: z.string().trim().min(1),
-});
+export const RecordCheckResult = z
+  .object({
+    runId: Id,
+    result: CheckResultKind,
+    // What the agent saw. For needs-user: the steps of the user.
+    body: z.string().trim().min(1),
+    // As in RecordAsk. The API copies them to the ask of a needs-user result. A passed or failed result makes no ask,
+    // but the API still refuses a url or a label that RecordAsk refuses.
+    url: ActionUrl.optional(),
+    urlLabel: UrlLabel.optional(),
+  })
+  .refine(hasUrlForLabel, LABEL_NEEDS_URL);
 
 // One item of GET /checks/waiting: a watch with a PR and at least one waiting check. The merged-PR poll of the
 // runner reads it (ADR 0024). A waiting check of a watch with no PR is not in the list: Mark done drops it.

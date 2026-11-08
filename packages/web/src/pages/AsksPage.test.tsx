@@ -12,7 +12,7 @@ describe("asks page", () => {
   it("lists the open asks of all the watches, newest first, each with a link to its watch", async () => {
     const client = fakeClient({
       allAsks: async () => [
-        ask({ id: "k3", title: "Newest", watchId: "w2", createdAt: "2026-10-20T12:00:00.000Z" }),
+        ask({ id: "k3", title: "Newest", watchId: "w2", watchIssue: "WT-2", watchIssueTitle: "Log in", createdAt: "2026-10-20T12:00:00.000Z" }),
         ask({ id: "k2", title: "Closed", status: "done", closedAt: closed }),
         ask({ id: "k1", title: "Older", createdAt: "2026-10-20T10:00:00.000Z" }),
       ],
@@ -21,11 +21,71 @@ describe("asks page", () => {
     const list = await within(page(v)).findByRole("list", { name: "Asks" });
     const cards = within(list).getAllByRole("article");
     expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Newest", "Older"]);
-    expect(cards.map((c) => within(c).getByRole("link", { name: "Open the watch" }).getAttribute("href"))).toEqual([
-      "/watches/w2",
-      "/watches/w1",
-    ]);
+    expect(cards.map((c) => within(c).getByRole("link", { name: /^WT-\d/ }).getAttribute("href"))).toEqual(["/watches/w2", "/watches/w1"]);
+    expect(within(page(v)).queryByRole("link", { name: "Open the watch" })).not.toBeInTheDocument();
     expect(client.asks.list).toHaveBeenCalledWith({ status: "open" });
+  });
+
+  it("shows the action link with its label first in the links, then the line of the watch that asked", async () => {
+    const url = "https://github.com/buzdyk/watchtower/pull/12";
+    const v = view(fakeClient({ allAsks: async () => [ask({ url, urlLabel: "PR #12" })] }), "/inbox/asks");
+    const card = await within(page(v)).findByRole("article", { name: "Merge PR #12" });
+    const links = within(card).getAllByRole("link");
+    expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+      ["PR #12", url],
+      ["WT-1 Sync the issues", "/watches/w1"],
+    ]);
+    expect(links[0]).toHaveAttribute("target", "_blank");
+    expect(within(card).getByText(/^Asked by/)).toHaveTextContent(/^Asked by WT-1 Sync the issues · implementation$/);
+  });
+
+  it("shows Open the page for a url without a label, and no action link for an ask without a url", async () => {
+    const v = view(
+      fakeClient({
+        allAsks: async () => [ask({ id: "k2", title: "With a url", url: "https://linear.app/wt/issue/WT-1" }), ask({ id: "k1", title: "No url" })],
+      }),
+      "/inbox/asks",
+    );
+    const withUrl = await within(page(v)).findByRole("article", { name: "With a url" });
+    expect(within(withUrl).getByRole("link", { name: "Open the page" })).toHaveAttribute("href", "https://linear.app/wt/issue/WT-1");
+    const noUrl = within(page(v)).getByRole("article", { name: "No url" });
+    expect(within(noUrl).getAllByRole("link").map((l) => l.textContent)).toEqual(["WT-1 Sync the issues"]);
+  });
+
+  it("names a watch with no issue Chat, and leaves out the kind when the run has none", async () => {
+    const v = view(
+      fakeClient({
+        allAsks: async () => [
+          ask({ id: "k2", title: "From a chat", watchId: "w2", watchIssue: null, watchIssueTitle: null, runKind: "chat" }),
+          ask({ id: "k1", title: "No kind", watchIssueTitle: null, runKind: null }),
+        ],
+      }),
+      "/inbox/asks",
+    );
+    const chat = await within(page(v)).findByRole("article", { name: "From a chat" });
+    expect(within(chat).getByText(/^Asked by/)).toHaveTextContent(/^Asked by Chat · chat$/);
+    expect(within(chat).getByRole("link", { name: "Chat" })).toHaveAttribute("href", "/watches/w2");
+    const noKind = within(page(v)).getByRole("article", { name: "No kind" });
+    expect(within(noKind).getByText(/^Asked by/)).toHaveTextContent(/^Asked by WT-1$/);
+    expect(within(noKind).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/watches/w1");
+  });
+
+  it.for([
+    ["check", "Release check"],
+    ["ops", "Ops"],
+  ] as const)("names a watch with no issue by the kind of its run: %s is %s, not Chat", async ([runKind, name]) => {
+    const v = view(fakeClient({ allAsks: async () => [ask({ watchId: "w2", watchIssue: null, watchIssueTitle: null, runKind })] }), "/inbox/asks");
+    const card = await within(page(v)).findByRole("article", { name: "Merge PR #12" });
+    expect(within(card).getByText(/^Asked by/)).toHaveTextContent(new RegExp(`^Asked by ${name} · ${runKind}$`));
+    expect(within(card).queryByRole("link", { name: "Chat" })).not.toBeInTheDocument();
+    expect(within(card).getByRole("link", { name })).toHaveAttribute("href", "/watches/w2");
+  });
+
+  it("names a watch with no issue and no run kind A watch with no issue", async () => {
+    const v = view(fakeClient({ allAsks: async () => [ask({ watchId: "w2", watchIssue: null, watchIssueTitle: null, runKind: null })] }), "/inbox/asks");
+    const card = await within(page(v)).findByRole("article", { name: "Merge PR #12" });
+    expect(within(card).getByText(/^Asked by/)).toHaveTextContent(/^Asked by A watch with no issue$/);
+    expect(within(card).getByRole("link", { name: "A watch with no issue" })).toHaveAttribute("href", "/watches/w2");
   });
 
   it("shows the count of the open asks in the nav, under Inbox", async () => {
@@ -75,6 +135,16 @@ describe("asks page", () => {
     await act(async () => changes.change("asks"));
     expect(await within(side(v)).findByRole("link", { name: /^Asks\s*2\s*open$/ })).toBeInTheDocument();
     await waitFor(() => expect(within(page(v)).getAllByRole("article")).toHaveLength(2));
+  });
+
+  it("loads the page again on a change of the watches, for a watch that got an issue", async () => {
+    let list = [ask({ watchIssue: null, watchIssueTitle: null, runKind: "chat" })];
+    const v = view(fakeClient({ allAsks: async () => list }), "/inbox/asks");
+    const card = await within(page(v)).findByRole("article", { name: "Merge PR #12" });
+    expect(within(card).getByText(/^Asked by/)).toHaveTextContent(/^Asked by Chat · chat$/);
+    list = [ask({ runKind: "chat" })];
+    await act(async () => changes.change("watches"));
+    await waitFor(() => expect(within(page(v)).getByText(/^Asked by/)).toHaveTextContent(/^Asked by WT-1 Sync the issues · chat$/));
   });
 
   describe("the body of an ask", () => {

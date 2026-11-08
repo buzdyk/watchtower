@@ -2823,6 +2823,20 @@ describe("watch asks", () => {
     expect(within(closed!).queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("shows the action link and the kind of the run that asked, with no link to the same watch", async ({ signal }) => {
+    const user = setupUser(signal);
+    const url = "https://github.com/buzdyk/watchtower/pull/12";
+    const { v } = asks(async () => [ask({ id: "k1", url, urlLabel: "PR #12", runKind: "handoff" }), ask({ id: "k2", title: "No kind", runKind: null })]);
+    await user.click(await v.findByRole("tab", { name: /^Asks/ }));
+    const card = await panel(v).findByRole("article", { name: "Merge PR #12" });
+    expect(within(card).getAllByRole("link").map((l) => [l.textContent, l.getAttribute("href")])).toEqual([["PR #12", url]]);
+    expect(within(card).getByText("Asked in the handoff run")).toBeInTheDocument();
+    expect(within(card).queryByText(/^Asked by/)).not.toBeInTheDocument();
+    const noKind = panel(v).getByRole("article", { name: "No kind" });
+    expect(within(noKind).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(noKind).queryByText(/^Asked/)).not.toBeInTheDocument();
+  });
+
   it.for(["done", "dismissed"] as const)("shows the body of a %s ask as Markdown", async (status, { signal }) => {
     const user = setupUser(signal);
     const { v } = asks(async () => [ask({ status, closedAt: "2026-10-20T11:00:00.000Z", body: "1. **Merge** the PR.\n2. Run `make up`." })]);

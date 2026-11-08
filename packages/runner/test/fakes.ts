@@ -741,13 +741,18 @@ export function fakeClient() {
       }),
     },
     asks: {
-      record: vi.fn(async (input: { runId: string; title: string; body?: string }): Promise<Ask> => ({
+      record: vi.fn(async (input: { runId: string; title: string; body?: string; url?: string; urlLabel?: string }): Promise<Ask> => ({
         id: "k1",
         watchId: "w1",
         runId: input.runId,
         title: input.title,
         body: input.body ?? "",
         status: "open",
+        url: input.url ?? null,
+        urlLabel: input.urlLabel ?? null,
+        watchIssue: "WT-1",
+        watchIssueTitle: null,
+        runKind: "implementation",
         createdAt: now,
         closedAt: null,
       })),

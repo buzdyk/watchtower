@@ -67,13 +67,14 @@ The agent of a check run reads and does not write:
 - It has the Linear read tools of the proxy, as a scoping run.
 - It gets no token: no `GH_TOKEN`, no `LINEAR_TOKEN`.
 
-`record_check_result({ checkId, result, body })` records one result for each check:
+`record_check_result({ checkId, result, body, url?, urlLabel? })` records one result for each check:
 
 - `passed`: the check is `passed`.
 - `failed`: the check is `failed`. The api records an extraction on the check watch with the
   check, its PR, the release SHA and what the agent saw.
 - `needs-user`: the check is `needs-user`. The api records an ask on the check watch with the
-  steps of the agent, the check, its PR and the release SHA. Use it for a check that needs a write.
+  steps of the agent, the check, its PR and the release SHA. The ask gets `url` and `urlLabel`,
+  the page of the action and its label, as in `record_ask`. Use it for a check that needs a write.
 
 The same result again from the check run gets the stored check. A different second result gives 409. When the check run ends, each of its checks that is still
 `running` becomes `needs-user` with an ask that says that the run gave no result. The end of a

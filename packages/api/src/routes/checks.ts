@@ -158,8 +158,15 @@ async function teamOf(tx: Reader, check: CheckRow): Promise<Team> {
   return parsed.success ? parsed.data : "WT";
 }
 
-// An ask on the watch of the check run, for a check that needs the user.
-async function addAsk(tx: Store, check: CheckRow, run: { id: string; watchId: string }, steps: string): Promise<string> {
+// An ask on the watch of the check run, for a check that needs the user. page: the url and the label of the page of
+// the action, as the check run gave them.
+async function addAsk(
+  tx: Store,
+  check: CheckRow,
+  run: { id: string; watchId: string },
+  steps: string,
+  page: { url?: string; urlLabel?: string } = {},
+): Promise<string> {
   const [ask] = await tx
     .insert(asks)
     .values({
@@ -169,6 +176,8 @@ async function addAsk(tx: Store, check: CheckRow, run: { id: string; watchId: st
       title: `Release check: ${check.title}`,
       body: [steps, "", await facts(tx, check)].join("\n"),
       status: "open",
+      url: page.url ?? null,
+      urlLabel: page.urlLabel ?? null,
       createdAt: now(),
       closedAt: null,
     })
@@ -177,8 +186,9 @@ async function addAsk(tx: Store, check: CheckRow, run: { id: string; watchId: st
 }
 
 // The result of the check run for a running check of it. passed: nothing goes to the user. failed: an extraction on
-// the watch of the check run. needs-user: an ask there with the steps. The same result again gets the stored check,
-// and a different second result gets 409.
+// the watch of the check run. needs-user: an ask there with the steps, and the url and the label of the page of the
+// action. A passed or failed result makes no ask, so it stores no url and no label. The same result again gets the
+// stored check, and a different second result gets 409.
 async function addResult(tx: Store, id: string, input: RecordCheckResult): Promise<Check> {
   const check = await requireCheck(tx, id);
   const run = await requireRun(tx, input.runId);
@@ -205,7 +215,7 @@ async function addResult(tx: Store, id: string, input: RecordCheckResult): Promi
       .returning({ id: extractions.id });
     set.extractionId = extraction!.id;
   }
-  if (input.result === "needs-user") set.askId = await addAsk(tx, check, run, input.body);
+  if (input.result === "needs-user") set.askId = await addAsk(tx, check, run, input.body, { url: input.url, urlLabel: input.urlLabel });
   const [row] = await tx
     .update(checks)
     .set(set)

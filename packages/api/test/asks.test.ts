@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentRun, setup } from "./helpers.ts";
+import { agentRun, issueInput, setup } from "./helpers.ts";
 
 const ask = { title: "Merge PR #12", body: "The checks pass. Only you can merge it." } as const;
 
@@ -21,6 +21,11 @@ describe("asks", () => {
       runId: run.id,
       ...ask,
       status: "open",
+      url: null,
+      urlLabel: null,
+      watchIssue: "WT-1",
+      watchIssueTitle: null,
+      runKind: run.kind,
       createdAt: expect.any(String),
       closedAt: null,
     });
@@ -125,5 +130,65 @@ describe("asks", () => {
     expect((await client.watches.done(run.watchId)).doneAt).not.toBeNull();
     expect(await client.asks.list({ status: "open" })).toEqual([recorded]);
     expect((await client.asks.done(recorded.id)).status).toBe("done");
+  });
+
+  it("stores the url and the label of the action, trimmed, and each read gives them", async () => {
+    const { client, call, run } = await running();
+    const { status, body } = await call("POST", "/asks", { runId: run.id, ...ask, url: " https://github.com/buzdyk/watchtower/pull/12 ", urlLabel: " PR #12 " });
+    expect(status).toBe(201);
+    expect(body).toMatchObject({ url: "https://github.com/buzdyk/watchtower/pull/12", urlLabel: "PR #12" });
+    const only = await client.asks.record({ runId: run.id, ...ask, url: "http://localhost:5173/watches/1" });
+    expect(only).toMatchObject({ url: "http://localhost:5173/watches/1", urlLabel: null });
+    expect((await client.watches.asks(run.watchId)).map((a) => [a.url, a.urlLabel])).toEqual([
+      ["https://github.com/buzdyk/watchtower/pull/12", "PR #12"],
+      ["http://localhost:5173/watches/1", null],
+    ]);
+    expect((await client.asks.list()).map((a) => a.urlLabel)).toEqual([null, "PR #12"]);
+    expect(await client.asks.done(body.id)).toMatchObject({ url: "https://github.com/buzdyk/watchtower/pull/12", urlLabel: "PR #12" });
+    expect(await client.asks.dismiss(only.id)).toMatchObject({ url: "http://localhost:5173/watches/1", urlLabel: null });
+  });
+
+  it("stores the normalized url, so a url with no slashes after the scheme is not a relative link", async () => {
+    const { client, run } = await running();
+    expect(await client.asks.record({ runId: run.id, ...ask, url: "http:github.com/x" })).toMatchObject({ url: "http://github.com/x" });
+    expect((await client.watches.asks(run.watchId)).map((a) => a.url)).toEqual(["http://github.com/x"]);
+  });
+
+  it("returns 400 and stores no ask for a url that is not http or https or has a password, a label without a url, or a label too long", async () => {
+    const { client, call, run } = await running();
+    for (const url of [
+      "javascript:alert(1)",
+      "file:///etc/passwd",
+      "github.com/buzdyk/watchtower/pull/12",
+      "",
+      `https://a.io/${"a".repeat(2000)}`,
+      "https://admin:s3cret@github.com/",
+    ]) {
+      expect((await call("POST", "/asks", { runId: run.id, ...ask, url })).status).toBe(400);
+    }
+    expect((await call("POST", "/asks", { runId: run.id, ...ask, urlLabel: "PR #12" })).status).toBe(400);
+    for (const urlLabel of ["  ", "a".repeat(41)]) {
+      expect((await call("POST", "/asks", { runId: run.id, ...ask, url: "https://a.io", urlLabel })).status).toBe(400);
+    }
+    expect(await client.watches.asks(run.watchId)).toEqual([]);
+  });
+
+  it("names the watch that asked: the issue, its synced title and the kind of the run, on each read", async () => {
+    const { client, run } = await running();
+    await client.issues.upsert([issueInput({ key: "WT-1", title: "Asks get a link" })]);
+    const recorded = await client.asks.record({ runId: run.id, ...ask });
+    const named = { watchIssue: "WT-1", watchIssueTitle: "Asks get a link", runKind: run.kind };
+    expect(run.kind).not.toBeNull();
+    expect(recorded).toMatchObject(named);
+    expect((await client.asks.list())[0]).toMatchObject(named);
+    expect((await client.watches.asks(run.watchId))[0]).toMatchObject(named);
+    expect(await client.asks.done(recorded.id)).toMatchObject(named);
+  });
+
+  it("gives a null issue and title for an ask of a chat, and the kind chat", async () => {
+    const { client } = await setup();
+    const chat = await agentRun(client, null);
+    const recorded = await client.asks.record({ runId: chat.id, ...ask });
+    expect(recorded).toMatchObject({ watchIssue: null, watchIssueTitle: null, runKind: "chat" });
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerPrompt, answersPrompt, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, prNumber, resumePrompt, systemAppend, chatPrompt } from "../src/prompts.ts";
+import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, prNumber, resumePrompt, systemAppend, chatPrompt } from "../src/prompts.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -91,10 +91,10 @@ describe("record_ask in the prompts", () => {
     systemAppend(true, true, { pr: 12, merge: true }),
   ];
 
-  it("tells each run to call record_ask for an action that only the user can do while the run goes on", () => {
+  it("tells each run to call record_ask for an action that only the user can do while the run goes on, with the URL of its page", () => {
     for (const append of appends) {
       expect(append).toMatch(
-        /^When an action that only the user can do comes up, and the run can go on without it, call record_ask with a short title and the steps\. For example: merge a PR, set a token, log in to a service, or check a proof by hand\. Do not only write it in a message\.$/m,
+        /^When an action that only the user can do comes up, and the run can go on without it, call record_ask with a short title and the steps\. For example: merge a PR, set a token, log in to a service, or check a proof by hand\. When the action has a page \(a PR, a Linear issue or document, a GitHub release, a page of the web app\), give its URL in url and a short label in urlLabel\. Do not only write it in a message\.$/m,
       );
     }
   });
@@ -116,6 +116,16 @@ describe("record_ask in the prompts", () => {
       const enospc = append.split("\n").find((line) => line.startsWith("On ENOSPC"));
       expect(enospc).toContain("call ask_question with its output");
       expect(enospc).not.toContain("record_ask");
+    }
+  });
+});
+
+describe("record_check_result in the prompts", () => {
+  it("tells a check run to give the URL of the page of the action of a needs-user result", () => {
+    for (const append of [checkSystemAppend(false), checkSystemAppend(true, 12)]) {
+      expect(append).toContain(
+        "For needs-user, the body gives the steps of the user. When the action of the user has a page, give its URL in url and a short label in urlLabel.",
+      );
     }
   });
 });

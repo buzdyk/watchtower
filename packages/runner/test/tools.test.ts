@@ -60,7 +60,7 @@ describe("watchtower tools", () => {
   it("record_ask records an open ask with the run ID and the tool call ID of the runner, and the run does not pause", async () => {
     const { fake, toolset } = setup();
     const recordAsk = toolset.tools.find((t) => t.name === "record_ask")!;
-    expect(Object.keys(recordAsk.inputSchema)).toEqual(["title", "body"]);
+    expect(Object.keys(recordAsk.inputSchema)).toEqual(["title", "body", "url", "urlLabel"]);
     const res = await recordAsk.handler(
       { title: "Merge PR #12", body: "The checks pass.", runId: "evil", toolCallId: "evil" },
       { _meta: { "claudecode/toolUseId": "toolu_7" } },
@@ -69,6 +69,43 @@ describe("watchtower tools", () => {
     expect(fake.asks.record).toHaveBeenCalledWith({ runId: "run1", title: "Merge PR #12", body: "The checks pass.", toolCallId: "toolu_7" });
     expect(JSON.parse((res.content[0] as { text: string }).text)).toEqual({ askId: "k1", status: "recorded" });
     expect(toolset.asked()).toBe(false);
+  });
+
+  it("record_ask sends the url and the label of the action", async () => {
+    const { fake, call } = setup();
+    const res = await call("record_ask", { title: "Merge PR #12", body: "The checks pass.", url: "https://github.com/buzdyk/watchtower/pull/12", urlLabel: "PR #12" });
+    expect(res.isError).toBeUndefined();
+    expect(fake.asks.record).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Merge PR #12", url: "https://github.com/buzdyk/watchtower/pull/12", urlLabel: "PR #12" }),
+    );
+  });
+
+  it("record_ask sends the normalized url", async () => {
+    const { fake, call } = setup();
+    const res = await call("record_ask", { title: "Merge PR #12", body: "The checks pass.", url: "http:github.com/x" });
+    expect(res.isError).toBeUndefined();
+    expect(fake.asks.record).toHaveBeenCalledWith(expect.objectContaining({ url: "http://github.com/x" }));
+  });
+
+  it("record_ask refuses a javascript: url, a url with a password and a label without a url, without a request", async () => {
+    const { fake, call } = setup();
+    for (const args of [
+      { title: "Merge PR #12", body: "The checks pass.", url: "javascript:alert(1)", urlLabel: "PR #12" },
+      { title: "Merge PR #12", body: "The checks pass.", url: "https://admin:s3cret@github.com/" },
+      { title: "Merge PR #12", body: "The checks pass.", urlLabel: "PR #12" },
+    ]) {
+      const res = await call("record_ask", args);
+      expect(res.isError).toBe(true);
+    }
+    expect(fake.asks.record).not.toHaveBeenCalled();
+  });
+
+  it("record_ask gives a 400 of the api back to the agent as a tool error", async () => {
+    const { fake, call } = setup();
+    fake.asks.record.mockRejectedValueOnce(new ApiRequestError(400, { error: "url: an http: or https: URL" }));
+    const res = await call("record_ask", { title: "Merge PR #12", body: "The checks pass.", url: "https://a.io" });
+    expect(res.isError).toBe(true);
+    expect((res.content[0] as { text: string }).text).toContain("an http: or https: URL");
   });
 
   it("record_ask rejects an empty title without a request", async () => {
