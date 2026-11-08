@@ -321,7 +321,8 @@ rm -rf "$repo/.worktrees/idle" "$repo/.worktrees/a"
 # primary .env or in a worktree .env puts the port in the avoid list. The API and web lines of
 # one file have the same form.
 mkdir -p "$repo/.worktrees/f1" "$repo/.worktrees/f2" "$repo/.worktrees/f3" "$repo/.worktrees/f4" \
-  "$repo/.worktrees/f5" "$repo/.worktrees/f6" "$repo/.worktrees/f7" "$repo/.worktrees/f8"
+  "$repo/.worktrees/f5" "$repo/.worktrees/f6" "$repo/.worktrees/f7" "$repo/.worktrees/f8" \
+  "$repo/.worktrees/f9"
 printf 'export WATCHTOWER_API_PORT=40101\nexport WATCHTOWER_WEB_PORT=40201\n' >"$repo/.worktrees/f1/.env"
 printf 'WATCHTOWER_API_PORT="40102"\nWATCHTOWER_WEB_PORT="40202"\n' >"$repo/.worktrees/f2/.env"
 printf "WATCHTOWER_API_PORT='40103'\nWATCHTOWER_WEB_PORT='40203'\n" >"$repo/.worktrees/f3/.env"
@@ -329,6 +330,7 @@ printf '  WATCHTOWER_API_PORT = 40104\n  WATCHTOWER_WEB_PORT = 40204\n' >"$repo/
 printf 'WATCHTOWER_API_PORT: 40105\nWATCHTOWER_WEB_PORT: 40205\n' >"$repo/.worktrees/f5/.env"
 printf 'WATCHTOWER_API_PORT=40106 # api\nWATCHTOWER_WEB_PORT=40206 # web\n' >"$repo/.worktrees/f6/.env"
 printf 'WATCHTOWER_API_PORT=40107\r\nWATCHTOWER_WEB_PORT=40207\r\n' >"$repo/.worktrees/f7/.env"
+printf 'WATCHTOWER_API_PORT=40109   \nWATCHTOWER_WEB_PORT=40209  \n' >"$repo/.worktrees/f9/.env"
 printf 'WATCHTOWER_API_PORT=40108x\nWATCHTOWER_WEB_PORT="40208 "\n' >"$repo/.worktrees/f8/.env"
 printf 'export WATCHTOWER_API_PORT = "40301" # api\nWATCHTOWER_WEB_PORT: 40302\r\n' >"$repo/.env"
 rm -f "$tmp/node-args"
@@ -343,10 +345,11 @@ check "spaces at the start and around =: the API and web ports are avoided" 'avo
 check "KEY: port: the API and web ports are avoided" 'avoided 40105 && avoided 40205'
 check "KEY=port # comment: the API and web ports are avoided" 'avoided 40106 && avoided 40206'
 check "KEY=port and a CR: the API and web ports are avoided" 'avoided 40107 && avoided 40207'
+check "KEY=port and trailing spaces: the API and web ports are avoided" 'avoided 40109 && avoided 40209'
 check "a port that is not only digits after the parse is not avoided" \
   '! [[ $args == *4010[8]* || $args == *4020[8]* ]]'
 check "the primary .env: export, spaces, quotes, a comment and : are read" 'avoided 40301 && avoided 40302'
-rm -rf "$repo/.worktrees/f"[1-8] "$repo/.env"
+rm -rf "$repo/.worktrees/f"[1-9] "$repo/.env"
 
 # A worktree .env that is not readable gives no ports, and the script reads the .env files after
 # it. The unreadable file is the first of the two in the order of find. root reads a file with
@@ -381,6 +384,11 @@ for line in 'export COMPOSE_PROJECT_NAME=x' 'COMPOSE_PROJECT_NAME="x"' "COMPOSE_
   check "the project line [${line%$'\r'}$([[ $line == *$'\r' ]] && echo ' and a CR')]: the project is x-<name>" \
     '[ $rc -eq 0 ] && [ "$(env_of "$tmp/runner/.worktrees/p$n" COMPOSE_PROJECT_NAME)" = x-p$n ]'
 done
+# A ' #' in the quotes is part of the value, not a comment. The space and the # each become '-'.
+printf 'COMPOSE_PROJECT_NAME=old\nCOMPOSE_PROJECT_NAME="x #y"\n' >"$tmp/runner/.env"
+out=$(cd "$tmp/runner" && make --no-print-directory worktree NAME=hash 2>&1); rc=$?
+check "the project line [COMPOSE_PROJECT_NAME=\"x #y\"]: the # in the quotes stays" \
+  '[ $rc -eq 0 ] && [ "$(env_of "$tmp/runner/.worktrees/hash" COMPOSE_PROJECT_NAME)" = x--y-hash ]'
 printf 'WATCHTOWER_TOKEN=secret\n' >"$tmp/runner/.env"
 out=$(cd "$tmp/runner" && make --no-print-directory worktree NAME=noproject 2>&1); rc=$?
 check "a .env with no COMPOSE_PROJECT_NAME: the project is watchtower-<name>" \
