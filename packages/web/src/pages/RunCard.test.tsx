@@ -122,7 +122,7 @@ describe("run card", () => {
     expect(within(failed).getByText("worktree already exists")).toBeInTheDocument();
   });
 
-  // A later write of the run, such as the link of an issue, does not move the end of a stopped run.
+  // A later write of the run, such as a write of sdkSessionId, does not move the end of a stopped run.
   it("shows a stopped run failed after the time up to its stop, not up to its last update", () => {
     const stopped = card(
       run({
