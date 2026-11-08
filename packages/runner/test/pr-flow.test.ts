@@ -1,0 +1,105 @@
+import { describe, expect, it, vi } from "vitest";
+import type { Client } from "@watchtower/contract";
+import type { MergeMain } from "../src/config.ts";
+import { createFetchQueue } from "../src/fetch-queue.ts";
+import type { GitHubPort } from "../src/github.ts";
+import type { LinearPort } from "../src/linear.ts";
+import { createPrFlow } from "../src/pr-flow.ts";
+import { deferred, fakeGitHub, fakeLinear, release, settled } from "./fakes.ts";
+
+function prFlowOf({
+  github = fakeGitHub(),
+  queue = createFetchQueue(github as unknown as GitHubPort),
+  mergeMain = "always" as MergeMain,
+  publishCwd = undefined as string | undefined,
+  leaseGone = (): boolean => false,
+} = {}) {
+  const client = {
+    inProgress: { list: vi.fn(async () => []) },
+    checks: { waiting: vi.fn(async () => []) },
+    releases: { unpublished: vi.fn(async () => [release({ status: "done", number: 7, sha: "a".repeat(40) })]), publish: vi.fn() },
+  };
+  let stopped = false;
+  const flow = createPrFlow({
+    client: client as unknown as Client,
+    github: github as unknown as GitHubPort,
+    linear: fakeLinear() as unknown as LinearPort,
+    root: "/repo",
+    queue,
+    prBase: "main",
+    repos: undefined,
+    mergeMs: 60_000,
+    maxMergeRuns: 2,
+    mergeMain,
+    autoMerge: "never",
+    mergeHoldPaths: [],
+    releaseTestPr: null,
+    publishCwd,
+    stopped: () => stopped,
+    leaseGone,
+    now: Date.now,
+    log: () => {},
+  });
+  return { flow, client, github, stop: () => ((stopped = true), flow.stop()) };
+}
+
+describe("createPrFlow", () => {
+  it("queues no merge check when mergeMain is never", async () => {
+    const { flow, github, client } = prFlowOf({ mergeMain: "never" });
+    await flow.queueMerges();
+    expect(github.fetch).not.toHaveBeenCalled();
+    expect(client.inProgress.list).not.toHaveBeenCalled();
+  });
+
+  it("fetches origin for the merge check in the queue of the fetches", async () => {
+    const github = fakeGitHub();
+    const queue = createFetchQueue(github as unknown as GitHubPort);
+    const first = deferred();
+    const before = queue.inFetchQueue(() => first.promise);
+    const { flow, client } = prFlowOf({ github, queue });
+    const queued = flow.queueMerges();
+    await settled();
+    expect(github.fetch).not.toHaveBeenCalled();
+    first.resolve();
+    await Promise.all([before, queued]);
+    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo" });
+    expect(client.inProgress.list).toHaveBeenCalledOnce();
+  });
+
+  it("checks the merged PRs and then the waiting checks", async () => {
+    const { flow, client } = prFlowOf();
+    await flow.checkMergedPrs();
+    expect(client.inProgress.list).toHaveBeenCalledOnce();
+    expect(client.checks.waiting).toHaveBeenCalledOnce();
+  });
+
+  it("publishes no release without publishCwd", async () => {
+    const { flow, client } = prFlowOf();
+    await flow.checkPublishes();
+    expect(client.releases.unpublished).not.toHaveBeenCalled();
+  });
+
+  it("publishes no release after the lease is gone", async () => {
+    const { flow, client, github } = prFlowOf({ publishCwd: "/cli", leaseGone: () => true });
+    await flow.checkPublishes();
+    expect(client.releases.unpublished).toHaveBeenCalledOnce();
+    expect(github.createRelease).not.toHaveBeenCalled();
+    expect(client.releases.publish).not.toHaveBeenCalled();
+  });
+
+  it("stop waits for the merge check in flight, and no check starts after it", async () => {
+    const github = fakeGitHub();
+    const fetched = deferred();
+    github.fetch.mockImplementationOnce(() => fetched.promise);
+    const { flow, client, stop } = prFlowOf({ github });
+    void flow.queueMerges();
+    let done = false;
+    const stopping = stop().then(() => (done = true));
+    await settled();
+    expect(done).toBe(false);
+    fetched.resolve();
+    await stopping;
+    await flow.checkMergedPrs();
+    expect(client.checks.waiting).not.toHaveBeenCalled();
+  });
+});
