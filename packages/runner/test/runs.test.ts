@@ -3095,7 +3095,7 @@ describe("handoff runs", () => {
     const first = setup({ script: asks, queue: [handoffRun()], found: inReview });
     await first.runner.claim();
     await first.runner.idle();
-    expect(first.runUpdates().map(([, update]) => update)).not.toContainEqual({ status: "done" });
+    expect(first.runUpdates().map(([, update]) => update)).not.toContainEqual(expect.objectContaining({ status: "done" }));
 
     const second = setup({ queue: [], script: async function* () { yield result(); } });
     second.fake.runs.get.mockResolvedValue(second.stored({ kind: "handoff", branch: "greg/wt-12", worktree: "/wt" }));
