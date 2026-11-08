@@ -105,7 +105,7 @@ The check of the queue skips a queued run that the runner cannot read: the runne
 
 ## A resume on a closed issue
 
-The claim reads the live issue in Linear only for the first turn. Thus a scoping run on an issue and a dev run read the live issue again before each resume turn. When the issue is closed (Done, Canceled, or an issue with a close time), the runner starts no turn. A chat message gets a note in the chat, and the run keeps its status and its error. Any other wakeup fails the run with the error `<key> is <status>. A <kind> run needs an open issue.` While the run is running, the wakeup stays pending, and the runner reads the issue again when the run stops. When the read of Linear fails, the wakeup stays pending, and a later poll tries it again. `.data/runner.log` says it once for each wakeup.
+The claim reads the live issue in Linear only before the first turn. A scoping run on an issue and a dev run read it again before each resume turn. When the issue is closed (Done, Canceled, or an issue with a close time), the runner starts no turn. A chat message gets a note in the chat, and the run keeps its status and its error. Any other wakeup fails the run with the error `<key> is <status>. A <kind> run needs an open issue.` While the run is running, the wakeup stays pending, and the runner reads the issue again when the run stops. When the read of Linear fails, the wakeup stays pending, and a later poll tries it again. `.data/runner.log` logs the failed read once for each wakeup.
 
 ## The usage-limit pause
 

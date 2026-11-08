@@ -1278,8 +1278,8 @@ export function createRunner({
       return "failed";
     }
     // The claim reads the live issue only for the first turn. A wakeup can come after a close of the issue in
-    // Linear, so a scoping run on an issue and a dev run read it again before each turn (WT-674). Answer, merge,
-    // check and chat runs do not need an open issue.
+    // Linear, so a scoping run on an issue and a dev run read it again before each turn (WT-674). Other kinds do
+    // not read it.
     if (r.issue !== null && (r.kind === "scoping" || r.kind === "implementation")) {
       let issue: Awaited<ReturnType<typeof linear.getIssue>>;
       try {
@@ -1298,11 +1298,9 @@ export function createRunner({
       if (leaseLapsed || leaseLost) return "waiting";
       if (isClosed(issue)) {
         const status = issue.status || "closed";
-        // A run that is running has a turn of another wakeup, or the heartbeat check interrupts it. That turn is not
-        // of this wakeup, so this resume writes nothing and acks nothing, as after a 409 RUN_IS_RUNNING below: the
-        // wakeup stays pending, and the poll skips it while the run is running. A later resume reads the issue
-        // again. A retry after a lost response reads the run with its status before the change, so it does not
-        // get here.
+        // The run has a turn of another wakeup, or the heartbeat check interrupts it. As after a 409 RUN_IS_RUNNING
+        // below, nothing is written or acked, and a later resume reads the issue again. A retry after a lost response
+        // has its earlier status, so it does not get here.
         if (r.status === "running") {
           for (const w of wakeups) {
             const block = blocked.get(w.id);
