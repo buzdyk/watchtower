@@ -305,7 +305,7 @@ export function createSupervisor({
     try {
       await client.runs.update(found.id, { status: "running", error: null, wakeupId: wakeups[0]!.id, runner: id });
     } catch (err) {
-      // Another turn took the wakeup and acked it. No turn and no ack: the next tick does not read the wakeup.
+      // Another process acked the wakeup. No turn and no ack: the next tick does not read the wakeup.
       if (err instanceof ApiRequestError && err.status === 409 && err.message === WAKEUP_NOT_PENDING) {
         const x = wakeups[0]!;
         log(`${x.reason} ${x.refId}: ${err.message}. Run ${found.id} does not resume for it.`);
