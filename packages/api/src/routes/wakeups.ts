@@ -22,7 +22,7 @@ const columns = {
 const toStoppedRun: ReadonlySet<WakeupReason> = new Set(["file-extraction", "send-replies", "run-stopped"]);
 
 // then: only a file-extraction wakeup has it. dueAt: only a usage-limit wakeup has it. A stopped run gets no
-// wakeup that starts a turn: the answer, the verdict or the message is stored, and the wakeup is not.
+// wakeup that starts a turn.
 export async function addWakeup(
   store: Store,
   wakeup: { reason: WakeupReason; runId: string; refId: string; then?: FileThen | null; dueAt?: string | null; answerSeq?: number | null },

@@ -1,9 +1,8 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, waitFor, within } from "@testing-library/react";
 import { ApiRequestError, type ReplyRound, type ReplyRoundStatus, type Run } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { reply, replyRound, run, watch } from "../test/fixtures.ts";
-import { changes, fakeClient, renderApp } from "../test/render.tsx";
+import { changes, fakeClient, setupUser, view } from "../test/render.tsx";
 
 const answerRun = (over: Partial<Run> = {}) => run({ kind: "answer", status: "done", ...over });
 const withRuns = (...runs: Run[]) => ({
@@ -17,18 +16,19 @@ const withRuns = (...runs: Run[]) => ({
   runs,
 });
 
-// The watch w1 with the answer run r1 and the round, in the Runs tab.
-async function show(round: ReplyRound, more: Parameters<typeof fakeClient>[0] = {}, runs: Run[] = [answerRun()]) {
+// The watch w1 with the answer run r1 and the round, in the Runs tab, and the user of the test.
+async function show(signal: AbortSignal, round: ReplyRound, more: Parameters<typeof fakeClient>[0] = {}, runs: Run[] = [answerRun()]) {
+  const user = setupUser(signal);
   const client = fakeClient({ getWatch: async () => withRuns(...runs), replyRounds: async () => [round], ...more });
-  renderApp(client, "/watches/w1");
-  await userEvent.click(await screen.findByRole("tab", { name: "Runs" }));
-  const panel = await screen.findByRole("region", { name: /^Replies/ });
-  return { client, region: panel, panel: within(panel) };
+  const v = view(client, "/watches/w1");
+  await user.click(await v.findByRole("tab", { name: "Runs" }));
+  const panel = await v.findByRole("region", { name: /^Replies/ });
+  return { user, client, region: panel, panel: within(panel) };
 }
 
 describe("replies panel", () => {
-  it("shows each reply with its thread, triage and text under the answer run", async () => {
-    const { region, panel } = await show(replyRound(), {}, [answerRun(), run({ id: "r0", kind: "handoff", status: "done" })]);
+  it("shows each reply with its thread, triage and text under the answer run", async ({ signal }) => {
+    const { region, panel } = await show(signal, replyRound(), {}, [answerRun(), run({ id: "r0", kind: "handoff", status: "done" })]);
     // The panel is in the item of the answer run r1, not in the item of the run r0.
     const item = region.closest("li")!;
     expect(within(item).getByRole("article", { name: "WT-12 answer" })).toBeInTheDocument();
@@ -40,9 +40,8 @@ describe("replies panel", () => {
     expect(panel.getByText("draft")).toBeInTheDocument();
   });
 
-  it.each(["draft", "failed"] as const)("edits, drops and sends a round in %s", async (status) => {
-    const user = userEvent.setup();
-    const { client, panel } = await show(replyRound({ status, error: status === "failed" ? "gh api failed: HTTP 502" : null }), {
+  it.for(["draft", "failed"] as const)("edits, drops and sends a round in %s", async (status, { signal }) => {
+    const { user, client, panel } = await show(signal, replyRound({ status, error: status === "failed" ? "gh api failed: HTTP 502" : null }), {
       updateReply: async (id, input) => reply({ id, ...input }),
       sendReplyRound: async () => replyRound({ status: "sending" }),
     });
@@ -65,9 +64,8 @@ describe("replies panel", () => {
     expect(panel.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
   });
 
-  it("Send is disabled while a reply has an unsaved edit", async () => {
-    const user = userEvent.setup();
-    const { client, panel } = await show(replyRound(), { sendReplyRound: async () => replyRound({ status: "sending" }) });
+  it("Send is disabled while a reply has an unsaved edit", async ({ signal }) => {
+    const { user, client, panel } = await show(signal, replyRound(), { sendReplyRound: async () => replyRound({ status: "sending" }) });
     await user.click(panel.getByRole("button", { name: "Edit" }));
     await user.type(panel.getByRole("textbox", { name: "Reply text" }), " More.");
     expect(panel.getByRole("button", { name: "Send" })).toBeDisabled();
@@ -77,10 +75,9 @@ describe("replies panel", () => {
     expect(client.replies.update).not.toHaveBeenCalled();
   });
 
-  it("closes an open edit when the round goes to sending, and does not open it again when the send fails", async () => {
-    const user = userEvent.setup();
+  it("closes an open edit when the round goes to sending, and does not open it again when the send fails", async ({ signal }) => {
     let round = replyRound();
-    const { panel } = await show(round, { replyRounds: async () => [round] });
+    const { user, panel } = await show(signal, round, { replyRounds: async () => [round] });
     await user.click(panel.getByRole("button", { name: "Edit" }));
     expect(panel.getByRole("textbox", { name: "Reply text" })).toBeInTheDocument();
     // A send from another tab: the round is in sending on the next load.
@@ -97,9 +94,8 @@ describe("replies panel", () => {
     expect(panel.getByRole("button", { name: "Send" })).toBeEnabled();
   });
 
-  it("gives the focus back to the Edit button of the card after Save and after Cancel", async () => {
-    const user = userEvent.setup();
-    const { panel } = await show(replyRound(), { updateReply: async (id, input) => reply({ id, ...input }) });
+  it("gives the focus back to the Edit button of the card after Save and after Cancel", async ({ signal }) => {
+    const { user, panel } = await show(signal, replyRound(), { updateReply: async (id, input) => reply({ id, ...input }) });
     await user.click(panel.getByRole("button", { name: "Edit" }));
     await user.click(panel.getByRole("button", { name: "Cancel" }));
     expect(panel.getByRole("button", { name: "Edit" })).toHaveFocus();
@@ -109,9 +105,8 @@ describe("replies panel", () => {
     await waitFor(() => expect(panel.getByRole("button", { name: "Edit" })).toHaveFocus());
   });
 
-  it("moves the focus to the title of the panel after a send, and tells the status and the error in a status", async () => {
-    const user = userEvent.setup();
-    const { region, panel } = await show(replyRound(), {
+  it("moves the focus to the title of the panel after a send, and tells the status and the error in a status", async ({ signal }) => {
+    const { user, region, panel } = await show(signal, replyRound(), {
       sendReplyRound: async () => replyRound({ status: "failed", error: "gh api failed: HTTP 502" }),
     });
     expect(panel.getByRole("status")).toHaveTextContent("The round is draft.");
@@ -120,9 +115,8 @@ describe("replies panel", () => {
     expect(panel.getByRole("status")).toHaveTextContent("The round is failed.gh api failed: HTTP 502");
   });
 
-  it("drops a reply and undoes the drop; Send is disabled when each reply is dropped", async () => {
-    const user = userEvent.setup();
-    const { client, panel } = await show(replyRound(), { updateReply: async (id, input) => reply({ id, ...input }) });
+  it("drops a reply and undoes the drop; Send is disabled when each reply is dropped", async ({ signal }) => {
+    const { user, client, panel } = await show(signal, replyRound(), { updateReply: async (id, input) => reply({ id, ...input }) });
     await user.click(panel.getByRole("button", { name: "Drop" }));
     expect(client.replies.update).toHaveBeenCalledWith("rp1", { dropped: true });
     expect(await panel.findByRole("button", { name: "Undo drop" })).toBeInTheDocument();
@@ -133,10 +127,10 @@ describe("replies panel", () => {
     await waitFor(() => expect(panel.getByRole("button", { name: "Send" })).toBeEnabled());
   });
 
-  it("has no edit or drop on a posted reply of a failed round", async () => {
+  it("has no edit or drop on a posted reply of a failed round", async ({ signal }) => {
     const posted = reply({ id: "rp1", postedAt: "2026-10-20T10:20:00.000Z" });
     const left = reply({ id: "rp2", threadId: "PRRT_2", label: "B2", body: "On purpose.", resolve: false });
-    const { panel } = await show(replyRound({ status: "failed", error: "x", replies: [posted, left] }));
+    const { panel } = await show(signal, replyRound({ status: "failed", error: "x", replies: [posted, left] }));
     const postedCard = within(panel.getByRole("article", { name: "Reply B1 src/a.ts" }));
     expect(postedCard.getByText("posted")).toBeInTheDocument();
     expect(postedCard.queryByRole("button")).not.toBeInTheDocument();
@@ -145,42 +139,41 @@ describe("replies panel", () => {
     expect(panel.getByRole("button", { name: "Send" })).toBeEnabled();
   });
 
-  it("enables Send on a failed round whose only work left is the resolve of a posted reply", async () => {
+  it("enables Send on a failed round whose only work left is the resolve of a posted reply", async ({ signal }) => {
     const posted = reply({ id: "rp1", resolve: true, postedAt: "2026-10-20T10:20:00.000Z" });
-    const { panel } = await show(replyRound({ status: "failed", error: "gh api failed: HTTP 502", replies: [posted] }));
+    const { panel } = await show(signal, replyRound({ status: "failed", error: "gh api failed: HTTP 502", replies: [posted] }));
     expect(panel.getByRole("button", { name: "Send" })).toBeEnabled();
     expect(panel.queryByText(/^No reply to send/)).not.toBeInTheDocument();
   });
 
-  it("disables Send on a failed round whose only reply is posted with no resolve", async () => {
+  it("disables Send on a failed round whose only reply is posted with no resolve", async ({ signal }) => {
     const posted = reply({ id: "rp1", resolve: false, postedAt: "2026-10-20T10:20:00.000Z" });
-    const { panel } = await show(replyRound({ status: "failed", error: "GitHub said 502", replies: [posted] }));
+    const { panel } = await show(signal, replyRound({ status: "failed", error: "GitHub said 502", replies: [posted] }));
     expect(panel.getByRole("button", { name: "Send" })).toBeDisabled();
     expect(panel.getByText("No reply to send: each reply is dropped, or posted with no resolve.")).toBeInTheDocument();
   });
 
-  it("disables Send while a run of the watch is active", async () => {
-    const { panel } = await show(replyRound(), {}, [answerRun(), run({ id: "r2", kind: "handoff", status: "running" })]);
+  it("disables Send while a run of the watch is active", async ({ signal }) => {
+    const { panel } = await show(signal, replyRound(), {}, [answerRun(), run({ id: "r2", kind: "handoff", status: "running" })]);
     expect(panel.getByRole("button", { name: "Send" })).toBeDisabled();
     expect(panel.getByText("A run of the watch is active. Send after it ends.")).toBeInTheDocument();
   });
 
-  it.each<ReplyRoundStatus>(["sending", "sent", "superseded"])("shows a round in %s read-only, with its status", async (status) => {
-    const { panel } = await show(replyRound({ status }));
+  it.for<ReplyRoundStatus>(["sending", "sent", "superseded"])("shows a round in %s read-only, with its status", async (status, { signal }) => {
+    const { panel } = await show(signal, replyRound({ status }));
     expect(panel.getByText(status)).toBeInTheDocument();
     expect(panel.queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it("shows the PR number next to a reply on a thread of another PR", async () => {
+  it("shows the PR number next to a reply on a thread of another PR", async ({ signal }) => {
     const other = reply({ id: "rp2", threadId: "PRRT_2", label: "B2", path: "src/b.ts", pr: 7 });
-    const { panel } = await show(replyRound({ replies: [reply(), other] }));
+    const { panel } = await show(signal, replyRound({ replies: [reply(), other] }));
     expect(within(panel.getByRole("article", { name: "Reply B2 src/b.ts" })).getByText("PR #7")).toBeInTheDocument();
     expect(within(panel.getByRole("article", { name: "Reply B1 src/a.ts" })).queryByText(/PR #/)).not.toBeInTheDocument();
   });
 
-  it("shows the error of a refused Send", async () => {
-    const user = userEvent.setup();
-    const { panel } = await show(replyRound(), {
+  it("shows the error of a refused Send", async ({ signal }) => {
+    const { user, panel } = await show(signal, replyRound(), {
       sendReplyRound: async () => {
         throw new ApiRequestError(400, { error: "No reply to send." });
       },

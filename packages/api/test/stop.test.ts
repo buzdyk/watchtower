@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { ApiRequestError, RUN_IS_STOPPED, STOPPED_BY_USER, type Client, type Run } from "@watchtower/contract";
 import { runs, wakeups, watches } from "../src/db/schema.ts";
-import { answerInput, findingInput, questionInput, reviewInput, setup, syncTodo } from "./helpers.ts";
+import { agentRun, answerInput, findingInput, questionInput, reviewInput, setup, syncTodo } from "./helpers.ts";
 
 const REASON = "The runner stopped before the turn ended.";
 const RESET = "2026-10-28T15:00:00.000Z";
@@ -44,7 +44,7 @@ async function storedRun({ db }: Setup, kind: "ops" | "implementation", status: 
 
 describe("POST /runs/:id/stop", () => {
   it.each(["running", "waiting", "interrupted"] as const)(
-    "fails a %s run in one write, with stoppedAt and one run-stopped wakeup",
+    "fails a %s run with stoppedAt and one run-stopped wakeup",
     async (status) => {
       const { call, client } = await setup();
       const run = await runIn(client, status);
@@ -123,8 +123,8 @@ describe("POST /runs/:id/stop", () => {
     expect((await pendingOf(client, run.id)).map((w) => w.reason)).toEqual(["run-stopped"]);
     const rows = await db.select().from(wakeups).where(eq(wakeups.runId, run.id));
     expect(rows.find((w) => w.reason === "chat-reply")).toMatchObject({ refId: message.id, ackedAt: expect.any(String), delivered: false });
-    for (const w of rows.filter((w) => w.reason !== "chat-reply" && w.reason !== "run-stopped")) {
-      expect(w).toMatchObject({ ackedAt: expect.any(String), delivered: true });
+    for (const w of rows.filter((w) => w.reason !== "run-stopped")) {
+      expect(w).toMatchObject({ ackedAt: expect.any(String), delivered: false });
     }
     await expect409(client.runs.update(run.id, { status: "running", wakeupId: restarted, runner: RUNNER }), RUN_IS_STOPPED);
 
@@ -134,6 +134,72 @@ describe("POST /runs/:id/stop", () => {
     await client.runs.update(next.id, { status: "running" });
     await client.runs.update(next.id, { sdkSessionId: "sdk-2" });
     expect(await pendingOf(client, next.id)).toEqual([expect.objectContaining({ reason: "chat-reply", refId: message.id })]);
+  });
+
+  it("acks a pending question-answered wakeup with delivered false: no agent got it", async () => {
+    const { client, db } = await setup();
+    const run = await runIn(client, "waiting");
+    const q = await client.questions.create(questionInput(run.id));
+    await client.questions.answer(q.id, { optionKey: "a" });
+    await client.runs.stop(run.id);
+    const rows = await db.select().from(wakeups).where(eq(wakeups.runId, run.id));
+    expect(rows.find((w) => w.reason === "question-answered")).toMatchObject({ refId: q.id, ackedAt: expect.any(String), delivered: false });
+  });
+
+  it("gives the message of a pending chat-reply to a later run of the watch with a session", async () => {
+    const { client, db } = await setup();
+    const run = await runIn(client, "waiting");
+    const message = await client.watches.addMessage(run.watchId, { text: "Use SQLite." });
+    expect((await pendingOf(client, run.id)).map((w) => w.reason)).toEqual(["chat-reply"]);
+    // A later run of the watch whose agent has a session. The store takes it: the API refuses a second active run.
+    const at = new Date().toISOString();
+    const later = randomUUID();
+    await db.insert(runs).values({
+      id: later,
+      watchId: run.watchId,
+      issue: "WT-1",
+      kind: "implementation",
+      prompt: "",
+      status: "done",
+      sdkSessionId: "sdk-2",
+      createdAt: at,
+      updatedAt: at,
+    });
+    await client.runs.stop(run.id);
+    expect(await pendingOf(client, later)).toEqual([expect.objectContaining({ reason: "chat-reply", refId: message.id })]);
+  });
+
+  it("ends the check watch of a claimed check run, and its open checks need the user", async () => {
+    const { client } = await setup();
+    const source = await agentRun(client, "WT-1");
+    await client.watches.setPr(source.watchId, { prUrl: "https://github.com/buzdyk/watchtower/pull/7" });
+    const recorded = await client.checks.record({ runId: source.id, title: "The Asks page lists the asks", body: "GET /asks gives 200." });
+    const { run: ops } = await client.ops.start({ action: "release" });
+    await client.runs.claim({ kind: "ops" });
+    const pr = { number: 7, title: "PR 7", url: "https://github.com/buzdyk/watchtower/pull/7" };
+    await client.releases.finish(ops.id, { status: "done", sha: "a".repeat(40), failedStep: null, prs: [pr] });
+    await client.runs.update(ops.id, { status: "done" });
+    const checkRun = (await client.runs.claim())!;
+    expect(checkRun).toMatchObject({ kind: "check", status: "running" });
+    await client.runs.stop(checkRun.id);
+    expect((await client.watches.get(checkRun.watchId)).doneAt).not.toBeNull();
+    expect(await client.watches.checks(checkRun.watchId)).toEqual([
+      expect.objectContaining({ id: recorded.id, status: "needs-user", askId: expect.any(String) }),
+    ]);
+  });
+
+  it("returns 409 while a publish of the draft of the run waits for the runner, with no write", async () => {
+    const { call, client } = await setup();
+    const run = await runIn(client, "running");
+    await client.drafts.open("WT-1", { runId: run.id, members: [{ key: "WT-1", updatedAt: "2026-10-20T10:00:00.000Z" }] });
+    const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
+    const doc = { runId: run.id, turn: "t1", ref: "WT-1", action: "update", title: "A title", markdown: spec };
+    expect((await call("PUT", "/drafts/WT-1/docs/WT-1", doc)).status).toBe(200);
+    const waiting = await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    expect((await call("POST", "/drafts/WT-1/complete")).status).toBe(202);
+    await expect409(client.runs.stop(run.id), "a publish of the draft waits for the runner");
+    expect(await client.runs.get(run.id)).toEqual(waiting);
+    expect(await pendingOf(client, run.id)).toEqual([expect.objectContaining({ reason: "scoping-complete", refId: "WT-1" })]);
   });
 
   it("keeps a pending file-extraction and send-replies wakeup", async () => {
@@ -162,21 +228,29 @@ describe("a stopped run", () => {
   }
 
   it.each(["running", "waiting", "done", "failed", "queued"] as const)(
-    "refuses a PATCH to %s with RUN_IS_STOPPED and no write, with and without the runner of the turn",
+    "refuses a PATCH to %s with RUN_IS_STOPPED and no write, with the runner of the turn, another runner and none",
     async (status) => {
       const { client, run } = await stopped();
       await expect409(client.runs.update(run.id, { status, runner: RUNNER }), RUN_IS_STOPPED);
+      await expect409(client.runs.update(run.id, { status, runner: randomUUID() }), RUN_IS_STOPPED);
       await expect409(client.runs.update(run.id, { status }), RUN_IS_STOPPED);
       expect(await client.runs.get(run.id)).toEqual(run);
     },
   );
 
-  // The end PATCH of the turn overwrote a failed run before the stop had a lock (WT-667).
   it("stays failed with stoppedAt after the end PATCH of the turn with the runner of the turn", async () => {
     const { client, run } = await stopped();
     await expect409(client.runs.update(run.id, { status: "done", error: null, runner: RUNNER }), RUN_IS_STOPPED);
     await expect409(client.runs.update(run.id, { status: "waiting", runner: RUNNER }), RUN_IS_STOPPED);
     expect(await client.runs.get(run.id)).toMatchObject({ status: "failed", error: STOPPED_BY_USER, stoppedAt: run.stoppedAt });
+  });
+
+  it("refuses a PATCH with an error and no status with RUN_IS_STOPPED, and keeps STOPPED_BY_USER", async () => {
+    const { client, run } = await stopped();
+    await expect409(client.runs.update(run.id, { error: null }), RUN_IS_STOPPED);
+    await expect409(client.runs.update(run.id, { error: "Done.", sdkSessionId: "sdk-9" }), RUN_IS_STOPPED);
+    expect(await client.runs.get(run.id)).toEqual(run);
+    expect(run.error).toBe(STOPPED_BY_USER);
   });
 
   it("takes a PATCH with no status", async () => {
@@ -217,6 +291,31 @@ describe("a stopped run", () => {
     expect(await pendingOf(client, next.id)).toEqual([expect.objectContaining({ reason: "chat-reply", refId: message.id })]);
   });
 
+  it("makes latestRunUnstarted true: no agent reads a new message", async () => {
+    const { client, run } = await stopped("waiting");
+    expect(run.sdkSessionId).toBe("sdk-1");
+    await client.watches.addMessage(run.watchId, { text: "Go on." });
+    expect(await client.watches.get(run.watchId)).toMatchObject({ messageWaits: true, latestRunUnstarted: true });
+  });
+
+  it("refuses a question with RUN_IS_STOPPED, and its done watch stays done", async () => {
+    const { client, run } = await stopped();
+    const { doneAt } = await client.watches.done(run.watchId);
+    expect(doneAt).not.toBeNull();
+    await expect409(client.questions.create(questionInput(run.id)), RUN_IS_STOPPED);
+    expect((await client.watches.get(run.watchId)).doneAt).toBe(doneAt);
+    expect(await client.questions.list({ runId: run.id })).toEqual([]);
+  });
+
+  it("refuses a finding of its review round with RUN_IS_STOPPED", async () => {
+    const t = await setup();
+    const reviewer = await runIn(t.client, "running");
+    const review = (await t.call("POST", "/reviews", reviewInput(reviewer.id))).body;
+    await t.client.runs.stop(reviewer.id);
+    expect(await t.call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).toEqual({ status: 409, body: { error: RUN_IS_STOPPED } });
+    expect((await t.call("GET", `/reviews/${review.id}`)).body.findings).toEqual([]);
+  });
+
   it("stores a review verdict and a review answer with no wakeup for it", async () => {
     const t = await setup();
     const author = await t.client.runs.stop((await runIn(t.client, "running")).id);
@@ -240,18 +339,36 @@ describe("a stopped run", () => {
     expect((await pendingOf(t.client, reviewer)).map((w) => w.reason)).toEqual(["run-stopped"]);
   });
 
-  it("is not active: the watch takes a new run, and Mark done", async () => {
+  it("is not active: the watch takes a new run", async () => {
     const { client, run } = await stopped();
     await syncTodo(client);
     const next = await client.runs.create({ watchId: run.watchId, kind: "implementation" });
     expect(next.status).toBe("queued");
-    await client.runs.update(next.id, { status: "running" });
-    await client.runs.update(next.id, { status: "done" });
-    expect((await client.watches.done(run.watchId)).doneAt).not.toBeNull();
   });
 
   it("does not block Mark done of its watch", async () => {
     const { client, run } = await stopped();
     expect((await client.watches.done(run.watchId)).doneAt).not.toBeNull();
+  });
+
+  it("does not block Mark done with its open question, and still takes an answer to it", async () => {
+    const t = await setup();
+    const run = await runIn(t.client, "waiting");
+    const q = await t.client.questions.create(questionInput(run.id));
+    await t.client.runs.stop(run.id);
+    expect((await t.client.watches.done(run.watchId)).doneAt).not.toBeNull();
+    expect(await t.client.questions.list({ runId: run.id, status: "open" })).toEqual([expect.objectContaining({ id: q.id })]);
+    expect((await t.call("POST", `/questions/${q.id}/answer`, { optionKey: "a" })).status).toBe(200);
+  });
+
+  it("does not block Mark done with an open finding of its review round", async () => {
+    const t = await setup();
+    const reviewer = await runIn(t.client, "running");
+    const review = (await t.call("POST", "/reviews", reviewInput(reviewer.id))).body;
+    expect((await t.call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).status).toBe(201);
+    await t.client.runs.stop(reviewer.id);
+    const done = await t.call("POST", `/watches/${reviewer.watchId}/done`);
+    expect(done.status).toBe(200);
+    expect(done.body.doneAt).toEqual(expect.any(String));
   });
 });

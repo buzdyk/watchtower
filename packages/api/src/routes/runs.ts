@@ -418,9 +418,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       const input = await readBody(c, UpdateRun);
       const run = await db.write(async (tx): Promise<Run> => {
         const run = await requireRun(tx, c.req.param("id"));
-        // A change of status of a stopped run gets 409 before the runner check: a late end of the turn that the
-        // user stopped does not overwrite the stop. A write with no status, for example of sdkSessionId, goes on.
-        if (input.status) requireNotStopped(run);
+        // A change of status or error of a stopped run gets 409 before the runner check: a late end of the turn
+        // that the user stopped does not overwrite the stop. A write with neither, for example of sdkSessionId,
+        // goes on.
+        if (input.status || input.error !== undefined) requireNotStopped(run);
         if (input.status && turnEnds.has(input.status)) requireTurnRunner(run, input.runner);
         const { wakeupId, runner = null } = input;
         // The change to running with a wakeup is the lock of the turn of that wakeup: a runner that read the
@@ -538,10 +539,11 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       });
       return c.json(row satisfies Run);
     })
-    // The user stops the run. In one write: the run fails with STOPPED_BY_USER and gets stoppedAt, each pending
-    // wakeup of the run that starts a turn gets an ack, and the runner gets a run-stopped wakeup. A chat-reply
-    // gets delivered false, so its message waits for a later run of the watch. stoppedAt is the lock: no later
-    // change of status, heartbeat or wakeup makes the run active again. An ops run is the supervisor's: no stop.
+    // The user stops the run. stoppedAt is the lock: no later change of status, heartbeat or wakeup makes the run
+    // active again. Each wakeup that the stop acks gets delivered false: no agent got it. A chat-reply message
+    // goes to a later run of the watch. An ops run is the supervisor's: no stop. While a publish of the draft of the
+    // run waits for the runner (a scoping-complete wakeup of the run), the stop gets 409: an ack of that wakeup
+    // would end the publish while the runner does its steps.
     .post("/:id/stop", async (c) => {
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
@@ -549,6 +551,14 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         if (!stoppable.has(run.status)) {
           throw conflict(`only a running, waiting or interrupted run can be stopped; the run is ${run.status}`);
         }
+        const publish = await first(
+          tx
+            .select({ id: wakeups.id })
+            .from(wakeups)
+            .where(and(eq(wakeups.runId, run.id), eq(wakeups.reason, "scoping-complete"), isNull(wakeups.ackedAt)))
+            .limit(1),
+        );
+        if (publish) throw conflict("a publish of the draft waits for the runner");
         const at = now();
         const [row] = await tx
           .update(runs)
@@ -557,7 +567,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           .returning(fields(runs));
         const acked = await tx
           .update(wakeups)
-          .set({ ackedAt: at, delivered: sql`${wakeups.reason} <> 'chat-reply'` })
+          .set({ ackedAt: at, delivered: false })
           .where(and(eq(wakeups.runId, run.id), isNull(wakeups.ackedAt), notInArray(wakeups.reason, keptOnStop)))
           .returning(fields(wakeups));
         for (const wakeup of acked) if (wakeup.reason === "chat-reply") await giveBackMessage(tx, wakeup, wakeup.refId);

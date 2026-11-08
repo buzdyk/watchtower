@@ -51,7 +51,14 @@ function toMessage(row: Row<typeof messages>): Message {
 export function latestRun(store: Reader, watchId: string) {
   return first(
     store
-      .select({ id: runs.id, status: runs.status, sdkSessionId: runs.sdkSessionId, worktree: runs.worktree, kind: runs.kind })
+      .select({
+        id: runs.id,
+        status: runs.status,
+        sdkSessionId: runs.sdkSessionId,
+        worktree: runs.worktree,
+        kind: runs.kind,
+        stoppedAt: runs.stoppedAt,
+      })
       .from(runs)
       .where(eq(runs.watchId, watchId))
       .orderBy(desc(runs.createdAt), desc(runs.seq))
@@ -117,11 +124,12 @@ function unwokenMessages(store: Reader, watchId: string) {
     .orderBy(asc(messages.createdAt), asc(messages.seq));
 }
 
-// True when the latest run of the watch is done or failed and has no Agent SDK session ID: no agent
-// reads a user message now.
+// True when the latest run of the watch is done or failed and has no Agent SDK session ID, or the user stopped
+// it: no agent reads a user message now.
 export async function latestRunUnstarted(store: Reader, watchId: string): Promise<boolean> {
   const latest = await latestRun(store, watchId);
-  return latest !== undefined && (latest.status === "done" || latest.status === "failed") && !latest.sdkSessionId;
+  if (!latest) return false;
+  return latest.stoppedAt !== null || ((latest.status === "done" || latest.status === "failed") && !latest.sdkSessionId);
 }
 
 // True while a user message waits for the agent: a chat-reply wakeup has no ack, or a message has no

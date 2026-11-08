@@ -13,7 +13,27 @@ pnpm dev:runner run WT-12 --prompt "..."  # start a watch with a scoping run; th
 
 ## Detach and pid
 
-The runner of make runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the runs that are running. The command prints them. It claims at most `MAX_RUNS` runs at a time, 5 by default. For a worktree and a run of the runner, see [worktrees.md](worktrees.md).
+The runner of make runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the runs that are running. The command prints them. For the limit of the agent turns at a time, see [The limit of the turns](#the-limit-of-the-turns). For a worktree and a run of the runner, see [worktrees.md](worktrees.md).
+
+## The limit of the turns
+
+The runner has at most `max_runs` agent turns at a time. A claimed run takes a slot from its claim to its end. A resume turn takes a slot from the start of the resume to its end, also the resume of an interrupted run after a restart. A publish, a send of replies and a filing start no agent turn and take no slot.
+
+Each tick polls the wakeups before it claims. The poll resumes the runner-restarted and usage-limit wakeups first, then the other wakeups, up to the limit. The claim takes only the slots that stay free. A wakeup with no free slot stays pending, the runner logs it once, and a later poll tries it again.
+
+A slot can free while the poll or the claim waits for the api. When the poll leaves a wakeup for lack of a slot, it resumes no later wakeup in that poll, and the claim after it claims no run. The next poll gives the free slot to the wakeup that waits. Thus the restart and usage-limit wakeups stay first, and a queued run waits for the wakeups. When a claimed run ends, or a resume turn ends with no error, and a wakeup waits for a slot, `serve` starts a tick at once.
+
+A resume can end with no turn or with an error and leave its wakeup pending: the runner cannot read the run, the resume fails, or the run is blocked and the stream of the changes is down. A retry of a blocked wakeup that ends with no turn for another cause also gets this skip. Such an end starts no tick. The next poll skips the wakeup, and so does each poll less than 30 s after the end: the time of the fallback poll of `serve`. Thus the later wakeups and the claim get the slot. A poll that skips a wakeup also skips the later wakeups of its run, so a restart or usage-limit wakeup stays first.
+
+A resume that ends at the block of its wakeup, with a live stream, gets no skip. The wakeup waits for a change of the runs, as that change can end the block. Each heartbeat of a running run is a change of the runs. The end of the resume of the blocked wakeup starts a tick at once. In that tick the wakeup waits for the next change, and the later wakeups and the claim get the slot that the resume held.
+
+The limit comes from, in this order:
+
+- `MAX_RUNS=N` on the command line of make or in the env of make, which passes `--max-runs N` to `serve`.
+- `max_runs: N` in `watchtower.yaml`. `make runner` with no `MAX_RUNS` passes no flag, so the file keeps the limit across restarts. The runner action of the Ops page runs `make runner` in the env of the supervisor: a `MAX_RUNS` in that env passes the flag at each restart.
+- The default, 5.
+
+A `max_runs` that is not a whole number of 1 or more stops the start: `watchtower.yaml: max_runs must be a whole number of 1 or more.` The start log has one line `max_runs: N (<source>)`.
 
 ## The stop
 
@@ -34,7 +54,15 @@ A runner that does not reach the api cannot renew. The turns of its runs go on u
 
 The claim, the change to running, the end of a turn and its interrupt carry the runner of the lease (`runner`). The put back of a run after a stop before its turn also carries it. The supervisor sends its own ID in the same calls. The api keeps the runner of the turn of each run: the claim and a change to running set it, a change to `queued` clears it, and the end of a turn keeps it. An interrupt, or a change to `waiting`, `done` or `failed`, that carries another runner gets 409 `the turn of the run is of another runner`, and the run does not change. Such a change of an interrupted run also gets this 409 when it carries a runner: the heartbeat check interrupted the turn, and the `runner-restarted` wakeup stays pending. Thus a late end of a turn that a runner aborted does not write over the turn of the runner that resumed the run, or over the end of that turn. The runner logs the 409. The heartbeat check, the user and the other callers send no runner, and the api does not check them.
 
-The user can stop a running, waiting or interrupted run that is not an ops run (`POST /runs/:id/stop`). In one write, the api fails the run with `Stopped by the user.`, sets `stoppedAt`, acks each pending wakeup of the run except `file-extraction` and `send-replies`, and adds one `run-stopped` wakeup. A `chat-reply` gets `delivered: false`, so its message waits for the next run of the watch. `stoppedAt` is a lock: a change of status, a heartbeat or a publish of the draft of the run gets 409 `the run is stopped`, also with the runner of the turn. A stopped run gets no wakeup that starts a turn.
+The user can stop a running, waiting or interrupted run that is not an ops run (`POST /runs/:id/stop`). In one write, the api fails the run with `Stopped by the user.`, sets `stoppedAt`, acks each pending wakeup of the run except `file-extraction` and `send-replies`, and adds one `run-stopped` wakeup. Each wakeup that the stop acks gets `delivered: false`, because no agent got it: the message of a `chat-reply` goes to a later run of the watch. While a publish of the draft of the run waits for the runner (a pending `scoping-complete` wakeup of the run), the stop gets 409 `a publish of the draft waits for the runner`, and the run does not change. `stoppedAt` is a lock: these writes get 409 `the run is stopped`, also with the runner of the turn:
+
+- a PATCH of the run with a status or an error
+- a heartbeat
+- a publish of the draft of the run
+- a question of the run
+- a finding of a review whose reviewer run is the stopped run
+
+A stopped run gets no wakeup that starts a turn. An answer to an open question of a stopped run is stored, and resumes no run. Thus the open question of a stopped run does not block Mark done of the watch. An open finding of a review whose reviewer run is stopped does not block Mark done, because no verdict comes from that run.
 
 The runner ends the work on a stopped run, and only on that run (WT-698). The env of each agent session has the marker `WATCHTOWER_RUN_ID=<run id>`, and each process that the agent starts inherits it, also after `setsid` or `nohup`. The poll handles a `run-stopped` wakeup before the other wakeups of its run, also during a usage-limit pause or a disk hold. The runner aborts the setup or the turn of the run with `Stopped by the user.`, then kills each process whose `/proc/<pid>/environ` has the marker of the run: SIGKILL, then a scan again, at most 20 scans 100 ms apart. When the setup or the turn ends, it kills again. The abort does not stop a setup step that runs, such as `make worktree`, `git fetch` or the check of the live worktree: the step goes on until it ends, and the kill does not reach its processes, because they do not have the marker. The end of the turn and the setup write no status and no interrupt, also when the stop comes after the query ended, and the end of the turn does not move the issue to In Review. A change to running of a resume that gets 409 `the run is stopped` acks the wakeups of its batch, and no turn starts. A heartbeat that gets this 409 stops the run as the wakeup does, and a later poll acks the wakeup. When processes of the run are left after the scans, `.data/runner.log` gives their pids, and the wakeup stays pending for the next poll. Else the runner acks it and logs the count of the killed processes. The scan does not find a process that clears its env (`env -i`, `sudo`), or a process that is not dumpable, such as `ssh-agent` or `gpg-agent`: the same uid cannot read its environ. The kill does not stop the stack of the worktree: the sweep of the stacks stops it.
 
@@ -109,6 +137,10 @@ The supervisor does the same for the ops runs. It skips the wakeups of an ops ru
 
 The check of the queue skips a queued run that the runner cannot read: the runner cannot read its hold. The order of a dev run reads the other runs of the issue and of its blockers. An unreadable run counts there as a dev run when its raw kind is `implementation` or missing and its raw branch is a string. The order then uses its raw branch and base. An unreadable run also counts as an active dev run of a blocker when its raw kind is `implementation` or missing and its raw status is `queued`, `running`, `waiting` or `interrupted`.
 
+## A resume on a closed issue
+
+The claim reads the live issue in Linear only before the first turn. A scoping run on an issue and a dev run read it again before each resume turn. When the issue is closed (Done, Canceled, or an issue with a close time), the runner starts no turn. A chat message gets a note in the chat, and the run keeps its status and its error. Any other wakeup fails the run with the error `<key> is <status>. A <kind> run needs an open issue.` While the run is running, the wakeup stays pending, and the runner reads the issue again when the run stops. When the read of Linear fails, the wakeup stays pending, and a later poll tries it again. `.data/runner.log` logs the failed read once for each wakeup.
+
 ## The usage-limit pause
 
 When a turn stops at a Claude usage limit, the run is interrupted with a usage-limit wakeup. The wakeup is due at the reset: the `resetsAt` of the Agent SDK, or 15 minutes from now when the SDK gives none or one less than 1 minute ahead. Until then, the runner claims no run and resumes no run. A publish and the filing of an extraction go on. A restart of the runner keeps the pause, because the runner reads it from the pending wakeups. The Dashboard shows the reset time.
@@ -175,6 +207,7 @@ With either setting, a queued dev run is held while an open blocker in its team 
 | `handoff_after_dev` | `auto`, or `manual`: the user starts the handoff run from the watch page | `auto` |
 | `dev_after_scoping` | `auto`: the publish of a scoping run queues the dev runs ([ADR 0020](adrs/0020-the-publish-queues-the-dev-runs.md)), or `manual`: the user starts each dev run | `manual` |
 | `auto_merge` | `never`, or `rules`: the runner merges a PR when the merge rule gives `merge` ([ADR 0021](adrs/0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)). With either value, the merge check stores the verdict on the watch. | `never` |
+| `max_runs` | the most agent turns of the runner at a time: the claimed runs and the resume turns. A whole number of 1 or more. The `--max-runs` flag of `serve` goes over it: see [The limit of the turns](#the-limit-of-the-turns). | `5` |
 | `merge_hold_paths` | the globs of the paths that hold a PR from a merge by the runner. A glob is a path from the root of `WATCHTOWER_REPO`, with `**`, `*` and `?` only. A list in the file replaces the default list. The defaults are paths of the watchtower repo: for another `WATCHTOWER_REPO`, set `merge_hold_paths`. | `docs/adrs/**`, `.github/**`, `.devcontainer/**`, `watchtower.yaml`, `packages/api/migrations/**`, `packages/contract/src/merge.ts`, `packages/runner/src/gate.ts`, `packages/runner/src/config.ts`, `packages/runner/src/merge-check.ts`, `packages/runner/src/publish-check.ts`, `packages/runner/src/test-tools.ts`, `packages/runner/src/pr-url.ts`, `packages/runner/src/search.ts` |
 
 With no file, each key has its default.

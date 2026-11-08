@@ -1141,6 +1141,30 @@ button.link-button:disabled {
   color: var(--muted);
 }
 
+/* The command that resumes the run in a terminal. A long path wraps. */
+.run-resume-command {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  margin: var(--space-2) 0 0;
+}
+
+.run-resume-command code {
+  overflow-wrap: anywhere;
+}
+
+/* A long command does not make the copy button narrow, so its label stays on one line. */
+.run-resume-command button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.run-resume-field {
+  width: 100%;
+  margin: var(--space-2) 0 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
 .search-sources,
 .search-fetched {
   overflow-wrap: anywhere;

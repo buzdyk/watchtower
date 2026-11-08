@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, ApiTimeoutError, type Client, type InProgressWatch, LEASE_TTL_MS, RUN_TURN_OF_OTHER_RUNNER } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, type Client, type InProgressWatch, LEASE_TTL_MS, Run, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError } from "@watchtower/contract";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import { createRunner, LEASE_LAPSED, LEASE_RENEW_MS, serveUntilStop } from "../src/runner.ts";
-import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, MAIN_SHA, release, result, run, settled, type Script, wakeup } from "./fakes.ts";
+import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, MAIN_SHA, release, result, run, settled, type Script, wakeup } from "./fakes.ts";
 
 const A = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
 const B = { runner: "5d1f7c7e-8b0e-4f6e-b3a4-2d8f6a9c4b02", pid: 202 };
@@ -28,9 +28,10 @@ function runnerOn(
   const logs: string[] = [];
   const linear = fakeLinear();
   const github = fakeGitHub();
+  const fq = fakeQuery(script);
   const runner = createRunner({
     client,
-    query: fakeQuery(script).query,
+    query: fq.query,
     linear,
     github,
     worktrees: fakeWorktrees(),
@@ -40,7 +41,7 @@ function runnerOn(
     ...(publishCwd && { publishCwd }),
     log: (line) => logs.push(line),
   });
-  return { runner, logs, linear, github };
+  return { runner, logs, linear, github, calls: fq.calls };
 }
 
 // A stream of GET /events that the test drives. It ends only when its signal aborts.
@@ -80,6 +81,134 @@ function expectTakeBeforeEachPoll(fake: ReturnType<typeof fakeClient>["fake"]) {
 
 const leaseCalls = (fake: ReturnType<typeof fakeClient>["fake"], who: { runner: string }) =>
   fake.runner.lease.mock.calls.filter(([input]) => input.runner === who.runner).length;
+
+// The wakeups that a poll after the stop must not work on: a resume, a publish, a send of replies and a filing.
+const workWakeups = [
+  wakeup({ id: "w-answer", reason: "question-answered", runId: "run1", refId: "q1" }),
+  wakeup({ id: "w-publish", reason: "scoping-complete", runId: "run2", refId: "WT-1" }),
+  wakeup({ id: "w-replies", reason: "send-replies", runId: "run3", refId: "rr1" }),
+  wakeup({ id: "w-file", reason: "file-extraction", runId: "run4", refId: "x1" }),
+];
+
+describe("a poll call that hangs at the stop", () => {
+  // The calls that the work of a wakeup starts with.
+  const started = (fake: ReturnType<typeof fakeClient>["fake"], a: ReturnType<typeof runnerOn>) =>
+    a.calls.length +
+    fake.runs.get.mock.calls.length +
+    fake.drafts.get.mock.calls.length +
+    fake.extractions.get.mock.calls.length +
+    fake.wakeups.ack.mock.calls.length;
+
+  it.each([
+    ["wakeups.pending", (fake: ReturnType<typeof fakeClient>["fake"], hang: Promise<unknown>) =>
+      fake.wakeups.pending.mockImplementationOnce(() => hang.then(() => [...workWakeups]))],
+    ["runs.listReadable", (fake: ReturnType<typeof fakeClient>["fake"], hang: Promise<unknown>) => {
+      fake.wakeups.pending.mockResolvedValue([...workWakeups]);
+      return fake.runs.listReadable.mockImplementationOnce(() => hang.then(() => ({ runs: [], unreadable: [] })));
+    }],
+  ])("exits 0 and releases the lease when %s does not answer, and the poll starts no work when it ends later", async (_call, hangOn) => {
+    const { fake, client, lease } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    const hung = hangOn(fake, gate.promise);
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(() => expect(hung).toHaveBeenCalled());
+    await settled();
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    expect(fake.runner.release.mock.calls).toEqual([[{ runner: A.runner }, expect.anything()]]);
+    expect(lease.holder).toBeNull();
+    // The signal cut the poll: no claim after it.
+    expect(fake.runs.claim).not.toHaveBeenCalled();
+
+    // The call answers after the stop. The poll starts no turn, publish, send of replies, filing or ack.
+    gate.resolve();
+    await settled();
+    expect(started(fake, a)).toBe(0);
+    expect(a.linear.createIssue).not.toHaveBeenCalled();
+  });
+
+  it("interrupts no stale run when runs.listReadable answers after the stop", async () => {
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    // Another runner can hold the lease after the stop and run a turn of this run.
+    const stale = run({ id: "run-stale", status: "running", lastHeartbeatAt: new Date(Date.now() - 3_600_000).toISOString() });
+    const hung = fake.runs.listReadable.mockImplementationOnce(() => gate.promise.then(() => ({ runs: [stale], unreadable: [] })));
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(() => expect(hung).toHaveBeenCalled());
+    await settled();
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    gate.resolve();
+    await settled();
+    expect(fake.runs.interrupt).not.toHaveBeenCalled();
+  });
+
+  it("reads no run of runs.listReadable that answers after the stop", async () => {
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    const raw = { id: "run-new", kind: "deploy" };
+    const unreadable = [new UnreadableRunError("run-new", raw, Run.safeParse(raw).error!)];
+    const hung = fake.runs.listReadable.mockImplementationOnce(() => gate.promise.then(() => ({ runs: [], unreadable })));
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(() => expect(hung).toHaveBeenCalled());
+    await settled();
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    gate.resolve();
+    await settled();
+    expect(a.logs.filter((line) => line.startsWith("heartbeat check"))).toEqual([]);
+  });
+
+  it("interrupts no second stale run when the interrupt of the first answers after the stop", async () => {
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    const beat = new Date(Date.now() - 3_600_000).toISOString();
+    const stale = [run({ id: "run-stale1", status: "running", lastHeartbeatAt: beat }), run({ id: "run-stale2", status: "running", lastHeartbeatAt: beat })];
+    fake.runs.listReadable.mockResolvedValueOnce({ runs: stale, unreadable: [] });
+    const hung = fake.runs.interrupt.mockImplementationOnce((id: string, reason: string) =>
+      gate.promise.then(() => run({ id, status: "interrupted", error: reason })),
+    );
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(() => expect(hung).toHaveBeenCalled());
+    await settled();
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    gate.resolve();
+    await settled();
+    expect(fake.runs.interrupt.mock.calls.map(([id]) => id)).toEqual(["run-stale1"]);
+  });
+
+  it("starts no work when the poll ends after the signal and before stop()", async () => {
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    const hung = fake.wakeups.pending.mockImplementationOnce(() => gate.promise.then(() => [...workWakeups]));
+    const stop = new AbortController();
+    const serving = a.runner.serve(stop.signal);
+    await vi.waitFor(() => expect(hung).toHaveBeenCalled());
+    stop.abort();
+    expect(await serving).toBe("stopped");
+
+    // serve ended, and stop() did not come yet.
+    gate.resolve();
+    await settled();
+    expect(started(fake, a)).toBe(0);
+    await a.runner.stop();
+    expect(started(fake, a)).toBe(0);
+  });
+});
 
 describe("the runner lease", () => {
   afterEach(() => {
@@ -684,6 +813,33 @@ describe("the runner lease", () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(s.fake.runs.update).not.toHaveBeenCalledWith("run2", expect.objectContaining({ status: "running" }));
       expect(s.fake.runs.interrupt).not.toHaveBeenCalledWith("run2", expect.anything(), expect.anything());
+      expect(s.fake.wakeups.ack).not.toHaveBeenCalledWith("wr2", expect.anything());
+      expect(s.fake.wakeups.ack).not.toHaveBeenCalledWith("wr2");
+      await s.end();
+    });
+
+    // The read of the live issue of the run ends after the deadline, and the issue is closed (WT-674). The runner
+    // does not hold the lease, so it does not fail the run and does not ack the wakeup.
+    it("refuses no run in a poll whose read of the issue the deadline passes", async () => {
+      const s = await servingTurn();
+      const cut = wakeup({ id: "wr2", runId: "run2", reason: "runner-restarted", refId: "run2" });
+      s.fake.wakeups.pending.mockResolvedValue([cut]);
+      s.fake.runs.get.mockImplementation(async (id: string) => run({ id, issue: "WT-13", status: "interrupted", sdkSessionId: "sdk-2" }));
+      const gate = deferred();
+      s.a.linear.getIssue.mockImplementation(async (key: string) => {
+        if (key === "WT-13") await gate.promise;
+        return issue({ key, status: "Done", closedAt: "2026-11-01T09:00:00.000Z" });
+      });
+      // The next work reads the wakeup, and the read of WT-13 waits.
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(s.a.linear.getIssue).toHaveBeenCalledWith("WT-13");
+      s.down(true);
+      await vi.advanceTimersByTimeAsync(s.heldAt.at(-1)! + LEASE_TTL_MS - Date.now());
+      expect(s.aborted()).toBe(1);
+
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(s.fake.runs.update).not.toHaveBeenCalledWith("run2", expect.anything());
       expect(s.fake.wakeups.ack).not.toHaveBeenCalledWith("wr2", expect.anything());
       expect(s.fake.wakeups.ack).not.toHaveBeenCalledWith("wr2");
       await s.end();

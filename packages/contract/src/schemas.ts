@@ -773,6 +773,10 @@ export const Run = z.object({
   chatBefore: ChatBefore.nullable(),
   // The Agent SDK session ID. Known after the first message of the agent.
   sdkSessionId: z.string().nullable(),
+  // The directory that the session of the run runs in: the worktree, or the primary checkout of the
+  // runner for a run with no worktree (scoping, check, chat). The runner sets it at the start of each
+  // turn, with the sdkSessionId. Null before the first turn.
+  cwd: z.string().min(1).nullable(),
   // Null until the runner starts the agent.
   lastHeartbeatAt: Timestamp.nullable(),
   createdAt: Timestamp,
@@ -893,8 +897,8 @@ export const WatchWithRuns = Watch.extend({
   // give it to the agent yet. A disputed verdict on an answer of the run also counts as an answer. Mark done waits
   // for the run to read the answer, except in a chat.
   answerWaits: z.boolean(),
-  // True when the latest run ended before its agent started: it has no Agent SDK session ID. No agent
-  // reads a new message now. The next run reads it when its agent has a session.
+  // True when the latest run ended before its agent started (it has no Agent SDK session ID), or the user
+  // stopped it. No agent reads a new message now. The next run reads it when its agent has a session.
   latestRunUnstarted: z.boolean(),
   // The waiting scoping run that waits only for the publish of its draft, for example a run whose agent saved no
   // spec. It does not block Mark done, and Mark done ends it done. Null when the watch has no such run.
@@ -942,6 +946,7 @@ export const UpdateRun = z
     base: z.string().min(1).nullable(),
     error: z.string().nullable(),
     sdkSessionId: z.string().nullable(),
+    cwd: z.string().min(1).nullable(),
     // Only with the change to running. A change to running without it sets it null.
     chatBefore: ChatBefore.nullable(),
     // The runner sets it on a held run and clears it when the run is not held. A change to a status other
@@ -993,8 +998,9 @@ export const WAKEUP_NOT_PENDING = "the wakeup is not pending";
 // of the turn of the run, and of such a change of an interrupted run. The turn of the caller ended, for example
 // when it lost the api, and another runner resumed the run.
 export const RUN_TURN_OF_OTHER_RUNNER = "the turn of the run is of another runner";
-// The error of the 409 of a write that can make a stopped run active again: a change of status, a heartbeat, or a
-// publish of the draft of the run.
+// The error of the 409 of a write that can make a stopped run active again or change its stop: a PATCH with a
+// status or an error, a heartbeat, a publish of the draft of the run, a question of the run, or a finding of a
+// review of the run.
 export const RUN_IS_STOPPED = "the run is stopped";
 // The error of a run that the user stopped.
 export const STOPPED_BY_USER = "Stopped by the user.";
@@ -1468,7 +1474,7 @@ export const PendingExtractionHint = z.object({
   // out of each message, then cuts the dialog with extractionDialog.
   dialog: z.array(DialogMessage),
   // The worktree of the latest run of the watch. The runner reads the branch files from it. Null when the latest
-  // run has no worktree or is an answer run: Fix here refuses an answer run.
+  // run has no worktree, is an answer run or is stopped: Fix here refuses them.
   worktree: z.string().nullable(),
 });
 

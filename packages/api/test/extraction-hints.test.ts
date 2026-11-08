@@ -62,6 +62,13 @@ describe("extraction hints", () => {
     expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([{ worktree: null }]);
   });
 
+  it("gives no worktree when the latest run is stopped, as Fix here refuses it", async () => {
+    const { client, run } = await recorded();
+    await client.runs.update(run.id, { worktree: "/wt/WT-1", status: "waiting" });
+    await client.runs.stop(run.id);
+    expect(await client.extractions.pendingHints(EXTRACTION_QUESTION)).toMatchObject([{ worktree: null }]);
+  });
+
   it("lists no extraction while its watch names an issue that the store does not have, and lists it when the issue comes in", async () => {
     const { client } = await setup();
     const run = await agentRun(client, "WT-999");

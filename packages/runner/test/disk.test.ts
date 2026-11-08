@@ -551,6 +551,17 @@ describe("the disks of the runner", () => {
     expect(logs).toEqual(["disk: Error: boom"]);
   });
 
+  it("holds nothing when the check of the disks that the port gave throws", async () => {
+    // A port that breaks its type: the check after the read throws on it.
+    const { fake, runner, logs } = setup(async () => null as unknown as DiskSpace[]);
+    await runner.claim();
+    await runner.stop();
+    expect(fake.runs.claim).toHaveBeenCalled();
+    expect(fake.disk.report).not.toHaveBeenCalled();
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/^disk: TypeError: /);
+  });
+
   it("resumes no run on a wakeup while a disk is low, and keeps the wakeup", async () => {
     const { fake, runner, calls } = setup(full);
     fake.wakeups.pending.mockResolvedValue([

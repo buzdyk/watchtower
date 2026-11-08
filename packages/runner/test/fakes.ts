@@ -169,6 +169,7 @@ export function run(over: Partial<Run> = {}): Run {
     error: null,
     chatBefore: null,
     sdkSessionId: null,
+    cwd: null,
     lastHeartbeatAt: null,
     createdAt: now,
     updatedAt: now,

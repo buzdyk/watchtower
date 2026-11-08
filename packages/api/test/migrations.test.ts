@@ -1032,4 +1032,51 @@ describe("migrations", { timeout: 60_000 }, () => {
       { id: "running", prs_error: null },
     ]);
   });
+
+  // A run from before the cwd column ran in its worktree. A run with no worktree ran in the checkout of the runner,
+  // which the store does not know, so its cwd stays null.
+  it("give cwd the worktree of each old run that has a session and a worktree, and null to the others", async () => {
+    const db = emptyDb();
+    const before = migrationsUpTo("20261108015029_search_injection");
+    await migrate(db, before, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w', 'WT-1', ${at})`);
+    const addRun = (id: string, worktree: string | null, session: string | null) =>
+      db.execute(
+        sql`INSERT INTO runs (id, watch_id, issue, kind, prompt, status, worktree, sdk_session_id, created_at, updated_at) VALUES (${id}, 'w', 'WT-1', 'implementation', '', 'done', ${worktree}, ${session}, ${at}, ${at})`,
+      );
+    await addRun("both", "/repo/.worktrees/wt-1", "sdk-1");
+    await addRun("no-session", "/repo/.worktrees/wt-1", null);
+    await addRun("no-worktree", null, "sdk-2");
+    await migrate(db, migrationsFolder, silent);
+    expect(await rows(db, sql`SELECT id, cwd FROM runs ORDER BY id`)).toEqual([
+      { id: "both", cwd: "/repo/.worktrees/wt-1" },
+      { id: "no-session", cwd: null },
+      { id: "no-worktree", cwd: null },
+    ]);
+  });
+
+  it("give each old run a null stopped_at", async () => {
+    const db = emptyDb();
+    const before = migrationsUpTo("20261108033258_run_cwd");
+    await migrate(db, before, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    // One watch for each run: a watch has one active run at most.
+    for (const status of ["done", "failed", "interrupted", "queued", "running", "waiting"]) {
+      await db.execute(sql`INSERT INTO watches (id, created_at) VALUES (${status}, ${at})`);
+      await db.execute(
+        sql`INSERT INTO runs (id, watch_id, kind, prompt, status, created_at, updated_at) VALUES (${status}, ${status}, 'implementation', '', ${status}, ${at}, ${at})`,
+      );
+    }
+    await migrate(db, migrationsFolder, silent);
+    const after = await rows<{ id: string; stopped_at: string | null }>(db, sql`SELECT id, stopped_at FROM runs ORDER BY id`);
+    expect(after).toEqual(
+      ["done", "failed", "interrupted", "queued", "running", "waiting"].map((id) => ({ id, stopped_at: null })),
+    );
+    const [column] = await rows<{ is_nullable: string; column_default: string | null }>(
+      db,
+      sql`SELECT is_nullable, column_default FROM information_schema.columns WHERE table_name = 'runs' AND column_name = 'stopped_at'`,
+    );
+    expect(column).toEqual({ is_nullable: "YES", column_default: null });
+  });
 });
