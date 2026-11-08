@@ -578,10 +578,19 @@ module base_machine {
     createRunOf(r, kind)
   }
 
-  // The claim starts the turn, and the agent gets a session.
-  action claim(r: int): bool = all {
-    w.runs.get(r).status == Queued,
-    w' = setRun(w, r, x => { ...x, status: Running, inTurn: true, session: true }).tick(),
+  // The claim starts the turn, and the agent gets a session. The first session of the latest run of the watch wakes
+  // a message that waits (wakeForWaitingMessages in packages/api/src/routes/runs.ts): the run gets a chat-reply
+  // wakeup, and the message does not wait.
+  action claim(r: int): bool = {
+    val watch = runWatch.get(r)
+    val y = setRun(w, r, x => { ...x, status: Running, inTurn: true, session: true })
+    all {
+      w.runs.get(r).status == Queued,
+      w' = (if (w.msgWaits.get(watch) and latestRunOf(w, watch) == r)
+        { ...y, msgWaits: y.msgWaits.set(watch, false),
+          wakeups: y.wakeups.union(Set({ id: w.clock, reason: ChatReply, runId: r, ref: 0, acked: false, delivered: true, given: 0 })) }
+        else y).tick(),
+    }
   }
 
   action endTurn(r: int, s: RunStatus): bool = all {
@@ -688,6 +697,19 @@ module base_machine {
         latestRunOf(w, 2) == 7,
         w.wakeups.exists(k => k.runId == 7 and k.reason == ChatReply and not(k.acked)),
         w.wakeups.forall(k => k.runId == 6 implies (k.acked and not(k.delivered))),
+        not(w.msgWaits.get(2)),
+        inv,
+      })
+
+  // Witness: a message that waits after a stop wakes the next run of the watch at its claim.
+  run claimWakesWaitingMessageTest =
+    init
+      .then(createRunOf(6, Implementation)).then(claim(6)).then(wake(6, ChatReply))
+      .then(stop(6))
+      .expect(w.msgWaits.get(2))
+      .then(createRunOf(7, Implementation)).then(claim(7))
+      .expect(and {
+        w.wakeups.exists(k => k.runId == 7 and k.reason == ChatReply and not(k.acked)),
         not(w.msgWaits.get(2)),
         inv,
       })
