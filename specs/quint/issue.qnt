@@ -51,6 +51,8 @@
 //                 refused run (409) is dropped.
 //   endWaiting    the overseer ends a waiting run with no open question (PATCH /runs/:id), for example a
 //                 scoping run that closed its issue with no spec.
+//   stop          POST /runs/:id/stop (stopRun in base.qnt, WT-697). Scoping complete refuses the draft of a
+//                 stopped run (requireNotStopped in packages/api/src/routes/drafts.ts).
 //   sendMessage   POST /watches/:id/messages, addUserMessage() in packages/api/src/routes/messages.ts: a
 //                 chat-reply wakeup for the latest run when it has a session. Else the message waits, and
 //                 the session of the latest run wakes it (wakeForWaitingMessages).
@@ -253,7 +255,7 @@ module issue {
   def canComplete(i: int): bool = and {
     draftOpen(i),
     iss(i).publishing == 0,
-    // requireNotStopped: the runner publishes with the run of the draft. The stop is in process.qnt.
+    // requireNotStopped: the runner publishes with the run of the draft.
     not(w.runs.get(iss(i).draftRun).stopped),
     not(outdated(i)),
     iss(i).spec,
@@ -309,12 +311,13 @@ module issue {
     S1::w' = { ...w, watchDone: w.watchDone.set(watch, false) }.tick(),
   }
 
-  // A user message. The latest run with a session gets a chat-reply wakeup, also for the messages that waited.
+  // A user message. The latest run with a session gets a chat-reply wakeup, also for the messages that waited. A
+  // stopped run gets no wakeup (addWakeup), and the message waits.
   action sendMessage(watch: int): bool = {
     val r = latestRun(watch)
     all {
       isOpen(watch),
-      if (r != 0 and w.runs.get(r).session)
+      if (r != 0 and w.runs.get(r).session and canWake(w, r))
         S1::w' = { ...w, msgWaits: w.msgWaits.set(watch, false),
           wakeups: w.wakeups.union(Set({ id: w.clock, reason: ChatReply, runId: r, ref: 0, acked: false, delivered: true, given: 0 })) }.tick()
       else S1::w' = { ...w, msgWaits: w.msgWaits.set(watch, true) }.tick(),
@@ -385,6 +388,8 @@ module issue {
   }
   action ackStart(r: int): bool = S1::ackStart(r)
   action endWaiting(r: int): bool = S1::endWaiting(r)
+  // POST /runs/:id/stop (base.qnt, WT-697).
+  action stop(r: int): bool = S1::stop(r)
 
   action saveSpec(r: int): bool = {
     val i = issueOf(r)
@@ -498,7 +503,7 @@ module issue {
       decide(d, i, a, watch, r), createWatch(i, kind, watch, r), startChat(r), linkIssue(watch, i),
       startRun(watch, r, kind), complete(i), markDone(watch), reopen(watch), sendMessage(watch),
       claim(r), ask(r, q, needsUser), answer(d, q), resume(r), ackStart(r), endWaiting(r),
-      saveSpec(r), endTurn(r, rs), resumeChat(r), ackChat(r), publish(i), queueDev(i, r, auto),
+      saveSpec(r), endTurn(r, rs), resumeChat(r), ackChat(r), publish(i), queueDev(i, r, auto), stop(r),
     }
   }
 
@@ -535,19 +540,21 @@ module issue {
   // A watch with an issue that is done has no message that waits for its agent.
   val doneWatchHasNoMessage = ISSUE_WATCHES.forall(watch => w.watchDone.get(watch) implies not(messageWaits(watch)))
 
-  // A message that Mark done of a chat gave back waits again, until a later message wakes it.
+  // A message that Mark done of a chat gave back waits again, until a later message wakes it. The stop also acks a
+  // message with delivered false: the model leaves out where that message goes (stopRun in base.qnt).
   val givenBackWaits = WATCHES.forall(watch => w.wakeups.forall(k => and {
-    k.reason == ChatReply, runWatch.get(k.runId) == watch, k.acked, not(k.delivered),
+    k.reason == ChatReply, runWatch.get(k.runId) == watch, k.acked, not(k.delivered), not(w.runs.get(k.runId).stopped),
     not(w.wakeups.exists(j => j.reason == ChatReply and runWatch.get(j.runId) == watch and j.id > k.id)),
   } implies w.msgWaits.get(watch)))
 
-  // Each answer has one wakeup. Only Mark done of a chat drops an answer: the chat can open again after it, so
-  // the rule of segment 1 does not ask for a done chat.
+  // Each answer has one wakeup, except an answer to a question of a stopped run. Only Mark done of a chat and the
+  // stop drop an answer: the chat can open again after it, so the rule of segment 1 does not ask for a done chat.
   val noLostAnswer = QUESTIONS.forall(q => {
     val question = w.questions.get(q)
+    val stopped = w.runs.get(question.runId).stopped
     question.status == Answered implies and {
-      S1::answerWakeups(q).size() == 1,
-      S1::answerWakeups(q).forall(k => (k.acked and not(k.delivered)) implies isChat(runWatch.get(k.runId))),
+      S1::answerWakeups(q).size() == 1 or (stopped and S1::answerWakeups(q).size() == 0),
+      S1::answerWakeups(q).forall(k => (k.acked and not(k.delivered)) implies (stopped or isChat(runWatch.get(k.runId)))),
     }
   })
 
@@ -874,4 +881,12 @@ module issue {
       .expect(and { inv, not(canCreateWatch(1, Scoping)) })
       .then(reopen(2))
       .expect(and { inv, not(canStartRun(2, Scoping)) })
+
+  // The user stops the scoping run that holds the draft: Scoping complete is refused (requireNotStopped).
+  run stopDraftTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1))
+      .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2)).then(saveSpec(2))
+      .then(stop(2))
+      .expect(and { inv, w.runs.get(2).stopped, draftOpen(1), iss(1).spec, not(canComplete(1)) })
 }
