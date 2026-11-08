@@ -26,12 +26,12 @@ The package is in the pnpm workspace, so `pnpm install` gets Quint with the lock
 checks run the specs. The first `quint run` downloads the Rust evaluator to `~/.quint`, so it needs
 network access once.
 
-`verify` needs Java 17 or later, and the devcontainer has no Java. Install it, then run `verify`. The
-first `quint verify` downloads Apalache. `verify` skips `process_map.qnt`: the flattener of quint 0.33.1 cannot
+`verify` needs Java 21 or later: quint 0.33.1 pins Apalache 0.62.4, which needs Java 21. The devcontainer has
+no Java. Install it, then run `verify`. The first `quint verify` downloads Apalache. `verify` skips `process_map.qnt`: the flattener of quint 0.33.1 cannot
 flatten its imports with an alias, and its main modules only wrap the machines of the other specs.
 
 ```sh
-sudo apt-get update && sudo apt-get install -y openjdk-17-jre-headless
+sudo apt-get update && sudo apt-get install -y openjdk-21-jre-headless
 ```
 
 ## Specs
