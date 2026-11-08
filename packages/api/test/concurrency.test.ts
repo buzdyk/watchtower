@@ -254,7 +254,7 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
   });
 
   // The CREATE TABLE of the new migration fails when it runs twice, so two migrators that both resolve applied it once.
-  it("makes a second migrator wait on the lock of the first, then skip the migration that the first applied", async () => {
+  it("applies a new migration once when two migrators wait on the same lock", async () => {
     const dir = mkdtempSync(join(tmpdir(), "watchtower-migrations-"));
     try {
       cpSync(migrationsFolder, dir, { recursive: true });
