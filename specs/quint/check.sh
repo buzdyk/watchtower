@@ -9,8 +9,8 @@ command -v quint >/dev/null || PATH="$PWD/node_modules/.bin:$PATH"
 
 # Each spec as <file>:<main module>[:<step>[:<steps>]]. A new segment adds its line. The step of the simulator and the
 # model checker is step when the line names none. The length of the traces of test is steps, else STEPS. verify
-# always uses STEPS: a length for the simulator can be too deep for the model checker. process.qnt names 100 steps:
-# with them, about one of 20 of its traces gets to a merge by the runner.
+# always uses STEPS: a length for the simulator can be too deep for the model checker. process.qnt names its length
+# (see its step).
 SPECS=(
   base.qnt:base_machine
   ask_resume.qnt:ask_resume
