@@ -9,12 +9,13 @@
 // does not count the 3 heartbeats of 30 s, or the 60 s of the lease. A stop that comes before the agent
 // starts. Chat messages. The claim backoff and the contract version.
 // Maps to the code (packages/runner/src/runner.ts unless named):
-//   takeLease       takeLease() and POST /runner/lease (packages/api/src/routes/runner.ts). A lease
-//                   that its holder does not renew ends: a down or unlinked holder does not renew. The
-//                   holder aborts its turns before the end (abortTurns), so a new holder needs a holder
-//                   with no turns.
-//   abortTurns      the abort deadline of serve(): a runner with no held renew for LEASE_TTL_MS aborts
-//                   its turns. Its link is down, so no write reaches the api.
+//   takeLease       takeLease() (packages/runner/src/lease.ts) and PUT /runner/lease
+//                   (packages/api/src/routes/runner.ts). A lease that its holder does not renew ends: a
+//                   down or unlinked holder does not renew. The holder aborts its turns before the end
+//                   (abortTurns), so a new holder needs a holder with no turns.
+//   abortTurns      the abort deadline (armLeaseDeadline and lapseLease, packages/runner/src/lease.ts): a
+//                   runner with no held renew for LEASE_TTL_MS aborts its turns through onLapse. Its link
+//                   is down, so no write reaches the api.
 //   claim, resume   claim() and resume(). A runner works only while it holds the lease. The
 //                   supervisor works only on ops runs, and the runner never does (ofClaimer).
 //   startTurn       the change to running, then onStart of resume(): the agent gets the batch, and
