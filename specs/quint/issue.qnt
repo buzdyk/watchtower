@@ -108,8 +108,7 @@ module issue {
     QUESTIONS.filter(q => w.questions.get(q).status == Open and issueOf(w.questions.get(q).runId) == i)
 
   // The latest run of the watch, 0 for none.
-  def latestRun(watch: int): int =
-    runsOf(watch).fold(0, (a, r) => if (runExists(w, r) and (a == 0 or w.runs.get(r).createdAt > w.runs.get(a).createdAt)) r else a)
+  def latestRun(watch: int): int = latestRunOf(w, watch)
 
   // The wakeups of r that wait for a turn.
   def turnWakeups(r: int): Set[Wakeup] =
@@ -550,10 +549,9 @@ module issue {
   // A watch with an issue that is done has no message that waits for its agent.
   val doneWatchHasNoMessage = ISSUE_WATCHES.forall(watch => w.watchDone.get(watch) implies not(messageWaits(watch)))
 
-  // A message that Mark done of a chat gave back waits again, until a later message wakes it. The stop also acks a
-  // message with delivered false: the model leaves out where that message goes (stopRun in base.qnt).
+  // A message that Mark done of a chat or the stop of its run gave back waits again, until a later message wakes it.
   val givenBackWaits = WATCHES.forall(watch => w.wakeups.forall(k => and {
-    k.reason == ChatReply, runWatch.get(k.runId) == watch, k.acked, not(k.delivered), not(w.runs.get(k.runId).stopped),
+    k.reason == ChatReply, runWatch.get(k.runId) == watch, k.acked, not(k.delivered),
     not(w.wakeups.exists(j => j.reason == ChatReply and runWatch.get(j.runId) == watch and j.id > k.id)),
   } implies w.msgWaits.get(watch)))
 
@@ -847,6 +845,17 @@ module issue {
       .expect(not(canMarkDone(2)))
       .then(resumeChat(2)).then(ackChat(2)).then(endTurn(2, Waiting)).then(endWaiting(2))
       .expect(and { inv, canMarkDone(2) })
+
+  // The stop of a run that has a chat-reply wakeup gives the message back (giveBackMessage). The run is the latest of
+  // its watch, so the message waits, and Mark done stays blocked.
+  run stopMessageWaitsTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1))
+      .then(decide(ByUser, 1, Scope, 2, 2))
+      .then(claim(2)).then(endTurn(2, Waiting)).then(sendMessage(2))
+      .expect(pending(w).size() == 1)
+      .then(stop(2))
+      .expect(and { inv, givenBackWaits, w.msgWaits.get(2), not(canMarkDone(2)) })
 
   // The user cancels the issue in Linear, and the sync did not run yet. The scope decision passes on the store, and
   // the claim reads Linear and fails the scoping run with no turn (WT-592).

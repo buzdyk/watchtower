@@ -424,13 +424,26 @@ module base {
   pure def setQuestion(w: World, q: int, f: Question => Question): World = { ...w, questions: w.questions.setBy(q, f) }
   pure def tick(w: World): World = { ...w, clock: w.clock + 1 }
 
+  // The latest run of the watch (latestRun in packages/api/src/routes/messages.ts), 0 for none.
+  pure def latestRunOf(w: World, watch: int): int =
+    runsOf(watch).fold(0, (a, r) => if (runExists(w, r) and (a == 0 or w.runs.get(r).createdAt > w.runs.get(a).createdAt)) r else a)
+
   // POST /runs/:id/stop, in one write: the run fails with stoppedAt, its turn ends, and each pending wakeup of the
   // run gets an ack with delivered false, because no agent got it. The model has only turn wakeups, so the stop
-  // acks each one. It leaves out the run-stopped wakeup of the runner, and the message of a chat-reply that goes
-  // to a later run of the watch.
+  // acks each one. It leaves out the run-stopped wakeup of the runner. The stop gives back the message of each
+  // chat-reply that it acks (giveBackMessage in packages/api/src/routes/messages.ts): the latest run of the watch
+  // gets a chat-reply wakeup when it is another run with a session that is not stopped, else the message waits.
   pure def stopRun(w: World, r: int): World = {
     val y = setRun(w, r, x => { ...x, status: Failed, inTurn: false, turnBy: 0, stopped: true })
-    { ...y, wakeups: y.wakeups.map(k => if (k.runId == r and not(k.acked)) { ...k, acked: true, delivered: false } else k) }
+    val back = y.wakeups.exists(k => k.runId == r and not(k.acked) and k.reason == ChatReply)
+    val z = { ...y, wakeups: y.wakeups.map(k => if (k.runId == r and not(k.acked)) { ...k, acked: true, delivered: false } else k) }
+    val watch = runWatch.get(r)
+    val latest = latestRunOf(z, watch)
+    if (not(back)) z
+    else if (latest != 0 and latest != r and z.runs.get(latest).session and canWake(z, latest))
+      { ...z, msgWaits: z.msgWaits.set(watch, false),
+        wakeups: z.wakeups.union(Set({ id: w.clock, reason: ChatReply, runId: latest, ref: 0, acked: false, delivered: true, given: 0 })) }
+    else { ...z, msgWaits: z.msgWaits.set(watch, true) }
   }
 
   // POST /runs/:id/interrupt from the process by. 409 (no change) when the run is not running, or when it

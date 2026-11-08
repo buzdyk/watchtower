@@ -77,8 +77,7 @@ module process {
   def openQuestionsOf(i: int): Set[int] = QUESTIONS.filter(q => w.questions.get(q).status == Open and issueOf(w.questions.get(q).runId) == i)
 
   // The latest run of the watch, 0 for none.
-  def latestRun(watch: int): int =
-    runsOf(watch).fold(0, (a, r) => if (runExists(w, r) and (a == 0 or at(r).createdAt > at(a).createdAt)) r else a)
+  def latestRun(watch: int): int = latestRunOf(w, watch)
 
   // --- Reads of the processes (segment 2) --------------------------------------------------------
 
@@ -1102,6 +1101,14 @@ module process {
       .expect(not(at(2).fromSighting))
       .then(claim(1, 2)).then(stop(2))
       .expect(and { inv, iss(1).cache == Backlog, not(canInsert(2, Implementation)), canInsert(2, Scoping) })
+
+  // The stop of a run that has a chat-reply wakeup gives the message back (giveBackMessage). The run is the latest of
+  // its watch, so the message waits, and Mark done stays blocked.
+  run stopMessageWaitsTest =
+    scoped
+      .then(claim(1, 6)).then(ask(6, 2, false)).then(endTurn(1, 6, Waiting, false))
+      .then(sendMessage(2)).then(stop(6))
+      .expect(and { inv, w.msgWaits.get(2), messageWaits(2), not(canMarkDone(2)) })
 
   // A closed issue: the claim of a dev run and the resume of a scoping run read Linear, and start no turn.
   run closedDevClaimTest =
