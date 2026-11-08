@@ -45,11 +45,16 @@ describe("createTurns", () => {
     expect(turns.isActive("run1")).toBe(true);
     expect(turns.activeTask("run1")).toBe(task);
     expect(turns.activeTask("run2")).toBe(second);
-    expect(turns.tasks()).toEqual([task, second]);
+    const both = turns.tasks();
+    expect(both).toHaveLength(2);
+    expect(both[0]).toBe(task);
+    expect(both[1]).toBe(second);
     gate.resolve();
     await expect(task).resolves.toBe("done");
     expect(turns.isActive("run1")).toBe(false);
-    expect(turns.tasks()).toEqual([second]);
+    const left = turns.tasks();
+    expect(left).toHaveLength(1);
+    expect(left[0]).toBe(second);
     other.resolve();
     await expect(second).resolves.toBe("failed");
     expect(turns.tasks()).toEqual([]);
