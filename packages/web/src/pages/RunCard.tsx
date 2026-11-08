@@ -68,8 +68,8 @@ function quoted(text: string): string {
   return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
-// Only a done, failed or waiting run shows the command. The runner writes to the session of a queued, running or
-// interrupted run, or resumes it. A waiting run resumes on an answer in Watch Tower too, so the card warns.
+// The runner uses the session of a queued, running or interrupted run. Watch Tower also resumes a done, failed or
+// waiting run on a chat message, and a waiting run on an answer. The card warns only on a waiting run.
 // A page that is not on localhost or https has no Clipboard API: the command shows in a read-only field that
 // the user can select, with no button.
 export function ResumeCommand({ run }: { run: Run }) {
