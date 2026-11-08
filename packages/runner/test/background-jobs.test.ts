@@ -32,8 +32,9 @@ function checkoutPort(overrides: Partial<CheckoutPort> = {}): CheckoutPort {
 function checkoutJobOf(port: CheckoutPort, report = vi.fn(async () => {})) {
   const github = { fetch: vi.fn(async () => {}) } as unknown as GitHubPort;
   const client = { checkout: { report } } as unknown as Client;
-  const job = createCheckoutJob({ client, port, root: "/repo", checkoutMs: 60_000, queue: createFetchQueue(github), env: {}, now: Date.now, log: () => {} });
-  return { job, report };
+  const queue = createFetchQueue(github);
+  const job = createCheckoutJob({ client, port, root: "/repo", checkoutMs: 60_000, queue, env: {}, now: Date.now, log: () => {} });
+  return { job, report, queue };
 }
 
 describe("createFetchQueue", () => {
@@ -150,6 +151,34 @@ describe("createCheckoutJob", () => {
     await job.updateCheckout(true);
     await new Promise((r) => setTimeout(r, 0));
     expect(port.check).not.toHaveBeenCalled();
+  });
+
+  it("runs no skip that waits in the queue when stop() comes", async () => {
+    const port = checkoutPort({ blocked: vi.fn(async () => "a compose stack is up") });
+    const { job, report, queue } = checkoutJobOf(port);
+    const held = deferred();
+    const holding = queue.inFetchQueue(() => held.promise);
+    await job.updateCheckout(true);
+    expect(port.blocked).toHaveBeenCalledTimes(1);
+    const stopping = job.stop();
+    held.resolve();
+    await Promise.all([holding, stopping]);
+    expect(port.skip).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it("runs no check that waits in the queue when stop() comes", async () => {
+    const port = checkoutPort();
+    const { job, report, queue } = checkoutJobOf(port);
+    const held = deferred();
+    const holding = queue.inFetchQueue(() => held.promise);
+    job.enter("r");
+    await job.updateCheckout(true);
+    const stopping = job.stop();
+    held.resolve();
+    await Promise.all([holding, stopping]);
+    expect(port.check).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
   });
 });
 
