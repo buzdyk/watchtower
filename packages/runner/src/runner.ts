@@ -1335,8 +1335,7 @@ export function createRunner({
     } catch (err) {
       if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
       readBefore.delete(wakeups[0]!.id);
-      // Another turn took the wakeup and acked it. The run stays as it is, and the next poll does not list
-      // the wakeup.
+      // Another process acked the wakeup. The run stays as it is, and the next poll does not list the wakeup.
       if (err.message === WAKEUP_NOT_PENDING) {
         const w = wakeups[0]!;
         blocked.delete(w.id);
