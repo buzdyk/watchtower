@@ -855,6 +855,9 @@ describe("children", () => {
   });
 });
 
+// A body for stubRoutes: the request gets no answer until its signal aborts.
+const STALL = Symbol("stall");
+
 // A stand-in for Linear and the upload store. A GraphQL request gets the next body; a PUT gets the status.
 function stubRoutes(bodies: unknown[], putStatus = 200) {
   const graphql: { query: string; variables: Record<string, unknown> }[] = [];
@@ -867,7 +870,11 @@ function stubRoutes(bodies: unknown[], putStatus = 200) {
         return new Response(null, { status: putStatus });
       }
       graphql.push(JSON.parse(init.body as string));
-      return new Response(JSON.stringify(bodies[graphql.length - 1]), { headers: { "Content-Type": "application/json" } });
+      const body = bodies[graphql.length - 1];
+      if (body === STALL) {
+        return new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason)));
+      }
+      return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
     }),
   );
   return { graphql, puts };
@@ -909,6 +916,27 @@ describe("uploadAttachment", () => {
     );
     expect(graphql).toHaveLength(1);
   });
+
+  it("says that Linear may have attached the file when the attach times out", async () => {
+    stubRoutes([prepared, STALL]);
+    const err = await createLinear("lin_api_test", { timeout: 10 })
+      .uploadAttachment(input)
+      .catch((e: unknown) => e);
+    expect(err).not.toBeInstanceOf(LinearLastingError);
+    expect((err as Error).message).toMatch(/Linear could not attach shot.png to WT-5: .*(timeout|timed out)/i);
+    expect((err as Error).message).toContain(
+      "Linear may have attached shot.png: read the attachments of WT-5 before you attach it again.",
+    );
+  });
+
+  it("gives a lasting error of the attach as it is", async () => {
+    stubRoutes([prepared, { errors: [{ message: "Bad URL", extensions: { type: "invalid input" } }] }]);
+    const err = await createLinear("lin_api_test")
+      .uploadAttachment(input)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LinearLastingError);
+    expect((err as Error).message).not.toContain("Linear may have attached");
+  });
 });
 
 describe("saveDocument", () => {
@@ -921,6 +949,27 @@ describe("saveDocument", () => {
     expect(res).toEqual({ id: "doc1", url: "https://linear.app/d/doc1" });
     expect(graphql[0]!.variables).toEqual({ key: "WT-5" });
     expect(graphql[1]!.variables).toEqual({ input: { title: "WT-5 proof", content: "# Proof", issueId: "issue-uuid" } });
+  });
+
+  it("says that Linear may have created the document when the create times out", async () => {
+    stubRoutes([issueId, STALL]);
+    const err = await createLinear("lin_api_test", { timeout: 10 })
+      .saveDocument({ issue: "WT-5", title: "WT-5 proof", content: "# Proof" })
+      .catch((e: unknown) => e);
+    expect(err).not.toBeInstanceOf(LinearLastingError);
+    expect((err as Error).message).toMatch(/Linear could not create the document "WT-5 proof" on WT-5: .*(timeout|timed out)/i);
+    expect((err as Error).message).toContain(
+      "Linear may have created the document: read the documents of WT-5, and give the id of the document to change it.",
+    );
+  });
+
+  it("gives a lasting error of the create as it is", async () => {
+    stubRoutes([issueId, { errors: [{ message: "Bad title", extensions: { type: "invalid input" } }] }]);
+    const err = await createLinear("lin_api_test")
+      .saveDocument({ issue: "WT-5", title: "T", content: "C" })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LinearLastingError);
+    expect((err as Error).message).not.toContain("Linear may have created");
   });
 
   it("updates a document of the issue by id", async () => {

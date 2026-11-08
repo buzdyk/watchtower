@@ -556,6 +556,15 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
     }
   }
 
+  // After a timeout or a failed connection, Linear can have saved the item, and a second call saves it again. The
+  // error that is not lasting gets the note, which tells the agent what to read first.
+  function unsure(note: string) {
+    return (err: unknown): never => {
+      if (err instanceof LinearLastingError) throw err;
+      throw new Error(`${err instanceof Error ? err.message : err} ${note}`);
+    };
+  }
+
   // Changes the issue, and returns the issue after the change. what: the words for the error.
   async function updateIssue(id: string, input: Record<string, unknown>, what: string): Promise<WrittenIssue> {
     const res = await request<IssueUpdateData>(ISSUE_UPDATE_MUTATION, { id, input }, what);
@@ -651,11 +660,9 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       const found = (await request<IssueIdData>(ISSUE_ID_QUERY, { key }, `get ${key}`))?.issue;
       if (!found) throw new Error(`Linear sent no issue ${key}.`);
       const input = { issueId: found.id, body };
-      // After a timeout or a failed connection, Linear can have the comment. A second call then adds it again.
-      const res = await request<CommentCreateData>(COMMENT_CREATE_MUTATION, { input }, `add the comment to ${key}`).catch((err) => {
-        if (err instanceof LinearLastingError) throw err;
-        throw new Error(`${err.message} Linear may have added the comment: read the comments of ${key} before you add it again.`);
-      });
+      const res = await request<CommentCreateData>(COMMENT_CREATE_MUTATION, { input }, `add the comment to ${key}`).catch(
+        unsure(`Linear may have added the comment: read the comments of ${key} before you add it again.`),
+      );
       if (!res?.commentCreate.success) throw new Error(`Linear did not add the comment to ${key}.`);
     },
 
@@ -786,7 +793,9 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       });
       if (!put.ok) throw new Error(`Linear could not store ${filename}: HTTP ${put.status}.`);
       const input = { issueId: key, url: file.assetUrl, title };
-      const res = await request<AttachmentCreateData>(ATTACHMENT_CREATE_MUTATION, { input }, `attach ${filename} to ${key}`);
+      const res = await request<AttachmentCreateData>(ATTACHMENT_CREATE_MUTATION, { input }, `attach ${filename} to ${key}`).catch(
+        unsure(`Linear may have attached ${filename}: read the attachments of ${key} before you attach it again.`),
+      );
       if (!res?.attachmentCreate.success) throw new Error(`Linear did not attach ${filename} to ${key}.`);
       return file.assetUrl;
     },
@@ -813,6 +822,10 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
           DOCUMENT_CREATE_MUTATION,
           { input },
           `create the document "${title}" on ${key}`,
+        ).catch(
+          unsure(
+            `Linear may have created the document: read the documents of ${key}, and give the id of the document to change it.`,
+          ),
         );
         saved = res?.documentCreate;
       }
