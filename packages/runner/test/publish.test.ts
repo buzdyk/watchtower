@@ -538,10 +538,14 @@ describe("publish of a draft", () => {
 
   // The user closed the root in Linear during the turn, before the sync stored the new status.
   it.each([
-    ["Done", { status: "Done", closedAt: later }],
-    ["Canceled", { status: "Canceled", closedAt: later }],
-    ["Duplicate", { status: "Duplicate", closedAt: later }],
+    // A closed status with no closedAt: the check reads the status name.
+    ["Done", { status: "Done", closedAt: null }],
+    ["Canceled", { status: "Canceled", closedAt: null }],
+    ["Duplicate", { status: "Duplicate", closedAt: null }],
+    // An open status with a closedAt: the check reads the closedAt.
     ["Scoping", { status: "Scoping", closedAt: later }],
+    // Linear sent no state: getIssue gives an empty status, and the error says "closed".
+    ["closed", { status: "", closedAt: later }],
   ])("writes nothing when the root is closed in Linear at the check: %s", async (status, closed) => {
     const { fake, linear, state, issues, publish } = setup();
     issues.set("WT-12", { ...issues.get("WT-12")!, ...closed });
