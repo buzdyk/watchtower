@@ -2226,11 +2226,16 @@ describe("a resume on a closed issue", () => {
     );
 
     it.each(["chat-reply", ...answerReasons])("keeps a %s wakeup with no turn and no ack when the read of Linear fails", async (reason) => {
-      const { fake, runner, calls, linear, logs } = resumeSetup(kind, reason, closed[0]!);
+      const { fake, runner, calls, linear, logs, clock } = resumeSetup(kind, reason, closed[0]!);
       linear.getIssue.mockRejectedValue(new Error("Linear is down"));
-      // Two polls whose read fails log one line for the wakeup.
+      const again = () => fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: reason as never, refId: refOf(reason) })]);
+      // Two tries whose read fails, with a skipped poll between them, log one line for the wakeup.
       for (let i = 0; i < 2; i++) {
-        if (i > 0) fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: reason as never, refId: refOf(reason) })]);
+        if (i > 0) {
+          again();
+          await skipPoll(runner, () => (clock.now += POLL_MS));
+          again();
+        }
         await runner.poll();
         await runner.idle();
       }
@@ -2239,9 +2244,11 @@ describe("a resume on a closed issue", () => {
       expect(fake.runs.update).not.toHaveBeenCalled();
       expect(fake.wakeups.ack).not.toHaveBeenCalled();
       expect(logs.filter((l) => l.includes("resume run1: read WT-12 in Linear: Linear is down."))).toHaveLength(1);
-      // A later poll tries the wakeup again, and Linear answers.
+      // The poll after the skip tries the wakeup again, and Linear answers.
       linear.getIssue.mockResolvedValue(issue(open));
-      fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: reason as never, refId: refOf(reason) })]);
+      again();
+      await skipPoll(runner, () => (clock.now += POLL_MS));
+      again();
       await runner.poll();
       await runner.idle();
       expect(calls).toHaveLength(1);
@@ -2249,7 +2256,7 @@ describe("a resume on a closed issue", () => {
 
     // A read that succeeds ends the log mark of the wakeup, and so does a poll that has no such wakeup.
     it("logs a failed read of the issue again after a read that succeeds", async () => {
-      const { fake, runner, calls, linear, logs } = resumeSetup(kind, "chat-reply", open);
+      const { fake, runner, calls, linear, logs, clock } = resumeSetup(kind, "chat-reply", open);
       const read = (l: string) => l.includes("resume run1: read WT-12 in Linear: Linear is down.");
       const poll = async (pending: ReturnType<typeof wakeup>[]) => {
         fake.wakeups.pending.mockResolvedValueOnce(pending);
@@ -2266,9 +2273,16 @@ describe("a resume on a closed issue", () => {
       await runner.poll();
       await runner.idle();
       expect(logs.filter(read)).toHaveLength(1);
+      // Each try starts no turn, so the poll after it skips the wakeup.
+      const skipped = () => {
+        fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+        return skipPoll(runner, () => (clock.now += POLL_MS));
+      };
+      await skipped();
       await poll([wakeup({ reason: "chat-reply", refId: "m1" })]);
       expect(fake.runs.update).toHaveBeenCalledTimes(1);
       expect(logs.filter(read)).toHaveLength(1);
+      await skipped();
       await poll([wakeup({ reason: "chat-reply", refId: "m1" })]);
       expect(logs.filter(read)).toHaveLength(2);
       // The wakeup is not pending for one poll, then comes back.
@@ -3724,6 +3738,7 @@ describe("restarts", () => {
       await a.runner.poll();
       await a.runner.idle();
       expect(current().status).toBe("running");
+      await a.nextPoll();
       await a.runner.poll();
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
@@ -3733,8 +3748,8 @@ describe("restarts", () => {
       expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent/.test(m.text))).toHaveLength(1);
     });
 
-    // The put back fails once. The next poll still has the read of the first try, and puts the run back.
-    it("puts the run back on the next poll when the put back after a lost response fails", async () => {
+    // The put back fails once. The poll after the skip still has the read of the first try, and puts the run back.
+    it("puts the run back on the poll after the skip when the put back after a lost response fails", async () => {
       const { fake, client, pending, run: current } = store(stored({ status: "done", error: null }), [
         wakeup({ reason: "chat-reply", refId: "m1" }),
       ]);
@@ -3747,11 +3762,13 @@ describe("restarts", () => {
       const a = runner(client, oneResult, { linear });
 
       for (let i = 0; i < 2; i++) {
+        if (i > 0) await a.nextPoll();
         await a.runner.poll();
         await a.runner.idle();
       }
       expect(current().status).toBe("running");
       expect(fake.wakeups.ack).not.toHaveBeenCalled();
+      await a.nextPoll();
       await a.runner.poll();
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
