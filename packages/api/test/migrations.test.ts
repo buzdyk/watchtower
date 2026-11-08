@@ -74,7 +74,8 @@ const applied = async (db: Db) => (await rows<{ name: string }>(db, sql`SELECT n
 
 const silent = () => {};
 
-// The problems of the hash pins: each migration has a .sha256 with its hash, and each .sha256 has a migration.
+// The problems of the hash pins: each migration has a .sha256 with its hash, each .sha256 has a migration, and
+// no two migrations have the same hash.
 function pinProblems(migrations: string, hashes: string): string[] {
   const problems: string[] = [];
   const pins = readdirSync(hashes).filter((f) => f.endsWith(".sha256")).map((f) => f.slice(0, -".sha256".length));
@@ -85,6 +86,12 @@ function pinProblems(migrations: string, hashes: string): string[] {
   }
   for (const name of pins.filter((p) => !existsSync(join(migrations, `${p}.sql`)))) {
     problems.push(`${name}.sha256 has no migration ${name}.sql.`);
+  }
+  // The carry-over from drizzle.__drizzle_migrations finds a migration by its sha256.
+  const byHash = new Map<string, string[]>();
+  for (const m of readMigrations(migrations)) byHash.set(m.hash, [...(byHash.get(m.hash) ?? []), m.name]);
+  for (const same of [...byHash.values()].filter((n) => n.length > 1)) {
+    problems.push(`${same.map((n) => `${n}.sql`).join(" and ")} have the same sha256. Make each migration different.`);
   }
   return problems;
 }
@@ -178,7 +185,7 @@ describe("migrations", { timeout: 60_000 }, () => {
     expect(pinProblems(migrationsFolder, hashesFolder)).toEqual([]);
   });
 
-  it("name the file of a changed migration, a migration with no pin and a pin with no migration", () => {
+  it("name the file of a changed migration, a migration with no pin, a pin with no migration and two migrations with the same sha256", () => {
     const migrations = migrationsUpTo("20261027140344_extraction_sha");
     const hashes = tempDir();
     for (const name of names(migrations)) cpSync(join(hashesFolder, `${name}.sha256`), join(hashes, `${name}.sha256`));
@@ -186,10 +193,15 @@ describe("migrations", { timeout: 60_000 }, () => {
     writeFileSync(join(migrations, "20261027140344_extraction_sha.sql"), "SELECT 1;");
     addMigrations(migrations, [{ name: "20990101000000_new", sql: "SELECT 2;" }]);
     writeFileSync(join(hashes, "20990102000000_gone.sha256"), "00\n");
+    // A copy of a pinned migration under a new name.
+    const first = names(migrations)[0]!;
+    cpSync(join(migrations, `${first}.sql`), join(migrations, "20990103000000_copy.sql"));
+    cpSync(join(hashes, `${first}.sha256`), join(hashes, "20990103000000_copy.sha256"));
     expect(pinProblems(migrations, hashes)).toEqual([
       "20261027140344_extraction_sha.sql changed after it was pinned. Add a new migration in its place.",
-      `20990101000000_new.sql is not pinned. Write ${readMigrations(migrations).at(-1)!.hash} to test/migration-hashes/20990101000000_new.sha256.`,
+      `20990101000000_new.sql is not pinned. Write ${readMigrations(migrations).find((m) => m.name === "20990101000000_new")!.hash} to test/migration-hashes/20990101000000_new.sha256.`,
       "20990102000000_gone.sha256 has no migration 20990102000000_gone.sql.",
+      `${first}.sql and 20990103000000_copy.sql have the same sha256. Make each migration different.`,
     ]);
   });
 
