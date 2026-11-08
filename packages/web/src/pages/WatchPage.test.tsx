@@ -683,7 +683,7 @@ describe("watch messages", () => {
   });
 });
 
-describe("chat action boxes", () => {
+describe("action boxes of the messages", () => {
   const key = "wt.chat.box.question.q1";
   const answeredQuestion = () =>
     question({
@@ -950,7 +950,7 @@ describe("chat action boxes", () => {
   });
 });
 
-describe("chat agent messages", () => {
+describe("agent messages of the watch", () => {
   const key = "wt.chat.box.message.m1";
   const text = "## The plan\n\nRead the API routes, then the tests.";
   const article = (v: View, name = "Agent message") => v.getByRole("article", { name });
