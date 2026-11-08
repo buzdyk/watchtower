@@ -787,6 +787,10 @@ export const Run = z.object({
   opsFollowUp: OpsFollowUp.nullable(),
   // The open blockers that hold a queued dev run. Empty when the run is not held. The claim skips a held run.
   heldBy: z.array(IssueKey),
+  // The active check run that a queued check run waits for: a check run other than this run that is running,
+  // waiting or interrupted. The claim skips the queued check run until that run ends (ADR 0027). Computed on read.
+  // Null for each other run.
+  waitsForCheck: z.object({ runId: Id, watchId: Id }).nullable(),
   // True only for the dev run that Dev on a sighting starts (POST /sightings/:id/decision, action dev).
   // The runner then accepts the live status in SIGHTING_DEV_STATUSES also. False for each other run.
   fromSighting: z.boolean(),
