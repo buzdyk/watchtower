@@ -38,8 +38,6 @@ import { createWakeupActions } from "./wakeup-actions.ts";
 import type { WorktreePort } from "./worktree.ts";
 
 export { LEASE_LAPSED, LEASE_RENEW_MS } from "./lease.ts";
-export { CONTRACT_STOP } from "./claim.ts";
-export { rawKind, unreadableLine } from "./errors.ts";
 export { STOP_ACK_TIMEOUT_MS } from "./acks.ts";
 export { ACTIVITY_FLUSH_MS, type Outcome, USAGE_LIMIT_DELAY_MS } from "./agent-turn.ts";
 export { linearNote } from "./turn-messages.ts";
@@ -262,7 +260,7 @@ export function createRunner({
   const diskJob = disk && createDiskJob({ client, port: disk, diskReportMs, now, log });
   // The sweep and the report of the stacks.
   const stacksJob = createStacksJob({ stacks, stackSweepMs, stacksReport, stackReportMs, now, log });
-  // The merge queue, the merged PRs, the waiting checks, the leftover extractions, the merge check and the publish check.
+  // The PR flow (pr-flow.ts).
   const prFlow = createPrFlow({
     client,
     github,
@@ -507,12 +505,13 @@ export function createRunner({
   async function stop(): Promise<void> {
     runnerStopped = true;
     agentTurn.abortAll();
-    // Job.stop aborts at once, before the ports stop their commands.
+    // Each stop() aborts its jobs at once, before it stops the commands of its ports.
     const jobs = [syncing, checkoutJob, prFlow, diskJob, stacksJob].map((j) => j?.stop());
     // A SIGTERM runs stop() two times. The acks start at the first stop only, so that a failed ack is sent
     // and logged once.
     stopAcks ??= acks.ackAtStop(idle);
     await Promise.all([idle(), ...jobs, stopAcks]);
+    // The deadline stays until here: stop() can wait for a first turn, and the lapse must still abort it.
     leasing.clearDeadline();
   }
 

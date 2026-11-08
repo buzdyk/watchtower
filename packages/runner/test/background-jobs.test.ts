@@ -32,8 +32,9 @@ function checkoutPort(overrides: Partial<CheckoutPort> = {}): CheckoutPort {
 function checkoutJobOf(port: CheckoutPort, report = vi.fn(async () => {})) {
   const github = { fetch: vi.fn(async () => {}) } as unknown as GitHubPort;
   const client = { checkout: { report } } as unknown as Client;
-  const job = createCheckoutJob({ client, port, root: "/repo", checkoutMs: 60_000, queue: createFetchQueue(github), env: {}, now: Date.now, log: () => {} });
-  return { job, report };
+  const queue = createFetchQueue(github);
+  const job = createCheckoutJob({ client, port, root: "/repo", checkoutMs: 60_000, queue, env: {}, now: Date.now, log: () => {} });
+  return { job, report, queue };
 }
 
 describe("createFetchQueue", () => {
@@ -99,8 +100,13 @@ describe("createCheckoutJob", () => {
     const { job } = checkoutJobOf(port);
     expect(job.running()).toBeUndefined();
     const updating = job.updateCheckout(true);
-    expect(job.running()).toBeDefined();
+    let settled = false;
+    const running = job.running()!.then(() => (settled = true));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(settled).toBe(false);
     update.resolve(CURRENT);
+    await running;
+    expect(settled).toBe(true);
     await updating;
     expect(job.running()).toBeUndefined();
     await job.stop();
@@ -122,7 +128,57 @@ describe("createCheckoutJob", () => {
     report.resolve();
     await stopping;
     await job.updateCheckout(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(port.blocked).toHaveBeenCalledTimes(1);
+    expect(port.skip).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts no update after stop()", async () => {
+    const port = checkoutPort();
+    const { job } = checkoutJobOf(port);
+    await job.stop();
+    await job.updateCheckout(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(port.blocked).not.toHaveBeenCalled();
     expect(port.update).not.toHaveBeenCalled();
+  });
+
+  it("starts no check after stop(), when a turn enters the checkout", async () => {
+    const port = checkoutPort();
+    const { job } = checkoutJobOf(port);
+    await job.stop();
+    job.enter("r");
+    await job.updateCheckout(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(port.check).not.toHaveBeenCalled();
+  });
+
+  it("runs no skip that waits in the queue when stop() comes", async () => {
+    const port = checkoutPort({ blocked: vi.fn(async () => "a compose stack is up") });
+    const { job, report, queue } = checkoutJobOf(port);
+    const held = deferred();
+    const holding = queue.inFetchQueue(() => held.promise);
+    await job.updateCheckout(true);
+    expect(port.blocked).toHaveBeenCalledTimes(1);
+    const stopping = job.stop();
+    held.resolve();
+    await Promise.all([holding, stopping]);
+    expect(port.skip).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it("runs no check that waits in the queue when stop() comes", async () => {
+    const port = checkoutPort();
+    const { job, report, queue } = checkoutJobOf(port);
+    const held = deferred();
+    const holding = queue.inFetchQueue(() => held.promise);
+    job.enter("r");
+    await job.updateCheckout(true);
+    const stopping = job.stop();
+    held.resolve();
+    await Promise.all([holding, stopping]);
+    expect(port.check).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
   });
 });
 
@@ -203,7 +259,8 @@ describe("createSyncJob", () => {
 describe("createStacksJob", () => {
   it("kicks the sweep and the report, and stop() kills the sweep and waits for both", async () => {
     const report = deferred();
-    const stacks = { sweep: vi.fn(async () => {}), stop: vi.fn(), slot: () => undefined };
+    const sweep = deferred();
+    const stacks = { sweep: vi.fn(() => sweep.promise), stop: vi.fn(), slot: () => undefined };
     const stacksReport = { report: vi.fn((signal: AbortSignal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => report.promise.then(resolve)))) };
     const job = createStacksJob({ stacks, stackSweepMs: 60_000, stacksReport, stackReportMs: 30_000, now: Date.now, log: () => {} });
     job.kick();
@@ -216,6 +273,9 @@ describe("createStacksJob", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(stopped).toBe(false);
     report.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(stopped).toBe(false);
+    sweep.resolve();
     await stopping;
   });
 
