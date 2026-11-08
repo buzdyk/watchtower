@@ -291,8 +291,10 @@ export function renderApp(client: WebClient, path = "/") {
   );
 }
 
-// The queries of the container of one render. A late test finds only its own page, which the cleanup removed,
-// and not the page of the next test. See WatchesPage.test.tsx.
+// The queries of the container of one test. A test that passes its timeout goes on after vitest cleans up and
+// starts the next test. Through view, the late test finds only its own page, which the cleanup removed. setupUser
+// stops its user events. Its fireEvent, act and fake timer calls go on.
+// BoundFunctions keeps the types of the query callbacks, which ReturnType<typeof within> loses.
 export type View = BoundFunctions<typeof queries>;
 export const view = (client: WebClient, path = "/"): View => within(renderApp(client, path).container);
 
