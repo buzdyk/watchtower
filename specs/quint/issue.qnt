@@ -253,6 +253,8 @@ module issue {
   def canComplete(i: int): bool = and {
     draftOpen(i),
     iss(i).publishing == 0,
+    // requireNotStopped: the runner publishes with the run of the draft. The stop is in process.qnt.
+    not(w.runs.get(iss(i).draftRun).stopped),
     not(outdated(i)),
     iss(i).spec,
     openQuestionsOf(i).size() == 0,

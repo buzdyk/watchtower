@@ -16,6 +16,7 @@ SPECS=(
   implementation.qnt:implementation
   extractions.qnt:extractions
   issue.qnt:issue
+  process.qnt:process
   process_map.qnt:run_map
   process_map.qnt:issue_map
   process_map.qnt:pr_map

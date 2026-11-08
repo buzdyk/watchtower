@@ -64,6 +64,11 @@ module base {
     dueByMerge: bool,
     // The handoff runs of this PR that the runner queued.
     autoHandoffs: int,
+    // --- The composition (process.qnt) ---
+    // The clock of the last push to the head of the PR: open_pr, or the end of a merge run.
+    pushedAt: int,
+    // At the merge, a closed review round of a done handoff run covered the head.
+    mergedAtRound: bool,
   }
 
   type Run = {
@@ -271,7 +276,7 @@ module base {
   pure val noPr: Pr = {
     status: NoPr, id: 0, behind: false, conflicts: false, mergedBy: Nobody, mergedAfterHandoff: false,
     mergedSeen: false, mergeDone: false, mergeEnds: 0, handoffDue: false, dueByMerge: false,
-    autoHandoffs: 0,
+    autoHandoffs: 0, pushedAt: 0, mergedAtRound: false,
   }
 
   pure val emptyWorld: World = {
