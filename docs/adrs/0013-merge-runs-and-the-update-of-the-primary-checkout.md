@@ -56,7 +56,7 @@ A run has the kind `merge`. It merges `origin/main` into the branch of the PR of
   the stacked PR builds on. Then the PR gets merge runs as the other PRs do. For a PR in another
   repo than the target repo, such as the repo of Watch Tower when the runner targets a product
   repo, the base of the retarget is the default branch of that repo, and the walk of
-  the chain reads that repo (WT-662). Such a PR gets no merge run: the merge check reads the
+  the chain reads that repo (WT-662). Such a PR gets no merge run: the runner reads the
   open PR of the branch only in the target repo, and queues a merge run only on a PR whose base
   is `WATCHTOWER_PR_BASE`.
 - A branch can have more than one PR: a new PR can open from it after its first PR merged.
