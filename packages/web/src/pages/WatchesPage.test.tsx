@@ -956,7 +956,9 @@ describe("done list", () => {
 
   describe("stacks still up", () => {
     const at = "2026-10-20T12:00:00.000Z";
-    const up = (over: Parameters<typeof run>[0], services: [string, string][]) =>
+    const secondsAgo = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
+    // A fresh report by default: a report older than 90 s shows as unknown.
+    const up = (over: Parameters<typeof run>[0], services: [string, string][], reportedAt = secondsAgo(20)) =>
       run({
         ...over,
         status: "done",
@@ -965,16 +967,21 @@ describe("done list", () => {
           services: services.map(([name, state]) => ({ name, state, health: null })),
           worktreeRunnerPid: null,
           error: null,
-          reportedAt: at,
+          reportedAt,
         },
       });
     const list = (v: View) => within(v.getByRole("region", { name: "Stacks still up" }));
 
     it("shows the stacks still up above the done watches: the issue with a link to the watch, the kind, the running services and the time", async () => {
+      const reported = secondsAgo(20);
       const client = fakeClient({
         done: async () => [watchRow({ id: "w2", issue: "WT-2", doneAt: at })],
         stacks: async () => [
-          up({ id: "r1", watchId: "w2", issue: "WT-2", kind: "implementation" }, [["api", "running"], ["db", "running"], ["web", "exited"]]),
+          up(
+            { id: "r1", watchId: "w2", issue: "WT-2", kind: "implementation" },
+            [["api", "running"], ["db", "running"], ["web", "exited"]],
+            reported,
+          ),
           up({ id: "r2", watchId: "w3", issue: null, kind: "chat" }, [["api", "running"]]),
         ],
       });
@@ -983,8 +990,8 @@ describe("done list", () => {
       const items = within(region).getAllByRole("listitem");
       expect(items).toHaveLength(2);
       expect(within(items[0]!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/watches/w2");
-      expect(items[0]).toHaveTextContent(`WT-2implementationRunning: api, dbReported ${formatDate(at)}`);
-      expect(items[0]!.querySelector("time")).toHaveAttribute("dateTime", at);
+      expect(items[0]).toHaveTextContent(`WT-2implementationRunning: api, dbReported ${formatDate(reported)}`);
+      expect(items[0]!.querySelector("time")).toHaveAttribute("dateTime", reported);
       expect(within(items[1]!).getByRole("link", { name: "No issue" })).toHaveAttribute("href", "/watches/w3");
       expect(items[1]).toHaveTextContent("chat");
       // The list only reads: it has no button.
@@ -993,6 +1000,25 @@ describe("done list", () => {
       const card = await v.findByRole("article", { name: "WT-2 watch" });
       expect(region.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(client.runs.stacks).toHaveBeenCalled();
+    });
+
+    it("shows Stack unknown since the time of an old report, not its running services", async () => {
+      const old = secondsAgo(91);
+      const v = view(
+        fakeClient({
+          stacks: async () => [
+            up({ id: "r1", watchId: "w2", issue: "WT-2" }, [["api", "running"]], old),
+            up({ id: "r2", watchId: "w3", issue: "WT-3" }, [["api", "running"]]),
+          ],
+        }),
+        "/watches/done",
+      );
+      await v.findByRole("region", { name: "Stacks still up" });
+      const [oldItem, freshItem] = list(v).getAllByRole("listitem");
+      expect(oldItem).toHaveTextContent(`Stack unknown since ${formatDate(old)}`);
+      expect(oldItem).not.toHaveTextContent("Running: api");
+      expect(freshItem).toHaveTextContent("Running: api");
+      expect(freshItem).not.toHaveTextContent("Stack unknown");
     });
 
     it("shows no Stacks still up list when the API gives no run", async () => {

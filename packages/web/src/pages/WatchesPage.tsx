@@ -10,7 +10,7 @@ import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { formatDate } from "../time.ts";
 import { type Live, useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
-import { HeldBy, RunHeartbeat, WaitsForCheck } from "./RunCard.tsx";
+import { HeldBy, RunHeartbeat, stackIsOld, useStackNow, WaitsForCheck } from "./RunCard.tsx";
 import { isChatWatch } from "./StartWatchForm.tsx";
 
 type WatchRow = { kind: "watch"; watch: DoneWatch };
@@ -289,18 +289,29 @@ function StacksStillUp({ state }: { state: Live<Run[]> }) {
   );
 }
 
+// An old report shows as unknown, as on the run card: its running services can be gone (ADR 0010).
 function StackUpCard({ run }: { run: Run }) {
+  const now = useStackNow();
   const stack = run.stack;
   if (!stack) return null;
+  const at = stack.reportedAt;
   const running = (stack.services ?? []).filter((s) => s.state === "running").map((s) => s.name);
   return (
     <p className="card card-meta stack-up" title={stack.project}>
       <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>{run.issue ?? "No issue"}</Link>
       <span>{run.kind ?? "from status"}</span>
-      <span>Running: {running.join(", ")}</span>
-      <span>
-        Reported <time dateTime={stack.reportedAt}>{formatDate(stack.reportedAt)}</time>
-      </span>
+      {stackIsOld(stack, now) ? (
+        <span>
+          Stack unknown since <time dateTime={at}>{formatDate(at)}</time>
+        </span>
+      ) : (
+        <>
+          <span>Running: {running.join(", ")}</span>
+          <span>
+            Reported <time dateTime={at}>{formatDate(at)}</time>
+          </span>
+        </>
+      )}
     </p>
   );
 }
