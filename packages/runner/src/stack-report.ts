@@ -1,3 +1,4 @@
+import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { PutRunStack, Run } from "@watchtower/contract";
@@ -17,7 +18,7 @@ export type StackReportPort = {
 // The calls of the api that the report needs. runs.listReadable gives the runs newest first.
 export type StackReportClient = {
   runs: {
-    listReadable: () => Promise<{ runs: Run[] }>;
+    listReadable: () => Promise<{ runs: Run[]; unreadable: { runId: string | null }[] }>;
     putStack: (runId: string, report: PutRunStack) => Promise<unknown>;
   };
 };
@@ -121,17 +122,36 @@ export function createStackReport({
   }
 
   async function report(signal: AbortSignal): Promise<void> {
-    let runs: Run[];
+    let listed: Awaited<ReturnType<StackReportClient["runs"]["listReadable"]>>;
     try {
-      ({ runs } = await client.runs.listReadable());
+      listed = await client.runs.listReadable();
       logged.delete("list");
     } catch (err) {
       if (!signal.aborted) once("list", `the runs do not load: ${err instanceof Error ? err.message : String(err)}`);
       return;
     }
     if (signal.aborted) return;
+    const { runs, unreadable } = listed;
+    // An unreadable run can be the newest run of a worktree: an older run would get its report. The pass sends no PUT.
+    if (unreadable.length > 0) {
+      const ids = unreadable.map((u) => u.runId ?? "without an ID").join(", ");
+      once("unreadable", `the runs ${ids} do not parse: the runner reports no stack`);
+      return;
+    }
+    logged.delete("unreadable");
     const kept = new Set(await Promise.all(keep.map(composeProject)));
-    const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+    // No .worktrees/ is no worktree. Another error of the read is not: a worktree that the read does not see would get
+    // the report "the worktree is gone". The pass sends no PUT.
+    let entries: Dirent[] = [];
+    try {
+      entries = await readdir(root, { withFileTypes: true });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        if (!signal.aborted) once("readdir", `${root} does not read: ${err instanceof Error ? err.message : String(err)}: the runner reports no stack`);
+        return;
+      }
+    }
+    logged.delete("readdir");
     // A name that starts with a dot is not a worktree of make worktree, for example the trash of the sweep.
     const dirs = new Set(entries.filter((d) => d.isDirectory() && !d.name.startsWith(".")).map((d) => d.name));
     // The newest run of each worktree name. repo can be a symlink, and the worktree of a run holds the real path: a run

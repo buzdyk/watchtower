@@ -56,7 +56,7 @@ function reportWith(repo: string, runs: Run[], exec: Exec, { keep = [repo], env 
   const puts: { runId: string; report: PutRunStack }[] = [];
   const client = {
     runs: {
-      listReadable: vi.fn<StackReportClient["runs"]["listReadable"]>(async () => ({ runs })),
+      listReadable: vi.fn<StackReportClient["runs"]["listReadable"]>(async () => ({ runs, unreadable: [] })),
       putStack: vi.fn<StackReportClient["runs"]["putStack"]>(async (runId, report) => {
         puts.push({ runId, report });
       }),
@@ -117,18 +117,31 @@ describe("the report of the stacks", () => {
     expect(puts.map((p) => p.report)).toEqual([{ project: "wt-a", services: [], error: null, worktreeRunnerPid: null }]);
   });
 
+  it("reports no row of ps that has no service name", async () => {
+    const repo = await repoWith(["a"]);
+    const output = ['{"State":"running"}', '{"Service":"web","State":"running","Health":""}'].join("\n");
+    const { exec } = fakeExec({ [psLine("wt-a")]: { exitCode: 0, output } });
+    const { pass, puts } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
+    await pass();
+    expect(puts.map((p) => p.report.services)).toEqual([[{ name: "web", state: "running", health: null }]]);
+  });
+
   it("reports services: null and the masked first line of the error when ps exits with an error", async () => {
     const repo = await repoWith(["a"]);
     const secret = "ghp_secret";
-    const output = `error with ${secret} ${"x".repeat(600)}\nsecond line\n`;
-    const { exec } = fakeExec({ [psLine("wt-a")]: { exitCode: 1, output } });
+    const { exec } = fakeExec({ [psLine("wt-a")]: { exitCode: 1, output: `error with ${secret}\nsecond line\n` } });
     const { pass, puts } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec, { env: { GH_TOKEN: secret } });
     await pass();
-    const report = puts[0]!.report;
-    expect(report.services).toBeNull();
-    expect(report.error).toMatch(/^docker compose ps exited with 1: error with \[redacted\] x+$/);
-    expect(report.error).toHaveLength(500);
-    expect(report.error).not.toContain(secret);
+    expect(puts[0]!.report).toMatchObject({ services: null, error: "docker compose ps exited with 1: error with [redacted]" });
+  });
+
+  it("cuts the error of a report to 500 characters", async () => {
+    const repo = await repoWith(["a"]);
+    const { exec } = fakeExec({ [psLine("wt-a")]: { exitCode: 1, output: `error ${"x".repeat(600)}\n` } });
+    const { pass, puts } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
+    await pass();
+    expect(puts[0]!.report.error).toMatch(/^docker compose ps exited with 1: error x+$/);
+    expect(puts[0]!.report.error).toHaveLength(500);
   });
 
   it("reports services: null and an error when ps gives no JSON", async () => {
@@ -167,7 +180,9 @@ describe("the report of the stacks", () => {
   it("reports no worktree that no readable run has, and skips the names that start with a dot", async () => {
     const repo = await repoWith(["a", ".trash"]);
     const { exec } = fakeExec();
-    const { pass, puts } = reportWith(repo, [run({ id: "r1", worktree: "/elsewhere/a" }), run({ id: "r2", worktree: wt(repo, ".trash") })], exec);
+    const running = stack([{ name: "web", state: "running", health: null }], "wt-trash");
+    const runs = [run({ id: "r1", worktree: "/elsewhere/a" }), run({ id: "r2", worktree: wt(repo, ".trash"), stack: running })];
+    const { pass, puts } = reportWith(repo, runs, exec);
     await pass();
     expect(exec).not.toHaveBeenCalled();
     expect(puts).toEqual([]);
@@ -176,7 +191,8 @@ describe("the report of the stacks", () => {
   it("reports only to the newest run of a worktree", async () => {
     const repo = await repoWith(["a"]);
     const { exec } = fakeExec();
-    const runs = [run({ id: "new", worktree: wt(repo, "a") }), run({ id: "old", worktree: wt(repo, "a") })];
+    // A queued run has no worktree yet: it is not the newest run of a worktree.
+    const runs = [run({ id: "queued", worktree: null }), run({ id: "new", worktree: wt(repo, "a") }), run({ id: "old", worktree: wt(repo, "a") })];
     const { pass, puts } = reportWith(repo, runs, exec);
     await pass();
     expect(puts.map((p) => p.runId)).toEqual(["new"]);
@@ -251,7 +267,7 @@ describe("the report of the stacks", () => {
     expect(puts).toEqual([]);
   });
 
-  it("logs a failed PUT once, and tries again in the next pass", async () => {
+  it("logs a failed PUT once, tries again in the next pass, and logs it again after a PUT that succeeds", async () => {
     const repo = await repoWith(["a"]);
     const { exec } = fakeExec();
     const { pass, client, log } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
@@ -261,6 +277,12 @@ describe("the report of the stacks", () => {
     expect(client.runs.putStack).toHaveBeenCalledTimes(2);
     expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls[0]![0]).toContain("PUT /runs/r1/stack failed: 503");
+    client.runs.putStack.mockResolvedValueOnce(undefined);
+    await pass();
+    await pass();
+    expect(client.runs.putStack).toHaveBeenCalledTimes(4);
+    expect(log).toHaveBeenCalledTimes(2);
+    expect(log.mock.calls[1]![0]).toContain("PUT /runs/r1/stack failed: 503");
   });
 
   it("logs a failed listReadable once, and tries again in the next pass", async () => {
@@ -276,6 +298,48 @@ describe("the report of the stacks", () => {
     await pass();
     expect(client.runs.listReadable).toHaveBeenCalledTimes(3);
     expect(puts).toHaveLength(1);
+    client.runs.listReadable.mockRejectedValueOnce(new Error("down"));
+    await pass();
+    expect(log).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends no PUT and logs once while a run does not parse: it can be the newest run of a worktree", async () => {
+    const repo = await repoWith(["a"]);
+    const { exec } = fakeExec({ [psLine("wt-a")]: { exitCode: 0, output: '[{"Service":"web","State":"running","Health":""}]' } });
+    const { pass, client, log, puts } = reportWith(repo, [], exec);
+    const runs = [run({ id: "r1", worktree: wt(repo, "a") })];
+    client.runs.listReadable.mockResolvedValue({ runs, unreadable: [{ runId: "r2" }] });
+    await pass();
+    await pass();
+    expect(exec).not.toHaveBeenCalled();
+    expect(puts).toEqual([]);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0]![0]).toContain("the runs r2 do not parse");
+    client.runs.listReadable.mockResolvedValueOnce({ runs, unreadable: [] });
+    await pass();
+    expect(puts.map((p) => p.runId)).toEqual(["r1"]);
+    await pass();
+    expect(log).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends no PUT and logs once when .worktrees/ does not read for another cause than a missing directory", async () => {
+    const repo = await repoWith([]);
+    // A file, not a directory: readdir fails with ENOTDIR, also for root.
+    await writeFile(join(repo, ".worktrees"), "");
+    const running = stack([{ name: "web", state: "running", health: null }]);
+    const { exec } = fakeExec();
+    const { pass, puts, log } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a"), stack: running })], exec);
+    await pass();
+    await pass();
+    expect(puts).toEqual([]);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0]![0]).toContain("ENOTDIR");
+    await rm(join(repo, ".worktrees"));
+    await pass();
+    expect(puts).toEqual([{ runId: "r1", report: { project: "wt-a", services: null, error: GONE, worktreeRunnerPid: null } }]);
+    await writeFile(join(repo, ".worktrees"), "");
+    await pass();
+    expect(log).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -298,7 +362,7 @@ describe("the report of the runner of the cli", () => {
     const checkout = join(await temp(), "wt");
     git(primary, "worktree", "add", "-q", checkout);
     const putStack = vi.fn(async () => {});
-    const client = { runs: { listReadable: async () => ({ runs: [run({ id: "r1", worktree: wt(repo, "a") })] }), putStack } };
+    const client = { runs: { listReadable: async () => ({ runs: [run({ id: "r1", worktree: wt(repo, "a") })], unreadable: [] }), putStack } };
     const { exec } = fakeExec();
     const port = stackReportFromEnv({ repo, checkout, client, env: { WATCHTOWER_STACK_CLEANUP: "0" }, exec, log: () => {} });
     expect(port).toBeDefined();
@@ -317,7 +381,6 @@ describe("the report in the runner", () => {
       github: fakeGitHub(),
       worktrees: fakeWorktrees(),
       ...(stacksReport && { stacksReport }),
-      stackReportMs: 30_000,
       pollMs: 1_000,
       now: () => clock.t,
       log: () => {},
@@ -325,7 +388,7 @@ describe("the report in the runner", () => {
     });
   }
 
-  it("reports on the first tick, then at most once in stackReportMs", async () => {
+  it("reports on the first tick, then at most once in 30 seconds", async () => {
     const report = vi.fn(async () => {});
     const clock = { t: 1_000_000 };
     const runner = runnerWith({ report }, clock);
