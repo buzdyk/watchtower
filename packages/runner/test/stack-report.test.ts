@@ -1,10 +1,10 @@
 import type { PutRunStack, Run, RunStack } from "@watchtower/contract";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Exec, ExecResult } from "../src/ops.ts";
+import { type Exec, type ExecResult, runnerPidOf } from "../src/ops.ts";
 import { createRunner } from "../src/runner.ts";
 import {
   createStackReport,
@@ -222,6 +222,17 @@ describe("the report of the stacks", () => {
     expect(puts).toEqual([]);
     expect(log).toHaveBeenCalledTimes(2);
     expect(log.mock.calls.map(([l]) => l)).toEqual([expect.stringContaining("project main"), expect.stringContaining("project runner")]);
+  });
+
+  it("gives no pid when the process of .data/runner.pid started after the mtime of the file", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "wt-runner-pid-"));
+    onTestFinished(() => rm(dir, { recursive: true, force: true }));
+    const file = join(dir, ".data", "runner.pid");
+    await mkdir(join(dir, ".data"));
+    await writeFile(file, `${process.pid}\n`);
+    expect(await runnerPidOf(dir)).toBe(process.pid);
+    await utimes(file, 0, 0);
+    expect(await runnerPidOf(dir)).toBeNull();
   });
 
   it("gives the pid of a live .data/runner.pid of the worktree, else null", async () => {

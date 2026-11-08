@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
-import { open, readFile } from "node:fs/promises";
+import { open, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { OpsAction, OpsFollowUp, ReleasePr, RunStackService } from "@watchtower/contract";
 import { MAKE_STATE } from "./run-env.ts";
@@ -265,16 +265,34 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
   return { fetch, checkout, services, runnerPid, runnerLogTail, execute, head, mergedPrs };
 }
 
-// The pid of <dir>/.data/runner.pid when that process is alive, else null.
+// The pid of <dir>/.data/runner.pid when that process is alive and started at or before the mtime of the file
+// plus 1 s (the 1 s resolution of btime and the mtime), as runner_pid_file of the Makefile. Else null: after
+// an exit, the system can give the pid to a new process (WT-495). Without the start time (no /proc), null.
 export async function runnerPidOf(dir: string): Promise<number | null> {
-  const pid = Number((await readFile(join(dir, ".data", "runner.pid"), "utf8").catch(() => "")).trim());
+  const file = join(dir, ".data", "runner.pid");
+  const pid = Number((await readFile(file, "utf8").catch(() => "")).trim());
   if (!Number.isInteger(pid) || pid <= 0) return null;
   try {
     process.kill(pid, 0);
-    return pid;
   } catch (err) {
-    return (err as { code?: string }).code === "EPERM" ? pid : null;
+    if ((err as { code?: string }).code !== "EPERM") return null;
   }
+  const started = startSeconds(pid);
+  const mtime = await stat(file).then((s) => Math.floor(s.mtimeMs / 1000), () => null);
+  return started !== null && mtime !== null && started <= mtime + 1 ? pid : null;
+}
+
+// Linux gives the start time of /proc/<pid>/stat in USER_HZ ticks, and USER_HZ is 100 on each architecture.
+const CLK_TCK = 100;
+
+// The start time of a process in seconds since the epoch: btime of /proc/stat plus the ticks of startTime.
+function startSeconds(pid: number): number | null {
+  const ticks = Number(startTime(pid) ?? NaN);
+  let btime = NaN;
+  try {
+    btime = Number(/^btime (\d+)$/m.exec(readFileSync("/proc/stat", "utf8"))?.[1]);
+  } catch {}
+  return Number.isInteger(ticks) && Number.isInteger(btime) ? btime + Math.floor(ticks / CLK_TCK) : null;
 }
 
 // The follow-up of a pull from the files that it changed (ADR 0017). A change to the image or the
