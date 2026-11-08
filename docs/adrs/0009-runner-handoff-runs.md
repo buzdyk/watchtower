@@ -8,7 +8,7 @@
 
 [ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) lets a check run start a handoff run on the test PR of `release_test_pr`, through the runner.
 
-[ADR 0028](0028-dev-runs-and-handoff-runs-save-documents-of-their-issue.md) renames `save_proof_document` to `save_issue_document`, gives it to dev runs too, and records each save in the api.
+[ADR 0028](0028-dev-runs-and-handoff-runs-save-documents-of-their-issue.md) renames `save_proof_document` to `save_issue_document`, gives it and `upload_proof` to dev runs too, and records each save in the api.
 
 Status: accepted
 Date: 2026-10-25

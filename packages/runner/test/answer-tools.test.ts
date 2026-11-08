@@ -20,7 +20,8 @@ function setup() {
     issue: "WT-12",
     linear,
     work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree }, linear, github, base: async () => "main" },
-    handoff: { prUrl, secrets: {}, answer: true },
+    handoff: { prUrl, answer: true },
+    kind: "answer",
   });
   const call = (name: string, args: Record<string, unknown>) => toolset.tools.find((t) => t.name === name)!.handler(args, {});
   const text = (res: Awaited<ReturnType<typeof call>>) => (res.content[0] as { text: string }).text;
