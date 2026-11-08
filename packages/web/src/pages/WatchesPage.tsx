@@ -308,7 +308,7 @@ function StackUpCard({ run }: { run: Run }) {
   const at = stack.reportedAt;
   const running = (stack.services ?? []).filter((s) => s.state === "running").map((s) => s.name);
   return (
-    <p className="card card-meta stack-up" title={stack.project}>
+    <p className="card card-meta stack-up">
       <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>{run.issue ?? "No issue"}</Link>
       <span>{run.kind ?? "from status"}</span>
       {stackIsOld(stack, now) ? (

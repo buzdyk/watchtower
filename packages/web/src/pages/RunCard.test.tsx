@@ -615,7 +615,9 @@ describe("run card stack", () => {
     reportedAt: secondsAgo(20),
     ...over,
   });
-  const line = (c: HTMLElement) => c.querySelector(".run-stack");
+  // The <time> splits the text of the line, so a plain text match does not find it.
+  const line = (c: HTMLElement) =>
+    within(c).queryByText((_, el) => el?.tagName === "P" && /^(Stack|Could not read the stack)/.test(el.textContent ?? ""));
 
   afterEach(() => vi.useRealTimers());
 
@@ -628,7 +630,6 @@ describe("run card stack", () => {
   it("shows Stack up and the age of the report when each service is running", () => {
     const c = card(run({ stack: stack() }));
     expect(line(c)).toHaveTextContent(/^Stack up, reported 20 seconds ago$/);
-    expect(line(c)).toHaveAttribute("title", "wt-12");
   });
 
   it("shows Stack partly up and the name and the state of each service that is not running", () => {

@@ -307,14 +307,14 @@ export function RunStackLine({ run }: { run: Run }) {
   const at = stack.reportedAt;
   if (stackIsOld(stack, now)) {
     return (
-      <p className="run-held run-stack" title={stack.project}>
+      <p className="run-held">
         Stack unknown since <time dateTime={at}>{formatDate(at)}</time>
       </p>
     );
   }
   return (
     <>
-      <p className="run-held run-stack" title={stack.project}>
+      <p className="run-held">
         {stackState(stack)}, reported{" "}
         <time dateTime={at} title={formatDate(at)}>
           {formatRelative(at, now)}
