@@ -776,6 +776,27 @@ describe("link an issue to a watch", () => {
     expect(await client.runs.create({ watchId: watch.id, kind: "implementation" })).toMatchObject({ issue: "WT-7" });
   });
 
+  // The run card shows the time of a finished run up to its updatedAt: a later link does not move it.
+  it("keeps the end time of a stopped and of a done run of a chat when an issue is linked later", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-7" })]);
+    vi.setSystemTime(new Date("2026-10-20T09:00:00.000Z"));
+    const done = await agentRun(client, null);
+    vi.setSystemTime(new Date("2026-10-20T09:02:00.000Z"));
+    const ended = await client.runs.update(done.id, { status: "done" });
+    const run = await client.runs.create({ watchId: done.watchId, kind: "chat", prompt: "Go on" });
+    await client.runs.update(run.id, { status: "running" });
+    vi.setSystemTime(new Date("2026-10-20T09:05:00.000Z"));
+    const stopped = await client.runs.stop(run.id);
+    expect(stopped).toMatchObject({ status: "failed", stoppedAt: "2026-10-20T09:05:00.000Z", updatedAt: "2026-10-20T09:05:00.000Z" });
+
+    vi.setSystemTime(new Date("2026-10-20T12:00:00.000Z"));
+    await client.watches.link(done.watchId, { issue: "WT-7" });
+    expect(await client.runs.get(run.id)).toEqual({ ...stopped, issue: "WT-7" });
+    expect(await client.runs.get(done.id)).toEqual({ ...ended, issue: "WT-7" });
+  });
+
   // A question of a chat has no issue until the link.
   it("gives the issue to each question of the watch without an issue, and to no other question", async () => {
     const { client, db } = await setup();
