@@ -5332,10 +5332,26 @@ describe("watches that the merge of their PR ends", () => {
       expect(lines).toEqual([`merged check WT-12: no retarget of ${prUrl}: the PR of greg/wt-11, ${baseUrl(8)}, closed without a merge`]);
     });
 
+    it("keep the entry of the merge check after the merged check sees the PR open on the default branch of its repo, not on prBase", async () => {
+      let at = 0;
+      const { fake, runner, github } = setup({ queue: [], now: () => at, mergeMain: "always", repos: product, prBase: "develop" });
+      fake.inProgress.list.mockResolvedValue([watchRow()]);
+      github.behind.mockResolvedValue(3);
+      github.findOpenPr.mockResolvedValue({ url: prUrl, base: "main", createdAt: PR_OPENED_AT });
+      github.prState.mockResolvedValue({ state: "OPEN", mergedAt: null, base: "main" });
+      await runner.queueMerges();
+      await runner.checkMergedPrs();
+      at += 60_000;
+      await runner.queueMerges();
+      expect(github.findOpenPr).toHaveBeenCalledTimes(1);
+      expect(fake.runs.create).not.toHaveBeenCalled();
+    });
+
     it("do nothing for a closed PR", async () => {
       const { fake, runner, github, lines } = other();
       github.prState.mockResolvedValue({ state: "CLOSED", mergedAt: null, base: "greg/wt-11" });
       await runner.checkMergedPrs();
+      expect(github.defaultBranch).not.toHaveBeenCalled();
       expect(github.branchPrs).not.toHaveBeenCalled();
       expect(github.retargetPr).not.toHaveBeenCalled();
       expect(fake.watches.merged).not.toHaveBeenCalled();

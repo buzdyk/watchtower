@@ -3041,7 +3041,7 @@ export function createRunner({
     return null;
   }
 
-  // The base that a PR merges into, and the repo of its chain of base PRs, for both polls of merged PRs (ADR 0024).
+  // The base that a PR merges into, and the repo of its chain of base PRs (ADR 0024).
   // The base of the target repo is prBase, and gh reads the chain in worktrees.root. A PR of another repo (the repo
   // of Watch Tower, when the runner targets a product repo) merges into the default branch of its repo, and its
   // chain is in its repo. A runner that cannot read the target repo, or a URL that is not a GitHub PR, gets prBase.
