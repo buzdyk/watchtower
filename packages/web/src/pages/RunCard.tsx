@@ -64,7 +64,16 @@ function StopRun({ run, onStopped }: { run: Run; onStopped?: (run: Run) => void 
     if (target === "button") stopButton.current?.focus();
   });
 
-  if (!stoppable(run)) return null;
+  // When the run stops or becomes active again, also by a load, the confirm group closes and the old error goes.
+  const canStop = stoppable(run);
+  const [wasStoppable, setWasStoppable] = useState(canStop);
+  if (canStop !== wasStoppable) {
+    setWasStoppable(canStop);
+    setConfirming(false);
+    setError(null);
+  }
+
+  if (!canStop) return null;
 
   const ask = () => {
     setError(null);

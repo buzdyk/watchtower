@@ -224,6 +224,46 @@ describe("run card stop", () => {
     expect(within(article).getByText("running")).toBeInTheDocument();
     expect(within(article).getByRole("button", { name: "Stop" })).toHaveFocus();
   });
+
+  // An answer or a message can make a done run active again, and the card stays on the page.
+  function rerenderCard(r: Run, stopRun?: WebClient["runs"]["stop"]) {
+    const client = fakeClient({ stopRun });
+    const tree = (current: Run) => (
+      <ClientProvider client={client}>
+        <IssueTitlesProvider>
+          <MemoryRouter>
+            <RunCard run={current} />
+          </MemoryRouter>
+        </IssueTitlesProvider>
+      </ClientProvider>
+    );
+    const { rerender } = render(tree(r));
+    return { article: screen.getByRole("article"), rerender: (next: Run) => rerender(tree(next)) };
+  }
+
+  it("closes the confirm group when the run ends and becomes active again", async () => {
+    const user = userEvent.setup();
+    const r = run({ kind: "implementation", status: "running" });
+    const { article, rerender } = rerenderCard(r);
+    await user.click(within(article).getByRole("button", { name: "Stop" }));
+    expect(within(article).getByRole("group")).toBeInTheDocument();
+    rerender({ ...r, status: "done" });
+    rerender({ ...r, status: "running" });
+    expect(within(article).queryByRole("group")).not.toBeInTheDocument();
+    expect(within(article).getByRole("button", { name: "Stop" })).toBeInTheDocument();
+  });
+
+  it("removes the old stop error when the run ends and becomes active again", async () => {
+    const user = userEvent.setup();
+    const r = run({ kind: "implementation", status: "running" });
+    const { article, rerender } = rerenderCard(r, () => Promise.reject(new ApiRequestError(409, { error: "run is not active" })));
+    await user.click(within(article).getByRole("button", { name: "Stop" }));
+    await user.click(within(article).getByRole("button", { name: "Confirm" }));
+    expect(await within(article).findByRole("alert")).toBeInTheDocument();
+    rerender({ ...r, status: "done" });
+    rerender({ ...r, status: "running" });
+    expect(within(article).queryByRole("alert")).not.toBeInTheDocument();
+  });
 });
 
 describe("run card heartbeat", () => {
