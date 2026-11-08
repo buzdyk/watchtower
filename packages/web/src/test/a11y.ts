@@ -33,3 +33,15 @@ export function watchChanges(element: Node): () => number {
     return records.length;
   };
 }
+
+// The number of changes since the call that add a node or change a text in the element. A screen reader reads
+// these changes in a live region. It does not read a removal.
+export function watchAdditions(element: Node): () => number {
+  const records: MutationRecord[] = [];
+  const observer = new MutationObserver((list) => records.push(...list));
+  observer.observe(element, { childList: true, subtree: true, characterData: true });
+  return () => {
+    records.push(...observer.takeRecords());
+    return records.filter((r) => r.type === "characterData" || r.addedNodes.length > 0).length;
+  };
+}

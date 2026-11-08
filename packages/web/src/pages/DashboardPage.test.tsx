@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import type { CheckoutReport, RunnerReport } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ask, question, sighting } from "../test/fixtures.ts";
-import { watchChanges } from "../test/a11y.ts";
+import { watchAdditions, watchChanges } from "../test/a11y.ts";
 import { fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
@@ -108,6 +108,27 @@ describe("the new count on the dashboard", () => {
     await waitFor(() => expect(client.sightings.list.mock.calls.length).toBeGreaterThan(loads));
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(changed.map((c) => c())).toEqual([0, 0]);
+  });
+
+  it("clears the new count, and announces nothing, when a poll takes the new sighting out", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let sightings = [sighting()];
+    renderApp(fakeClient({ sightings: async () => sightings }));
+    const page = screen.getByRole("region", { name: "Dashboard" });
+    const line = within(page).getAllByRole("listitem")[0]!;
+    expect(await within(line).findByText("1 open")).toBeInTheDocument();
+    const status = within(page).getByRole("status", { name: "New sightings" });
+
+    sightings = [sighting(), sighting({ id: "si2", issue: "WT-31" })];
+    await reload();
+    expect(await within(status).findByText("2 open sightings, 1 new.")).toBeInTheDocument();
+
+    const added = watchAdditions(status);
+    sightings = [sighting()];
+    await reload();
+    expect(await within(line).findByText("1 open")).toBeInTheDocument();
+    expect(status).toBeEmptyDOMElement();
+    expect(added()).toBe(0);
   });
 });
 

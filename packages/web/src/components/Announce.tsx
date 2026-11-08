@@ -11,8 +11,9 @@ type Added<T> = {
 };
 
 // The items that a load added to a list: the IDs that no earlier list on the page had. The first list adds
-// nothing, so a page that opens announces nothing. A list that only loses items, or does not change, adds
-// nothing, and the state stays as it is.
+// nothing, so a page that opens announces nothing. A list that does not change keeps the state as it is.
+// A list that changes and adds nothing, for example a list that loses an item, clears the items and keeps seq:
+// the old text is not true now. A screen reader does not read the removal of text.
 export function useAdded<T>(list: readonly T[] | undefined, idOf: (item: T) => string): Added<T> {
   const seen = useRef<Set<string> | null>(null);
   const [added, setAdded] = useState<Added<T>>({ items: [], count: 0, seq: 0 });
@@ -34,6 +35,7 @@ export function useAdded<T>(list: readonly T[] | undefined, idOf: (item: T) => s
     const items = list.filter((item) => !known.has(idOf(item)));
     for (const id of ids) known.add(id);
     if (items.length > 0) setAdded((prev) => ({ items, count: list.length, seq: prev.seq + 1 }));
+    else setAdded((prev) => (prev.items.length === 0 ? prev : { items: [], count: list.length, seq: prev.seq }));
   }, [key]);
   return added;
 }
@@ -45,7 +47,7 @@ export function NewCount<T extends { id: string }>({ list, one, many }: { list: 
   const { items, count, seq } = useAdded(list, (item) => item.id);
   return (
     <p className="visually-hidden" role="status" aria-label={`New ${many}`}>
-      {seq > 0 && <span key={seq}>{`${count} open ${count === 1 ? one : many}, ${items.length} new.`}</span>}
+      {items.length > 0 && <span key={seq}>{`${count} open ${count === 1 ? one : many}, ${items.length} new.`}</span>}
     </p>
   );
 }

@@ -1337,7 +1337,9 @@ function ChatLog({ idPrefix, watchId, entries, facts, focusId, box, onAnswered, 
 }
 
 // What a screen reader reads when a load brings new entries from the agent: a message, or an open question.
-// The first load reads nothing. A load that brings nothing new leaves the status as it is.
+// The first load reads nothing. A load that changes nothing leaves the status as it is. A load that changes
+// the list and brings nothing new clears the status, for example when the user answers a question: the old
+// text names a question that is not open now.
 function ChatNews({ entries }: { entries: Entry[] | undefined }) {
   const news = entries?.filter(
     (e) => (e.kind === "message" && e.message.author === "agent") || (e.kind === "question" && e.question.status === "open"),
@@ -1345,7 +1347,7 @@ function ChatNews({ entries }: { entries: Entry[] | undefined }) {
   const { items, seq } = useAdded(news, entryKey);
   return (
     <div className="visually-hidden" role="status" aria-label="New messages">
-      {seq > 0 && (
+      {items.length > 0 && (
         <span key={seq}>
           {/* Oldest first, as the agent wrote them. */}
           {items.toReversed().map((e) => (

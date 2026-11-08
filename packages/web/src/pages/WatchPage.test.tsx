@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
 import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, search, watch } from "../test/fixtures.ts";
-import { headingFaults, watchChanges } from "../test/a11y.ts";
+import { headingFaults, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
@@ -1054,6 +1054,29 @@ describe("the announcement of new messages", () => {
     await reload();
     await v.findByRole("article", { name: "Which store holds agent messages?" });
     await waitFor(() => expect(status).toHaveTextContent(/^Question: Which store holds agent messages\?$/));
+  });
+  it("clears the status, and announces nothing, when a poll closes the new question", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let questions: ReturnType<typeof question>[] = [];
+    const { v } = chat(async () => questions, { messages: async () => [message()] });
+    await v.findByRole("article", { name: "Agent message" });
+    const status = v.getByRole("status", { name: "New messages" });
+
+    questions = [question({ createdAt: "2026-10-20T10:02:00.000Z" })];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent(/^Question: Which store holds agent messages\?$/));
+
+    const added = watchAdditions(status);
+    questions = [
+      question({
+        createdAt: "2026-10-20T10:02:00.000Z",
+        status: "answered",
+        answer: { optionKey: "sqlite", text: null, answeredBy: "user", answeredAt: "2026-10-20T10:03:00.000Z" },
+      }),
+    ];
+    await reload();
+    await waitFor(() => expect(status).toBeEmptyDOMElement());
+    expect(added()).toBe(0);
   });
 });
 

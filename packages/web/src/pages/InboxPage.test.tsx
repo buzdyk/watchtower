@@ -1,6 +1,6 @@
 import { CLOCK_MS } from "../useLive.ts";
 import { act, waitFor, within } from "@testing-library/react";
-import { watchChanges } from "../test/a11y.ts";
+import { watchAdditions, watchChanges } from "../test/a11y.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
 import { question, run, sighting, sightingHint, watch } from "../test/fixtures.ts";
@@ -1196,6 +1196,50 @@ describe("the new count on the inbox pages", () => {
     await reload();
     await waitFor(() => expect(v.queryByRole("article", { name: /WT-31/ })).not.toBeInTheDocument());
     expect(changed()).toBe(0);
+  });
+
+  it("clears the new count, and announces nothing, when a poll takes the new sighting out", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let open = [sighting()];
+    const v = view(fakeClient({ sightings: async () => open }), "/inbox/routing");
+    await v.findByRole("article", { name: "WT-30 New issue" });
+    const status = v.getByRole("status", { name: "New sightings" });
+
+    open = [sighting({ id: "si2", issue: "WT-31", issueTitle: "Other issue" }), sighting()];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent("2 open sightings, 1 new."));
+
+    const added = watchAdditions(status);
+    open = [sighting()];
+    await reload();
+    await waitFor(() => expect(v.queryByRole("article", { name: /WT-31/ })).not.toBeInTheDocument());
+    expect(status).toBeEmptyDOMElement();
+    open = [];
+    await reload();
+    await v.findByText("No open sightings.");
+    expect(status).toBeEmptyDOMElement();
+    expect(added()).toBe(0);
+  });
+
+  it("clears the new count, and announces nothing, when the user dismisses a sighting", async ({ signal }) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = setupUser(signal);
+    let open = [sighting()];
+    const client = fakeClient({ sightings: async () => open, decide: async () => sighting({ status: "dismissed" }) });
+    const v = view(client, "/inbox/routing");
+    await v.findByRole("article", { name: "WT-30 New issue" });
+    const status = v.getByRole("status", { name: "New sightings" });
+
+    open = [sighting({ id: "si2", issue: "WT-31", issueTitle: "Other issue" }), sighting()];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent("2 open sightings, 1 new."));
+
+    const added = watchAdditions(status);
+    const card = v.getByRole("article", { name: /WT-31/ });
+    await user.click(within(card).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(v.queryByRole("article", { name: /WT-31/ })).not.toBeInTheDocument());
+    expect(status).toBeEmptyDOMElement();
+    expect(added()).toBe(0);
   });
 
   it("announces the new count of the questions when a poll adds one, and nothing when a poll changes nothing", async () => {
