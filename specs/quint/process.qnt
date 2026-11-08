@@ -8,10 +8,11 @@
 // cut the turns of each kind of run. The extractions of a watch block Mark done and the end of the watch, and a Fix
 // here resumes the latest run of the watch.
 // Leaves out: of segment 2, the lost link (partitionStep): a crash and a stop cut the turns here. Of segment 3, the
-// limit of the merge runs and the findings of a review round: a handoff turn opens and closes a round. main moves at
-// most twice. The push of a merge run comes at its done end, and each send of the replies of an answer run
-// pushes. Of segment 4, the blockers, the hold and the stack: no issue of the model has a blocker. Edits: commit
-// gives the branch a commit with no changes left. The push gate.
+// limit of the merge runs and the findings of a review round: a handoff turn opens and closes a round. The code gives
+// open_review and close_review to each kind of run except a check run (packages/runner/src/tools.ts), so a run of
+// another kind can also open and close a round. main moves at most twice. The push of a merge run comes at its done
+// end, and each send of the replies of an answer run pushes. Of segment 4, the blockers, the hold and the stack: no
+// issue of the model has a blocker. Edits: commit gives the branch a commit with no changes left. The push gate.
 // Of segment 5, Scope and Dev of an extraction, the auto actions of Jev, unfix, and a filing that fails: the runner
 // files an extraction in one step. Of segment 6, a link of an issue to the chat, and the publish steps one by one.
 // Of ADR 0028, the dev run that ends done with a document of its issue and no PR, and moves the issue to In Review:
