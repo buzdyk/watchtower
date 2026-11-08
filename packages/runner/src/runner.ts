@@ -12,7 +12,6 @@ import {
   type ChatBefore,
   LEASE_TTL_MS,
   type Client,
-  DEV_STATUSES,
   type EpicMember,
   isClosed,
   type MessageSubagent,
@@ -27,19 +26,16 @@ import {
   WAKEUP_NOT_PENDING,
   SCOPED_STATUS,
   samePr,
-  UnreadableBodyError,
   UnreadableRunError,
   type Wakeup,
-  SIGHTING_DEV_STATUSES,
 } from "@watchtower/contract";
-import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { abortable, sleep } from "./abort.ts";
 import { createLease, LEASE_LAPSED, LEASE_RENEW_MS, LEASE_TIMEOUT_MS } from "./lease.ts";
 import { answerComment } from "./activity.ts";
 import type { CheckoutPort } from "./checkout.ts";
 import { createCheckoutJob } from "./checkout-job.ts";
 import { type AutoMerge, DEFAULT_CONFIG, type DevAfterScoping, type HandoffAfterDev, type MergeMain } from "./config.ts";
-import { contractReader } from "./contract-check.ts";
+import { createClaim } from "./claim.ts";
 import type { DiskPort } from "./disk.ts";
 import { createDiskJob } from "./disk-job.ts";
 import { createFetchQueue } from "./fetch-queue.ts";
@@ -54,21 +50,14 @@ import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import { changedIssues, changedSection, epicMember, PublishError, publishDraft, publishedIssues, readEpic } from "./publish.ts";
 import {
-  answerPrompt,
   answersPrompt,
-  chatPrompt,
   chatReplyPrompt,
-  checkPrompt,
   checkSystemAppend,
-  handoffPrompt,
   issueLinkNote,
-  issuePrompt,
-  mergePrompt,
   prNumber,
   resumePrompt,
   systemAppend,
   withIssueLine,
-  withUserMessage,
 } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./run-env.ts";
 import { createPrFlow } from "./pr-flow.ts";
@@ -82,7 +71,9 @@ import { createWebSearch, type WebSearch } from "./search.ts";
 import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
 import type { StackReportPort } from "./stack-report.ts";
 import type { StackSweepPort } from "./stacks.ts";
+import { createSlots } from "./slots.ts";
 import { createStacksJob } from "./stacks-job.ts";
+import { brief, isStopped, message, rawKind } from "./errors.ts";
 import { inWorktrees, type WorktreePort } from "./worktree.ts";
 
 export { LEASE_LAPSED, LEASE_RENEW_MS } from "./lease.ts";
@@ -152,7 +143,7 @@ export type RunnerDeps = {
   // The least time between two passes of the report of the stacks. The first tick reports.
   stackReportMs?: number;
   // The wait after a claim stops on a run with no readable ID, before the runner claims again. Each stop in
-  // a row doubles the wait, up to CLAIM_RETRY_MAX_MS.
+  // a row doubles the wait, up to CLAIM_RETRY_MAX_MS (claim.ts).
   claimRetryMs?: number;
   // The least time between two checks for open PRs that are behind origin/<prBase>, between two checks
   // for merged PRs, and between two merge checks.
@@ -281,14 +272,6 @@ export const ACTIVITY_FLUSH_MS = 30_000;
 // The topics of the store that can give the runner work: a queued run, or a pending wakeup.
 export const WAKE_TOPICS: ReadonlySet<string> = new Set(["runs", "wakeups"]);
 
-// The longest wait before a claim after a stop.
-const CLAIM_RETRY_MAX_MS = 60 * 60_000;
-
-// The reason of the claim stop when the contract of the runner is not the contract of the api. It has no
-// period at its end, as the other reasons: the log and the Dashboard add one.
-export const CONTRACT_STOP =
-  "The contract of this runner is not the contract of the api. Restart the runner: make runner, or the runner action of the Ops page";
-
 // The pause at a Claude usage limit when the SDK gives no reset time, or a reset time that is less than
 // USAGE_LIMIT_MIN_MS ahead.
 export const USAGE_LIMIT_DELAY_MS = 15 * 60_000;
@@ -305,10 +288,6 @@ const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
 // gets a 409. seen: the count of runs changes at the start of the resume, or null when serve read no stream then.
 // noted: the messages of the watch have the note of the wakeup.
 type Block = { watchId: string; issue: string | null; seen: number | null; noted: boolean };
-
-// A pause of the runner at a usage limit, in milliseconds by the clock of the runner. limit: the
-// rateLimitType of the SDK, or null when the runner does not know it.
-type Pause = { since: number; until: number; limit: string | null };
 
 // The start of the note of a failed turn in the messages of the watch. A turn that put text of the agent in
 // the messages replied, so the note does not say that the agent could not reply.
@@ -360,12 +339,6 @@ export function linearNote(status: string | null): string | null {
 }
 // Each Linear note: a run gets at most one Linear note, also when the status changes between turns.
 const LINEAR_NOTES = [...LINEAR_FIXES.keys()].map((status) => linearNote(status)!);
-// The live statuses in which the dev run of Dev on a sighting starts: the sighting statuses, and DEV_STATUSES.
-const SIGHTING_DEV_RUN_STATUSES = [...new Set([...SIGHTING_DEV_STATUSES, ...DEV_STATUSES])];
-const KIND_FOR_STATUS: Record<string, "scoping" | "implementation"> = {
-  Scoping: "scoping",
-  [SCOPED_STATUS]: "implementation",
-};
 
 // The Linear status of the issue of a filed extraction, from the then of its file-extraction wakeup.
 export function filingStatus(then: Wakeup["then"]): string {
@@ -455,8 +428,6 @@ export function createRunner({
       for (const controller of controllers) controller.abort(LEASE_LAPSED);
     },
   });
-  // Issue key (or watch ID, in a watch without an issue) to the work on its run. One run for each at a time.
-  const working = new Map<string, Promise<void>>();
   // Wakeup ID to the filing of its extraction. One filing for each wakeup at a time.
   const filing = new Map<string, Promise<void>>();
   // Send-replies wakeup ID to the replies that its send posted, until the API ends the send. The API also has the
@@ -468,8 +439,6 @@ export function createRunner({
   const fileFailures = new Map<string, number>();
   // The base or the hold of each dev run, from its blockers.
   const order = createOrder({ client, linear, github, root: worktrees.root });
-  // The last line of the hold check of each queued dev run. The same line logs once.
-  const holdLines = new Map<string, string>();
   // The answer and chat-reply wakeups whose run cannot run now, by wakeup ID: the run is running, or another
   // run is active. The runner logged them. A poll skips such a wakeup until the block can be gone. See stillBlocked.
   const blocked = new Map<string, Block>();
@@ -498,22 +467,10 @@ export function createRunner({
   // lives here: a save with the id in a later turn, after a record that failed, still records "created". The end
   // of the run, done or failed, clears its entry. A restart of the runner loses the sets.
   const createdDocuments = new Map<string, Set<string>>();
-  // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
-  const claimedIds = new Set<string>();
-  // Run ID to the work of the claimed run, for the stop of the run: it waits for the end of the work.
-  const claimTasks = new Map<string, Promise<void>>();
-  // Run ID to the controller of the setup and the turn of the run: of a claimed run from the claim, of a resume from its
-  // start. The stop of the run by the user aborts it with STOPPED_BY_USER. Each run has its own controller, so the stop
-  // of one run does not abort the work on another run.
-  const runStops = new Map<string, AbortController>();
   // Run ID to the stop in progress of the run: the abort and the kills (halt). A second stop of the run shares it.
   const halting = new Map<string, Promise<KillResult>>();
   // Wakeup ID to the work on its run-stopped wakeup. One at a time for each wakeup.
   const stopping = new Map<string, Promise<void>>();
-  // Run IDs of the resume turns of the poll, from the start of resume() to its end. A resume turn takes a slot of
-  // maxRuns, as a claimed run in working does. A publish, a send of replies and a filing start no agent turn and
-  // take no slot.
-  const resuming = new Set<string>();
   // IDs of the pending wakeups that wait for a free slot. The runner logged them.
   const slotWaits = new Set<string>();
   // Run IDs of the resumes that changed the run to running, so that the turn of the agent started. The end of the
@@ -525,34 +482,10 @@ export function createRunner({
   // IDs of the wakeups whose resume ended at the 409 that blocked them. The end of the resume reads and clears the
   // entry. An entry in blocked from an earlier resume does not count: see resumeEnded.
   const blockEnds = new Set<string>();
-  // True when the last poll left a wakeup of an agent turn for lack of a slot. The claim then claims no run, so
-  // that a slot that frees goes to that wakeup at the next poll. Each poll sets it again.
-  let slotWaiting = false;
   // Starts a tick of serve at once. serve sets it.
   let wakeServe: () => void = () => {};
-  // Set when the runner stops claiming: a claimed run has no readable ID, the claim body cannot be read, or the
-  // api has another contract version. The runner claims again after a wait. delay: the wait of this stop. A
-  // readable run or no run clears it. The same version on GET /health also clears a version stop.
-  let claimStop: { reason: string; since: number; retryAt: number; delay: number } | null = null;
-  // The state of the claim that the API has, as JSON. Undefined before the first report that succeeded,
-  // so that the first claim of a new runner clears a stop of the last one.
-  let reportedClaim: string | undefined;
-  // The last usage limit that a turn of this runner hit. It holds until its end also when the interrupt
-  // failed, and the store has no usage-limit wakeup for it.
-  let usageHit: Pause | null = null;
-  // The pause that the pending usage-limit wakeups give, from the last read of the wakeups. The pause thus
-  // goes on after a restart of the runner. Undefined before the first read.
-  let storedPause: Pause | null | undefined;
-  // The end of the pause that the runner logged last, or null when it logged no pause or the end of one.
-  let loggedPause: number | null = null;
-  // Run ID to the error of each claimed run that this runner cannot read and did not fail yet: the PATCH
-  // failed. Nothing else ends such a run. The API does not claim a running run again. interruptStale skips an
-  // unreadable run, so the run stays running until failUnfailed fails it. Each claim tries the PATCH again.
-  const unfailed = new Map<string, string>();
-  // The IDs of the runs that this runner cannot read and logged, for the life of the process: each such run logs
-  // once. A run without a readable ID logs as null. The runner does not interrupt or fail such a run, and does
-  // not ack its wakeups: a newer runner on the same API can read it.
-  const unreadableLogged = new Set<string | null>();
+  // The slots of maxRuns: the claimed runs and the resume turns, with the stop of each run by the user.
+  const slots = createSlots({ maxRuns, wake: () => wakeServe() });
   // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
   const hints = jev
@@ -591,6 +524,31 @@ export function createRunner({
     log,
   });
   const { queueMerges, checkMergedPrs, checkMergeVerdicts, checkPublishes } = prFlow;
+  const claiming = createClaim({
+    client,
+    linear,
+    github,
+    order,
+    slots,
+    root: worktrees.root,
+    prBase,
+    env,
+    runner: lease.runner,
+    claimRetryMs,
+    leaseGone: () => leasing.lapsed() || leasing.lost(),
+    diskHeld,
+    updateCheckout,
+    fetchOrigin,
+    ensureWorktree,
+    watchPr,
+    mergeBaseError,
+    noteAtInit,
+    beat,
+    startRun,
+    now,
+    log,
+  });
+  const { claim, usagePaused, holdUsage, skipUnreadable } = claiming;
 
   // Starts the agent of a claimed run. When the agent gets its Agent SDK session, the API makes a
   // chat-reply wakeup for each message that the user sent while the run started, and a poll gives it
@@ -610,399 +568,6 @@ export function createRunner({
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
       return run(r, prompt, cwd, { stopBeats, onInit });
     });
-  }
-
-  // signal: the stop of the run by the user. It ends the setup step that awaits: the Linear read, the worktree, the
-  // fetch or the checkout update. No turn starts, and the work writes no status: the api failed the run.
-  async function work(r: Run, stopBeats: () => void, signal: AbortSignal): Promise<void> {
-    const step = <T>(promise: Promise<T>) => abortable(promise, signal);
-    try {
-      if (r.kind === "review") throw new Error("The runner does not start a review run.");
-      if (r.kind === "chat") {
-        // A chat works in the primary checkout, on main, with or without an issue (ADR 0011).
-        await step(updateCheckout(true));
-        // A chat on a watch that has its issue: the system prompt gives the key, and the note marks the
-        // line of issueLinkNote as given for the run. The note posts at the init, as in resume(), so a first turn that
-        // fails before the init gives the line on the next turn. The message stays first in the prompt.
-        const onInit = r.issue ? noteAtInit(r.id, issueLinkNote(r.issue)) : undefined;
-        await startRun(
-          r,
-          { kind: "chat", prompt: chatPrompt(r.prompt), cwd: worktrees.root, branch: null, worktree: null, onInit },
-          stopBeats,
-        );
-        return;
-      }
-      if (r.kind === "check") {
-        // A check run reads the primary checkout and the live api, and writes nothing (ADR 0024).
-        await step(updateCheckout(true));
-        const prompt = withUserMessage(await step(checkRunPrompt(r)), r.prompt);
-        await startRun(r, { kind: "check", prompt, cwd: worktrees.root, branch: null, worktree: null }, stopBeats);
-        return;
-      }
-      if (!r.issue) {
-        // A watch without an issue from before chats: a scoping run on the prompt of the user, in the repo root.
-        if (r.kind === "implementation") throw new Error("An implementation run needs a watch with an issue.");
-        if (r.kind === "handoff") throw new Error("A handoff run needs a watch with an issue.");
-        if (r.kind === "merge") throw new Error("A merge run needs a watch with an issue.");
-        if (r.kind === "answer") throw new Error("An answer run needs a watch with an issue.");
-        const prompt = chatPrompt(r.prompt);
-        await step(updateCheckout(true));
-        await startRun(r, { kind: "scoping", prompt, cwd: worktrees.root, branch: null, worktree: null }, stopBeats);
-        return;
-      }
-      const issue = await step(linear.getIssue(r.issue));
-      // Linear derives the branch name from the title, so a new title after the dev run gives another name. The
-      // branch of the newest run of the watch that has one wins: the dev run made it, and its PR is on it.
-      const branch = (await step(client.watches.get(r.watchId))).runs.findLast((run) => run.branch)?.branch ?? issue.branch;
-      if (r.kind === "handoff") {
-        // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
-        // The runner fetches origin for it: step 0 of /handoff-pr compares origin/main with origin/<base>.
-        const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
-        const { url: prUrl } = await step(watchPr(r.watchId, cwd, branch));
-        await step(fetchOrigin(cwd));
-        const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);
-        await startRun(r, { kind: "handoff", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
-        return;
-      }
-      if (r.kind === "answer") {
-        // The run answers the review threads of the PR of the watch, in the worktree of the issue, as a handoff
-        // run does (ADR 0025). The runner fetches origin for it and moves the branch to origin/<branch>, so that
-        // /answer-pr pins the head of the PR. A branch that is only ahead keeps its commits: the fix commits of an
-        // earlier round that the user did not send. The issue keeps its status.
-        const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
-        const { url: prUrl } = await step(watchPr(r.watchId, cwd, branch));
-        await step(fetchOrigin(cwd));
-        const { ahead, behind } = await step(github.fastForward({ cwd, branch: branch }));
-        if (ahead > 0 && behind > 0) {
-          throw new Error(
-            `${branch} and origin/${branch} diverged: ${ahead} local commits are not on origin, and ` +
-              `origin has ${behind} commits that the branch does not have. Merge or rebase the branch in ${cwd}, then start the run again.`,
-          );
-        }
-        const prompt = withUserMessage(answerPrompt(prNumber(prUrl)), r.prompt);
-        await startRun(r, { kind: "answer", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
-        return;
-      }
-      if (r.kind === "merge") {
-        // The run merges the base into the PR of the watch, in the worktree of the issue (ADR 0013).
-        // The agent has no token, so the runner fetches the base for it. The issue stays in its status.
-        const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
-        const open = await step(watchPr(r.watchId, cwd, branch));
-        const baseError = mergeBaseError(open);
-        if (baseError) throw new Error(baseError);
-        const prUrl = open.url;
-        await step(fetchOrigin(cwd));
-        // The runner queues no second merge run on this commit.
-        const baseSha = (await step(github.head({ cwd, ref: `origin/${prBase}` }))) ?? undefined;
-        const prompt = withUserMessage(mergePrompt(prNumber(prUrl), prBase), r.prompt);
-        await startRun(r, { kind: "merge", prompt, cwd, branch: branch, worktree: cwd, prUrl, baseSha }, stopBeats);
-        return;
-      }
-      const kind = r.kind ?? KIND_FOR_STATUS[issue.status];
-      if (!kind) {
-        throw new Error(
-          `${issue.key} has status ${issue.status || "unknown"}. Only Scoping and Todo give a run kind. Choose the kind for the run.`,
-        );
-      }
-      if (kind === "scoping") {
-        // The API gates a scoping run on its issue store, which can be up to one sync old. The live issue decides.
-        if (isClosed(issue)) throw new Error(`${issue.key} is ${issue.status || "closed"}. A scoping run needs an open issue.`);
-        // The epic: the issue and its children, one level. A child is an epic without children.
-        const children = await step(linear.children(issue.key));
-        const prompt = withUserMessage(issuePrompt(kind, issue, { children }), r.prompt);
-        const epic = [issue, ...children].map(epicMember);
-        await step(updateCheckout(true));
-        await startRun(r, { kind, prompt, cwd: worktrees.root, branch: null, worktree: null, epic }, stopBeats);
-        return;
-      }
-      // The API gates a dev run on its issue store, which can be up to one sync old. The live status decides.
-      // fromSighting picks the statuses: only the dev run of Dev on a sighting also accepts Backlog.
-      // Each other dev run needs DEV_STATUSES (ADR 0003).
-      const devStatuses = r.fromSighting ? SIGHTING_DEV_RUN_STATUSES : DEV_STATUSES;
-      if (kind === "implementation" && !devStatuses.includes(issue.status)) {
-        throw new Error(`${issue.key} has status ${issue.status || "unknown"}. A dev run needs ${devStatuses.join(", ")}.`);
-      }
-      const { base, heldBy } = await step(order.of(r, { atClaim: true }));
-      if (heldBy.length) {
-        // Linear has an open blocker with an active dev run and no branch on origin, or two or more open blockers
-        // with a branch. The run waits in the queue again, and the claim skips it until a check of the queue frees it.
-        await step(client.runs.update(r.id, { status: "queued", heldBy }));
-        holdLine(r.id, `waits for ${heldBy.join(", ")}`);
-        return;
-      }
-      const prompt = withUserMessage(issuePrompt(kind, issue), r.prompt);
-      // The run keeps its branch and its base before make worktree makes the branch. make does not move an existing
-      // branch to a new base, so a later dev run of the issue takes this base also when this run fails.
-      await step(client.runs.update(r.id, { branch: branch, base }));
-      // A run with one open blocker that has a branch is stacked on that branch. Its PR goes into that branch.
-      const from = base ? { base: `origin/${base}` } : {};
-      const cwd = await step(ensureWorktree({ key: issue.key, branch: branch, ...from }));
-      if (issue.status !== "In Progress") await step(linear.setStatus(issue.key, "In Progress"));
-      await startRun(r, { kind, prompt, cwd, branch: branch, worktree: cwd, ...(base ? { base } : {}) }, stopBeats);
-    } catch (err) {
-      if (signal.aborted || isStopped(err)) {
-        log(`run ${r.id}: the user stopped the run before its turn. The runner starts no turn.`);
-        return;
-      }
-      // The error of gh can hold a secret value, as the other run errors can. The user can stop the run after the
-      // step failed and before this write: the write then gets 409 RUN_IS_STOPPED, and that is the stop.
-      try {
-        await client.runs.update(r.id, { status: "failed", error: masked(message(err), env), runner: lease.runner });
-      } catch (failErr) {
-        if (!isStopped(failErr)) throw failErr;
-        log(`run ${r.id}: the user stopped the run before its turn. The runner starts no turn.`);
-      }
-    }
-  }
-
-  // The first message of a check run: the sha of its release, and each check of the run with the PR of its watch.
-  async function checkRunPrompt(r: Run): Promise<string> {
-    const checks = (await client.watches.checks(r.watchId)).filter((c) => c.checkRunId === r.id);
-    if (checks.length === 0) throw new Error("The check run has no checks.");
-    const release = checks[0]!.releaseId ? await client.releases.get(checks[0]!.releaseId) : null;
-    const withPr = await Promise.all(
-      checks.map(async (c) => ({ id: c.id, title: c.title, body: c.body, prUrl: (await client.watches.get(c.watchId)).prUrl })),
-    );
-    return checkPrompt(release?.sha ?? null, withPr);
-  }
-
-  async function claim(): Promise<void> {
-    await failUnfailed();
-    // A new runner can claim before its first poll. A poll reads the wakeups before each claim of serve.
-    if (storedPause === undefined) storedPause = pauseOf(await client.wakeups.pending());
-    const paused = usagePaused();
-    await reportClaim();
-    // The check of the queue reads only the API and origin, so it runs also when the runner claims no run.
-    await holdQueued();
-    // The disk check also reports the disks, so it runs also during a pause.
-    const diskFull = await diskHeld();
-    if (paused || diskFull) return;
-    if (claimStop && now() < claimStop.retryAt) return;
-    const contract = await apiContract();
-    if (contract !== null && contract !== CONTRACT_VERSION) {
-      await stopClaim(CONTRACT_STOP);
-      return;
-    }
-    if (claimStop?.reason === CONTRACT_STOP && contract === CONTRACT_VERSION) {
-      log("claim: the contract of the api is the contract of this runner. The runner claims runs again.");
-      claimStop = null;
-      await reportClaim();
-    }
-    // The awaits above can free a slot. A wakeup that waits for a slot gets it before a queued run.
-    while (slotsInUse() < maxRuns && !slotWaiting && !leasing.lapsed() && !leasing.lost()) {
-      let r: Run | null;
-      try {
-        r = await client.runs.claim({ runner: lease.runner });
-      } catch (err) {
-        if (err instanceof UnreadableBodyError) {
-          await stopClaim(`The claim response body cannot be read as JSON: ${message(err.cause)}`);
-          return;
-        }
-        if (!(err instanceof UnreadableRunError)) throw err;
-        await unreadable(err);
-        return;
-      }
-      if (claimStop) {
-        log("claim: the claim gave a readable run or no run. The runner claims runs again.");
-        claimStop = null;
-        await reportClaim();
-      }
-      if (!r) return;
-      const key = r.issue ?? r.watchId;
-      if (working.has(key)) {
-        // 409 RUN_IS_STOPPED: the user stopped the run after the claim, and the api failed it.
-        await client.runs
-          .update(r.id, { status: "failed", error: `${r.issue ?? "The watch"} already has a run in progress in this runner.` })
-          .catch((err) => {
-            if (!isStopped(err)) throw err;
-          });
-        continue;
-      }
-      claimedIds.add(r.id);
-      const runStop = new AbortController();
-      runStops.set(r.id, runStop);
-      // The claim set the run running. The beats start now, not at the turn: the Linear read can last up to its
-      // timeout, the worktree and the checkout update have no time limit, and the heartbeat check of another runner
-      // must not find the run stale. The turn of startRun takes these beats and stops them at its end, before the flush.
-      const stopBeats = beat(r.id);
-      const task = work(r, stopBeats, runStop.signal)
-        .catch((err) => log(`run ${r.id}: ${err}`))
-        .finally(() => {
-          stopBeats();
-          working.delete(key);
-          claimedIds.delete(r.id);
-          claimTasks.delete(r.id);
-          if (runStops.get(r.id) === runStop) runStops.delete(r.id);
-          slotFreed();
-        });
-      working.set(key, task);
-      claimTasks.set(r.id, task);
-    }
-  }
-
-  // Holds each queued dev run with an open blocker that has an active dev run and no branch on origin, or with two
-  // or more open blockers that have a branch. Frees each held run that has neither. The claim skips a held run, so
-  // the claim after this check gets a free run. A check that fails leaves the run as it is, and the next poll checks
-  // it again. The check skips a queued run that the runner cannot read: it cannot read its hold. A newer runner
-  // holds it, or the claim of this runner fails it.
-  async function holdQueued(): Promise<void> {
-    let queued: Run[];
-    try {
-      ({ runs: queued } = await client.runs.listReadable({ status: "queued" }));
-    } catch (err) {
-      log(`hold check: the runner cannot list the queued runs: ${err}`);
-      return;
-    }
-    const dev = queued.filter((r) => r.kind === "implementation" && !r.worktree);
-    for (const id of holdLines.keys()) if (!dev.some((r) => r.id === id)) holdLines.delete(id);
-    const check = order.check();
-    for (const r of dev) {
-      try {
-        const { heldBy } = await check(r);
-        if (heldBy.join() === r.heldBy.join()) continue;
-        await client.runs.update(r.id, { heldBy });
-        holdLine(r.id, heldBy.length ? `waits for ${heldBy.join(", ")}` : "waits for no blocker");
-      } catch (err) {
-        holdLine(r.id, `the hold check failed: ${masked(message(err), env)}`);
-      }
-    }
-  }
-
-  // The slots of maxRuns in use: the claimed runs and the resume turns.
-  function slotsInUse(): number {
-    return working.size + resuming.size;
-  }
-
-  function holdLine(runId: string, line: string): void {
-    if (holdLines.get(runId) === line) return;
-    holdLines.set(runId, line);
-    log(`run ${runId}: ${line}`);
-  }
-
-  // The API set the run running, and this runner cannot read it. The runner fails it by its ID, so that
-  // it does not block its watch and its issue. The next tick claims again.
-  async function unreadable(err: UnreadableRunError): Promise<void> {
-    if (err.runId === null) {
-      await stopClaim(unparsed(err));
-      return;
-    }
-    const raw = err.raw as { kind?: unknown };
-    const error =
-      typeof raw.kind === "string" && !RunKind.safeParse(raw.kind).success
-        ? `This runner does not know the kind ${raw.kind}. Restart the runner.`
-        : err.message;
-    log(`claim: ${err.message}`);
-    unfailed.set(err.runId, error);
-    await failUnfailed();
-  }
-
-  // The contract version of the api, before each claim. Null: the claim goes on, and a version stop stays until
-  // the claim clears it.
-  const apiContract = contractReader(
-    client,
-    log,
-    (err) => `claim: the runner cannot read the contract version of the api, so it claims without the check: ${err}`,
-  );
-
-  // The runner stops claiming, and backs off with each stop in a row. A version stop and a stop for an
-  // unreadable claim each have their own series.
-  async function stopClaim(reason: string): Promise<void> {
-    if (claimStop && (claimStop.reason === CONTRACT_STOP) !== (reason === CONTRACT_STOP)) claimStop = null;
-    const delay = claimStop ? Math.min(claimStop.delay * 2, CLAIM_RETRY_MAX_MS) : claimRetryMs;
-    const at = now();
-    claimStop = { reason: brief(reason), since: claimStop?.since ?? at, retryAt: at + delay, delay };
-    log(`claim: ${claimStop.reason}. The runner stops claiming runs until ${new Date(claimStop.retryAt).toISOString()}.`);
-    await reportClaim();
-  }
-
-  // Tells the API the state of the claim and the pause at a usage limit, when the API does not have it yet.
-  // A failed report logs, and the next claim tries again.
-  async function reportClaim(): Promise<void> {
-    const claimStopReport = claimStop && {
-      reason: claimStop.reason,
-      since: new Date(claimStop.since).toISOString(),
-      retryAt: new Date(claimStop.retryAt).toISOString(),
-    };
-    const pause = usagePause();
-    const usageLimit = pause && {
-      since: new Date(pause.since).toISOString(),
-      resetsAt: new Date(pause.until).toISOString(),
-      limit: pause.limit,
-    };
-    const json = JSON.stringify([claimStopReport, usageLimit]);
-    if (json === reportedClaim) return;
-    try {
-      await client.runner.report({ claimStop: claimStopReport, usageLimit });
-      reportedClaim = json;
-    } catch (err) {
-      log(`claim: the runner cannot report the state of its claim. The next claim tries again: ${err}`);
-    }
-  }
-
-  // The pause of the pending usage-limit wakeups that are not due: until the latest dueAt, since the oldest
-  // wakeup. Null when each one is due.
-  function pauseOf(pending: Wakeup[]): Pause | null {
-    const limits = pending.filter((w) => w.reason === "usage-limit" && w.dueAt && Date.parse(w.dueAt) > now());
-    if (limits.length === 0) return null;
-    return {
-      since: Math.min(...limits.map((w) => Date.parse(w.createdAt))),
-      until: Math.max(...limits.map((w) => Date.parse(w.dueAt!))),
-      limit: null,
-    };
-  }
-
-  // The pause at a usage limit now: the pause of the store and the last limit of a turn here. Null when
-  // neither holds. The limit of a turn here gives the rateLimitType.
-  function usagePause(): Pause | null {
-    const at = now();
-    const held = [storedPause, usageHit].filter((p): p is Pause => !!p && p.until > at);
-    if (held.length === 0) return null;
-    const hit = usageHit && usageHit.until > at ? usageHit : null;
-    return {
-      since: Math.min(...held.map((p) => p.since)),
-      until: Math.max(...held.map((p) => p.until)),
-      limit: hit?.limit ?? null,
-    };
-  }
-
-  // True while the runner is paused at a usage limit: it claims no run and starts no agent turn. A
-  // publish and a filing go on. Logs the start, a new end, and the end of the pause once.
-  function usagePaused(): boolean {
-    const pause = usagePause();
-    if (pause && pause.until !== loggedPause) {
-      const limit = pause.limit ? ` (${pause.limit})` : "";
-      log(`usage limit${limit}: the runner claims no run and resumes no run until ${new Date(pause.until).toISOString()}.`);
-    } else if (!pause && loggedPause !== null) {
-      log("usage limit: the limit is reset. Runs start again.");
-    }
-    loggedPause = pause?.until ?? null;
-    return pause !== null;
-  }
-
-  // A turn hit a usage limit. A pause that holds keeps its start, and ends at the later end.
-  function holdUsage(until: number, limit: string | null): void {
-    const at = now();
-    const held = usageHit && usageHit.until > at ? usageHit : null;
-    usageHit = { since: held?.since ?? at, until: Math.max(until, held?.until ?? 0), limit: limit ?? held?.limit ?? null };
-  }
-
-  // Fails each unreadable run in unfailed. A run stays there until its PATCH succeeds or answers 404. A
-  // failed PATCH does not stop the others or the claim of the readable runs.
-  async function failUnfailed(): Promise<void> {
-    for (const [runId, error] of unfailed) {
-      try {
-        await client.runs.failUnreadable(runId, error);
-        unfailed.delete(runId);
-      } catch (err) {
-        // A 404: the run is gone, so nothing is left to fail.
-        if (err instanceof ApiRequestError && err.status === 404) {
-          unfailed.delete(runId);
-          log(`run ${runId}: the unreadable run is gone: ${err}`);
-          continue;
-        }
-        log(`run ${runId}: the runner cannot fail the unreadable run. The next claim tries again: ${err}`);
-      }
-    }
   }
 
   // The issue tools need an implementation, a handoff, a merge or an answer run with a branch and a worktree. The PR of
@@ -1202,12 +767,11 @@ export function createRunner({
     }
   }
 
-  // Resumes the run of the wakeup with its Agent SDK session ID. A done or failed run runs again: the
-  // same run, not a new one. The resume has its own controller of the run (runStops): a stop of the run by the user
-  // ends the setup of the turn and the turn, and the resume then writes no status.
+  // Resumes the run of the wakeup with its Agent SDK session ID. A done or failed run runs again: the same run, not
+  // a new one. The resume has its own controller of the run (slots.runStop): a stop of the run by the user ends the
+  // setup of the turn and the turn, and the resume then writes no status.
   async function resume(wakeup: Wakeup): Promise<Outcome> {
-    const runStop = new AbortController();
-    runStops.set(wakeup.runId, runStop);
+    const runStop = slots.runStop(wakeup.runId);
     try {
       return await resumeRun(wakeup, runStop.signal);
     } catch (err) {
@@ -1217,7 +781,7 @@ export function createRunner({
       log(`run ${wakeup.runId}: the user stopped the run before its turn. The runner starts no turn.`);
       return "failed";
     } finally {
-      if (runStops.get(wakeup.runId) === runStop) runStops.delete(wakeup.runId);
+      slots.dropRunStop(wakeup.runId, runStop);
     }
   }
 
@@ -1712,7 +1276,7 @@ export function createRunner({
     const stop = options.stopBeats ?? beat(r.id);
     // The stop of the run by the user. It can come after the turn, while a write of its end is in flight: the api then
     // gives 409, and the end treats it as the stop, with no error line.
-    const userStop = runStops.get(r.id)?.signal;
+    const userStop = slots.stopSignal(r.id);
     const byUser = (err: unknown) => isStopped(err) || userStop?.reason === STOPPED_BY_USER;
     let ended: TurnEnd;
     try {
@@ -1847,7 +1411,7 @@ export function createRunner({
     if (leasing.lapsed()) abortController.abort(LEASE_LAPSED);
     else if (runnerStopped && before) abortController.abort();
     // The stop of the run by the user aborts the turn with STOPPED_BY_USER, also when it came before the turn.
-    const userStop = runStops.get(r.id)?.signal;
+    const userStop = slots.stopSignal(r.id);
     const stopTurn = () => abortController.abort(STOPPED_BY_USER);
     if (userStop?.aborted) stopTurn();
     else userStop?.addEventListener("abort", stopTurn, { once: true });
@@ -2481,7 +2045,7 @@ export function createRunner({
   async function poll(signal?: AbortSignal): Promise<void> {
     const stopped = () => runnerStopped || signal?.aborted === true;
     // A poll that fails before its wakeups clears the gate, so the claim goes on.
-    slotWaiting = false;
+    slots.clearWait();
     // Before the wakeups: a pending answer to a run that is running with no turn starts a resume on each
     // poll, and the check skips a run that a resume holds. The interrupt then makes a runner-restarted
     // wakeup that this poll reads, and that goes first.
@@ -2492,7 +2056,7 @@ export function createRunner({
     if (stopped()) return;
     const pending = await client.wakeups.pending();
     if (stopped()) return;
-    storedPause = pauseOf(pending);
+    claiming.readPause(pending);
     // The API can end a filing and lose the response, so the runner does not know that it ended.
     // A wakeup that is not pending and has no filing in progress needs no failure time.
     const ids = new Set(pending.map((w) => w.id));
@@ -2578,10 +2142,10 @@ export function createRunner({
       if (stopped()) return;
       // No free slot, or an earlier wakeup waits for one: the wakeup stays pending, and a later poll tries it again.
       // The order of the wakeups thus holds, and a restart wakeup goes first. The poll runs before the claim, and
-      // slotWaiting stops the claim, so the resumes take the free slots first.
-      if (waiting || slotsInUse() >= maxRuns) {
+      // slots.wait() stops the claim, so the resumes take the free slots first.
+      if (waiting || !slots.free()) {
         waiting = true;
-        slotWaiting = true;
+        slots.wait();
         if (!slotWaits.has(wakeup.id)) {
           slotWaits.add(wakeup.id);
           log(`${wakeup.reason} ${wakeup.refId}: run ${wakeup.runId} waits for a free slot: max_runs is ${maxRuns}.`);
@@ -2591,7 +2155,7 @@ export function createRunner({
       slotWaits.delete(wakeup.id);
       const runId = wakeup.runId;
       resumeSkips.delete(wakeup.id);
-      resuming.add(runId);
+      slots.resumeStarted(runId);
       let threw = false;
       exclusive(runId, () => resume(wakeup))
         .catch((err) => {
@@ -2599,7 +2163,7 @@ export function createRunner({
           log(`resume ${runId}: ${err}`);
         })
         .finally(() => {
-          resuming.delete(runId);
+          slots.resumeEnded(runId);
           resumeEnded(wakeup, threw);
         });
     }
@@ -2621,9 +2185,9 @@ export function createRunner({
     const inFlight = halting.get(runId);
     if (inFlight) return inFlight;
     const stop = (async () => {
-      runStops.get(runId)?.abort(STOPPED_BY_USER);
+      slots.abort(runId, STOPPED_BY_USER);
       const first = await processes.killRun(runId);
-      const tasks = [active.get(runId), claimTasks.get(runId)].filter((t) => t !== undefined);
+      const tasks = [active.get(runId), slots.claimTask(runId)].filter((t) => t !== undefined);
       if (tasks.length === 0) return first;
       await Promise.allSettled(tasks);
       const second = await processes.killRun(runId);
@@ -2650,7 +2214,7 @@ export function createRunner({
     const started = turnStarted.delete(wakeup.runId);
     const blockEnd = blockEnds.delete(wakeup.id);
     if (started && !threw) {
-      slotFreed();
+      slots.slotFreed();
       return;
     }
     if (!threw && blockEnd && (blocked.get(wakeup.id)?.seen ?? null) !== null) {
@@ -2658,12 +2222,6 @@ export function createRunner({
       return;
     }
     resumeSkips.set(wakeup.id, { at: now(), skipped: false });
-  }
-
-  // Called when a claimed run or a resume turn frees its slot. It starts a tick at once when a wakeup waits for a
-  // slot, so that the wakeup does not wait for pollMs.
-  function slotFreed(): void {
-    if (slotWaiting) wakeServe();
   }
 
   // A crash leaves a run running with no agent at work. When no process of this runner runs it and its
@@ -2679,13 +2237,13 @@ export function createRunner({
     const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
     if (stopped()) return [];
     for (const err of unreadable) {
-      if ((err.runId !== null && unfailed.has(err.runId)) || rawKind(err) === "ops") continue;
+      if ((err.runId !== null && claiming.unfailed(err.runId)) || rawKind(err) === "ops") continue;
       skipUnreadable("heartbeat check", err);
     }
     const running = new Map<string, Run>();
     for (const r of runs) {
       running.set(r.id, r);
-      if (r.kind === "ops" || active.has(r.id) || claimedIds.has(r.id)) continue;
+      if (r.kind === "ops" || active.has(r.id) || slots.claimed(r.id)) continue;
       const alive = r.lastHeartbeatAt ?? r.claimedAt;
       if (alive === null || now() - Date.parse(alive) <= STALE_BEATS * heartbeatMs) continue;
       // An interrupt before this one awaits. The stop can come in that time.
@@ -2713,13 +2271,6 @@ export function createRunner({
     const blocks = (o: Run) => o.watchId === block.watchId || (block.issue !== null && o.issue === block.issue);
     if (running?.some(blocks)) return true;
     return streamed && block.seen === runsSeen;
-  }
-
-  // Logs a run that this runner cannot read, once for each run ID in the life of the process.
-  function skipUnreadable(where: string, err: UnreadableRunError, runId = err.runId): void {
-    if (unreadableLogged.has(runId)) return;
-    unreadableLogged.add(runId);
-    log(`${where}: ${unreadableLine(err, runId)}. The runner skips the run: a newer runner can read it.`);
   }
 
   function syncIssues(force = false): Promise<boolean> {
@@ -2876,8 +2427,8 @@ export function createRunner({
   }
 
   async function idle(): Promise<void> {
-    while (active.size || working.size || filing.size || stopping.size || halting.size) {
-      await Promise.allSettled([...active.values(), ...working.values(), ...filing.values(), ...stopping.values(), ...halting.values()]);
+    while (active.size || slots.claimTasks().length || filing.size || stopping.size || halting.size) {
+      await Promise.allSettled([...active.values(), ...slots.claimTasks(), ...filing.values(), ...stopping.values(), ...halting.values()]);
     }
   }
 
@@ -2920,11 +2471,6 @@ export async function serveUntilStop(
   if (end === "lost") return 1;
   await runner.release();
   return 0;
-}
-
-// The 409 of a write to a run that the user stopped.
-function isStopped(err: unknown): boolean {
-  return err instanceof ApiRequestError && err.status === 409 && err.message === RUN_IS_STOPPED;
 }
 
 // Exits the process with the code of serveUntilStop, also when the code is 0. A poll call can still be in
@@ -2982,41 +2528,6 @@ function subagentOf(
 ): MessageSubagent | null {
   const id = message.parent_tool_use_id;
   return id ? { id, label: subagents.get(id) ?? SUBAGENT } : null;
-}
-
-function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-const BRIEF_MAX = 500;
-
-// The parse error of the claimed run on one line, for example "id: Invalid input: expected string".
-function unparsed(err: UnreadableRunError): string {
-  return `The claimed run ${err.runId ?? "without an ID"} does not parse: ${parseIssues(err)}`;
-}
-
-// The error of a run that does not parse, on one line, for a log.
-export function unreadableLine(err: UnreadableRunError, runId = err.runId): string {
-  return `The run ${runId ?? "without an ID"} does not parse: ${parseIssues(err)}`;
-}
-
-// The kind of the raw run that does not parse, or null when it has no kind of type string.
-export function rawKind(err: UnreadableRunError): string | null {
-  const kind = err.raw !== null && typeof err.raw === "object" ? (err.raw as { kind?: unknown }).kind : undefined;
-  return typeof kind === "string" ? kind : null;
-}
-
-function parseIssues(err: UnreadableRunError): string {
-  return err.parseError.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)).join("; ");
-}
-
-// The first line of the text that is not blank, with a maximum of BRIEF_MAX characters. A 5xx page
-// from a proxy can put a long HTML body into the error. The card and the status element show the
-// error, so it stays short.
-function brief(text: string, empty = "The filing failed with no error text."): string {
-  const line = text.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
-  if (line === "") return empty;
-  return line.length > BRIEF_MAX ? `${line.slice(0, BRIEF_MAX - 1)}…` : line;
 }
 
 // wake ends the current wait, or the next one when no wait is in progress.

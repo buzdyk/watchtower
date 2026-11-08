@@ -18,10 +18,12 @@ import { createOpsTools, OP_FINISH, OPS_TOOLS, type OpsToolset } from "./ops-too
 import type { OpsPort } from "./ops.ts";
 import { noAnswer, retryPost } from "./post.ts";
 import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from "./prompts.ts";
-import { ACTIVITY_FLUSH_MS, type QueryFn, rawKind, unreadableLine } from "./runner.ts";
+import { rawKind } from "./errors.ts";
+import { ACTIVITY_FLUSH_MS, type QueryFn } from "./runner.ts";
 import { masked, sessionEnv } from "./run-env.ts";
 import { activityLog } from "./tool-activity.ts";
 import { ASK_QUESTION } from "./tools.ts";
+import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.ts";
 
 const SERVER = "watchtower";
 // The names of the tools of the ops agent, as the SDK gives them. The agent has no other tool.
@@ -97,10 +99,9 @@ export function createSupervisor({
   const mask = (text: string) => masked(text, env);
   // The claimed runs that the supervisor cannot read and did not fail yet: the ID and the error.
   const unfailed = new Map<string, string>();
-  // The IDs of the runs that the supervisor cannot read and logged, for the life of the process: each such run
-  // logs once. A run without a readable ID logs as null. The supervisor does not interrupt or fail such a run,
-  // and does not ack its wakeups: a newer supervisor on the same api can read it.
-  const unreadableLogged = new Set<string | null>();
+  const skipUnreadable = unreadableSkipper(log, "supervisor");
+  // A failed fail tries again at the next tick.
+  const failUnfailed = () => failUnreadable(client, unfailed, log, "supervisor", "tick");
   // The IDs of the runs whose resume found them unreadable. nextWakeup skips their wakeups, and reads each such
   // run again at each tick: a run that now reads leaves the set, and its wakeups go on.
   const unreadableSkipped = new Set<string>();
@@ -162,19 +163,6 @@ export function createSupervisor({
     const other = contract !== CONTRACT_VERSION;
     if (other && !otherContract) log(SUPERVISOR_CONTRACT);
     otherContract = other;
-  }
-
-  // A run stays in unfailed until its fail succeeds or answers 404. A failed fail tries again at the next tick.
-  async function failUnfailed(): Promise<void> {
-    for (const [runId, error] of unfailed) {
-      try {
-        await client.runs.failUnreadable(runId, error);
-        unfailed.delete(runId);
-      } catch (err) {
-        if (err instanceof ApiRequestError && err.status === 404) unfailed.delete(runId);
-        log(`run ${runId}: the supervisor cannot fail the unreadable run: ${err}`);
-      }
-    }
   }
 
   function track(runId: string, task: () => Promise<void>): void {
@@ -246,13 +234,6 @@ export function createSupervisor({
       if ((await client.questions.list({ runId: w.runId, status: "open" })).length === 0) return w;
     }
     return null;
-  }
-
-  // Logs a run that the supervisor cannot read, once for each run ID in the life of the process.
-  function skipUnreadable(where: string, err: UnreadableRunError, runId = err.runId): void {
-    if (unreadableLogged.has(runId)) return;
-    unreadableLogged.add(runId);
-    log(`${where}: ${unreadableLine(err, runId)}. The supervisor skips the run: a newer supervisor can read it.`);
   }
 
   async function start(claimed: Run): Promise<void> {

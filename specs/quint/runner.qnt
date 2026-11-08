@@ -16,8 +16,9 @@
 //   abortTurns      the abort deadline (armLeaseDeadline and lapseLease, packages/runner/src/lease.ts): a
 //                   runner with no held renew for LEASE_TTL_MS aborts its turns through onLapse. Its link
 //                   is down, so no write reaches the api.
-//   claim, resume   claim() and resume(). A runner works only while it holds the lease. The
-//                   supervisor works only on ops runs, and the runner never does (ofClaimer).
+//   claim, resume   claim() (packages/runner/src/claim.ts) and resume(). A runner works only while it
+//                   holds the lease. The supervisor works only on ops runs, and the runner never does
+//                   (ofClaimer).
 //   startTurn       the change to running, then onStart of resume(): the agent gets the batch, and
 //                   the runner acks it. After a failed ack, the wakeup stays pending in the delivered
 //                   set of the process, which a crash loses.

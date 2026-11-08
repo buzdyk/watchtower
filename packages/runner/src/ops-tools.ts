@@ -2,9 +2,10 @@ import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk"
 import { type Client, type OpsAction, type OpsFollowUp, type PutRelease, type Run, type RunnerLease, type RunStackService, type UnreadableRunError } from "@watchtower/contract";
 import { z } from "zod";
 import { changesSupervisor, commandText, type CheckoutFacts, type ExecuteResult, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
-import { unreadableLine } from "./runner.ts";
+import { unreadableLine } from "./errors.ts";
 import { maskStrings } from "./run-env.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
+import { logOnce } from "./unreadable.ts";
 
 export const OP_CHECK = "op_check";
 export const OP_EXECUTE = "op_execute";
@@ -130,8 +131,8 @@ export function createOpsTools({
   const ok = (value: unknown): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(maskStrings(value, mask)) }] });
   const refuse = (text: string): CallToolResult => ({ content: [{ type: "text", text: mask(text) }], isError: true });
 
-  // The IDs of the unreadable running runs that this toolset logged: each logs once. Null for a run without an ID.
-  const unreadableLogged = new Set<string | null>();
+  // Logs each unreadable running run once for this toolset. A run without an ID logs as null.
+  const logUnreadable = logOnce(log);
 
   // The running runs other than this one. A run that the contract cannot read stays in the list with the raw
   // fields that it has, so that op_execute still refuses while it runs: a newer runner can run it.
@@ -142,9 +143,7 @@ export function createOpsTools({
       .map((x) => ({ id: x.id, kind: x.kind, issue: x.issue, watchId: x.watchId }));
     const others = unreadable.filter((err) => err.runId !== r.id);
     for (const err of others) {
-      if (unreadableLogged.has(err.runId)) continue;
-      unreadableLogged.add(err.runId);
-      log(`ops run ${r.id}: ${unreadableLine(err)}. The check counts it as a running run.`);
+      logUnreadable(err.runId, `ops run ${r.id}: ${unreadableLine(err)}. The check counts it as a running run.`);
     }
     return [...readable, ...others.map(rawRunning)];
   };
