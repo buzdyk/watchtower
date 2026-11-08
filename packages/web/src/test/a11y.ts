@@ -48,13 +48,15 @@ export function watchAdditions(element: Node): () => number {
 
 // The layout of the boxes that scroll, for useScrollBox. jsdom has no layout and no ResizeObserver, so each
 // box gets the scrollWidth and the clientWidth that the test sets, and resize() calls each ResizeObserver.
+// observed() gives the elements of the ResizeObservers that are not disconnected, and live() gives their number.
 // Call restore() at the end of the test.
 export function mockOverflow(widths: { scrollWidth: number; clientWidth: number }) {
   const proto = HTMLElement.prototype;
   const scrollWidth = Object.getOwnPropertyDescriptor(proto, "scrollWidth");
   const clientWidth = Object.getOwnPropertyDescriptor(proto, "clientWidth");
   const resizeObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
-  const callbacks = new Set<() => void>();
+  // The elements of each ResizeObserver that is not disconnected, by its callback.
+  const callbacks = new Map<() => void, Element[]>();
   Object.defineProperty(proto, "scrollWidth", { configurable: true, get: () => widths.scrollWidth });
   Object.defineProperty(proto, "clientWidth", { configurable: true, get: () => widths.clientWidth });
   class FakeResizeObserver {
@@ -62,8 +64,8 @@ export function mockOverflow(widths: { scrollWidth: number; clientWidth: number 
     constructor(callback: () => void) {
       this.#callback = callback;
     }
-    observe() {
-      callbacks.add(this.#callback);
+    observe(element: Element) {
+      callbacks.set(this.#callback, [...(callbacks.get(this.#callback) ?? []), element]);
     }
     unobserve() {}
     disconnect() {
@@ -74,8 +76,10 @@ export function mockOverflow(widths: { scrollWidth: number; clientWidth: number 
   return {
     resize(next: { scrollWidth: number; clientWidth: number }) {
       Object.assign(widths, next);
-      callbacks.forEach((callback) => callback());
+      callbacks.forEach((_, callback) => callback());
     },
+    observed: () => [...callbacks.values()].flat(),
+    live: () => callbacks.size,
     restore() {
       for (const [name, descriptor] of [["scrollWidth", scrollWidth], ["clientWidth", clientWidth]] as const) {
         if (descriptor) Object.defineProperty(proto, name, descriptor);

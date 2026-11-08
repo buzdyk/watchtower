@@ -284,6 +284,63 @@ describe("Markdown", () => {
     }
   });
 
+  // A browser moves the focus to the body when the element with the focus loses its tabindex. jsdom keeps the
+  // focus, so the test checks the attributes.
+  it("keeps the box with the focus in the tab order when the content gets narrower, and takes it out on blur", () => {
+    const layout = mockOverflow({ scrollWidth: 600, clientWidth: 300 });
+    try {
+      const box = show("```\nif x:\n    go()\n```").querySelector("pre")! as HTMLElement;
+      act(() => screen.getByRole("group", { name: "Code" }).focus());
+      expect(box).toHaveFocus();
+
+      act(() => layout.resize({ scrollWidth: 300, clientWidth: 300 }));
+      expect(screen.getByRole("group", { name: "Code" })).toBe(box);
+      expect(box).toHaveAttribute("tabindex", "0");
+
+      act(() => box.blur());
+      expect(box).not.toHaveAttribute("tabindex");
+      expect(box).not.toHaveAttribute("role");
+      expect(box).not.toHaveAttribute("aria-label");
+    } finally {
+      layout.restore();
+    }
+  });
+
+  // The text of a code block has no box that is as wide as the text, so no ResizeObserver sees a font make it wider.
+  it("checks the width of the box again when a font loads", () => {
+    const widths = { scrollWidth: 300, clientWidth: 300 };
+    const layout = mockOverflow(widths);
+    const fonts = new EventTarget();
+    Object.defineProperty(document, "fonts", { configurable: true, value: fonts });
+    try {
+      const box = show("```\nif x:\n    go()\n```").querySelector("pre")!;
+      expect(box).not.toHaveAttribute("tabindex");
+      widths.scrollWidth = 600;
+      act(() => fonts.dispatchEvent(new Event("loadingdone")));
+      expect(screen.getByRole("group", { name: "Code" })).toBe(box);
+    } finally {
+      delete (document as unknown as Record<string, unknown>).fonts;
+      layout.restore();
+    }
+  });
+
+  it("observes the table in the box of a table, and disconnects each ResizeObserver on unmount", () => {
+    const layout = mockOverflow({ scrollWidth: 300, clientWidth: 300 });
+    try {
+      const { container, unmount } = render(
+        <MemoryRouter>
+          <Markdown text={"| Case | Result |\n| -- | -- |\n| A | B |"} />
+        </MemoryRouter>,
+      );
+      const box = container.querySelector(".markdown-table")!;
+      expect(layout.observed()).toEqual([box, box.querySelector("table")]);
+      unmount();
+      expect(layout.live()).toBe(0);
+    } finally {
+      layout.restore();
+    }
+  });
+
   it("checks the width of the box again when the text changes", () => {
     const widths = { scrollWidth: 300, clientWidth: 300 };
     const layout = mockOverflow(widths);
