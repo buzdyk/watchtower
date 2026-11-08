@@ -49,6 +49,8 @@ export function fakeClient(overrides: {
   getRun?: WebClient["runs"]["get"];
   createRun?: WebClient["runs"]["create"];
   stopRun?: WebClient["runs"]["stop"];
+  // The runs of GET /runs/stacks: the stacks still up of done watches.
+  stacks?: WebClient["runs"]["stacks"];
   watches?: WebClient["watches"]["list"];
   getWatch?: WebClient["watches"]["get"];
   createWatch?: WebClient["watches"]["create"];
@@ -149,6 +151,7 @@ export function fakeClient(overrides: {
         overrides.createRun ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
       stop: vi.fn<WebClient["runs"]["stop"]>(overrides.stopRun ?? (() => Promise.reject(new Error("not stubbed")))),
+      stacks: vi.fn<WebClient["runs"]["stacks"]>(overrides.stacks ?? (() => Promise.resolve([]))),
     },
     watches: {
       list: vi.fn<WebClient["watches"]["list"]>(overrides.watches ?? (() => Promise.resolve([]))),

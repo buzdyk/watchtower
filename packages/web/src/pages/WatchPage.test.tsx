@@ -371,6 +371,26 @@ describe("watch messages", () => {
     expect(client.watches.messages).toHaveBeenCalledTimes(1);
   });
 
+  it("shows the stack of a run on its card, and loads again when a stack report changes", async ({ signal }) => {
+    const user = setupUser(signal);
+    const report = (state: string) => ({
+      project: "wt-12",
+      services: [{ name: "api", state, health: null }],
+      worktreeRunnerPid: null,
+      error: null,
+      reportedAt: new Date().toISOString(),
+    });
+    let current = withRuns(run({ ...started, stack: report("running") }));
+    const client = fakeClient({ getWatch: async () => current });
+    const v = view(client, "/watches/w1");
+    await openRuns(user, v);
+    const list = v.getByRole("list", { name: "Runs" });
+    expect(await within(list).findByText(/^Stack up, reported/)).toBeInTheDocument();
+    current = withRuns(run({ ...started, stack: report("exited") }));
+    await act(async () => changes.change("run_stacks"));
+    expect(await within(list).findByText(/^Stack down, reported/)).toBeInTheDocument();
+  });
+
   it("shows an agent message as Markdown and a user message as plain text", async () => {
     const { v } = chat(async () => [], {
       messages: async () => [

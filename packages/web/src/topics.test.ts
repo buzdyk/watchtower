@@ -21,4 +21,10 @@ describe("READS", () => {
   it("gives watches and issues for the asks", () => {
     expect(READS.asks).toEqual(["asks", "watches", "issues"]);
   });
+
+  // A stack report changes the run card of the watch page and the Stacks still up list of the Done page.
+  it("gives run_stacks for the watch view and the done view", () => {
+    expect(READS.watch).toContain("run_stacks");
+    expect(READS.done).toContain("run_stacks");
+  });
 });

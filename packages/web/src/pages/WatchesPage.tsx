@@ -8,7 +8,7 @@ import { PageBody } from "../components/PageBody.tsx";
 import { PrLink } from "../components/PrLink.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { formatDate } from "../time.ts";
-import { useLive } from "../useLive.ts";
+import { type Live, useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { HeldBy, RunHeartbeat, WaitsForCheck } from "./RunCard.tsx";
 import { isChatWatch } from "./StartWatchForm.tsx";
@@ -209,6 +209,7 @@ export function DonePage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState<string>();
   const state = useLive((): Promise<DoneRow[]> => client.done.list({ limit }), topicsOf("done"));
+  const stacks = useLive(() => client.runs.stacks(), topicsOf("done"));
   const showMore = async () => {
     const next = Math.min(limit + DONE_LIMIT, DONE_MAX);
     setLoadingMore(true);
@@ -225,7 +226,7 @@ export function DonePage() {
     }
   };
   return (
-    <PageBody title="Done" state={state} empty="Nothing is done yet.">
+    <PageBody title="Done" state={state} empty="Nothing is done yet." intro={<StacksStillUp state={stacks} />}>
       {(rows) => (
         <>
           <ul className="stack">
@@ -262,6 +263,45 @@ export function DonePage() {
         </>
       )}
     </PageBody>
+  );
+}
+
+// The stacks of done watches that are still up, for example in a target repo with no down target, so the sweep
+// of ADR 0022 did not stop them. The list only reads: the user stops a stack in a terminal. No list when the API
+// gives no run. The text is not a live region: a screen reader does not announce a change of a stack.
+function StacksStillUp({ state }: { state: Live<Run[]> }) {
+  const { data, error } = state;
+  if (error && !data) return <p className="state-error">Could not load the stacks still up: {error.message}</p>;
+  if (!data || data.length === 0) return null;
+  return (
+    <section className="stacks-up" aria-labelledby="stacks-up-title">
+      <h2 id="stacks-up-title" className="section-title">
+        Stacks still up
+      </h2>
+      <ul className="stack">
+        {data.map((run) => (
+          <li key={run.id}>
+            <StackUpCard run={run} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function StackUpCard({ run }: { run: Run }) {
+  const stack = run.stack;
+  if (!stack) return null;
+  const running = (stack.services ?? []).filter((s) => s.state === "running").map((s) => s.name);
+  return (
+    <p className="card card-meta stack-up" title={stack.project}>
+      <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>{run.issue ?? "No issue"}</Link>
+      <span>{run.kind ?? "from status"}</span>
+      <span>Running: {running.join(", ")}</span>
+      <span>
+        Reported <time dateTime={stack.reportedAt}>{formatDate(stack.reportedAt)}</time>
+      </span>
+    </p>
   );
 }
 
