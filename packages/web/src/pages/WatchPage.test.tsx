@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
-import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, watch } from "../test/fixtures.ts";
+import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, search, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, renderApp, reload } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
@@ -27,7 +27,7 @@ const actions = () => within(screen.getByRole("tabpanel", { name: "Actions" }));
 
 const started = run({ status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:58:00.000Z" });
 
-const withRuns = (...runs: ReturnType<typeof run>[]) => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null as string | null, suggestions: [], runs });
+const withRuns = (...runs: ReturnType<typeof run>[]) => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null as string | null, suggestions: [], searches: [], runs });
 
 // The chat of watch w1 with the run r1, with these questions.
 function chat(questions: () => Promise<ReturnType<typeof question>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
@@ -293,7 +293,7 @@ describe("watch chat", () => {
 
   it("does not show the chat of the last watch after a move to another watch", async () => {
     const user = userEvent.setup();
-    const second = { ...watch({ id: "w2", issue: "WT-13" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [run({ id: "r2", watchId: "w2", issue: "WT-13", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
+    const second = { ...watch({ id: "w2", issue: "WT-13" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [run({ id: "r2", watchId: "w2", issue: "WT-13", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
     const client = fakeClient({
       getWatch: async (id) => (id === "w1" ? withRuns(started) : second),
       messages: async (watchId) => (watchId === "w1" ? [message({ text: "Chat of r1." })] : new Promise(() => {})),
@@ -344,7 +344,7 @@ describe("watch chat", () => {
     });
     const next = run({ id: "r2", issue: null, status: "queued", createdAt: "2026-10-20T11:00:00.000Z" });
     const client = fakeClient({
-      getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [scoping, next] }),
+      getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [scoping, next] }),
       messages: async () => [message({ text: "The runner logs each line twice." })],
     });
     renderApp(client, "/watches/w1");
@@ -622,7 +622,7 @@ describe("watch chat", () => {
 
   it("shows no message box in a watch that is done", async () => {
     const client = fakeClient({
-      getWatch: async () => ({ ...watch({ doneAt: "2026-10-20T12:00:00.000Z" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] }),
+      getWatch: async () => ({ ...watch({ doneAt: "2026-10-20T12:00:00.000Z" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] }),
       messages: async () => [message()],
     });
     renderApp(client, "/watches/w1");
@@ -2217,7 +2217,7 @@ describe("watch draft", () => {
   });
 
   it("has no Draft tab in a watch without an issue", async () => {
-    const client = fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [started] }) });
+    const client = fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [started] }) });
     renderApp(client, "/watches/w1");
     await screen.findByRole("log", { name: "Messages" });
     expect(tab("Messages")).toBeInTheDocument();
@@ -2227,7 +2227,7 @@ describe("watch draft", () => {
 
   it("moves between Messages, Runs, Extractions, Asks, Activity and Actions with the arrow keys in a watch without an issue", async () => {
     const user = userEvent.setup();
-    renderApp(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [started] }) }), "/watches/w1");
+    renderApp(fakeClient({ getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [started] }) }), "/watches/w1");
     await screen.findByRole("log", { name: "Messages" });
     await user.click(tab("Messages"));
     await user.keyboard("{ArrowRight}");
@@ -3235,7 +3235,7 @@ describe("mark a watch done", () => {
     const user = userEvent.setup();
     const failed = run({ issue: null, kind: "scoping", prompt: "Look into the logs", status: "failed" });
     const next = run({ id: "r2", issue: null, kind: "scoping", prompt: "Look into the logs", createdAt: "2026-10-20T10:10:00.000Z" });
-    let current = { ...watch({ issue: null }), messageWaits: true, answerWaits: false, latestRunUnstarted: true, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [failed] };
+    let current = { ...watch({ issue: null }), messageWaits: true, answerWaits: false, latestRunUnstarted: true, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [failed] };
     const client = page({
       getWatch: async () => current,
       createRun: async () => {
@@ -3454,7 +3454,7 @@ describe("mark a watch done", () => {
 
   it("shows Mark done and the question again when a load shows that a question opened the done watch again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let current = { ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
+    let current = { ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
     let questions: ReturnType<typeof question>[] = [];
     page({ getWatch: async () => current, ofRun: async () => questions });
     await openActions();
@@ -3475,7 +3475,7 @@ describe("mark a watch done", () => {
 
   it("opens a done watch again with Resume: Mark done, Hand off and the message box come back", async () => {
     const user = userEvent.setup();
-    const done = { ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] };
+    const done = { ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [run({ status: "done" })] };
     let current = done;
     const client = page({
       getWatch: async () => current,
@@ -3562,7 +3562,7 @@ describe("mark a watch done", () => {
   it("shows the error of a failed Resume and keeps the watch done", async () => {
     const user = userEvent.setup();
     page({
-      getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] }),
+      getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [run({ status: "done" })] }),
       reopenWatch: async () => Promise.reject(new Error("offline")),
     });
     await openActions();
@@ -3574,7 +3574,7 @@ describe("mark a watch done", () => {
   });
 
   it("shows no Mark done button on a done watch", async () => {
-    page({ getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], runs: [run({ status: "done" })] }) });
+    page({ getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [run({ status: "done" })] }) });
     await openActions();
     expect(await findDoneLine()).toHaveTextContent(`Watch done ${formatDate(doneAt)}`);
     expect(actions().queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
@@ -3919,7 +3919,7 @@ describe("link an issue to the watch", () => {
     answerWaits: false,
     latestRunUnstarted: false, draftWaitRunId: null,
     issueStatus: null,
-    suggestions: [],
+    suggestions: [], searches: [],
     runs: [run({ issue: null, status: "running" })],
   });
   const form = () => actions().findByRole("form", { name: "Link an issue" });
@@ -4023,7 +4023,7 @@ describe("a load of the watch that ends after a write of the page", () => {
     answerWaits: false,
     latestRunUnstarted: false, draftWaitRunId: null,
     issueStatus: null,
-    suggestions: [],
+    suggestions: [], searches: [],
     runs: [run({ issue: null, status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })],
   });
   const linked = () => ({ ...unlinked(), issue: "WT-7", runs: [run({ status: "done", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] });
@@ -4413,7 +4413,7 @@ describe("the watch page of a chat", () => {
     answerWaits: false,
     latestRunUnstarted: false, draftWaitRunId: null,
     issueStatus: issue ? "Todo" : null,
-    suggestions: [],
+    suggestions: [], searches: [],
     runs,
   });
 
@@ -4700,5 +4700,91 @@ describe("watch documents", () => {
     const items = block().getAllByRole("listitem");
     expect(items).toHaveLength(1);
     expect(items[0]).toHaveTextContent(`Planupdated${formatDate("2026-10-20T12:00:00.000Z")}`);
+  });
+});
+
+// The searches of the web of a watch. They come in the read of the watch, with no load of their own.
+describe("watch searches", () => {
+  const panel = () => within(screen.getByRole("tabpanel", { name: "Searches" }));
+  const page = (searches: ReturnType<typeof search>[]) =>
+    renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(started), searches }) }), "/watches/w1");
+
+  it("has no Searches tab when the watch has no searches", async () => {
+    page([]);
+    await screen.findByRole("log", { name: "Messages" });
+    await screen.findByRole("tab", { name: "Actions" });
+    expect(screen.queryByRole("tab", { name: "Searches" })).not.toBeInTheDocument();
+  });
+
+  it("shows one card for each search: the question, the summary, the sources as links, and the queries and fetched URLs folded", async () => {
+    const user = userEvent.setup();
+    page([
+      search(),
+      search({
+        id: "se2",
+        question: "When is the next Postgres release?",
+        status: "failed",
+        summary: null,
+        sources: [],
+        queries: ["postgres next release"],
+        fetched: [],
+        error: "The search tool timed out.",
+      }),
+    ]);
+    await user.click(await screen.findByRole("tab", { name: "Searches" }));
+    const [done, failed] = panel().getAllByRole("article");
+    expect(done).toHaveAccessibleName("Does zod 4 keep .strict() on objects?");
+    expect(within(done!).getByText("done")).toBeInTheDocument();
+    expect(within(done!).getByText("From the web: not checked")).toBeInTheDocument();
+    expect(done).toHaveTextContent("Yes. A strict object still refuses unknown keys.");
+    const sources = within(done!).getByRole("region", { name: "Sources" });
+    expect(within(sources).getByRole("link", { name: "Zod API" })).toHaveAttribute("href", "https://zod.dev/api");
+    expect(sources).toHaveTextContent("The page lists .strict() on objects.");
+    const folded = done!.querySelector("details")!;
+    expect(folded).not.toHaveAttribute("open");
+    expect(within(folded).getByText("1 query, 2 fetched URLs")).toBeInTheDocument();
+    expect(folded).toHaveTextContent("zod 4 strict object");
+    expect(within(folded).getByRole("link", { name: "https://zod.dev/v4", hidden: true })).toHaveAttribute("href", "https://zod.dev/v4");
+    expect(failed).toHaveAccessibleName("When is the next Postgres release?");
+    expect(within(failed!).getByText("failed")).toBeInTheDocument();
+    expect(within(failed!).getByText("From the web: not checked")).toBeInTheDocument();
+    expect(failed).toHaveTextContent("The search tool timed out.");
+    expect(within(failed!).queryByRole("region", { name: "Sources" })).not.toBeInTheDocument();
+  });
+
+  it("shows the Searches tab when a change of the searches brings the first search", async () => {
+    let list: ReturnType<typeof search>[] = [];
+    renderApp(fakeClient({ getWatch: async () => ({ ...withRuns(started), searches: list }) }), "/watches/w1");
+    await screen.findByRole("tab", { name: "Actions" });
+    await act(async () => changes.ready());
+    expect(screen.queryByRole("tab", { name: "Searches" })).not.toBeInTheDocument();
+    list = [search()];
+    await act(async () => changes.change("searches"));
+    expect(await screen.findByRole("tab", { name: "Searches" })).toBeInTheDocument();
+  });
+
+  it("shows the summary as plain text with no Markdown, and the url of a source with no title", async () => {
+    const user = userEvent.setup();
+    page([
+      search({
+        summary: "See [this](https://evil.example) **now**",
+        sources: [{ url: "https://zod.dev/api", title: "", overview: "" }],
+      }),
+    ]);
+    await user.click(await screen.findByRole("tab", { name: "Searches" }));
+    const card = panel().getByRole("article");
+    expect(card).toHaveTextContent("See [this](https://evil.example) **now**");
+    expect(within(card).queryByRole("link", { name: "this" })).not.toBeInTheDocument();
+    const sources = within(card).getByRole("region", { name: "Sources" });
+    expect(within(sources).getByRole("link", { name: "https://zod.dev/api" })).toHaveAttribute("href", "https://zod.dev/api");
+  });
+
+  it("shows a fetched URL that is not http or https as text, not as a link", async () => {
+    const user = userEvent.setup();
+    page([search({ sources: [], fetched: ["javascript:alert(1)"] })]);
+    await user.click(await screen.findByRole("tab", { name: "Searches" }));
+    const folded = panel().getByRole("article").querySelector("details")!;
+    expect(folded).toHaveTextContent("javascript:alert(1)");
+    expect(within(folded).queryByRole("link", { hidden: true })).not.toBeInTheDocument();
   });
 });

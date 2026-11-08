@@ -519,6 +519,64 @@ export const CreateSuggestion = SuggestIssues.extend({
   toolCallId: z.string().min(1).optional(),
 });
 
+// --- Searches ----------------------------------------------------------------
+
+// A search of the web by a run (search_web). It records what the search was asked, the queries it sent and the
+// URLs it read, and what it found. A finding holds no text of a page: only the URL, the title and an overview in
+// the words of the search agent. Nobody checked a finding.
+export const SearchStatus = z.enum(["done", "failed"]);
+
+export const SearchSource = z
+  .object({
+    url: z.url({ protocol: /^https?$/, error: "an http or https URL" }).max(2_000, { error: "at most 2,000 characters" }),
+    title: z.string().max(200),
+    overview: z.string().max(600),
+  })
+  .strict();
+
+const SearchFields = z.object({
+  // The run that called search_web.
+  runId: Id,
+  question: z.string().min(1).max(500),
+  status: SearchStatus,
+  // Null when failed. Not empty.
+  summary: z.string().min(1).max(1_000).nullable(),
+  // Each url is in fetched.
+  sources: z.array(SearchSource).max(10),
+  // The queries of the search tool. Not empty.
+  queries: z.array(z.string().min(1).max(300)).max(10),
+  // The URLs that the fetch tool read. Not empty.
+  fetched: z.array(z.string().min(1).max(2_000)).max(20),
+  // Set only when failed. Not empty.
+  error: z.string().min(1).max(500).nullable(),
+});
+
+// The body of POST /searches. The API finds the watch from the run. A key that is not in the schema gets 400, so
+// no text of a page goes into the store under another key.
+export const RecordSearch = SearchFields.extend({
+  // As in CreateQuestion.
+  toolCallId: z.string().min(1).optional(),
+})
+  .strict()
+  .refine((s) => s.sources.every((source) => s.fetched.includes(source.url)), {
+    message: "each source url is in fetched",
+    path: ["sources"],
+  })
+  .refine((s) => (s.status === "done" ? s.summary !== null : s.summary === null), {
+    message: "a done search has a summary, and a failed search has none",
+    path: ["summary"],
+  })
+  .refine((s) => (s.status === "failed" ? s.error !== null : s.error === null), {
+    message: "a failed search has an error, and a done search has none",
+    path: ["error"],
+  });
+
+export const Search = SearchFields.extend({
+  id: Id,
+  watchId: Id,
+  createdAt: Timestamp,
+});
+
 // --- Watches -----------------------------------------------------------------
 
 // The decision of the merge rule (mergeVerdict in merge.ts).
@@ -794,6 +852,8 @@ export const WatchWithRuns = Watch.extend({
   draftWaitRunId: z.string().nullable(),
   // The Linear status of the issue of the watch. Null when the watch has no issue, or the store has no row for it.
   issueStatus: z.string().nullable(),
+  // The searches of the web of the runs of the watch. Oldest first.
+  searches: z.array(Search),
 });
 
 export const StartedWatch = z.object({ watch: Watch, run: Run });
@@ -1927,6 +1987,10 @@ export type Check = z.infer<typeof Check>;
 export type RecordCheck = z.input<typeof RecordCheck>;
 export type RecordCheckResult = z.input<typeof RecordCheckResult>;
 export type WaitingChecks = z.infer<typeof WaitingChecks>;
+export type SearchStatus = z.infer<typeof SearchStatus>;
+export type SearchSource = z.infer<typeof SearchSource>;
+export type RecordSearch = z.input<typeof RecordSearch>;
+export type Search = z.infer<typeof Search>;
 export type DropReason = z.infer<typeof DropReason>;
 export type DropChecks = z.input<typeof DropChecks>;
 export type ExtractionAction = z.infer<typeof ExtractionAction>;

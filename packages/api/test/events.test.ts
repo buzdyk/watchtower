@@ -1,4 +1,4 @@
-import { CHANGE_TOPICS } from "@watchtower/contract";
+import { CHANGE_TOPICS, type RecordSearch } from "@watchtower/contract";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChangeFeed, type Listen } from "../src/changes.ts";
@@ -90,6 +90,19 @@ describe("GET /events", () => {
     const topics: string[] = [];
     while (topics.at(-1) !== "issue_sync") topics.push(...(await stream.next()).map((f) => JSON.parse((f as { data: string }).data).topic));
     expect(topics).toEqual(expect.arrayContaining(["watches", "runs"]));
+  });
+
+  it("sends the change of the searches from POST /searches", async () => {
+    const { app, db, client } = await setup();
+    const run = await agentRun(client, "WT-1");
+    const stream = await connect(app);
+    expect(await stream.next()).toEqual([ready]);
+    const search = { question: "Q?", status: "failed", summary: null, sources: [], queries: [], fetched: [], error: "No result." } satisfies Omit<RecordSearch, "runId">;
+    await client.searches.record({ runId: run.id, ...search });
+    await mark(db);
+    const topics: string[] = [];
+    while (topics.at(-1) !== "issue_sync") topics.push(...(await stream.next()).map((f) => JSON.parse((f as { data: string }).data).topic));
+    expect(topics).toEqual(["searches", "issue_sync"]);
   });
 
   it("sends one change for each table of a transaction", async () => {

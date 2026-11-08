@@ -1473,6 +1473,7 @@ describe("wakeups", () => {
       latestRunUnstarted: false, draftWaitRunId: null,
       issueStatus: null,
       suggestions: [],
+      searches: [],
     }));
     fake.runs.update.mockRejectedValueOnce(new ApiRequestError(409, { error: "the watch is done" }));
     fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
@@ -1535,6 +1536,7 @@ describe("wakeups", () => {
       latestRunUnstarted: false, draftWaitRunId: null,
       issueStatus: null,
       suggestions: [],
+      searches: [],
     }));
     const conflict = new ApiRequestError(409, { error: "the watch already has a queued, running, waiting or interrupted run" });
     fake.runs.update.mockRejectedValueOnce(conflict);
@@ -1682,6 +1684,7 @@ describe("wakeups", () => {
       mergeVerdict: null,
       runs: [],
       suggestions: [],
+      searches: [],
       messageWaits: false,
       answerWaits: false,
       latestRunUnstarted: false, draftWaitRunId: null,
