@@ -385,8 +385,9 @@ module process {
 
   // The end of a turn: a turn that asked, and a chat turn on a waiting run, wait. A dev run takes the outcome of
   // segment 4. A run that holds an open draft waits for the publish, and autoPublish runs. A dev run that ends done
-  // with a PR in this turn and did not hand back, and a merge run that ends done, make the handoff of the PR due
-  // (handoffDue in runner.ts). The end of a done merge run is its push.
+  // with a PR and did not hand back, and a merge run that ends done, make the handoff of the PR due (handoffDue in
+  // runner.ts). The PR is the PR of open_pr in this turn, else the PR of the run: a chat turn with no open_pr call
+  // also makes it due. The end of a done merge run is its push.
   action endTurn(p: int, r: int, s: RunStatus, err: bool): bool = {
     val x = at(r)
     val i = issueOf(r)
@@ -404,7 +405,7 @@ module process {
       val auto = s == Waiting and not(x.asked) and not(x.keepWaiting) and drafting(r) and turnWakeups(r).size() == 0 and canComplete(i)
       val y2 = if (auto) setIssue(y, i, z => { ...z, publishing: r }) else y
       val y3 =
-        if (x.kind == Implementation and s == Done and x.turnPr == PrOk and not(x.turnHandedBack)) setPr(y2, watch, q => { ...q, handoffDue: true, dueByMerge: false })
+        if (x.kind == Implementation and s == Done and (x.turnPr == PrOk or x.prUrl) and not(x.turnHandedBack)) setPr(y2, watch, q => { ...q, handoffDue: true, dueByMerge: false })
         else if (x.kind == Merge and s == Done and pr(watch).status == PrOpen)
           setPr(y2, watch, q => { ...q, behind: false, conflicts: false, pushedAt: w.clock, handoffDue: true, dueByMerge: true })
         else y2
@@ -923,7 +924,12 @@ module process {
   val noMoveWithOpen = ISSUES.forall(i => not(iss(i).movedWithOpen))
   val doneNoUnfiled = EXTRACTIONS.forall(e => ext(e).status == Unfiled implies not(w.watchDone.get(ext(e).watch)))
   val mergeEndsOnce = ISSUE_WATCHES.forall(x => pr(x).mergeEnds <= 1 and (pr(x).mergeDone implies pr(x).status == PrMerged))
-  val oneHandoffPerPr = ISSUE_WATCHES.forall(x => pr(x).autoHandoffs <= 1)
+  // The runner queues one handoff run of a PR, and one more only after a handoff run of the PR failed. After a dev
+  // run, queueHandoff in runner.ts does not count a failed handoff run, so the next done turn of the dev run queues
+  // the handoff again (handoffAgainAfterFailedHandoffTest). The user can start more from the watch page.
+  def failedHandoffs(watch: int): int =
+    runsOf(watch).filter(r => at(r).kind == Handoff and at(r).status == Failed and at(r).forPr == pr(watch).id).size()
+  val oneHandoffPerPr = ISSUE_WATCHES.forall(x => pr(x).autoHandoffs <= 1 + failedHandoffs(x))
   // Gap: the overseer ends a waiting dev run done with no PR (overseerEndsDevRunTest). The model fails each other dev
   // run that ends with no PR: it leaves out the done end with a document (ADR 0028).
   val devDoneHasPrOrHandBack = RUNS.forall(r => (at(r).kind == Implementation and at(r).status == Done) implies (at(r).prUrl or at(r).handedBack))
@@ -1226,6 +1232,17 @@ module process {
       .then(mainMoves(Set(2))).then(queueMerge(2, 7)).then(claim(1, 7)).then(endTurn(1, 7, Done, false))
       .then(queueHandoff(2, 8))
       .expect(and { inv, at(8).status == NoRun, pr(2).autoHandoffs == 1, not(pr(2).handoffDue) })
+
+  // The user sends a message to the done dev run, and the handoff run fails. The chat turn on the dev run calls no
+  // open_pr and ends done: the runner queues a second handoff of the PR, as a failed handoff run does not count
+  // after a dev run.
+  run handoffAgainAfterFailedHandoffTest =
+    prOpen
+      .then(sendMessage(2)).then(queueHandoff(2, 7)).then(claim(1, 7)).then(endTurn(1, 7, Failed, false))
+      .then(resume(1, 6, true)).then(endTurn(1, 6, Done, false))
+      .expect(pr(2).handoffDue)
+      .then(queueHandoff(2, 8))
+      .expect(and { inv, at(8).kind == Handoff, at(8).status == Queued, pr(2).autoHandoffs == 2 })
 
   // Gap: the handoff run closes its round at the head, then its turn fails. The merge check of the runner merges: it
   // reads the newest round, not the status of the run.
