@@ -10,7 +10,7 @@ const HOLD_PATHS = [
   ".github/**",
   ".devcontainer/**",
   "watchtower.yaml",
-  "packages/api/drizzle/**",
+  "packages/api/migrations/**",
   "packages/contract/src/merge.ts",
   "packages/runner/src/gate.ts",
   "packages/runner/src/config.ts",
