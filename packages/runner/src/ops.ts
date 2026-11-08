@@ -159,17 +159,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     return SERVICES.map((s) => found.find((f) => f.name === s) ?? { name: s, state: "missing", health: null });
   }
 
-  // The pid of .data/runner.pid when that process is alive, else null.
-  async function runnerPid(): Promise<number | null> {
-    const pid = Number((await readFile(join(cwd, ".data", "runner.pid"), "utf8").catch(() => "")).trim());
-    if (!Number.isInteger(pid) || pid <= 0) return null;
-    try {
-      process.kill(pid, 0);
-      return pid;
-    } catch (err) {
-      return (err as { code?: string }).code === "EPERM" ? pid : null;
-    }
-  }
+  const runnerPid = () => runnerPidOf(cwd);
 
   async function runnerLogTail(): Promise<string> {
     const file = await open(join(cwd, ".data", "runner.log")).catch(() => null);
@@ -273,6 +263,18 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
   }
 
   return { fetch, checkout, services, runnerPid, runnerLogTail, execute, head, mergedPrs };
+}
+
+// The pid of <dir>/.data/runner.pid when that process is alive, else null.
+export async function runnerPidOf(dir: string): Promise<number | null> {
+  const pid = Number((await readFile(join(dir, ".data", "runner.pid"), "utf8").catch(() => "")).trim());
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  try {
+    process.kill(pid, 0);
+    return pid;
+  } catch (err) {
+    return (err as { code?: string }).code === "EPERM" ? pid : null;
+  }
 }
 
 // The follow-up of a pull from the files that it changed (ADR 0017). A change to the image or the
