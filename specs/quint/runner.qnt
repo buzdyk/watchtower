@@ -41,9 +41,6 @@ module runner {
 
   val w = S1::w
 
-  // INTERRUPT_LIMIT in packages/contract/src/schemas.ts.
-  pure val LIMIT = 3
-
   // Runner 1 and the supervisor are up. Runner 2 starts later, as a second runner.
   action init = S1::w' = { ...emptyWorld, procs: emptyWorld.procs.set(1, { up: true, linked: true, turns: Set(), delivered: Set() }).set(SUPERVISOR, { up: true, linked: true, turns: Set(), delivered: Set() }) }
 
@@ -62,31 +59,11 @@ module runner {
   // The process runs the turn that the api knows.
   def current(p: int, r: int): bool = w.runs.get(r).inTurn and w.runs.get(r).turnBy == p and proc(p).turns.contains(r)
 
-  // The runner-restarted wakeups of r since its last answer or chat wakeup (interruptsInARow).
-  pure def restartsInARow(x: World, r: int): int = {
-    val counted = x.wakeups.filter(k => k.runId == r and k.reason != UsageLimit)
-    val others = counted.filter(k => k.reason != RunnerRestarted).map(k => k.id)
-    val last = others.fold(-1, (a, b) => if (b > a) b else a)
-    counted.filter(k => k.reason == RunnerRestarted and k.id > last).size()
-  }
-
   pure val noWakeup: Wakeup = { id: -1, reason: ChatReply, runId: 1, ref: 0, acked: true, delivered: true, given: 0 }
 
   // --- Writes -----------------------------------------------------------------------------------
 
   pure def setProc(x: World, p: int, f: Proc => Proc): World = { ...x, procs: x.procs.setBy(p, f) }
-
-  // POST /runs/:id/interrupt from the process by. 409 (no change) when the run is not running, or when it
-  // has a turn of a process other than by. by 0: no process check (the heartbeat check).
-  pure def interruptRun(x: World, r: int, reason: WakeupReason, by: int): World =
-    if (x.runs.get(r).status != Running) x
-    else if (by != 0 and x.runs.get(r).inTurn and x.runs.get(r).turnBy != by) x
-    else if (reason == RunnerRestarted and restartsInARow(x, r) >= LIMIT)
-      setRun(x, r, y => { ...y, status: Failed, inTurn: false, turnBy: 0 }).tick()
-    else {
-      val k = { id: x.clock, reason: reason, runId: r, ref: 0, acked: false, delivered: true, given: 0 }
-      { ...setRun(x, r, y => { ...y, status: Interrupted, inTurn: false, turnBy: 0 }), wakeups: x.wakeups.union(Set(k)), usagePause: x.usagePause or reason == UsageLimit }.tick()
-    }
 
   // The change to running of a turn of p on r. The wakeups of the batch go to the agent, and onStart
   // acks them. A failed ack (ackOk false) leaves them pending, in the delivered set of p.

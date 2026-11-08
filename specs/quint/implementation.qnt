@@ -270,17 +270,6 @@ module implementation {
     w' = setIssue(setRun(w, r, x => { ...x, handedBack: true, turnHandedBack: true }), runIssue(r), InScoping).tick(),
   }
 
-  // The outcome of the turn of a dev run (the end of turn()). err: the turn ended with an error.
-  pure def outcome(x: Run, err: bool): RunStatus = {
-    val chat = x.chatBefore != NoRun
-    val fixed = x.turnHandedBack or x.turnPr != NoCall
-    // missingPr: the last open_pr call of the turn decides. With no call, a chat turn needs no PR.
-    val missing = if (x.turnPr == PrOk) false else if (x.turnPr == PrError) true else if (chat) false else not(x.prUrl)
-    if (x.chatBefore == Failed and not(fixed)) Failed
-    else if (x.turnHandedBack) Done
-    else if (err or missing) Failed
-    else Done
-  }
   action endTurn(r: int, err: bool): bool = all {
     at(r).inTurn,
     at(r).kind == Implementation,

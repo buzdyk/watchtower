@@ -379,6 +379,31 @@ module base {
   // A stopped run gets no wakeup that starts a turn (addWakeup in packages/api/src/routes/wakeups.ts).
   pure def canWake(w: World, r: int): bool = runExists(w, r) and not(w.runs.get(r).stopped)
 
+  // LIMIT, restartsInARow, outcome and interruptRun are of segments 2 and 4. They are here because process.qnt uses
+  // them: the flattener of quint verify does not find the names of a single-name import (import runner.interruptRun).
+  // INTERRUPT_LIMIT in packages/contract/src/schemas.ts.
+  pure val LIMIT = 3
+
+  // The runner-restarted wakeups of r since its last answer or chat wakeup (interruptsInARow).
+  pure def restartsInARow(x: World, r: int): int = {
+    val counted = x.wakeups.filter(k => k.runId == r and k.reason != UsageLimit)
+    val others = counted.filter(k => k.reason != RunnerRestarted).map(k => k.id)
+    val last = others.fold(-1, (a, b) => if (b > a) b else a)
+    counted.filter(k => k.reason == RunnerRestarted and k.id > last).size()
+  }
+
+  // The outcome of the turn of a dev run (the end of turn()). err: the turn ended with an error.
+  pure def outcome(x: Run, err: bool): RunStatus = {
+    val chat = x.chatBefore != NoRun
+    val fixed = x.turnHandedBack or x.turnPr != NoCall
+    // missingPr: the last open_pr call of the turn decides. With no call, a chat turn needs no PR.
+    val missing = if (x.turnPr == PrOk) false else if (x.turnPr == PrError) true else if (chat) false else not(x.prUrl)
+    if (x.chatBefore == Failed and not(fixed)) Failed
+    else if (x.turnHandedBack) Done
+    else if (err or missing) Failed
+    else Done
+  }
+
   // --- Writes -----------------------------------------------------------------------------
 
   // Each write of a run sets its updatedAt.
@@ -394,6 +419,18 @@ module base {
     val y = setRun(w, r, x => { ...x, status: Failed, inTurn: false, turnBy: 0, stopped: true })
     { ...y, wakeups: y.wakeups.map(k => if (k.runId == r and not(k.acked)) { ...k, acked: true, delivered: false } else k) }
   }
+
+  // POST /runs/:id/interrupt from the process by. 409 (no change) when the run is not running, or when it
+  // has a turn of a process other than by. by 0: no process check (the heartbeat check).
+  pure def interruptRun(x: World, r: int, reason: WakeupReason, by: int): World =
+    if (x.runs.get(r).status != Running) x
+    else if (by != 0 and x.runs.get(r).inTurn and x.runs.get(r).turnBy != by) x
+    else if (reason == RunnerRestarted and restartsInARow(x, r) >= LIMIT)
+      setRun(x, r, y => { ...y, status: Failed, inTurn: false, turnBy: 0 }).tick()
+    else {
+      val k = { id: x.clock, reason: reason, runId: r, ref: 0, acked: false, delivered: true, given: 0 }
+      { ...setRun(x, r, y => { ...y, status: Interrupted, inTurn: false, turnBy: 0 }), wakeups: x.wakeups.union(Set(k)), usagePause: x.usagePause or reason == UsageLimit }.tick()
+    }
 
   // --- Rules that every segment checks -------------------------------------------------------
 

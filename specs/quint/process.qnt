@@ -25,8 +25,6 @@
 // (doneBlocker in packages/api/src/routes/watches.ts).
 module process {
   import base.* from "./base"
-  import runner.interruptRun from "./runner"
-  import implementation.outcome from "./implementation"
 
   var w: World
 
