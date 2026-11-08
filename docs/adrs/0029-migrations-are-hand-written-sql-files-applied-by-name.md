@@ -32,7 +32,8 @@ and the migrator does not read it again.
 Two tests check the files:
 
 - The hash test: `packages/api/test/migration-hashes/<name>.sha256` pins each file. A changed file,
-  a file with no pin and a pin with no file fail the test, which names the file.
+  a file with no pin, a pin with no file and two files with the same sha256 fail the test, which
+  names the file.
 - The drift test: it migrates an empty PGlite, then runs `pushSchema` of `drizzle-kit/api` with
   `schema.ts`. A statement in the result fails the test, which prints the SQL.
 

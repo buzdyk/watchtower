@@ -347,7 +347,7 @@ export const watches = pgTable(
 // unique indexes of runs back the checks.
 export const activeRunStatuses: RunStatus[] = ["queued", "running", "waiting", "interrupted"];
 
-// The predicate of the indexes. drizzle-kit writes it into the migration as SQL, so the statuses are literals.
+// The predicate of the indexes. The migrations give it as SQL, so the statuses are literals.
 const isActive = (status: AnyPgColumn) => sql`${status} in (${sql.raw(activeRunStatuses.map((s) => `'${s}'`).join(", "))})`;
 
 export const runs = pgTable(

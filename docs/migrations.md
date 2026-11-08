@@ -80,10 +80,10 @@ A branch from before WT-684 can have a migration in `packages/api/drizzle/`. The
 
 When `migrations.applied` exists and does not have the name of your file, the API applies the file again, and the start can fail. This occurs when the API started on the new code before the move, or when the file changed. On the start that creates `migrations.applied`, the API logs each hash of the drizzle table that matches no file. Such a migration is not carried over, so it runs again after it moves in. A migration that changes only data can run a second time with no error, so the start does not show it. When the log names a hash of your migration, do the insert below.
 
-Insert the name by hand, with the stack up:
+In the root of the worktree, with the stack up, insert the name by hand. Do not run it in the primary checkout: there it writes to the live store. The `-p` option gives the compose project of the `.env` of the worktree, as `make up` does:
 
 ```sh
-docker compose exec watchtower-db psql -U watchtower watchtower \
+docker compose -p "$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .env | tail -n 1)" exec watchtower-db psql -U watchtower watchtower \
   -c "INSERT INTO migrations.applied (name) VALUES ('<name>')"
 ```
 
