@@ -22,6 +22,7 @@ type RunCardProps = {
 // The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted.
 export function RunCard({ run, onStopped }: RunCardProps) {
   const kind = run.kind ?? "from status";
+  const errorLine = `${useId()}-error`;
   return (
     <article className="card" aria-label={`${run.issue ?? "No issue"} ${kind}`}>
       <p className="card-meta">
@@ -33,8 +34,12 @@ export function RunCard({ run, onStopped }: RunCardProps) {
       <p className="run-time">{elapsed(run)}</p>
       <HeldBy run={run} />
       <WaitsForCheck run={run} />
-      {run.error && <p className={run.status === "interrupted" ? "run-reason" : "run-error"}>{run.error}</p>}
-      <StopRun run={run} onStopped={onStopped} />
+      {run.error && (
+        <p id={errorLine} className={run.status === "interrupted" ? "run-reason" : "run-error"} tabIndex={-1}>
+          {run.error}
+        </p>
+      )}
+      <StopRun run={run} onStopped={onStopped} errorLine={errorLine} />
     </article>
   );
 }
@@ -44,15 +49,16 @@ const stoppable = (run: Run) =>
   run.kind !== "ops" && (run.status === "running" || run.status === "waiting" || run.status === "interrupted");
 
 // The run fails with "Stopped by the user." and never resumes, so the user confirms first. The API error,
-// such as a 409, shows on the card.
-function StopRun({ run, onStopped }: { run: Run; onStopped?: (run: Run) => void }) {
+// such as a 409, shows on the card. After a stop, the focus goes to the error line of the run.
+function StopRun({ run, onStopped, errorLine }: { run: Run; onStopped?: (run: Run) => void; errorLine: string }) {
   const client = useClient();
   const id = useId();
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The button that gets the focus after the next render: Confirm when the group opens, Stop when it closes.
-  const focusNext = useRef<"confirm" | "button" | null>(null);
+  // The element that gets the focus after the next render: Confirm when the group opens, Stop when it
+  // closes, and the error line of the run after a stop.
+  const focusNext = useRef<"confirm" | "button" | "error" | null>(null);
   const confirmButton = useRef<HTMLButtonElement>(null);
   const stopButton = useRef<HTMLButtonElement>(null);
 
@@ -62,6 +68,7 @@ function StopRun({ run, onStopped }: { run: Run; onStopped?: (run: Run) => void 
     focusNext.current = null;
     if (target === "confirm") confirmButton.current?.focus();
     if (target === "button") stopButton.current?.focus();
+    if (target === "error") document.getElementById(errorLine)?.focus();
   });
 
   // When the run stops or becomes active again, also by a load, the confirm group closes and the old error goes.
@@ -90,6 +97,7 @@ function StopRun({ run, onStopped }: { run: Run; onStopped?: (run: Run) => void 
     try {
       const stopped = await client.runs.stop(run.id);
       setConfirming(false);
+      focusNext.current = "error";
       onStopped?.(stopped);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

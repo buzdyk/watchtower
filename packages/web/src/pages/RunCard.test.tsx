@@ -225,6 +225,17 @@ describe("run card stop", () => {
     expect(within(article).getByRole("button", { name: "Stop" })).toHaveFocus();
   });
 
+  it("moves the focus to the reason of the stopped run after a confirm by keyboard", async () => {
+    const user = userEvent.setup();
+    const r = run({ id: "r1", kind: "implementation", status: "running" });
+    const { article } = stopCard(r, async () => ({ ...r, status: "failed", error: STOPPED_BY_USER, stoppedAt: r.updatedAt }));
+    within(article).getByRole("button", { name: "Stop" }).focus();
+    await user.keyboard("{Enter}");
+    expect(within(article).getByRole("button", { name: "Confirm" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(within(article).getByText("Stopped by the user.")).toHaveFocus());
+  });
+
   // An answer or a message can make a done run active again, and the card stays on the page.
   function rerenderCard(r: Run, stopRun?: WebClient["runs"]["stop"]) {
     const client = fakeClient({ stopRun });
