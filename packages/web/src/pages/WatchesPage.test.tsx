@@ -1036,7 +1036,7 @@ describe("done list", () => {
       expect(v.getByText("Nothing is done yet.")).toBeInTheDocument();
     });
 
-    it("loads the done list and the stacks again when a stack report changes", async () => {
+    it("loads only the stacks again when a stack report changes", async () => {
       let stacks = [up({ id: "r1", watchId: "w2", issue: "WT-2" }, [["api", "running"]])];
       const client = fakeClient({ done: async () => [issueRow()], stacks: async () => stacks });
       const v = view(client, "/watches/done");
@@ -1045,8 +1045,8 @@ describe("done list", () => {
       expect(client.runs.stacks).toHaveBeenCalledTimes(1);
       stacks = [];
       await act(async () => changes.change("run_stacks"));
-      expect(client.done.list).toHaveBeenCalledTimes(2);
       expect(client.runs.stacks).toHaveBeenCalledTimes(2);
+      expect(client.done.list).toHaveBeenCalledTimes(1);
       await waitFor(() => expect(v.queryByRole("region", { name: "Stacks still up" })).not.toBeInTheDocument());
     });
 

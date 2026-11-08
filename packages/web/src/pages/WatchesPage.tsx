@@ -209,7 +209,7 @@ export function DonePage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState<string>();
   const state = useLive((): Promise<DoneRow[]> => client.done.list({ limit }), topicsOf("done"));
-  const stacks = useLive(() => client.runs.stacks(), topicsOf("done"));
+  const stacks = useLive(() => client.runs.stacks(), topicsOf("stacks"));
   const showMore = async () => {
     const next = Math.min(limit + DONE_LIMIT, DONE_MAX);
     setLoadingMore(true);
