@@ -1410,8 +1410,11 @@ export function createRunner({
       // when the sweep removed it (WT-635).
       const worktree = r.worktree ? await liveWorktree(r, r.worktree) : null;
       const cwd = worktree ?? worktrees.root;
-      // The directory of the turn, for the command on the run card that resumes the session in a terminal.
-      if (r.cwd !== cwd) await client.runs.update(r.id, { cwd });
+      // The directory of the turn, for the command on the run card that resumes the session in a terminal. Only
+      // the run card reads it, so a failed write does not stop the turn.
+      if (r.cwd !== cwd) {
+        await client.runs.update(r.id, { cwd }).catch((err: unknown) => log(`run ${r.id}: set cwd: ${message(err)}`));
+      }
       // The agent of an implementation run or a merge run has no GitHub token (ADR 0012, ADR 0013), so the runner
       // fetches origin before each resume of these runs. The first turn gets fresh refs from the fetch of
       // ensureWorktree.

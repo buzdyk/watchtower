@@ -787,6 +787,26 @@ describe("wakeups", () => {
     ]);
   });
 
+  // Only the run card reads cwd, so a failed write of it does not stop the turn.
+  it("goes on with the resume when the write of cwd fails", async () => {
+    const { fake, runner, calls, logs } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "failed", error: "boom" }));
+    fake.runs.update.mockImplementation(async (id: string, body: unknown) => {
+      if (typeof body === "object" && body !== null && "cwd" in body) throw new Error("HTTP 503");
+      return run({ id });
+    });
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.resume).toBe("sdk-1");
+    expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+    expect(logs).toContainEqual(expect.stringMatching(/^run run1: set cwd: .*HTTP 503/));
+    expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID });
+  });
+
   it("does not comment for a review wakeup", async () => {
     const { fake, runner, linear } = setup(async function* () {
       yield result();
