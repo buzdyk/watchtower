@@ -560,14 +560,15 @@ module base_machine {
 
   action init = w' = emptyWorld
 
-  // POST /watches/:id/runs: a queued run, only with no other active run and in a watch that is not done.
+  // POST /watches/:id/runs: a queued run with its createdAt, only with no other active run and in a watch that is
+  // not done.
   action createRunOf(r: int, kind: RunKind): bool = {
     val watch = runWatch.get(r)
     all {
       w.runs.get(r).status == NoRun,
       not(w.watchDone.get(watch)),
       activeRuns(w, watch).size() == 0,
-      w' = setRun(w, r, _ => { ...noRun, status: Queued, kind: kind }).tick(),
+      w' = setRun(w, r, _ => { ...noRun, status: Queued, kind: kind, createdAt: w.clock }).tick(),
     }
   }
 
@@ -577,9 +578,10 @@ module base_machine {
     createRunOf(r, kind)
   }
 
+  // The claim starts the turn, and the agent gets a session.
   action claim(r: int): bool = all {
     w.runs.get(r).status == Queued,
-    w' = setRun(w, r, x => { ...x, status: Running, inTurn: true }).tick(),
+    w' = setRun(w, r, x => { ...x, status: Running, inTurn: true, session: true }).tick(),
   }
 
   action endTurn(r: int, s: RunStatus): bool = all {
@@ -671,6 +673,22 @@ module base_machine {
         not(canResume(1)),
         not(canWake(w, 1)),
         not(canStop(w, 1)),
+        inv,
+      })
+
+  // Witness: the stop of a run acks its chat-reply wakeup and gives the message back to a later run of the watch
+  // with a session: that run gets a chat-reply wakeup, and the message does not wait.
+  run stopGivesMessageTest =
+    init
+      .then(createRunOf(6, Implementation)).then(claim(6)).then(endTurn(6, Done))
+      .then(createRunOf(7, Implementation)).then(claim(7)).then(endTurn(7, Done))
+      .then(resume(6)).then(wake(6, ChatReply))
+      .then(stop(6))
+      .expect(and {
+        latestRunOf(w, 2) == 7,
+        w.wakeups.exists(k => k.runId == 7 and k.reason == ChatReply and not(k.acked)),
+        w.wakeups.forall(k => k.runId == 6 implies (k.acked and not(k.delivered))),
+        not(w.msgWaits.get(2)),
         inv,
       })
 
