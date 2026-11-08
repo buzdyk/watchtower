@@ -31,7 +31,8 @@ import {
 } from "./prompts.ts";
 import { epicMember } from "./publish.ts";
 import { masked } from "./run-env.ts";
-import type { Outcome, StartInput } from "./runner.ts";
+import type { Outcome } from "./agent-turn.ts";
+import type { StartInput } from "./turns.ts";
 import type { Slots } from "./slots.ts";
 
 // The longest wait before a claim after a stop.

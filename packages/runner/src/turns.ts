@@ -1,0 +1,243 @@
+import { type Client, type EpicMember, type Run, RunKind, samePr, STOPPED_BY_USER } from "@watchtower/contract";
+import { type createAgentTurn, type Outcome, STOPPED, type TurnEnd, type TurnOptions, type Working } from "./agent-turn.ts";
+import type { HandoffAfterDev } from "./config.ts";
+import { isStopped, message } from "./errors.ts";
+import type { GitHubPort } from "./github.ts";
+import type { LinearPort } from "./linear.ts";
+import { haltLine } from "./poll.ts";
+import type { KillResult } from "./processes.ts";
+import type { Slots } from "./slots.ts";
+
+export type StartInput = {
+  // The kind of the run. A run without a kind gets it from the Linear status of its issue.
+  kind: RunKind;
+  prompt: string;
+  cwd: string;
+  // A scoping run has no worktree and no branch.
+  branch: string | null;
+  worktree: string | null;
+  // The open PR of the branch that a handoff, merge or answer run works on. The start checked that it is the PR of
+  // the watch.
+  prUrl?: string;
+  // The commit of origin/<base> that a merge run merges.
+  baseSha?: string;
+  // In a dev run: the branch on origin that its worktree started from, and that its PR goes into. The API keeps
+  // it, so that a resume and a worktree that is made again from origin keep it.
+  base?: string;
+  // A scoping run on an issue opens the draft of the epic with these members: the issue first,
+  // then its children.
+  epic?: EpicMember[];
+  // Runs at the init message of the SDK in the first turn of the run.
+  onInit?: () => Promise<void>;
+};
+
+// The runs of the agent: the start of a claimed run, the end of each turn with the status of the run, the handoff
+// after a dev or merge run, and the beats. This module is the one owner of active: one agent for each run at a time.
+export function createTurns({
+  client,
+  linear,
+  github,
+  root,
+  runner,
+  handoffAfterDev,
+  heartbeatMs,
+  slots,
+  agentTurn,
+  holdUsage,
+  halt,
+  log,
+}: {
+  client: Client;
+  linear: LinearPort;
+  github: GitHubPort;
+  // The primary checkout.
+  root: string;
+  // The ID of this runner process.
+  runner: string;
+  handoffAfterDev: HandoffAfterDev;
+  heartbeatMs: number;
+  slots: Slots;
+  agentTurn: Pick<ReturnType<typeof createAgentTurn>, "turn" | "dropDocuments">;
+  // Holds the agent turns until the end of a usage limit (claim.ts).
+  holdUsage: (resumeAt: number, limit: string | null) => void;
+  // Stops the work on the run in this runner (poll.ts).
+  halt: (runId: string) => Promise<KillResult>;
+  log: (message: string) => void;
+}) {
+  const active = new Map<string, Promise<Outcome>>();
+
+  // Starts the agent of a claimed run. When the agent gets its Agent SDK session, the API makes a
+  // chat-reply wakeup for each message that the user sent while the run started, and a poll gives it
+  // to the agent only after the first turn, since the run is active. stopBeats: the beats of the claim. The
+  // turn stops them at its end. Without it, the turn starts its own beats.
+  async function startRun(
+    claimed: Run,
+    { kind, prompt, cwd, branch, worktree, prUrl, baseSha, base, epic, onInit }: StartInput,
+    stopBeats?: () => void,
+  ): Promise<Outcome> {
+    return exclusive(claimed.id, async () => {
+      const set = { ...(baseSha ? { baseSha } : {}), ...(base ? { base } : {}) };
+      // cwd: the directory of the session, for the command on the run card that resumes it in a terminal.
+      await client.runs.update(claimed.id, { worktree, branch, cwd, ...set });
+      await client.runs.heartbeat(claimed.id);
+      const r: Working = { ...claimed, kind, worktree, branch, ...set, ...(prUrl ? { checkedPr: prUrl } : {}) };
+      if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
+      return run(r, prompt, cwd, { stopBeats, onInit });
+    });
+  }
+
+  // Sends a heartbeat of the run each heartbeatMs, until a call of the function that it returns. A second
+  // call does nothing.
+  // A heartbeat that gets 409 RUN_IS_STOPPED stops the work on the run, as a run-stopped wakeup does. The poll acks
+  // that wakeup later.
+  function beat(runId: string): () => void {
+    const heartbeat = () =>
+      client.runs.heartbeat(runId).catch((err) => {
+        log(`heartbeat ${runId}: ${err}`);
+        if (!isStopped(err)) return;
+        halt(runId).then(
+          (result) => log(haltLine(runId, result)),
+          (err) => log(`stop run ${runId}: ${err}`),
+        );
+      });
+    const timer = setInterval(heartbeat, heartbeatMs);
+    return () => clearInterval(timer);
+  }
+
+  // A turn of the agent, then the run ends done or failed, or waits. A run that asked a question gets waiting
+  // only now, after the turn: until then an answer's change to running gets 409, and no second turn starts on
+  // the session. When the update fails, the run stays running with no beats, and the heartbeat check
+  // interrupts it. The beats of the run start before the turn: the beats of stopBeats from
+  // the change to running, or else new beats. The turn stops them at its end, before the activity flush.
+  async function run(r: Working, prompt: string, cwd: string, options: TurnOptions = {}): Promise<Outcome> {
+    const outcome = await endTurn(r, prompt, cwd, options);
+    // A done or failed run ends: its created documents go. A waiting or interrupted run keeps them.
+    if (outcome === "done" || outcome === "failed") agentTurn.dropDocuments(r.id);
+    return outcome;
+  }
+
+  async function endTurn(r: Working, prompt: string, cwd: string, options: TurnOptions): Promise<Outcome> {
+    const stop = options.stopBeats ?? beat(r.id);
+    // The stop of the run by the user. It can come after the turn, while a write of its end is in flight: the api then
+    // gives 409, and the end treats it as the stop, with no error line.
+    const userStop = slots.stopSignal(r.id);
+    const byUser = (err: unknown) => isStopped(err) || userStop?.reason === STOPPED_BY_USER;
+    let ended: TurnEnd;
+    try {
+      ended = await agentTurn.turn(r, prompt, cwd, { ...options, stopBeats: stop });
+    } finally {
+      stop();
+    }
+    const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser } = ended;
+    // No status and no interrupt: the api failed the run at the stop, and each such write gets 409 RUN_IS_STOPPED.
+    if (stoppedByUser || userStop?.reason === STOPPED_BY_USER) return "failed";
+    // PATCH cannot set interrupted, so an interrupted run is interrupted again: its new runner-restarted wakeup
+    // ends at the CUT check. When the PATCH fails, the run stays running, and the heartbeat check of the next
+    // runner interrupts it.
+    const back = options.before;
+    if (stoppedBeforeStart && back && (back.status === "waiting" || back.status === "failed" || back.status === "done")) {
+      // The put back carries this runner: 409 when another runner resumed the run.
+      let stoppedNow = false;
+      await client.runs.update(r.id, { status: back.status, error: back.error, runner: runner }).catch((err) => {
+        if (byUser(err)) stoppedNow = true;
+        else log(`put back run ${r.id} after a stop before its turn: ${err}`);
+      });
+      return stoppedNow ? "failed" : back.status;
+    }
+    if (outcome === "interrupted") {
+      // The API sets the run interrupted with a runner-restarted wakeup, or failed after too many in a row.
+      // At a usage limit, the wakeup is usage-limit, due at resumeAt, and the run does not fail. The pause
+      // also holds in this runner, so it holds when the call fails.
+      // When the call fails, the run stays running, and the heartbeat check of the next runner finds it.
+      if (usageLimit) holdUsage(usageLimit.resumeAt, usageLimit.limit);
+      // The interrupt carries this runner: 409 when another runner resumed the run.
+      const more = { ...(usageLimit ? { resumeAt: new Date(usageLimit.resumeAt).toISOString() } : {}), runner: runner };
+      let stoppedNow = false;
+      const stored = await client.runs.interrupt(r.id, error ?? STOPPED, more).catch((err) => {
+        if (byUser(err)) stoppedNow = true;
+        else log(`interrupt run ${r.id}: ${err}`);
+        return null;
+      });
+      return stoppedNow || stored?.status === "failed" ? "failed" : outcome;
+    }
+    // The end carries this runner: 409 when another runner resumed the run.
+    const update = outcome === "failed" ? { status: outcome, error, runner: runner } : { status: outcome, runner: runner };
+    let stoppedNow = false;
+    const stored = await client.runs.update(r.id, update).then(
+      () => true,
+      (err) => {
+        if (byUser(err)) stoppedNow = true;
+        else log(`end run ${r.id}: ${err}`);
+        return false;
+      },
+    );
+    if (stoppedNow) return "failed";
+    // The end of a merge run also queues the handoff: a merge run queued after the dev run makes its queue get
+    // 409 (WT-590).
+    const handoffDue = (r.kind === "implementation" && !handedBack) || r.kind === "merge";
+    if (stored && outcome === "done" && handoffDue && handoffAfterDev === "auto") {
+      await queueHandoff(r, prUrl);
+    }
+    return outcome;
+  }
+
+  // Queues one handoff run for each PR of the watch. A handoff run with an updatedAt at or after prOpenedAt is for
+  // that PR. A merged PR gets none. A failed queue logs one line, and the run stays done. turnPrUrl: the PR that
+  // open_pr gave in the turn, also when the write to the run failed. After a merge run, the PR is the PR of the watch.
+  async function queueHandoff(r: Working, turnPrUrl: string | undefined): Promise<void> {
+    try {
+      const watch = await client.watches.get(r.watchId);
+      const afterMerge = r.kind === "merge";
+      const prUrl = afterMerge ? watch.prUrl : (turnPrUrl ?? watch.runs.find((x) => x.id === r.id)?.prUrl);
+      if (!prUrl || !watch.prUrl || !watch.prOpenedAt || watch.prMergedAt || !samePr(prUrl, watch.prUrl)) return;
+      const opened = Date.parse(watch.prOpenedAt);
+      // prOpenedAt is the open time on GitHub, so a handoff run that failed before the watch took the PR can be
+      // later than it: after a dev run, a failed handoff run does not count. After a merge run, it counts, so a
+      // failed handoff gets no second queue: the user or the overseer starts it. An update of an earlier handoff
+      // run moves updatedAt: the user then starts the handoff run.
+      const counts = (x: Run) => x.kind === "handoff" && (afterMerge || x.status !== "failed") && Date.parse(x.updatedAt) >= opened;
+      if (watch.runs.some(counts)) return;
+      // After a merge run, only when the last dev run ended done with the PR. The run data stores no hand back: only the
+      // Scoping check below finds a dev run that handed back.
+      const dev = watch.runs.findLast((x) => x.kind === "implementation");
+      if (afterMerge && (dev?.status !== "done" || !dev.prUrl || !samePr(dev.prUrl, watch.prUrl))) return;
+      // An issue in Scoping is not finished: a hand back left it there.
+      if (r.issue && (await linear.getIssue(r.issue)).status === "Scoping") return;
+      // After a merge run, only when the PR is open on GitHub: the api stores no close, and the user can close the
+      // PR during the merge run. When GitHub does not answer, no handoff.
+      if (afterMerge) {
+        const pr = await github.prState({ cwd: root, url: watch.prUrl }).catch((err) => {
+          log(`queue a handoff after run ${r.id}: the state of ${watch.prUrl}: ${message(err)}`);
+          return null;
+        });
+        if (pr?.state !== "OPEN") return;
+      }
+      const queued = await client.runs.create({ watchId: r.watchId, kind: "handoff" });
+      log(`run ${queued.id}: queued a handoff of ${watch.prUrl} after run ${r.id}`);
+    } catch (err) {
+      log(`queue a handoff after run ${r.id}: ${message(err)}`);
+    }
+  }
+
+  // One agent for each run at a time.
+  function exclusive(runId: string, task: () => Promise<Outcome>): Promise<Outcome> {
+    const running = task().finally(() => active.delete(runId));
+    active.set(runId, running);
+    return running;
+  }
+
+  return {
+    startRun,
+    run,
+    exclusive,
+    beat,
+    // True when the run has an agent turn, a publish or a send of replies in progress.
+    isActive: (runId: string) => active.has(runId),
+    // The work in progress on the run, or undefined.
+    activeTask: (runId: string) => active.get(runId),
+    // The work in progress on each run.
+    tasks: () => [...active.values()],
+  };
+}
+
+export type Turns = ReturnType<typeof createTurns>;

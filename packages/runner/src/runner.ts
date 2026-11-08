@@ -1,37 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
-import {
-  createSdkMcpServer,
-  type HookCallback,
-  type Options,
-  type SDKMessage,
-  type SDKRateLimitInfo,
-} from "@anthropic-ai/claude-agent-sdk";
-import {
-  ApiRequestError,
-  type ChatBefore,
-  LEASE_TTL_MS,
-  type Client,
-  type EpicMember,
-  isClosed,
-  type MessageSubagent,
-  type Question,
-  type Reply,
-  type Run,
-  type ScopingDraft,
-  RunKind,
-  RUN_IS_RUNNING,
-  RUN_IS_STOPPED,
-  STOPPED_BY_USER,
-  WAKEUP_NOT_PENDING,
-  SCOPED_STATUS,
-  samePr,
-  UnreadableRunError,
-  type Wakeup,
-} from "@watchtower/contract";
+import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { LEASE_TTL_MS, type Client } from "@watchtower/contract";
 import { abortable, sleep } from "./abort.ts";
+import { createAcks } from "./acks.ts";
+import { createAgentTurn } from "./agent-turn.ts";
 import { createLease, LEASE_LAPSED, LEASE_RENEW_MS, LEASE_TIMEOUT_MS } from "./lease.ts";
-import { answerComment } from "./activity.ts";
 import type { CheckoutPort } from "./checkout.ts";
 import { createCheckoutJob } from "./checkout-job.ts";
 import { type AutoMerge, DEFAULT_CONFIG, type DevAfterScoping, type HandoffAfterDev, type MergeMain } from "./config.ts";
@@ -40,45 +13,38 @@ import type { DiskPort } from "./disk.ts";
 import { createDiskJob } from "./disk-job.ts";
 import { createFetchQueue } from "./fetch-queue.ts";
 import type { ChangeStream } from "./events.ts";
-import { LINEAR_SERVER, pushGate } from "./gate.ts";
-import type { GitHubPort, OpenPr } from "./github.ts";
+import type { GitHubPort } from "./github.ts";
 import { createBranchFiles } from "./branch-files.ts";
 import { createHints } from "./hints.ts";
 import type { JevPort } from "./jev.ts";
-import { HAND_BACK, SAVE_ISSUE_DOCUMENT } from "./issue-tools.ts";
-import { LinearLastingError, type LinearPort } from "./linear.ts";
-import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
-import { changedIssues, changedSection, epicMember, PublishError, publishDraft, publishedIssues, readEpic } from "./publish.ts";
-import {
-  answersPrompt,
-  chatReplyPrompt,
-  checkSystemAppend,
-  issueLinkNote,
-  prNumber,
-  resumePrompt,
-  systemAppend,
-  withIssueLine,
-} from "./prompts.ts";
-import { masked, secretValues, sessionEnv } from "./run-env.ts";
+import type { LinearPort } from "./linear.ts";
+import { createLinearMcp } from "./linear-mcp.ts";
+import { createNotes } from "./notes.ts";
+import { createPoll } from "./poll.ts";
 import { createPrFlow } from "./pr-flow.ts";
-import { createProcessPort, type KillResult, type ProcessPort } from "./processes.ts";
+import { createProcessPort, type ProcessPort } from "./processes.ts";
 import { branchFilesOf, createOrder } from "./order.ts";
-import { retryPost } from "./post.ts";
 import { recordsChecks, type RunnerRepos } from "./repos.ts";
+import { createRunWorktree } from "./run-worktree.ts";
 import { createSyncJob } from "./sync-job.ts";
-import { activityLog } from "./tool-activity.ts";
 import { createWebSearch, type WebSearch } from "./search.ts";
-import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
+import { createToolset } from "./tools.ts";
 import type { StackReportPort } from "./stack-report.ts";
 import type { StackSweepPort } from "./stacks.ts";
 import { createSlots } from "./slots.ts";
 import { createStacksJob } from "./stacks-job.ts";
-import { brief, isStopped, message, rawKind } from "./errors.ts";
-import { inWorktrees, type WorktreePort } from "./worktree.ts";
+import { createTurns } from "./turns.ts";
+import { createWakeupActions } from "./wakeup-actions.ts";
+import type { WorktreePort } from "./worktree.ts";
 
 export { LEASE_LAPSED, LEASE_RENEW_MS } from "./lease.ts";
 export { CONTRACT_STOP } from "./claim.ts";
 export { rawKind, unreadableLine } from "./errors.ts";
+export { STOP_ACK_TIMEOUT_MS } from "./acks.ts";
+export { ACTIVITY_FLUSH_MS, type Outcome, USAGE_LIMIT_DELAY_MS } from "./agent-turn.ts";
+export { linearNote } from "./turn-messages.ts";
+export { type StartInput } from "./turns.ts";
+export { filingStatus } from "./wakeup-actions.ts";
 
 export type QueryFn = (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
 
@@ -183,171 +149,12 @@ export type RunnerDeps = {
 // How serve ended: the signal stopped it, or another runner took the lease.
 export type ServeEnd = "stopped" | "lost";
 
-// The longest wait for each ack of a delivered wakeup, in the poll and at the stop. It is half of STOP_TIMEOUT of make runner
-// (10 s), so that the release of the lease after the acks can get time before the SIGKILL. This is best effort:
-// the acks after the turns can wait STOP_ACK_TIMEOUT_MS again, and the release can wait LEASE_TIMEOUT_MS.
-// A SIGKILL before an ack ends is a crash: the next runner can give that wakeup a turn. A SIGKILL before the
-// release leaves the lease until it expires.
-export const STOP_ACK_TIMEOUT_MS = 5_000;
 // A claim needs a renew that is newer than this age. A take that the API answered after this age can be
 // near its end, and another runner can hold the lease then.
 const LEASE_CLAIM_AGE_MS = LEASE_TTL_MS - LEASE_TIMEOUT_MS;
 
-export type StartInput = {
-  // The kind of the run. A run without a kind gets it from the Linear status of its issue.
-  kind: RunKind;
-  prompt: string;
-  cwd: string;
-  // A scoping run has no worktree and no branch.
-  branch: string | null;
-  worktree: string | null;
-  // The open PR of the branch that a handoff, merge or answer run works on. The start checked that it is the PR of
-  // the watch.
-  prUrl?: string;
-  // The commit of origin/<base> that a merge run merges.
-  baseSha?: string;
-  // In a dev run: the branch on origin that its worktree started from, and that its PR goes into. The API keeps
-  // it, so that a resume and a worktree that is made again from origin keep it.
-  base?: string;
-  // A scoping run on an issue opens the draft of the epic with these members: the issue first,
-  // then its children.
-  epic?: EpicMember[];
-  // Runs at the init message of the SDK in the first turn of the run.
-  onInit?: () => Promise<void>;
-};
-
-// A run as the runner works on it. A handoff, merge or answer run that the runner just started has the PR that
-// the start checked. A resumed run has none: the turn checks the PR of the watch again.
-type Working = Run & { checkedPr?: string };
-
-// The options of a turn of the agent. Names, not places, so that a new option cannot move another.
-type TurnOptions = {
-  // The Agent SDK session that the turn resumes.
-  resumeId?: string | null;
-  onStart?: () => Promise<unknown>;
-  // True for a chat or review turn of a run that waits, and for its restart or usage-limit turn. The turn leaves
-  // the run waiting, also when it fails.
-  keepWaiting?: boolean;
-  // True for a turn on a chat message, and for a restart or usage-limit turn that completes a cut chat turn. A
-  // chat turn on a run that handed back must not need a PR.
-  chat?: boolean;
-  // The status and the error of the run before the chat turn. Undefined when the run was not done, failed or
-  // waiting, and for a turn that is not a chat turn. A review turn on a waiting run has the waiting status.
-  chatBefore?: ChatBefore;
-  // Runs after the agent ends the turn without an error, before the run gets its status.
-  afterTurn?: () => Promise<void>;
-  // Stops the beats of the run. The beats start before the turn, so a slow PR check does not stop them.
-  stopBeats?: () => void;
-  // Runs at the init message of the SDK, when the agent starts. It logs its errors.
-  onInit?: () => Promise<void>;
-  // The status and the error of the run before the lock of a resume turn. A stop before the turn starts puts
-  // the run back to them. Undefined in the first turn of a claimed run.
-  before?: { status: Run["status"]; error: string | null };
-};
-
-// interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted
-// or usage-limit wakeup resumes the run.
-export type Outcome = "done" | "waiting" | "interrupted" | "failed";
-
-// How a turn ended. usageLimit: a Claude usage limit stopped the turn. resumeAt: the end of the pause, in
-// milliseconds. limit: the rateLimitType of the SDK.
-type TurnEnd = {
-  outcome: Outcome;
-  error: string | null;
-  usageLimit?: { resumeAt: number; limit: string | null };
-  prUrl?: string;
-  handedBack?: boolean;
-  // True when stop() came before the turn started: the runner did not call onStart and query().
-  stoppedBeforeStart?: boolean;
-  // True when the user stopped the run (STOPPED_BY_USER). The api failed the run and locked it.
-  stoppedByUser?: boolean;
-};
-
-const STOPPED = "The runner stopped before the turn ended.";
-const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
-// The missed heartbeats after which a running run that no runner process runs is interrupted.
-const STALE_BEATS = 3;
-// The longest time that the end of a turn waits for the activity posts. An API that does not answer does
-// not hold the status of the run.
-export const ACTIVITY_FLUSH_MS = 30_000;
-
 // The topics of the store that can give the runner work: a queued run, or a pending wakeup.
 export const WAKE_TOPICS: ReadonlySet<string> = new Set(["runs", "wakeups"]);
-
-// The pause at a Claude usage limit when the SDK gives no reset time, or a reset time that is less than
-// USAGE_LIMIT_MIN_MS ahead.
-export const USAGE_LIMIT_DELAY_MS = 15 * 60_000;
-const USAGE_LIMIT_MIN_MS = 60_000;
-
-// The wakeups whose turn completes a turn that was cut: a stop of the runner, or a usage limit.
-const CUT = new Set<string>(["runner-restarted", "usage-limit"]);
-// The wakeups of an answer of the user. A review-disputed wakeup is not in the set: it is a verdict of the reviewer
-// run, so its block gets no "Your answer waits" note.
-const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
-
-// The block of an answer or chat-reply wakeup whose change to running got a 409. watchId and issue: the watch
-// and the issue of the run. While a running run has the same watch or the same issue, each change to running
-// gets a 409. seen: the count of runs changes at the start of the resume, or null when serve read no stream then.
-// noted: the messages of the watch have the note of the wakeup.
-type Block = { watchId: string; issue: string | null; seen: number | null; noted: boolean };
-
-// The start of the note of a failed turn in the messages of the watch. A turn that put text of the agent in
-// the messages replied, so the note does not say that the agent could not reply.
-function failedTurn(replied: boolean): string {
-  return replied ? "The turn of the agent failed" : "The agent could not reply";
-}
-
-const SERVER = "watchtower";
-// The wakeups that start no agent turn.
-const NO_TURN = new Set<string>(["scoping-complete", "file-extraction", "send-replies", "run-stopped"]);
-const BASE_TOOLS = ["Read", "Glob", "Grep"];
-const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
-// A handoff run starts subagents and runs the skills of /handoff-pr (ADR 0009).
-const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
-const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
-// An answer run has the tools of a handoff run, and only the skills of /answer-pr (ADR 0025).
-const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
-// A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list is a second guard on the tools list.
-const CHAT_TOOLS = BASE_TOOLS;
-// A chat reads the web only through search_web (ADR 0030).
-const CHAT_DISALLOWED = ["Agent", "Bash", "Edit", "Write", "NotebookEdit", "WebSearch", "WebFetch"];
-// A chat loads the setup of a normal Claude Code session (ADR 0011).
-const CHAT_SETTINGS: NonNullable<Options["settingSources"]> = ["user", "project", "local"];
-
-// The notes of a chat run when the linear server of the chat does not work. Each run gets each note at most once.
-// The linear server of a chat is the server of .mcp.json. It sends LINEAR_TOKEN in a header (ADR 0011).
-const LINEAR_TOKEN_FIX =
-  "The server sends LINEAR_TOKEN of the devcontainer in a header. When the token is missing or not valid, set a Linear API key as LINEAR_TOKEN in .devcontainer/.env, then rebuild the container.";
-// What to do for each status of the linear server that gets the Linear note. A pending server can
-// still connect, so it gets no note.
-const LINEAR_FIXES = new Map<string | null, string>([
-  [
-    null,
-    "The chat takes the server from .mcp.json in the primary checkout of the runner. Make sure that .mcp.json has the linear server, and that the settings of Claude Code allow it.",
-  ],
-  ["failed", LINEAR_TOKEN_FIX],
-  ["needs-auth", LINEAR_TOKEN_FIX],
-  [
-    "disabled",
-    "The settings of Claude Code disable the server. Enable it in the settings, or with /mcp in claude in the primary checkout of the runner.",
-  ],
-]);
-// The Linear note for the status of the linear server, or null when the status gets no note.
-export function linearNote(status: string | null): string | null {
-  const fix = LINEAR_FIXES.get(status);
-  if (fix === undefined) return null;
-  const state = status === null ? "is not in the setup of the chat" : `has the status ${status}`;
-  return `The linear MCP server ${state}, so this chat cannot read or write Linear. ${fix}`;
-}
-// Each Linear note: a run gets at most one Linear note, also when the status changes between turns.
-const LINEAR_NOTES = [...LINEAR_FIXES.keys()].map((status) => linearNote(status)!);
-
-// The Linear status of the issue of a filed extraction, from the then of its file-extraction wakeup.
-export function filingStatus(then: Wakeup["then"]): string {
-  if (then === "scope") return "Scoping";
-  if (then === "dev") return SCOPED_STATUS;
-  return "Backlog";
-}
 
 export function createRunner({
   client,
@@ -415,8 +222,6 @@ export function createRunner({
   if (releaseTestPr !== null && !testPr) {
     log(`release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #${releaseTestPr}`);
   }
-  const active = new Map<string, Promise<Outcome>>();
-  const controllers = new Set<AbortController>();
   // True after stop(). A resume turn that begins later is aborted at once: stop() came during an await of its
   // resume. The background jobs stop on their own stop(). The work of the background jobs that is not a Job (the
   // ports, the loops in a job) reads it.
@@ -426,64 +231,17 @@ export function createRunner({
     client,
     lease,
     log,
-    onLapse: () => {
-      for (const controller of controllers) controller.abort(LEASE_LAPSED);
-    },
+    onLapse: () => agentTurn.abortAll(LEASE_LAPSED),
   });
-  // Wakeup ID to the filing of its extraction. One filing for each wakeup at a time.
-  const filing = new Map<string, Promise<void>>();
-  // Send-replies wakeup ID to the replies that its send posted, until the API ends the send. The API also has the
-  // postedAt of each reply, but a failed call leaves a posted reply with no postedAt: this set stops a second post.
-  const sentReplies = new Map<string, Set<string>>();
-  // The replies whose resolve went in a send, by wakeup, as sentReplies.
-  const resolvedReplies = new Map<string, Set<string>>();
-  // Wakeup ID to the time of the first failed try to file its extraction.
-  const fileFailures = new Map<string, number>();
   // The base or the hold of each dev run, from its blockers.
   const order = createOrder({ client, linear, github, root: worktrees.root });
-  // The answer and chat-reply wakeups whose run cannot run now, by wakeup ID: the run is running, or another
-  // run is active. The runner logged them. A poll skips such a wakeup until the block can be gone. See stillBlocked.
-  const blocked = new Map<string, Block>();
   // The count of the "runs" changes and the ready events of the stream of serve. A block keeps the count at
   // the start of its resume. streamed: serve reads the stream, so the count follows the changes of the runs.
   // A lost event of the stream sets streamed to false until the next ready.
   let runsSeen = 0;
   let streamed = false;
-  // IDs of the answer wakeups whose run has an open question. The runner logged them.
-  const answersWait = new Set<string>();
-  // The wakeups whose turn started, and whose ack failed, by ID. The prompt of the turn has them, so a poll before a stop
-  // acks them and starts no turn. stop() acks them before the exit, so that the next runner gives no turn to them.
-  const delivered = new Map<string, Wakeup>();
-  // The acks of delivered at the first stop(). A later stop() awaits them.
+  // The acks of the delivered wakeups at the first stop(). A later stop() awaits them.
   let stopAcks: Promise<void> | undefined;
-  // The ack in flight of each delivered wakeup, by ID. Only ackDelivered reads it.
-  const acking = new Map<string, Promise<void>>();
-  // From the ID of the first wakeup of a turn to the run that resume read before the change to running. A lost
-  // response leaves the run running, so a retry reads the run as running: the entry gives it the read of the
-  // first try. A success or a 409 of the change clears the entry, and so does a poll that does not list it.
-  const readBefore = new Map<string, Run>();
-  // IDs of the wakeups whose resume could not read the live issue of the run. The runner logged them. A read that
-  // succeeds clears the entry, and so does a poll that does not list it.
-  const issueUnread = new Set<string>();
-  // Run ID to the documents that save_issue_document created in the run. Each turn gets a new toolset, so the set
-  // lives here: a save with the id in a later turn, after a record that failed, still records "created". The end
-  // of the run, done or failed, clears its entry. A restart of the runner loses the sets.
-  const createdDocuments = new Map<string, Set<string>>();
-  // Run ID to the stop in progress of the run: the abort and the kills (halt). A second stop of the run shares it.
-  const halting = new Map<string, Promise<KillResult>>();
-  // Wakeup ID to the work on its run-stopped wakeup. One at a time for each wakeup.
-  const stopping = new Map<string, Promise<void>>();
-  // IDs of the pending wakeups that wait for a free slot. The runner logged them.
-  const slotWaits = new Set<string>();
-  // Run IDs of the resumes that changed the run to running, so that the turn of the agent started. The end of the
-  // resume reads and clears the entry.
-  const turnStarted = new Set<string>();
-  // From the ID of a wakeup whose resume started no turn or threw, to the end time of that resume. at: the end
-  // time. skipped: a poll skipped the wakeup. See resumeEnded.
-  const resumeSkips = new Map<string, { at: number; skipped: boolean }>();
-  // IDs of the wakeups whose resume ended at the 409 that blocked them. The end of the resume reads and clears the
-  // entry. An entry in blocked from an earlier resume does not count: see resumeEnded.
-  const blockEnds = new Set<string>();
   // Starts a tick of serve at once. serve sets it.
   let wakeServe: () => void = () => {};
   // The slots of maxRuns: the claimed runs and the resume turns, with the stop of each run by the user.
@@ -526,6 +284,52 @@ export function createRunner({
     log,
   });
   const { queueMerges, checkMergedPrs, checkMergeVerdicts, checkPublishes } = prFlow;
+  // The acks of the delivered wakeups, and the notes of the runner in the messages of a watch.
+  const acks = createAcks({ client, log });
+  const notes = createNotes({ client, log });
+  // The worktree of a run: made through the queue of the fetches, and made again when the sweep removed it.
+  const { liveWorktree, ensureWorktree } = createRunWorktree({ client, worktrees, stacks, fetchOrigin, env, log });
+  // The agent turn of a run, with the controllers of the turns.
+  const agentTurn = createAgentTurn({
+    client,
+    query,
+    linear,
+    github,
+    queuedGithub,
+    root: worktrees.root,
+    prBase,
+    env,
+    order,
+    linearRemote,
+    toolset,
+    checks,
+    testPr,
+    search,
+    checkout: checkoutJob,
+    slots,
+    notes,
+    delivered: acks.has,
+    leaseLapsed: () => leasing.lapsed(),
+    runnerStopped: () => runnerStopped,
+    now,
+    log,
+  });
+  // The start of a claimed run, the end of each turn and the handoff after it. The claim and the poll come after it,
+  // so the usage limit and the stop of a run go in as functions.
+  const turns = createTurns({
+    client,
+    linear,
+    github,
+    root: worktrees.root,
+    runner: lease.runner,
+    handoffAfterDev,
+    heartbeatMs,
+    slots,
+    agentTurn,
+    holdUsage: (until, limit) => claiming.holdUsage(until, limit),
+    halt: (runId) => polling.halt(runId),
+    log,
+  });
   // The claim, the hold check of the queue, the setup of a claimed run, the claim stop, the usage limit and the
   // unreadable runs. The setup starts the turn through startRun.
   const claiming = createClaim({
@@ -544,1738 +348,60 @@ export function createRunner({
     updateCheckout,
     fetchOrigin,
     ensureWorktree,
-    watchPr,
-    mergeBaseError,
-    noteAtInit,
-    beat,
-    startRun,
+    watchPr: agentTurn.watchPr,
+    mergeBaseError: agentTurn.mergeBaseError,
+    noteAtInit: notes.noteAtInit,
+    beat: turns.beat,
+    startRun: turns.startRun,
     now,
     log,
   });
-  const { claim, usagePaused, holdUsage, skipUnreadable } = claiming;
-
-  // Starts the agent of a claimed run. When the agent gets its Agent SDK session, the API makes a
-  // chat-reply wakeup for each message that the user sent while the run started, and a poll gives it
-  // to the agent only after the first turn, since the run is active. stopBeats: the beats of the claim. The
-  // turn stops them at its end. Without it, the turn starts its own beats.
-  async function startRun(
-    claimed: Run,
-    { kind, prompt, cwd, branch, worktree, prUrl, baseSha, base, epic, onInit }: StartInput,
-    stopBeats?: () => void,
-  ): Promise<Outcome> {
-    return exclusive(claimed.id, async () => {
-      const set = { ...(baseSha ? { baseSha } : {}), ...(base ? { base } : {}) };
-      // cwd: the directory of the session, for the command on the run card that resumes it in a terminal.
-      await client.runs.update(claimed.id, { worktree, branch, cwd, ...set });
-      await client.runs.heartbeat(claimed.id);
-      const r: Working = { ...claimed, kind, worktree, branch, ...set, ...(prUrl ? { checkedPr: prUrl } : {}) };
-      if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
-      return run(r, prompt, cwd, { stopBeats, onInit });
-    });
-  }
-
-  // The issue tools need an implementation, a handoff, a merge or an answer run with a branch and a worktree. The PR of
-  // a dev run goes into the base of the run: the branch of its blocker for a stacked run, else prBase. When
-  // origin does not have that branch at open_pr, the PR goes into prBase.
-  function createdOf(runId: string): Set<string> {
-    let set = createdDocuments.get(runId);
-    if (!set) createdDocuments.set(runId, (set = new Set()));
-    return set;
-  }
-
-  function workFor(r: Run): Parameters<typeof toolset>[0]["work"] {
-    if (r.kind !== "implementation" && r.kind !== "handoff" && r.kind !== "merge" && r.kind !== "answer") return undefined;
-    if (!r.branch || !r.worktree) return undefined;
-    return {
-      run: { id: r.id, watchId: r.watchId, branch: r.branch, worktree: r.worktree },
-      linear,
-      github: queuedGithub,
-      base: () => prBaseOf(r),
-      created: createdOf(r.id),
-    };
-  }
-
-  // The base of the PR of a run: the base of a dev run when origin has that branch, else prBase.
-  async function prBaseOf(r: Run): Promise<string> {
-    return (r.kind === "implementation" ? await order.onOrigin(r.base) : null) ?? prBase;
-  }
-
-  // Files the extraction to Linear: a new issue, with no model call. No run resumes. The issue is in
-  // Backlog, in Scoping after Scope, or in SCOPED_STATUS after Dev. The link then starts the watch.
-  async function fileExtraction(wakeup: Wakeup): Promise<void> {
-    const extraction = await client.extractions.get(wakeup.refId);
-    // A filed extraction: the runner stopped after the link and before the ack.
-    if (extraction.status === "unfiled") {
-      // The issue gets the id of the extraction. A retry after Linear created the issue gets the
-      // same issue, not a second one.
-      const key = await linear.createIssue({
-        id: extraction.id,
-        team: extraction.team,
-        title: extraction.title,
-        description: extraction.body,
-        status: filingStatus(wakeup.then),
-      });
-      await client.extractions.link(extraction.id, { issue: key });
-    }
-    await client.wakeups.ack(wakeup.id);
-    fileFailures.delete(wakeup.id);
-  }
-
-  // The next poll tries again. When fileGiveUpMs has passed since the first failed try, or on a
-  // lasting error, the API gets the error and ends the filing: the user can then file the extraction
-  // again or drop it. When the report fails, the next poll tries the filing and the report again.
-  async function fileFailed(wakeup: Wakeup, err: unknown): Promise<void> {
-    log(`file extraction ${wakeup.refId}: ${err}`);
-    const first = fileFailures.get(wakeup.id) ?? now();
-    fileFailures.set(wakeup.id, first);
-    if (!(err instanceof LinearLastingError) && now() - first < fileGiveUpMs) return;
-    // Linear can create the issue and then lose the response. A lasting error comes before Linear
-    // creates the issue, so only the other errors need the lookup.
-    if (!(err instanceof LinearLastingError) && (await linkFound(wakeup))) return;
-    try {
-      await client.extractions.fail(wakeup.refId, { wakeupId: wakeup.id, error: brief(masked(message(err), env)) });
-    } catch (e) {
-      // 409: the filing of the wakeup ended, and no poll gives the wakeup again.
-      if (e instanceof ApiRequestError && e.status === 409) fileFailures.delete(wakeup.id);
-      throw e;
-    }
-    fileFailures.delete(wakeup.id);
-  }
-
-  // Before the filing fails, a last lookup finds the issue that Linear created with the id of the
-  // extraction. The runner links it and acks the wakeup, so no issue stays in Linear without a link.
-  // False when Linear has no such issue. A failed lookup also gives false: the filing then fails, as a
-  // pending filing would try again for as long as Linear is down.
-  async function linkFound(wakeup: Wakeup): Promise<boolean> {
-    let key: string | null;
-    try {
-      key = await linear.findIssue(wakeup.refId);
-    } catch (err) {
-      log(`look up the issue of extraction ${wakeup.refId}: ${err}`);
-      return false;
-    }
-    if (!key) return false;
-    await client.extractions.link(wakeup.refId, { issue: key });
-    await client.wakeups.ack(wakeup.id);
-    fileFailures.delete(wakeup.id);
-    return true;
-  }
-
-  // Sends the reply round of a send-replies wakeup, with no model call (ADR 0025). The PR must be open, its head must be
-  // the pinned head or the push sha, and the worktree HEAD must be the push sha. The runner pushes the push sha, posts
-  // each reply that is not posted, and resolves each thread with resolve. The API gets each post before the next. A
-  // failed check or push posts nothing. A failed post, resolve or record of a post stops the send, and the round fails
-  // when work is left. The posted replies stay posted. A failed resolve is work left, so a new Send resolves the
-  // thread again. When each reply is posted and each resolve went, the round is sent.
-  async function sendReplies(wakeup: Wakeup): Promise<Outcome> {
-    const r = await client.runs.get(wakeup.runId);
-    const round = (await client.watches.replyRounds(r.watchId)).find((x) => x.id === wakeup.refId);
-    if (!round) throw new Error(`the watch ${r.watchId} has no reply round ${wakeup.refId}`);
-    const posted = sentReplies.get(wakeup.id) ?? new Set<string>();
-    sentReplies.set(wakeup.id, posted);
-    // A send resolves the thread of a posted reply again, so a posted reply with resolve is work left until its
-    // resolve goes. A pass after a failed end of the send keeps the resolves of the earlier pass.
-    const resolved = resolvedReplies.get(wakeup.id) ?? new Set<string>();
-    resolvedReplies.set(wakeup.id, resolved);
-    const finish = async (failure: string | null): Promise<Outcome> => {
-      const left = round.replies.some(
-        (reply) =>
-          !reply.dropped &&
-          ((reply.postedAt === null && !posted.has(reply.id)) || (reply.resolve && !resolved.has(reply.id))),
-      );
-      if (failure !== null && !left) {
-        log(`send the replies of round ${round.id}: ${masked(failure, env)}. Each reply went out, so the round is sent.`);
-      }
-      const end =
-        failure !== null && left
-          ? { status: "failed" as const, error: brief(masked(failure, env), "The send failed with no error text.") }
-          : { status: "sent" as const };
-      try {
-        await client.replyRounds.finish(round.id, { wakeupId: wakeup.id, ...end, posted: [...posted] });
-      } catch (err) {
-        // 409: the send of the wakeup already ended, and the response was lost.
-        if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
-      }
-      sentReplies.delete(wakeup.id);
-      resolvedReplies.delete(wakeup.id);
-      return "done";
-    };
-    // The end of the send acks the wakeup, so a pending wakeup has its round in sending.
-    if (round.status !== "sending") throw new Error(`the reply round is ${round.status}, not sending`);
-    if (!r.worktree || !r.branch) return finish("The run of the round has no worktree.");
-    let cwd: string;
-    let prHead: string;
-    try {
-      cwd = await liveWorktree(r, r.worktree);
-      const pr = await github.prHead({ cwd, url: `https://github.com/${round.repo}/pull/${round.pr}` });
-      // A push for a merged or closed PR moves its branch or makes it again, and the replies go on a closed PR.
-      if (pr.state !== "OPEN") return finish(`The PR is ${pr.state.toLowerCase()}. The send posts and resolves nothing more.`);
-      prHead = pr.head;
-      // After a push of an earlier send, the PR head is the push sha.
-      if (prHead !== round.headSha && prHead !== round.pushSha) {
-        return finish(`The PR moved since ${round.headSha.slice(0, 7)}. Start a new answer round.`);
-      }
-      if ((await github.head({ cwd, ref: "HEAD" })) !== round.pushSha) {
-        return finish("The worktree moved since the drafts were saved.");
-      }
-      // The checked sha, not HEAD: another run of the watch can commit in the worktree after the check.
-      if (prHead !== round.pushSha) await queuedGithub.pushHead({ cwd, branch: r.branch, sha: round.pushSha });
-    } catch (err) {
-      return finish(message(err));
-    }
-    // The API sets the postedAt of the reply, so a runner that stops before the end of the send does not post it
-    // again. Returns the error of a failed call.
-    const record = async (reply: Reply): Promise<string | null> => {
-      posted.add(reply.id);
-      try {
-        await client.replyRounds.posted(round.id, { wakeupId: wakeup.id, replyId: reply.id });
-        return null;
-      } catch (err) {
-        return `The API did not record the reply to ${reply.threadId}: ${message(err)}`;
-      }
-    };
-    for (const reply of round.replies) {
-      if (reply.dropped) continue;
-      // A posted reply does not go out again, but its resolve does: it can have failed after the post. A resolve of
-      // a resolved thread changes nothing.
-      const sent = reply.postedAt !== null || posted.has(reply.id);
-      if (sent && !reply.resolve) continue;
-      // After a failed record, the resolve of the reply goes, but no other reply.
-      let unrecorded: string | null = null;
-      try {
-        if (!sent && reply.body !== "") {
-          await github.replyToThread({ cwd, threadId: reply.threadId, body: reply.body });
-          unrecorded = await record(reply);
-        }
-        if (reply.resolve) {
-          await github.resolveThread({ cwd, threadId: reply.threadId });
-          resolved.add(reply.id);
-        }
-        if (!sent && reply.body === "") unrecorded = await record(reply);
-      } catch (err) {
-        return finish(unrecorded ?? message(err));
-      }
-      if (unrecorded !== null) return finish(unrecorded);
-    }
-    return finish(null);
-  }
-
-  // Gives a run that this runner set running, with no turn, the status and the error of read. PATCH cannot set
-  // interrupted, so an interrupted run is interrupted again, as at a stop before the turn. Both calls carry this
-  // runner: 409 when another runner resumed the run.
-  async function putBack(read: Run): Promise<void> {
-    if (read.status === "waiting" || read.status === "failed" || read.status === "done") {
-      await client.runs.update(read.id, { status: read.status, error: read.error, runner: lease.runner });
-    } else {
-      await client.runs.interrupt(read.id, read.error ?? STOPPED, { runner: lease.runner });
-    }
-  }
-
-  // Resumes the run of the wakeup with its Agent SDK session ID. A done or failed run runs again: the
-  // same run, not a new one. The resume has its own controller of the run (runStops): a stop of the run by the user
-  // ends the setup of the turn and the turn, and the resume then writes no status.
-  async function resume(wakeup: Wakeup): Promise<Outcome> {
-    const runStop = slots.runStop(wakeup.runId);
-    try {
-      return await resumeRun(wakeup, runStop.signal);
-    } catch (err) {
-      // 409 RUN_IS_STOPPED on a write before the turn, for example the change to failed of a run with no session: the
-      // user stopped the run, and the api acked its wakeups.
-      if (!runStop.signal.aborted && !isStopped(err)) throw err;
-      log(`run ${wakeup.runId}: the user stopped the run before its turn. The runner starts no turn.`);
-      return "failed";
-    } finally {
-      slots.dropRunStop(wakeup.runId, runStop);
-    }
-  }
-
-  async function resumeRun(wakeup: Wakeup, signal: AbortSignal): Promise<Outcome> {
-    const step = <T>(promise: Promise<T>) => abortable(promise, signal);
-    // Before each read of the run: a change of the runs after it lets a later poll try the wakeup again.
-    const seen = streamed ? runsSeen : null;
-    // One turn gets each pending answer of the run. The poll starts it only when the run has no open
-    // question, so no answer to a question of this turn comes later. A delivered answer is in an earlier turn.
-    // A restart or usage-limit turn also gets the pending answers: the poll starts it first, and an answer
-    // can come while the run is running with no turn, for example when the change to waiting failed.
-    let wakeups = [wakeup];
-    let answered: Wakeup[] = [];
-    if (wakeup.reason === "question-answered" || CUT.has(wakeup.reason)) {
-      answered = (await client.wakeups.pending()).filter(
-        (w) => w.runId === wakeup.runId && w.reason === "question-answered" && !delivered.has(w.id),
-      );
-    }
-    if (wakeup.reason === "question-answered") wakeups = answered.some((w) => w.id === wakeup.id) ? answered : [wakeup];
-    let found: Run;
-    try {
-      found = await client.runs.get(wakeup.runId);
-    } catch (err) {
-      // No turn and no ack: the wakeup waits for a runner that can read the run.
-      if (!(err instanceof UnreadableRunError)) throw err;
-      skipUnreadable("resume", err, wakeup.runId);
-      return "waiting";
-    }
-    // A retry of a change to running whose response was lost: the status, the error and chatBefore are
-    // those before the change, which wrote them. Each check below and the turn then read them as a first try.
-    const prior = readBefore.get(wakeups[0]!.id);
-    const retried = prior !== undefined && found.status === "running";
-    const read = retried ? { ...found, status: prior.status, error: prior.error, chatBefore: prior.chatBefore } : found;
-    // A run from before the kind was stored: an implementation run has a branch.
-    const r = { ...read, kind: read.kind ?? (read.branch ? "implementation" : "scoping") } satisfies Run;
-    // Only an interrupted run has a turn to resume. A run of a second stop, before the ack of the first
-    // wakeup, has two runner-restarted wakeups: the first resumes it, and the second ends here. A run that
-    // is running again has a turn in progress, or the heartbeat check interrupts it.
-    if (CUT.has(wakeup.reason) && r.status !== "interrupted") {
-      await client.wakeups.ack(wakeup.id);
-      return "done";
-    }
-    if (!r.sdkSessionId) {
-      // The run has no Agent SDK session ID. A chat message does not change its status or its error, and
-      // the runner gives it back: it waits for a run with a session.
-      if (wakeup.reason === "chat-reply") {
-        await client.wakeups.ack(wakeup.id, { delivered: false });
-        return "failed";
-      }
-      // The update comes before the ack. When the update fails, the wakeup stays pending, and the next poll
-      // tries again: an interrupted run with no wakeup blocks its watch.
-      await client.runs.update(r.id, { status: "failed", error: "No Agent SDK session to resume." });
-      for (const w of wakeups) await client.wakeups.ack(w.id);
-      return "failed";
-    }
-    // The claim reads the live issue only for the first turn. A wakeup can come after a close of the issue in
-    // Linear, so a scoping run on an issue and a dev run read it again before each turn (WT-674). Other kinds do
-    // not read it.
-    if (r.issue !== null && (r.kind === "scoping" || r.kind === "implementation")) {
-      let issue: Awaited<ReturnType<typeof linear.getIssue>>;
-      try {
-        issue = await linear.getIssue(r.issue);
-        issueUnread.delete(wakeup.id);
-      } catch (err) {
-        // No turn and no ack: a later poll tries the wakeup again. One log line for each wakeup, not one for each poll.
-        if (!issueUnread.has(wakeup.id)) {
-          issueUnread.add(wakeup.id);
-          log(`resume ${r.id}: read ${r.issue} in Linear: ${message(err)}. A later poll tries ${wakeup.reason} ${wakeup.refId} again.`);
-        }
-        return "waiting";
-      }
-      // The read can last up to the Linear timeout, so the lease can lapse during it. Then the runner writes nothing, as before the
-      // change to running below: the wakeup stays pending.
-      if (leasing.lapsed() || leasing.lost()) return "waiting";
-      if (isClosed(issue)) {
-        const status = issue.status || "closed";
-        // The run has a turn of another wakeup, or the heartbeat check interrupts it. As after a 409 RUN_IS_RUNNING
-        // below, nothing is written or acked, and a later resume reads the issue again. A retry after a lost response
-        // has the status of its first read. It gets here only when that read was also running.
-        if (r.status === "running") {
-          for (const w of wakeups) {
-            const block = blocked.get(w.id);
-            blocked.set(w.id, { watchId: r.watchId, issue: r.issue, seen, noted: block?.noted ?? false });
-            if (block) continue;
-            log(`${w.reason} ${w.refId}: ${issue.key} is ${status}, and run ${r.id} is running. The runner reads the issue again when it stops running.`);
-          }
-          return "waiting";
-        }
-        // The run keeps its status and its error. The agent does not read the message, and the note tells the user.
-        if (wakeup.reason === "chat-reply") {
-          // A retry after a lost response: the change to running of the first try applied. The run gets its status
-          // and its error back, as at a stop before the turn.
-          if (retried) await putBack(r);
-          // After the writes: when a write fails, the next poll still has the read of the first try.
-          readBefore.delete(wakeups[0]!.id);
-          for (const w of wakeups) blocked.delete(w.id);
-          await client.wakeups.ack(wakeup.id);
-          await postNote(r.id, `Your message did not reach the agent: ${issue.key} is ${status} in Linear.`);
-          return "failed";
-        }
-        // The update comes before the acks, as for a run with no session. On a retry after a lost response, the
-        // update also ends the running status of the first try.
-        const error = `${issue.key} is ${status}. A ${r.kind === "scoping" ? "scoping" : "dev"} run needs an open issue.`;
-        await client.runs.update(r.id, { status: "failed", error });
-        readBefore.delete(wakeups[0]!.id);
-        for (const w of wakeups) blocked.delete(w.id);
-        for (const w of wakeups) await client.wakeups.ack(w.id);
-        return "failed";
-      }
-    }
-    // A chat message to a run that waits for an answer: after the turn, the run waits for the answer
-    // again. A waiting run can have an answer whose wakeup is not done yet. An interrupted run can have an
-    // open question: the runner can stop after the status update and before the ack.
-    // A scoping run on an issue waits for the publish of its draft, not for an answer: its turn
-    // leaves it waiting anyway.
-    const draftRun = r.kind === "scoping" && r.issue !== null;
-    // A review-answered or review-disputed turn on a waiting run also leaves the run waiting, as a chat turn does.
-    // A question-answered turn needs no check: the poll starts it only when the run has no open question.
-    const review = wakeup.reason === "review-answered" || wakeup.reason === "review-disputed";
-    const between = wakeup.reason === "chat-reply" || CUT.has(wakeup.reason) || review;
-    const asked = between && (await client.questions.list({ runId: r.id, status: "open" })).length > 0;
-    // The status and the error of the run before the chat turn. The change to running of a chat turn keeps
-    // them on the run, so a restart or usage-limit turn after a stop, a crash or a usage limit in that turn
-    // runs as the chat turn, and ends as the chat turn would have ended. A review turn keeps only a waiting
-    // status, so its restart turn also leaves the run waiting.
-    const before =
-      wakeup.reason === "chat-reply" && (r.status === "done" || r.status === "failed" || r.status === "waiting")
-        ? { status: r.status, error: r.error }
-        : review && r.status === "waiting"
-          ? { status: r.status, error: r.error }
-          : CUT.has(wakeup.reason)
-            ? (r.chatBefore ?? undefined)
-            : undefined;
-    // A review turn is not a chat turn. The restart turn of a review turn on a waiting run reads chatBefore, so it
-    // is a chat turn, with no effect: keepWaiting is true, and turn() returns at the keepWaiting branch before it
-    // reads chat. After a hand back, missingPr does not run, and the note of a chat turn that did not start
-    // needs a done or failed status.
-    const chat = wakeup.reason === "chat-reply" || (CUT.has(wakeup.reason) && before !== undefined);
-    const keepWaiting = between && (before?.status === "waiting" || asked);
-    // A waiting run without an open question waits for an answer whose wakeup is not done yet, or for the
-    // publish of its draft.
-    const questionOpen = asked || (keepWaiting && !draftRun);
-    let prompt: string;
-    if (wakeup.reason === "chat-reply") {
-      const text = (await client.watches.messages(r.watchId)).find((m) => m.id === wakeup.refId)?.text;
-      if (text === undefined) throw new Error(`No message ${wakeup.refId} in watch ${r.watchId}.`);
-      prompt = chatReplyPrompt(text, questionOpen);
-    } else if (wakeup.reason === "question-answered") {
-      prompt = answersPrompt(await batchQuestions(r.id, wakeups));
-    } else {
-      prompt = await resumePrompt(client, wakeup, questionOpen);
-      // A run with another open question waits for that answer too: its answer turn gets all the answers. A
-      // restart turn that leaves the run waiting, for example of a chat turn on a waiting run, keeps the answers
-      // pending too: the answer turn after it gets them.
-      if (CUT.has(wakeup.reason) && !keepWaiting && answered.length > 0) {
-        wakeups = [wakeup, ...answered];
-        prompt = [prompt, answersPrompt(await batchQuestions(r.id, answered))].join("\n\n");
-      }
-    }
-    // After the abort deadline of the lease, or after a renew in the work of the tick gave lost, the runner starts
-    // no turn, as the claim does: the wakeup stays pending. A poll that began before the deadline gets here.
-    if (leasing.lapsed() || leasing.lost()) return "waiting";
-    // The run runs again for the turn, so the page shows the agent at work. The change to running is the
-    // lock of the turn: the runner sends it also for a run that it read as running, and starts the turn only
-    // when the change succeeds. It carries the first wakeup of the batch and this runner, and sets chatBefore
-    // of the turn (a change without it clears it). 409: the run is running, the wakeup is not pending, the
-    // watch is done or another run is active. A retry of this runner after a lost response gets the run as it is.
-    readBefore.set(wakeups[0]!.id, r);
-    try {
-      await client.runs.update(r.id, {
-        status: "running",
-        error: null,
-        wakeupId: wakeups[0]!.id,
-        runner: lease.runner,
-        ...(before ? { chatBefore: before } : {}),
-      });
-      readBefore.delete(wakeups[0]!.id);
-    } catch (err) {
-      if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
-      readBefore.delete(wakeups[0]!.id);
-      // The user stopped the run: the api failed it and locked it. The wakeups of the batch end, and no turn starts. A
-      // chat message goes back, so that it waits for the next run of the watch, as the api does at the stop.
-      if (err.message === RUN_IS_STOPPED) {
-        for (const w of wakeups) {
-          await (w.reason === "chat-reply" ? client.wakeups.ack(w.id, { delivered: false }) : client.wakeups.ack(w.id));
-          blocked.delete(w.id);
-        }
-        log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} does not resume.`);
-        return "done";
-      }
-      // Another process acked the wakeup. The run stays as it is, and the next poll does not list the wakeup.
-      if (err.message === WAKEUP_NOT_PENDING) {
-        const w = wakeups[0]!;
-        blocked.delete(w.id);
-        log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} does not resume for it.`);
-        return "done";
-      }
-      // Another turn runs the run: the turn of another wakeup, or of this wakeup from another runner. As for a
-      // second stop above, the wakeup ends.
-      if (err.message === RUN_IS_RUNNING && CUT.has(wakeup.reason)) {
-        await client.wakeups.ack(wakeup.id);
-        blocked.delete(wakeup.id);
-        return "done";
-      }
-      // A done watch never lets the run run again. The runner gives a chat message back, and drops an
-      // answer. The api refuses done while an answer waits for its run, and Mark done of a chat acks the
-      // answer, so only an answer that is older than that check gets here. A chat message also goes back
-      // when a later run of the watch exists: that run reads it.
-      const watch = await client.watches.get(r.watchId);
-      const reply = wakeup.reason === "chat-reply";
-      const later = reply && (watch.runs.at(-1)?.id ?? r.id) !== r.id;
-      if (watch.doneAt !== null || later) {
-        for (const w of wakeups) {
-          log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} does not resume.`);
-          await (reply ? client.wakeups.ack(w.id, { delivered: false }) : client.wakeups.ack(w.id));
-          blocked.delete(w.id);
-        }
-        return "done";
-      }
-      // The run is running, or another run is active: the wakeup stays pending, and a later poll resumes the run.
-      // A running run with no turn gets no heartbeat: the heartbeat check interrupts it, and its runner-restarted
-      // wakeup goes first, with the pending answers. The error of the 409 gives the case, as the watch can change
-      // after the update. One log line for each wakeup. A message or an answer of the user gets one note for each
-      // batch, marked when its post succeeds. A restart or usage-limit wakeup gets none. A 409 on a run that was
-      // not running at the read is a race with the resume of another runner: no note.
-      const until = err.message === RUN_IS_RUNNING ? "it stops running" : "the other run ends";
-      const many = wakeups.length > 1;
-      const answers = many ? "Your answers wait" : "Your answer waits";
-      const what = wakeup.reason === "chat-reply" ? "Your message waits" : ANSWERED.has(wakeup.reason) ? answers : null;
-      const raced = err.message === RUN_IS_RUNNING && r.status !== "running";
-      let unnoted = false;
-      for (const w of wakeups) {
-        const block = blocked.get(w.id);
-        if (!block?.noted) unnoted = true;
-        blocked.set(w.id, { watchId: r.watchId, issue: r.issue, seen, noted: block?.noted ?? false });
-        if (block) continue;
-        log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} resumes when ${until}.`);
-      }
-      blockEnds.add(wakeup.id);
-      if (what !== null && !raced && unnoted) {
-        const text = `${what}: ${err.message}. The agent gets ${many && what === answers ? "them" : "it"} when ${until}.`;
-        if (await postNote(r.id, text)) {
-          for (const w of wakeups) {
-            const block = blocked.get(w.id);
-            if (block) block.noted = true;
-          }
-        }
-      }
-      return "done";
-    }
-    for (const w of wakeups) blocked.delete(w.id);
-    turnStarted.add(r.id);
-    // The change to running set the heartbeat. The beats start now, not at the turn: the Linear calls below
-    // and the PR check of the turn have no time limit, and the heartbeat check of another runner must not
-    // find the run stale. The turn stops the beats at its end. The stop below is for an error before that.
-    const stopBeats = beat(r.id);
-    try {
-      let afterTurn: (() => Promise<void>) | undefined;
-      if (wakeup.reason === "chat-reply" && draftRun) {
-        ({ prompt, afterTurn } = await step(withChangedIssues(r.issue!, r.id, prompt)));
-      }
-      // The run is running now. liveWorktree waits for the slot of the sweep that runs, and makes the worktree again
-      // when the sweep removed it (WT-635).
-      const worktree = r.worktree ? await step(liveWorktree(r, r.worktree)) : null;
-      const cwd = worktree ?? worktrees.root;
-      // The directory of the turn, for the command on the run card that resumes the session in a terminal. Only
-      // the run card reads it, so a failed write does not stop the turn.
-      if (r.cwd !== cwd) {
-        await client.runs.update(r.id, { cwd }).catch((err: unknown) => log(`run ${r.id}: set cwd: ${message(err)}`));
-      }
-      // The agent of an implementation run or a merge run has no GitHub token (ADR 0012, ADR 0013), so the runner
-      // fetches origin before each resume of these runs. The first turn gets fresh refs from the fetch of
-      // ensureWorktree.
-      if ((r.kind === "implementation" || r.kind === "merge") && worktree) await step(fetchBeforeTurn(r.id, cwd));
-      // The prompt has each wakeup, so a failed ack does not fail the turn: a later poll acks the wakeup and
-      // starts no turn. The acks come before the answer logs, so that a resume that runs again does not log
-      // an answer again.
-      const onStart = async () => {
-        const acks = await Promise.allSettled(wakeups.map((w) => client.wakeups.ack(w.id)));
-        acks.forEach((ack, i) => {
-          if (ack.status === "fulfilled") return;
-          const w = wakeups[i]!;
-          delivered.set(w.id, w);
-          log(`ack ${w.reason} ${w.refId}: ${ack.reason}. A later poll or the stop acks it.`);
-        });
-        for (const w of wakeups) if (w.reason === "question-answered") await logAnswer(w.refId);
-      };
-      // A chat run whose watch got its issue by a link: the first turn on the issue gets the key, and the
-      // note marks the line as given for the run. The note posts at the init of the turn, so a turn that
-      // fails before the agent starts gives the line again next turn. A failed read or post also gives the
-      // line again next turn.
-      let onInit: (() => Promise<void>) | undefined;
-      if (r.kind === "chat" && r.issue) {
-        const note = issueLinkNote(r.issue);
-        const given = await step(hasNote(r.id, r.watchId, [note]));
-        if (!given) prompt = withIssueLine(r.issue, prompt);
-        if (given === false) onInit = noteAtInit(r.id, note);
-      }
-      return await run({ ...r, worktree }, prompt, cwd, {
-        resumeId: r.sdkSessionId,
-        onStart,
-        keepWaiting,
-        chat,
-        chatBefore: before,
-        afterTurn,
-        stopBeats,
-        onInit,
-        before: { status: r.status, error: r.error },
-      });
-    } finally {
-      stopBeats();
-    }
-  }
-
-  // Sends a heartbeat of the run each heartbeatMs, until a call of the function that it returns. A second
-  // call does nothing.
-  // A heartbeat that gets 409 RUN_IS_STOPPED stops the work on the run, as a run-stopped wakeup does. The poll acks
-  // that wakeup later.
-  function beat(runId: string): () => void {
-    const heartbeat = () =>
-      client.runs.heartbeat(runId).catch((err) => {
-        log(`heartbeat ${runId}: ${err}`);
-        if (!isStopped(err)) return;
-        halt(runId).then(
-          (result) => log(haltLine(runId, result)),
-          (err) => log(`stop run ${runId}: ${err}`),
-        );
-      });
-    const timer = setInterval(heartbeat, heartbeatMs);
-    return () => clearInterval(timer);
-  }
-
-  // A publish found issues that changed in Linear. The runner reads the epic again, opens the draft with the
-  // new members, and gives the agent the changed issues before the message. Thus save_draft accepts a child
-  // that came into the epic. The failure stays on the draft, and the publish stops on it. afterTurn clears
-  // it. The runner calls afterTurn only after a turn with no error that was not stopped. When the read or
-  // the open fails, the agent gets the message only.
-  async function withChangedIssues(
-    root: string,
-    runId: string,
-    prompt: string,
-  ): Promise<{ prompt: string; afterTurn?: () => Promise<void> }> {
-    try {
-      const draft = await client.drafts.get(root).catch((err) => {
-        if (err instanceof ApiRequestError && err.status === 404) return null;
-        throw err;
-      });
-      const stored = draft?.publishFailure?.changed ?? [];
-      if (!draft || draft.runId !== runId || stored.length === 0) return { prompt };
-      const epic = await readEpic(linear, root);
-      // The open below takes the new text of every member, so the agent gets every change since the read.
-      const changed = [...new Set([...stored, ...changedIssues(draft, epic)])];
-      const members = epic.map(epicMember);
-      const keys = new Set(epic.map((i) => i.key));
-      const left = changed.filter((key) => !keys.has(key));
-      await client.drafts.open(root, { runId, members });
-      return {
-        prompt: [...changedSection(epic.filter((i) => changed.includes(i.key)), left), prompt].join("\n"),
-        afterTurn: async () => {
-          await client.drafts.readChanges(root, { runId }).catch((err) => log(`clear the changes of ${root}: ${err}`));
-        },
-      };
-    } catch (err) {
-      log(`read the changed issues of ${root}: ${err}`);
-      return { prompt };
-    }
-  }
-
-  // On success the run is done. A failed step or a drift is stored on the draft, and the run stays waiting.
-  // When that report fails, the wakeup stays pending, and the next poll goes on from the step. When the API
-  // completed the draft but the response of the ack did not come, the publish is done: the API acked the wakeup.
-  async function publish(wakeup: Wakeup): Promise<Outcome> {
-    let draft: ScopingDraft;
-    try {
-      draft = await publishDraft(client, linear, wakeup);
-    } catch (err) {
-      if (!(err instanceof PublishError)) {
-        // The draft is gone: no publish can end the wakeup.
-        if (err instanceof ApiRequestError && err.status === 404) await client.wakeups.ack(wakeup.id);
-        throw err;
-      }
-      const error = brief(masked(err.message, env), "The publish failed with no error text.");
-      log(`publish ${wakeup.refId}: ${err.step}${err.ref ? ` ${err.ref}` : ""}: ${error}`);
-      const read = await client.drafts.get(wakeup.refId);
-      if (err.step === "complete" && read.completedAt !== null) {
-        log(`publish ${wakeup.refId}: the API completed the draft, so the publish is done`);
-        return published(wakeup, read);
-      }
-      const failure = { step: err.step, ref: err.ref, error, changed: err.changed };
-      await client.drafts.failPublish(wakeup.refId, { runId: read.runId, wakeupId: wakeup.id, failure });
-      return "waiting";
-    }
-    return published(wakeup, draft);
-  }
-
-  // The end of a publish that completed the draft.
-  async function published(wakeup: Wakeup, draft: ScopingDraft): Promise<Outcome> {
-    // The store gets the moved issues at once, so the watch page shows Start dev run. A direct upsert of
-    // the root would move the sync cursor past the issues that changed in Linear after the last sync.
-    const synced = syncIssues(true);
-    if (devAfterScoping === "auto") await queueDevRuns(wakeup, draft, synced);
-    return "done";
-  }
-
-  // Queues a dev run for each issue that the publish gave a spec and that Linear has in Todo (dev_after_scoping:
-  // auto), in the order of publishedIssues with the Linear blockers of the children. The root goes in the watch of
-  // the scoping run, a child in its open watch, else in a new watch. The queue waits for a sync of the moved issues,
-  // as the API gates a dev run on its issue store. A failed sync, a stop during the sync or a failed queue logs one
-  // line, and the publish stays done. The publish queues once: a click on a completed draft gets 409.
-  async function queueDevRuns(wakeup: Wakeup, draft: ScopingDraft, synced: Promise<boolean>): Promise<void> {
-    const root = wakeup.refId;
-    const issues = publishedIssues(draft);
-    if (issues.length === 0) return;
-    let keys: string[];
-    let statuses: Map<string, string>;
-    try {
-      if (!(await synced)) {
-        const why = runnerStopped ? "the runner stopped during the sync" : "the sync failed";
-        log(`queue no dev run after the publish of ${root}: ${why}. Start the dev runs by hand.`);
-        return;
-      }
-      statuses = new Map((await readEpic(linear, root)).map((i) => [i.key, i.status]));
-      // A Linear relation that the draft does not have also orders the queue, so that a blocker gets its run first.
-      // Only an issue in Todo gets a run, so only its blockers can change the order of the runs.
-      const todo = issues.length > 1 ? issues.filter((k) => statuses.get(k) === SCOPED_STATUS) : [];
-      const blockers = new Map(
-        await Promise.all(todo.map(async (k) => [k, (await linear.blockers(k)).map((b) => b.key)] as const)),
-      );
-      keys = publishedIssues(draft, blockers);
-    } catch (err) {
-      log(`queue the dev runs after the publish of ${root}: ${message(err)}`);
-      return;
-    }
-    for (const key of keys) {
-      try {
-        const status = statuses.get(key);
-        if (status !== SCOPED_STATUS) {
-          log(`queue no dev run of ${key} after the publish of ${root}: it is ${status ?? "not in the epic"}`);
-          continue;
-        }
-        let queued: Run;
-        if (key === root) {
-          const { watchId } = await client.runs.get(wakeup.runId);
-          queued = await client.runs.create({ watchId, kind: "implementation" });
-        } else {
-          const open = (await client.watches.list({ issue: key })).find((w) => w.doneAt === null);
-          queued = open
-            ? await client.runs.create({ watchId: open.id, kind: "implementation" })
-            : (await client.watches.create({ issue: key, kind: "implementation" })).run;
-        }
-        log(`run ${queued.id}: queued a dev run of ${key} after the publish of ${root}`);
-      } catch (err) {
-        log(`queue a dev run of ${key} after the publish of ${root}: ${message(err)}`);
-      }
-    }
-  }
-
-  // The questions of the answer wakeups, in the order of the questions. The API lists the questions of a
-  // run new first, and breaks a tie on the time with the order of the writes. A question that the list does
-  // not have comes at the end.
-  async function batchQuestions(runId: string, wakeups: Wakeup[]): Promise<Question[]> {
-    const ids = new Set(wakeups.map((w) => w.refId));
-    const listed = (await client.questions.list({ runId })).filter((q) => ids.has(q.id)).reverse();
-    const found = new Set(listed.map((q) => q.id));
-    const missing = [...ids].filter((id) => !found.has(id));
-    return [...listed, ...(await Promise.all(missing.map((id) => client.questions.get(id))))];
-  }
-
-  // A question in a watch without an issue gets no Linear comment.
-  async function logAnswer(questionId: string): Promise<void> {
-    try {
-      const q = await client.questions.get(questionId);
-      if (q.issue) await linear.comment(q.issue, answerComment(q));
-    } catch (err) {
-      log(`log answer ${questionId}: ${err}`);
-    }
-  }
-
-  // A turn of the agent, then the run ends done or failed, or waits. A run that asked a question gets waiting
-  // only now, after the turn: until then an answer's change to running gets 409, and no second turn starts on
-  // the session. When the update fails, the run stays running with no beats, and the heartbeat check
-  // interrupts it. The beats of the run start before the turn: the beats of stopBeats from
-  // the change to running, or else new beats. The turn stops them at its end, before the activity flush.
-  async function run(r: Working, prompt: string, cwd: string, options: TurnOptions = {}): Promise<Outcome> {
-    const outcome = await endTurn(r, prompt, cwd, options);
-    // A done or failed run ends: its created documents go. A waiting or interrupted run keeps them.
-    if (outcome === "done" || outcome === "failed") createdDocuments.delete(r.id);
-    return outcome;
-  }
-
-  async function endTurn(r: Working, prompt: string, cwd: string, options: TurnOptions): Promise<Outcome> {
-    const stop = options.stopBeats ?? beat(r.id);
-    // The stop of the run by the user. It can come after the turn, while a write of its end is in flight: the api then
-    // gives 409, and the end treats it as the stop, with no error line.
-    const userStop = slots.stopSignal(r.id);
-    const byUser = (err: unknown) => isStopped(err) || userStop?.reason === STOPPED_BY_USER;
-    let ended: TurnEnd;
-    try {
-      ended = await turn(r, prompt, cwd, { ...options, stopBeats: stop });
-    } finally {
-      stop();
-    }
-    const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser } = ended;
-    // No status and no interrupt: the api failed the run at the stop, and each such write gets 409 RUN_IS_STOPPED.
-    if (stoppedByUser || userStop?.reason === STOPPED_BY_USER) return "failed";
-    // PATCH cannot set interrupted, so an interrupted run is interrupted again: its new runner-restarted wakeup
-    // ends at the CUT check. When the PATCH fails, the run stays running, and the heartbeat check of the next
-    // runner interrupts it.
-    const back = options.before;
-    if (stoppedBeforeStart && back && (back.status === "waiting" || back.status === "failed" || back.status === "done")) {
-      // The put back carries this runner: 409 when another runner resumed the run.
-      let stoppedNow = false;
-      await client.runs.update(r.id, { status: back.status, error: back.error, runner: lease.runner }).catch((err) => {
-        if (byUser(err)) stoppedNow = true;
-        else log(`put back run ${r.id} after a stop before its turn: ${err}`);
-      });
-      return stoppedNow ? "failed" : back.status;
-    }
-    if (outcome === "interrupted") {
-      // The API sets the run interrupted with a runner-restarted wakeup, or failed after too many in a row.
-      // At a usage limit, the wakeup is usage-limit, due at resumeAt, and the run does not fail. The pause
-      // also holds in this runner, so it holds when the call fails.
-      // When the call fails, the run stays running, and the heartbeat check of the next runner finds it.
-      if (usageLimit) holdUsage(usageLimit.resumeAt, usageLimit.limit);
-      // The interrupt carries this runner: 409 when another runner resumed the run.
-      const more = { ...(usageLimit ? { resumeAt: new Date(usageLimit.resumeAt).toISOString() } : {}), runner: lease.runner };
-      let stoppedNow = false;
-      const stored = await client.runs.interrupt(r.id, error ?? STOPPED, more).catch((err) => {
-        if (byUser(err)) stoppedNow = true;
-        else log(`interrupt run ${r.id}: ${err}`);
-        return null;
-      });
-      return stoppedNow || stored?.status === "failed" ? "failed" : outcome;
-    }
-    // The end carries this runner: 409 when another runner resumed the run.
-    const update = outcome === "failed" ? { status: outcome, error, runner: lease.runner } : { status: outcome, runner: lease.runner };
-    let stoppedNow = false;
-    const stored = await client.runs.update(r.id, update).then(
-      () => true,
-      (err) => {
-        if (byUser(err)) stoppedNow = true;
-        else log(`end run ${r.id}: ${err}`);
-        return false;
-      },
-    );
-    if (stoppedNow) return "failed";
-    // The end of a merge run also queues the handoff: a merge run queued after the dev run makes its queue get
-    // 409 (WT-590).
-    const handoffDue = (r.kind === "implementation" && !handedBack) || r.kind === "merge";
-    if (stored && outcome === "done" && handoffDue && handoffAfterDev === "auto") {
-      await queueHandoff(r, prUrl);
-    }
-    return outcome;
-  }
-
-  // Queues one handoff run for each PR of the watch. A handoff run with an updatedAt at or after prOpenedAt is for
-  // that PR. A merged PR gets none. A failed queue logs one line, and the run stays done. turnPrUrl: the PR that
-  // open_pr gave in the turn, also when the write to the run failed. After a merge run, the PR is the PR of the watch.
-  async function queueHandoff(r: Working, turnPrUrl: string | undefined): Promise<void> {
-    try {
-      const watch = await client.watches.get(r.watchId);
-      const afterMerge = r.kind === "merge";
-      const prUrl = afterMerge ? watch.prUrl : (turnPrUrl ?? watch.runs.find((x) => x.id === r.id)?.prUrl);
-      if (!prUrl || !watch.prUrl || !watch.prOpenedAt || watch.prMergedAt || !samePr(prUrl, watch.prUrl)) return;
-      const opened = Date.parse(watch.prOpenedAt);
-      // prOpenedAt is the open time on GitHub, so a handoff run that failed before the watch took the PR can be
-      // later than it: after a dev run, a failed handoff run does not count. After a merge run, it counts, so a
-      // failed handoff gets no second queue: the user or the overseer starts it. An update of an earlier handoff
-      // run moves updatedAt: the user then starts the handoff run.
-      const counts = (x: Run) => x.kind === "handoff" && (afterMerge || x.status !== "failed") && Date.parse(x.updatedAt) >= opened;
-      if (watch.runs.some(counts)) return;
-      // After a merge run, only when the last dev run ended done with the PR. The run data stores no hand back: only the
-      // Scoping check below finds a dev run that handed back.
-      const dev = watch.runs.findLast((x) => x.kind === "implementation");
-      if (afterMerge && (dev?.status !== "done" || !dev.prUrl || !samePr(dev.prUrl, watch.prUrl))) return;
-      // An issue in Scoping is not finished: a hand back left it there.
-      if (r.issue && (await linear.getIssue(r.issue)).status === "Scoping") return;
-      // After a merge run, only when the PR is open on GitHub: the api stores no close, and the user can close the
-      // PR during the merge run. When GitHub does not answer, no handoff.
-      if (afterMerge) {
-        const pr = await github.prState({ cwd: worktrees.root, url: watch.prUrl }).catch((err) => {
-          log(`queue a handoff after run ${r.id}: the state of ${watch.prUrl}: ${message(err)}`);
-          return null;
-        });
-        if (pr?.state !== "OPEN") return;
-      }
-      const queued = await client.runs.create({ watchId: r.watchId, kind: "handoff" });
-      log(`run ${queued.id}: queued a handoff of ${watch.prUrl} after run ${r.id}`);
-    } catch (err) {
-      log(`queue a handoff after run ${r.id}: ${message(err)}`);
-    }
-  }
-
-  async function turn(
-    r: Working,
-    prompt: string,
-    cwd: string,
-    {
-      resumeId,
-      onStart,
-      keepWaiting = false,
-      chat = false,
-      chatBefore,
-      afterTurn,
-      stopBeats = () => {},
-      onInit,
-      before,
-    }: TurnOptions = {},
-  ): Promise<TurnEnd> {
-    const scoping = r.kind === "scoping";
-    // A chat turn on a failed implementation run that opens no PR, does not hand back and saves no document leaves
-    // the run failed, with its earlier error.
-    const failed = chatBefore?.status === "failed" ? { error: chatBefore.error } : undefined;
-    // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
-    const chatRun = r.kind === "chat";
-    // A check run reads the checkout and the live api, as a chat reads the checkout, with the Linear read tools of
-    // the proxy (ADR 0024).
-    const checkRun = r.kind === "check";
-    // A merge run works on its PR as a handoff run does, with only push_branch (ADR 0013). An answer run works on
-    // its PR with save_replies, and pushes nothing (ADR 0025).
-    const onPr = r.kind === "handoff" || r.kind === "merge" || r.kind === "answer";
-    // stop() aborts the controllers, and its flag aborts a resume turn that begins later. A first turn after
-    // stop() runs, and stop() waits for it. runPr gives a first turn the PR of its start at once. After the
-    // abort deadline of the lease, each turn that begins is aborted, also a first turn.
-    const abortController = new AbortController();
-    controllers.add(abortController);
-    if (leasing.lapsed()) abortController.abort(LEASE_LAPSED);
-    else if (runnerStopped && before) abortController.abort();
-    // The stop of the run by the user aborts the turn with STOPPED_BY_USER, also when it came before the turn.
-    const userStop = slots.stopSignal(r.id);
-    const stopTurn = () => abortController.abort(STOPPED_BY_USER);
-    if (userStop?.aborted) stopTurn();
-    else userStop?.addEventListener("abort", stopTurn, { once: true });
-    // True when the user stopped the run: in the turn, or after the query ended. The end of the turn then writes
-    // nothing to the run and does not move its issue: the api failed the run.
-    const stoppedByUser = () => abortController.signal.reason === STOPPED_BY_USER || userStop?.reason === STOPPED_BY_USER;
-    // A message of the end of the turn. A run that the user stopped gets none.
-    const endMessage = async (text: string) => {
-      if (stoppedByUser()) return;
-      await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
-    };
-    // runPr catches its errors.
-    const pr = onPr ? await runPr(r, cwd) : undefined;
-    const handoff =
-      pr && "url" in pr
-        ? { prUrl: pr.url, pr: prNumber(pr.url), merge: r.kind === "merge", answer: r.kind === "answer" }
-        : undefined;
-    const stopAfterQuestion: HookCallback = async () =>
-      tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : {};
-    const stopAfterHandBack: HookCallback = async () =>
-      tools.handedBack() ? { continue: false, stopReason: "Handed back to Scoping." } : {};
-
-    // Before the toolset. Without the proxy, the agent runs without Linear: no server, no allow rule,
-    // no prompt lines and no suggest_issues.
-    // A chat uses the linear server of .mcp.json, with LINEAR_TOKEN of the devcontainer, not the proxy.
-    const linearServer = linearRemote && !chatRun
-      ? await linearProxy(linearRemote, (text) => masked(text, env)).catch((err) => {
-          log(`Linear MCP for run ${r.id}: ${err}. The agent runs without Linear.`);
-          return undefined;
-        })
-      : undefined;
-    const withLinear = linearServer !== undefined;
-    const drafting = scoping && r.issue !== null && (await holdsDraft(r.issue, r.id));
-    const tools = toolset({
-      client,
-      runId: r.id,
-      watchId: r.watchId,
-      issue: r.issue,
-      readsLinear: withLinear || chatRun,
-      linear,
-      work: workFor(r),
-      ...(handoff ? { handoff: { prUrl: handoff.prUrl, merge: handoff.merge, answer: handoff.answer } } : {}),
-      secrets: secretValues(env),
-      mask: (text) => masked(text, env),
-      kind: r.kind,
-      checks,
-      // Only a check run gets the test tools (ADR 0027). The runner posts with its own token, in the primary checkout.
-      ...(checkRun && testPr ? { test: { ...testPr, github, cwd: worktrees.root } } : {}),
-      // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
-      ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
-      // A scoping run and a chat search the web through a search session (ADR 0030).
-      ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask({ id: r.id, watchId: r.watchId }, question, signal) } : {}),
-    });
-
-    // The hooks record the tool calls, the ends of the turns and the subagents of the run. They also run for
-    // each tool call of a subagent.
-    const activity = activityLog({ client, runId: r.id, mask: (text) => masked(text, env), log });
-
-    let sdkSessionId = r.sdkSessionId;
-    let error: string | null = null;
-    // True when the agent did not start: the run on a PR has no PR to work on.
-    let notStarted = false;
-    // True when the messages of the watch have text of the agent from this turn. Text of a subagent does not count.
-    let replied = false;
-    // A turn in the primary checkout waits for an update that runs, and no update starts during the turn.
-    const inCheckout = cwd === worktrees.root;
-    if (inCheckout) checkoutJob.enter(r.id);
-    // True when stop() aborted the query.
-    let stopped = false;
-    // The last rate_limit_event of the query when it rejected a request, and whether the last assistant message
-    // of the agent had the rate_limit error. With an error at the end, the turn stopped at a usage limit. A later
-    // event that does not reject clears the rejected event. A later message of the agent with no error clears
-    // both: the API accepted a request after the event. A rejected event on overage does not stop the query,
-    // so it is not a hit, but it is a hit when the overage is also rejected. The rate_limit error of a
-    // subagent message does not stop the agent, so it is not a hit.
-    let rejected: SDKRateLimitInfo | null = null;
-    let rateLimited = false;
-    // True from the call of query(), or of onStart after a failed PR check: the wakeups of the turn are delivered.
-    // A stop before it is a stop before the turn started.
-    let started = false;
-    try {
-      const update = inCheckout ? checkoutJob.running() : undefined;
-      if (update) await update;
-      if (pr && "error" in pr) {
-        if (abortController.signal.aborted) throw new Error(STOPPED);
-        // The agent does not start. The ack ends the wakeup, so the run does not resume again.
-        started = true;
-        await onStart?.();
-        throw new TurnError(pr.error);
-      }
-      // A handoff, a merge and an answer run write to their worktree as an implementation run does.
-      const implementing = r.kind === "implementation" || onPr;
-      const writeTools = r.kind === "handoff" || r.kind === "answer" ? HANDOFF_TOOLS : IMPLEMENTATION_TOOLS;
-      const options: Options = chatRun
-        ? {
-            cwd,
-            abortController,
-            env: sessionEnv(env, r.kind, r.id),
-            // The user, project and local settings: AGENTS.md, the skills, the hooks, the deny rules and
-            // the MCP servers of .mcp.json. The runner adds only its own server.
-            settingSources: CHAT_SETTINGS,
-            mcpServers: { [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }) },
-            tools: CHAT_TOOLS,
-            disallowedTools: CHAT_DISALLOWED,
-            allowedTools: tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
-            // No terminal is there to answer a permission prompt.
-            permissionMode: "bypassPermissions",
-            allowDangerouslySkipPermissions: true,
-            systemPrompt: {
-              type: "preset",
-              preset: "claude_code",
-              append: systemAppend(true, r.issue !== null, undefined, true, r.issue, true, true),
-            },
-            // The activity hooks and the stop after ask_question. No push gate. The hooks of the settings
-            // run too.
-            hooks: {
-              ...activity.hooks,
-              PostToolUse: [
-                { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
-                ...activity.hooks.PostToolUse,
-              ],
-            },
-            ...(resumeId ? { resume: resumeId } : {}),
-          }
-        : {
-            cwd,
-            abortController,
-            env: sessionEnv(env, r.kind, r.id),
-            mcpServers: {
-              [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }),
-              ...(linearServer ? { [LINEAR_SERVER]: linearServer } : {}),
-            },
-            // Only the servers above. A Linear server from a user or project config would skip the read-only rule.
-            strictMcpConfig: true,
-            // The proxy gives only the Linear read tools. The push gate also denies every Linear tool that does not read.
-            allowedTools: [
-              ...(implementing ? writeTools : BASE_TOOLS),
-              ...tools.tools.map((t) => `mcp__${SERVER}__${t.name}`),
-              ...(withLinear ? [`mcp__${LINEAR_SERVER}`] : []),
-            ],
-            ...(implementing
-              ? {
-                  tools: writeTools,
-                  permissionMode: "bypassPermissions",
-                  allowDangerouslySkipPermissions: true,
-                }
-              : {}),
-            // The session lists only the skills that /handoff-pr uses. The SDK enforces the limit for the main
-            // agent. It is meant for each subagent too: the first live run checks it (ADR 0009). No agents
-            // option: its skills field preloads the skills into each subagent, and does not limit them.
-            ...(r.kind === "handoff" ? { skills: HANDOFF_SKILLS } : {}),
-            ...(r.kind === "answer" ? { skills: ANSWER_SKILLS } : {}),
-            // A scoping agent reads the repo and writes only to Watch Tower. A check run too, and the disallow list is a
-            // second guard, as in a chat.
-            ...(scoping ? { tools: BASE_TOOLS } : {}),
-            ...(checkRun ? { tools: BASE_TOOLS, disallowedTools: CHAT_DISALLOWED } : {}),
-            systemPrompt: {
-              type: "preset",
-              preset: "claude_code",
-              append: checkRun
-                ? checkSystemAppend(withLinear, testPr ? testPr.pr : null)
-                : systemAppend(
-                    withLinear,
-                    r.issue !== null,
-                    handoff && { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer },
-                    false,
-                    null,
-                    checks,
-                    scoping,
-                  ),
-            },
-            hooks: {
-              ...activity.hooks,
-              // The gate also runs for each tool call of a subagent.
-              // The record keeps each tool call that the gate denies.
-              PreToolUse: [
-                {
-                  hooks: [
-                    activity.gate(
-                      pushGate(cwd, {
-                        ...(handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer } } : {}),
-                        documents: tools.tools.some((t) => t.name === SAVE_ISSUE_DOCUMENT),
-                      }),
-                    ),
-                  ],
-                },
-              ],
-              // Only a toolset with hand_back gets its hook. A handoff run has no hand_back.
-              PostToolUse: [
-                { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
-                ...(tools.tools.some((t) => t.name === HAND_BACK)
-                  ? [{ matcher: `mcp__${SERVER}__${HAND_BACK}`, hooks: [stopAfterHandBack] }]
-                  : []),
-                ...activity.hooks.PostToolUse,
-              ],
-            },
-            // The SDK sends the text of a subagent only with this option. The messages of the watch show the
-            // text of each subagent in its group.
-            // The runner posts only text blocks, so the thinking of a subagent stays out.
-            forwardSubagentText: true,
-            ...(resumeId ? { resume: resumeId } : {}),
-          };
-
-      // A stop during an await above: the turn does not start.
-      if (abortController.signal.aborted) throw new Error(STOPPED);
-      started = true;
-      const messages = query({ prompt, options });
-      await onStart?.();
-      // The label of each subagent that an agent started in this query, by the ID of its Agent call. A
-      // subagent can start a subagent, so the runner keeps the Agent calls of each thread.
-      const subagents = new Map<string, string>();
-      for await (const message of messages) {
-        if (message.type === "system" && message.subtype === "init") {
-          if (message.session_id !== sdkSessionId) {
-            sdkSessionId = message.session_id;
-            await client.runs.update(r.id, { sdkSessionId });
-          }
-          if (chatRun) {
-            const linearStatus = message.mcp_servers.find((m) => m.name === LINEAR_SERVER)?.status ?? null;
-            // A pending server gets no note: the runner reads the status only at the init.
-            const note = linearNote(linearStatus);
-            if (note) await noteOnce(r.id, r.watchId, note, LINEAR_NOTES);
-          }
-          await onInit?.();
-        } else if (message.type === "rate_limit_event") {
-          const info = message.rate_limit_info;
-          const hit = info.isUsingOverage !== true || info.overageStatus === "rejected";
-          rejected = info.status === "rejected" && hit ? info : null;
-        } else if (message.type === "assistant") {
-          if (message.parent_tool_use_id === null) {
-            rateLimited = message.error === "rate_limit";
-            if (!message.error) rejected = null;
-          }
-          addSubagents(subagents, message, (text) => masked(text, env));
-          const text = masked(assistantText(message), env);
-          const subagent = subagentOf(subagents, message);
-          // The text goes into the messages of the watch of the run.
-          if (text) {
-            await retryPost((o) => client.runs.addMessage(r.id, { text, subagent }, o)).then(
-              () => (replied ||= message.parent_tool_use_id === null),
-              (err) => log(`message ${r.id}: ${err}`),
-            );
-          }
-        } else if (message.type === "result") {
-          const failed = resultError(message);
-          error = failed === null ? null : masked(failed, env);
-        }
-      }
-    } catch (err) {
-      stopped = abortController.signal.aborted;
-      const reason = abortController.signal.reason;
-      if (stopped) error = reason === LEASE_LAPSED || reason === STOPPED_BY_USER ? reason : STOPPED;
-      else error = masked(err instanceof TurnError ? err.message : String(err), env);
-      notStarted = err instanceof TurnError;
-    } finally {
-      stopBeats();
-      controllers.delete(abortController);
-      userStop?.removeEventListener("abort", stopTurn);
-      checkoutJob.leave(r.id);
-    }
-    // The last activity of the turn is in the store before the run gets its status, or the wait ends after
-    // ACTIVITY_FLUSH_MS.
-    let flushTimer: ReturnType<typeof setTimeout> | undefined;
-    const flushed = await Promise.race([
-      activity.flush().then(() => true),
-      new Promise<false>((resolve) => {
-        flushTimer = setTimeout(() => resolve(false), ACTIVITY_FLUSH_MS);
-      }),
-    ]);
-    clearTimeout(flushTimer);
-    if (!flushed) {
-      log(`activity ${r.id}: ${activity.pending()} posts not sent after ${ACTIVITY_FLUSH_MS} ms. The run gets its status.`);
-    }
-    // The user stopped the run: the api failed it. The end of the turn writes nothing to it.
-    if (stoppedByUser()) return { outcome: "failed", error: STOPPED_BY_USER, stoppedByUser: true };
-    if (error === null && !stopped) await afterTurn?.();
-    if (stopped && !started) return { outcome: "interrupted", error, stoppedBeforeStart: true };
-
-    // A stop after the question is a normal pause: run() sets the run waiting.
-    if (tools.asked()) return { outcome: "waiting", error: null };
-    // A hand back ends the run, also when the stop comes before the turn ends.
-    if (stopped && !tools.handedBack()) return { outcome: "interrupted", error };
-    // A Claude usage limit stopped the turn. The run is interrupted, also in a chat turn on a waiting run, and
-    // resumes after the reset. A query that goes on after a rejected event (for example on overage) and ends
-    // with no error is a normal turn.
-    if (error && (rejected || rateLimited) && !tools.handedBack()) {
-      const resumeAt = resumeTime(rejected?.resetsAt);
-      const limit = rejected?.rateLimitType ?? null;
-      const text = `The turn stopped at a Claude usage limit: ${error.replace(/\.+$/, "")}. The run resumes at ${new Date(resumeAt).toISOString()}.`;
-      return { outcome: "interrupted", error: text, usageLimit: { resumeAt, limit } };
-    }
-    // The run waits again, also after a failed chat turn: for the answer to its question, for the turn of an
-    // answer, or for the publish of its draft. A hand back ends the run.
-    if (keepWaiting && !tools.handedBack()) {
-      if (error) {
-        log(`turn of run ${r.id}: ${error}. The run waits again.`);
-        // The user sees in the messages that the turn failed, and what the run waits for. A run can wait
-        // with no question open: for the turn of an answer, or for the publish of the draft of a scoping run
-        // on an issue. For example, the user answered while the run was interrupted, and the restart turn
-        // failed.
-        const asking = await client.questions.list({ runId: r.id, status: "open" }).then((q) => q.length > 0, () => true);
-        const wait = asking
-          ? " It still waits for your answer."
-          : scoping && r.issue
-            ? await draftWait(r.issue, r.id)
-            : await answerWait(r.id);
-        await endMessage(masked(`${failedTurn(replied)}: ${error.replace(/\.+$/, "")}.${wait}`, env));
-      }
-      return { outcome: "waiting", error: null };
-    }
-    // A chat message to a done or failed handoff run whose PR merged or closed. The run keeps its status,
-    // a failed run keeps its earlier error, and a message tells the user that the agent did not reply.
-    if (chat && notStarted && (chatBefore?.status === "done" || failed) && error) {
-      await endMessage(masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.`, env));
-      if (failed) return { outcome: "failed", error: failed.error };
-      return { outcome: "done", error: null };
-    }
-    // The chat turn did not fix the failed run: it opened no PR, did not hand back and saved no document. A failed
-    // open_pr call gives its own error below. A save that Linear refused or that the api did not record does not
-    // count. A document of the turn ends the run as at the end of a first turn: missingPr decides (ADR 0028). A
-    // document counts only for a run with no PR: a PR of the run needs the open_pr call that pushes the branch, so a
-    // document does not clear its earlier error. A chat turn does not fix a failed handoff or merge run. It fixes a
-    // failed answer run when its last save_replies call saved the round.
-    const saved = tools.replies();
-    let documented =
-      r.kind === "implementation" && failed !== undefined && tools.documented() && !tools.handedBack() && tools.pr() === null;
-    if (documented) {
-      // A failed read fails the turn: it does not show that the run has no PR. missingPr does not read the PR again,
-      // because a later read that succeeds can end a run with a PR done.
-      try {
-        if ((await client.runs.get(r.id)).prUrl) documented = false;
-      } catch (err) {
-        error ??= masked(`The agent ended, and the runner could not read the PR of the run: ${message(err)}`, env);
-      }
-    }
-    const fixed =
-      (r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null || documented)) ||
-      (r.kind === "answer" && saved !== null && "roundId" in saved);
-    // An answer run whose last save_replies call failed has no round of its last replies. A later call that saves
-    // clears the error.
-    const unsaved = r.kind === "answer" && saved && "error" in saved ? `The last save_replies call failed: ${saved.error}` : null;
-    if (!error && unsaved) error = unsaved;
-    // The new error goes to the log and to the messages, so the user sees that the turn failed. A failed
-    // save_replies call gives the run its new error.
-    if (failed && (r.kind === "implementation" || onPr) && !fixed) {
-      const kept = error !== null && error === unsaved ? error : failed.error;
-      if (error) {
-        const said = error.replace(/\.+$/, "");
-        log(`turn of run ${r.id}: ${said}. The run stays failed${kept === error ? "" : " with its earlier error"}.`);
-        await endMessage(masked(`${failedTurn(replied)}: ${said}.`, env));
-      }
-      return { outcome: "failed", error: kept };
-    }
-    // An implementation run ends with a PR, a document or a hand back. An earlier turn can have opened the PR. A chat
-    // turn that fixes a failed run with a document gets the checks of a first turn.
-    if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, cwd, chat && !documented, stoppedByUser);
-    if (error && !tools.handedBack()) {
-      // A chat turn on a failed run that ends with a new error: the user sees the new error in the messages. For example,
-      // the turn saved a document and its branch has work, or its open_pr call failed.
-      if (failed && (r.kind === "implementation" || onPr)) {
-        const said = error.replace(/\.+$/, "");
-        log(`turn of run ${r.id}: ${said}. The run stays failed.`);
-        await endMessage(masked(`${failedTurn(replied)}: ${said}.`, env));
-      }
-      return { outcome: "failed", error };
-    }
-    // The run that holds the draft waits for the publish, and the publish ends the run done. A clean draft
-    // publishes with no click. A draft that the API refuses waits for the user. A turn after the publish
-    // leaves the run done. A draft that is out of date cannot publish, so the run ends done, for example
-    // when the user closed the issue in Linear.
-    if (drafting && r.issue) {
-      const draft = await client.drafts.get(r.issue).catch((err) => {
-        log(`read draft ${r.issue}: ${err}`);
-        return null;
-      });
-      if (!draft?.completedAt && !draft?.outdated) {
-        if (draft && !draft.publishing && !stoppedByUser()) await autoPublish(r.issue, r.id);
-        return { outcome: "waiting", error: null };
-      }
-    }
-    // The PR that open_pr gave in the turn, and the hand back of the turn, for the handoff run after a dev run.
-    // A call that failed after the push gives no PR here: the handoff reads the PR of the run from the watch.
-    const opened = tools.pr();
-    const prUrl = opened && "url" in opened ? { prUrl: opened.url } : {};
-    return { outcome: "done", error: null, handedBack: tools.handedBack(), ...prUrl };
-  }
-
-  // Posts the note in the messages of the watch, once for each run: no message of the run is one of
-  // `same`. The agent replies of the run have the same author, so only the exact text of a note
-  // matches. A failed read or post logs, and the turn goes on. True when the messages had the note
-  // before the call.
-  async function noteOnce(runId: string, watchId: string, text: string, same: readonly string[] = [text]): Promise<boolean> {
-    const had = await hasNote(runId, watchId, same);
-    if (had === false) await postNote(runId, text);
-    return had === true;
-  }
-
-  // True when an agent message of the run is one of `same`. Null when the read fails: the read logs.
-  async function hasNote(runId: string, watchId: string, same: readonly string[]): Promise<boolean | null> {
-    try {
-      const messages = await client.watches.messages(watchId);
-      return messages.some((m) => m.runId === runId && m.author === "agent" && same.includes(m.text));
-    } catch (err) {
-      log(`note ${runId}: ${err}`);
-      return null;
-    }
-  }
-
-  // Posts the note at the first init of the turn. An SDK stream can send more than one init message.
-  function noteAtInit(runId: string, text: string): () => Promise<void> {
-    let posted = false;
-    return async () => {
-      if (posted) return;
-      posted = true;
-      await postNote(runId, text);
-    };
-  }
-
-  // Posts the note in the messages of the watch. A failed post logs, and the turn goes on.
-  // True when the post succeeds.
-  async function postNote(runId: string, text: string): Promise<boolean> {
-    return retryPost((o) => client.runs.addMessage(runId, { text }, o)).then(
-      () => true,
-      (err) => (log(`note ${runId}: ${err}`), false),
-    );
-  }
-
-  // The sentence in the messages after a failed chat turn of a scoping run with no open question. The sentence
-  // of answerWait comes first: the publish waits for the turn of the answer. A draft that is complete, out of
-  // date or that publishes does not wait for Scoping complete: the web shows no Scoping complete. When the
-  // read of the draft fails, the sentence is empty.
-  async function draftWait(root: string, runId: string): Promise<string> {
-    const answered = await answerWait(runId);
-    if (answered) return answered;
-    const draft = await client.drafts.get(root).catch((err) => {
-      log(`read draft ${root}: ${err}`);
-      return null;
-    });
-    return draft && !draft.completedAt && !draft.outdated && !draft.publishing ? " The draft waits for Scoping complete." : "";
-  }
-
-  // The sentence in the messages after a failed chat turn of a waiting run with no open question: an answer
-  // whose wakeup is pending resumes the run next. Else the sentence is empty. When the read of the wakeups
-  // fails, the sentence is empty. A delivered answer gets no turn.
-  async function answerWait(runId: string): Promise<string> {
-    const answered = await client.wakeups.pending().then(
-      (pending) => pending.some((w) => w.runId === runId && w.reason === "question-answered" && !delivered.has(w.id)),
-      (err) => {
-        log(`read wakeups of run ${runId}: ${err}`);
-        return false;
-      },
-    );
-    return answered ? " Your answer resumes it." : "";
-  }
-
-  // Publishes the draft at the end of its run. The API refuses a draft with no spec of the root, with
-  // problems, with open questions or with a proposed child draft. A message to the agent that waits can
-  // change the draft, so the draft waits for that turn.
-  async function autoPublish(root: string, runId: string): Promise<void> {
-    try {
-      const pending = await client.wakeups.pending();
-      // A delivered wakeup gets no turn.
-      if (pending.some((w) => w.runId === runId && !NO_TURN.has(w.reason) && !delivered.has(w.id))) return;
-      await client.drafts.complete(root);
-    } catch (err) {
-      log(`auto-publish ${root}: ${err}`);
-    }
-  }
-
-  // True when the run holds the draft of the issue. A failed load other than a 404 gives true: the
-  // draft tools then tell the error to the agent.
-  async function holdsDraft(root: string, runId: string): Promise<boolean> {
-    return client.drafts.get(root).then(
-      (draft) => draft.runId === runId,
-      (err: unknown) => !(err instanceof ApiRequestError && err.status === 404),
-    );
-  }
-
-  // The open PR of the branch, when it is the PR of the watch. A watch with no PR takes the open PR of the
-  // branch, for example a PR that a user opened. Throws when the branch has no open PR, or another one.
-  // The watch takes the time that the PR opened on GitHub, not the time of the run.
-  // After a rename or a move of the repo, gh gives the PR a new URL. The run works on that URL, and the watch
-  // keeps its URL and the time of the open: GitHub redirects the old URL.
-  async function watchPr(watchId: string, cwd: string, branch: string): Promise<OpenPr> {
-    const open = await github.findOpenPr({ cwd, branch });
-    if (!open) throw new Error(`${branch} has no open PR.`);
-    const { prUrl } = await client.watches.get(watchId);
-    if (!prUrl) {
-      await client.watches.setPr(watchId, { prUrl: open.url, openedAt: open.createdAt });
-      return open;
-    }
-    if (!samePr(open.url, prUrl)) throw new Error(`The open PR of ${branch} changed from ${prUrl} to ${open.url}.`);
-    return open;
-  }
-
-  // The error of a merge run on a PR whose base is not prBase, else null. A stacked PR has the branch of
-  // another PR as its base: a merge of prBase adds its commits to the diff.
-  function mergeBaseError({ url, base }: { url: string; base: string }): string | null {
-    if (base === prBase) return null;
-    return `The base of ${url} is ${base}, not ${prBase}. A merge of ${prBase} would add its commits to the diff.`;
-  }
-
-  // The PR that a handoff, merge or answer run works on in this turn: the PR that the start checked, or on a
-  // resume the PR of the watch, checked again. Else the reason that the run fails. On a resume, a merge run
-  // also needs the base prBase: the user can retarget the PR while the run waits.
-  async function runPr(r: Working, cwd: string): Promise<{ url: string } | { error: string }> {
-    if (r.checkedPr) return { url: r.checkedPr };
-    if (!r.branch) return { error: `A ${r.kind} run has no branch.` };
-    try {
-      const open = await watchPr(r.watchId, cwd, r.branch);
-      const error = r.kind === "merge" ? mergeBaseError(open) : null;
-      return error ? { error } : { url: open.url };
-    } catch (err) {
-      return { error: message(err) };
-    }
-  }
-
-  // Null when the run ends with a PR, or with a document of its issue and a branch with no work, else the reason that it
-  // does not. The last
-  // open_pr call of the turn decides, also when the run has a PR: a call that failed before the push leaves the PR
-  // without the last commits. A call that pushed, then failed, counts when the run has a PR: the PR is on the branch
-  // of the run. When gh gave a different PR, the PR of the run is not open, so the call does not count. With no
-  // open_pr call, a chat turn needs no PR: the agent can have handed back in an earlier turn. A chat turn that saved a
-  // document on a failed run comes with chat false, so it gets the checks of a first turn.
-  // stopped: true when the user stopped the run. The issue then does not move.
-  async function missingPr(r: Run, tools: Toolset, cwd: string, chat: boolean, stopped: () => boolean): Promise<string | null> {
-    const pr = tools.pr();
-    if (pr && "url" in pr) return null;
-    if (pr && !pr.pushed) return masked(pr.error, env);
-    if (chat && !pr) return null;
-    let prUrl: string | null;
-    try {
-      prUrl = (await client.runs.get(r.id)).prUrl;
-    } catch (err) {
-      return masked(`The agent ended, and the runner could not read the PR of the run: ${message(err)}`, env);
-    }
-    if (pr) return prUrl && (!pr.opened || samePr(prUrl, pr.opened)) ? null : masked(pr.error, env);
-    if (prUrl) return null;
-    // A dev run with no open_pr call and no PR that saved a document of its issue, and whose branch has no work, delivers
-    // the document (ADR 0028): it ends done, and the issue moves to In Review. A failed move logs, and the run stays
-    // done. A read that the api does not answer is tried again: the document is in Linear, and one lost read must not
-    // fail the run.
-    let documents: number;
-    try {
-      documents = (await retryPost((o) => client.runs.documents(r.id, o))).length;
-    } catch (err) {
-      return masked(`The agent ended without a PR, and the runner could not read the documents of the run: ${message(err)}`, env);
-    }
-    if (!documents) return "The agent ended without a PR.";
-    // A document does not deliver the work of a branch: a branch with uncommitted changes or with commits ahead of the
-    // base of its PR needs a PR. A failed read of git fails the run: it does not show that the branch has no work.
-    try {
-      if ((await github.uncommitted({ cwd })).length > 0) return "The agent ended without a PR.";
-      const base = await prBaseOf(r);
-      const ahead = await github.ahead({ cwd, base });
-      if (!Number.isInteger(ahead)) throw new Error(`git gave no count of the commits ahead of origin/${base}`);
-      if (ahead > 0) return "The agent ended without a PR.";
-    } catch (err) {
-      return masked(`The agent ended without a PR, and the runner could not read the branch of the run: ${message(err)}`, env);
-    }
-    if (r.issue && !stopped()) {
-      const key = r.issue;
-      await linear.setStatus(key, "In Review").catch((err) => log(`move ${key} to In Review after run ${r.id}: ${message(err)}`));
-    }
-    return null;
-  }
-
-  // One agent for each run at a time.
-  function exclusive(runId: string, task: () => Promise<Outcome>): Promise<Outcome> {
-    const running = task().finally(() => active.delete(runId));
-    active.set(runId, running);
-    return running;
-  }
-
-  // The end of a pause: the reset time of the SDK in epoch seconds, or USAGE_LIMIT_DELAY_MS from now when the
-  // SDK gives none, or one that is less than USAGE_LIMIT_MIN_MS ahead.
-  function resumeTime(resetsAt: number | undefined): number {
-    const at = now();
-    const reset = resetsAt === undefined ? NaN : resetsAt * 1000;
-    return reset - at >= USAGE_LIMIT_MIN_MS ? reset : at + USAGE_LIMIT_DELAY_MS;
-  }
-
-  // True when the run of the answer has an open question, or the check fails. The agent can ask more than
-  // one question in a turn: the answer waits, and the last answer resumes the run with all the answers. The
-  // check is in the poll, so that a chat reply to the run does not wait behind the answer. One log line for
-  // each wakeup, not one for each poll.
-  async function asking(wakeup: Wakeup): Promise<boolean> {
-    let open: number;
-    try {
-      open = (await client.questions.list({ runId: wakeup.runId, status: "open" })).length;
-    } catch (err) {
-      log(`read the open questions of run ${wakeup.runId}: ${err}`);
-      return true;
-    }
-    if (open === 0) {
-      answersWait.delete(wakeup.id);
-      return false;
-    }
-    if (!answersWait.has(wakeup.id)) {
-      answersWait.add(wakeup.id);
-      log(`question-answered ${wakeup.refId}: run ${wakeup.runId} has an open question. It resumes with all the answers.`);
-    }
-    return true;
-  }
-
-  // A wakeup whose turn started and whose ack failed: the ack only, with no turn. Each ack has the timeout
-  // STOP_ACK_TIMEOUT_MS, so an api that does not answer holds the stop STOP_ACK_TIMEOUT_MS at most.
-  // A stop can come while the ack of a poll is in flight. The ack of the stop then awaits that ack and sends
-  // no second ack: the api gets one ack at a time, and a failed ack logs once. After a failed ack of the poll,
-  // the stop does not send its ack, as with a failed ack of the stop.
-  function ackDelivered(wakeup: Wakeup): Promise<void> {
-    const inFlight = acking.get(wakeup.id);
-    if (inFlight) return inFlight;
-    // The callback of finally runs after the set, also when the ack fails at once.
-    const ack = sendAck(wakeup).finally(() => acking.delete(wakeup.id));
-    acking.set(wakeup.id, ack);
-    return ack;
-  }
-
-  async function sendAck(wakeup: Wakeup): Promise<void> {
-    try {
-      await client.wakeups.ack(wakeup.id, undefined, { timeoutMs: STOP_ACK_TIMEOUT_MS });
-      delivered.delete(wakeup.id);
-    } catch (err) {
-      log(`ack ${wakeup.reason} ${wakeup.refId}: ${err}`);
-    }
-  }
-
-  // After each await, the poll returns when the signal aborted or stop() came. The poll can end after the stop,
-  // and then starts no resume, publish, send of replies, filing, ack or interrupt.
-  async function poll(signal?: AbortSignal): Promise<void> {
-    const stopped = () => runnerStopped || signal?.aborted === true;
-    // A poll that fails before its wakeups clears the gate, so the claim goes on.
-    slots.clearWait();
-    // Before the wakeups: a pending answer to a run that is running with no turn starts a resume on each
-    // poll, and the check skips a run that a resume holds. The interrupt then makes a runner-restarted
-    // wakeup that this poll reads, and that goes first.
-    const running = await interruptStale(stopped).catch((err) => {
-      log(`heartbeat check: ${err}`);
-      return null;
-    });
-    if (stopped()) return;
-    const pending = await client.wakeups.pending();
-    if (stopped()) return;
-    claiming.readPause(pending);
-    // The API can end a filing and lose the response, so the runner does not know that it ended.
-    // A wakeup that is not pending and has no filing in progress needs no failure time.
-    const ids = new Set(pending.map((w) => w.id));
-    for (const id of fileFailures.keys()) if (!ids.has(id) && !filing.has(id)) fileFailures.delete(id);
-    for (const id of blocked.keys()) if (!ids.has(id)) blocked.delete(id);
-    for (const id of answersWait) if (!ids.has(id)) answersWait.delete(id);
-    for (const id of delivered.keys()) if (!ids.has(id)) delivered.delete(id);
-    for (const id of readBefore.keys()) if (!ids.has(id)) readBefore.delete(id);
-    for (const id of slotWaits) if (!ids.has(id)) slotWaits.delete(id);
-    for (const id of resumeSkips.keys()) if (!ids.has(id)) resumeSkips.delete(id);
-    for (const id of issueUnread) if (!ids.has(id)) issueUnread.delete(id);
-    // A runner-restarted or usage-limit wakeup goes before the other wakeups of its run. Its turn completes the
-    // turn that the stop or the limit cut, and a later wakeup then resumes the run. Else a chat turn ends the
-    // run, and the restart turn then resumes a run that has no work to continue.
-    const restarted = (w: Wakeup) => CUT.has(w.reason);
-    // A run-stopped wakeup goes first: the stop ends the work on its run before a later wakeup of the run starts work.
-    const stoppedRun = (w: Wakeup) => w.reason === "run-stopped";
-    // A usage limit and a full disk hold the agent turns. A publish and a filing write only to Linear, so
-    // they go on.
-    const paused = usagePaused();
-    const held = pending.some((w) => !NO_TURN.has(w.reason)) && ((await diskHeld()) || paused);
-    // True after this poll left a wakeup for lack of a slot. The poll then starts no later resume: a slot can free
-    // during an await of the poll, and a later wakeup must not take it before the wakeup that waits.
-    let waiting = false;
-    // The runs of the wakeups that this poll skipped for a resume that started no turn or threw. The poll resumes no
-    // later wakeup of such a run, so a restart wakeup stays first.
-    const skippedRuns = new Set<string>();
-    const ordered = [
-      ...pending.filter(stoppedRun),
-      ...pending.filter(restarted),
-      ...pending.filter((w) => !restarted(w) && !stoppedRun(w)),
-    ];
-    for (const wakeup of ordered) {
-      // An ack or a check of an earlier wakeup awaits. The stop can come in that time.
-      if (stopped()) return;
-      if (wakeup.reason === "run-stopped") {
-        if (stopping.has(wakeup.id)) continue;
-        const task = stopRun(wakeup)
-          .catch((err) => log(`stop run ${wakeup.runId}: ${err}`))
-          .finally(() => stopping.delete(wakeup.id));
-        stopping.set(wakeup.id, task);
-        continue;
-      }
-      if (wakeup.reason === "scoping-complete") {
-        // No agent turn and no publish of the run at the same time.
-        if (active.has(wakeup.runId)) continue;
-        exclusive(wakeup.runId, () => publish(wakeup)).catch((err) => log(`publish ${wakeup.refId}: ${err}`));
-        continue;
-      }
-      if (wakeup.reason === "send-replies") {
-        // No agent turn of this run while the runner sends, and one send at a time. Another run of the watch can
-        // commit in the shared worktree, so the send pushes the checked sha, not HEAD.
-        if (active.has(wakeup.runId)) continue;
-        exclusive(wakeup.runId, () => sendReplies(wakeup)).catch((err) => log(`send the replies of round ${wakeup.refId}: ${err}`));
-        continue;
-      }
-      if (wakeup.reason === "file-extraction") {
-        if (filing.has(wakeup.id)) continue;
-        const task = fileExtraction(wakeup)
-          .catch((err) => fileFailed(wakeup, err))
-          .catch((err) => log(`report the failed filing of extraction ${wakeup.refId}: ${err}`))
-          .finally(() => filing.delete(wakeup.id));
-        filing.set(wakeup.id, task);
-        continue;
-      }
-      if (delivered.has(wakeup.id)) {
-        // After a stop, the acks of the stop are the only acks of the delivered wakeups. The loop checks the stop
-        // before this ack.
-        await ackDelivered(wakeup);
-        continue;
-      }
-      if (held || active.has(wakeup.runId) || halting.has(wakeup.runId)) continue;
-      if (stillBlocked(wakeup.id, running)) continue;
-      if (skippedRuns.has(wakeup.runId)) continue;
-      const skip = resumeSkips.get(wakeup.id);
-      if (skip && (!skip.skipped || now() - skip.at < pollMs)) {
-        skip.skipped = true;
-        skippedRuns.add(wakeup.runId);
-        continue;
-      }
-      // The check awaits. Another caller of poll can start the run in that time.
-      if (wakeup.reason === "question-answered" && ((await asking(wakeup)) || active.has(wakeup.runId))) continue;
-      if (stopped()) return;
-      // No free slot, or an earlier wakeup waits for one: the wakeup stays pending, and a later poll tries it again.
-      // The order of the wakeups thus holds, and a restart wakeup goes first. The poll runs before the claim, and
-      // slotWaiting stops the claim, so the resumes take the free slots first.
-      if (waiting || !slots.free()) {
-        waiting = true;
-        slots.wait();
-        if (!slotWaits.has(wakeup.id)) {
-          slotWaits.add(wakeup.id);
-          log(`${wakeup.reason} ${wakeup.refId}: run ${wakeup.runId} waits for a free slot: max_runs is ${maxRuns}.`);
-        }
-        continue;
-      }
-      slotWaits.delete(wakeup.id);
-      const runId = wakeup.runId;
-      resumeSkips.delete(wakeup.id);
-      slots.resumeStarted(runId);
-      let threw = false;
-      exclusive(runId, () => resume(wakeup))
-        .catch((err) => {
-          threw = true;
-          log(`resume ${runId}: ${err}`);
-        })
-        .finally(() => {
-          slots.resumeEnded(runId);
-          resumeEnded(wakeup, threw);
-        });
-    }
-  }
-
-  // The work on a run-stopped wakeup: the stop of the work on its run in this runner (halt). When the kills leave no
-  // process of the run, the wakeup gets its ack. Else it stays pending, and the next poll tries again.
-  async function stopRun(wakeup: Wakeup): Promise<void> {
-    const result = await halt(wakeup.runId);
-    if (result.left.length === 0) await client.wakeups.ack(wakeup.id);
-    log(haltLine(wakeup.runId, result));
-  }
-
-  // Stops the work on the run in this runner, and only on this run: aborts its controller with STOPPED_BY_USER, then
-  // kills each process with the marker of the run. When the work on the run in this runner ends, it kills again: a
-  // process can start between the first kill and the end of the turn. A run with no work in this runner (waiting,
-  // interrupted, or after a restart of the runner) gets the kills only. A second call during a stop shares it.
-  function halt(runId: string): Promise<KillResult> {
-    const inFlight = halting.get(runId);
-    if (inFlight) return inFlight;
-    const stop = (async () => {
-      slots.abort(runId, STOPPED_BY_USER);
-      const first = await processes.killRun(runId);
-      const tasks = [active.get(runId), slots.claimTask(runId)].filter((t) => t !== undefined);
-      if (tasks.length === 0) return first;
-      await Promise.allSettled(tasks);
-      const second = await processes.killRun(runId);
-      // A process that the first call killed can still be in its exit at the second call: it counts once.
-      return { killed: [...new Set([...first.killed, ...second.killed])], left: second.left };
-    })().finally(() => halting.delete(runId));
-    halting.set(runId, stop);
-    return stop;
-  }
-
-  function haltLine(runId: string, { killed, left }: KillResult): string {
-    if (left.length > 0) {
-      return `stop run ${runId}: processes of the run are left after the kills: ${left.join(", ")}. The next poll tries again.`;
-    }
-    return `stop run ${runId}: the user stopped the run. The runner killed ${killed.length} processes of the run.`;
-  }
-
-  // A resume that started a turn frees a slot. A resume that started no turn or threw gets a skip: the poll skips its
-  // wakeup in the next poll and in each poll less than pollMs after the end, so the free slot goes to the later wakeups
-  // and the claim. A resume that ended at its own 409, with a count of the stream, gets no skip, as a change of the runs
-  // can end the block. It wakes serve: stillBlocked skips it, and the slot goes on. A retry that ends with no turn for
-  // another cause gets the skip, also when blocked has the entry of an earlier resume.
-  function resumeEnded(wakeup: Wakeup, threw: boolean): void {
-    const started = turnStarted.delete(wakeup.runId);
-    const blockEnd = blockEnds.delete(wakeup.id);
-    if (started && !threw) {
-      slots.slotFreed();
-      return;
-    }
-    if (!threw && blockEnd && (blocked.get(wakeup.id)?.seen ?? null) !== null) {
-      wakeServe();
-      return;
-    }
-    resumeSkips.set(wakeup.id, { at: now(), skipped: false });
-  }
-
-  // A crash leaves a run running with no agent at work. When no process of this runner runs it and its
-  // last sign of life is older than STALE_BEATS heartbeats, the runner interrupts it, so a poll resumes it.
-  // The last sign of life is the last heartbeat, else the claim: a crash before the first heartbeat of
-  // startRun leaves a run with no heartbeat. Its resume fails it with no Agent SDK session. The runner that
-  // claimed a run beats from the claim, so a slow start in another runner does not go stale.
-  // The supervisor checks the ops runs, so the runner skips them (ADR 0017). It skips a run that it cannot
-  // read: a newer runner can run it. An unreadable ops run or a run in unfailed does not log.
-  // Returns the readable runs that are running after the check. After the stop, the check interrupts no run:
-  // another runner can hold the lease and run the turn of the run.
-  async function interruptStale(stopped: () => boolean): Promise<Run[]> {
-    const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
-    if (stopped()) return [];
-    for (const err of unreadable) {
-      if ((err.runId !== null && claiming.unfailed(err.runId)) || rawKind(err) === "ops") continue;
-      skipUnreadable("heartbeat check", err);
-    }
-    const running = new Map<string, Run>();
-    for (const r of runs) {
-      running.set(r.id, r);
-      if (r.kind === "ops" || active.has(r.id) || slots.claimed(r.id)) continue;
-      const alive = r.lastHeartbeatAt ?? r.claimedAt;
-      if (alive === null || now() - Date.parse(alive) <= STALE_BEATS * heartbeatMs) continue;
-      // An interrupt before this one awaits. The stop can come in that time.
-      if (stopped()) return [];
-      try {
-        await client.runs.interrupt(r.id, NO_HEARTBEAT);
-        log(`run ${r.id}: ${NO_HEARTBEAT}`);
-      } catch (err) {
-        // 409: the run is not running any more, for example since its runner ended it.
-        if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
-      }
-      running.delete(r.id);
-    }
-    return [...running.values()];
-  }
-
-  // True when a poll skips the blocked wakeup with no call, as the block cannot be gone yet. A run in running,
-  // the runs that this poll read as running, has the watch or the issue of the blocked run. This run can be the
-  // blocked run, another run of the watch, or a run of another watch on the same issue. Or the stream of serve gave no change of the runs
-  // since the start of the resume that found the block. A heartbeat is a change of the runs, so the count holds
-  // the wakeup only while no run beats. running is null when the poll could not read the runs.
-  function stillBlocked(wakeupId: string, running: Run[] | null): boolean {
-    const block = blocked.get(wakeupId);
-    if (!block) return false;
-    const blocks = (o: Run) => o.watchId === block.watchId || (block.issue !== null && o.issue === block.issue);
-    if (running?.some(blocks)) return true;
-    return streamed && block.seen === runsSeen;
-  }
+  const { claim } = claiming;
+  // The filings, the sends of the reply rounds and the publishes: the wakeups with no agent turn.
+  const actions = createWakeupActions({
+    client,
+    linear,
+    github,
+    queuedGithub,
+    env,
+    fileGiveUpMs,
+    devAfterScoping,
+    liveWorktree,
+    syncIssues,
+    stopped: () => runnerStopped,
+    now,
+    log,
+  });
+  // The poll of the wakeups, the resumes, the interrupt of the stale runs and the stop of a run.
+  const polling = createPoll({
+    client,
+    linear,
+    github,
+    root: worktrees.root,
+    runner: lease.runner,
+    env,
+    maxRuns,
+    pollMs,
+    heartbeatMs,
+    processes,
+    slots,
+    turns,
+    actions,
+    acks,
+    notes,
+    claiming,
+    liveWorktree,
+    inFetchQueue,
+    diskHeld,
+    leaseGone: () => leasing.lapsed() || leasing.lost(),
+    runnerStopped: () => runnerStopped,
+    runsSeen: () => (streamed ? runsSeen : null),
+    wake: () => wakeServe(),
+    now,
+    log,
+  });
+  const { startRun } = turns;
+  const { poll } = polling;
 
   function syncIssues(force = false): Promise<boolean> {
     return syncing.syncIssues(force);
@@ -2288,64 +414,6 @@ export function createRunner({
   // True when a disk has less free space than the limit: the runner starts no agent turn (disk-job.ts).
   async function diskHeld(): Promise<boolean> {
     return diskJob ? diskJob.held() : false;
-  }
-
-  // A fetch that fails does not stop the turn: the agent works on the refs that it has. After stop(), the turn
-  // aborts at its start, so it gets no fetch, also when its fetch waits in the queue.
-  async function fetchBeforeTurn(runId: string, cwd: string): Promise<void> {
-    try {
-      await inFetchQueue(async () => {
-        if (!runnerStopped) await github.fetch({ cwd });
-      });
-    } catch (err) {
-      log(`run ${runId}: git fetch origin failed: ${masked(message(err), env)}. The turn starts on the refs that it has.`);
-    }
-  }
-
-  // The worktree of a run that resumes or sends a reply round. The sweep removes the worktree of a done watch (WT-635),
-  // and the user can reopen the watch after that. Then make worktree makes it again from the branch, and the run gets
-  // the new path, which is the same path when make worktree finds no other worktree of the branch. The check waits for
-  // the slot of the sweep that runs and for a make worktree of that worktree, not for a make worktree of other
-  // worktrees.
-  // make worktree makes a worktree only in .worktrees/ of the repo of the runner. A gone worktree in another directory
-  // is of another repo, for example before a change of WATCHTOWER_REPO: the call fails, and makes no worktree.
-  async function liveWorktree(r: Run, worktree: string): Promise<string> {
-    // A slot of the sweep that starts later reads the run as running, or its watch as open, and runs no make down and
-    // no removal in the worktree. A slot that runs now can have read the runs before that change: the call waits for
-    // the end of that slot only, not for a make worktree of another worktree in the queue.
-    const slot = stacks?.slot();
-    if (slot) await slot;
-    if (!r.issue || !r.branch || (await worktrees.present(worktree))) return worktree;
-    // The same rule as the key of present: a make worktree of a path in .worktrees/ makes the worktree of its name.
-    const dir = join(worktrees.root, ".worktrees");
-    if (!inWorktrees(worktrees.root, worktree)) {
-      throw new Error(`The worktree ${worktree} of the run is gone, and it is not in ${dir}/: make worktree does not make it again.`);
-    }
-    const made = await ensureWorktree({ key: r.issue, branch: r.branch, ...(r.base ? { base: `origin/${r.base}` } : {}) });
-    if (made !== worktree) await client.runs.update(r.id, { worktree: made });
-    log(`run ${r.id}: ${worktree} was gone, make worktree made ${made}`);
-    return made;
-  }
-
-  // make worktree fetches origin outside the queue of the fetches, so the runner fetches in the root through the
-  // queue first, and make skips its fetch. Only the fetch waits in the queue, not the install. A fetch that fails
-  // logs as the WARN line of the script, and make runs on the refs that it has. When make then fails, its error
-  // gets the masked error of the fetch, because the fetch is a possible cause.
-  async function ensureWorktree(input: { key: string; branch: string; base?: string }): Promise<string> {
-    let fetchError: string | undefined;
-    try {
-      await fetchOrigin(worktrees.root);
-    } catch (err) {
-      fetchError = masked(message(err), env);
-      log(`make worktree NAME=${input.key.toLowerCase()}: WARN: git fetch origin failed: ${fetchError}`);
-    }
-    try {
-      // make worktree waits for the slot of the sweep that runs. A later slot reads this claimed run.
-      return await worktrees.ensureWorktree({ ...input, fetched: true });
-    } catch (err) {
-      if (fetchError === undefined) throw err;
-      throw new Error(`${message(err)} (before make worktree, git fetch origin failed: ${fetchError})`, { cause: err });
-    }
   }
 
   // Each tick takes or renews the lease first, and works only when this runner holds it. A tick comes each
@@ -2430,34 +498,24 @@ export function createRunner({
     await client.runner.release({ runner: lease.runner }, { timeoutMs: LEASE_TIMEOUT_MS }).catch((err) => log(`lease: release: ${err}`));
   }
 
+  // The work in progress: the agent turns, publishes and sends of replies, the claimed runs, the filings and the
+  // stops of the runs.
+  const working = () => [...turns.tasks(), ...slots.claimTasks(), ...actions.tasks(), ...polling.tasks()];
+
   async function idle(): Promise<void> {
-    while (active.size || slots.claimTasks().length || filing.size || stopping.size || halting.size) {
-      await Promise.allSettled([...active.values(), ...slots.claimTasks(), ...filing.values(), ...stopping.values(), ...halting.values()]);
-    }
+    while (working().length) await Promise.allSettled(working());
   }
 
   async function stop(): Promise<void> {
     runnerStopped = true;
-    for (const controller of controllers) controller.abort();
+    agentTurn.abortAll();
     // Job.stop aborts at once, before the ports stop their commands.
     const jobs = [syncing, checkoutJob, prFlow, diskJob, stacksJob].map((j) => j?.stop());
     // A SIGTERM runs stop() two times. The acks start at the first stop only, so that a failed ack is sent
     // and logged once.
-    stopAcks ??= ackAtStop();
+    stopAcks ??= acks.ackAtStop(idle);
     await Promise.all([idle(), ...jobs, stopAcks]);
     leasing.clearDeadline();
-  }
-
-  // The acks of the delivered wakeups go with the interrupts of the turns. A turn that a stop cuts can add a
-  // wakeup to delivered, so the wakeups that came after the first acks get theirs after idle(). A failed ack
-  // logs and does not hold the exit. A crash still loses the set: the next runner gives such a wakeup a turn.
-  async function ackAtStop(): Promise<void> {
-    const acked = new Set(delivered.keys());
-    const ackAll = (wakeups: Wakeup[]) =>
-      Promise.all(wakeups.map((w) => ackDelivered(w)));
-    const acks = ackAll([...delivered.values()]);
-    await idle();
-    await Promise.all([acks, ackAll([...delivered.values()].filter((w) => !acked.has(w.id)))]);
   }
 
   return { startRun, poll, claim, serve, idle, stop, release, updateCheckout, queueMerges, checkMergedPrs, checkMergeVerdicts, checkPublishes };
@@ -2487,52 +545,6 @@ export async function serveThenExit(
   exit(await serveUntilStop(runner, signal));
 }
 
-function resultError(message: Extract<SDKMessage, { type: "result" }>): string | null {
-  if (message.subtype === "success") return message.is_error ? message.result || "error" : null;
-  return message.subtype;
-}
-
-// The text blocks of an assistant message, joined. Tool calls and thinking are left out.
-// A message with an error is an API error from the SDK, not agent text. The result of the run reports it.
-// The SDK sends the text before a cut at max_output_tokens as messages without an error.
-function assistantText(message: Extract<SDKMessage, { type: "assistant" }>): string {
-  if (message.error) return "";
-  return message.message.content
-    .flatMap((block) => (block.type === "text" ? [block.text.trim()] : []))
-    .filter((text) => text !== "")
-    .join("\n\n");
-}
-
-const AGENT_TOOL = "Agent";
-const SUBAGENT = "Subagent";
-
-// Keeps the label of each Agent call of a message: its description, else its
-// subagent_type, else "Subagent". The label goes into the messages, so it is masked as the text is.
-function addSubagents(
-  subagents: Map<string, string>,
-  message: Extract<SDKMessage, { type: "assistant" }>,
-  mask: (text: string) => string,
-) {
-  for (const block of message.message.content) {
-    if (block.type !== "tool_use" || block.name !== AGENT_TOOL) continue;
-    const input = (block.input ?? {}) as { description?: unknown; subagent_type?: unknown };
-    const label = [input.description, input.subagent_type]
-      .map((value) => (typeof value === "string" ? mask(value).trim() : ""))
-      .find((value) => value !== "");
-    subagents.set(block.id, label ?? SUBAGENT);
-  }
-}
-
-// The subagent of a message, or null for the main agent. The runner does not see the Agent call of a
-// subagent that started before a resume, so that subagent gets the label "Subagent".
-function subagentOf(
-  subagents: Map<string, string>,
-  message: Extract<SDKMessage, { type: "assistant" }>,
-): MessageSubagent | null {
-  const id = message.parent_tool_use_id;
-  return id ? { id, label: subagents.get(id) ?? SUBAGENT } : null;
-}
-
 // wake ends the current wait, or the next one when no wait is in progress.
 function createWaker() {
   let woken = false;
@@ -2554,6 +566,3 @@ function createWaker() {
     },
   };
 }
-
-// The reason that a turn ends before its agent starts. Its message is the error of the run.
-class TurnError extends Error {}
