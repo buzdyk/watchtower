@@ -107,8 +107,7 @@ export function createHandoffTools(ctx: HandoffToolContext, run: Run): SdkMcpToo
   ];
 }
 
-// upload_proof: a file of the worktree goes to the issue of the run. A handoff run and a dev run have it (ADR 0009,
-// ADR 0028).
+// upload_proof: a file of the worktree goes to the issue of the run (ADR 0009, ADR 0028).
 export function uploadProofTool(
   { issue, worktree, linear, secrets }: Pick<HandoffToolContext, "issue" | "worktree" | "linear"> & { secrets: Record<string, string> },
   run: Run,

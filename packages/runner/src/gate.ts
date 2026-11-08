@@ -20,8 +20,8 @@ export type GateContext = {
   // A merge run (merge: true) has the same rules, and only push_branch of these tools (ADR 0013).
   // An answer run (answer: true) has the same rules, and no tool that pushes or posts (ADR 0025).
   handoff?: { pr: number; merge?: boolean; answer?: boolean };
-  // True for a run with save_issue_document. Its Linear deny reason names the tool, and upload_proof: a dev run has
-  // both (ADR 0028), and a handoff run gets the reason of a handoff run.
+  // True for a run with save_issue_document and upload_proof (ADR 0028). Its Linear deny reason names both.
+  // A handoff run gets the reason of a handoff run.
   documents?: boolean;
   // True for a tool call of a subagent. A subagent does not ask the user, does not hand back and does not save
   // the replies.
