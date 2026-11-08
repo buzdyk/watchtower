@@ -100,7 +100,7 @@ export type RunnerDeps = {
   // The token stays in the runner process. An agent gets neither the token nor the remote server.
   linearToken?: string;
   linearMcp?: typeof createLinearMcp;
-  // The most runs in progress at a time.
+  // The most agent turns at a time: the claimed runs and the resume turns of the poll.
   maxRuns?: number;
   // The repo of Watch Tower and the target repo (ADR 0024). A run gets record_check only when the two are the same
   // repo, and the merged-PR poll drops the waiting checks of a PR in another repo than Watch Tower. Without it, each
@@ -401,7 +401,7 @@ export function createRunner({
   env = process.env,
   linearToken,
   linearMcp = createLinearMcp,
-  maxRuns = 8,
+  maxRuns = DEFAULT_CONFIG.maxRuns,
   repos,
   toolset = createToolset,
   webSearch,
@@ -507,6 +507,12 @@ export function createRunner({
   const createdDocuments = new Map<string, Set<string>>();
   // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
   const claimedIds = new Set<string>();
+  // Run IDs of the resume turns of the poll, from the start of resume() to its end. A resume turn takes a slot of
+  // maxRuns, as a claimed run in working does. A publish, a send of replies and a filing start no agent turn and
+  // take no slot.
+  const resuming = new Set<string>();
+  // IDs of the pending wakeups that wait for a free slot. The runner logged them.
+  const slotWaits = new Set<string>();
   // Set when the runner stops claiming: a claimed run has no readable ID, the claim body cannot be read, or the
   // api has another contract version. The runner claims again after a wait. delay: the wait of this stop. A
   // readable run or no run clears it. The same version on GET /health also clears a version stop.
@@ -821,7 +827,7 @@ export function createRunner({
       claimStop = null;
       await reportClaim();
     }
-    while (working.size < maxRuns && !leaseLapsed && !leaseLost) {
+    while (slotsInUse() < maxRuns && !leaseLapsed && !leaseLost) {
       let r: Run | null;
       try {
         r = await client.runs.claim({ runner: lease.runner });
@@ -890,6 +896,11 @@ export function createRunner({
         holdLine(r.id, `the hold check failed: ${masked(message(err), env)}`);
       }
     }
+  }
+
+  // The slots of maxRuns in use: the claimed runs and the resume turns.
+  function slotsInUse(): number {
+    return working.size + resuming.size;
   }
 
   function holdLine(runId: string, line: string): void {
@@ -2377,6 +2388,7 @@ export function createRunner({
     for (const id of answersWait) if (!ids.has(id)) answersWait.delete(id);
     for (const id of delivered.keys()) if (!ids.has(id)) delivered.delete(id);
     for (const id of readBefore.keys()) if (!ids.has(id)) readBefore.delete(id);
+    for (const id of slotWaits) if (!ids.has(id)) slotWaits.delete(id);
     // A runner-restarted or usage-limit wakeup goes before the other wakeups of its run. Its turn completes the
     // turn that the stop or the limit cut, and a later wakeup then resumes the run. Else a chat turn ends the
     // run, and the restart turn then resumes a run that has no work to continue.
@@ -2417,7 +2429,19 @@ export function createRunner({
       if (stillBlocked(wakeup.id, running)) continue;
       // The check awaits. Another caller of poll can start the run in that time.
       if (wakeup.reason === "question-answered" && ((await asking(wakeup)) || active.has(wakeup.runId))) continue;
-      exclusive(wakeup.runId, () => resume(wakeup)).catch((err) => log(`resume ${wakeup.runId}: ${err}`));
+      // No free slot: the wakeup stays pending, and a later poll tries it again. The poll runs before the claim,
+      // so the resumes take the free slots first.
+      if (slotsInUse() >= maxRuns) {
+        if (!slotWaits.has(wakeup.id)) {
+          slotWaits.add(wakeup.id);
+          log(`${wakeup.reason} ${wakeup.refId}: run ${wakeup.runId} waits for a free slot: max_runs is ${maxRuns}.`);
+        }
+        continue;
+      }
+      slotWaits.delete(wakeup.id);
+      const runId = wakeup.runId;
+      resuming.add(runId);
+      exclusive(runId, () => resume(wakeup).finally(() => resuming.delete(runId))).catch((err) => log(`resume ${runId}: ${err}`));
     }
   }
 

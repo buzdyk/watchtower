@@ -12,13 +12,14 @@ if [ "$(ps -o sid= -p $$ | tr -d ' ')" != "$$" ]; then
   while :; do wait "$test"; rc=$?; kill -0 "$test" 2>/dev/null || exit $rc; done
 fi
 cd "$(dirname "$0")/.."
+# MAX_RUNS of the shell does not set --max-runs: the checks below set it only where they test it.
 # A run of the runner has WATCHTOWER_RUN in its env, and with it no runner starts. The checks
 # below set it only where they test it. pnpm test runs this file with the marker.
 # WORKTREE_RUNNER=1 in the shell starts a runner in a worktree. The checks below set it only where
 # they test it.
 # The prune checks use the default NET_GRACE of 300 s and PRUNE_AGE of 72h, not the values of the shell.
 # STUB_DELAY of the shell does not delay each stub: the checks below set it only where they test it.
-unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE PRUNE_AGE STUB_DELAY
+unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE PRUNE_AGE STUB_DELAY MAX_RUNS
 tmp=$(mktemp -d)
 mkdir -p "$tmp/docker/ps" "$tmp/docker/created" "$tmp/docker/containers" && : > "$tmp/docker/networks"
 fails=0
@@ -359,6 +360,11 @@ pkill -KILL -s "$q"; rm -f "$tmp/runner.pid"
 
 # The fake compose records whether the runner still runs when compose starts.
 printf '#!/bin/sh\nif [ -e "%s/runner.pid" ]; then echo "compose with runner"; else echo "compose without runner"; fi >> "%s/calls"\n' "$tmp" "$tmp" > "$tmp/compose"
+# The command of make runner: --max-runs only with MAX_RUNS. Without it, watchtower.yaml or the default decides.
+out=$(make -s -f Makefile -f - ENV_FILE="$tmp/env" print <<<'print: ; @echo "[$(RUNNER)]"')
+check "runner with no MAX_RUNS passes no --max-runs" '[ "$out" = "[pnpm --filter @watchtower/runner start serve]" ]'
+out=$(make -s -f Makefile -f - ENV_FILE="$tmp/env" MAX_RUNS=3 print <<<'print: ; @echo "[$(RUNNER)]"')
+check "runner MAX_RUNS=3 passes --max-runs 3" '[ "$out" = "[pnpm --filter @watchtower/runner start serve --max-runs 3]" ]'
 m runner >/dev/null
 old=$(cat "$tmp/runner.pid")
 m COMPOSE="sh $tmp/compose" up >/dev/null

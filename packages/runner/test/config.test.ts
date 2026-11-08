@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mergeVerdict } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
-import { AUTO_MERGE, CONFIG_PATH, configLog, DEFAULT_CONFIG, DEV_AFTER_SCOPING, HANDOFF_AFTER_DEV, loadConfig, MERGE_MAIN, parseConfig } from "../src/config.ts";
+import { AUTO_MERGE, CONFIG_PATH, configLog, DEFAULT_CONFIG, DEV_AFTER_SCOPING, HANDOFF_AFTER_DEV, loadConfig, MERGE_MAIN, parseConfig, withMaxRunsFlag } from "../src/config.ts";
 
 const HOLD_PATHS = [
   "docs/adrs/**",
@@ -111,8 +111,8 @@ describe("config", () => {
   });
 
   it("gives each setting and its source for the start log", () => {
-    const config = { mergeMain: "always", handoffAfterDev: "manual", devAfterScoping: "auto", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], releaseTestPr: 123 } as const;
-    const set = ["merge_main", "handoff_after_dev", "dev_after_scoping", "auto_merge", "merge_hold_paths", "release_test_pr"] as const;
+    const config = { mergeMain: "always", handoffAfterDev: "manual", devAfterScoping: "auto", autoMerge: "rules", mergeHoldPaths: ["docs/**", "Makefile"], releaseTestPr: 123, maxRuns: 3 } as const;
+    const set = ["merge_main", "handoff_after_dev", "dev_after_scoping", "auto_merge", "merge_hold_paths", "release_test_pr", "max_runs"] as const;
     expect(configLog({ config: { ...config, mergeHoldPaths: [...config.mergeHoldPaths] }, read: true, set: [...set] }, "/r/watchtower.yaml")).toEqual([
       "merge_main: always (/r/watchtower.yaml)",
       "handoff_after_dev: manual (/r/watchtower.yaml)",
@@ -120,6 +120,7 @@ describe("config", () => {
       "auto_merge: rules (/r/watchtower.yaml)",
       "merge_hold_paths: docs/**, Makefile (/r/watchtower.yaml)",
       "release_test_pr: #123 (/r/watchtower.yaml)",
+      "max_runs: 3 (/r/watchtower.yaml)",
     ]);
     expect(configLog({ config: DEFAULT_CONFIG, read: false, set: [] }, "/r/watchtower.yaml")).toEqual([
       "merge_main: conflicts (default: /r/watchtower.yaml does not exist)",
@@ -128,6 +129,7 @@ describe("config", () => {
       "auto_merge: never (default: /r/watchtower.yaml does not exist)",
       `merge_hold_paths: ${HOLD_PATHS.join(", ")} (default: /r/watchtower.yaml does not exist)`,
       "release_test_pr: none (default: /r/watchtower.yaml does not exist)",
+      "max_runs: 5 (default: /r/watchtower.yaml does not exist)",
     ]);
   });
 
@@ -143,6 +145,7 @@ describe("config", () => {
       "auto_merge: never (default: not set in /r/watchtower.yaml)",
       `merge_hold_paths: ${HOLD_PATHS.join(", ")} (default: not set in /r/watchtower.yaml)`,
       "release_test_pr: none (default: not set in /r/watchtower.yaml)",
+      "max_runs: 5 (default: not set in /r/watchtower.yaml)",
     ]);
   });
 
@@ -153,6 +156,33 @@ describe("config", () => {
     expect(parseConfig("release_test_pr:\n").config.releaseTestPr).toBeNull();
     for (const value of ["0", "-1", "1.5", '"123"', "'#123'", "[1]", "true"]) {
       expect(() => parseConfig(`release_test_pr: ${value}\n`), value).toThrow("release_test_pr must be the number of a PR in WATCHTOWER_REPO.");
+    }
+  });
+
+  it("reads max_runs as a whole number of 1 or more, 5 by default", () => {
+    expect(DEFAULT_CONFIG.maxRuns).toBe(5);
+    expect(parseConfig("max_runs: 3\n")).toEqual({ config: { ...DEFAULT_CONFIG, maxRuns: 3 }, set: ["max_runs"] });
+    for (const value of ["0", "-1", "1.5", '"3"', "", "[3]", "true"]) {
+      expect(() => parseConfig(`max_runs: ${value}\n`, "watchtower.yaml"), value).toThrow(
+        "watchtower.yaml: max_runs must be a whole number of 1 or more.",
+      );
+    }
+  });
+
+  // The order: the --max-runs flag of serve, then max_runs of the file, then the default.
+  it("puts the --max-runs flag over max_runs of the file, and the file over the default", () => {
+    const file = { ...parseConfig("max_runs: 3\n"), read: true };
+    const none = { ...parseConfig("merge_main: never\n"), read: true };
+    const line = (loaded: Parameters<typeof configLog>[0]) => configLog(loaded, "/r/watchtower.yaml").at(-1);
+    expect(withMaxRunsFlag(file, "7").config.maxRuns).toBe(7);
+    expect(line(withMaxRunsFlag(file, "7"))).toBe("max_runs: 7 (flag --max-runs)");
+    expect(withMaxRunsFlag(file, undefined).config.maxRuns).toBe(3);
+    expect(line(withMaxRunsFlag(file, undefined))).toBe("max_runs: 3 (/r/watchtower.yaml)");
+    expect(withMaxRunsFlag(none, undefined).config.maxRuns).toBe(5);
+    expect(line(withMaxRunsFlag(none, undefined))).toBe("max_runs: 5 (default: not set in /r/watchtower.yaml)");
+    expect(line(withMaxRunsFlag({ config: DEFAULT_CONFIG, read: false, set: [] }, "2"))).toBe("max_runs: 2 (flag --max-runs)");
+    for (const flag of ["0", "-1", "1.5", "", "x", "1e2"]) {
+      expect(() => withMaxRunsFlag(file, flag), flag).toThrow("--max-runs must be a whole number of 1 or more.");
     }
   });
 

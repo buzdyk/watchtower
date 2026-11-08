@@ -3,7 +3,7 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createClient, CreateWatch } from "@watchtower/contract";
 import { createCheckout } from "./checkout.ts";
 import { cliCheckout } from "./cli-checkout.ts";
-import { CONFIG_PATH, type Config, configLog, loadConfig } from "./config.ts";
+import { CONFIG_PATH, type Config, configLog, loadConfig, withMaxRunsFlag } from "./config.ts";
 import { createDisk, minFreeFromEnv } from "./disk.ts";
 import { sseChanges } from "./events.ts";
 import { createGitHub } from "./github.ts";
@@ -18,7 +18,7 @@ import { createSupervisor, patientClient, stopOnSignals } from "./supervisor.ts"
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
-  cli serve [--max-runs 8]
+  cli serve [--max-runs 5]
   cli supervise
   cli run [WT-12] [--kind scoping|implementation|handoff|merge|answer|chat] [--prompt "text"]
   A run without an issue starts a chat.`;
@@ -65,8 +65,6 @@ async function serve(): Promise<void> {
   if (process.env.WATCHTOWER_RUN) fail("serve: WATCHTOWER_RUN is set: a run of the runner never starts a runner.");
   const token = process.env.LINEAR_TOKEN;
   if (!token) fail("serve needs LINEAR_TOKEN. Set it to a Linear API key.");
-  const maxRuns = Number(values["max-runs"] ?? 8);
-  if (!Number.isInteger(maxRuns) || maxRuns < 1) fail("--max-runs must be a whole number of 1 or more.");
   let minFree: number;
   try {
     minFree = minFreeFromEnv(process.env);
@@ -76,7 +74,8 @@ async function serve(): Promise<void> {
 
   let config: Config;
   try {
-    const loaded = await loadConfig(CONFIG_PATH);
+    // The flag goes over max_runs of the file, and the file over the default.
+    const loaded = withMaxRunsFlag(await loadConfig(CONFIG_PATH), values["max-runs"]);
     config = loaded.config;
     for (const line of configLog(loaded)) console.error(line);
   } catch (err) {
@@ -105,7 +104,7 @@ async function serve(): Promise<void> {
     disk: createDisk({ minFree, pruneCwd: cliCheckout() }),
     // Only the primary runner sweeps, and WATCHTOWER_STACK_CLEANUP=0 turns the sweep off.
     ...(stacks && { stacks }),
-    maxRuns,
+    maxRuns: config.maxRuns,
     // Only a run in the repo of Watch Tower gets record_check (ADR 0024).
     repos: await runnerRepos({ cliCheckout: cliCheckout(), repo }),
     mergeMain: config.mergeMain,

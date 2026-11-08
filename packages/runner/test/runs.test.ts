@@ -18,6 +18,7 @@ import {
   check as checkOf,
   deferred,
   draft,
+  draftDoc,
   extraction,
   fakeCheckout,
   fakeClient,
@@ -462,6 +463,115 @@ describe("claim", () => {
     await runner.idle();
     await runner.claim();
     expect(fake.runs.claim).toHaveBeenCalledTimes(4);
+  });
+
+  describe("slots of maxRuns", () => {
+    // Interrupted runs run1, run2 and run3, each with a runner-restarted wakeup, and an agent turn that holds
+    // until the test ends it. Each session ID names its run.
+    function interrupted(maxRuns: number, queue: Run[] = [], log?: (message: string) => void) {
+      const gates = new Map<string, () => void>();
+      const s = setup({
+        maxRuns,
+        queue,
+        log,
+        script: async function* ({ options }) {
+          const id = options.resume ?? "claimed";
+          yield init(id);
+          await new Promise<void>((resolve) => gates.set(id, resolve));
+          yield result();
+        },
+      });
+      const ids = ["run1", "run2", "run3"];
+      s.fake.runs.get.mockImplementation(async (id) =>
+        s.stored({ id, kind: "scoping", status: "interrupted", sdkSessionId: `sdk-${id}`, chatBefore: { status: "waiting", error: null } }),
+      );
+      const pending = ids.map((id, i) => wakeup({ id: `w${i + 1}`, runId: id, reason: "runner-restarted", refId: id }));
+      s.fake.wakeups.pending.mockResolvedValue(pending);
+      const end = async (id: string) => {
+        await vi.waitFor(() => expect(gates.has(id)).toBe(true));
+        gates.get(id)!();
+      };
+      return { ...s, gates, pending, end };
+    }
+
+    it("resumes 2 of 3 interrupted runs with maxRuns 2, claims none, and resumes the third when a turn ends", async () => {
+      const s = interrupted(2, [run({ id: "r9", issue: "WT-9" })]);
+      const { fake, runner, calls, gates, pending, end } = s;
+      await runner.poll();
+      await runner.claim();
+      await vi.waitFor(() => expect(gates.size).toBe(2));
+      expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2"]);
+      expect(fake.runs.claim).not.toHaveBeenCalled();
+      // A poll with no free slot resumes nothing: the wakeup of run3 stays pending.
+      await runner.poll();
+      await settled();
+      expect(calls).toHaveLength(2);
+      expect(fake.wakeups.ack).not.toHaveBeenCalledWith("w3", expect.anything());
+      await end("sdk-run1");
+      fake.wakeups.pending.mockResolvedValue(pending.slice(1));
+      await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "waiting" })));
+      await vi.waitFor(async () => {
+        await runner.poll();
+        await runner.claim();
+        expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2", "sdk-run3"]);
+      });
+      // The queued run waits: run2 and run3 take the 2 slots.
+      expect(fake.runs.claim).not.toHaveBeenCalled();
+      await end("sdk-run2");
+      await end("sdk-run3");
+      await runner.idle();
+    });
+
+    it("logs once for each wakeup that waits for a slot", async () => {
+      const logs: string[] = [];
+      const { runner, gates, end } = interrupted(1, [], (m) => logs.push(m));
+      await runner.poll();
+      await vi.waitFor(() => expect(gates.size).toBe(1));
+      await runner.poll();
+      await runner.poll();
+      expect(logs).toEqual([
+        "runner-restarted run2: run run2 waits for a free slot: max_runs is 1.",
+        "runner-restarted run3: run run3 waits for a free slot: max_runs is 1.",
+      ]);
+      await end("sdk-run1");
+      await runner.idle();
+    });
+
+    it("stops the claim loop at claimed runs + resume turns", async () => {
+      const s = interrupted(3, [run({ id: "r8", issue: "WT-8" }), run({ id: "r9", issue: "WT-9" })]);
+      const { fake, runner, calls, gates, end } = s;
+      fake.wakeups.pending.mockResolvedValue(s.pending.slice(0, 2));
+      await runner.poll();
+      await runner.claim();
+      await vi.waitFor(() => expect(gates.size).toBe(3));
+      // 2 resume turns and 1 claimed run fill the 3 slots.
+      expect(fake.runs.claim).toHaveBeenCalledTimes(1);
+      expect(calls.map((c) => c.options.resume ?? "claimed")).toEqual(["sdk-run1", "sdk-run2", "claimed"]);
+      for (const id of ["sdk-run1", "sdk-run2", "claimed"]) await end(id);
+      await runner.idle();
+    });
+
+    it("gives no slot to a publish", async () => {
+      const gate = deferred();
+      const { fake, runner, calls } = setup({
+        maxRuns: 1,
+        queue: [run({ id: "r9", issue: "WT-9" })],
+      });
+      fake.drafts.get.mockImplementation(async () => {
+        await gate.promise;
+        return draft({ docs: [draftDoc({ publishedAt: "2026-10-22T09:00:00.000Z" })] });
+      });
+      fake.wakeups.pending.mockResolvedValue([wakeup({ id: "w9", reason: "scoping-complete", refId: "WT-12" })]);
+      await runner.poll();
+      await vi.waitFor(() => expect(fake.drafts.get).toHaveBeenCalled());
+      // The publish is at work, and the claim still takes the only slot.
+      await runner.claim();
+      expect(fake.runs.claim).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      fake.wakeups.pending.mockResolvedValue([]);
+      gate.resolve();
+      await runner.idle();
+    });
   });
 
   it("fails a second run for an issue that has a run in progress", async () => {
