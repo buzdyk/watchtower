@@ -581,6 +581,45 @@ describe("claim", () => {
       await runner.idle();
     });
 
+    it("resumes no later wakeup of a run in the poll that left its restart wakeup for lack of a slot", async () => {
+      const { fake, runner, calls, pending, end } = interrupted(1);
+      fake.wakeups.pending.mockResolvedValue(pending.slice(0, 1));
+      await runner.poll();
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      const endRun1 = async () => {
+        await end("sdk-run1");
+        await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "waiting" })));
+        await settled();
+      };
+      // The restart wakeup of run2 waits for a slot. When the poll reads the open questions of run2 for its
+      // question-answered wakeup, the turn of run1 ends and frees the slot.
+      const answered = wakeup({ id: "w4", runId: "run2", reason: "question-answered", refId: "q1" });
+      fake.wakeups.pending.mockResolvedValue([pending[1]!, answered]);
+      let read = false;
+      fake.questions.list.mockImplementation(async () => {
+        if (!read) {
+          read = true;
+          await endRun1();
+        }
+        return [];
+      });
+      await runner.poll();
+      await settled();
+      expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1"]);
+      expect(fake.wakeups.ack.mock.calls.map(([id]) => id)).not.toContain("w4");
+      // Without a read of the questions in the poll, the turn of run1 ends here. The next poll resumes run2 with
+      // its restart wakeup.
+      read = true;
+      await endRun1();
+      await runner.poll();
+      await vi.waitFor(() => expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2"]));
+      fake.wakeups.pending.mockResolvedValue([answered]);
+      await end("sdk-run2");
+      await vi.waitFor(() => expect(fake.wakeups.ack).toHaveBeenCalledWith("w2"));
+      expect(fake.wakeups.ack.mock.calls.map(([id]) => id)).not.toContain("w4");
+      await runner.idle();
+    });
+
     it("stops the claim loop at claimed runs + resume turns", async () => {
       const s = interrupted(3, [run({ id: "r8", issue: "WT-8" }), run({ id: "r9", issue: "WT-9" })]);
       const { fake, runner, calls, gates, end } = s;
