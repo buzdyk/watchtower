@@ -59,9 +59,9 @@ also when `release_test_pr` is not set.
 
 A change to `running` of a check run through `PATCH /runs/:id` gets 409 while another check run is
 active. The error names the active check run. Each `Run` that the api gives has `waitsForCheck`:
-for a queued check run, the active check run and its watch, else null. The watch page and the
-watches list show it, with a link to the watch of the active check run. So a queue behind a long
-usage-limit interrupt does not look stuck.
+for a queued check run, the active check run, its watch and the release that started it, else
+null. The watch page and the watches list show the short SHA of that release, with a link to the
+watch of the active check run. So a queue behind a long usage-limit interrupt does not look stuck.
 
 A write to GitHub can fail after GitHub stored it, for example on a timeout or a network error. The
 error of `test_post` then says that the post can be on the PR, and that the agent reads the PR
