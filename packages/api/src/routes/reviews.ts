@@ -6,7 +6,7 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, findings, reviews, type Row as StoredRow } from "../db/schema.ts";
 import { conflict, forbidden, notFound, now, readBody, validate } from "../http.ts";
 import { loadFindings, reopenReview, toFinding } from "./findings.ts";
-import { requireRun } from "./runs.ts";
+import { requireNotStopped, requireRun } from "./runs.ts";
 
 const ListQuery = Review.pick({ repo: true, pr: true }).partial();
 
@@ -90,6 +90,8 @@ export function reviewRoutes(db: Api) {
       const input = await readBody(c, CreateFinding);
       const finding = await db.write(async (tx) => {
         const review = await requireReview(tx, c.req.param("id"));
+        // A stopped reviewer run gives no verdict on the answer: its finding would block Mark done.
+        requireNotStopped(await requireRun(tx, review.reviewerRunId));
         const taken = await first(
           tx
             .select({ id: findings.id })

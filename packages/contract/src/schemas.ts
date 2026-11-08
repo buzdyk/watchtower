@@ -893,8 +893,8 @@ export const WatchWithRuns = Watch.extend({
   // give it to the agent yet. A disputed verdict on an answer of the run also counts as an answer. Mark done waits
   // for the run to read the answer, except in a chat.
   answerWaits: z.boolean(),
-  // True when the latest run ended before its agent started: it has no Agent SDK session ID. No agent
-  // reads a new message now. The next run reads it when its agent has a session.
+  // True when the latest run ended before its agent started (it has no Agent SDK session ID), or the user
+  // stopped it. No agent reads a new message now. The next run reads it when its agent has a session.
   latestRunUnstarted: z.boolean(),
   // The waiting scoping run that waits only for the publish of its draft, for example a run whose agent saved no
   // spec. It does not block Mark done, and Mark done ends it done. Null when the watch has no such run.
@@ -993,8 +993,9 @@ export const WAKEUP_NOT_PENDING = "the wakeup is not pending";
 // of the turn of the run, and of such a change of an interrupted run. The turn of the caller ended, for example
 // when it lost the api, and another runner resumed the run.
 export const RUN_TURN_OF_OTHER_RUNNER = "the turn of the run is of another runner";
-// The error of the 409 of a write that can make a stopped run active again: a change of status, a heartbeat, or a
-// publish of the draft of the run.
+// The error of the 409 of a write that can make a stopped run active again or change its stop: a PATCH with a
+// status or an error, a heartbeat, a publish of the draft of the run, a question of the run, or a finding of a
+// review of the run.
 export const RUN_IS_STOPPED = "the run is stopped";
 // The error of a run that the user stopped.
 export const STOPPED_BY_USER = "Stopped by the user.";

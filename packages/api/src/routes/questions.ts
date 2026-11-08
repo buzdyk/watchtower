@@ -5,7 +5,7 @@ import { AnswerQuestion, CreateQuestion, Question, RecordDecision, UpdateQuestio
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, questions, type Row as StoredRow, runs } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
-import { requireRun } from "./runs.ts";
+import { requireNotStopped, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
 import { lockWatch, reopenForRun } from "./watches.ts";
 
@@ -58,6 +58,9 @@ export function questionRoutes(db: Api) {
         if (before) return { row: before, repeat: true };
         const at = now();
         const run = await requireRun(tx, input.runId);
+        // A stopped run gets no answer: its question would reopen the watch and block Mark done with no run to read
+        // the answer.
+        requireNotStopped(run);
         // The watch lock comes before the read of the issue: a link of an issue waits for the commit of the question.
         const issue = await watchIssue(tx, run);
         // The run status stays: the agent asks during a turn, and the runner sets the run waiting after the turn.
