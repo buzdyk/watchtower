@@ -696,7 +696,7 @@ export const RunStack = z.object({
   project: z.string().min(1),
   // Null when the runner could not read the stack. Empty when the project has no container.
   services: z.array(RunStackService).nullable(),
-  // The pid of a runner that runs in the worktree (its .data/runner.pid is alive), or null.
+  // The pid of a runner that runs in the worktree (the process of its .data/runner.pid is alive and started at or before the mtime of the file), or null.
   worktreeRunnerPid: z.number().int().positive().max(INT4_MAX).nullable(),
   // Why the runner could not read the stack. Null when services is not null.
   error: z.string().min(1).max(500).nullable(),

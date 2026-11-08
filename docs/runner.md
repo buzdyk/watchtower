@@ -115,6 +115,18 @@ The sweep never stops the project of the main checkout of `WATCHTOWER_REPO`, or 
 
 `.data/runner.log` has one line for each stack that the sweep stops, with the project. A command that fails logs one line with the end of its output, and the next sweep tries again. The same line logs once. After a `make down` and a removal that succeed, the sweep does not run them again for that worktree until a new run of the worktree, or a restart of the runner. When the runner stops, it kills the command of the sweep, also the delete of the removed worktrees. The next sweep deletes the rest.
 
+## The report of the stacks
+
+The runner reads the compose stack of each worktree in `.worktrees/` of `WATCHTOWER_REPO`, and sends it to the newest run of that worktree with `PUT /runs/:id/stack` (`packages/runner/src/stack-report.ts`). So a stack that stays up after its run ends still shows. The report runs when the runner starts, and then at most once in 30 seconds. The rules are in [ADR 0010](adrs/0010-the-runner-reports-the-stacks-of-its-runs.md).
+
+- The project is the last `COMPOSE_PROJECT_NAME` in the `.env` of the worktree. The runner reads its services with `docker compose -p <project> ps --all --format json`, with cwd `/` and a timeout of 30 seconds. It runs no other Docker command.
+- A worktree with no project in its `.env` gets a report with the error `the worktree has no compose project`, and no Docker command. A `ps` that fails gives a report with no services and the first line of the error.
+- The report gives the pid of `.data/runner.pid` of the worktree when that process is alive and started at or before the mtime of the file, plus 1 s. Else the pid is null: after a crash, the system can give the pid to a new process (WT-495). The check uses the rule of `runner_pid_file` in the `Makefile`, and `op_check` uses the same check.
+- When the directory of the newest run of a worktree is gone, and its last report has a running service, the report says `the worktree is gone`.
+- When a run does not parse, it can be the newest run of a worktree, so the report sends no `PUT`. `.data/runner.log` says once which runs do not parse. When `.worktrees/` does not read, and the cause is not a missing directory, the report sends no `PUT` and `.data/runner.log` says it once. A missing `.worktrees/` has no worktree.
+- The report never reports the project of the main checkout or of the checkout of the runner cli. When `WATCHTOWER_REPO` is the checkout of the runner, the runner reports no stack, and logs one line.
+- The report only reads, so it runs also with `WATCHTOWER_STACK_CLEANUP=0` and in a worktree runner. Only the sweep stops a stack.
+
 ## The claim backoff
 
 The runner stops the claims and tries again after 1 minute when:

@@ -85,6 +85,7 @@ import { createSync } from "./sync.ts";
 import { activityLog } from "./tool-activity.ts";
 import { createWebSearch, type WebSearch } from "./search.ts";
 import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
+import type { StackReportPort } from "./stack-report.ts";
 import type { StackSweepPort } from "./stacks.ts";
 import { periodic } from "./periodic.ts";
 import { inWorktrees, type WorktreePort } from "./worktree.ts";
@@ -148,6 +149,11 @@ export type RunnerDeps = {
   stacks?: StackSweepPort;
   // The least time between two sweeps of the stacks. The first tick sweeps.
   stackSweepMs?: number;
+  // Reports the stack of each worktree to the newest run of that worktree (WT-158). Without it, the runner reports
+  // no stack. The report only reads Docker.
+  stacksReport?: StackReportPort;
+  // The least time between two passes of the report of the stacks. The first tick reports.
+  stackReportMs?: number;
   // The wait after a claim stops on a run with no readable ID, before the runner claims again. Each stop in
   // a row doubles the wait, up to CLAIM_RETRY_MAX_MS.
   claimRetryMs?: number;
@@ -427,6 +433,8 @@ export function createRunner({
   diskReportMs = 60_000,
   stacks,
   stackSweepMs = 5 * 60_000,
+  stacksReport,
+  stackReportMs = 30_000,
   claimRetryMs = 60_000,
   mergeMs = 60_000,
   maxMergeRuns = 2,
@@ -611,6 +619,9 @@ export function createRunner({
   let lastCheckoutAt = -Infinity;
   // Sweeps the stacks in the background, at most once each stackSweepMs.
   const stackSweeping = stacks && periodic({ name: "stacks", every: stackSweepMs, run: () => stacks.sweep(), now, log });
+  // Reports the stacks in the background, at most once each stackReportMs. A stop aborts the pass.
+  const stackReporting =
+    stacksReport && periodic({ name: "stacks report", every: stackReportMs, run: (signal) => stacksReport.report(signal), now, log });
   // The last result that the runner logged. A skip with the same reason logs once, not on each tick.
   let lastCheckoutLog = "";
   // The reports of the updates to the API. A turn in the checkout does not wait for them.
@@ -3614,6 +3625,7 @@ export function createRunner({
         void checkMergeVerdicts();
         void checkPublishes();
         void stackSweeping?.kick();
+        void stackReporting?.kick();
         await renewDuring(async () => {
           // At the signal, serve stops waiting for the poll, so a poll call that hangs does not hold the stop. The
           // poll ends in the background and starts no work. The claim does not run.
@@ -3652,7 +3664,7 @@ export function createRunner({
     runnerStopped = true;
     for (const controller of controllers) controller.abort();
     // Job.stop aborts at once, before the ports stop their commands.
-    const jobs = [sync, hinting, updating, queueing, endingMerged, checkingVerdicts, publishing, diskChecking, stackSweeping].map((j) => j?.stop());
+    const jobs = [sync, hinting, updating, queueing, endingMerged, checkingVerdicts, publishing, diskChecking, stackSweeping, stackReporting].map((j) => j?.stop());
     // The port kills the prune, so stop() does not wait for it.
     void pruning?.stop();
     disk?.stop?.();

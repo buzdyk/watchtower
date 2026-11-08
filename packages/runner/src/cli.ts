@@ -13,6 +13,7 @@ import { createLinear } from "./linear.ts";
 import { createOps, spawnExec } from "./ops.ts";
 import { runnerRepos } from "./repos.ts";
 import { createRunner, serveThenExit } from "./runner.ts";
+import { stackReportFromEnv } from "./stack-report.ts";
 import { stackSweepFromEnv } from "./stacks.ts";
 import { createSupervisor, patientClient, stopOnSignals } from "./supervisor.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
@@ -90,6 +91,8 @@ async function serve(): Promise<void> {
   // The sweep never stops the stack of the main checkout, or the stack of this cli, whose api the runner uses.
   // Its make down runs in a slot of the queue of make worktree.
   const stacks = stackSweepFromEnv({ repo, checkout: cliCheckout(), client, serial: worktrees.serial });
+  // The report of the stacks only reads Docker, so it runs also with WATCHTOWER_STACK_CLEANUP=0 and in a worktree runner.
+  const stacksReport = stackReportFromEnv({ repo, checkout: cliCheckout(), client });
   const runner = createRunner({
     client,
     query,
@@ -103,6 +106,7 @@ async function serve(): Promise<void> {
     disk: createDisk({ minFree, pruneCwd: cliCheckout() }),
     // Only the primary runner sweeps, and WATCHTOWER_STACK_CLEANUP=0 turns the sweep off.
     ...(stacks && { stacks }),
+    ...(stacksReport && { stacksReport }),
     maxRuns: config.maxRuns,
     // Only a run in the repo of Watch Tower gets record_check (ADR 0024).
     repos: await runnerRepos({ cliCheckout: cliCheckout(), repo }),
