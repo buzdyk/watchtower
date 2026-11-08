@@ -392,14 +392,15 @@ describe("release checks", () => {
 
   // Two queued check runs of two releases, oldest first.
   async function twoCheckRuns(client: Client) {
+    const ended = [];
     for (const n of [7, 8]) {
       const source = await runWithPr(client, `WT-${n}`, n);
       await client.checks.record({ runId: source.id, ...check });
       await client.runs.update(source.id, { status: "done" });
-      await release(client, "done", [n]);
+      ended.push(await release(client, "done", [n]));
     }
     const [second, first] = await checkRuns(client);
-    return { first: first!, second: second! };
+    return { first: first!, second: second!, firstRelease: ended[0]! };
   }
 
   // Each route that gives the run: GET /runs/:id, GET /runs, GET /watches/:id and GET /in-progress.
@@ -412,15 +413,15 @@ describe("release checks", () => {
     return waits[0];
   }
 
-  it("waitsForCheck names the active check run and its watch on a queued check run, and is null after it ends", async () => {
+  it("waitsForCheck names the active check run, its watch and its release on a queued check run, and is null after it ends", async () => {
     const { client } = await setup();
-    const { first, second } = await twoCheckRuns(client);
+    const { first, second, firstRelease } = await twoCheckRuns(client);
     // No check run is active.
     expect(await waitsOf(client, first)).toBeNull();
     expect(await waitsOf(client, second)).toBeNull();
 
     await client.runs.claim();
-    const wait = { runId: first.id, watchId: first.watchId };
+    const wait = { runId: first.id, watchId: first.watchId, release: { id: firstRelease.id, sha: SHA } };
     expect(await waitsOf(client, second)).toEqual(wait);
     // The active check run itself does not wait, and a run of another kind does not wait.
     expect(await waitsOf(client, first)).toBeNull();

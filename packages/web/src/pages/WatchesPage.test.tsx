@@ -582,11 +582,12 @@ describe("watches in progress", () => {
   });
 
   it("shows the active check run that the queued check run of a watch waits for, with a link to its watch", async () => {
-    const waits = run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0" } });
+    const release = { id: "rel1", sha: "1a2b3c4".padEnd(40, "0") };
+    const waits = run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release } });
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ issue: null, latestRun: waits })] }), "/watches/chats");
     const card = await v.findByRole("article");
-    expect(card).toHaveTextContent("Waiting for the check run of another release.");
-    expect(within(card).getByRole("link", { name: "another release" })).toHaveAttribute("href", "/watches/w0");
+    expect(card).toHaveTextContent("Waiting for the check run of release 1a2b3c4. Open the watch of the check run.");
+    expect(within(card).getByRole("link", { name: "Open the watch of the check run" })).toHaveAttribute("href", "/watches/w0");
   });
 
   it("shows no check wait for a run whose waitsForCheck is null", async () => {

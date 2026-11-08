@@ -30,7 +30,7 @@ import {
   type Release,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { activeRunStatuses, fields, type Row, runStacks, runs, wakeups, watches } from "../db/schema.ts";
+import { activeRunStatuses, checks, fields, releases, type Row, runStacks, runs, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate, watchHasActiveRun } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { endChecks } from "./checks.ts";
@@ -140,17 +140,22 @@ export function toRun(
 // share the one test watch, so the claim skips a queued check run while one is active (ADR 0027).
 const activeCheck = and(eq(runs.kind, "check"), inArray(runs.status, active.filter((s) => s !== "queued")));
 
-// The active check run, other than exceptId, or null. The oldest one when there are more.
+// The active check run, other than exceptId, with the release of its checks, or null. The oldest one when there are
+// more. The checks of a check run all have the release that started the run (startChecks).
 export async function activeCheckRun(store: Reader, exceptId?: string): Promise<CheckWait> {
   const row = await first(
     store
-      .select({ runId: runs.id, watchId: runs.watchId })
+      .select({ runId: runs.id, watchId: runs.watchId, releaseId: releases.id, sha: releases.sha })
       .from(runs)
+      .leftJoin(checks, eq(checks.checkRunId, runs.id))
+      .leftJoin(releases, eq(releases.id, checks.releaseId))
       .where(and(activeCheck, exceptId ? ne(runs.id, exceptId) : undefined))
-      .orderBy(asc(runs.createdAt), asc(runs.seq))
+      .orderBy(asc(runs.createdAt), asc(runs.seq), asc(checks.seq))
       .limit(1),
   );
-  return row ?? null;
+  if (!row) return null;
+  const { releaseId, sha, ...run } = row;
+  return { ...run, release: releaseId === null ? null : { id: releaseId, sha } };
 }
 
 // The runs, each with its waitsForCheck. One read of the active check run, and only when a row is a queued check run.

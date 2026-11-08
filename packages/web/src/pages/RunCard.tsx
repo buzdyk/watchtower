@@ -62,10 +62,20 @@ export function WaitsForCheck({ run }: { run: Run }) {
   );
 }
 
+// The release shows as its short SHA, as on the ops page, or as its id before the release has a SHA.
 function WaitsForCheckText({ wait }: { wait: NonNullable<Run["waitsForCheck"]> }) {
+  const { release } = wait;
   return (
     <>
-      Waiting for the check run of <Link to={`/watches/${encodeURIComponent(wait.watchId)}`}>another release</Link>.
+      Waiting for the check run of{" "}
+      {release ? (
+        <>
+          release <code title={release.sha ?? release.id}>{release.sha ? release.sha.slice(0, 7) : release.id}</code>
+        </>
+      ) : (
+        "another release"
+      )}
+      . <Link to={`/watches/${encodeURIComponent(wait.watchId)}`}>Open the watch of the check run</Link>.
     </>
   );
 }
