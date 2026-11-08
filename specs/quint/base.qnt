@@ -137,6 +137,10 @@ module base {
     // --- Stop (WT-697) ---
     // The user stopped the run (Run.stoppedAt): the lock against each write that makes the run active again.
     stopped: bool,
+    // --- The rules only ---
+    // The run failed at least once after its queue. A chat turn or an answer can resume a failed run, so its
+    // status alone does not show that it failed. The api stores no such field: only the rules read it.
+    failedOnce: bool,
   }
 
   type Question = {
@@ -285,6 +289,7 @@ module base {
     keepWaiting: false, fromSighting: false,
     // --- Stop (WT-697) ---
     stopped: false,
+    failedOnce: false,
   }
   pure val noQuestion: Question = {
     runId: 0, status: NoQuestion, needsUser: false, deferred: false, answeredBy: Nobody, askedAt: 0, answeredAt: 0,
@@ -406,8 +411,14 @@ module base {
 
   // --- Writes -----------------------------------------------------------------------------
 
-  // Each write of a run sets its updatedAt.
-  pure def setRun(w: World, r: int, f: Run => Run): World = { ...w, runs: w.runs.setBy(r, x => { ...f(x), updatedAt: w.clock }) }
+  // Each write of a run sets its updatedAt. A write that fails the run sets failedOnce, and a queue clears it.
+  pure def setRun(w: World, r: int, f: Run => Run): World = {
+    ...w,
+    runs: w.runs.setBy(r, x => {
+      val y = f(x)
+      { ...y, updatedAt: w.clock, failedOnce: y.failedOnce or y.status == Failed }
+    }),
+  }
   pure def setQuestion(w: World, q: int, f: Question => Question): World = { ...w, questions: w.questions.setBy(q, f) }
   pure def tick(w: World): World = { ...w, clock: w.clock + 1 }
 

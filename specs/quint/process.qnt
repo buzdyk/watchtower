@@ -933,9 +933,11 @@ module process {
   val mergeEndsOnce = ISSUE_WATCHES.forall(x => pr(x).mergeEnds <= 1 and (pr(x).mergeDone implies pr(x).status == PrMerged))
   // The runner queues one handoff run of a PR, and one more only after a handoff run of the PR failed. After a dev
   // run, queueHandoff in runner.ts does not count a failed handoff run, so the next done turn of the dev run queues
-  // the handoff again (handoffAgainAfterFailedHandoffTest). The user can start more from the watch page.
+  // the handoff again (handoffAgainAfterFailedHandoffTest). The user can start more from the watch page. The rule
+  // counts each handoff run of the PR that failed once: a chat message or an answer can resume a failed run later
+  // (resumedFailedHandoffTest).
   def failedHandoffs(watch: int): int =
-    runsOf(watch).filter(r => at(r).kind == Handoff and at(r).status == Failed and at(r).forPr == pr(watch).id).size()
+    runsOf(watch).filter(r => at(r).kind == Handoff and at(r).failedOnce and at(r).forPr == pr(watch).id).size()
   val oneHandoffPerPr = ISSUE_WATCHES.forall(x => pr(x).autoHandoffs <= 1 + failedHandoffs(x))
   // Gap: the overseer ends a waiting dev run done with no PR (overseerEndsDevRunTest). The model fails each other dev
   // run that ends with no PR: it leaves out the done end with a document (ADR 0028).
@@ -1270,6 +1272,16 @@ module process {
       .expect(pr(2).handoffDue)
       .then(queueHandoff(2, 8))
       .expect(and { inv, at(8).kind == Handoff, at(8).status == Queued, pr(2).autoHandoffs == 2 })
+
+  // The handoff run fails, and the runner queues a second handoff after a chat turn of the dev run. Then a chat message
+  // resumes the failed handoff run: it is not failed now, but it failed once, and the second handoff stays in the rule.
+  run resumedFailedHandoffTest =
+    prOpen
+      .then(sendMessage(2)).then(queueHandoff(2, 7)).then(claim(1, 7)).then(endTurn(1, 7, Failed, false))
+      .then(sendMessage(2)).then(resume(1, 6, true)).then(endTurn(1, 6, Done, false))
+      .then(queueHandoff(2, 8)).then(claim(1, 8)).then(endTurn(1, 8, Done, false))
+      .then(resume(1, 7, true))
+      .expect(and { inv, at(7).status == Running, at(7).failedOnce, pr(2).autoHandoffs == 2 })
 
   // Gap: the handoff run closes its round at the head, then its turn fails. The merge check of the runner merges: it
   // reads the newest round, not the status of the run.
