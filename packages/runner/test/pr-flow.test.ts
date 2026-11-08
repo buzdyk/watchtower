@@ -107,7 +107,7 @@ describe("createPrFlow", () => {
     expect(done).toBe(false);
     fetched.resolve();
     await stopping;
-    // Only the merge check in flight read the watches.
+    // Only the merge queue in flight read the watches.
     expect(client.inProgress.list).toHaveBeenCalledOnce();
     await Promise.all([flow.queueMerges(), flow.checkMergedPrs(), flow.checkMergeVerdicts(), flow.checkPublishes()]);
     expect(github.fetch).toHaveBeenCalledOnce();
