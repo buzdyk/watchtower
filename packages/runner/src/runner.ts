@@ -38,6 +38,7 @@ import {
   SIGHTING_DEV_STATUSES,
 } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
+import { abortable } from "./abort.ts";
 import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, failure, toReport } from "./checkout.ts";
 import { type AutoMerge, DEFAULT_CONFIG, type DevAfterScoping, type HandoffAfterDev, type MergeMain } from "./config.ts";
@@ -183,7 +184,7 @@ export type ServeEnd = "stopped" | "lost";
 
 // The longest wait for an answer to a take of the lease. A take that times out skips the tick.
 const LEASE_TIMEOUT_MS = 10_000;
-// The longest wait for the ack of a delivered wakeup at the stop. It is half of STOP_TIMEOUT of make runner
+// The longest wait for each ack of a delivered wakeup, in the poll and at the stop. It is half of STOP_TIMEOUT of make runner
 // (10 s), so that the release of the lease after the acks can get time before the SIGKILL. This is best effort:
 // the acks after the turns can wait STOP_ACK_TIMEOUT_MS again, and the release can wait LEASE_TIMEOUT_MS.
 // A SIGKILL before an ack ends is a crash: the next runner can give that wakeup a turn. A SIGKILL before the
@@ -2456,41 +2457,45 @@ export function createRunner({
     return true;
   }
 
-  // A wakeup whose turn started and whose ack failed: the ack only, with no turn. A timeoutMs ends the wait for an api that does not answer.
+  // A wakeup whose turn started and whose ack failed: the ack only, with no turn. Each ack has the timeout
+  // STOP_ACK_TIMEOUT_MS, so an api that does not answer holds the stop STOP_ACK_TIMEOUT_MS at most.
   // A stop can come while the ack of a poll is in flight. The ack of the stop then awaits that ack and sends
   // no second ack: the api gets one ack at a time, and a failed ack logs once. After a failed ack of the poll,
-  // the stop does not send its ack, as with a failed ack of the stop. The stop then waits for the ack of the
-  // poll, up to the default timeout of the client, but the exit already waits for it: serveUntilStop awaits the
-  // poll before its stop().
-  function ackDelivered(wakeup: Wakeup, options?: { timeoutMs: number }): Promise<void> {
+  // the stop does not send its ack, as with a failed ack of the stop.
+  function ackDelivered(wakeup: Wakeup): Promise<void> {
     const inFlight = acking.get(wakeup.id);
     if (inFlight) return inFlight;
     // The callback of finally runs after the set, also when the ack fails at once.
-    const ack = sendAck(wakeup, options).finally(() => acking.delete(wakeup.id));
+    const ack = sendAck(wakeup).finally(() => acking.delete(wakeup.id));
     acking.set(wakeup.id, ack);
     return ack;
   }
 
-  async function sendAck(wakeup: Wakeup, options?: { timeoutMs: number }): Promise<void> {
+  async function sendAck(wakeup: Wakeup): Promise<void> {
     try {
-      await (options ? client.wakeups.ack(wakeup.id, undefined, options) : client.wakeups.ack(wakeup.id));
+      await client.wakeups.ack(wakeup.id, undefined, { timeoutMs: STOP_ACK_TIMEOUT_MS });
       delivered.delete(wakeup.id);
     } catch (err) {
       log(`ack ${wakeup.reason} ${wakeup.refId}: ${err}`);
     }
   }
 
-  async function poll(): Promise<void> {
+  // After each await, the poll returns when the signal aborted or stop() came. The poll can end after the stop,
+  // and then starts no resume, publish, send of replies, filing, ack or interrupt.
+  async function poll(signal?: AbortSignal): Promise<void> {
+    const stopped = () => runnerStopped || signal?.aborted === true;
     // A poll that fails before its wakeups clears the gate, so the claim goes on.
     slotWaiting = false;
     // Before the wakeups: a pending answer to a run that is running with no turn starts a resume on each
     // poll, and the check skips a run that a resume holds. The interrupt then makes a runner-restarted
     // wakeup that this poll reads, and that goes first.
-    const running = await interruptStale().catch((err) => {
+    const running = await interruptStale(stopped).catch((err) => {
       log(`heartbeat check: ${err}`);
       return null;
     });
+    if (stopped()) return;
     const pending = await client.wakeups.pending();
+    if (stopped()) return;
     storedPause = pauseOf(pending);
     // The API can end a filing and lose the response, so the runner does not know that it ended.
     // A wakeup that is not pending and has no filing in progress needs no failure time.
@@ -2518,6 +2523,8 @@ export function createRunner({
     // later wakeup of such a run, so a restart wakeup stays first.
     const skippedRuns = new Set<string>();
     for (const wakeup of [...pending.filter(restarted), ...pending.filter((w) => !restarted(w))]) {
+      // An ack or a check of an earlier wakeup awaits. The stop can come in that time.
+      if (stopped()) return;
       if (wakeup.reason === "scoping-complete") {
         // No agent turn and no publish of the run at the same time.
         if (active.has(wakeup.runId)) continue;
@@ -2541,8 +2548,9 @@ export function createRunner({
         continue;
       }
       if (delivered.has(wakeup.id)) {
-        // After a stop, the acks of the stop are the only acks of the delivered wakeups.
-        if (!runnerStopped) await ackDelivered(wakeup);
+        // After a stop, the acks of the stop are the only acks of the delivered wakeups. The loop checks the stop
+        // before this ack.
+        await ackDelivered(wakeup);
         continue;
       }
       if (held || active.has(wakeup.runId)) continue;
@@ -2556,6 +2564,7 @@ export function createRunner({
       }
       // The check awaits. Another caller of poll can start the run in that time.
       if (wakeup.reason === "question-answered" && ((await asking(wakeup)) || active.has(wakeup.runId))) continue;
+      if (stopped()) return;
       // No free slot, or an earlier wakeup waits for one: the wakeup stays pending, and a later poll tries it again.
       // The order of the wakeups thus holds, and a restart wakeup goes first. The poll runs before the claim, and
       // slotWaiting stops the claim, so the resumes take the free slots first.
@@ -2617,9 +2626,11 @@ export function createRunner({
   // claimed a run beats from the claim, so a slow start in another runner does not go stale.
   // The supervisor checks the ops runs, so the runner skips them (ADR 0017). It skips a run that it cannot
   // read: a newer runner can run it. An unreadable ops run or a run in unfailed does not log.
-  // Returns the readable runs that are running after the check.
-  async function interruptStale(): Promise<Run[]> {
+  // Returns the readable runs that are running after the check. After the stop, the check interrupts no run:
+  // another runner can hold the lease and run the turn of the run.
+  async function interruptStale(stopped: () => boolean): Promise<Run[]> {
     const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
+    if (stopped()) return [];
     for (const err of unreadable) {
       if ((err.runId !== null && unfailed.has(err.runId)) || rawKind(err) === "ops") continue;
       skipUnreadable("heartbeat check", err);
@@ -2630,6 +2641,8 @@ export function createRunner({
       if (r.kind === "ops" || active.has(r.id) || claimedIds.has(r.id)) continue;
       const alive = r.lastHeartbeatAt ?? r.claimedAt;
       if (alive === null || now() - Date.parse(alive) <= STALE_BEATS * heartbeatMs) continue;
+      // An interrupt before this one awaits. The stop can come in that time.
+      if (stopped()) return [];
       try {
         await client.runs.interrupt(r.id, NO_HEARTBEAT);
         log(`run ${r.id}: ${NO_HEARTBEAT}`);
@@ -3448,7 +3461,10 @@ export function createRunner({
         void checkPublishes();
         void stackSweeping?.kick();
         await renewDuring(async () => {
-          await poll().catch((err) => log(`poll: ${err}`));
+          // At the signal, serve stops waiting for the poll, so a poll call that hangs does not hold the stop. The
+          // poll ends in the background and starts no work. The claim does not run.
+          const polled = poll(signal).catch((err) => log(`poll: ${err}`));
+          await abortable(polled, signal).catch(() => {});
           // The renews of the poll can fail, and then another runner can hold the lease: this runner does not
           // claim. The next tick renews the lease or stops this runner.
           if (!signal.aborted && !leaseLost && monotonic() - leaseHeldAt < LEASE_CLAIM_AGE_MS) {
@@ -3501,7 +3517,7 @@ export function createRunner({
   async function ackAtStop(): Promise<void> {
     const acked = new Set(delivered.keys());
     const ackAll = (wakeups: Wakeup[]) =>
-      Promise.all(wakeups.map((w) => ackDelivered(w, { timeoutMs: STOP_ACK_TIMEOUT_MS })));
+      Promise.all(wakeups.map((w) => ackDelivered(w)));
     const acks = ackAll([...delivered.values()]);
     await idle();
     await Promise.all([acks, ackAll([...delivered.values()].filter((w) => !acked.has(w.id)))]);
@@ -3521,6 +3537,17 @@ export async function serveUntilStop(
   if (end === "lost") return 1;
   await runner.release();
   return 0;
+}
+
+// Exits the process with the code of serveUntilStop, also when the code is 0. A poll call can still be in
+// flight after the stop, and its fetch holds the event loop until the timeout of the client. That poll starts
+// no work, so the exit does not wait for it.
+export async function serveThenExit(
+  runner: Pick<ReturnType<typeof createRunner>, "serve" | "stop" | "release">,
+  signal: AbortSignal,
+  exit: (code: number) => void = (code) => process.exit(code),
+): Promise<void> {
+  exit(await serveUntilStop(runner, signal));
 }
 
 function resultError(message: Extract<SDKMessage, { type: "result" }>): string | null {
