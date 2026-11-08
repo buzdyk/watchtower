@@ -399,7 +399,7 @@ const ISSUE_ID_QUERY = `
 
 type IssueIdData = { issue: { id: string } | null };
 
-// The issue, and the states of its team with the name: one request, in place of the lazy team and states of the SDK.
+// The issue, and the states of its team with the name, in one request.
 const ISSUE_STATE_QUERY = `
   query WatchtowerIssueState($key: String!, $name: String!) {
     issue(id: $key) {
