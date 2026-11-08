@@ -5,6 +5,7 @@ import type { DiskPort } from "../src/disk.ts";
 import { createRunner } from "../src/runner.ts";
 import {
   deferred,
+  draft,
   fakeClient,
   fakeGitHub,
   fakeLinear,
@@ -13,6 +14,7 @@ import {
   fakeWorktrees,
   init,
   issue,
+  question,
   result,
   run,
   settled,
@@ -246,6 +248,54 @@ describe("stop of a run", () => {
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "No Agent SDK session to resume." });
     expect(calls).toEqual([]);
     expect(lines.filter((line) => line.includes(RUN_IS_STOPPED))).toEqual([]);
+  });
+
+  it("a stop during the read of the questions at the end of a failed chat turn of a waiting run: no message of the end", async () => {
+    const { fake, runner, processes, statusWrites } = setup({
+      script: async function* () {
+        throw new Error("overloaded");
+      },
+    });
+    fake.runs.get.mockResolvedValue(run({ status: "waiting", sdkSessionId: "sdk-1" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
+    const open = [question({ status: "open", answer: null })];
+    // The first read is the check of the resume. The second read is at the end of the turn: it waits until the stop came.
+    const endRead = deferred();
+    fake.questions.list.mockResolvedValueOnce(open).mockImplementationOnce(async () => {
+      await endRead.promise;
+      return open;
+    });
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "c1", reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await vi.waitFor(() => expect(fake.questions.list).toHaveBeenCalledTimes(2));
+    fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
+    await runner.poll();
+    await vi.waitFor(() => expect(processes.killRun).toHaveBeenCalled());
+    endRead.resolve();
+    await runner.idle();
+    expect(fake.runs.addMessage).not.toHaveBeenCalled();
+    // The change to running only.
+    expect(statusWrites()).toHaveLength(1);
+  });
+
+  it("a stop during the read of the draft at the end of a scoping run on an issue: no publish", async () => {
+    const { fake, runner, processes, statusWrites } = setup({ queue: [run({ kind: "scoping" })] });
+    // The first read is the check that the run holds the draft. The second read is at the end of the turn: it waits
+    // until the stop came.
+    const endRead = deferred();
+    fake.drafts.get.mockResolvedValueOnce(draft()).mockImplementationOnce(async () => {
+      await endRead.promise;
+      return draft();
+    });
+    await runner.claim();
+    await vi.waitFor(() => expect(fake.drafts.get).toHaveBeenCalledTimes(2));
+    fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
+    await runner.poll();
+    await vi.waitFor(() => expect(processes.killRun).toHaveBeenCalled());
+    endRead.resolve();
+    await runner.idle();
+    expect(fake.drafts.complete).not.toHaveBeenCalled();
+    expect(statusWrites()).toEqual([]);
   });
 
   it("of a run with no turn in this runner: kills only, acks, and starts no turn", async () => {
