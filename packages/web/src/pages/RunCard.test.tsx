@@ -246,18 +246,13 @@ describe("resume command", () => {
     vi.useRealTimers();
   });
 
-  it.each(["done", "failed"] as const)("shows the command and a copy button on a %s run", (status) => {
+  const warning = "Watch Tower can resume this session too: do not send a message or an answer here while the terminal works on it.";
+
+  it.each(["done", "failed", "waiting"] as const)("shows the command, a copy button and the warning on a %s run", (status) => {
     const c = card(run({ status, ...session }));
     expect(within(c).getByText(command)).toBeInTheDocument();
     expect(within(c).getByRole("button", { name: "Copy the command that resumes the run" })).toBeInTheDocument();
-    expect(c).not.toHaveTextContent("Answer in the terminal or here, not both.");
-  });
-
-  it("shows the command, the copy button and a warning on a waiting run", () => {
-    const c = card(run({ status: "waiting", ...session }));
-    expect(within(c).getByText(command)).toBeInTheDocument();
-    expect(within(c).getByRole("button", { name: "Copy the command that resumes the run" })).toBeInTheDocument();
-    expect(c).toHaveTextContent("Answer in the terminal or here, not both.");
+    expect(c).toHaveTextContent(warning);
   });
 
   it.each(["queued", "running", "interrupted"] as const)("shows no command on a %s run: the runner has the session", (status) => {

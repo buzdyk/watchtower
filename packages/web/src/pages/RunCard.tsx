@@ -68,8 +68,9 @@ function quoted(text: string): string {
   return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
-// The runner uses the session of a queued, running or interrupted run. Watch Tower also resumes a done, failed or
-// waiting run on a chat message, and a waiting run on an answer. The card warns only on a waiting run.
+// The runner uses the session of a queued, running or interrupted run. Watch Tower also resumes the latest run of a
+// watch on a chat message, a waiting run on an answer, and a reviewer or author run on a review answer or verdict.
+// So the card warns on each run that shows the command.
 // A page that is not on localhost or https has no Clipboard API: the command shows in a read-only field that
 // the user can select, with no button.
 export function ResumeCommand({ run }: { run: Run }) {
@@ -93,7 +94,9 @@ export function ResumeCommand({ run }: { run: Run }) {
           onFocus={(e) => e.currentTarget.select()}
         />
       )}
-      {run.status === "waiting" && <p className="run-held">Answer in the terminal or here, not both.</p>}
+      <p className="run-held">
+        Watch Tower can resume this session too: do not send a message or an answer here while the terminal works on it.
+      </p>
     </div>
   );
 }
