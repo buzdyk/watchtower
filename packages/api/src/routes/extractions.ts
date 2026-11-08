@@ -210,7 +210,7 @@ async function fixHereBlock(tx: Reader, extraction: Extraction): Promise<string 
   const latest = await latestRun(tx, extraction.watchId);
   if (latest?.kind === "answer") return "the latest run of the watch is an answer run, which does not push: file the extraction, or fix it in a handoff run";
   if (!latest?.worktree) return "the latest run of the watch has no worktree";
-  if (latest.stoppedAt) return "the latest run of the watch is stopped: start a new run, or file the extraction";
+  if (latest.stoppedAt) return "the latest run of the watch is stopped";
   return null;
 }
 

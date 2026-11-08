@@ -577,7 +577,7 @@ describe("fix here", () => {
     await client.runs.stop(run.id);
     expect(await call("POST", `/extractions/${e.id}/fix-here`)).toEqual({
       status: 409,
-      body: { error: "the latest run of the watch is stopped: start a new run, or file the extraction" },
+      body: { error: "the latest run of the watch is stopped" },
     });
     expect(await client.extractions.get(e.id)).toMatchObject({ status: "unfiled" });
     expect(await userMessages(client, run.watchId)).toEqual([]);
