@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
 import { Heart, HeartCrack, HeartPulse } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Run } from "@watchtower/contract";
+import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate, formatDuration, formatRelative } from "../time.ts";
 import { CLOCK_MS, useNow } from "../useLive.ts";
@@ -17,11 +18,16 @@ const COPIED_MS = 1500;
 
 type RunCardProps = {
   run: Run;
+  // Gets the failed run after a stop, so the page shows it before the next load.
+  onStopped?: (run: Run) => void;
 };
 
 // The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted.
-export function RunCard({ run }: RunCardProps) {
+export function RunCard({ run, onStopped }: RunCardProps) {
   const kind = run.kind ?? "from status";
+  const lineId = useId();
+  const errorLine = `${lineId}-error`;
+  const timeLine = `${lineId}-time`;
   return (
     <article className="card" aria-label={`${run.issue ?? "No issue"} ${kind}`}>
       <p className="card-meta">
@@ -30,12 +36,131 @@ export function RunCard({ run }: RunCardProps) {
         <span className={`badge badge-${run.status}`}>{run.status}</span>
         <RunHeartbeat run={run} />
       </p>
-      <p className="run-time">{elapsed(run)}</p>
+      <p id={timeLine} className="run-time" tabIndex={-1}>
+        {elapsed(run)}
+      </p>
       <HeldBy run={run} />
       <WaitsForCheck run={run} />
-      {run.error && <p className={run.status === "interrupted" ? "run-reason" : "run-error"}>{run.error}</p>}
+      {run.error && (
+        <p id={errorLine} className={run.status === "interrupted" ? "run-reason" : "run-error"} tabIndex={-1}>
+          {run.error}
+        </p>
+      )}
+      <StopRun run={run} onStopped={onStopped} errorLine={errorLine} timeLine={timeLine} />
       <ResumeCommand run={run} />
     </article>
+  );
+}
+
+// A queued run has no runner yet, and the supervisor owns an ops run.
+const stoppable = (run: Run) =>
+  run.kind !== "ops" && (run.status === "running" || run.status === "waiting" || run.status === "interrupted");
+
+// The run fails with "Stopped by the user." and never resumes, so the user confirms first. The API error,
+// such as a 409, shows on the card. After a stop, the focus goes to the error line of the run. A run with no
+// error line gives the focus to its time line.
+function StopRun({
+  run,
+  onStopped,
+  errorLine,
+  timeLine,
+}: {
+  run: Run;
+  onStopped?: (run: Run) => void;
+  errorLine: string;
+  timeLine: string;
+}) {
+  const client = useClient();
+  const id = useId();
+  const [confirming, setConfirming] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The element that gets the focus after the next render: Confirm when the group opens, Stop when it
+  // closes, and the error line of the run after a stop.
+  const focusNext = useRef<"confirm" | "button" | "error" | null>(null);
+  const confirmButton = useRef<HTMLButtonElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
+  const stopArea = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const target = focusNext.current;
+    if (!target) return;
+    focusNext.current = null;
+    if (target === "confirm") confirmButton.current?.focus();
+    // When the run cannot be stopped, no Stop button shows, and the error line gets the focus.
+    if (target === "button" && stopButton.current) stopButton.current.focus();
+    else if (target === "button" || target === "error")
+      (document.getElementById(errorLine) ?? document.getElementById(timeLine))?.focus();
+  });
+
+  // When the run stops or becomes active again, also by a load, the confirm group closes and the old error goes.
+  // When the run stops with the focus on Stop or in the group, the error line gets the focus.
+  const canStop = stoppable(run);
+  const [wasStoppable, setWasStoppable] = useState(canStop);
+  if (canStop !== wasStoppable) {
+    if (!canStop && stopArea.current?.contains(document.activeElement)) focusNext.current = "error";
+    setWasStoppable(canStop);
+    setConfirming(false);
+    setError(null);
+  }
+
+  if (!canStop) return null;
+
+  const ask = () => {
+    setError(null);
+    setConfirming(true);
+    focusNext.current = "confirm";
+  };
+  const cancel = () => {
+    setConfirming(false);
+    focusNext.current = "button";
+  };
+  // True when the card can move the focus after a stop. A browser moves the focus from the disabled Confirm
+  // to the body. When the user moved the focus to another element while the stop was sent, the focus stays there.
+  const canMoveFocus = () => {
+    const focused = document.activeElement;
+    return !focused || focused === document.body || !!stopArea.current?.contains(focused);
+  };
+  const stop = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      const stopped = await client.runs.stop(run.id);
+      setConfirming(false);
+      if (canMoveFocus()) focusNext.current = "error";
+      onStopped?.(stopped);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setConfirming(false);
+      if (canMoveFocus()) focusNext.current = "button";
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div ref={stopArea} className="run-stop">
+      {confirming ? (
+        <div className="watch-confirm" role="group" aria-labelledby={`${id}-confirm`}>
+          <p id={`${id}-confirm`}>Stop this run? It ends failed and never resumes.</p>
+          <button ref={confirmButton} type="button" className="primary" disabled={sending} onClick={stop}>
+            {sending ? "Stopping…" : "Confirm"}
+          </button>
+          <button type="button" className="secondary" disabled={sending} onClick={cancel}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <button ref={stopButton} type="button" className="secondary" onClick={ask}>
+          Stop
+        </button>
+      )}
+      {error && (
+        <p className="state-error" role="alert">
+          Could not stop the run: {error}
+        </p>
+      )}
+    </div>
   );
 }
 
