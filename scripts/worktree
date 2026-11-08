@@ -81,8 +81,8 @@ reinstall_fix() { echo "Run pnpm install --frozen-lockfile in $1 again."; }
 # env_of <file> <key>: the value of the key in the file, empty when the file or the key is missing.
 # The rules are the rules of env_of in the Makefile. Keep the two the same: test/make.sh has the cases.
 env_of() {
-  # A file that is missing or not readable gives an empty value, not a failure of the pipe under
-  # pipefail. A failure stops the caller under set -e: taken_ports then skips the .env files after it.
+  # A file that is missing or not readable gives an empty value. Without `|| true`, a failure of
+  # the pipe under pipefail stops the caller under set -e.
   { sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?'"$2"'[[:space:]]*[=:][[:space:]]*//p' "$1" 2>/dev/null || true; } | tail -n 1 |
     sed -E "s/[[:space:]]+$//; /^[\"']/!s/ #.*//; s/[[:space:]]+$//; s/^\"([^\"]*)\".*|^'([^']*)'.*/\1\2/"
 }
