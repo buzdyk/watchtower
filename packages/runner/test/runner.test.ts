@@ -1660,7 +1660,7 @@ describe("wakeups", () => {
 
   // A turn takes each pending answer of the run, so the answers get the 409 together, and one note.
   it("posts one note for a batch of blocked answers", async () => {
-    const { fake, runner, calls, logs } = setup(async function* () {
+    const { fake, runner, calls, logs, clock } = setup(async function* () {
       yield result();
     });
     fake.runs.get.mockResolvedValue(stored({ status: "running" }));
@@ -1679,6 +1679,7 @@ describe("wakeups", () => {
     ]);
 
     // A later poll gets the 409 again, and posts no note.
+    await skipPoll(runner, () => (clock.now += POLL_MS));
     await runner.poll();
     await runner.idle();
     expect(fake.runs.update.mock.calls.length).toBeGreaterThan(1);

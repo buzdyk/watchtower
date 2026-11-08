@@ -814,6 +814,31 @@ describe("claim", () => {
       expect(fake.runs.get).toHaveBeenCalledTimes(2);
     });
 
+    // Else the chat turn ends the run, and the restart wakeup then finds no interrupted run: the cut turn does not
+    // go on.
+    it("resumes no later wakeup of a run in a poll that skips its restart wakeup", async () => {
+      let clock = 0;
+      const { fake, runner, calls, pending, end } = interrupted(2, [], undefined, { pollMs: 1_000, now: () => clock });
+      const reply = wakeup({ id: "wc", runId: "run1", reason: "chat-reply", refId: "m1" });
+      fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+      fake.wakeups.pending.mockResolvedValue([pending[0]!, reply]);
+      fake.runs.get.mockRejectedValueOnce(new ApiRequestError(500, { error: "internal error" }));
+      await runner.poll();
+      await runner.idle();
+      await runner.poll();
+      // A turn of the chat reply would hold, so the test waits for a time and not for idle.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(calls).toHaveLength(0);
+      clock = 1_000;
+      await runner.poll();
+      await vi.waitFor(() => expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1"]));
+      const toRunning = fake.runs.update.mock.calls.filter(([, body]) => (body as { status?: string }).status === "running");
+      expect(toRunning[0]![1]).toMatchObject({ wakeupId: "w1" });
+      fake.wakeups.pending.mockResolvedValue([]);
+      await end("sdk-run1");
+      await runner.idle();
+    });
+
     it("stops the claim loop at claimed runs + resume turns", async () => {
       const s = interrupted(3, [run({ id: "r8", issue: "WT-8" }), run({ id: "r9", issue: "WT-9" })]);
       const { fake, runner, calls, gates, end } = s;

@@ -2417,6 +2417,9 @@ export function createRunner({
     // True after this poll left a wakeup for lack of a slot. The poll then starts no later resume: a slot can free
     // during an await of the poll, and a later wakeup must not take it before the wakeup that waits.
     let waiting = false;
+    // The runs of the wakeups that this poll skipped for a resume that started no turn or threw. The poll resumes no
+    // later wakeup of such a run, so a restart wakeup stays first.
+    const skippedRuns = new Set<string>();
     for (const wakeup of [...pending.filter(restarted), ...pending.filter((w) => !restarted(w))]) {
       if (wakeup.reason === "scoping-complete") {
         // No agent turn and no publish of the run at the same time.
@@ -2447,9 +2450,11 @@ export function createRunner({
       }
       if (held || active.has(wakeup.runId)) continue;
       if (stillBlocked(wakeup.id, running)) continue;
+      if (skippedRuns.has(wakeup.runId)) continue;
       const skip = resumeSkips.get(wakeup.id);
       if (skip && (!skip.skipped || now() - skip.at < pollMs)) {
         skip.skipped = true;
+        skippedRuns.add(wakeup.runId);
         continue;
       }
       // The check awaits. Another caller of poll can start the run in that time.
