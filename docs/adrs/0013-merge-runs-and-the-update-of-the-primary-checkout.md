@@ -61,7 +61,9 @@ A run has the kind `merge`. It merges `origin/main` into the branch of the PR of
   after the time the PR above it merged into its branch, and the lowest base PR merged into
   `main`. The watch gets the merge time of the PR that merged into `main`.
 - The run runs in the worktree of the issue, on the branch of the PR.
-- The runner fetches `origin` in the worktree before the agent starts. The agent has no token.
+- The runner fetches `origin` in the worktree before each turn: before the first turn, and before
+  each resume (WT-587). The agent has no token. A fetch before a resume runs in the queue of the
+  fetches. When it fails, the turn starts on the refs that it has, and the runner logs the error.
 - The agent has `Read`, `Glob`, `Grep`, `Edit`, `Write` and `Bash`, the `watchtower` tools,
   and `push_branch` of the handoff tools. It has no `update_pr`, no proof tools, no `Agent`,
   no `Skill`, no `open_pr` and no `hand_back`.
@@ -115,6 +117,8 @@ Rejected:
   behind until the user starts a merge run or a handoff run merges the base. A stacked PR stays
   stale until its retarget (WT-555).
 - A merge run can push conflict fixes that nobody reviewed. The review of the PR covers them.
+- A resume of a merge run merges `origin/main` as the fetch before the resume finds it. The
+  `baseSha` of the run stays the sha of the first turn.
 - A checkout with local changes, or with a stack up, stays old. The runner log says why, once
   for each reason. The web app shows the reason and how far the checkout is behind.
 - New runner code in the checkout takes effect only after a manual restart.
