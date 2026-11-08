@@ -637,37 +637,49 @@ describe("setStatus", () => {
 
 describe("getIssue", () => {
   const at = "2026-10-01T00:00:00.000Z";
-  // The SDK reads the issue, then its state and its team. The SDK model of an issue reads reactions and
-  // sharedAccess.
+  // One request gets the issue, its state and its team.
   function stubIssue(over: Record<string, unknown>) {
     const issue = {
-      id: "uuid-wt-7",
       identifier: "WT-7",
       title: "Ship it",
       description: null,
       branchName: "b",
-      createdAt: at,
       updatedAt: at,
-      state: { id: "state-todo" },
-      team: { id: "team-wt" },
-      reactions: [],
-      sharedAccess: { sharedWithUsers: [] },
+      archivedAt: null,
+      trashed: null,
+      completedAt: null,
+      canceledAt: null,
+      state: { name: "Todo" },
+      team: { key: "WT" },
       ...over,
     };
-    const answer = (query: string) =>
-      /workflowState\(/.test(query)
-        ? { data: { workflowState: { id: "state-todo", name: "Todo", createdAt: at, updatedAt: at } } }
-        : /team\(/.test(query)
-          ? { data: { team: { id: "team-wt", key: "WT", createdAt: at, updatedAt: at } } }
-          : { data: { issue } };
+    return stubFetch({ data: { issue } });
+  }
+
+  it("gets the issue, its state and its team in one request", async () => {
+    const requests = stubIssue({});
+    await createLinear("lin_api_test").getIssue("WT-7");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.body.variables).toEqual({ key: "WT-7" });
+  });
+
+  it("throws when Linear sends no issue", async () => {
+    stubFetch({ data: { issue: null } });
+    await expect(createLinear("lin_api_test").getIssue("WT-7")).rejects.toThrow("Linear sent no issue WT-7.");
+  });
+
+  it("stops the request when the timeout passes", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (_url: string, init: RequestInit) => {
-        const body = answer(JSON.parse(init.body as string).query);
-        return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
-      }),
+      vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason))),
+      ),
     );
-  }
+    await expect(createLinear("lin_api_test", { timeout: 10 }).getIssue("WT-7")).rejects.toThrow(
+      /Linear could not get WT-7: .*(timeout|timed out)/i,
+    );
+  });
 
   it.each([
     ["an issue that is not archived", { archivedAt: null, trashed: null }, false],

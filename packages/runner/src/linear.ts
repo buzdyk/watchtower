@@ -301,6 +301,34 @@ const CHILDREN_QUERY = `
   }
 `;
 
+// The issue, its state and its team in one request. The lazy state and team of the SDK model would make
+// two more requests, with no timeout.
+const ISSUE_QUERY = `
+  query WatchtowerIssue($key: String!) {
+    issue(id: $key) {
+      identifier title description branchName updatedAt archivedAt trashed completedAt canceledAt
+      state { name }
+      team { key }
+    }
+  }
+`;
+
+type IssueData = {
+  issue: {
+    identifier: string;
+    title: string;
+    description: string | null;
+    branchName: string;
+    updatedAt: string;
+    archivedAt: string | null;
+    trashed: boolean | null;
+    completedAt: string | null;
+    canceledAt: string | null;
+    state: { name: string } | null;
+    team: { key: string } | null;
+  } | null;
+};
+
 const COMMENTS_QUERY = `
   query WatchtowerComments($key: String!, $after: String) {
     issue(id: $key) {
@@ -485,7 +513,7 @@ export function toIssue(node: IssueNode): UpsertIssue {
   };
 }
 
-// timeout: the most milliseconds for one page of listIssues, and for one request of createIssue.
+// timeout: the most milliseconds for one page of listIssues, for one request of createIssue, and for getIssue.
 export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: number } = {}): LinearPort {
   const sdk = new LinearClient({ apiKey });
 
@@ -562,18 +590,19 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
     },
 
     async getIssue(key) {
-      const found = await issue(key);
-      const [state, team] = await Promise.all([found.state, found.team]);
+      const found = (await request<IssueData>(ISSUE_QUERY, { key }, `get ${key}`))?.issue;
+      if (!found) throw new Error(`Linear sent no issue ${key}.`);
+      const closedAt = found.completedAt ?? found.canceledAt;
       return {
         key: found.identifier,
         title: found.title,
         description: found.description ?? "",
-        status: state?.name ?? "",
-        team: team?.key ?? "",
+        status: found.state?.name ?? "",
+        team: found.team?.key ?? "",
         branch: found.branchName,
-        updatedAt: found.updatedAt.toISOString(),
+        updatedAt: new Date(found.updatedAt).toISOString(),
         archived: Boolean(found.archivedAt || found.trashed),
-        closedAt: (found.completedAt ?? found.canceledAt)?.toISOString() ?? null,
+        closedAt: closedAt ? new Date(closedAt).toISOString() : null,
       };
     },
 
