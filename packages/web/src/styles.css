@@ -1153,6 +1153,12 @@ button.link-button:disabled {
   overflow-wrap: anywhere;
 }
 
+/* A long command does not make the copy button narrow, so its label stays on one line. */
+.run-resume-command button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .run-resume-field {
   width: 100%;
   margin: var(--space-2) 0 0;
