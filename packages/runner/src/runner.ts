@@ -1929,7 +1929,8 @@ export function createRunner({
               ],
             },
             // The SDK sends the text of a subagent only with this option. The messages of the watch show the
-            // text of each subagent in its group. The runner posts only text blocks, so the thinking of a subagent stays out.
+            // text of each subagent in its group.
+            // The runner posts only text blocks, so the thinking of a subagent stays out.
             forwardSubagentText: true,
             ...(resumeId ? { resume: resumeId } : {}),
           };

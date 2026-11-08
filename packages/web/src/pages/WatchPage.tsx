@@ -68,7 +68,8 @@ type SubagentGroup = { kind: "subagent"; subagent: MessageSubagent; messages: Me
 // without a ticket that its agents recorded. Asks: the actions that its agents left to the user. Searches: the searches
 // of the web of its runs, only on a watch with searches. Activity: the tool calls and the subagents of its runs, newest
 // first. Draft: the spec drafts of the epic of its issue;
-// a watch without an issue has no draft. Actions: the controls of the watch. The key gives each watch a new state of its messages.
+// a watch without an issue has no draft. Actions: the controls of the watch.
+// The key gives each watch a new WatchChat, so no state of one watch shows on the next watch.
 export function WatchPage() {
   const watchId = useParams().id ?? "";
   return <WatchChat key={watchId} watchId={watchId} />;
