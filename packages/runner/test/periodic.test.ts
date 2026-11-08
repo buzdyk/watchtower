@@ -29,6 +29,7 @@ describe("periodic", () => {
     const { job, run, settle } = setup();
     const first = job.kick();
     expect(job.active).toBe(true);
+    expect(job.kick()).toBe(first);
     expect(job.kick({ force: true })).toBe(first);
     expect(run).toHaveBeenCalledTimes(1);
     settle();
