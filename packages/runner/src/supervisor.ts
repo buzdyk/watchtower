@@ -300,9 +300,8 @@ export function createSupervisor({
     // to one run.
     const first = found.sdkSessionId ? (restart ? [OPS_RESTART_PROMPT] : []) : [opsPrompt(action.data)];
     const prompt = [...first, ...(answered ? [answered] : [])].join("\n\n");
-    // The change to running carries the first wakeup of the batch and the ID of this process. patientClient tries
-    // it again after a lost response, and the api gives the run as it is for the same wakeup and runner. A
-    // wakeup that another process acked since the read above gets 409.
+    // patientClient sends the change again after a lost response: the api gives the run as it is for the same
+    // wakeup and runner.
     try {
       await client.runs.update(found.id, { status: "running", error: null, wakeupId: wakeups[0]!.id, runner: id });
     } catch (err) {

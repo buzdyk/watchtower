@@ -1449,7 +1449,8 @@ describe("the supervisor", () => {
       const change = input as Partial<Run> & { wakeupId?: string; runner?: string };
       if (change.status === "running") {
         if (current.status === "running") {
-          if (turnOf?.wakeupId === change.wakeupId && turnOf?.runner === change.runner) return current;
+          if (change.wakeupId !== undefined && turnOf?.wakeupId === change.wakeupId && turnOf?.runner === change.runner)
+            return current;
           throw new ApiRequestError(409, { error: "the run is running" });
         }
         current = { ...current, status: "running", error: null };
