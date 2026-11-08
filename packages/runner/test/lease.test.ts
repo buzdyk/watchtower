@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, ApiTimeoutError, type Client, type InProgressWatch, LEASE_TTL_MS, RUN_TURN_OF_OTHER_RUNNER } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, type Client, type InProgressWatch, LEASE_TTL_MS, Run, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError } from "@watchtower/contract";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import { createRunner, LEASE_LAPSED, LEASE_RENEW_MS, serveUntilStop } from "../src/runner.ts";
 import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, MAIN_SHA, release, result, run, settled, type Script, wakeup } from "./fakes.ts";
@@ -147,6 +147,25 @@ describe("a poll call that hangs at the stop", () => {
     gate.resolve();
     await settled();
     expect(fake.runs.interrupt).not.toHaveBeenCalled();
+  });
+
+  it("reads no run of runs.listReadable that answers after the stop", async () => {
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    const raw = { id: "run-new", kind: "deploy" };
+    const unreadable = [new UnreadableRunError("run-new", raw, Run.safeParse(raw).error!)];
+    const hung = fake.runs.listReadable.mockImplementationOnce(() => gate.promise.then(() => ({ runs: [], unreadable })));
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(() => expect(hung).toHaveBeenCalled());
+    await settled();
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    gate.resolve();
+    await settled();
+    expect(a.logs.filter((line) => line.startsWith("heartbeat check"))).toEqual([]);
   });
 
   it("interrupts no second stale run when the interrupt of the first answers after the stop", async () => {
