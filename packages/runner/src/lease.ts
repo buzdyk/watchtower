@@ -110,10 +110,8 @@ export function createLease({
     return taking;
   }
 
-  // Runs the work of a tick, and renews the lease each LEASE_RENEW_MS until the work ends. A poll or a claim can
-  // take longer than LEASE_TTL_MS, for example a slow git fetch, Linear or api call. Without these renews the
-  // abort deadline passes while the api answers, and each turn gets an interrupt that counts toward
-  // INTERRUPT_LIMIT. The renews stop after a lost, and the work ends before serve sees the lost.
+  // Runs work, and renews the lease each LEASE_RENEW_MS until it ends, so that slow work does not pass the abort
+  // deadline. The renews stop after a lost.
   async function renewDuring(work: () => Promise<void>, signal: AbortSignal): Promise<void> {
     const ended = new AbortController();
     const until = AbortSignal.any([ended.signal, signal]);
@@ -127,7 +125,7 @@ export function createLease({
       await work();
     } finally {
       ended.abort();
-      // A take in flight ends before serve goes on, so that no take comes after the release of stop.
+      // A take in flight ends before renewDuring returns, so that no take comes after a release of the lease.
       await renewing;
     }
   }
