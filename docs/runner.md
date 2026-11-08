@@ -21,7 +21,9 @@ The runner has at most `max_runs` agent turns at a time. A claimed run takes a s
 
 Each tick polls the wakeups before it claims. The poll resumes the runner-restarted and usage-limit wakeups first, then the other wakeups, up to the limit. The claim takes only the slots that stay free. A wakeup with no free slot stays pending, the runner logs it once, and a later poll tries it again.
 
-A slot can free while the poll or the claim waits for the api. When the poll leaves a wakeup for lack of a slot, it resumes no later wakeup in that poll, and the claim after it claims no run. The next poll gives the free slot to the wakeup that waits. Thus the restart and usage-limit wakeups stay first, and a queued run waits for the wakeups. When a slot frees, `serve` starts a tick at once.
+A slot can free while the poll or the claim waits for the api. When the poll leaves a wakeup for lack of a slot, it resumes no later wakeup in that poll, and the claim after it claims no run. The next poll gives the free slot to the wakeup that waits. Thus the restart and usage-limit wakeups stay first, and a queued run waits for the wakeups. When a turn ends and a wakeup waits for a slot, `serve` starts a tick at once.
+
+A resume can end with no turn and leave its wakeup pending: the runner cannot read the run, the resume fails, or the run is blocked and the stream of the changes is down. Such an end starts no tick. The next poll skips the wakeup, and so does each poll less than 30 s after the end: the time of the fallback poll of `serve`. Thus the later wakeups and the claim get the slot. A blocked wakeup with a live stream waits for a change of the runs instead, as that change can end the block.
 
 The limit comes from, in this order:
 
