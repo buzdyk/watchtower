@@ -999,7 +999,7 @@ describe("migrations", { timeout: 60_000 }, () => {
     // Each numbered release has the one time of the migration, and no tag and no comment.
     const times = new Set(after.filter((r) => r.number !== null).map((r) => r.published_at));
     expect(times.size).toBe(1);
-    const at = Date.parse([...times][0]!.replace(" ", "T").replace(/\+00$/, "Z"));
+    const at = Date.parse([...times][0]!.replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00"));
     expect(at).toBeGreaterThanOrEqual(start - 1000);
     expect(at).toBeLessThanOrEqual(Date.now() + 1000);
     expect(after.filter((r) => r.number === null).map((r) => r.published_at)).toEqual([null, null]);
