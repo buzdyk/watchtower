@@ -53,12 +53,12 @@ function CheckCard({ check, other }: { check: Check; other: boolean }) {
       {check.status === "dropped" ? (
         <section aria-label="Reason">
           <h3>Why the check was dropped</h3>
-          <Markdown text={check.resultBody ?? NO_PR} />
+          <Markdown text={check.resultBody ?? NO_PR} top={4} />
         </section>
       ) : check.resultBody && (
         <section aria-label="Result">
           <h3>What the check run saw</h3>
-          <Markdown text={check.resultBody} />
+          <Markdown text={check.resultBody} top={4} />
         </section>
       )}
       {other && (

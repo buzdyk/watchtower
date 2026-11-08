@@ -1,4 +1,6 @@
-import { act, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { extraction, question, run, sighting } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
@@ -11,6 +13,62 @@ const menuButton = (v: View) => v.getByRole("button", { name: "Menu" });
 const popup = (v: View) => v.queryByRole("navigation", { name: "Menu" });
 
 describe("layout", () => {
+  it("shows the minor nav links in the muted color, with no opacity that takes the contrast below what axe asks for", () => {
+    // Vitest gives an empty string for a CSS import, so the test reads the file. jsdom has no layout, so it
+    // cannot check the contrast.
+    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
+    expect(/\.nav-links > li > a\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/(^|[^-])color:\s*var\(--muted\)/);
+    // No rule of the minor links changes the color of the nav links, or adds an opacity.
+    const minor = [...css.matchAll(/([^{}]*\.nav-minor[^{}]*)\{([^}]*)\}/g)].map((m) => m[2]);
+    expect(minor.join("")).not.toMatch(/opacity|(^|[^-])color:/m);
+    const v = view(fakeClient());
+    const side = v.getByRole("navigation", { name: "Main" });
+    for (const name of ["Done", "Events", "Process", "Ops"]) {
+      expect(within(side).getByRole("link", { name }).closest(".nav-minor")).not.toBeNull();
+    }
+  });
+
+  it("has a skip link first, which moves the focus to main", async ({ signal }) => {
+    const v = view(fakeClient(), "/inbox/routing");
+    const user = setupUser(signal);
+    await user.tab();
+    const skip = v.getByRole("link", { name: "Skip to main content" });
+    expect(skip).toHaveFocus();
+    await user.click(skip);
+    const main = v.getByRole("main");
+    expect(main).toHaveFocus();
+    expect(within(main).getByRole("heading", { level: 1, name: "Routing" })).toBeInTheDocument();
+    // Main can get the focus only from the skip link. When the focus leaves main, a click on its text cannot
+    // give the focus to main again.
+    await user.tab();
+    expect(main).not.toHaveFocus();
+    expect(main).not.toHaveAttribute("tabindex");
+  });
+
+  it("keeps main as a focus target after the skip when the window loses the focus", async ({ signal }) => {
+    const v = view(fakeClient(), "/inbox/routing");
+    const user = setupUser(signal);
+    await user.click(v.getByRole("link", { name: "Skip to main content" }));
+    const main = v.getByRole("main");
+    expect(main).toHaveFocus();
+    // An Alt-Tab to another window gives a blur to main, but main stays the active element of the page.
+    fireEvent.blur(main);
+    expect(main).toHaveFocus();
+    expect(main).toHaveAttribute("tabindex", "-1");
+    await user.tab();
+    expect(main).not.toHaveFocus();
+    expect(main).not.toHaveAttribute("tabindex");
+  });
+
+  it("gives the focus to no control, not to main, on a click in main outside a control", async ({ signal }) => {
+    const v = view(fakeClient(), "/inbox/routing");
+    const user = setupUser(signal);
+    const main = v.getByRole("main");
+    expect(main).not.toHaveAttribute("tabindex");
+    await user.click(main);
+    expect(document.body).toHaveFocus();
+  });
+
   it("shows the app name and the nav links in the side menu, with Inbox and Watches as titles and Chats apart", async () => {
     const v = view(fakeClient({ sightings: async () => [sighting()] }));
     const side = v.getByRole("navigation", { name: "Main" });

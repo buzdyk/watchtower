@@ -22,6 +22,7 @@ import {
 } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
 import { BoxToggle, boxKey, useBoxOpen, useChatBoxes, type Box } from "../components/ChatBox.tsx";
+import { useAdded } from "../components/Announce.tsx";
 import { DiskHold } from "../components/DiskHold.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
@@ -402,6 +403,8 @@ function WatchChat({ watchId }: { watchId: string }) {
       {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
           The hold loads the disks only after the watch loads, and not on a done watch. */}
       <div role="status">{state.data && !state.data.watch.doneAt && <DiskHold />}</div>
+      {/* On each tab, so a message from the agent is read also while the Runs tab shows. */}
+      <ChatNews entries={state.data?.entries} />
       {/* The verdict of the merge rule on the PR shows on each tab, as the PR does. */}
       {state.data && <MergeVerdict watch={state.data.watch} running={state.data.watch.runs.some(isActive)} />}
       {/* The Linear documents of the runs show on each tab, as the PR does. A watch that does not load shows only its own error. */}
@@ -1285,7 +1288,9 @@ type ChatLogProps = {
 
 function ChatLog({ idPrefix, watchId, entries, facts, focusId, box, onAnswered, onGone, onStarted, onLink }: ChatLogProps) {
   return (
-    <div role="log" aria-label="Messages">
+    // The log does not announce: a load re-renders its entries, and a subagent group moves to the top with each
+    // new message, so the log would read old messages again. ChatNews reads each new message once.
+    <div role="log" aria-label="Messages" aria-live="off">
       {entries.length === 0 ? (
         <p className="state">No messages yet.</p>
       ) : (
@@ -1336,6 +1341,34 @@ function ChatLog({ idPrefix, watchId, entries, facts, focusId, box, onAnswered, 
       )}
     </div>
   );
+}
+
+// What a screen reader reads when a load brings new entries from the agent: a message, or an open question.
+// The first load reads nothing. A load that changes nothing leaves the status as it is. A load that changes
+// the list and brings nothing new clears the status, for example when the user answers a question: the old
+// text names a question that is not open now.
+function ChatNews({ entries }: { entries: Entry[] | undefined }) {
+  const news = entries?.filter(
+    (e) => (e.kind === "message" && e.message.author === "agent") || (e.kind === "question" && e.question.status === "open"),
+  );
+  const { items, seq } = useAdded(news, entryKey);
+  return (
+    <div className="visually-hidden" role="status" aria-label="New messages">
+      {items.length > 0 && (
+        <span key={seq}>
+          {/* Oldest first, as the agent wrote them. */}
+          {items.toReversed().map((e) => (
+            <span key={entryKey(e)}>{`${newsLine(e)} `}</span>
+          ))}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function newsLine(e: Entry): string {
+  if (e.kind === "message") return `${e.message.subagent?.label ?? "Agent"}: ${firstLine(e.message.text)}`;
+  return e.kind === "question" ? `Question: ${e.question.question}` : "";
 }
 
 // The messages of each subagent go into one group, at the place of the newest message of the subagent.
@@ -1595,7 +1628,8 @@ function AgentMessage({ message, box }: { message: Message; box: Box }) {
         <BoxToggle open={open} controls={bodyId} describedBy={open ? bodyId : lineId} onToggle={toggle} />
       </div>
       <div id={bodyId} hidden={!open}>
-        <Markdown text={message.text} />
+        {/* The message has no card title, so its headings go below the page title. */}
+        <Markdown text={message.text} top={2} />
       </div>
     </article>
   );

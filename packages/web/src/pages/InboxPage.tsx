@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import type { Question, Run, Sighting, Watch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
+import { NewCount } from "../components/Announce.tsx";
 import { DiskHold } from "../components/DiskHold.tsx";
 import { NotifyButton } from "../questionAlerts.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
@@ -97,7 +98,17 @@ export function RoutingPage() {
   };
   const keep = (sighting: Sighting) => setKept((list) => [...list.filter((s) => s.id !== sighting.id), sighting]);
   return (
-    <PageBody title="Routing" state={{ ...state, data: shown }} empty="No open sightings." intro={<LastSync />}>
+    <PageBody
+      title="Routing"
+      state={{ ...state, data: shown }}
+      empty="No open sightings."
+      intro={
+        <>
+          <LastSync />
+          <NewCount list={state.data} one="sighting" many="sightings" />
+        </>
+      }
+    >
       {(list) => (
         <ul className="stack">
           {list.map((s) => (
@@ -180,6 +191,7 @@ export function QuestionsPage() {
       intro={
         <>
           <NotifyButton />
+          <NewCount list={shared.data} one="question" many="questions" />
           {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
               The hold loads the disks only while the page has an open question: with none, no answer waits. */}
           <div role="status">{shown && shown.length > 0 && <DiskHold />}</div>

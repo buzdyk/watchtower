@@ -149,7 +149,9 @@ export function ProcessDiagram({
           role="button"
           tabIndex={0}
           aria-pressed={isSelected(state)}
-          aria-label={`${machine.title} ${name}: ${list.length}`}
+          // The name has the visible text of the node, in its order, after the machine: voice control finds the
+          // node by the words on it. The initial node shows only its name.
+          aria-label={(initial ? [machine.title, name] : [machine.title, name, sub, list.length]).filter((part) => part !== "").join(" ")}
           onClick={() => onSelect({ machine: machine.id, state })}
           onKeyDown={keyDown(state)}
         >
@@ -163,9 +165,12 @@ export function ProcessDiagram({
               <text x={box.x + 12} y={box.y + 16} className="process-node-name" dominantBaseline="central">
                 {name}
               </text>
+              {/* SVG does not draw the spaces. They keep the words of the texts apart for a tool that joins the texts. */}
+              {" "}
               <text x={box.x + 12} y={box.y + 34} className="process-node-api" dominantBaseline="central">
                 {sub}
               </text>
+              {" "}
               <text x={box.x + box.w - 12} y={box.y + 34} className="process-node-count" textAnchor="end" dominantBaseline="central">
                 {list.length}
               </text>
