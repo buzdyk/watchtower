@@ -259,6 +259,19 @@ describe("run card stop", () => {
     expect(link).toHaveFocus();
   });
 
+  it("keeps the focus on the element that the user moved it to while a failed stop was sent", async () => {
+    const user = userEvent.setup();
+    let reject: (err: Error) => void = () => {};
+    const { article } = stopCard(run({ kind: "implementation", status: "running" }), () => new Promise<Run>((_, no) => (reject = no)));
+    await user.click(within(article).getByRole("button", { name: "Stop" }));
+    await user.click(within(article).getByRole("button", { name: "Confirm" }));
+    const link = within(article).getByRole("link", { name: /^WT-12/ });
+    link.focus();
+    reject(new ApiRequestError(409, { error: "run is not active" }));
+    expect(await within(article).findByRole("alert")).toHaveTextContent("Could not stop the run: run is not active");
+    expect(link).toHaveFocus();
+  });
+
   it("sends one stop when the user clicks Stopping… again", async () => {
     const user = userEvent.setup();
     const { client, article } = stopCard(run({ kind: "implementation", status: "running" }), () => new Promise<Run>(() => {}));

@@ -111,21 +111,24 @@ function StopRun({
     setConfirming(false);
     focusNext.current = "button";
   };
+  // True when the card can move the focus after a stop. A browser moves the focus from the disabled Confirm
+  // to the body. When the user moved the focus to another element while the stop was sent, the focus stays there.
+  const canMoveFocus = () => {
+    const focused = document.activeElement;
+    return !focused || focused === document.body || !!stopArea.current?.contains(focused);
+  };
   const stop = async () => {
     setSending(true);
     setError(null);
     try {
       const stopped = await client.runs.stop(run.id);
       setConfirming(false);
-      // A browser moves the focus from the disabled Confirm to the body. When the user moved the focus to
-      // another element while the stop was sent, the focus stays there.
-      const focused = document.activeElement;
-      if (!focused || focused === document.body || stopArea.current?.contains(focused)) focusNext.current = "error";
+      if (canMoveFocus()) focusNext.current = "error";
       onStopped?.(stopped);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setConfirming(false);
-      focusNext.current = "button";
+      if (canMoveFocus()) focusNext.current = "button";
     } finally {
       setSending(false);
     }
