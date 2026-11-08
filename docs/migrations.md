@@ -67,12 +67,22 @@ When `main` gets a new migration, you do nothing. Each migration is its own file
 
 ## A drizzle migration of an open branch
 
-A branch from before WT-684 can have a migration in `packages/api/drizzle/`. After the rebase on `main`:
+A branch from before WT-684 can have a migration in `packages/api/drizzle/`. The database of your worktree applied it, and `drizzle.__drizzle_migrations` has the sha256 of the file. The start of the API that creates `migrations.applied` copies the name of each file whose sha256 is in the drizzle table. It copies them only on that start. So keep the bytes of the file, and move it before the API of the worktree starts on the new code:
 
-1. Move the `.sql` file to `packages/api/migrations/`, with the same name.
-2. Remove `packages/api/drizzle/`, with its `meta/` snapshots and journal.
-3. `main` removed `packages/api/test/migration-hashes.json`. When the rebase has a conflict in it, remove the file.
-4. Write the sha256 of the file to `packages/api/test/migration-hashes/<name>.sha256`.
-5. Run the tests. When the drift test fails, compare its SQL with your migration.
+1. Stop the stack of the worktree with `make down`. The API runs under `tsx watch`, so it restarts on each change of the rebase.
+2. Rebase on `main`. Do not change the `.sql` file.
+3. Move the `.sql` file to `packages/api/migrations/`, with the same name.
+4. Remove `packages/api/drizzle/`, with its `meta/` snapshots and journal.
+5. `main` removed `packages/api/test/migration-hashes.json`. When the rebase has a conflict in it, remove the file.
+6. Write the sha256 of the file to `packages/api/test/migration-hashes/<name>.sha256`.
+7. Run the tests. When the drift test fails, compare its SQL with your migration.
+8. Start the stack with `make up`.
 
-The database of your worktree applied the migration under its drizzle hash. The name of the file is the same, so the first start copies it into `migrations.applied`.
+When `migrations.applied` exists and does not have the name of your file, the API applies the file again, and the start can fail. This occurs when the API started on the new code before the move, or when the file changed. Insert the name by hand, with the stack up:
+
+```sh
+docker compose exec watchtower-db psql -U watchtower watchtower \
+  -c "INSERT INTO migrations.applied (name) VALUES ('<name>')"
+```
+
+`<name>` is the name of the file without `.sql`. Then run `make up` again.
