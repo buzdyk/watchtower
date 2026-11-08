@@ -79,11 +79,7 @@ check_bins() {
 reinstall_fix() { echo "Run pnpm install --frozen-lockfile in $1 again."; }
 
 # env_of <file> <key>: the value of the key in the file, empty when the file or the key is missing.
-# Keep these rules the same as env_of in the Makefile (the cases of test/make.sh): the last line of a
-# key wins, a line can start with spaces and export, = or : with spaces around it is between the
-# key and the value, and spaces and a CR at the end are not part of the value. A quoted value ends
-# at its closing quote. In a value without quotes, a comment starts at a space and #. Escapes and
-# ${OTHER} are not parsed.
+# The rules are the rules of env_of in the Makefile. Keep the two the same: test/make.sh has the cases.
 env_of() {
   # A file that is missing or not readable gives an empty value, not a failure of the pipe under
   # pipefail. A failure stops the caller under set -e: taken_ports then skips the .env files after it.
