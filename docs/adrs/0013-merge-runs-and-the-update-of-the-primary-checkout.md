@@ -53,7 +53,12 @@ A run has the kind `merge`. It merges `origin/main` into the branch of the PR of
   `main` (WT-555). The code is on `main` when each lower base PR merged at or after the time the
   PR above it merged into its branch, and the lowest base PR merged into `main`. The runner
   does not retarget the PR while its base branch has an open PR: that PR can add commits that
-  the stacked PR builds on. Then the PR gets merge runs as the other PRs do.
+  the stacked PR builds on. Then the PR gets merge runs as the other PRs do. For a PR in another
+  repo than the target repo, such as the repo of Watch Tower when the runner targets a product
+  repo, the base of the retarget is the default branch of that repo, and the walk of
+  the chain reads that repo (WT-662). Such a PR gets no merge run: the runner reads the
+  open PR of the branch only in the target repo, and queues a merge run only on a PR whose base
+  is `WATCHTOWER_PR_BASE`.
 - A branch can have more than one PR: a new PR can open from it after its first PR merged.
   The merged PR that carries the code of a PR above it is the first PR of the branch that
   merged at or after that PR. A PR from a fork does not count.

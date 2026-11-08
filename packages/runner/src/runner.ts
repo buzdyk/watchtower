@@ -2947,28 +2947,30 @@ export function createRunner({
   // The line to log when the watch stays open after the merge of its PR, else null. A watch whose merge the
   // API stored (prMergedAt) gets no new question to GitHub: only the checks of Mark done can still fail.
   // A stacked PR has the branch of another PR as its base. Its merge ends the watch only when its
-  // code is on prBase: each base PR of the chain merged at or after the PR above it merged into its branch, and the
-  // lowest base PR merged into prBase. An open stacked PR whose base PR landed gets the base prBase.
+  // code is on the base of its repo (baseOf): each base PR of the chain merged at or after the PR above it merged
+  // into its branch, and the lowest base PR merged into the base. An open stacked PR whose base PR landed gets that base.
   async function endMergedWatch(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
     let mergedAt = w.prMergedAt;
     if (!mergedAt) {
       const pr = await github.prState({ cwd: worktrees.root, url: prUrl });
       if (pr.state === "CLOSED") return null;
-      if (pr.state === "OPEN" && pr.base === prBase) {
+      const at = await baseOf(prUrl);
+      if (pr.state === "OPEN" && pr.base === at.base) {
         // GitHub can retarget a stacked PR when it deletes the branch of the merged base PR. The entry of a merge
         // check that saw the old base then stays, because the commits do not move. Without the entry, the next
-        // merge check asks GitHub again. An entry of no open PR, or of another open PR, stays.
-        const entry = w.issue ? noOpenPr.get(w.issue) : undefined;
+        // merge check asks GitHub again. An entry of no open PR, or of another open PR, stays. The merge check
+        // knows only prBase, so the clean-up applies only to that base.
+        const entry = w.issue && at.base === prBase ? noOpenPr.get(w.issue) : undefined;
         if (w.issue && entry?.base && entry.base !== prBase) noOpenPr.delete(w.issue);
         return null;
       }
-      if (pr.state === "MERGED" && pr.base === prBase) {
+      if (pr.state === "MERGED" && pr.base === at.base) {
         mergedAt = pr.mergedAt;
       } else {
         // An open PR has no merge time, so the order of the merges does not apply to it.
-        const chain = await landing(pr.base, pr.state === "MERGED" ? { url: prUrl, mergedAt: pr.mergedAt } : null);
+        const chain = await landing(pr.base, pr.state === "MERGED" ? { url: prUrl, mergedAt: pr.mergedAt } : null, at);
         if (pr.state === "OPEN") {
-          if (chain.landed) return await retarget(w, prUrl, name);
+          if (chain.landed) return await retarget(w, prUrl, at.base, name);
           return chain.line && `merged check ${name}: no retarget of ${prUrl}: ${chain.line}`;
         }
         if (!chain.landed) {
@@ -3008,9 +3010,7 @@ export function createRunner({
   // in another repo drops them, with no call to GitHub. The open watches are the job of endMergedWatch. For a done
   // watch with no known merge: a closed PR drops its checks, and a merge into the base of its repo, also through the
   // chain of a stacked PR, sets prMergedAt, so that the next release starts them. The watch stays done. An open PR
-  // gets nothing, and no retarget. The base of the target repo is prBase. A PR of another repo (the repo of Watch
-  // Tower, when the runner targets a product repo) merges into the default branch of its repo, and its chain is in
-  // its repo.
+  // gets nothing, and no retarget. The base and the repo of the chain come from baseOf.
   async function pollWaiting({ watchId, prUrl, doneAt, prMergedAt }: WaitingChecks): Promise<string | null> {
     if (!prUrl) return null;
     const name = `watch ${watchId}`;
@@ -3020,9 +3020,7 @@ export function createRunner({
     if (pr.state === "CLOSED") return drop(watchId, prUrl, "closed", name);
     if (pr.state !== "MERGED") return null;
     let mergedAt = pr.mergedAt;
-    const repo = prRepo(prUrl);
-    const at =
-      repos?.target && repo && repo !== repos.target ? { base: await github.defaultBranch({ cwd: worktrees.root, repo }), repo } : { base: prBase };
+    const at = await baseOf(prUrl);
     if (pr.base !== at.base) {
       const chain = await landing(pr.base, { url: prUrl, mergedAt: pr.mergedAt }, at);
       if (!chain.landed) return chain.line && `merged check ${name}: ${prUrl} merged into ${pr.base}, but its release checks wait: ${chain.line}`;
@@ -3042,19 +3040,29 @@ export function createRunner({
     return null;
   }
 
-  // Sets the base of an open stacked PR to prBase, after its base PR landed. The merge queue of queueMerges
-  // then applies. The line of a failure, else null: the next check tries again.
-  async function retarget(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
+  // The base that a PR merges into, and the repo of its chain of base PRs (ADR 0024).
+  // The base of the target repo is prBase, and gh reads the chain in worktrees.root. A PR of another repo (the repo
+  // of Watch Tower, when the runner targets a product repo) merges into the default branch of its repo, and its
+  // chain is in its repo. A runner that cannot read the target repo, or a URL that is not a GitHub PR, gets prBase.
+  async function baseOf(prUrl: string): Promise<{ base: string; repo?: string }> {
+    const repo = prRepo(prUrl);
+    if (!repos?.target || !repo || repo === repos.target) return { base: prBase };
+    return { base: await github.defaultBranch({ cwd: worktrees.root, repo }), repo };
+  }
+
+  // Sets the base of an open stacked PR to the base of its repo (baseOf), after its base PR landed. The merge queue
+  // of queueMerges then applies to a PR of the target repo. The line of a failure, else null: the next check tries again.
+  async function retarget(w: InProgressWatch, prUrl: string, base: string, name: string): Promise<string | null> {
     try {
-      await github.retargetPr({ cwd: worktrees.root, url: prUrl, base: prBase });
+      await github.retargetPr({ cwd: worktrees.root, url: prUrl, base });
     } catch (err) {
-      return `merged check ${name}: retarget of ${prUrl} to ${prBase} failed: ${err}`;
+      return `merged check ${name}: retarget of ${prUrl} to ${base} failed: ${err}`;
     }
     // The merge check kept "no open PR on prBase" for the commits of the branch and of prBase. The new base does
     // not change them, so the next merge check asks GitHub again.
     retargets++;
     if (w.issue) noOpenPr.delete(w.issue);
-    log(`merged check ${name}: the base PR of ${prUrl} landed, so the runner retargets it to ${prBase}`);
+    log(`merged check ${name}: the base PR of ${prUrl} landed, so the runner retargets it to ${base}`);
     return null;
   }
 
