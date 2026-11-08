@@ -66,8 +66,16 @@ describe("createPrFlow", () => {
     expect(client.inProgress.list).toHaveBeenCalledOnce();
   });
 
-  it("checks the merged PRs and then the waiting checks", async () => {
+  it("checks the merged PRs and the waiting checks", async () => {
     const { flow, client } = prFlowOf();
+    await flow.checkMergedPrs();
+    expect(client.inProgress.list).toHaveBeenCalledOnce();
+    expect(client.checks.waiting).toHaveBeenCalledOnce();
+  });
+
+  it("polls the waiting checks also after the merged check fails", async () => {
+    const { flow, client } = prFlowOf();
+    client.inProgress.list.mockRejectedValueOnce(new Error("down"));
     await flow.checkMergedPrs();
     expect(client.inProgress.list).toHaveBeenCalledOnce();
     expect(client.checks.waiting).toHaveBeenCalledOnce();
@@ -91,7 +99,7 @@ describe("createPrFlow", () => {
     const github = fakeGitHub();
     const fetched = deferred();
     github.fetch.mockImplementationOnce(() => fetched.promise);
-    const { flow, client, stop } = prFlowOf({ github });
+    const { flow, client, stop } = prFlowOf({ github, publishCwd: "/cli" });
     void flow.queueMerges();
     let done = false;
     const stopping = stop().then(() => (done = true));
@@ -99,7 +107,12 @@ describe("createPrFlow", () => {
     expect(done).toBe(false);
     fetched.resolve();
     await stopping;
-    await flow.checkMergedPrs();
+    // Only the merge queue in flight read the watches.
+    expect(client.inProgress.list).toHaveBeenCalledOnce();
+    await Promise.all([flow.queueMerges(), flow.checkMergedPrs(), flow.checkMergeVerdicts(), flow.checkPublishes()]);
+    expect(github.fetch).toHaveBeenCalledOnce();
+    expect(client.inProgress.list).toHaveBeenCalledOnce();
     expect(client.checks.waiting).not.toHaveBeenCalled();
+    expect(client.releases.unpublished).not.toHaveBeenCalled();
   });
 });

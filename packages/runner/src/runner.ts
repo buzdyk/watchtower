@@ -502,7 +502,7 @@ export function createRunner({
   const diskJob = disk && createDiskJob({ client, port: disk, diskReportMs, now, log });
   // The sweep and the report of the stacks.
   const stacksJob = createStacksJob({ stacks, stackSweepMs, stacksReport, stackReportMs, now, log });
-  // The merge queue, the merged PRs, the waiting checks, the leftover extractions, the merge check and the publish check.
+  // The PR flow (pr-flow.ts).
   const prFlow = createPrFlow({
     client,
     github,
@@ -2435,12 +2435,13 @@ export function createRunner({
   async function stop(): Promise<void> {
     runnerStopped = true;
     for (const controller of controllers) controller.abort();
-    // Job.stop aborts at once, before the ports stop their commands.
+    // Each stop() aborts its jobs at once, before it stops the commands of its ports.
     const jobs = [syncing, checkoutJob, prFlow, diskJob, stacksJob].map((j) => j?.stop());
     // A SIGTERM runs stop() two times. The acks start at the first stop only, so that a failed ack is sent
     // and logged once.
     stopAcks ??= ackAtStop();
     await Promise.all([idle(), ...jobs, stopAcks]);
+    // The deadline stays until here: stop() can wait for a first turn, and the lapse must still abort it.
     leasing.clearDeadline();
   }
 

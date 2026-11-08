@@ -15,7 +15,7 @@ export function createSyncJob({
   client: Client;
   linear: LinearPort;
   syncMs: number;
-  // Without it (no JEV_API_TOKEN), sightings and extractions get no hint.
+  // Without it, sightings and extractions get no hint.
   hints: { hint(signal: AbortSignal): Promise<void> } | undefined;
   hintMs: number;
   log: (message: string) => void;
