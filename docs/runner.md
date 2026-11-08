@@ -19,7 +19,9 @@ The runner of make runs detached from the terminal, so a closed terminal does no
 
 The runner has at most `max_runs` agent turns at a time. A claimed run takes a slot from its claim to its end. A resume turn takes a slot from the start of the resume to its end, also the resume of an interrupted run after a restart. A publish, a send of replies and a filing start no agent turn and take no slot.
 
-Each tick polls the wakeups before it claims. The poll resumes the runner-restarted and usage-limit wakeups first, then the other wakeups, up to the limit. The claim takes only the slots that stay free. A wakeup with no free slot stays pending, the runner logs it once, and a later poll tries it again. The poll that leaves a wakeup for lack of a slot resumes no later wakeup of the same run, so the restart wakeup of a run stays first. When a slot frees, `serve` starts a tick at once.
+Each tick polls the wakeups before it claims. The poll resumes the runner-restarted and usage-limit wakeups first, then the other wakeups, up to the limit. The claim takes only the slots that stay free. A wakeup with no free slot stays pending, the runner logs it once, and a later poll tries it again.
+
+A slot can free while the poll or the claim waits for the api. When the poll leaves a wakeup for lack of a slot, it resumes no later wakeup in that poll, and the claim after it claims no run. The next poll gives the free slot to the wakeup that waits. Thus the restart and usage-limit wakeups stay first, and a queued run waits for the wakeups. When a slot frees, `serve` starts a tick at once.
 
 The limit comes from, in this order:
 
