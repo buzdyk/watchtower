@@ -3039,6 +3039,20 @@ describe("mark a watch done", () => {
     expect(client.watches.done).not.toHaveBeenCalled();
   });
 
+  it("enables the button while the open question is of a stopped run: its answer resumes no run", async ({ signal }) => {
+    const user = setupUser(signal);
+    const stoppedAt = "2026-10-20T10:00:00.000Z";
+    const { v } = page({
+      getWatch: async () => withRuns(run({ status: "failed", error: "Stopped by the user.", stoppedAt })),
+      ofRun: async () => [question()],
+    });
+    // The open question shows on the page, and stays open.
+    await v.findByRole("article", { name: "Which store holds agent messages?" });
+    await openActions(user, v);
+    await waitFor(() => expect(markDone(v)).toBeEnabled());
+    expect(markDone(v)).not.toHaveAccessibleDescription();
+  });
+
   it("loads the watch after the user answers, so Mark done waits for the run to read the answer", async ({ signal }) => {
     const user = setupUser(signal);
     // Each load after the answer has the answer that waits.

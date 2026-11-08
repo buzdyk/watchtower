@@ -281,8 +281,12 @@ function WatchChat({ watchId }: { watchId: string }) {
     });
     document.getElementById(`${id}-question-${questionId}`)?.focus();
   };
+  // The open question that Mark done waits for. The open question of a stopped run does not hold Mark done: its
+  // answer resumes no run (doneBlocker in the api).
+  const stopped = new Set(state.data?.watch.runs.filter((r) => r.stoppedAt).map((r) => r.id));
   const openQuestion =
-    state.data?.entries.find((e) => e.kind === "question" && e.question.status === "open") ?? null;
+    state.data?.entries.find((e) => e.kind === "question" && e.question.status === "open" && !stopped.has(e.question.runId)) ??
+    null;
   // Left and right arrows move between the tabs, and wrap at the ends.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;

@@ -350,4 +350,14 @@ describe("a stopped run", () => {
     const { client, run } = await stopped();
     expect((await client.watches.done(run.watchId)).doneAt).not.toBeNull();
   });
+
+  it("does not block Mark done with its open question, and still takes an answer to it", async () => {
+    const t = await setup();
+    const run = await runIn(t.client, "waiting");
+    const q = await t.client.questions.create(questionInput(run.id));
+    await t.client.runs.stop(run.id);
+    expect((await t.client.watches.done(run.watchId)).doneAt).not.toBeNull();
+    expect(await t.client.questions.list({ runId: run.id, status: "open" })).toEqual([expect.objectContaining({ id: q.id })]);
+    expect((await t.call("POST", `/questions/${q.id}/answer`, { optionKey: "a" })).status).toBe(200);
+  });
 });
