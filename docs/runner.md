@@ -13,7 +13,27 @@ pnpm dev:runner run WT-12 --prompt "..."  # start a watch with a scoping run; th
 
 ## Detach and pid
 
-The runner of make runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the runs that are running. The command prints them. It claims at most `MAX_RUNS` runs at a time, 5 by default. For a worktree and a run of the runner, see [worktrees.md](worktrees.md).
+The runner of make runs detached from the terminal, so a closed terminal does not stop it. Its pid is in `.data/runner.pid`, and a re-run stops the old runner before it starts a new one. A restart stops the runs that are running. The command prints them. For the limit of the agent turns at a time, see [The limit of the turns](#the-limit-of-the-turns). For a worktree and a run of the runner, see [worktrees.md](worktrees.md).
+
+## The limit of the turns
+
+The runner has at most `max_runs` agent turns at a time. A claimed run takes a slot from its claim to its end. A resume turn takes a slot from the start of the resume to its end, also the resume of an interrupted run after a restart. A publish, a send of replies and a filing start no agent turn and take no slot.
+
+Each tick polls the wakeups before it claims. The poll resumes the runner-restarted and usage-limit wakeups first, then the other wakeups, up to the limit. The claim takes only the slots that stay free. A wakeup with no free slot stays pending, the runner logs it once, and a later poll tries it again.
+
+A slot can free while the poll or the claim waits for the api. When the poll leaves a wakeup for lack of a slot, it resumes no later wakeup in that poll, and the claim after it claims no run. The next poll gives the free slot to the wakeup that waits. Thus the restart and usage-limit wakeups stay first, and a queued run waits for the wakeups. When a claimed run ends, or a resume turn ends with no error, and a wakeup waits for a slot, `serve` starts a tick at once.
+
+A resume can end with no turn or with an error and leave its wakeup pending: the runner cannot read the run, the resume fails, or the run is blocked and the stream of the changes is down. A retry of a blocked wakeup that ends with no turn for another cause also gets this skip. Such an end starts no tick. The next poll skips the wakeup, and so does each poll less than 30 s after the end: the time of the fallback poll of `serve`. Thus the later wakeups and the claim get the slot. A poll that skips a wakeup also skips the later wakeups of its run, so a restart or usage-limit wakeup stays first.
+
+A resume that ends at the block of its wakeup, with a live stream, gets no skip. The wakeup waits for a change of the runs, as that change can end the block. Each heartbeat of a running run is a change of the runs. The end of the resume of the blocked wakeup starts a tick at once. In that tick the wakeup waits for the next change, and the later wakeups and the claim get the slot that the resume held.
+
+The limit comes from, in this order:
+
+- `MAX_RUNS=N` on the command line of make or in the env of make, which passes `--max-runs N` to `serve`.
+- `max_runs: N` in `watchtower.yaml`. `make runner` with no `MAX_RUNS` passes no flag, so the file keeps the limit across restarts. The runner action of the Ops page runs `make runner` in the env of the supervisor: a `MAX_RUNS` in that env passes the flag at each restart.
+- The default, 5.
+
+A `max_runs` that is not a whole number of 1 or more stops the start: `watchtower.yaml: max_runs must be a whole number of 1 or more.` The start log has one line `max_runs: N (<source>)`.
 
 ## The stop
 
@@ -175,6 +195,7 @@ With either setting, a queued dev run is held while an open blocker in its team 
 | `handoff_after_dev` | `auto`, or `manual`: the user starts the handoff run from the watch page | `auto` |
 | `dev_after_scoping` | `auto`: the publish of a scoping run queues the dev runs ([ADR 0020](adrs/0020-the-publish-queues-the-dev-runs.md)), or `manual`: the user starts each dev run | `manual` |
 | `auto_merge` | `never`, or `rules`: the runner merges a PR when the merge rule gives `merge` ([ADR 0021](adrs/0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)). With either value, the merge check stores the verdict on the watch. | `never` |
+| `max_runs` | the most agent turns of the runner at a time: the claimed runs and the resume turns. A whole number of 1 or more. The `--max-runs` flag of `serve` goes over it: see [The limit of the turns](#the-limit-of-the-turns). | `5` |
 | `merge_hold_paths` | the globs of the paths that hold a PR from a merge by the runner. A glob is a path from the root of `WATCHTOWER_REPO`, with `**`, `*` and `?` only. A list in the file replaces the default list. The defaults are paths of the watchtower repo: for another `WATCHTOWER_REPO`, set `merge_hold_paths`. | `docs/adrs/**`, `.github/**`, `.devcontainer/**`, `watchtower.yaml`, `packages/api/migrations/**`, `packages/contract/src/merge.ts`, `packages/runner/src/gate.ts`, `packages/runner/src/config.ts`, `packages/runner/src/merge-check.ts`, `packages/runner/src/publish-check.ts`, `packages/runner/src/test-tools.ts`, `packages/runner/src/pr-url.ts`, `packages/runner/src/search.ts` |
 
 With no file, each key has its default.

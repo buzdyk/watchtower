@@ -41,6 +41,17 @@ import {
 // A claimed scoping run, and how the runner starts its agent.
 const claimed = run({ kind: "scoping" });
 const start = { kind: "scoping" as const, prompt: "Scope it.", cwd: "/repo", branch: null, worktree: null };
+// The default pollMs of createRunner.
+const POLL_MS = 5_000;
+
+// A poll skips a wakeup whose resume started no turn or threw: the next poll, and each poll less than pollMs after
+// the end of the resume. Runs the poll that skips the wakeup, then moves the clock of the runner by pollMs, so that
+// the next poll tries the wakeup again.
+async function skipPoll(runner: { poll(): Promise<void>; idle(): Promise<void> }, pass: () => void): Promise<void> {
+  await runner.poll();
+  await runner.idle();
+  pass();
+}
 
 // A run that the API gives back on a resume. By default it waits for the answer to its question.
 const stored = (over: Parameters<typeof run>[0] = {}) =>
@@ -1402,7 +1413,7 @@ describe("wakeups", () => {
   // The change to running is the lock of the turn: a run that the runner reads as running gets the change
   // too, and its 409 starts no turn.
   it("starts no turn for a chat reply on a running run, and keeps the wakeup pending", async () => {
-    const { fake, runner, calls, logs } = setup(async function* () {
+    const { fake, runner, calls, logs, clock } = setup(async function* () {
       yield result();
     });
     fake.runs.get.mockResolvedValue(stored({ status: "running" }));
@@ -1413,10 +1424,11 @@ describe("wakeups", () => {
     fake.runs.update.mockRejectedValue(new ApiRequestError(409, { error: RUN_IS_RUNNING }));
     fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
     fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
-    // Three polls: each 409 sets the block again, and the block keeps the note mark.
+    // Three tries, each after a skipped poll: each 409 sets the block again, and the block keeps the note mark.
     for (let i = 0; i < 3; i++) {
       await runner.poll();
       await runner.idle();
+      await skipPoll(runner, () => (clock.now += POLL_MS));
     }
     expect(calls).toHaveLength(0);
     expect(fake.runs.update.mock.calls).toEqual([
@@ -1432,9 +1444,9 @@ describe("wakeups", () => {
     ]);
   });
 
-  // A note whose post fails is not marked, so the next poll posts it.
-  it("posts the note of a blocked chat reply on the next poll when its post fails", async () => {
-    const { fake, runner, calls, logs } = setup(async function* () {
+  // A note whose post fails is not marked, so the poll after the skip posts it.
+  it("posts the note of a blocked chat reply on the poll after the skip when its post fails", async () => {
+    const { fake, runner, calls, logs, clock } = setup(async function* () {
       yield result();
     });
     fake.runs.get.mockResolvedValue(stored({ status: "running" }));
@@ -1446,6 +1458,7 @@ describe("wakeups", () => {
     for (let i = 0; i < 3; i++) {
       await runner.poll();
       await runner.idle();
+      await skipPoll(runner, () => (clock.now += POLL_MS));
     }
     expect(calls).toHaveLength(0);
     expect(fake.runs.update).toHaveBeenCalledTimes(3);
@@ -1531,7 +1544,7 @@ describe("wakeups", () => {
   });
 
   it("keeps a chat-reply wakeup pending while another run of the issue is active", async () => {
-    const { fake, runner, calls, logs } = setup(async function* () {
+    const { fake, runner, calls, logs, clock } = setup(async function* () {
       yield result();
     });
     fake.runs.get.mockResolvedValue(stored({ status: "done" }));
@@ -1541,6 +1554,7 @@ describe("wakeups", () => {
     fake.wakeups.pending.mockResolvedValue([wakeup({ reason: "chat-reply", refId: "m1" })]);
     await runner.poll();
     await runner.idle();
+    await skipPoll(runner, () => (clock.now += POLL_MS));
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
@@ -1550,7 +1564,8 @@ describe("wakeups", () => {
       ["run1", { text: `Your message waits: ${conflict.message}. The agent gets it when the other run ends.` }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
 
-    // The other run ended: the next poll resumes the run with the message.
+    // The other run ended: the poll after the skip resumes the run with the message.
+    await skipPoll(runner, () => (clock.now += POLL_MS));
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(1);
@@ -1596,7 +1611,7 @@ describe("wakeups", () => {
   // The poll reads the running runs for the heartbeat check. While the run that blocks the wakeup is in them,
   // each change to running gets a 409, so the poll makes no call for the wakeup.
   it("skips a blocked wakeup with no call while the running run that blocks it is still running", async () => {
-    const { fake, runner, calls } = setup(async function* () {
+    const { fake, runner, calls, clock } = setup(async function* () {
       yield result();
     });
     const other = run({ id: "run2", status: "running", lastHeartbeatAt: claimed.createdAt });
@@ -1617,8 +1632,9 @@ describe("wakeups", () => {
       expect(mock).not.toHaveBeenCalled();
     }
 
-    // The other run stopped running: the next poll resumes the run.
+    // The other run stopped running: the poll after the skip resumes the run.
     fake.runs.list.mockResolvedValue([]);
+    await skipPoll(runner, () => (clock.now += POLL_MS));
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(1);
@@ -1626,7 +1642,7 @@ describe("wakeups", () => {
   });
 
   it("keeps the wakeup of an answer pending when another run is active, and logs it once", async () => {
-    const { fake, runner, calls, logs } = setup(async function* () {
+    const { fake, runner, calls, logs, clock } = setup(async function* () {
       yield result();
     });
     fake.runs.get.mockResolvedValue(stored({ status: "waiting" }));
@@ -1635,6 +1651,7 @@ describe("wakeups", () => {
     fake.wakeups.pending.mockResolvedValue([wakeup()]);
     await runner.poll();
     await runner.idle();
+    await skipPoll(runner, () => (clock.now += POLL_MS));
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(0);
@@ -1644,7 +1661,8 @@ describe("wakeups", () => {
       ["run1", { text: `Your answer waits: ${conflict.message}. The agent gets it when the other run ends.` }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
 
-    // The other run ended: the next poll resumes the run.
+    // The other run ended: the poll after the skip resumes the run.
+    await skipPoll(runner, () => (clock.now += POLL_MS));
     await runner.poll();
     await runner.idle();
     expect(calls).toHaveLength(1);
@@ -1687,7 +1705,7 @@ describe("wakeups", () => {
 
   // A turn takes each pending answer of the run, so the answers get the 409 together, and one note.
   it("posts one note for a batch of blocked answers", async () => {
-    const { fake, runner, calls, logs } = setup(async function* () {
+    const { fake, runner, calls, logs, clock } = setup(async function* () {
       yield result();
     });
     fake.runs.get.mockResolvedValue(stored({ status: "running" }));
@@ -1706,6 +1724,7 @@ describe("wakeups", () => {
     ]);
 
     // A later poll gets the 409 again, and posts no note.
+    await skipPoll(runner, () => (clock.now += POLL_MS));
     await runner.poll();
     await runner.idle();
     expect(fake.runs.update.mock.calls.length).toBeGreaterThan(1);
@@ -1743,7 +1762,7 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
   });
 
-  it("keeps the chat-reply wakeup when the run cannot run again, so the next poll tries again", async () => {
+  it("keeps the chat-reply wakeup when the run cannot run again, so a later poll tries again", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield result();
     });
@@ -2208,11 +2227,16 @@ describe("a resume on a closed issue", () => {
     );
 
     it.each(["chat-reply", ...answerReasons])("keeps a %s wakeup with no turn and no ack when the read of Linear fails", async (reason) => {
-      const { fake, runner, calls, linear, logs } = resumeSetup(kind, reason, closed[0]!);
+      const { fake, runner, calls, linear, logs, clock } = resumeSetup(kind, reason, closed[0]!);
       linear.getIssue.mockRejectedValue(new Error("Linear is down"));
-      // Two polls whose read fails log one line for the wakeup.
+      const again = () => fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: reason as never, refId: refOf(reason) })]);
+      // Two tries whose read fails, with a skipped poll between them, log one line for the wakeup.
       for (let i = 0; i < 2; i++) {
-        if (i > 0) fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: reason as never, refId: refOf(reason) })]);
+        if (i > 0) {
+          again();
+          await skipPoll(runner, () => (clock.now += POLL_MS));
+          again();
+        }
         await runner.poll();
         await runner.idle();
       }
@@ -2221,9 +2245,11 @@ describe("a resume on a closed issue", () => {
       expect(fake.runs.update).not.toHaveBeenCalled();
       expect(fake.wakeups.ack).not.toHaveBeenCalled();
       expect(logs.filter((l) => l.includes("resume run1: read WT-12 in Linear: Linear is down."))).toHaveLength(1);
-      // A later poll tries the wakeup again, and Linear answers.
+      // The poll after the skip tries the wakeup again, and Linear answers.
       linear.getIssue.mockResolvedValue(issue(open));
-      fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: reason as never, refId: refOf(reason) })]);
+      again();
+      await skipPoll(runner, () => (clock.now += POLL_MS));
+      again();
       await runner.poll();
       await runner.idle();
       expect(calls).toHaveLength(1);
@@ -2231,7 +2257,7 @@ describe("a resume on a closed issue", () => {
 
     // A read that succeeds ends the log mark of the wakeup, and so does a poll that has no such wakeup.
     it("logs a failed read of the issue again after a read that succeeds", async () => {
-      const { fake, runner, calls, linear, logs } = resumeSetup(kind, "chat-reply", open);
+      const { fake, runner, calls, linear, logs, clock } = resumeSetup(kind, "chat-reply", open);
       const read = (l: string) => l.includes("resume run1: read WT-12 in Linear: Linear is down.");
       const poll = async (pending: ReturnType<typeof wakeup>[]) => {
         fake.wakeups.pending.mockResolvedValueOnce(pending);
@@ -2248,9 +2274,16 @@ describe("a resume on a closed issue", () => {
       await runner.poll();
       await runner.idle();
       expect(logs.filter(read)).toHaveLength(1);
+      // Each try starts no turn, so the poll after it skips the wakeup.
+      const skipped = () => {
+        fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+        return skipPoll(runner, () => (clock.now += POLL_MS));
+      };
+      await skipped();
       await poll([wakeup({ reason: "chat-reply", refId: "m1" })]);
       expect(fake.runs.update).toHaveBeenCalledTimes(1);
       expect(logs.filter(read)).toHaveLength(1);
+      await skipped();
       await poll([wakeup({ reason: "chat-reply", refId: "m1" })]);
       expect(logs.filter(read)).toHaveLength(2);
       // The wakeup is not pending for one poll, then comes back.
@@ -2947,8 +2980,8 @@ describe("restarts", () => {
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "No Agent SDK session to resume." });
   });
 
-  it("keeps the wakeup of a run with no SDK session ID when the update fails, so the next poll fails the run", async () => {
-    const { fake, runner, logs } = setup(async function* () {
+  it("keeps the wakeup of a run with no SDK session ID when the update fails, so the poll after the skip fails the run", async () => {
+    const { fake, runner, logs, clock } = setup(async function* () {
       yield result();
     });
     fake.runs.get.mockResolvedValue(stored({ status: "interrupted", sdkSessionId: null }));
@@ -2958,6 +2991,7 @@ describe("restarts", () => {
     await runner.idle();
     await vi.waitFor(() => expect(logs).toEqual(["resume run1: Error: API down"]));
     expect(fake.wakeups.ack).not.toHaveBeenCalled();
+    await skipPoll(runner, () => (clock.now += POLL_MS));
     await runner.poll();
     await runner.idle();
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "No Agent SDK session to resume." });
@@ -3365,6 +3399,8 @@ describe("restarts", () => {
     const q = fakeQuery(script);
     const logs: string[] = [];
     const lease = over.lease ?? { runner: randomUUID(), pid: 4243 };
+    // The time that nextPoll adds to the clock of the runner.
+    let shift = 0;
     const r = createRunner({
       lease,
       client,
@@ -3374,9 +3410,14 @@ describe("restarts", () => {
       github: fakeGitHub(),
       worktrees: fakeWorktrees(),
       log: (line) => logs.push(line),
+      now: () => Date.now() + shift,
       ...over,
     });
-    return { runner: r, calls: q.calls, logs, id: lease.runner };
+    const nextPoll = () =>
+      skipPoll(r, () => {
+        shift += POLL_MS;
+      });
+    return { runner: r, calls: q.calls, logs, id: lease.runner, nextPoll };
   }
 
   // The API is the lock of a turn, so it holds across runner processes.
@@ -3609,6 +3650,7 @@ describe("restarts", () => {
       for (let i = 0; i < 2; i++) {
         await a.runner.poll();
         await a.runner.idle();
+        await a.nextPoll();
       }
       expect(a.calls).toHaveLength(1);
       expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /waits/.test(m.text))).toEqual([]);
@@ -3654,8 +3696,8 @@ describe("restarts", () => {
       expect(b.logs).toEqual([`question-answered q1: ${WAKEUP_NOT_PENDING}. Run run1 does not resume for it.`]);
     });
 
-    // The change to running commits, and its response is lost. The retry of the next poll carries the same
-    // wakeup: the API gives the run as it is, and the turn starts. Without the retry case, the retry gets 409,
+    // The change to running commits, and its response is lost. The retry of the poll after the skip carries the
+    // same wakeup: the API gives the run as it is, and the turn starts. Without the retry case, the retry gets 409,
     // no turn starts, and the heartbeat check interrupts the run.
     it("starts the turn on a retry of a change to running whose response was lost", async () => {
       const { fake, client, pending, run: current } = store(stored({ status: "waiting" }), [wakeup()]);
@@ -3674,6 +3716,7 @@ describe("restarts", () => {
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
       expect(current().status).toBe("running");
+      await a.nextPoll();
       await a.runner.poll();
       await a.runner.idle();
       expect(a.calls).toHaveLength(1);
@@ -3684,8 +3727,9 @@ describe("restarts", () => {
       expect(current().status).toBe("done");
     });
 
-    // The first change to running applies and its response is lost. The next poll reads the run as running.
-    // The retry uses the read of the first try: a lost response does not change the turn or how the run ends.
+    // The first change to running applies and its response is lost. The poll after the skip reads the run as
+    // running. The retry uses the read of the first try: a lost response does not change the turn or how the run
+    // ends.
     function loseFirstResponse(fake: ReturnType<typeof fakeClient>["fake"]) {
       const apply = fake.runs.update.getMockImplementation()!;
       fake.runs.update.mockImplementationOnce(async (id, input) => {
@@ -3711,6 +3755,7 @@ describe("restarts", () => {
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
       expect(current().status).toBe("running");
+      await a.nextPoll();
       await a.runner.poll();
       await a.runner.idle();
       expect(a.calls).toHaveLength(1);
@@ -3730,6 +3775,7 @@ describe("restarts", () => {
       await a.runner.poll();
       await a.runner.idle();
       expect(current().status).toBe("running");
+      await a.nextPoll();
       await a.runner.poll();
       await a.runner.idle();
       expect(a.calls).toHaveLength(1);
@@ -3746,6 +3792,7 @@ describe("restarts", () => {
       await a.runner.poll();
       await a.runner.idle();
       expect(current()).toMatchObject({ status: "running", error: null });
+      await a.nextPoll();
       await a.runner.poll();
       await a.runner.idle();
       expect(a.calls).toHaveLength(1);
@@ -3768,6 +3815,7 @@ describe("restarts", () => {
       await a.runner.poll();
       await a.runner.idle();
       expect(current().status).toBe("running");
+      await a.nextPoll();
       await a.runner.poll();
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
@@ -3777,8 +3825,8 @@ describe("restarts", () => {
       expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent/.test(m.text))).toHaveLength(1);
     });
 
-    // The put back fails once. The next poll still has the read of the first try, and puts the run back.
-    it("puts the run back on the next poll when the put back after a lost response fails", async () => {
+    // The put back fails once. The poll after the skip still has the read of the first try, and puts the run back.
+    it("puts the run back on the poll after the skip when the put back after a lost response fails", async () => {
       const { fake, client, pending, run: current } = store(stored({ status: "done", error: null }), [
         wakeup({ reason: "chat-reply", refId: "m1" }),
       ]);
@@ -3791,11 +3839,13 @@ describe("restarts", () => {
       const a = runner(client, oneResult, { linear });
 
       for (let i = 0; i < 2; i++) {
+        if (i > 0) await a.nextPoll();
         await a.runner.poll();
         await a.runner.idle();
       }
       expect(current().status).toBe("running");
       expect(fake.wakeups.ack).not.toHaveBeenCalled();
+      await a.nextPoll();
       await a.runner.poll();
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);
@@ -3821,6 +3871,7 @@ describe("restarts", () => {
       await client.wakeups.ack("wr");
       expect(pending.map((w) => w.id)).toEqual(["w1"]);
 
+      await a.nextPoll();
       await a.runner.poll();
       await a.runner.idle();
       expect(a.calls).toHaveLength(0);

@@ -102,7 +102,7 @@ export type RunnerDeps = {
   // The token stays in the runner process. An agent gets neither the token nor the remote server.
   linearToken?: string;
   linearMcp?: typeof createLinearMcp;
-  // The most runs in progress at a time.
+  // The most agent turns at a time: the claimed runs and the resume turns of the poll.
   maxRuns?: number;
   // The repo of Watch Tower and the target repo (ADR 0024). A run gets record_check only when the two are the same
   // repo, and the merged-PR poll drops the waiting checks of a PR in another repo than Watch Tower. Without it, each
@@ -403,7 +403,7 @@ export function createRunner({
   env = process.env,
   linearToken,
   linearMcp = createLinearMcp,
-  maxRuns = 8,
+  maxRuns = DEFAULT_CONFIG.maxRuns,
   repos,
   toolset = createToolset,
   webSearch,
@@ -513,6 +513,26 @@ export function createRunner({
   const createdDocuments = new Map<string, Set<string>>();
   // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
   const claimedIds = new Set<string>();
+  // Run IDs of the resume turns of the poll, from the start of resume() to its end. A resume turn takes a slot of
+  // maxRuns, as a claimed run in working does. A publish, a send of replies and a filing start no agent turn and
+  // take no slot.
+  const resuming = new Set<string>();
+  // IDs of the pending wakeups that wait for a free slot. The runner logged them.
+  const slotWaits = new Set<string>();
+  // Run IDs of the resumes that changed the run to running, so that the turn of the agent started. The end of the
+  // resume reads and clears the entry.
+  const turnStarted = new Set<string>();
+  // From the ID of a wakeup whose resume started no turn or threw, to the end time of that resume. at: the end
+  // time. skipped: a poll skipped the wakeup. See resumeEnded.
+  const resumeSkips = new Map<string, { at: number; skipped: boolean }>();
+  // IDs of the wakeups whose resume ended at the 409 that blocked them. The end of the resume reads and clears the
+  // entry. An entry in blocked from an earlier resume does not count: see resumeEnded.
+  const blockEnds = new Set<string>();
+  // True when the last poll left a wakeup of an agent turn for lack of a slot. The claim then claims no run, so
+  // that a slot that frees goes to that wakeup at the next poll. Each poll sets it again.
+  let slotWaiting = false;
+  // Starts a tick of serve at once. serve sets it.
+  let wakeServe: () => void = () => {};
   // Set when the runner stops claiming: a claimed run has no readable ID, the claim body cannot be read, or the
   // api has another contract version. The runner claims again after a wait. delay: the wait of this stop. A
   // readable run or no run clears it. The same version on GET /health also clears a version stop.
@@ -845,7 +865,8 @@ export function createRunner({
       claimStop = null;
       await reportClaim();
     }
-    while (working.size < maxRuns && !leaseLapsed && !leaseLost) {
+    // The awaits above can free a slot. A wakeup that waits for a slot gets it before a queued run.
+    while (slotsInUse() < maxRuns && !slotWaiting && !leaseLapsed && !leaseLost) {
       let r: Run | null;
       try {
         r = await client.runs.claim({ runner: lease.runner });
@@ -883,6 +904,7 @@ export function createRunner({
           stopBeats();
           working.delete(key);
           claimedIds.delete(r.id);
+          slotFreed();
         });
       working.set(key, task);
     }
@@ -914,6 +936,11 @@ export function createRunner({
         holdLine(r.id, `the hold check failed: ${masked(message(err), env)}`);
       }
     }
+  }
+
+  // The slots of maxRuns in use: the claimed runs and the resume turns.
+  function slotsInUse(): number {
+    return working.size + resuming.size;
   }
 
   function holdLine(runId: string, line: string): void {
@@ -1471,6 +1498,7 @@ export function createRunner({
         if (block) continue;
         log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} resumes when ${until}.`);
       }
+      blockEnds.add(wakeup.id);
       if (what !== null && !raced && unnoted) {
         const text = `${what}: ${err.message}. The agent gets ${many && what === answers ? "them" : "it"} when ${until}.`;
         if (await postNote(r.id, text)) {
@@ -1483,6 +1511,7 @@ export function createRunner({
       return "done";
     }
     for (const w of wakeups) blocked.delete(w.id);
+    turnStarted.add(r.id);
     // The change to running set the heartbeat. The beats start now, not at the turn: the Linear calls below
     // and the PR check of the turn have no time limit, and the heartbeat check of another runner must not
     // find the run stale. The turn stops the beats at its end. The stop below is for an error before that.
@@ -2455,6 +2484,8 @@ export function createRunner({
   // and then starts no resume, publish, send of replies, filing, ack or interrupt.
   async function poll(signal?: AbortSignal): Promise<void> {
     const stopped = () => runnerStopped || signal?.aborted === true;
+    // A poll that fails before its wakeups clears the gate, so the claim goes on.
+    slotWaiting = false;
     // Before the wakeups: a pending answer to a run that is running with no turn starts a resume on each
     // poll, and the check skips a run that a resume holds. The interrupt then makes a runner-restarted
     // wakeup that this poll reads, and that goes first.
@@ -2474,6 +2505,8 @@ export function createRunner({
     for (const id of answersWait) if (!ids.has(id)) answersWait.delete(id);
     for (const id of delivered.keys()) if (!ids.has(id)) delivered.delete(id);
     for (const id of readBefore.keys()) if (!ids.has(id)) readBefore.delete(id);
+    for (const id of slotWaits) if (!ids.has(id)) slotWaits.delete(id);
+    for (const id of resumeSkips.keys()) if (!ids.has(id)) resumeSkips.delete(id);
     for (const id of issueUnread) if (!ids.has(id)) issueUnread.delete(id);
     // A runner-restarted or usage-limit wakeup goes before the other wakeups of its run. Its turn completes the
     // turn that the stop or the limit cut, and a later wakeup then resumes the run. Else a chat turn ends the
@@ -2483,6 +2516,12 @@ export function createRunner({
     // they go on.
     const paused = usagePaused();
     const held = pending.some((w) => !NO_TURN.has(w.reason)) && ((await diskHeld()) || paused);
+    // True after this poll left a wakeup for lack of a slot. The poll then starts no later resume: a slot can free
+    // during an await of the poll, and a later wakeup must not take it before the wakeup that waits.
+    let waiting = false;
+    // The runs of the wakeups that this poll skipped for a resume that started no turn or threw. The poll resumes no
+    // later wakeup of such a run, so a restart wakeup stays first.
+    const skippedRuns = new Set<string>();
     for (const wakeup of [...pending.filter(restarted), ...pending.filter((w) => !restarted(w))]) {
       // An ack or a check of an earlier wakeup awaits. The stop can come in that time.
       if (stopped()) return;
@@ -2516,11 +2555,68 @@ export function createRunner({
       }
       if (held || active.has(wakeup.runId)) continue;
       if (stillBlocked(wakeup.id, running)) continue;
+      if (skippedRuns.has(wakeup.runId)) continue;
+      const skip = resumeSkips.get(wakeup.id);
+      if (skip && (!skip.skipped || now() - skip.at < pollMs)) {
+        skip.skipped = true;
+        skippedRuns.add(wakeup.runId);
+        continue;
+      }
       // The check awaits. Another caller of poll can start the run in that time.
       if (wakeup.reason === "question-answered" && ((await asking(wakeup)) || active.has(wakeup.runId))) continue;
       if (stopped()) return;
-      exclusive(wakeup.runId, () => resume(wakeup)).catch((err) => log(`resume ${wakeup.runId}: ${err}`));
+      // No free slot, or an earlier wakeup waits for one: the wakeup stays pending, and a later poll tries it again.
+      // The order of the wakeups thus holds, and a restart wakeup goes first. The poll runs before the claim, and
+      // slotWaiting stops the claim, so the resumes take the free slots first.
+      if (waiting || slotsInUse() >= maxRuns) {
+        waiting = true;
+        slotWaiting = true;
+        if (!slotWaits.has(wakeup.id)) {
+          slotWaits.add(wakeup.id);
+          log(`${wakeup.reason} ${wakeup.refId}: run ${wakeup.runId} waits for a free slot: max_runs is ${maxRuns}.`);
+        }
+        continue;
+      }
+      slotWaits.delete(wakeup.id);
+      const runId = wakeup.runId;
+      resumeSkips.delete(wakeup.id);
+      resuming.add(runId);
+      let threw = false;
+      exclusive(runId, () => resume(wakeup))
+        .catch((err) => {
+          threw = true;
+          log(`resume ${runId}: ${err}`);
+        })
+        .finally(() => {
+          resuming.delete(runId);
+          resumeEnded(wakeup, threw);
+        });
     }
+  }
+
+  // A resume that started a turn frees a slot. A resume that started no turn or threw gets a skip: the poll skips its
+  // wakeup in the next poll and in each poll less than pollMs after the end, so the free slot goes to the later wakeups
+  // and the claim. A resume that ended at its own 409, with a count of the stream, gets no skip, as a change of the runs
+  // can end the block. It wakes serve: stillBlocked skips it, and the slot goes on. A retry that ends with no turn for
+  // another cause gets the skip, also when blocked has the entry of an earlier resume.
+  function resumeEnded(wakeup: Wakeup, threw: boolean): void {
+    const started = turnStarted.delete(wakeup.runId);
+    const blockEnd = blockEnds.delete(wakeup.id);
+    if (started && !threw) {
+      slotFreed();
+      return;
+    }
+    if (!threw && blockEnd && (blocked.get(wakeup.id)?.seen ?? null) !== null) {
+      wakeServe();
+      return;
+    }
+    resumeSkips.set(wakeup.id, { at: now(), skipped: false });
+  }
+
+  // Called when a claimed run or a resume turn frees its slot. It starts a tick at once when a wakeup waits for a
+  // slot, so that the wakeup does not wait for pollMs.
+  function slotFreed(): void {
+    if (slotWaiting) wakeServe();
   }
 
   // A crash leaves a run running with no agent at work. When no process of this runner runs it and its
@@ -3323,6 +3419,10 @@ export function createRunner({
     let changed = true;
     // The end of the last work. -Infinity: the work is due.
     let workedAt = -Infinity;
+    wakeServe = () => {
+      changed = true;
+      waker.wake();
+    };
     const streaming = changes
       ? changes((event) => {
           // A ready can follow missed changes, so it counts as a change of the runs. After a lost, the count does
