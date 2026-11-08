@@ -1412,9 +1412,10 @@ export function createRunner({
       const cwd = worktree ?? worktrees.root;
       // The directory of the turn, for the command on the run card that resumes the session in a terminal.
       if (r.cwd !== cwd) await client.runs.update(r.id, { cwd });
-      // The agent has no GitHub token (ADR 0012), so the runner fetches origin before each resume of an implementation
-      // run. The first turn gets fresh refs from the fetch of ensureWorktree.
-      if (r.kind === "implementation" && worktree) await fetchBeforeTurn(r.id, cwd);
+      // The agent of an implementation run or a merge run has no GitHub token (ADR 0012, ADR 0013), so the runner
+      // fetches origin before each resume of these runs. The first turn gets fresh refs from the fetch of
+      // ensureWorktree.
+      if ((r.kind === "implementation" || r.kind === "merge") && worktree) await fetchBeforeTurn(r.id, cwd);
       // The prompt has each wakeup, so a failed ack does not fail the turn: a later poll acks the wakeup and
       // starts no turn. The acks come before the answer logs, so that a resume that runs again does not log
       // an answer again.

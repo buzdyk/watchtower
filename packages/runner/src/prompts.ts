@@ -219,10 +219,11 @@ export function handoffPrompt(pr: number): string {
   return `/handoff-pr ${pr}`;
 }
 
-// The first message of a merge run. The runner fetched origin before the run starts.
+// The first message of a merge run. The runner fetched origin before the run starts, and fetches before each resume (WT-587).
 export function mergePrompt(pr: number, base: string): string {
   return [
     `Merge origin/${base} into the branch of PR #${pr}. The runner fetched origin before this run.`,
+    "You have no GitHub token, so git fetch fails: do not run it. The runner fetches origin before each of your turns. When that fetch fails, the refs of origin stay as they are.",
     "",
     "1. Run `make down` in the worktree. The watchers of the stack can hold files, and then the merge cannot write them.",
     "   When the repo has no `make down`, skip it.",
