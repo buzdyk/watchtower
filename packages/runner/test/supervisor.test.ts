@@ -1587,6 +1587,58 @@ describe("the supervisor", () => {
     }
   });
 
+  // A stop during a report or a tick: the sleep after it sees the aborted signal and does not wait (WT-731).
+  it("stops at once when the signal aborts while the report is in progress", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const s = await setup([]);
+      const reporting = deferred();
+      s.fake.supervisor.report.mockImplementationOnce(async (input) => {
+        await reporting.promise;
+        return { ...input, reportedAt: "2026-10-28T10:00:00.000Z" };
+      });
+      const stop = new AbortController();
+      let done = false;
+      const serving = s.supervisor.serve(stop.signal).then(() => (done = true));
+      await settled();
+      expect(s.fake.supervisor.report).toHaveBeenCalledTimes(1);
+      stop.abort();
+      reporting.resolve();
+      await settled();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done).toBe(true);
+      await serving;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops at once when the signal aborts while a tick is in progress", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const s = await setup([]);
+      const claiming = deferred();
+      s.fake.runs.claim.mockImplementationOnce(async () => {
+        await claiming.promise;
+        return null;
+      });
+      const stop = new AbortController();
+      let done = false;
+      const serving = s.supervisor.serve(stop.signal).then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(0);
+      await settled();
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(1);
+      stop.abort();
+      claiming.resolve();
+      await settled();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done).toBe(true);
+      await serving;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   describe("the contract version before an ops claim", () => {
     const lines = (log: ReturnType<typeof vi.fn>, text: string) => log.mock.calls.map(([l]) => l as string).filter((l) => l.includes(text));
     const unread = "the supervisor cannot read the contract version of the api";

@@ -1,4 +1,5 @@
 import { type ChangeEvent, type ChangeTopic, isChangeTopic } from "@watchtower/contract";
+import { sleep } from "./abort.ts";
 
 // An event of the stream of GET /events. ready: a new connection, so changes before it can be missed. lost: the
 // connection after a ready ended, so changes until the next ready can be missed.
@@ -46,7 +47,7 @@ export function sseChanges({
         log(`events: ${err instanceof Error ? err.message : String(err)}. Connecting again in ${wait} ms.`);
       }
       if (live) onEvent({ kind: "lost" });
-      await pause(wait, signal);
+      await sleep(wait, signal);
       wait = Math.min(wait * 2, maxRetryMs);
     }
   };
@@ -120,16 +121,4 @@ function parse(block: string): StreamEvent | null {
   } catch {
     return null;
   }
-}
-
-function pause(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(done, ms);
-    signal.addEventListener("abort", done, { once: true });
-    function done() {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    }
-  });
 }
