@@ -314,15 +314,15 @@ const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
 // The block of an answer or chat-reply wakeup whose change to running got a 409. watchId and issue: the watch
 // and the issue of the run. While a running run has the same watch or the same issue, each change to running
 // gets a 409. seen: the count of runs changes at the start of the resume, or null when serve read no stream then.
-// noted: the chat has the note of the wakeup.
+// noted: the messages of the watch have the note of the wakeup.
 type Block = { watchId: string; issue: string | null; seen: number | null; noted: boolean };
 
 // A pause of the runner at a usage limit, in milliseconds by the clock of the runner. limit: the
 // rateLimitType of the SDK, or null when the runner does not know it.
 type Pause = { since: number; until: number; limit: string | null };
 
-// The start of the chat note of a failed turn. A turn that put text of the agent in the chat replied, so the
-// note does not say that the agent could not reply.
+// The start of the note of a failed turn in the messages of the watch. A turn that put text of the agent in
+// the messages replied, so the note does not say that the agent could not reply.
 function failedTurn(replied: boolean): string {
   return replied ? "The turn of the agent failed" : "The agent could not reply";
 }
@@ -1869,7 +1869,7 @@ export function createRunner({
     let error: string | null = null;
     // True when the agent did not start: the run on a PR has no PR to work on.
     let notStarted = false;
-    // True when the chat has text of the agent from this turn. Text of a subagent does not count.
+    // True when the messages of the watch have text of the agent from this turn. Text of a subagent does not count.
     let replied = false;
     // A turn in the primary checkout waits for an update that runs, and no update starts during the turn.
     const inCheckout = cwd === worktrees.root;
@@ -2002,8 +2002,9 @@ export function createRunner({
                 ...activity.hooks.PostToolUse,
               ],
             },
-            // The SDK sends the text of a subagent only with this option. The chat shows the text of each
-            // subagent in its group. The runner posts only text blocks, so the thinking of a subagent stays out.
+            // The SDK sends the text of a subagent only with this option. The messages of the watch show the
+            // text of each subagent in its group.
+            // The runner posts only text blocks, so the thinking of a subagent stays out.
             forwardSubagentText: true,
             ...(resumeId ? { resume: resumeId } : {}),
           };
@@ -2041,7 +2042,7 @@ export function createRunner({
           addSubagents(subagents, message, (text) => masked(text, env));
           const text = masked(assistantText(message), env);
           const subagent = subagentOf(subagents, message);
-          // The chat is the chat of the watch of the run.
+          // The text goes into the messages of the watch of the run.
           if (text) {
             await retryPost((o) => client.runs.addMessage(r.id, { text, subagent }, o)).then(
               () => (replied ||= message.parent_tool_use_id === null),
@@ -2101,7 +2102,7 @@ export function createRunner({
     if (keepWaiting && !tools.handedBack()) {
       if (error) {
         log(`turn of run ${r.id}: ${error}. The run waits again.`);
-        // The user sees in the chat that the turn failed, and what the run waits for. A run can wait
+        // The user sees in the messages that the turn failed, and what the run waits for. A run can wait
         // with no question open: for the turn of an answer, or for the publish of the draft of a scoping run
         // on an issue. For example, the user answered while the run was interrupted, and the restart turn
         // failed.
@@ -2117,7 +2118,7 @@ export function createRunner({
       return { outcome: "waiting", error: null };
     }
     // A chat message to a done or failed handoff run whose PR merged or closed. The run keeps its status,
-    // a failed run keeps its earlier error, and the chat tells the user that the agent did not reply.
+    // a failed run keeps its earlier error, and a message tells the user that the agent did not reply.
     if (chat && notStarted && (chatBefore?.status === "done" || failed) && error) {
       const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.`, env);
       await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
@@ -2149,7 +2150,7 @@ export function createRunner({
     // clears the error.
     const unsaved = r.kind === "answer" && saved && "error" in saved ? `The last save_replies call failed: ${saved.error}` : null;
     if (!error && unsaved) error = unsaved;
-    // The new error goes to the log and to the chat, so the user sees that the turn failed. A failed
+    // The new error goes to the log and to the messages, so the user sees that the turn failed. A failed
     // save_replies call gives the run its new error.
     if (failed && (r.kind === "implementation" || onPr) && !fixed) {
       const kept = error !== null && error === unsaved ? error : failed.error;
@@ -2165,7 +2166,7 @@ export function createRunner({
     // turn that fixes a failed run with a document gets the checks of a first turn.
     if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, cwd, chat && !documented);
     if (error && !tools.handedBack()) {
-      // A chat turn on a failed run that ends with a new error: the user sees the new error in the chat. For example,
+      // A chat turn on a failed run that ends with a new error: the user sees the new error in the messages. For example,
       // the turn saved a document and its branch has work, or its open_pr call failed.
       if (failed && (r.kind === "implementation" || onPr)) {
         const said = error.replace(/\.+$/, "");
@@ -2236,7 +2237,7 @@ export function createRunner({
     );
   }
 
-  // The sentence of the chat after a failed chat turn of a scoping run with no open question. The sentence
+  // The sentence in the messages after a failed chat turn of a scoping run with no open question. The sentence
   // of answerWait comes first: the publish waits for the turn of the answer. A draft that is complete, out of
   // date or that publishes does not wait for Scoping complete: the web shows no Scoping complete. When the
   // read of the draft fails, the sentence is empty.
@@ -2250,7 +2251,7 @@ export function createRunner({
     return draft && !draft.completedAt && !draft.outdated && !draft.publishing ? " The draft waits for Scoping complete." : "";
   }
 
-  // The sentence of the chat after a failed chat turn of a waiting run with no open question: an answer
+  // The sentence in the messages after a failed chat turn of a waiting run with no open question: an answer
   // whose wakeup is pending resumes the run next. Else the sentence is empty. When the read of the wakeups
   // fails, the sentence is empty. A delivered answer gets no turn.
   async function answerWait(runId: string): Promise<string> {
@@ -3543,7 +3544,7 @@ const AGENT_TOOL = "Agent";
 const SUBAGENT = "Subagent";
 
 // Keeps the label of each Agent call of a message: its description, else its
-// subagent_type, else "Subagent". The label goes into the chat, so it is masked as the text is.
+// subagent_type, else "Subagent". The label goes into the messages, so it is masked as the text is.
 function addSubagents(
   subagents: Map<string, string>,
   message: Extract<SDKMessage, { type: "assistant" }>,

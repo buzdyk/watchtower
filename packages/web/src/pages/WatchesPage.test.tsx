@@ -581,6 +581,21 @@ describe("watches in progress", () => {
     expect(within(card).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/issues/WT-8");
   });
 
+  it("shows the active check run that the queued check run of a watch waits for, with a link to its watch", async () => {
+    const release = { id: "rel1", sha: "1a2b3c4".padEnd(40, "0") };
+    const waits = run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release } });
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ issue: null, latestRun: waits })] }), "/watches/chats");
+    const card = await v.findByRole("article");
+    expect(card).toHaveTextContent("Waiting for the check run of release 1a2b3c4. Open the watch of the check run.");
+    expect(within(card).getByRole("link", { name: "Open the watch of the check run" })).toHaveAttribute("href", "/watches/w0");
+  });
+
+  it("shows no check wait for a run whose waitsForCheck is null", async () => {
+    const latestRun = run({ kind: "check", issue: null });
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ issue: null, latestRun })] }), "/watches/chats");
+    expect(await v.findByRole("article")).not.toHaveTextContent("check run");
+  });
+
   it("shows the empty text of the section", async () => {
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch()] }), "/watches/handoff");
     expect(await v.findByText("No watches in handoff.")).toBeInTheDocument();

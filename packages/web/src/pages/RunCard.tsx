@@ -1,5 +1,6 @@
 import { Heart, HeartCrack, HeartPulse } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import type { Run } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -31,6 +32,7 @@ export function RunCard({ run, onStopped }: RunCardProps) {
       </p>
       <p className="run-time">{elapsed(run)}</p>
       <HeldBy run={run} />
+      <WaitsForCheck run={run} />
       {run.error && <p className={run.status === "interrupted" ? "run-reason" : "run-error"}>{run.error}</p>}
       <StopRun run={run} onStopped={onStopped} />
     </article>
@@ -133,6 +135,35 @@ export function HeldBy({ run }: { run: Run }) {
   );
 }
 
+// The active check run that a queued check run waits for: the claim gives one check run at a time (ADR 0027).
+// Null when the run waits for no check run.
+export function WaitsForCheck({ run }: { run: Run }) {
+  if (!run.waitsForCheck) return null;
+  return (
+    <p className="run-held">
+      <WaitsForCheckText wait={run.waitsForCheck} />
+    </p>
+  );
+}
+
+// The release shows as its short SHA, as on the ops page, or as its id before the release has a SHA.
+function WaitsForCheckText({ wait }: { wait: NonNullable<Run["waitsForCheck"]> }) {
+  const { release } = wait;
+  return (
+    <>
+      Waiting for the check run of{" "}
+      {release ? (
+        <>
+          release <code title={release.sha ?? release.id}>{release.sha ? release.sha.slice(0, 7) : release.id}</code>
+        </>
+      ) : (
+        "another release"
+      )}
+      . <Link to={`/watches/${encodeURIComponent(wait.watchId)}`}>Open the watch of the check run</Link>.
+    </>
+  );
+}
+
 // The heartbeat icon of a running or waiting run. Null for another status, or before the first heartbeat.
 export function RunHeartbeat({ run }: { run: Run }) {
   if ((run.status !== "running" && run.status !== "waiting") || run.lastHeartbeatAt === null) return null;
@@ -182,7 +213,15 @@ export function AgentWorking({ run }: { run: Run | undefined }) {
           </span>
         )}
       </p>
-      <p className="message-text">{workingText(run, now)}</p>
+      <p className="message-text">
+        {run.status === "queued" && run.waitsForCheck ? (
+          <>
+            Queued. <WaitsForCheckText wait={run.waitsForCheck} />
+          </>
+        ) : (
+          workingText(run, now)
+        )}
+      </p>
     </aside>
   );
 }

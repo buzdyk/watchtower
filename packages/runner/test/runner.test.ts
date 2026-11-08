@@ -127,7 +127,7 @@ describe("startRun", () => {
     }, { timeoutMs: POST_TIMEOUT_MS });
   });
 
-  describe("a chat message post that the api does not answer", () => {
+  describe("a message post that the api does not answer", () => {
     const script = async function* () {
       yield init("sdk-1");
       yield assistant([{ type: "text", text: "Found the route." }]);
@@ -443,7 +443,7 @@ describe("startRun", () => {
       yield assistant([{ type: "tool_use", id: "a3", name: "Agent", input: { prompt: "x" } }]);
       yield assistant([{ type: "tool_use", id: "a4", name: "Agent", input: { description: "Grill lin_api_secret" } }]);
       // The parallel subagents interleave.
-      // The SDK sends the thinking of each agent too. The chat does not show it.
+      // The SDK sends the thinking of each agent too. The messages of the watch do not show it.
       yield assistant([{ type: "thinking", thinking: "Main thinking.", signature: "s1" }]);
       yield assistant([
         { type: "thinking", thinking: "State thinking.", signature: "s2" },
@@ -1255,7 +1255,7 @@ describe("wakeups", () => {
     expect(fake.runs.addMessage).toHaveBeenLastCalledWith("run1", { text: "SQLite it is.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
   });
 
-  it("posts a masked agent message to the chat when the chat turn of a waiting run fails", async () => {
+  it("posts a masked agent message when the chat turn of a waiting run fails", async () => {
     const env = { LINEAR_TOKEN: "lin_api_secret" };
     const { fake, runner } = setup(async function* () {
       throw new Error("overloaded lin_api_secret");
@@ -1305,7 +1305,7 @@ describe("wakeups", () => {
     }, { timeoutMs: POST_TIMEOUT_MS });
   });
 
-  // A text that the chat did not get is not a reply of the agent.
+  // A text that the messages did not get is not a reply of the agent.
   it("says that the agent could not reply when the post of its text failed before the error", async () => {
     const { fake, runner } = setup(async function* () {
       yield assistant([{ type: "text", text: "Because X." }]);
@@ -1623,7 +1623,7 @@ describe("wakeups", () => {
     ]);
   });
 
-  // The user sent nothing for a restart wakeup, so the chat gets no note. The log has the 409.
+  // The user sent nothing for a restart wakeup, so the messages get no note. The log has the 409.
   it("logs a blocked restart wakeup and posts no note", async () => {
     const { fake, runner, calls, logs } = setup(async function* () {
       yield result();
@@ -2691,7 +2691,7 @@ describe("restarts", () => {
     await runner.idle();
     expect(calls.map((c) => c.prompt.split("\n")[0])).toEqual([
       "The runner restarted before your last turn ended. Check the state of the worktree, then continue the work.",
-      "The user wrote in the chat of the watch. Answer the message. Then stop and wait for the next message.",
+      "The user wrote in the messages of the watch. Answer the message. Then stop and wait for the next message.",
     ]);
     expect(pending).toEqual([]);
     expect(current).toMatchObject({ status: "done", error: null });

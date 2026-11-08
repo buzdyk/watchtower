@@ -178,6 +178,7 @@ export function run(over: Partial<Run> = {}): Run {
     summary: null,
     opsFollowUp: null,
     heldBy: [],
+    waitsForCheck: null,
     fromSighting: false,
     stoppedAt: null,
     ...over,

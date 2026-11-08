@@ -116,7 +116,7 @@ describe("Question", () => {
     createdAt: "2026-10-20T10:00:00.000Z",
   };
 
-  // Each question has a run: its answer goes to the chat of the run.
+  // Each question has a run: its answer goes to the messages of the watch of the run.
   it("has a run", () => {
     expect(Question.safeParse(stored).success).toBe(true);
     expect(Question.safeParse({ ...stored, runId: null }).success).toBe(false);
