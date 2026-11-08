@@ -522,9 +522,8 @@ export function createRunner({
   // True when the last poll left a wakeup of an agent turn for lack of a slot. The claim then claims no run, so
   // that a slot that frees goes to that wakeup at the next poll. Each poll sets it again.
   let slotWaiting = false;
-  // Called when a claimed run or a resume turn frees its slot. serve sets it to start a tick at once when a wakeup
-  // waits for a slot, so that the wakeup does not wait for pollMs.
-  let slotFreed: () => void = () => {};
+  // Starts a tick of serve at once. serve sets it.
+  let wakeServe: () => void = () => {};
   // Set when the runner stops claiming: a claimed run has no readable ID, the claim body cannot be read, or the
   // api has another contract version. The runner claims again after a wait. delay: the wait of this stop. A
   // readable run or no run clears it. The same version on GET /health also clears a version stop.
@@ -2488,22 +2487,28 @@ export function createRunner({
     }
   }
 
-  // The end of the resume of the wakeup, after its slot frees. A resume that started a turn wakes serve, so that a
-  // wakeup that waits for a slot gets it at once. A resume that started no turn or threw does not wake serve. The
-  // next poll skips its wakeup, and so does each poll less than pollMs after the end. Else a wakeup that stays
-  // pending, for example of a run that the runner cannot read, takes the free slot at each poll, and the later
-  // wakeups and the claim never get it. serve polls pollMs after the end of the work of a tick, and the resume can
-  // end before that end. So the skip of the next poll is necessary. A wakeup that the resume acked is not pending:
-  // the next poll clears its skip. A blocked wakeup with a count of the stream gets no skip: stillBlocked skips it
-  // until a change of the runs, and that change can end the block.
+  // A resume that started a turn frees a slot. A resume that started no turn or threw gets a skip: the poll skips
+  // its wakeup in the next poll and in each poll less than pollMs after the end. Thus the wakeup does not take the
+  // free slot from the later wakeups and the claim. A blocked wakeup with a count of the stream gets no skip, as a
+  // change of the runs can end its block. It wakes serve: stillBlocked skips it, and the slot goes to the later
+  // wakeups or the claim.
   function resumeEnded(wakeup: Wakeup, threw: boolean): void {
     const started = turnStarted.delete(wakeup.runId);
     if (started && !threw) {
       slotFreed();
       return;
     }
-    if (!threw && (blocked.get(wakeup.id)?.seen ?? null) !== null) return;
+    if (!threw && (blocked.get(wakeup.id)?.seen ?? null) !== null) {
+      wakeServe();
+      return;
+    }
     resumeSkips.set(wakeup.id, { at: now(), skipped: false });
+  }
+
+  // Called when a claimed run or a resume turn frees its slot. It starts a tick at once when a wakeup waits for a
+  // slot, so that the wakeup does not wait for pollMs.
+  function slotFreed(): void {
+    if (slotWaiting) wakeServe();
   }
 
   // A crash leaves a run running with no agent at work. When no process of this runner runs it and its
@@ -3352,8 +3357,7 @@ export function createRunner({
     let changed = true;
     // The end of the last work. -Infinity: the work is due.
     let workedAt = -Infinity;
-    slotFreed = () => {
-      if (!slotWaiting) return;
+    wakeServe = () => {
       changed = true;
       waker.wake();
     };
