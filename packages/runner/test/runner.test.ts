@@ -3623,6 +3623,32 @@ describe("restarts", () => {
       expect(fake.runs.addMessage.mock.calls.filter(([, m]) => /did not reach the agent/.test(m.text))).toHaveLength(1);
     });
 
+    // The put back fails once. The next poll still has the read of the first try, and puts the run back.
+    it("puts the run back on the next poll when the put back after a lost response fails", async () => {
+      const { fake, client, pending, run: current } = store(stored({ status: "done", error: null }), [
+        wakeup({ reason: "chat-reply", refId: "m1" }),
+      ]);
+      fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "One more thing." })]);
+      loseFirstResponse(fake);
+      fake.runs.update.mockRejectedValueOnce(new TypeError("fetch failed"));
+      const linear = fakeLinear();
+      linear.getIssue.mockResolvedValueOnce(issue({ status: "In Progress" }));
+      linear.getIssue.mockResolvedValue(issue({ status: "Done", closedAt: "2026-11-01T09:00:00.000Z" }));
+      const a = runner(client, oneResult, { linear });
+
+      for (let i = 0; i < 2; i++) {
+        await a.runner.poll();
+        await a.runner.idle();
+      }
+      expect(current().status).toBe("running");
+      expect(fake.wakeups.ack).not.toHaveBeenCalled();
+      await a.runner.poll();
+      await a.runner.idle();
+      expect(a.calls).toHaveLength(0);
+      expect(current()).toMatchObject({ status: "done", error: null });
+      expect(pending).toEqual([]);
+    });
+
     // The change to running of the first try applies, and its response is lost. Then the heartbeat check of
     // another runner interrupts the run, and that runner resumes it for its own wakeup. The retry of the first
     // wakeup gets 409: the run is running. That turn completes the cut turn, so the runner acks the wakeup.
