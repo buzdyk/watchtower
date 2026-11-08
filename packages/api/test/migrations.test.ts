@@ -5,6 +5,7 @@ import { getTableConfig, PgDialect, PgTable } from "drizzle-orm/pg-core";
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, type RunnerTask, type RunnerTestCase } from "vitest";
 import { api, type Db, migrationsFolder } from "../src/db/index.ts";
 import { migrate, readMigrations } from "../src/db/migrate.ts";
@@ -14,7 +15,7 @@ import { activeRunStatuses } from "../src/db/schema.ts";
 import { finishRelease, releaseRoutes } from "../src/routes/releases.ts";
 import { pgliteDb } from "./pglite.ts";
 
-const hashesFolder = new URL("./migration-hashes", import.meta.url).pathname;
+const hashesFolder = fileURLToPath(new URL("./migration-hashes", import.meta.url));
 
 const tempDir = () => {
   const dir = mkdtempSync(join(tmpdir(), "watchtower-migrations-"));
@@ -159,7 +160,7 @@ async function schemaCopy(edit: (source: string) => string): Promise<Schema> {
   const source = readFileSync(new URL("../src/db/schema.ts", import.meta.url), "utf8");
   const edited = edit(source);
   expect(edited).not.toBe(source);
-  const dir = mkdtempSync(join(new URL(".", import.meta.url).pathname, ".schema-copy-"));
+  const dir = mkdtempSync(join(fileURLToPath(new URL(".", import.meta.url)), ".schema-copy-"));
   dirs.push(dir);
   writeFileSync(join(dir, "schema.ts"), edited);
   return (await import(join(dir, "schema.ts"))) as Schema;
