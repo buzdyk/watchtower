@@ -25,8 +25,9 @@
 //                order of the claim (the oldest first).
 //   begin        work() (packages/runner/src/claim.ts): the live Linear status must be in DEV_STATUSES, else
 //                the run fails. Then order.of with atClaim (orderOf in packages/runner/src/order.ts, pickOrder):
-//                a held run goes back to the queue with heldBy. Else the run keeps its branch and its base, ensureWorktree makes the
-//                worktree, and the issue goes to In Progress. ok false: an error before the turn fails the run.
+//                a held run goes back to the queue with heldBy. Else the run keeps its branch and its base,
+//                ensureWorktree makes the worktree, and the issue goes to In Progress. ok false: an error
+//                before the turn fails the run.
 //   holdCheck    holdQueued() (claim.ts) with order.check(): the copy of the blockers in the api. A held run
 //                stays held while the last sync is not newer than the hold (updatedAt), or the copy does not
 //                have the issue.
