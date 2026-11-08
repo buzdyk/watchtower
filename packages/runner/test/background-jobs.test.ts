@@ -230,7 +230,8 @@ describe("createSyncJob", () => {
 describe("createStacksJob", () => {
   it("kicks the sweep and the report, and stop() kills the sweep and waits for both", async () => {
     const report = deferred();
-    const stacks = { sweep: vi.fn(async () => {}), stop: vi.fn(), slot: () => undefined };
+    const sweep = deferred();
+    const stacks = { sweep: vi.fn(() => sweep.promise), stop: vi.fn(), slot: () => undefined };
     const stacksReport = { report: vi.fn((signal: AbortSignal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => report.promise.then(resolve)))) };
     const job = createStacksJob({ stacks, stackSweepMs: 60_000, stacksReport, stackReportMs: 30_000, now: Date.now, log: () => {} });
     job.kick();
@@ -243,6 +244,9 @@ describe("createStacksJob", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(stopped).toBe(false);
     report.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(stopped).toBe(false);
+    sweep.resolve();
     await stopping;
   });
 
