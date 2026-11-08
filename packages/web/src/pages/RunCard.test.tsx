@@ -275,6 +275,47 @@ describe("run card stop", () => {
     expect(within(article).getByRole("button", { name: "Stop" })).toBeInTheDocument();
   });
 
+  it("moves the focus from Confirm to the error line when a load shows the run failed", async () => {
+    const user = userEvent.setup();
+    const r = run({ kind: "implementation", status: "running" });
+    const { article, rerender } = rerenderCard(r);
+    await user.click(within(article).getByRole("button", { name: "Stop" }));
+    expect(within(article).getByRole("button", { name: "Confirm" })).toHaveFocus();
+    rerender({ ...r, status: "failed", error: "The agent failed." });
+    expect(within(article).getByText("The agent failed.")).toHaveFocus();
+  });
+
+  it("moves the focus from Confirm to the time line when a load shows the run done", async () => {
+    const user = userEvent.setup();
+    const r = run({ kind: "implementation", status: "running" });
+    const { article, rerender } = rerenderCard(r);
+    await user.click(within(article).getByRole("button", { name: "Stop" }));
+    expect(within(article).getByRole("button", { name: "Confirm" })).toHaveFocus();
+    rerender({ ...r, status: "done" });
+    expect(within(article).getByText(/^Ran for /)).toHaveFocus();
+  });
+
+  it("keeps the focus where it is when a load shows the run done and the focus is not on the stop", async () => {
+    const r = run({ kind: "implementation", status: "running" });
+    const { article, rerender } = rerenderCard(r);
+    expect(within(article).getByRole("button", { name: "Stop" })).not.toHaveFocus();
+    rerender({ ...r, status: "done" });
+    expect(document.body).toHaveFocus();
+  });
+
+  it("moves the focus to the time line when the stop fails after a load shows the run done", async () => {
+    const user = userEvent.setup();
+    const r = run({ kind: "implementation", status: "running" });
+    let reject: (err: Error) => void = () => {};
+    const { article, rerender } = rerenderCard(r, () => new Promise<Run>((_, no) => (reject = no)));
+    await user.click(within(article).getByRole("button", { name: "Stop" }));
+    await user.click(within(article).getByRole("button", { name: "Confirm" }));
+    rerender({ ...r, status: "done" });
+    document.body.focus();
+    reject(new ApiRequestError(409, { error: "run is not active" }));
+    await waitFor(() => expect(within(article).getByText(/^Ran for /)).toHaveFocus());
+  });
+
   it("removes the old stop error when the run ends and becomes active again", async () => {
     const user = userEvent.setup();
     const r = run({ kind: "implementation", status: "running" });
