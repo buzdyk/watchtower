@@ -1,9 +1,8 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, waitFor, within } from "@testing-library/react";
 import { ApiRequestError, type Suggestion, type Watch } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { issue, message, run, suggestion, watch } from "../test/fixtures.ts";
-import { changes, fakeClient, renderApp, reload } from "../test/render.tsx";
+import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { CLOCK_MS } from "../useLive.ts";
 import { formatDate } from "../time.ts";
 
@@ -65,23 +64,22 @@ afterEach(() => {
 });
 
 // The role and the text of each note of the facts on the page.
-const factsNotes = () =>
-  screen
+const factsNotes = (v: View) =>
+  v
     .queryAllByText(/^Could not load the issues\./)
     .map((note) => [note.getAttribute("role"), note.textContent]);
 
-const card = (key: string) => screen.findByRole("article", { name: `${key} suggestion` });
+const card = (v: View, key: string) => v.findByRole("article", { name: `${key} suggestion` });
 
-// The watch w1 without an issue, with these suggestions.
+// The watch w1 without an issue, with these suggestions, and the queries of its page.
 function page(suggestions: Suggestion[], more: Parameters<typeof fakeClient>[0] = {}) {
   const client = fakeClient({ getWatch: async () => withSuggestions(...suggestions), ...more });
-  renderApp(client, "/watches/w1");
-  return client;
+  return { client, v: view(client, "/watches/w1") };
 }
 
 describe("suggestion cards", () => {
   it("shows the list in the chat at its time, one card for each item in the order of the agent", async () => {
-    page(
+    const { v } = page(
       [
         suggestion({
           items: [
@@ -97,7 +95,7 @@ describe("suggestion cards", () => {
         ],
       },
     );
-    const log = await screen.findByRole("log", { name: "Messages" });
+    const log = await v.findByRole("log", { name: "Messages" });
     const list = await within(log).findByRole("region", { name: /^Suggested issues/ });
     const entries = within(log).getAllByRole("listitem").filter((li) => li.parentElement?.parentElement === log);
     expect(entries.map((li) => li.textContent)).toEqual([
@@ -110,8 +108,8 @@ describe("suggestion cards", () => {
   });
 
   it("shows the key, the title, a link to the issue page, the Linear status and the summary", async () => {
-    page([suggestion()], { issues: async () => [issue({ key: "WT-20", title: "Prove runs", status: "Todo" })] });
-    const c = await card("WT-20");
+    const { v } = page([suggestion()], { issues: async () => [issue({ key: "WT-20", title: "Prove runs", status: "Todo" })] });
+    const c = await card(v, "WT-20");
     expect(within(c).getByRole("link", { name: "WT-20" })).toHaveAttribute("href", "/issues/WT-20");
     expect(await within(c).findByText("Prove runs")).toBeInTheDocument();
     expect(within(c).getByText("Todo")).toBeInTheDocument();
@@ -119,36 +117,36 @@ describe("suggestion cards", () => {
   });
 
   it("shows only the key and the summary, with no button, for a key that is not in the store", async () => {
-    const client = page([suggestion()]);
-    const c = await card("WT-20");
+    const { client, v } = page([suggestion()]);
+    const c = await card(v, "WT-20");
     await waitFor(() => expect(client.issues.list).toHaveBeenCalled());
     expect(within(c).getByRole("link", { name: "WT-20" })).toBeInTheDocument();
     expect(within(c).getByText("It unblocks the proofs in runs.")).toBeInTheDocument();
     expect(within(c).queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it.each([
+  it.for([
     ["Backlog", "Start scoping", "scoping"],
     ["Scoping", "Start scoping", "scoping"],
     ["Todo", "Start dev", "implementation"],
-  ] as const)("starts a %s issue with %s, a watch of kind %s", async (status, label, kind) => {
-    const user = userEvent.setup();
-    const client = page([suggestion()], {
+  ] as const)("starts a %s issue with %s, a watch of kind %s", async ([status, label, kind], { signal }) => {
+    const user = setupUser(signal);
+    const { client, v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status })],
       createWatch: async (input) => ({
         watch: watch({ id: "w9", issue: input.issue ?? null }),
         run: run({ id: "r9", watchId: "w9", issue: input.issue ?? null }),
       }),
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     await user.click(await within(c).findByRole("button", { name: label }));
     expect(client.watches.create).toHaveBeenCalledWith({ issue: "WT-20", kind });
   });
 
-  it("shows a link to the new watch after a click, and a second click starts nothing", async () => {
-    const user = userEvent.setup();
+  it("shows a link to the new watch after a click, and a second click starts nothing", async ({ signal }) => {
+    const user = setupUser(signal);
     let resolve: () => void = () => {};
-    const client = page([suggestion()], {
+    const { client, v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo" })],
       createWatch: (input) =>
         new Promise((done) => {
@@ -159,7 +157,7 @@ describe("suggestion cards", () => {
             });
         }),
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     const button = await within(c).findByRole("button", { name: "Start dev" });
     await user.click(button);
     expect(within(c).getByRole("button", { name: "Starting…" })).toBeDisabled();
@@ -171,8 +169,9 @@ describe("suggestion cards", () => {
     expect(client.watches.create).toHaveBeenCalledTimes(1);
   });
 
-  it("shows a link to a watch of the issue that is not done, with no button", async () => {
-    page([suggestion()], {
+  it("shows a link to a watch of the issue that is not done, with no button", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo" })],
       watches: async () => [
         watch({ id: "w5", issue: "WT-20" }),
@@ -180,8 +179,8 @@ describe("suggestion cards", () => {
       ],
     });
     // Each card has a watch, so the list starts minimized.
-    await userEvent.click(await screen.findByRole("button", { name: "Show" }));
-    const c = await card("WT-20");
+    await user.click(await v.findByRole("button", { name: "Show" }));
+    const c = await card(v, "WT-20");
     expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute(
       "href",
       "/watches/w5",
@@ -191,7 +190,7 @@ describe("suggestion cards", () => {
 
   it("reads only the issues and the watches of the suggested keys, each key once", async () => {
     const stored = [issue({ key: "WT-20", title: "Prove runs", status: "Todo" }), issue({ key: "WT-7", title: "Sync", status: "Backlog" })];
-    const client = page(
+    const { client, v } = page(
       [
         suggestion({
           items: [
@@ -208,10 +207,10 @@ describe("suggestion cards", () => {
           [watch({ id: "w5", issue: "WT-20" }), watch({ id: "w6", issue: "WT-30" })].filter((w) => !issues || issues.includes(w.issue!)),
       },
     );
-    const sync = await card("WT-7");
+    const sync = await card(v, "WT-7");
     expect(await within(sync).findByText("Sync")).toBeInTheDocument();
     expect(within(sync).getByText("Backlog")).toBeInTheDocument();
-    const prove = (await screen.findAllByRole("article", { name: "WT-20 suggestion" }))[0]!;
+    const prove = (await v.findAllByRole("article", { name: "WT-20 suggestion" }))[0]!;
     expect(within(prove).getByText("Prove runs")).toBeInTheDocument();
     expect(within(prove).getByText("Todo")).toBeInTheDocument();
     expect(within(prove).getByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute("href", "/watches/w5");
@@ -221,40 +220,41 @@ describe("suggestion cards", () => {
     expect(client.watches.list.mock.calls).toEqual([[{ issues: ["WT-20", "WT-7"] }]]);
   });
 
-  it("starts a watch when each watch of the issue is done", async () => {
-    page([suggestion()], {
+  it("starts a watch when each watch of the issue is done", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo" })],
       watches: async () => [watch({ id: "w4", issue: "WT-20", doneAt: "2026-10-19T10:00:00.000Z" })],
     });
     // A done watch counts for the default of the list, so the list starts minimized.
-    await userEvent.click(await screen.findByRole("button", { name: "Show" }));
-    const c = await card("WT-20");
+    await user.click(await v.findByRole("button", { name: "Show" }));
+    const c = await card(v, "WT-20");
     expect(await within(c).findByRole("button", { name: "Start dev" })).toBeInTheDocument();
     expect(within(c).queryByRole("link", { name: /Go to the watch/ })).not.toBeInTheDocument();
   });
 
   it.each(["In Progress", "Done", "Canceled"])("shows no button for an issue that is %s", async (status) => {
-    page([suggestion()], { issues: async () => [issue({ key: "WT-20", title: "Prove runs", status })] });
-    const c = await card("WT-20");
+    const { v } = page([suggestion()], { issues: async () => [issue({ key: "WT-20", title: "Prove runs", status })] });
+    const c = await card(v, "WT-20");
     expect(await within(c).findByText("Prove runs")).toBeInTheDocument();
     expect(within(c).getByText(status)).toBeInTheDocument();
     expect(within(c).queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("names each list with its time, newest first", async () => {
-    page(twoLists);
-    const lists = await screen.findAllByRole("region", { name: /^Suggested issues/ });
+    const { v } = page(twoLists);
+    const lists = await v.findAllByRole("region", { name: /^Suggested issues/ });
     expect(lists.map((l) => l.getAttribute("aria-label"))).toEqual([
       `Suggested issues, ${formatDate("2026-10-20T10:03:00.000Z")}`,
       `Suggested issues, ${formatDate("2026-10-20T10:01:00.000Z")}`,
     ]);
   });
 
-  it("shows the link on each card of the issue after a start on one card, and starts one watch", async () => {
-    const user = userEvent.setup();
+  it("shows the link on each card of the issue after a start on one card, and starts one watch", async ({ signal }) => {
+    const user = setupUser(signal);
     const { held, createWatch } = heldCreate();
-    const client = page(twoLists, { issues: async () => [issue({ key: "WT-20", status: "Todo" })], createWatch });
-    const lists = await screen.findAllByRole("region", { name: /^Suggested issues/ });
+    const { client, v } = page(twoLists, { issues: async () => [issue({ key: "WT-20", status: "Todo" })], createWatch });
+    const lists = await v.findAllByRole("region", { name: /^Suggested issues/ });
     const [first, second] = lists.map((l) => within(l).getByRole("article", { name: "WT-20 suggestion" }));
     await user.click(await within(first!).findByRole("button", { name: "Start dev" }));
     expect(within(second!).getByRole("button", { name: "Start dev" })).toBeInTheDocument();
@@ -268,11 +268,11 @@ describe("suggestion cards", () => {
     expect(client.watches.create).toHaveBeenCalledTimes(1);
   });
 
-  it("gives the focus to the link of the started watch", async () => {
-    const user = userEvent.setup();
+  it("gives the focus to the link of the started watch", async ({ signal }) => {
+    const user = setupUser(signal);
     const { held, createWatch } = heldCreate();
-    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo" })], createWatch });
-    const c = await card("WT-20");
+    const { v } = page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo" })], createWatch });
+    const c = await card(v, "WT-20");
     (await within(c).findByRole("button", { name: "Start dev" })).focus();
     await user.keyboard("{Enter}");
     held.resolve();
@@ -281,23 +281,23 @@ describe("suggestion cards", () => {
     await waitFor(() => expect(link).toHaveFocus());
   });
 
-  it("shows the error of a start, and Start dev again for a retry", async () => {
-    const user = userEvent.setup();
-    page([suggestion()], {
+  it("shows the error of a start, and Start dev again for a retry", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo" })],
       createWatch: () => Promise.reject(new Error("the store is locked")),
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     await user.click(await within(c).findByRole("button", { name: "Start dev" }));
     expect(await within(c).findByRole("alert")).toHaveTextContent("Could not start the watch: the store is locked");
     expect(within(c).getByRole("button", { name: "Start dev" })).toBeEnabled();
   });
 
-  it("gives the focus back to Start dev after a failed start", async () => {
-    const user = userEvent.setup();
+  it("gives the focus back to Start dev after a failed start", async ({ signal }) => {
+    const user = setupUser(signal);
     const { held, call } = heldFailure();
-    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo" })], createWatch: call });
-    const c = await card("WT-20");
+    const { v } = page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo" })], createWatch: call });
+    const c = await card(v, "WT-20");
     const button = await within(c).findByRole("button", { name: "Start dev" });
     button.focus();
     await user.keyboard("{Enter}");
@@ -307,16 +307,16 @@ describe("suggestion cards", () => {
     await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toHaveFocus());
   });
 
-  it("keeps the focus in the message box when a start fails while the user types", async () => {
-    const user = userEvent.setup();
+  it("keeps the focus in the message box when a start fails while the user types", async ({ signal }) => {
+    const user = setupUser(signal);
     const { held, call } = heldFailure();
-    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo" })], createWatch: call });
-    const c = await card("WT-20");
+    const { v } = page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo" })], createWatch: call });
+    const c = await card(v, "WT-20");
     const button = await within(c).findByRole("button", { name: "Start dev" });
     button.focus();
     await user.keyboard("{Enter}");
     await blurWhenDisabled(button);
-    const box = screen.getByRole("textbox", { name: "Message" });
+    const box = v.getByRole("textbox", { name: "Message" });
     await user.click(box);
     await user.keyboard("Hi");
     act(() => held.reject(new Error("the store is locked")));
@@ -326,17 +326,17 @@ describe("suggestion cards", () => {
     expect(box).toHaveValue("Hi");
   });
 
-  it("moves no focus after a 409 when a load found a watch of the issue, also after that watch is done", async () => {
+  it("moves no focus after a 409 when a load found a watch of the issue, also after that watch is done", async ({ signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     const { held, call } = heldFailure();
     let open: Watch[] = [];
-    page([suggestion()], {
+    const { v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo" })],
       watches: async () => open,
       createWatch: call,
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     const button = await within(c).findByRole("button", { name: "Start dev" });
     button.focus();
     await user.keyboard("{Enter}");
@@ -355,17 +355,17 @@ describe("suggestion cards", () => {
     expect(document.body).toHaveFocus();
   });
 
-  it("moves the focus to the link of the watch when a load finds it after a 409", async () => {
+  it("moves the focus to the link of the watch when a load finds it after a 409", async ({ signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     const { held, call } = heldFailure();
     let open: Watch[] = [];
-    page([suggestion()], {
+    const { v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo" })],
       watches: async () => open,
       createWatch: call,
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     const button = await within(c).findByRole("button", { name: "Start dev" });
     button.focus();
     await user.keyboard("{Enter}");
@@ -377,17 +377,17 @@ describe("suggestion cards", () => {
     expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveFocus();
   });
 
-  it("moves the focus to the link of the watch when a load finds it after a 409 on Link this watch", async () => {
+  it("moves the focus to the link of the watch when a load finds it after a 409 on Link this watch", async ({ signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     const { held, call } = heldFailure();
     let open: Watch[] = [];
-    page([suggestion()], {
+    const { v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
       watches: async () => open,
       linkWatch: call,
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     const button = await within(c).findByRole("button", { name: "Link this watch" });
     button.focus();
     await user.keyboard("{Enter}");
@@ -399,17 +399,17 @@ describe("suggestion cards", () => {
     expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveFocus();
   });
 
-  it("moves no focus after a 409 on Link this watch when a load found a watch of the issue", async () => {
+  it("moves no focus after a 409 on Link this watch when a load found a watch of the issue", async ({ signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     const { held, call } = heldFailure();
     let open: Watch[] = [];
-    page([suggestion()], {
+    const { v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
       watches: async () => open,
       linkWatch: call,
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     const button = await within(c).findByRole("button", { name: "Link this watch" });
     button.focus();
     await user.keyboard("{Enter}");
@@ -427,22 +427,22 @@ describe("suggestion cards", () => {
     expect(document.body).toHaveFocus();
   });
 
-  it.each([
+  it.for([
     ["Start dev", "createWatch"],
     ["Link this watch", "linkWatch"],
   ] as const)(
     "moves no focus when a load without a watch of the issue comes between a 409 on %s and a load with a watch",
-    async (name, route) => {
+    async ([name, route], { signal }) => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
-      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
       const { held, call } = heldFailure();
       let open: Watch[] = [];
-      page([suggestion()], {
+      const { v } = page([suggestion()], {
         issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
         watches: async () => open,
         [route]: call,
       });
-      const c = await card("WT-20");
+      const c = await card(v, "WT-20");
       const button = await within(c).findByRole("button", { name });
       button.focus();
       await user.keyboard("{Enter}");
@@ -462,11 +462,11 @@ describe("suggestion cards", () => {
 
   // The card of WT-20 waits after a 409 on Start dev. A start or a link on the card of WT-21 copies the facts, but is not a load:
   // the wait stays, and the next load that finds the watch of WT-20 gives its link the focus.
-  it.each(["Start dev", "Link this watch"] as const)(
+  it.for(["Start dev", "Link this watch"] as const)(
     "keeps the wait of a 409 when %s on the card of another issue copies the facts",
-    async (name) => {
+    async (name, { signal }) => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
-      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
       const { held, call } = heldFailure();
       let open: Watch[] = [];
       let linked: string | null = null;
@@ -476,7 +476,7 @@ describe("suggestion cards", () => {
           { issue: "WT-21", summary: "It comes next." },
         ],
       });
-      page([twoItems], {
+      const { v } = page([twoItems], {
         getWatch: async () => ({ ...withSuggestions(twoItems), issue: linked }),
         issues: async () => [
           issue({ key: "WT-20", status: "Todo", closedAt: null }),
@@ -492,8 +492,8 @@ describe("suggestion cards", () => {
           return watch({ id: "w1", issue: input.issue });
         },
       });
-      const a = await card("WT-20");
-      const b = await card("WT-21");
+      const a = await card(v, "WT-20");
+      const b = await card(v, "WT-21");
       const button = await within(a).findByRole("button", { name: "Start dev" });
       button.focus();
       await user.keyboard("{Enter}");
@@ -512,13 +512,13 @@ describe("suggestion cards", () => {
     },
   );
 
-  it("keeps the wait of a 409 when a load cannot load the facts", async () => {
+  it("keeps the wait of a 409 when a load cannot load the facts", async ({ signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     const { held, call } = heldFailure();
     let open: Watch[] = [];
     let fail = false;
-    page([suggestion()], {
+    const { v } = page([suggestion()], {
       issues: async () => {
         if (fail) throw new Error("down");
         return [issue({ key: "WT-20", status: "Todo" })];
@@ -526,7 +526,7 @@ describe("suggestion cards", () => {
       watches: async () => open,
       createWatch: call,
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     const button = await within(c).findByRole("button", { name: "Start dev" });
     button.focus();
     await user.keyboard("{Enter}");
@@ -535,7 +535,7 @@ describe("suggestion cards", () => {
     await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toHaveFocus());
     fail = true;
     await reload();
-    expect(factsNotes()).toEqual([["status", "Could not load the issues. The cards may be out of date."]]);
+    expect(factsNotes(v)).toEqual([["status", "Could not load the issues. The cards may be out of date."]]);
     act(() => button.blur());
     expect(document.body).toHaveFocus();
     fail = false;
@@ -544,22 +544,22 @@ describe("suggestion cards", () => {
     expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveFocus();
   });
 
-  it.each([
+  it.for([
     ["Start dev", "createWatch"],
     ["Link this watch", "linkWatch"],
-  ] as const)("ends the wait of a 409 on a new %s on the card", async (name, route) => {
+  ] as const)("ends the wait of a 409 on a new %s on the card", async ([name, route], { signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     const first = heldFailure();
     const second = heldFailure();
     let calls = 0;
     let open: Watch[] = [];
-    page([suggestion()], {
+    const { v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
       watches: async () => open,
       [route]: () => (++calls === 1 ? first.call() : second.call()),
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     const button = await within(c).findByRole("button", { name });
     button.focus();
     await user.keyboard("{Enter}");
@@ -578,17 +578,17 @@ describe("suggestion cards", () => {
     expect(document.body).toHaveFocus();
   });
 
-  it("moves no focus when a 409 lands after the commit of a load with a watch, before the passive effects", async () => {
+  it("moves no focus when a 409 lands after the commit of a load with a watch, before the passive effects", async ({ signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     const { held, call } = heldFailure();
     let open: Watch[] = [];
-    page([suggestion()], {
+    const { v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo" })],
       watches: async () => open,
       createWatch: call,
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     const button = await within(c).findByRole("button", { name: "Start dev" });
     button.focus();
     await user.keyboard("{Enter}");
@@ -610,23 +610,23 @@ describe("suggestion cards", () => {
     expect(document.body).toHaveFocus();
   });
 
-  it.each([
+  it.for([
     ["Start dev", "createWatch"],
     ["Link this watch", "linkWatch"],
   ] as const)(
     "keeps the wait of a 409 on %s that lands after the commit of a load without a watch, before the passive effects",
-    async (name, route) => {
+    async ([name, route], { signal }) => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
-      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
       const { held, call } = heldFailure();
       let title = "Prove runs";
       let open: Watch[] = [];
-      page([suggestion()], {
+      const { v } = page([suggestion()], {
         issues: async () => [issue({ key: "WT-20", title, status: "Todo", closedAt: null })],
         watches: async () => open,
         [route]: call,
       });
-      const c = await card("WT-20");
+      const c = await card(v, "WT-20");
       const button = await within(c).findByRole("button", { name });
       button.focus();
       await user.keyboard("{Enter}");
@@ -651,24 +651,24 @@ describe("suggestion cards", () => {
     },
   );
 
-  it.each([
+  it.for([
     ["Start dev", "Link this watch"],
     ["Link this watch", "Start dev"],
     ["Link this watch", "Link this watch"],
-  ] as const)("moves no focus when a %s that fails after a 409 on %s ends the wait", async (next, first) => {
+  ] as const)("moves no focus when a %s that fails after a 409 on %s ends the wait", async ([next, first], { signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     const start = heldFailure();
     const link = heldFailure();
     const held = { "Start dev": start.held, "Link this watch": link.held };
     let open: Watch[] = [];
-    page([suggestion()], {
+    const { v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
       watches: async () => open,
       createWatch: start.call,
       linkWatch: link.call,
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     const button = await within(c).findByRole("button", { name: first });
     button.focus();
     await user.keyboard("{Enter}");
@@ -689,24 +689,24 @@ describe("suggestion cards", () => {
     expect(document.body).toHaveFocus();
   });
 
-  it("keeps the focus in the message box when a load finds a watch after a 409", async () => {
+  it("keeps the focus in the message box when a load finds a watch after a 409", async ({ signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     const { held, call } = heldFailure();
     let open: Watch[] = [];
-    page([suggestion()], {
+    const { v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo" })],
       watches: async () => open,
       createWatch: call,
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     const button = await within(c).findByRole("button", { name: "Start dev" });
     button.focus();
     await user.keyboard("{Enter}");
     await blurWhenDisabled(button);
     act(() => held.reject(new ApiRequestError(409, { error: "the issue has an active run" })));
     await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toHaveFocus());
-    const box = screen.getByRole("textbox", { name: "Message" });
+    const box = v.getByRole("textbox", { name: "Message" });
     await user.click(box);
     open = [watch({ id: "w5", issue: "WT-20" })];
     await reload();
@@ -715,16 +715,16 @@ describe("suggestion cards", () => {
     expect(box).toHaveFocus();
   });
 
-  it("removes the error of a start when a load finds a watch of the issue, also after that watch is done", async () => {
+  it("removes the error of a start when a load finds a watch of the issue, also after that watch is done", async ({ signal }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = setupUser(signal, { advanceTimers: vi.advanceTimersByTime });
     let open: Watch[] = [];
-    page([suggestion()], {
+    const { v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo" })],
       watches: async () => open,
       createWatch: () => Promise.reject(new ApiRequestError(409, { error: "the issue has an active run" })),
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     await user.click(await within(c).findByRole("button", { name: "Start dev" }));
     expect(await within(c).findByRole("alert")).toHaveTextContent("Could not start the watch");
     open = [watch({ id: "w5", issue: "WT-20" })];
@@ -743,13 +743,13 @@ describe("suggestion cards", () => {
   it("keeps the last facts and shows one status note when a load cannot load them, and a later load removes the note", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let fail = false;
-    const client = page([suggestion()], {
+    const { client, v } = page([suggestion()], {
       issues: async () => {
         if (fail) throw new Error("down");
         return [issue({ key: "WT-20", title: "Prove runs", status: "Todo" })];
       },
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     expect(await within(c).findByRole("button", { name: "Start dev" })).toBeInTheDocument();
     fail = true;
     const calls = vi.mocked(client.issues.list).mock.calls.length;
@@ -757,11 +757,11 @@ describe("suggestion cards", () => {
     expect(vi.mocked(client.issues.list).mock.calls.length).toBeGreaterThan(calls);
     expect(within(c).getByText("Prove runs")).toBeInTheDocument();
     expect(within(c).getByRole("button", { name: "Start dev" })).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(factsNotes()).toEqual([["status", "Could not load the issues. The cards may be out of date."]]);
+    expect(v.queryByRole("alert")).not.toBeInTheDocument();
+    expect(factsNotes(v)).toEqual([["status", "Could not load the issues. The cards may be out of date."]]);
     fail = false;
     await reload();
-    await waitFor(() => expect(factsNotes()).toEqual([]));
+    await waitFor(() => expect(factsNotes(v)).toEqual([]));
     expect(within(c).getByRole("button", { name: "Start dev" })).toBeInTheDocument();
   });
 
@@ -769,7 +769,7 @@ describe("suggestion cards", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let lists = [suggestion()];
     let fail = false;
-    page([], {
+    const { v } = page([], {
       getWatch: async () => withSuggestions(...lists),
       // IssueTitlesProvider reads all the issues with no params. That read is not the read of the cards.
       issues: async ({ keys } = {}) => {
@@ -777,7 +777,7 @@ describe("suggestion cards", () => {
         return [issue({ key: "WT-20", title: "Prove runs", status: "Todo" }), issue({ key: "WT-7", title: "Sync", status: "Backlog" })];
       },
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     expect(await within(c).findByRole("button", { name: "Start dev" })).toBeInTheDocument();
     lists = [
       suggestion(),
@@ -785,52 +785,52 @@ describe("suggestion cards", () => {
     ];
     fail = true;
     await reload();
-    const sync = await card("WT-7");
+    const sync = await card(v, "WT-7");
     // The last facts have only WT-20, so they do not tell about WT-7.
     await waitFor(() =>
-      expect(factsNotes()).toEqual([["alert", "Could not load the issues. The cards show the key and the summary only."]]),
+      expect(factsNotes(v)).toEqual([["alert", "Could not load the issues. The cards show the key and the summary only."]]),
     );
     expect(within(sync).getByText("It is the next step.")).toBeInTheDocument();
     // The WT-20 card also loses its facts, so it has no start.
-    expect(within(await card("WT-20")).queryByRole("button", { name: "Start dev" })).not.toBeInTheDocument();
+    expect(within(await card(v, "WT-20")).queryByRole("button", { name: "Start dev" })).not.toBeInTheDocument();
   });
 
   it("shows one alert above the chat for two lists when no load gave facts, and a later load removes it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let fail = true;
-    page(twoLists, {
+    const { v } = page(twoLists, {
       issues: async () => {
         if (fail) throw new Error("down");
         return [issue({ key: "WT-20", title: "Prove runs", status: "Todo" })];
       },
     });
-    const log = await screen.findByRole("log", { name: "Messages" });
-    await screen.findAllByRole("region", { name: /^Suggested issues/ });
-    const alert = await screen.findByRole("alert");
+    const log = await v.findByRole("log", { name: "Messages" });
+    await v.findAllByRole("region", { name: /^Suggested issues/ });
+    const alert = await v.findByRole("alert");
     expect(alert).toHaveTextContent("Could not load the issues. The cards show the key and the summary only.");
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(v.getAllByRole("alert")).toHaveLength(1);
     expect(log).not.toContainElement(alert);
-    expect(factsNotes()).toHaveLength(1);
+    expect(factsNotes(v)).toHaveLength(1);
     fail = false;
     await reload();
-    expect(await screen.findAllByText("Prove runs")).toHaveLength(2);
-    expect(factsNotes()).toEqual([]);
+    expect(await v.findAllByText("Prove runs")).toHaveLength(2);
+    expect(factsNotes(v)).toEqual([]);
   });
 
   it("shows no note for a watch without a suggestion when the issues do not load", async () => {
-    page([], { issues: () => Promise.reject(new Error("down")) });
-    await screen.findByRole("log", { name: "Messages" });
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(factsNotes()).toEqual([]);
+    const { v } = page([], { issues: () => Promise.reject(new Error("down")) });
+    await v.findByRole("log", { name: "Messages" });
+    expect(v.queryByRole("alert")).not.toBeInTheDocument();
+    expect(factsNotes(v)).toEqual([]);
   });
 
   it.each([
     ["issues", { issues: () => Promise.reject(new Error("down")) }],
     ["watches", { watches: () => Promise.reject(new Error("down")) }],
   ] as const)("shows a failed note, the key and the summary, and no button when the %s do not load", async (_, more) => {
-    page([suggestion()], { issues: async () => [issue({ key: "WT-20", title: "Prove runs", status: "Todo" })], ...more });
-    const list = await screen.findByRole("region", { name: /^Suggested issues/ });
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the issues.");
+    const { v } = page([suggestion()], { issues: async () => [issue({ key: "WT-20", title: "Prove runs", status: "Todo" })], ...more });
+    const list = await v.findByRole("region", { name: /^Suggested issues/ });
+    expect(await v.findByRole("alert")).toHaveTextContent("Could not load the issues.");
     expect(within(list).queryByRole("alert")).not.toBeInTheDocument();
     const c = within(list).getByRole("article", { name: "WT-20 suggestion" });
     expect(within(c).getByText("It unblocks the proofs in runs.")).toBeInTheDocument();
@@ -839,17 +839,17 @@ describe("suggestion cards", () => {
   });
 
   it("does not load the issues for a watch without a suggestion", async () => {
-    const client = page([]);
-    await screen.findByRole("log", { name: "Messages" });
-    expect(screen.queryByRole("region", { name: /^Suggested issues/ })).not.toBeInTheDocument();
+    const { client, v } = page([]);
+    await v.findByRole("log", { name: "Messages" });
+    expect(v.queryByRole("region", { name: /^Suggested issues/ })).not.toBeInTheDocument();
     // The issue titles of the app read the issues too. Only the facts of the cards read the watches.
     expect(client.watches.list).not.toHaveBeenCalled();
   });
 
-  it("links the issue to the watch on Link this watch, and the card then tells that the watch is on the issue", async () => {
-    const user = userEvent.setup();
+  it("links the issue to the watch on Link this watch, and the card then tells that the watch is on the issue", async ({ signal }) => {
+    const user = setupUser(signal);
     let linked: string | null = null;
-    const client = page([suggestion()], {
+    const { client, v } = page([suggestion()], {
       getWatch: async () => ({ ...withSuggestions(suggestion()), issue: linked }),
       issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
       linkWatch: async (_id, input) => {
@@ -857,37 +857,37 @@ describe("suggestion cards", () => {
         return watch({ id: "w1", issue: input.issue });
       },
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     expect(await within(c).findByRole("button", { name: "Start dev" })).toBeInTheDocument();
     await user.click(within(c).getByRole("button", { name: "Link this watch" }));
     expect(client.watches.link).toHaveBeenCalledWith("w1", { issue: "WT-20" });
     expect(await within(c).findByText("This watch is on WT-20")).toBeInTheDocument();
     expect(within(c).queryByRole("link", { name: "Go to the watch of WT-20" })).not.toBeInTheDocument();
     expect(within(c).queryByRole("button")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+    expect(v.getByRole("heading", { level: 1 })).toHaveFocus();
     expect(client.watches.create).not.toHaveBeenCalled();
   });
 
-  it("shows the error of a link, and Link this watch again for a retry", async () => {
-    const user = userEvent.setup();
-    page([suggestion()], {
+  it("shows the error of a link, and Link this watch again for a retry", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
       linkWatch: () => Promise.reject(new Error("the watch already has issue WT-3")),
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     await user.click(await within(c).findByRole("button", { name: "Link this watch" }));
     expect(await within(c).findByRole("alert")).toHaveTextContent("Could not link the watch: the watch already has issue WT-3");
     expect(within(c).getByRole("button", { name: "Link this watch" })).toBeEnabled();
   });
 
-  it("gives the focus back to Link this watch after a failed link", async () => {
-    const user = userEvent.setup();
+  it("gives the focus back to Link this watch after a failed link", async ({ signal }) => {
+    const user = setupUser(signal);
     const { held, call } = heldFailure();
-    page([suggestion()], {
+    const { v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
       linkWatch: call,
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     const button = await within(c).findByRole("button", { name: "Link this watch" });
     button.focus();
     await user.keyboard("{Enter}");
@@ -898,19 +898,19 @@ describe("suggestion cards", () => {
     await waitFor(() => expect(within(c).getByRole("button", { name: "Link this watch" })).toHaveFocus());
   });
 
-  it("keeps the focus in the message box when a link fails while the user types", async () => {
-    const user = userEvent.setup();
+  it("keeps the focus in the message box when a link fails while the user types", async ({ signal }) => {
+    const user = setupUser(signal);
     const { held, call } = heldFailure();
-    page([suggestion()], {
+    const { v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
       linkWatch: call,
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     const button = await within(c).findByRole("button", { name: "Link this watch" });
     button.focus();
     await user.keyboard("{Enter}");
     await blurWhenDisabled(button);
-    const box = screen.getByRole("textbox", { name: "Message" });
+    const box = v.getByRole("textbox", { name: "Message" });
     await user.click(box);
     await user.keyboard("Hi");
     act(() => held.reject(new Error("the watch already has issue WT-3")));
@@ -921,32 +921,32 @@ describe("suggestion cards", () => {
   });
 
   it("shows only Link this watch for an issue in progress", async () => {
-    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "In Progress", closedAt: null })] });
-    const c = await card("WT-20");
+    const { v } = page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "In Progress", closedAt: null })] });
+    const c = await card(v, "WT-20");
     expect(await within(c).findByRole("button", { name: "Link this watch" })).toBeInTheDocument();
     expect(within(c).getAllByRole("button")).toHaveLength(1);
   });
 
   it("shows no Link this watch for a closed issue", async () => {
-    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Done" })] });
-    const c = await card("WT-20");
+    const { v } = page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Done" })] });
+    const c = await card(v, "WT-20");
     expect(await within(c).findByText("Done")).toBeInTheDocument();
     expect(within(c).queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("shows no Link this watch for an issue in a closed status with no closedAt", async () => {
-    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Canceled", closedAt: null })] });
-    const c = await card("WT-20");
+    const { v } = page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Canceled", closedAt: null })] });
+    const c = await card(v, "WT-20");
     expect(await within(c).findByText("Canceled")).toBeInTheDocument();
     expect(within(c).queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("shows no Link this watch in a done watch", async () => {
-    page([], {
+    const { v } = page([], {
       getWatch: async () => ({ ...withSuggestions(suggestion()), doneAt: "2026-10-20T11:00:00.000Z" }),
       issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })],
     });
-    const c = await card("WT-20");
+    const c = await card(v, "WT-20");
     expect(await within(c).findByRole("button", { name: "Start dev" })).toBeInTheDocument();
     expect(within(c).queryByRole("button", { name: "Link this watch" })).not.toBeInTheDocument();
   });
@@ -960,25 +960,26 @@ describe("suggestion list box", () => {
       { issue: "WT-21", summary: "It is the next step." },
     ],
   });
-  const list = () => screen.findByRole("region", { name: `Suggested issues, ${formatDate("2026-10-20T10:01:00.000Z")}` });
-  const toggle = async () => within(await list()).getByRole("button", { name: /^(Minimize|Show)$/ });
+  const list = (v: View) => v.findByRole("region", { name: `Suggested issues, ${formatDate("2026-10-20T10:01:00.000Z")}` });
+  const toggle = async (v: View) => within(await list(v)).getByRole("button", { name: /^(Minimize|Show)$/ });
 
-  it("has one eye button for the list, and minimizes it to the title, the time and the count of cards", async () => {
-    const user = userEvent.setup();
-    page([twoItems], { issues: async () => [issue({ key: "WT-20", status: "Todo" }), issue({ key: "WT-21", status: "Todo" })] });
-    await card("WT-21");
-    expect(within(await list()).getAllByRole("button", { name: /^(Minimize|Show)$/ })).toHaveLength(1);
-    expect(await toggle()).toHaveAccessibleName("Minimize");
-    expect(await toggle()).toHaveAccessibleDescription("Suggested issues");
-    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+  it("has one eye button for the list, and minimizes it to the title, the time and the count of cards", async ({ signal }) => {
+    const user = setupUser(signal);
+    const { v } = page([twoItems], { issues: async () => [issue({ key: "WT-20", status: "Todo" }), issue({ key: "WT-21", status: "Todo" })] });
+    await card(v, "WT-21");
+    expect(within(await list(v)).getAllByRole("button", { name: /^(Minimize|Show)$/ })).toHaveLength(1);
+    expect(await toggle(v)).toHaveAccessibleName("Minimize");
+    expect(await toggle(v)).toHaveAccessibleDescription("Suggested issues");
+    expect(await toggle(v)).toHaveAttribute("aria-expanded", "true");
 
-    await user.click(await toggle());
-    expect(await toggle()).toHaveAccessibleName("Show");
-    expect(await toggle()).toHaveAccessibleDescription("Suggested issues");
-    expect(await toggle()).toHaveAttribute("aria-expanded", "false");
-    expect(document.getElementById((await toggle()).getAttribute("aria-controls")!)).not.toBeVisible();
-    expect(within(await list()).queryByRole("article")).not.toBeInTheDocument();
-    const line = within(await list()).getByText("Suggested issues").closest("p")!;
+    await user.click(await toggle(v));
+    expect(await toggle(v)).toHaveAccessibleName("Show");
+    expect(await toggle(v)).toHaveAccessibleDescription("Suggested issues");
+    expect(await toggle(v)).toHaveAttribute("aria-expanded", "false");
+    const controlled = (await toggle(v)).getAttribute("aria-controls");
+    expect((await list(v)).querySelector(`[id="${controlled}"]`)).not.toBeVisible();
+    expect(within(await list(v)).queryByRole("article")).not.toBeInTheDocument();
+    const line = within(await list(v)).getByText("Suggested issues").closest("p")!;
     expect(line).toBeVisible();
     expect(line).toHaveTextContent(`Suggested issues${formatDate("2026-10-20T10:01:00.000Z")}2 issues`);
     // jsdom has no layout. The time is the part of the line that shrinks on a narrow screen, so the title and the
@@ -986,81 +987,81 @@ describe("suggestion list box", () => {
     expect(within(line).getByText(formatDate("2026-10-20T10:01:00.000Z"))).toHaveClass("box-line-time");
     expect(localStorage.getItem(key)).toBe("min");
 
-    await user.click(await toggle());
-    expect(await toggle()).toHaveAccessibleName("Minimize");
-    expect(await card("WT-20")).toBeVisible();
+    await user.click(await toggle(v));
+    expect(await toggle(v)).toHaveAccessibleName("Minimize");
+    expect(await card(v, "WT-20")).toBeVisible();
     expect(localStorage.getItem(key)).toBe("open");
   });
 
   it("starts a list in which each card has a watch minimized, with the count of one card", async () => {
-    page([suggestion()], { watches: async () => [watch({ id: "w5", issue: "WT-20" })] });
-    await waitFor(async () => expect(await toggle()).toHaveAccessibleName("Show"));
-    expect(await toggle()).toHaveAttribute("aria-expanded", "false");
-    expect(within(await list()).getByText("1 issue")).toBeVisible();
+    const { v } = page([suggestion()], { watches: async () => [watch({ id: "w5", issue: "WT-20" })] });
+    await waitFor(async () => expect(await toggle(v)).toHaveAccessibleName("Show"));
+    expect(await toggle(v)).toHaveAttribute("aria-expanded", "false");
+    expect(within(await list(v)).getByText("1 issue")).toBeVisible();
   });
 
   it("starts a list in which each card has a done watch minimized", async () => {
-    page([suggestion()], {
+    const { v } = page([suggestion()], {
       issues: async () => [issue({ key: "WT-20", status: "Done" })],
       watches: async () => [watch({ id: "w5", issue: "WT-20", doneAt: "2026-10-20T11:00:00.000Z" })],
     });
-    await waitFor(async () => expect(await toggle()).toHaveAccessibleName("Show"));
-    expect(await toggle()).toHaveAttribute("aria-expanded", "false");
+    await waitFor(async () => expect(await toggle(v)).toHaveAccessibleName("Show"));
+    expect(await toggle(v)).toHaveAttribute("aria-expanded", "false");
   });
 
   it("starts a list with a card without a watch open", async () => {
-    page([twoItems], { watches: async () => [watch({ id: "w5", issue: "WT-20" })] });
-    await card("WT-21");
-    expect(await toggle()).toHaveAccessibleName("Minimize");
-    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+    const { v } = page([twoItems], { watches: async () => [watch({ id: "w5", issue: "WT-20" })] });
+    await card(v, "WT-21");
+    expect(await toggle(v)).toHaveAccessibleName("Minimize");
+    expect(await toggle(v)).toHaveAttribute("aria-expanded", "true");
   });
 
   it("starts a list open when no facts loaded", async () => {
-    page([suggestion()], { issues: () => Promise.reject(new Error("network down")) });
-    await screen.findByRole("alert");
-    expect(await toggle()).toHaveAccessibleName("Minimize");
-    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+    const { v } = page([suggestion()], { issues: () => Promise.reject(new Error("network down")) });
+    await v.findByRole("alert");
+    expect(await toggle(v)).toHaveAccessibleName("Minimize");
+    expect(await toggle(v)).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("shows the error of a start that fails after the user minimized the list", async () => {
-    const user = userEvent.setup();
+  it("shows the error of a start that fails after the user minimized the list", async ({ signal }) => {
+    const user = setupUser(signal);
     const { held, call } = heldFailure();
-    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo" })], createWatch: call });
-    await user.click(await within(await card("WT-20")).findByRole("button", { name: "Start dev" }));
-    await user.click(await toggle());
-    expect(await toggle()).toHaveAttribute("aria-expanded", "false");
+    const { v } = page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo" })], createWatch: call });
+    await user.click(await within(await card(v, "WT-20")).findByRole("button", { name: "Start dev" }));
+    await user.click(await toggle(v));
+    expect(await toggle(v)).toHaveAttribute("aria-expanded", "false");
 
     act(() => held.reject(new Error("the store is locked")));
-    const alert = await screen.findByRole("alert");
+    const alert = await v.findByRole("alert");
     expect(alert).toHaveTextContent("Could not start the watch: the store is locked");
     expect(alert).toBeVisible();
-    expect(await toggle()).toHaveAccessibleName("Minimize");
-    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(await toggle(v)).toHaveAccessibleName("Minimize");
+    expect(await toggle(v)).toHaveAttribute("aria-expanded", "true");
     // The page opened the list, not the user, so the store keeps the choice of the user.
     expect(localStorage.getItem(key)).toBe("min");
   });
 
-  it("shows the error of a link that fails after the user minimized the list", async () => {
-    const user = userEvent.setup();
+  it("shows the error of a link that fails after the user minimized the list", async ({ signal }) => {
+    const user = setupUser(signal);
     const { held, call } = heldFailure();
-    page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })], linkWatch: call });
-    await user.click(await within(await card("WT-20")).findByRole("button", { name: "Link this watch" }));
-    await user.click(await toggle());
-    expect(await toggle()).toHaveAttribute("aria-expanded", "false");
+    const { v } = page([suggestion()], { issues: async () => [issue({ key: "WT-20", status: "Todo", closedAt: null })], linkWatch: call });
+    await user.click(await within(await card(v, "WT-20")).findByRole("button", { name: "Link this watch" }));
+    await user.click(await toggle(v));
+    expect(await toggle(v)).toHaveAttribute("aria-expanded", "false");
 
     act(() => held.reject(new Error("the watch already has issue WT-3")));
-    const alert = await screen.findByRole("alert");
+    const alert = await v.findByRole("alert");
     expect(alert).toHaveTextContent("Could not link the watch: the watch already has issue WT-3");
     expect(alert).toBeVisible();
-    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(await toggle(v)).toHaveAttribute("aria-expanded", "true");
     expect(localStorage.getItem(key)).toBe("min");
   });
 
   it("starts a list in its stored state, not in its default", async () => {
     localStorage.setItem(key, "open");
-    page([suggestion()], { watches: async () => [watch({ id: "w5", issue: "WT-20" })] });
-    expect(await within(await card("WT-20")).findByRole("link", { name: "Go to the watch of WT-20" })).toBeVisible();
-    expect(await toggle()).toHaveAccessibleName("Minimize");
-    expect(await toggle()).toHaveAttribute("aria-expanded", "true");
+    const { v } = page([suggestion()], { watches: async () => [watch({ id: "w5", issue: "WT-20" })] });
+    expect(await within(await card(v, "WT-20")).findByRole("link", { name: "Go to the watch of WT-20" })).toBeVisible();
+    expect(await toggle(v)).toHaveAccessibleName("Minimize");
+    expect(await toggle(v)).toHaveAttribute("aria-expanded", "true");
   });
 });
