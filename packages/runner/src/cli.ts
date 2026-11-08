@@ -127,8 +127,7 @@ async function serve(): Promise<void> {
       void runner.stop();
     });
   }
-  // A runner that lost the lease exits 1. A clean stop releases the lease after stop() ends, and exits 0 also
-  // when a poll call that hangs holds the event loop.
+  // A runner that lost the lease exits 1. A clean stop exits 0 after the release.
   await serveThenExit(runner, shutdown.signal);
 }
 

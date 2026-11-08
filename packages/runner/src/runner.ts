@@ -3397,10 +3397,8 @@ export async function serveUntilStop(
   return 0;
 }
 
-// Serves until the stop, then exits the process with the code of serveUntilStop, also with 0. A poll call
-// that hangs can still be in flight after the stop, and its fetch holds the event loop until the timeout of
-// the client. The exit does not wait for it: that poll starts no work after the stop. stop() waits for the
-// turns, the acks and the other work of the runner, and the release ended before the exit.
+// Exits with the code of serveUntilStop, also 0. A poll call that hangs after the stop holds the event loop
+// until the timeout of the client. That poll starts no work, so the exit does not wait for it.
 export async function serveThenExit(
   runner: Pick<ReturnType<typeof createRunner>, "serve" | "stop" | "release">,
   signal: AbortSignal,
