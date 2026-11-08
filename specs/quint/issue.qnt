@@ -88,7 +88,7 @@ module issue {
   // DEV_STATUSES and SIGHTING_DEV_STATUSES in packages/contract/src/schemas.ts.
   pure val DEV_STATUSES = Set(Todo, InProgress)
   pure val SIGHTING_DEV_STATUSES = Set(Backlog, Todo)
-  // SIGHTING_DEV_RUN_STATUSES in packages/runner/src/runner.ts: the live statuses in which the claim takes the dev
+  // SIGHTING_DEV_RUN_STATUSES in packages/runner/src/claim.ts: the live statuses in which the claim takes the dev
   // run of Dev on a sighting.
   pure val SIGHTING_DEV_RUN_STATUSES = SIGHTING_DEV_STATUSES.union(DEV_STATUSES)
   pure def isClosed(s: IssueStatus): bool = s == IssueDone or s == IssueCanceled

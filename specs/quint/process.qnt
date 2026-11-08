@@ -19,9 +19,9 @@
 // A person moves an issue in Linear only to Done or Canceled: another move by a person can break each rule of the
 // issue status, so the model checks the moves of the process. GitHub moves the issue to Done at the merge.
 // Maps to the code: each action names the action of the segment that it composes. The checks that cross segments are
-// the claim (work() in packages/runner/src/runner.ts: the live status for a scoping and a dev run, watchPr for a
-// handoff, merge or answer run), the resume (resume() in runner.ts: the live issue of a scoping and a dev run, the
-// change to running with requireNoActiveRun), insertRun (packages/api/src/routes/runs.ts), and Mark done
+// the claim (work() in packages/runner/src/claim.ts: the live status for a scoping and a dev run, watchPr in
+// agent-turn.ts for a handoff, merge or answer run), the resume (resume() in poll.ts: the live issue of a scoping and a
+// dev run, the change to running with requireNoActiveRun), insertRun (packages/api/src/routes/runs.ts), and Mark done
 // (doneBlocker in packages/api/src/routes/watches.ts).
 module process {
   import base.* from "./base"
@@ -40,7 +40,7 @@ module process {
   pure val WAITING = Set(Backlog, InScoping, Todo)
   pure val DEV_STATUSES = Set(Todo, InProgress)
   pure val SIGHTING_DEV_STATUSES = Set(Backlog, Todo)
-  // SIGHTING_DEV_RUN_STATUSES in packages/runner/src/runner.ts: the live statuses in which the claim takes the dev
+  // SIGHTING_DEV_RUN_STATUSES in packages/runner/src/claim.ts: the live statuses in which the claim takes the dev
   // run of Dev on a sighting.
   pure val SIGHTING_DEV_RUN_STATUSES = SIGHTING_DEV_STATUSES.union(DEV_STATUSES)
   pure val CLOSED = Set(IssueDone, IssueCanceled)
@@ -127,7 +127,7 @@ module process {
   def roundAtHead(watch: int): bool = pr(watch).roundBy != 0 and pr(watch).roundClosed and pr(watch).coversAt == pr(watch).pushedAt
   // The open questions of the watch, also of a stopped run (openQuestions of packages/api/src/routes/in-progress.ts).
   def watchAsks(watch: int): bool = runsOf(watch).exists(r => hasOpenQuestion(w, r))
-  // queueHandoff in runner.ts: a merged PR, a counted handoff run, after a merge run the checks of the dev run and of
+  // queueHandoff in turns.ts: a merged PR, a counted handoff run, after a merge run the checks of the dev run and of
   // the open PR, and an issue in Scoping (a hand back left it there).
   def handoffSkipped(watch: int): bool = or {
     pr(watch).mergedSeen,
@@ -346,7 +346,7 @@ module process {
   }
 
   // A resume reads the live issue of a scoping run on an issue and of a dev run (WT-674). A resume of a handoff, merge
-  // or answer run reads the PR of the watch again (runPr in runner.ts): a PR that is not open starts no turn
+  // or answer run reads the PR of the watch again (runPr in agent-turn.ts): a PR that is not open starts no turn
   // (TurnError).
   def resumeRefused(r: int): bool = or {
     issueOf(r) != 0 and Set(Scoping, Implementation).contains(at(r).kind) and isClosed(iss(issueOf(r)).linear),
@@ -388,7 +388,7 @@ module process {
   // The end of a turn: a turn that asked, and a chat turn on a waiting run, wait. A dev run takes the outcome of
   // segment 4. A run that holds an open draft waits for the publish, and autoPublish runs. A dev run that ends done
   // with a PR and did not hand back, and a merge run that ends done, make the handoff of the PR due (handoffDue in
-  // runner.ts). The PR is the PR of open_pr in this turn, else the PR of the run: a chat turn with no open_pr call
+  // turns.ts). The PR is the PR of open_pr in this turn, else the PR of the run: a chat turn with no open_pr call
   // also makes it due. The end of a done merge run is its push.
   action endTurn(p: int, r: int, s: RunStatus, err: bool): bool = {
     val x = at(r)
@@ -564,7 +564,7 @@ module process {
 
   // --- The runner: the queues, the publish, the filing and the merge check -----------------------
 
-  // Send of the user on the reply round, then sendReplies in runner.ts with no turn, after the turn of the run
+  // Send of the user on the reply round, then sendReplies in wakeup-actions.ts with no turn, after the turn of the run
   // (exclusive). A PR that is not open, or a head that moved since the save, fails the send with no push. Else the
   // runner pushes the commits of the answer run: the model takes each send as a new head.
   action sendReplies(watch: int): bool = {
@@ -861,7 +861,7 @@ module process {
   // What holds: the issue has a PR. A claim of a dev run starts no turn while Linear has the issue In Review
   // (claimRefused), but a resume does (noDevTurnInReview, fixHereInReviewTest).
   // inReviewHasPr holds only because the model leaves out the dev run that ends done with a document of its issue and
-  // no PR (ADR 0028, missingPr in runner.ts): that run moves the issue to In Review with no PR.
+  // no PR (ADR 0028, missingPr in agent-turn.ts): that run moves the issue to In Review with no PR.
   val inReviewHasOpenPr = ISSUES.forall(i => iss(i).linear == InReview implies watchesOf(i).exists(x => pr(x).status == PrOpen))
   val inReviewNoDevRun = ISSUES.forall(i => iss(i).linear == InReview implies activeOfIssue(w, i).forall(r => at(r).kind != Implementation))
   val inReviewHasPr = ISSUES.forall(i => iss(i).linear == InReview implies watchesOf(i).exists(x => pr(x).status != NoPr))
@@ -932,7 +932,7 @@ module process {
   val doneNoUnfiled = EXTRACTIONS.forall(e => ext(e).status == Unfiled implies not(w.watchDone.get(ext(e).watch)))
   val mergeEndsOnce = ISSUE_WATCHES.forall(x => pr(x).mergeEnds <= 1 and (pr(x).mergeDone implies pr(x).status == PrMerged))
   // The runner queues one handoff run of a PR, and one more only after a handoff run of the PR failed. After a dev
-  // run, queueHandoff in runner.ts does not count a failed handoff run, so the next done turn of the dev run queues
+  // run, queueHandoff in turns.ts does not count a failed handoff run, so the next done turn of the dev run queues
   // the handoff again (handoffAgainAfterFailedHandoffTest). The user can start more from the watch page. The rule
   // counts each handoff run of the PR that failed once: a chat message or an answer can resume a failed run later
   // (resumedFailedHandoffTest).
@@ -1221,7 +1221,7 @@ module process {
       .then(startHandoff(ByUser, 2, 8)).then(claim(1, 8)).then(openReview(8)).then(endTurn(1, 8, Failed, false))
       .expect(and { inv, quiet(2), pr(2).reviewedAt > pr(2).pushedAt, not(canMerge(ByRunner, 2)) })
 
-  // A turn that opens the PR and then hands back makes no handoff due (handoffDue in runner.ts).
+  // A turn that opens the PR and then hands back makes no handoff due (handoffDue in turns.ts).
   run handBackNoHandoffTest =
     scoped
       .then(claim(1, 6)).then(commit(6)).then(openPr(6)).then(handBack(6)).then(endTurn(1, 6, Done, false))
