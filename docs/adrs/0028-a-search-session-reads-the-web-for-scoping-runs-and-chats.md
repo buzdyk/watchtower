@@ -61,9 +61,9 @@ At the end of the session:
   fetched URLs and the `injection` of the search, and returns the findings to the caller. The
   `injection` is the Jev model, the highest score, the flagged URLs and the unscored URLs. It is
   null only when the runner has no Jev. The model and the highest score are null when no page got a
-  score. An unscored URL is a fetched URL with no score: each Jev call for it failed, or the run
-  stopped the call. The fetched text and the text of the `WebSearch` results are
-  dropped.
+  score. An unscored URL is a fetched URL that is not flagged and that has a text with no score:
+  the Jev call for the text failed, or the run stopped the call. The fetched text and the text of
+  the `WebSearch` results are dropped.
 - With no findings, a failure or the time limit: the runner POSTs a failed search with the error,
   and `search_web` gives a tool error.
 - When the POST fails, `search_web` still returns the findings, with `search="not stored"` in the
