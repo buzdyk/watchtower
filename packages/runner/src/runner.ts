@@ -809,8 +809,14 @@ export function createRunner({
         log(`run ${r.id}: the user stopped the run before its turn. The runner starts no turn.`);
         return;
       }
-      // The error of gh can hold a secret value, as the other run errors can.
-      await client.runs.update(r.id, { status: "failed", error: masked(message(err), env), runner: lease.runner });
+      // The error of gh can hold a secret value, as the other run errors can. The user can stop the run after the
+      // step failed and before this write: the write then gets 409 RUN_IS_STOPPED, and that is the stop.
+      try {
+        await client.runs.update(r.id, { status: "failed", error: masked(message(err), env), runner: lease.runner });
+      } catch (failErr) {
+        if (!isStopped(failErr)) throw failErr;
+        log(`run ${r.id}: the user stopped the run before its turn. The runner starts no turn.`);
+      }
     }
   }
 
@@ -868,10 +874,12 @@ export function createRunner({
       if (!r) return;
       const key = r.issue ?? r.watchId;
       if (working.has(key)) {
-        await client.runs.update(r.id, {
-          status: "failed",
-          error: `${r.issue ?? "The watch"} already has a run in progress in this runner.`,
-        });
+        // 409 RUN_IS_STOPPED: the user stopped the run after the claim, and the api failed it.
+        await client.runs
+          .update(r.id, { status: "failed", error: `${r.issue ?? "The watch"} already has a run in progress in this runner.` })
+          .catch((err) => {
+            if (!isStopped(err)) throw err;
+          });
         continue;
       }
       claimedIds.add(r.id);
@@ -1250,7 +1258,9 @@ export function createRunner({
     try {
       return await resumeRun(wakeup, runStop.signal);
     } catch (err) {
-      if (!runStop.signal.aborted) throw err;
+      // 409 RUN_IS_STOPPED on a write before the turn, for example the change to failed of a run with no session: the
+      // user stopped the run, and the api acked its wakeups.
+      if (!runStop.signal.aborted && !isStopped(err)) throw err;
       log(`run ${wakeup.runId}: the user stopped the run before its turn. The runner starts no turn.`);
       return "failed";
     } finally {

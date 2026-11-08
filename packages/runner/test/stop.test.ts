@@ -12,6 +12,7 @@ import {
   fakeQuery,
   fakeWorktrees,
   init,
+  issue,
   result,
   run,
   settled,
@@ -196,6 +197,55 @@ describe("stop of a run", () => {
     // The change to running only.
     expect(statusWrites()).toHaveLength(1);
     expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
+  });
+
+  it("in the setup of a claimed run, after a failed step: the 409 RUN_IS_STOPPED on the change to failed gives no error line", async () => {
+    const { fake, runner, calls, linear, lines } = setup({ queue: [run({ kind: "implementation" })] });
+    // The user stopped the run before the claim read the issue. The issue is Done, so the setup fails, and each
+    // status write gets 409 RUN_IS_STOPPED.
+    linear.getIssue.mockResolvedValue(issue({ status: "Done" }));
+    fake.runs.update.mockImplementation(async (_id, input) => {
+      if ("status" in (input as object)) throw isStopped();
+      return run();
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toEqual([]);
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "failed" }));
+    expect(lines.filter((line) => line.startsWith("run run1:") && line.includes(RUN_IS_STOPPED))).toEqual([]);
+    expect(lines).toContain("run run1: the user stopped the run before its turn. The runner starts no turn.");
+  });
+
+  it("a second claimed run of an issue with a run in this runner: the 409 RUN_IS_STOPPED on its change to failed ends the claim with no error", async () => {
+    const gate = deferred();
+    const { fake, runner } = setup({
+      queue: [run({ kind: "implementation" }), run({ id: "run2", kind: "implementation" })],
+      script: async function* () {
+        yield init("sdk-1");
+        await gate.promise;
+        yield result();
+      },
+    });
+    fake.runs.update.mockImplementation(async (id, input) => {
+      if (id === "run2" && "status" in (input as object)) throw isStopped();
+      return run();
+    });
+    await expect(runner.claim()).resolves.toBeUndefined();
+    expect(fake.runs.update).toHaveBeenCalledWith("run2", expect.objectContaining({ status: "failed" }));
+    gate.resolve();
+    await runner.idle();
+  });
+
+  it("in a resume of a run with no session: the 409 RUN_IS_STOPPED on the change to failed gives no error line", async () => {
+    const { fake, runner, calls, lines } = setup();
+    fake.runs.get.mockResolvedValue(run({ status: "interrupted", sdkSessionId: null }));
+    fake.runs.update.mockRejectedValueOnce(isStopped());
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w1", reason: "runner-restarted", refId: "run1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "No Agent SDK session to resume." });
+    expect(calls).toEqual([]);
+    expect(lines.filter((line) => line.includes(RUN_IS_STOPPED))).toEqual([]);
   });
 
   it("of a run with no turn in this runner: kills only, acks, and starts no turn", async () => {
