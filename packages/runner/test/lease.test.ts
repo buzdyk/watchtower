@@ -28,9 +28,10 @@ function runnerOn(
   const logs: string[] = [];
   const linear = fakeLinear();
   const github = fakeGitHub();
+  const fq = fakeQuery(script);
   const runner = createRunner({
     client,
-    query: fakeQuery(script).query,
+    query: fq.query,
     linear,
     github,
     worktrees: fakeWorktrees(),
@@ -40,7 +41,7 @@ function runnerOn(
     ...(publishCwd && { publishCwd }),
     log: (line) => logs.push(line),
   });
-  return { runner, logs, linear, github };
+  return { runner, logs, linear, github, calls: fq.calls };
 }
 
 // A stream of GET /events that the test drives. It ends only when its signal aborts.
@@ -80,6 +81,74 @@ function expectTakeBeforeEachPoll(fake: ReturnType<typeof fakeClient>["fake"]) {
 
 const leaseCalls = (fake: ReturnType<typeof fakeClient>["fake"], who: { runner: string }) =>
   fake.runner.lease.mock.calls.filter(([input]) => input.runner === who.runner).length;
+
+// The wakeups that a poll after the stop must not work on: a resume, a publish, a send of replies and a filing.
+const workWakeups = [
+  wakeup({ id: "w-answer", reason: "question-answered", runId: "run1", refId: "q1" }),
+  wakeup({ id: "w-publish", reason: "scoping-complete", runId: "run2", refId: "WT-1" }),
+  wakeup({ id: "w-replies", reason: "send-replies", runId: "run3", refId: "rr1" }),
+  wakeup({ id: "w-file", reason: "file-extraction", runId: "run4", refId: "x1" }),
+];
+
+describe("a poll call that hangs at the stop", () => {
+  // The calls that the work of a wakeup starts with.
+  const started = (fake: ReturnType<typeof fakeClient>["fake"], a: ReturnType<typeof runnerOn>) =>
+    a.calls.length +
+    fake.runs.get.mock.calls.length +
+    fake.drafts.get.mock.calls.length +
+    fake.extractions.get.mock.calls.length +
+    fake.wakeups.ack.mock.calls.length;
+
+  it.each([
+    ["wakeups.pending", (fake: ReturnType<typeof fakeClient>["fake"], hang: Promise<unknown>) =>
+      fake.wakeups.pending.mockImplementationOnce(() => hang.then(() => [...workWakeups]))],
+    ["runs.listReadable", (fake: ReturnType<typeof fakeClient>["fake"], hang: Promise<unknown>) => {
+      fake.wakeups.pending.mockResolvedValue([...workWakeups]);
+      return fake.runs.listReadable.mockImplementationOnce(() => hang.then(() => ({ runs: [], unreadable: [] })));
+    }],
+  ])("exits 0 and releases the lease when %s does not answer, and the poll starts no work when it ends later", async (_call, hangOn) => {
+    const { fake, client, lease } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    const hung = hangOn(fake, gate.promise);
+    const stop = new AbortController();
+    const exit = serveUntilStop(a.runner, stop.signal);
+    await vi.waitFor(() => expect(hung).toHaveBeenCalled());
+    await settled();
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    expect(fake.runner.release.mock.calls).toEqual([[{ runner: A.runner }, expect.anything()]]);
+    expect(lease.holder).toBeNull();
+    // The signal cut the poll: no claim after it.
+    expect(fake.runs.claim).not.toHaveBeenCalled();
+
+    // The call answers after the stop. The poll starts no turn, publish, send of replies, filing or ack.
+    gate.resolve();
+    await settled();
+    expect(started(fake, a)).toBe(0);
+    expect(a.linear.createIssue).not.toHaveBeenCalled();
+  });
+
+  it("starts no work when the poll ends after the signal and before stop()", async () => {
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A);
+    const gate = deferred();
+    const hung = fake.wakeups.pending.mockImplementationOnce(() => gate.promise.then(() => [...workWakeups]));
+    const stop = new AbortController();
+    const serving = a.runner.serve(stop.signal);
+    await vi.waitFor(() => expect(hung).toHaveBeenCalled());
+    stop.abort();
+    expect(await serving).toBe("stopped");
+
+    // serve ended, and stop() did not come yet.
+    gate.resolve();
+    await settled();
+    expect(started(fake, a)).toBe(0);
+    await a.runner.stop();
+    expect(started(fake, a)).toBe(0);
+  });
+});
 
 describe("the runner lease", () => {
   afterEach(() => {

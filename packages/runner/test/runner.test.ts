@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
-import { ApiRequestError, type Client, Run, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError, WAKEUP_NOT_PENDING } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, type Client, Run, RUN_IS_NOT_RUNNING, RUN_IS_RUNNING, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError, WAKEUP_NOT_PENDING } from "@watchtower/contract";
 import { LinearLastingError } from "../src/linear.ts";
 import { RESTART_PROMPT, USAGE_LIMIT_PROMPT } from "../src/prompts.ts";
 import { ACTIVITY_FLUSH_MS, createRunner, type RunnerDeps, STOP_ACK_TIMEOUT_MS } from "../src/runner.ts";
@@ -30,6 +30,7 @@ import {
   run,
   RUNNER_ID,
   serveRuns,
+  settled,
   TEST_LEASE,
   wakeup,
   watchWithRuns,
@@ -2335,6 +2336,41 @@ describe("answers to more than one question", () => {
       expect(logs).toEqual(["ack question-answered q1: Error: api is down. A later poll or the stop acks it.", ...ackLogs]);
     },
   );
+
+  it("waits STOP_ACK_TIMEOUT_MS at most at the stop for the ack of a poll that does not answer", async () => {
+    const { calls, answer, poll, fake, runner } = api({}, asked(1));
+    fake.wakeups.ack.mockImplementationOnce(async () => {
+      throw new Error("api is down");
+    });
+    answer("q1");
+    await poll();
+    expect(calls).toHaveLength(1);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      // The api does not answer: only the timeout of the client ends the ack.
+      fake.wakeups.ack.mockImplementation(
+        (_id: string, _input?: unknown, options?: { timeoutMs: number }) =>
+          new Promise((_, reject) => {
+            if (options) setTimeout(() => reject(new ApiTimeoutError(options.timeoutMs)), options.timeoutMs);
+          }),
+      );
+      void runner.poll();
+      // vi.waitFor moves the fake clock. The clock stays at the start of the ack until the stop.
+      for (let i = 0; i < 20 && fake.wakeups.ack.mock.calls.length < 2; i++) await settled();
+      expect(fake.wakeups.ack).toHaveBeenCalledTimes(2);
+      expect(fake.wakeups.ack).toHaveBeenLastCalledWith("w-q1", undefined, { timeoutMs: STOP_ACK_TIMEOUT_MS });
+      let ended = false;
+      const stopped = runner.stop().then(() => (ended = true));
+      await vi.advanceTimersByTimeAsync(STOP_ACK_TIMEOUT_MS - 1);
+      expect(ended).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await stopped;
+      // The stop joined the ack of the poll and sent no second ack.
+      expect(fake.wakeups.ack).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("acks after the turns end an answer whose ack fails while the stop cuts its turn", async () => {
     const { pending, answer, fake, runner } = api({}, asked(1));

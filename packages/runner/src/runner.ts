@@ -38,6 +38,7 @@ import {
   SIGHTING_DEV_STATUSES,
 } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
+import { abortable } from "./abort.ts";
 import { answerComment } from "./activity.ts";
 import { type CheckoutPort, type CheckoutUpdate, failure, toReport } from "./checkout.ts";
 import { type AutoMerge, DEFAULT_CONFIG, type DevAfterScoping, type HandoffAfterDev, type MergeMain } from "./config.ts";
@@ -2338,9 +2339,8 @@ export function createRunner({
   // A wakeup whose turn started and whose ack failed: the ack only, with no turn. A timeoutMs ends the wait for an api that does not answer.
   // A stop can come while the ack of a poll is in flight. The ack of the stop then awaits that ack and sends
   // no second ack: the api gets one ack at a time, and a failed ack logs once. After a failed ack of the poll,
-  // the stop does not send its ack, as with a failed ack of the stop. The stop then waits for the ack of the
-  // poll, up to the default timeout of the client, but the exit already waits for it: serveUntilStop awaits the
-  // poll before its stop().
+  // the stop does not send its ack, as with a failed ack of the stop. The ack of the poll has the timeout of the
+  // acks of the stop, so the stop waits for it STOP_ACK_TIMEOUT_MS at most.
   function ackDelivered(wakeup: Wakeup, options?: { timeoutMs: number }): Promise<void> {
     const inFlight = acking.get(wakeup.id);
     if (inFlight) return inFlight;
@@ -2359,7 +2359,11 @@ export function createRunner({
     }
   }
 
-  async function poll(): Promise<void> {
+  // The signal is the signal of serve. serve does not wait for a poll after its signal, so the poll can end in
+  // the background, also before the call of stop(). After each await the poll returns when the signal aborted
+  // or stop() came: it then starts no resume, publish, send of replies, filing or ack.
+  async function poll(signal?: AbortSignal): Promise<void> {
+    const stopped = () => turnsStopped || signal?.aborted === true;
     // Before the wakeups: a pending answer to a run that is running with no turn starts a resume on each
     // poll, and the check skips a run that a resume holds. The interrupt then makes a runner-restarted
     // wakeup that this poll reads, and that goes first.
@@ -2367,7 +2371,9 @@ export function createRunner({
       log(`heartbeat check: ${err}`);
       return null;
     });
+    if (stopped()) return;
     const pending = await client.wakeups.pending();
+    if (stopped()) return;
     storedPause = pauseOf(pending);
     // The API can end a filing and lose the response, so the runner does not know that it ended.
     // A wakeup that is not pending and has no filing in progress needs no failure time.
@@ -2386,6 +2392,8 @@ export function createRunner({
     const paused = usagePaused();
     const held = pending.some((w) => !NO_TURN.has(w.reason)) && ((await diskHeld()) || paused);
     for (const wakeup of [...pending.filter(restarted), ...pending.filter((w) => !restarted(w))]) {
+      // An ack or a check of an earlier wakeup awaits. The stop can come in that time.
+      if (stopped()) return;
       if (wakeup.reason === "scoping-complete") {
         // No agent turn and no publish of the run at the same time.
         if (active.has(wakeup.runId)) continue;
@@ -2409,14 +2417,16 @@ export function createRunner({
         continue;
       }
       if (delivered.has(wakeup.id)) {
-        // After a stop, the acks of the stop are the only acks of the delivered wakeups.
-        if (!turnsStopped) await ackDelivered(wakeup);
+        // After a stop, the acks of the stop are the only acks of the delivered wakeups. The loop checks the stop
+        // before this ack.
+        await ackDelivered(wakeup, { timeoutMs: STOP_ACK_TIMEOUT_MS });
         continue;
       }
       if (held || active.has(wakeup.runId)) continue;
       if (stillBlocked(wakeup.id, running)) continue;
       // The check awaits. Another caller of poll can start the run in that time.
       if (wakeup.reason === "question-answered" && ((await asking(wakeup)) || active.has(wakeup.runId))) continue;
+      if (stopped()) return;
       exclusive(wakeup.runId, () => resume(wakeup)).catch((err) => log(`resume ${wakeup.runId}: ${err}`));
     }
   }
@@ -3305,7 +3315,10 @@ export function createRunner({
         void checkPublishes();
         sweepStacks();
         await renewDuring(async () => {
-          await poll().catch((err) => log(`poll: ${err}`));
+          // A poll call that hangs does not hold the stop: at the signal, serve stops waiting for the poll and goes
+          // on to stop() and the release. The poll can end later, and starts no work then. The claim does not run.
+          const polled = poll(signal).catch((err) => log(`poll: ${err}`));
+          await abortable(polled, signal).catch(() => {});
           // The renews of the poll can fail, and then another runner can hold the lease: this runner does not
           // claim. The next tick renews the lease or stops this runner.
           if (!signal.aborted && !leaseLost && monotonic() - leaseHeldAt < LEASE_CLAIM_AGE_MS) {
