@@ -317,6 +317,69 @@ check "the ports of a worktree three levels down are avoided" \
 check "a .env in node_modules is not read" '! grep -qw 40021 "$tmp/node-args"'
 rm -rf "$repo/.worktrees/idle" "$repo/.worktrees/a"
 
+# scripts/worktree reads a .env as env_of of the Makefile does. Each form of a port line in the
+# primary .env or in a worktree .env puts the port in the avoid list. The API and web lines of
+# one file have the same form.
+mkdir -p "$repo/.worktrees/f1" "$repo/.worktrees/f2" "$repo/.worktrees/f3" "$repo/.worktrees/f4" \
+  "$repo/.worktrees/f5" "$repo/.worktrees/f6" "$repo/.worktrees/f7" "$repo/.worktrees/f8"
+printf 'export WATCHTOWER_API_PORT=40101\nexport WATCHTOWER_WEB_PORT=40201\n' >"$repo/.worktrees/f1/.env"
+printf 'WATCHTOWER_API_PORT="40102"\nWATCHTOWER_WEB_PORT="40202"\n' >"$repo/.worktrees/f2/.env"
+printf "WATCHTOWER_API_PORT='40103'\nWATCHTOWER_WEB_PORT='40203'\n" >"$repo/.worktrees/f3/.env"
+printf '  WATCHTOWER_API_PORT = 40104\n  WATCHTOWER_WEB_PORT = 40204\n' >"$repo/.worktrees/f4/.env"
+printf 'WATCHTOWER_API_PORT: 40105\nWATCHTOWER_WEB_PORT: 40205\n' >"$repo/.worktrees/f5/.env"
+printf 'WATCHTOWER_API_PORT=40106 # api\nWATCHTOWER_WEB_PORT=40206 # web\n' >"$repo/.worktrees/f6/.env"
+printf 'WATCHTOWER_API_PORT=40107\r\nWATCHTOWER_WEB_PORT=40207\r\n' >"$repo/.worktrees/f7/.env"
+printf 'WATCHTOWER_API_PORT=40108x\nWATCHTOWER_WEB_PORT="40208 "\n' >"$repo/.worktrees/f8/.env"
+printf 'export WATCHTOWER_API_PORT = "40301" # api\nWATCHTOWER_WEB_PORT: 40302\r\n' >"$repo/.env"
+rm -f "$tmp/node-args"
+out=$(PATH="$tmp/bin:$PATH" mw NAME=forms 2>&1); rc=$?
+args=" $(cat "$tmp/node-args" 2>/dev/null) "
+avoided() { [[ $args == *" $1 "* ]]; }
+check "port forms: the run passes" '[ $rc -eq 0 ]'
+check "export KEY=port: the API and web ports are avoided" 'avoided 40101 && avoided 40201'
+check "KEY=\"port\": the API and web ports are avoided" 'avoided 40102 && avoided 40202'
+check "KEY='port': the API and web ports are avoided" 'avoided 40103 && avoided 40203'
+check "spaces at the start and around =: the API and web ports are avoided" 'avoided 40104 && avoided 40204'
+check "KEY: port: the API and web ports are avoided" 'avoided 40105 && avoided 40205'
+check "KEY=port # comment: the API and web ports are avoided" 'avoided 40106 && avoided 40206'
+check "KEY=port and a CR: the API and web ports are avoided" 'avoided 40107 && avoided 40207'
+check "a port that is not only digits after the parse is not avoided" \
+  '! [[ $args == *4010[8]* || $args == *4020[8]* ]]'
+check "the primary .env: export, spaces, quotes, a comment and : are read" 'avoided 40301 && avoided 40302'
+rm -rf "$repo/.worktrees/f"[1-8] "$repo/.env"
+
+# Each form of the COMPOSE_PROJECT_NAME line in the main checkout gives the prefix x.
+n=0
+for line in 'export COMPOSE_PROJECT_NAME=x' 'COMPOSE_PROJECT_NAME="x"' "COMPOSE_PROJECT_NAME='x'" \
+  '  COMPOSE_PROJECT_NAME = x' 'COMPOSE_PROJECT_NAME: x' 'COMPOSE_PROJECT_NAME=x # project' \
+  $'COMPOSE_PROJECT_NAME=x\r'; do
+  n=$((n + 1))
+  printf 'COMPOSE_PROJECT_NAME=old\n%s\n' "$line" >"$tmp/runner/.env"
+  out=$(cd "$tmp/runner" && make --no-print-directory worktree NAME=p$n 2>&1); rc=$?
+  check "the project line [${line%$'\r'}$([[ $line == *$'\r' ]] && echo ' and a CR')]: the project is x-<name>" \
+    '[ $rc -eq 0 ] && [ "$(env_of "$tmp/runner/.worktrees/p$n" COMPOSE_PROJECT_NAME)" = x-p$n ]'
+done
+printf 'WATCHTOWER_TOKEN=secret\n' >"$tmp/runner/.env"
+out=$(cd "$tmp/runner" && make --no-print-directory worktree NAME=noproject 2>&1); rc=$?
+check "a .env with no COMPOSE_PROJECT_NAME: the project is watchtower-<name>" \
+  '[ $rc -eq 0 ] && [ "$(env_of "$tmp/runner/.worktrees/noproject" COMPOSE_PROJECT_NAME)" = watchtower-noproject ]'
+
+# The copied .env: each line of the three keys that env_of reads goes, and one plain line of each
+# key is appended. The other lines stay.
+printf 'export COMPOSE_PROJECT_NAME=x\n  WATCHTOWER_API_PORT = 8100\nWATCHTOWER_WEB_PORT: 4800\nexport  WATCHTOWER_API_PORT:8101\nWATCHTOWER_TOKEN=secret\n' >"$tmp/runner/.env"
+out=$(cd "$tmp/runner" && make --no-print-directory worktree NAME=copied 2>&1); rc=$?
+cwt="$tmp/runner/.worktrees/copied"
+one_plain() {
+  [ "$(grep -cE "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*[=:]" "$cwt/.env")" -eq 1 ] &&
+    [ "$(grep -c "^$1=" "$cwt/.env")" -eq 1 ]
+}
+check "a copied .env with export, spaces and : lines: one line of each key, and it is plain" \
+  '[ $rc -eq 0 ] && one_plain COMPOSE_PROJECT_NAME && one_plain WATCHTOWER_API_PORT && one_plain WATCHTOWER_WEB_PORT'
+check "a copied .env: the appended values, and the other lines stay" \
+  '[ "$(env_of "$cwt" COMPOSE_PROJECT_NAME)" = x-copied ] && [ "$(env_of "$cwt" WATCHTOWER_API_PORT)" -gt 0 ] &&
+   [ "$(env_of "$cwt" WATCHTOWER_API_PORT)" != 8101 ] && [ "$(env_of "$cwt" WATCHTOWER_WEB_PORT)" != 4800 ] &&
+   [ "$(env_of "$cwt" WATCHTOWER_TOKEN)" = secret ]'
+
 # A failed run removes the worktree and the new branch, so the next run starts again.
 printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/pnpm"
 chmod +x "$tmp/bin/pnpm"

@@ -78,6 +78,19 @@ check_bins() {
 }
 reinstall_fix() { echo "Run pnpm install --frozen-lockfile in $1 again."; }
 
+# env_of <file> <key>: the value of the key in the file, empty when the file or the key is missing.
+# Keep these rules the same as env_of in the Makefile (the cases of test/make.sh): the last line of a
+# key wins, a line can start with spaces and export, = or : with spaces around it is between the
+# key and the value, and spaces and a CR at the end are not part of the value. A quoted value ends
+# at its closing quote. In a value without quotes, a comment starts at a space and #. Escapes and
+# ${OTHER} are not parsed.
+env_of() {
+  # A missing file gives an empty value, not a failure of the pipe under pipefail.
+  [[ -f "$1" ]] || return 0
+  sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?'"$2"'[[:space:]]*[=:][[:space:]]*//p' "$1" 2>/dev/null | tail -n 1 |
+    sed -E "s/[[:space:]]+$//; /^[\"']/!s/ #.*//; s/[[:space:]]+$//; s/^\"([^\"]*)\".*|^'([^']*)'.*/\1\2/"
+}
+
 NAME="${NAME:-}"
 [[ -n "$NAME" ]] || fail "NAME is required. Usage: make worktree NAME=<name> [BRANCH=<branch>] [BASE=<ref>]"
 [[ "$NAME" =~ ^[A-Za-z0-9._/-]+$ ]] || fail "NAME '$NAME' has characters that are not safe. Use only [A-Za-z0-9._/-]."
@@ -294,10 +307,13 @@ done
 # hold its ports, and the free-port check does not see them. NAME can have slashes, so a worktree
 # .env can be at any depth under .worktrees/. The removed worktrees in .worktrees/.trash hold no ports.
 taken_ports() {
-  local f
+  local f key port
   while IFS= read -r f; do
     [[ -f "$f" && "$f" != "$WT/.env" ]] || continue
-    sed -n -E 's/^WATCHTOWER_(API|WEB)_PORT=([0-9]+).*/\2/p' "$f"
+    for key in WATCHTOWER_API_PORT WATCHTOWER_WEB_PORT; do
+      port=$(env_of "$f" "$key")
+      if [[ "$port" =~ ^[0-9]+$ ]]; then echo "$port"; fi
+    done
   done < <(
     echo .env
     find -H .worktrees -path .worktrees/.trash -prune -o -name node_modules -prune -o -name .env -type f -print 2>/dev/null
@@ -328,15 +344,13 @@ const take = () => new Promise((resolve, reject) => {
 # The project of the main checkout is the prefix: the runner clone (repos/watchtower) and the
 # user checkout share one Docker daemon, and a worktree with the same NAME in each must not
 # share a project. A valid project name has only lowercase letters, digits, '-' and '_'.
-main_project=""
-if [[ -f .env ]]; then
-  main_project=$(sed -n -E 's/^COMPOSE_PROJECT_NAME=["'"'"']?([^"'"'"'\r]*).*/\1/p' .env | tail -1)
-fi
+main_project=$(env_of .env COMPOSE_PROJECT_NAME)
 PROJECT="${main_project:-watchtower}-$NAME"
 PROJECT="${PROJECT,,}"
 PROJECT="${PROJECT//[^a-z0-9_-]/-}"
 touch "$WT/.env"
-sed -i -E '/^(COMPOSE_PROJECT_NAME|WATCHTOWER_API_PORT|WATCHTOWER_WEB_PORT)=/d' "$WT/.env"
+# Each line that env_of reads for these keys goes, so the appended lines are the only ones.
+sed -i -E '/^[[:space:]]*(export[[:space:]]+)?(COMPOSE_PROJECT_NAME|WATCHTOWER_API_PORT|WATCHTOWER_WEB_PORT)[[:space:]]*[=:]/d' "$WT/.env"
 {
   echo ""
   echo "# Written by scripts/worktree: own compose project and host ports."
