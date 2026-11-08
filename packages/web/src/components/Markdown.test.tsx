@@ -341,6 +341,43 @@ describe("Markdown", () => {
     }
   });
 
+  it("removes the listeners of the font load and of the blur on unmount", () => {
+    const layout = mockOverflow({ scrollWidth: 300, clientWidth: 300 });
+    const fonts = new EventTarget();
+    const live = new Set<EventListenerOrEventListenerObject>();
+    fonts.addEventListener = (_type: string, listener: EventListenerOrEventListenerObject | null) => {
+      if (listener) live.add(listener);
+    };
+    fonts.removeEventListener = (_type: string, listener: EventListenerOrEventListenerObject | null) => {
+      if (listener) live.delete(listener);
+    };
+    Object.defineProperty(document, "fonts", { configurable: true, value: fonts });
+    const blur = { added: 0, removed: 0 };
+    const add = vi.spyOn(HTMLElement.prototype, "addEventListener").mockImplementation(function (this: HTMLElement, type) {
+      if (type === "blur" && this.tagName === "PRE") blur.added += 1;
+    });
+    const remove = vi.spyOn(HTMLElement.prototype, "removeEventListener").mockImplementation(function (this: HTMLElement, type) {
+      if (type === "blur" && this.tagName === "PRE") blur.removed += 1;
+    });
+    try {
+      const { unmount } = render(
+        <MemoryRouter>
+          <Markdown text={"```\nif x:\n    go()\n```"} />
+        </MemoryRouter>,
+      );
+      expect(live.size).toBe(1);
+      expect(blur.added).toBe(1);
+      unmount();
+      expect(live.size).toBe(0);
+      expect(blur.removed).toBe(1);
+    } finally {
+      add.mockRestore();
+      remove.mockRestore();
+      delete (document as unknown as Record<string, unknown>).fonts;
+      layout.restore();
+    }
+  });
+
   it("checks the width of the box again when the text changes", () => {
     const widths = { scrollWidth: 300, clientWidth: 300 };
     const layout = mockOverflow(widths);
