@@ -83,6 +83,7 @@ import { activityLog } from "./tool-activity.ts";
 import { createWebSearch, type WebSearch } from "./search.ts";
 import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
 import type { StackSweepPort } from "./stacks.ts";
+import { periodic } from "./periodic.ts";
 import { inWorktrees, type WorktreePort } from "./worktree.ts";
 
 export type QueryFn = (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
@@ -307,15 +308,15 @@ const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
 // The block of an answer or chat-reply wakeup whose change to running got a 409. watchId and issue: the watch
 // and the issue of the run. While a running run has the same watch or the same issue, each change to running
 // gets a 409. seen: the count of runs changes at the start of the resume, or null when serve read no stream then.
-// noted: the chat has the note of the wakeup.
+// noted: the messages of the watch have the note of the wakeup.
 type Block = { watchId: string; issue: string | null; seen: number | null; noted: boolean };
 
 // A pause of the runner at a usage limit, in milliseconds by the clock of the runner. limit: the
 // rateLimitType of the SDK, or null when the runner does not know it.
 type Pause = { since: number; until: number; limit: string | null };
 
-// The start of the chat note of a failed turn. A turn that put text of the agent in the chat replied, so the
-// note does not say that the agent could not reply.
+// The start of the note of a failed turn in the messages of the watch. A turn that put text of the agent in
+// the messages replied, so the note does not say that the agent could not reply.
 function failedTurn(replied: boolean): string {
   return replied ? "The turn of the agent failed" : "The agent could not reply";
 }
@@ -458,8 +459,9 @@ export function createRunner({
   const active = new Map<string, Promise<Outcome>>();
   const controllers = new Set<AbortController>();
   // True after stop(). A resume turn that begins later is aborted at once: stop() came during an await of its
-  // resume.
-  let turnsStopped = false;
+  // resume. The background jobs stop on their own stop(). The work of the background jobs that is not a Job (the
+  // ports, the checkout skip and check, the loops in a job) reads it.
+  let runnerStopped = false;
   // True from the abort deadline of the lease until the next held renew: the runner aborted its turns. A turn
   // that begins then is aborted at once, also a first turn, and the runner claims no run.
   let leaseLapsed = false;
@@ -502,6 +504,9 @@ export function createRunner({
   // response leaves the run running, so a retry reads the run as running: the entry gives it the read of the
   // first try. A success or a 409 of the change clears the entry, and so does a poll that does not list it.
   const readBefore = new Map<string, Run>();
+  // IDs of the wakeups whose resume could not read the live issue of the run. The runner logged them. A read that
+  // succeeds clears the entry, and so does a poll that does not list it.
+  const issueUnread = new Set<string>();
   // Run ID to the documents that save_issue_document created in the run. Each turn gets a new toolset, so the set
   // lives here: a save with the id in a later turn, after a record that failed, still records "created". The end
   // of the run, done or failed, clears its entry. A restart of the runner loses the sets.
@@ -534,38 +539,46 @@ export function createRunner({
   // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
   const issueSync = createSync({ client, linear });
-  // stop() aborts it, so that the sync does not wait for Linear.
-  const syncStop = new AbortController();
-  let syncing: Promise<boolean> | undefined;
-  let lastSyncAt = -Infinity;
-  // A forced sync came during a sync in flight: one more sync starts after it. end resolves done after that sync.
-  let resync: { done: Promise<boolean>; end: (ok: boolean) => void } | undefined;
+  // The sync of the Linear issues. stop() aborts it, so that the sync does not wait for Linear. A run gives false
+  // when the sync failed or the runner stopped, else true. It logs its own error.
+  const sync = periodic({
+    name: "sync",
+    every: syncMs,
+    run: (signal) =>
+      issueSync.sync(signal).then(
+        () => true,
+        (err) => {
+          if (!signal.aborted) log(`sync: ${err}`);
+          return false;
+        },
+      ),
+    log,
+  });
+  // A forced sync came during a sync in flight: one more sync starts after it, and this promise ends after that sync.
+  let resync: Promise<boolean> | undefined;
   const hints = jev
     ? createHints({ client, jev, branchFiles: branchFilesOf(createBranchFiles({ base: `origin/${prBase}`, log }), order, prBase), log })
     : undefined;
-  const hintStop = new AbortController();
-  let hinting: Promise<void> | undefined;
-  let lastHintAt = -Infinity;
+  // Asks Jev about the open sightings and the unfiled extractions in the background, as the sync does.
+  const hinting = hints && periodic({ name: "hints", every: hintMs, run: (signal) => hints.hint(signal), log });
   // The runs with a turn in the primary checkout. The checkout updates only when it has no such turn,
   // so that no agent reads files that change under it.
   const inRoot = new Set<string>();
-  let updating: Promise<void> | undefined;
+  // The update of the checkout. updateCheckout keeps the wait of checkoutMs, because a check of the checkout also restarts that wait.
+  const updating = periodic({ name: "checkout", every: 0, run: (signal) => runCheckoutUpdate(signal), now, log });
   // A check of the checkout during a turn there: a fetch and a count, with no fast-forward. No turn waits for it.
   let checking: Promise<void> | undefined;
   // The fetch and the count of a skip that the local blockers gave, after the update returned. No run waits for it.
   let skipping: Promise<void> | undefined;
   let lastCheckoutAt = -Infinity;
-  // The sweep of the stacks that runs, and the start of the last one.
-  let stackSweeping: Promise<void> | undefined;
-  let lastStackSweepAt = -Infinity;
-  let stacksStopped = false;
+  // Sweeps the stacks in the background, at most once each stackSweepMs.
+  const stackSweeping = stacks && periodic({ name: "stacks", every: stackSweepMs, run: () => stacks.sweep(), now, log });
   // The last result that the runner logged. A skip with the same reason logs once, not on each tick.
   let lastCheckoutLog = "";
-  let checkoutStopped = false;
   // The reports of the updates to the API. A turn in the checkout does not wait for them.
   let reporting: Promise<void> | undefined;
-  // A check of the disks that runs. Calls that come while it runs share it.
-  let diskChecking: Promise<boolean> | undefined;
+  // A check of the disks. Calls that come while it runs share it. A run gives true when a disk holds the runs.
+  const diskChecking = disk && periodic({ name: "disk", every: 0, run: (signal) => checkDisk(disk, signal), now, log });
   let lastDiskReportAt = -Infinity;
   // The low disks and the read errors of the last report. A change logs once and reports at once.
   let lastDiskState = "";
@@ -574,14 +587,13 @@ export function createRunner({
   // The error of the last report that failed. A failed report sends again on each check, so the same error
   // logs once.
   let lastDiskReportError = "";
-  // After stop(), a check that settles holds the claims and the resumes, and logs and reports nothing.
-  let diskStopped = false;
-  // The make prune that runs on a low docker disk, with the check after it. stop() does not wait for it.
-  let pruning: Promise<void> | undefined;
+  // The make prune that runs on a low docker disk, with the check after it. stop() does not wait for it. The
+  // cooldown starts at the end of a prune, so startPrune keeps it.
+  const pruning = disk?.prune && periodic({ name: "disk", every: 0, run: (signal) => runPrune(disk, signal), now, log });
   let lastPruneEndedAt = -Infinity;
-  let queueing: Promise<void> | undefined;
-  let lastMergeCheckAt = -Infinity;
-  let mergeStopped = false;
+  // Checks for open PRs that are behind origin/<prBase> in the background, at most once each mergeMs, and queues a
+  // merge run as mergeMain says.
+  const queueing = periodic({ name: "merge check", every: mergeMs, run: () => checkMerges(), now, log });
   // The last error of the merge check of each issue. The same error logs once, not on each check.
   const mergeErrors = new Map<string, string>();
   // The branch of each issue that the merge check took from Linear. The branch of an issue does not change.
@@ -597,17 +609,26 @@ export function createRunner({
   // The same commits of each issue whose merge had no conflicts at the last check, with mergeMain conflicts.
   // The API and git merge-tree get no new call until one of the two commits moves.
   const noConflicts = new Map<string, string>();
-  // The check of the merged PRs that runs, and when the last one started.
-  let endingMerged: Promise<void> | undefined;
-  let lastMergedCheckAt = -Infinity;
+  // Checks the PRs of the open watches for a merge in the background, at most once each mergeMs, and ends the
+  // watch of a merged PR. Then it polls the watches with waiting checks. mergeMain does not turn it off.
+  const endingMerged = periodic({
+    name: "merged check",
+    every: mergeMs,
+    run: () =>
+      endMergedWatches()
+        .catch((err) => log(`merged check: ${err}`))
+        .then(() => pollWaitingChecks().catch((err) => log(`merged check of waiting checks: ${err}`))),
+    now,
+    log,
+  });
   // The last line of the check of merged PRs for each watch: a blocked Mark done or an error. The same line
   // logs once.
   const mergedLines = new Map<string, string>();
   // The same for each watch of the poll of waiting checks.
   const waitingLines = new Map<string, string>();
-  // The merge check that runs, and when the last one started.
-  let checkingVerdicts: Promise<void> | undefined;
-  let lastVerdictCheckAt = -Infinity;
+  // Runs the merge rule on the PRs of the open watches in the background, at most once each mergeMs, stores each
+  // verdict and merges on merge (merge-check.ts).
+  const checkingVerdicts = periodic({ name: "merge verdict", every: mergeMs, run: () => mergeCheck.check(), now, log });
   const mergeCheck = createMergeCheck({
     client,
     github,
@@ -616,18 +637,19 @@ export function createRunner({
     holdPaths: mergeHoldPaths,
     // Without the target repo, the check holds each PR with the number of the test PR: a hold is the safe side.
     testPr: releaseTestPr === null ? null : { pr: releaseTestPr, repo: repos?.target ?? null },
-    stopped: () => mergeStopped,
+    stopped: () => runnerStopped,
     log,
   });
-  // The publish check that runs, and when the last one started.
-  let publishing: Promise<void> | undefined;
-  let lastPublishCheckAt = -Infinity;
   // The publish check also stops after the abort deadline of the lease, and after a lost lease: another runner can
   // then hold the lease and publish the same release.
   const publishCheck =
     publishCwd === undefined
       ? undefined
-      : createPublishCheck({ client, github, linear, root: publishCwd, stopped: () => mergeStopped || leaseLapsed || leaseLost, log });
+      : createPublishCheck({ client, github, linear, root: publishCwd, stopped: () => runnerStopped || leaseLapsed || leaseLost, log });
+  // Publishes the done releases to GitHub and Linear in the background, at most once each mergeMs (publish-check.ts,
+  // ADR 0026).
+  const publishing =
+    publishCheck && periodic({ name: "publish", every: mergeMs, run: () => publishCheck.check(), now, log });
   // The last error line of the filing of each leftover extraction. The same line logs once.
   const fileLines = new Map<string, string>();
   // The fetches and pushes of the runner and the updates and checks of the checkout run one at a time, in one
@@ -651,7 +673,8 @@ export function createRunner({
   ): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
       const set = { ...(baseSha ? { baseSha } : {}), ...(base ? { base } : {}) };
-      await client.runs.update(claimed.id, { worktree, branch, ...set });
+      // cwd: the directory of the session, for the command on the run card that resumes it in a terminal.
+      await client.runs.update(claimed.id, { worktree, branch, cwd, ...set });
       await client.runs.heartbeat(claimed.id);
       const r: Working = { ...claimed, kind, worktree, branch, ...set, ...(prUrl ? { checkedPr: prUrl } : {}) };
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
@@ -1211,6 +1234,17 @@ export function createRunner({
     return finish(null);
   }
 
+  // Gives a run that this runner set running, with no turn, the status and the error of read. PATCH cannot set
+  // interrupted, so an interrupted run is interrupted again, as at a stop before the turn. Both calls carry this
+  // runner: 409 when another runner resumed the run.
+  async function putBack(read: Run): Promise<void> {
+    if (read.status === "waiting" || read.status === "failed" || read.status === "done") {
+      await client.runs.update(read.id, { status: read.status, error: read.error, runner: lease.runner });
+    } else {
+      await client.runs.interrupt(read.id, read.error ?? STOPPED, { runner: lease.runner });
+    }
+  }
+
   // Resumes the run of the wakeup with its Agent SDK session ID. A done or failed run runs again: the
   // same run, not a new one.
   async function resume(wakeup: Wakeup): Promise<Outcome> {
@@ -1240,10 +1274,8 @@ export function createRunner({
     // A retry of a change to running whose response was lost: the status, the error and chatBefore are
     // those before the change, which wrote them. Each check below and the turn then read them as a first try.
     const prior = readBefore.get(wakeups[0]!.id);
-    const read =
-      prior && found.status === "running"
-        ? { ...found, status: prior.status, error: prior.error, chatBefore: prior.chatBefore }
-        : found;
+    const retried = prior !== undefined && found.status === "running";
+    const read = retried ? { ...found, status: prior.status, error: prior.error, chatBefore: prior.chatBefore } : found;
     // A run from before the kind was stored: an implementation run has a branch.
     const r = { ...read, kind: read.kind ?? (read.branch ? "implementation" : "scoping") } satisfies Run;
     // Only an interrupted run has a turn to resume. A run of a second stop, before the ack of the first
@@ -1265,6 +1297,61 @@ export function createRunner({
       await client.runs.update(r.id, { status: "failed", error: "No Agent SDK session to resume." });
       for (const w of wakeups) await client.wakeups.ack(w.id);
       return "failed";
+    }
+    // The claim reads the live issue only for the first turn. A wakeup can come after a close of the issue in
+    // Linear, so a scoping run on an issue and a dev run read it again before each turn (WT-674). Other kinds do
+    // not read it.
+    if (r.issue !== null && (r.kind === "scoping" || r.kind === "implementation")) {
+      let issue: Awaited<ReturnType<typeof linear.getIssue>>;
+      try {
+        issue = await linear.getIssue(r.issue);
+        issueUnread.delete(wakeup.id);
+      } catch (err) {
+        // No turn and no ack: a later poll tries the wakeup again. One log line for each wakeup, not one for each poll.
+        if (!issueUnread.has(wakeup.id)) {
+          issueUnread.add(wakeup.id);
+          log(`resume ${r.id}: read ${r.issue} in Linear: ${message(err)}. A later poll tries ${wakeup.reason} ${wakeup.refId} again.`);
+        }
+        return "waiting";
+      }
+      // The read has no time limit, so the lease can lapse during it. Then the runner writes nothing, as before the
+      // change to running below: the wakeup stays pending.
+      if (leaseLapsed || leaseLost) return "waiting";
+      if (isClosed(issue)) {
+        const status = issue.status || "closed";
+        // The run has a turn of another wakeup, or the heartbeat check interrupts it. As after a 409 RUN_IS_RUNNING
+        // below, nothing is written or acked, and a later resume reads the issue again. A retry after a lost response
+        // has the status of its first read. It gets here only when that read was also running.
+        if (r.status === "running") {
+          for (const w of wakeups) {
+            const block = blocked.get(w.id);
+            blocked.set(w.id, { watchId: r.watchId, issue: r.issue, seen, noted: block?.noted ?? false });
+            if (block) continue;
+            log(`${w.reason} ${w.refId}: ${issue.key} is ${status}, and run ${r.id} is running. The runner reads the issue again when it stops running.`);
+          }
+          return "waiting";
+        }
+        // The run keeps its status and its error. The agent does not read the message, and the note tells the user.
+        if (wakeup.reason === "chat-reply") {
+          // A retry after a lost response: the change to running of the first try applied. The run gets its status
+          // and its error back, as at a stop before the turn.
+          if (retried) await putBack(r);
+          // After the writes: when a write fails, the next poll still has the read of the first try.
+          readBefore.delete(wakeups[0]!.id);
+          for (const w of wakeups) blocked.delete(w.id);
+          await client.wakeups.ack(wakeup.id);
+          await postNote(r.id, `Your message did not reach the agent: ${issue.key} is ${status} in Linear.`);
+          return "failed";
+        }
+        // The update comes before the acks, as for a run with no session. On a retry after a lost response, the
+        // update also ends the running status of the first try.
+        const error = `${issue.key} is ${status}. A ${r.kind === "scoping" ? "scoping" : "dev"} run needs an open issue.`;
+        await client.runs.update(r.id, { status: "failed", error });
+        readBefore.delete(wakeups[0]!.id);
+        for (const w of wakeups) blocked.delete(w.id);
+        for (const w of wakeups) await client.wakeups.ack(w.id);
+        return "failed";
+      }
     }
     // A chat message to a run that waits for an answer: after the turn, the run waits for the answer
     // again. A waiting run can have an answer whose wakeup is not done yet. An interrupted run can have an
@@ -1409,6 +1496,11 @@ export function createRunner({
       // when the sweep removed it (WT-635).
       const worktree = r.worktree ? await liveWorktree(r, r.worktree) : null;
       const cwd = worktree ?? worktrees.root;
+      // The directory of the turn, for the command on the run card that resumes the session in a terminal. Only
+      // the run card reads it, so a failed write does not stop the turn.
+      if (r.cwd !== cwd) {
+        await client.runs.update(r.id, { cwd }).catch((err: unknown) => log(`run ${r.id}: set cwd: ${message(err)}`));
+      }
       // The agent of an implementation run or a merge run has no GitHub token (ADR 0012, ADR 0013), so the runner
       // fetches origin before each resume of these runs. The first turn gets fresh refs from the fetch of
       // ensureWorktree.
@@ -1546,7 +1638,7 @@ export function createRunner({
     let statuses: Map<string, string>;
     try {
       if (!(await synced)) {
-        const why = syncStop.signal.aborted ? "the runner stopped during the sync" : "the sync failed";
+        const why = runnerStopped ? "the runner stopped during the sync" : "the sync failed";
         log(`queue no dev run after the publish of ${root}: ${why}. Start the dev runs by hand.`);
         return;
       }
@@ -1743,7 +1835,7 @@ export function createRunner({
     const abortController = new AbortController();
     controllers.add(abortController);
     if (leaseLapsed) abortController.abort(LEASE_LAPSED);
-    else if (turnsStopped && before) abortController.abort();
+    else if (runnerStopped && before) abortController.abort();
     // runPr catches its errors.
     const pr = onPr ? await runPr(r, cwd) : undefined;
     const handoff =
@@ -1795,7 +1887,7 @@ export function createRunner({
     let error: string | null = null;
     // True when the agent did not start: the run on a PR has no PR to work on.
     let notStarted = false;
-    // True when the chat has text of the agent from this turn. Text of a subagent does not count.
+    // True when the messages of the watch have text of the agent from this turn. Text of a subagent does not count.
     let replied = false;
     // A turn in the primary checkout waits for an update that runs, and no update starts during the turn.
     const inCheckout = cwd === worktrees.root;
@@ -1814,7 +1906,7 @@ export function createRunner({
     // A stop before it is a stop before the turn started.
     let started = false;
     try {
-      if (inCheckout) await updating;
+      if (inCheckout && updating.active) await updating.kick();
       if (pr && "error" in pr) {
         if (abortController.signal.aborted) throw new Error(STOPPED);
         // The agent does not start. The ack ends the wakeup, so the run does not resume again.
@@ -1928,8 +2020,9 @@ export function createRunner({
                 ...activity.hooks.PostToolUse,
               ],
             },
-            // The SDK sends the text of a subagent only with this option. The chat shows the text of each
-            // subagent in its group. The runner posts only text blocks, so the thinking of a subagent stays out.
+            // The SDK sends the text of a subagent only with this option. The messages of the watch show the
+            // text of each subagent in its group.
+            // The runner posts only text blocks, so the thinking of a subagent stays out.
             forwardSubagentText: true,
             ...(resumeId ? { resume: resumeId } : {}),
           };
@@ -1967,7 +2060,7 @@ export function createRunner({
           addSubagents(subagents, message, (text) => masked(text, env));
           const text = masked(assistantText(message), env);
           const subagent = subagentOf(subagents, message);
-          // The chat is the chat of the watch of the run.
+          // The text goes into the messages of the watch of the run.
           if (text) {
             await retryPost((o) => client.runs.addMessage(r.id, { text, subagent }, o)).then(
               () => (replied ||= message.parent_tool_use_id === null),
@@ -2023,7 +2116,7 @@ export function createRunner({
     if (keepWaiting && !tools.handedBack()) {
       if (error) {
         log(`turn of run ${r.id}: ${error}. The run waits again.`);
-        // The user sees in the chat that the turn failed, and what the run waits for. A run can wait
+        // The user sees in the messages that the turn failed, and what the run waits for. A run can wait
         // with no question open: for the turn of an answer, or for the publish of the draft of a scoping run
         // on an issue. For example, the user answered while the run was interrupted, and the restart turn
         // failed.
@@ -2039,7 +2132,7 @@ export function createRunner({
       return { outcome: "waiting", error: null };
     }
     // A chat message to a done or failed handoff run whose PR merged or closed. The run keeps its status,
-    // a failed run keeps its earlier error, and the chat tells the user that the agent did not reply.
+    // a failed run keeps its earlier error, and a message tells the user that the agent did not reply.
     if (chat && notStarted && (chatBefore?.status === "done" || failed) && error) {
       const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.`, env);
       await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
@@ -2071,7 +2164,7 @@ export function createRunner({
     // clears the error.
     const unsaved = r.kind === "answer" && saved && "error" in saved ? `The last save_replies call failed: ${saved.error}` : null;
     if (!error && unsaved) error = unsaved;
-    // The new error goes to the log and to the chat, so the user sees that the turn failed. A failed
+    // The new error goes to the log and to the messages, so the user sees that the turn failed. A failed
     // save_replies call gives the run its new error.
     if (failed && (r.kind === "implementation" || onPr) && !fixed) {
       const kept = error !== null && error === unsaved ? error : failed.error;
@@ -2087,7 +2180,7 @@ export function createRunner({
     // turn that fixes a failed run with a document gets the checks of a first turn.
     if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, cwd, chat && !documented);
     if (error && !tools.handedBack()) {
-      // A chat turn on a failed run that ends with a new error: the user sees the new error in the chat. For example,
+      // A chat turn on a failed run that ends with a new error: the user sees the new error in the messages. For example,
       // the turn saved a document and its branch has work, or its open_pr call failed.
       if (failed && (r.kind === "implementation" || onPr)) {
         const said = error.replace(/\.+$/, "");
@@ -2158,7 +2251,7 @@ export function createRunner({
     );
   }
 
-  // The sentence of the chat after a failed chat turn of a scoping run with no open question. The sentence
+  // The sentence in the messages after a failed chat turn of a scoping run with no open question. The sentence
   // of answerWait comes first: the publish waits for the turn of the answer. A draft that is complete, out of
   // date or that publishes does not wait for Scoping complete: the web shows no Scoping complete. When the
   // read of the draft fails, the sentence is empty.
@@ -2172,7 +2265,7 @@ export function createRunner({
     return draft && !draft.completedAt && !draft.outdated && !draft.publishing ? " The draft waits for Scoping complete." : "";
   }
 
-  // The sentence of the chat after a failed chat turn of a waiting run with no open question: an answer
+  // The sentence in the messages after a failed chat turn of a waiting run with no open question: an answer
   // whose wakeup is pending resumes the run next. Else the sentence is empty. When the read of the wakeups
   // fails, the sentence is empty. A delivered answer gets no turn.
   async function answerWait(runId: string): Promise<string> {
@@ -2361,7 +2454,7 @@ export function createRunner({
   // After each await, the poll returns when the signal aborted or stop() came. The poll can end after the stop,
   // and then starts no resume, publish, send of replies, filing, ack or interrupt.
   async function poll(signal?: AbortSignal): Promise<void> {
-    const stopped = () => turnsStopped || signal?.aborted === true;
+    const stopped = () => runnerStopped || signal?.aborted === true;
     // Before the wakeups: a pending answer to a run that is running with no turn starts a resume on each
     // poll, and the check skips a run that a resume holds. The interrupt then makes a runner-restarted
     // wakeup that this poll reads, and that goes first.
@@ -2381,6 +2474,7 @@ export function createRunner({
     for (const id of answersWait) if (!ids.has(id)) answersWait.delete(id);
     for (const id of delivered.keys()) if (!ids.has(id)) delivered.delete(id);
     for (const id of readBefore.keys()) if (!ids.has(id)) readBefore.delete(id);
+    for (const id of issueUnread) if (!ids.has(id)) issueUnread.delete(id);
     // A runner-restarted or usage-limit wakeup goes before the other wakeups of its run. Its turn completes the
     // turn that the stop or the limit cut, and a later wakeup then resumes the run. Else a chat turn ends the
     // run, and the restart turn then resumes a run that has no work to continue.
@@ -2489,58 +2583,18 @@ export function createRunner({
   // wakeups and the runs. At most one sync at a time. force skips the wait of syncMs, for a change in Linear that the
   // store must get at once. A forced call during a sync in flight starts one more sync after it, as the sync in
   // flight can have read Linear before the change. The promise of a forced call ends after a sync that started after
-  // the call. It gives false when that sync failed or the runner stopped (syncStop), else true.
+  // the call. It gives false when that sync failed or the runner stopped, else true.
   function syncIssues(force = false): Promise<boolean> {
-    if (syncStop.signal.aborted) return Promise.resolve(false);
-    if (syncing) {
-      if (!force) return syncing;
-      if (!resync) {
-        let end = (_ok: boolean) => {};
-        const done = new Promise<boolean>((resolve) => (end = resolve));
-        resync = { done, end };
-      }
-      return resync.done;
-    }
-    if (!force && Date.now() - lastSyncAt < syncMs) return Promise.resolve(true);
-    lastSyncAt = Date.now();
-    const current = issueSync
-      .sync(syncStop.signal)
-      .then(
-        () => true,
-        (err) => {
-          if (!syncStop.signal.aborted) log(`sync: ${err}`);
-          return false;
-        },
-      )
-      .finally(() => {
-        syncing = undefined;
-        const next = resync;
-        if (!next) return;
+    if (runnerStopped) return Promise.resolve(false);
+    if (sync.active && force) {
+      resync ??= sync.kick().then(() => {
         resync = undefined;
-        void syncIssues(true).then(next.end);
+        return syncIssues(true);
       });
-    syncing = current;
-    return current;
-  }
-
-  // Asks Jev about the open sightings and the unfiled extractions in the background, as the sync does. At most
-  // one round at a time.
-  function hintSightings(): void {
-    if (!hints || hinting || hintStop.signal.aborted || Date.now() - lastHintAt < hintMs) return;
-    lastHintAt = Date.now();
-    hinting = hints
-      .hint(hintStop.signal)
-      .catch((err) => {
-        if (!hintStop.signal.aborted) log(`hints: ${err}`);
-      })
-      .finally(() => (hinting = undefined));
-  }
-
-  // Sweeps the stacks in the background, at most once each stackSweepMs. One sweep at a time.
-  function sweepStacks(): void {
-    if (!stacks || stacksStopped || stackSweeping || now() - lastStackSweepAt < stackSweepMs) return;
-    lastStackSweepAt = now();
-    stackSweeping = stacks.sweep().finally(() => (stackSweeping = undefined));
+      return resync;
+    }
+    // undefined: the wait of syncMs skipped the sync.
+    return sync.kick({ force }).then((ok) => ok ?? true);
   }
 
   // Fast-forwards the primary checkout in the background, at most once each checkoutMs. force skips the wait,
@@ -2549,18 +2603,25 @@ export function createRunner({
   // first, out of the queue of the fetches. A blocker returns the update at once, and skipCheckout fetches,
   // counts and reports in the queue. A failed read is a blocker, and its error is the reason of the skip.
   function updateCheckout(force = false): Promise<void> {
-    if (!checkout || checkoutStopped) return Promise.resolve();
-    if (updating) return updating;
+    if (!checkout || runnerStopped) return Promise.resolve();
+    if (updating.active) return updating.kick().then(() => {});
     // A skip in the background reads the checkout that it found blocked. A new update waits for the next call.
     if (skipping) return Promise.resolve();
-    if (!force && now() - lastCheckoutAt < checkoutMs) return Promise.resolve();
+    // A last update in the future means that the clock stepped back. The wait then has passed.
+    const since = now() - lastCheckoutAt;
+    if (!force && since >= 0 && since < checkoutMs) return Promise.resolve();
     if (inRoot.size) {
       checkCheckout(checkout);
       return Promise.resolve();
     }
     lastCheckoutAt = now();
-    const port = checkout;
-    updating = port
+    return updating.kick().then(() => {});
+  }
+
+  // The fast-forward of the checkout. stop() aborts the signal.
+  function runCheckoutUpdate(signal: AbortSignal): Promise<void> {
+    const port = checkout!;
+    return port
       .blocked()
       // A read that fails, such as a docker compose ls that times out, is a blocker. A full update would
       // read the stacks again and wait for the same timeout. The skip gives no current for this blocker.
@@ -2570,24 +2631,22 @@ export function createRunner({
       )
       .then((blocked) => {
         // stop() can come while the update reads the blockers, or waits for a fetch. The update does not start then.
-        if (checkoutStopped) return;
+        if (signal.aborted) return;
         if (blocked !== null) return skipCheckout(port, blocked.reason, blocked.failed);
         const next = fetching
-          .then(() => (checkoutStopped ? undefined : port.update()))
+          .then(() => (signal.aborted ? undefined : port.update()))
           .then((result) => result && settleCheckout(port.base, result));
         fetching = next.catch(() => {});
         return next;
       })
-      .catch((err) => log(`checkout: ${err}`))
-      .finally(() => (updating = undefined));
-    return updating;
+      .catch((err) => log(`checkout: ${err}`));
   }
 
   // The fetch and the count of a skip that blocked() gave. It waits in the queue of the fetches, and no
   // caller waits for it. It fast-forwards nothing. failed says that blocked() threw.
   function skipCheckout(port: CheckoutPort, blocked: string, failed: boolean): void {
     skipping = fetching
-      .then(() => (checkoutStopped ? undefined : port.skip(blocked, failed)))
+      .then(() => (runnerStopped ? undefined : port.skip(blocked, failed)))
       .then((result) => result && settleCheckout(port.base, result))
       .catch((err) => log(`checkout: ${err}`))
       .finally(() => (skipping = undefined));
@@ -2602,7 +2661,7 @@ export function createRunner({
     lastCheckoutAt = now();
     // The check fetches too, so it waits in the queue of the fetches.
     checking = fetching
-      .then(() => (checkoutStopped ? undefined : port.check(TURN_IN_CHECKOUT)))
+      .then(() => (runnerStopped ? undefined : port.check(TURN_IN_CHECKOUT)))
       .then((result) => result && settleCheckout(port.base, result))
       .catch((err) => log(`checkout: ${err}`))
       .finally(() => (checking = undefined));
@@ -2642,44 +2701,50 @@ export function createRunner({
   // True when a disk has less free space than the limit: then the runner starts no agent turn, and the
   // wakeups stay pending until the disk has space again. A run that runs goes on. A disk that the runner
   // cannot read holds nothing, and the web app shows its error.
-  function diskHeld(): Promise<boolean> {
-    if (!disk) return Promise.resolve(false);
-    diskChecking ??= checkDisk(disk).finally(() => (diskChecking = undefined));
-    return diskChecking;
+  // After stop(), a check that settles holds the claims and the resumes, and logs and reports nothing.
+  async function diskHeld(): Promise<boolean> {
+    if (!diskChecking) return false;
+    return (await diskChecking.kick({ force: true })) ?? true;
   }
 
-  async function checkDisk(port: DiskPort): Promise<boolean> {
+  async function checkDisk(port: DiskPort, signal: AbortSignal): Promise<boolean> {
     let disks: DiskSpace[];
     try {
       disks = await port.check();
     } catch (err) {
-      if (diskStopped) return true;
+      if (signal.aborted) return true;
       log(`disk: ${err}`);
       return false;
     }
-    if (diskStopped) return true;
-    const low = lowDisks(disks, port.minFree);
-    const held = low.length > 0;
-    const errors = disks.filter((d) => d.error !== null).map((d) => `cannot read ${d.path}: ${d.error}`);
-    // The free space changes on each check, so a line logs when the hold, the low disks or the errors change.
-    const state = JSON.stringify([low.map((d) => d.path), errors]);
-    if (state !== lastDiskState) {
-      if (held) {
-        const each = low.map((d) => `${d.path} has ${formatGib(d.free!)} free`).join(", ");
-        log(`disk: ${each}, less than ${formatGib(port.minFree)}. The runner claims no run and resumes no run until the disk has space.`);
-      } else if (lastDiskHeld) {
-        log("disk: no disk is below the limit. Runs start again.");
+    if (signal.aborted) return true;
+    // An error after the read holds nothing, as a failed read does.
+    try {
+      const low = lowDisks(disks, port.minFree);
+      const held = low.length > 0;
+      const errors = disks.filter((d) => d.error !== null).map((d) => `cannot read ${d.path}: ${d.error}`);
+      // The free space changes on each check, so a line logs when the hold, the low disks or the errors change.
+      const state = JSON.stringify([low.map((d) => d.path), errors]);
+      if (state !== lastDiskState) {
+        if (held) {
+          const each = low.map((d) => `${d.path} has ${formatGib(d.free!)} free`).join(", ");
+          log(`disk: ${each}, less than ${formatGib(port.minFree)}. The runner claims no run and resumes no run until the disk has space.`);
+        } else if (lastDiskHeld) {
+          log("disk: no disk is below the limit. Runs start again.");
+        }
+        for (const e of errors) log(`disk: ${e}`);
       }
-      for (const e of errors) log(`disk: ${e}`);
+      lastDiskHeld = held;
+      if (state !== lastDiskState || now() - lastDiskReportAt >= diskReportMs) {
+        lastDiskState = state;
+        lastDiskReportAt = now();
+        reportDisk({ minFree: port.minFree, disks, held }, state);
+      }
+      if (low.some((d) => d.path === DOCKER_DISK)) startPrune(port);
+      return held;
+    } catch (err) {
+      log(`disk: ${err}`);
+      return false;
     }
-    lastDiskHeld = held;
-    if (state !== lastDiskState || now() - lastDiskReportAt >= diskReportMs) {
-      lastDiskState = state;
-      lastDiskReportAt = now();
-      reportDisk({ minFree: port.minFree, disks, held }, state);
-    }
-    if (low.some((d) => d.path === DOCKER_DISK)) startPrune(port);
-    return held;
   }
 
   // On a low docker disk, runs make prune in the background, then checks the disks again. The prune frees
@@ -2687,24 +2752,25 @@ export function createRunner({
   // after the last one ended. The port settles the prune by its time limit, so a hung prune does not stop the
   // prunes for good.
   function startPrune(port: DiskPort): void {
-    const prune = port.prune;
-    if (!prune || port.minFree <= 0 || pruning || now() - lastPruneEndedAt < PRUNE_COOLDOWN_MS) return;
+    if (!pruning || port.minFree <= 0 || pruning.active || now() - lastPruneEndedAt < PRUNE_COOLDOWN_MS) return;
+    void pruning.kick();
+  }
+
+  async function runPrune(port: DiskPort, signal: AbortSignal): Promise<void> {
     log(`disk: ${DOCKER_DISK} is low, the runner runs make prune`);
-    pruning = (async () => {
-      let result: ExecResult;
-      try {
-        result = await prune();
-      } catch (err) {
-        result = { exitCode: 127, output: `${err instanceof Error ? err.message : String(err)}\n` };
-      }
-      lastPruneEndedAt = now();
-      if (diskStopped) return;
-      log(`disk: make prune exited with code ${result.exitCode}`);
-      for (const line of lastLines(result.output, PRUNE_LOG_LINES)) log(`disk: ${line}`);
-      // A check that started before the end of the prune does not see the space that it freed.
-      await diskChecking;
-      if (!diskStopped) await diskHeld();
-    })().finally(() => (pruning = undefined));
+    let result: ExecResult;
+    try {
+      result = await port.prune!();
+    } catch (err) {
+      result = { exitCode: 127, output: `${err instanceof Error ? err.message : String(err)}\n` };
+    }
+    lastPruneEndedAt = now();
+    if (signal.aborted) return;
+    log(`disk: make prune exited with code ${result.exitCode}`);
+    for (const line of lastLines(result.output, PRUNE_LOG_LINES)) log(`disk: ${line}`);
+    // A check that started before the end of the prune does not see the space that it freed.
+    if (diskChecking?.active) await diskChecking.kick();
+    if (!signal.aborted) await diskHeld();
   }
 
   // The web app shows the last report. The reports go one after the other, so the API keeps the newest.
@@ -2745,7 +2811,7 @@ export function createRunner({
   async function fetchBeforeTurn(runId: string, cwd: string): Promise<void> {
     try {
       await inFetchQueue(async () => {
-        if (!turnsStopped) await github.fetch({ cwd });
+        if (!runnerStopped) await github.fetch({ cwd });
       });
     } catch (err) {
       log(`run ${runId}: git fetch origin failed: ${masked(message(err), env)}. The turn starts on the refs that it has.`);
@@ -2798,15 +2864,10 @@ export function createRunner({
     }
   }
 
-  // Checks for open PRs that are behind origin/<prBase> in the background, at most once each mergeMs, and
-  // queues a merge run as mergeMain says. At most one check at a time.
-  function queueMerges(): Promise<void> {
-    if (mergeMain === "never" || maxMergeRuns < 1 || mergeStopped || queueing || now() - lastMergeCheckAt < mergeMs) return Promise.resolve();
-    lastMergeCheckAt = now();
-    queueing = checkMerges()
-      .catch((err) => log(`merge check: ${err}`))
-      .finally(() => (queueing = undefined));
-    return queueing;
+  // Starts the merge check of queueing, unless mergeMain or maxMergeRuns turns it off.
+  async function queueMerges(): Promise<void> {
+    if (mergeMain === "never" || maxMergeRuns < 1) return;
+    await queueing.kick();
   }
 
   // A watch gets a merge run when it is not done, has an issue, has no active run, and its PR is the open PR
@@ -2828,7 +2889,7 @@ export function createRunner({
     let merging = watches.filter((w) => w.latestRun?.kind === "merge" && ACTIVE.includes(w.latestRun.status)).length;
     // Oldest first: the inProgress list is newest first.
     for (const w of [...watches].reverse()) {
-      if (mergeStopped || merging >= maxMergeRuns) return;
+      if (runnerStopped || merging >= maxMergeRuns) return;
       if (!w.issue || !w.prUrl || (w.latestRun && ACTIVE.includes(w.latestRun.status))) continue;
       // A chat gets no merge run: the api refuses a merge run in a chat (ADR 0011).
       if (w.latestRun?.kind === "chat") continue;
@@ -2898,41 +2959,16 @@ export function createRunner({
     }
   }
 
-  // Checks the PRs of the open watches for a merge in the background, at most once each mergeMs, and ends the
-  // watch of a merged PR. Then it polls the watches with waiting checks. mergeMain does not turn it off. At most one
-  // check at a time.
-  function checkMergedPrs(): Promise<void> {
-    if (mergeStopped || endingMerged || now() - lastMergedCheckAt < mergeMs) return Promise.resolve();
-    lastMergedCheckAt = now();
-    endingMerged = endMergedWatches()
-      .catch((err) => log(`merged check: ${err}`))
-      .then(() => pollWaitingChecks().catch((err) => log(`merged check of waiting checks: ${err}`)))
-      .finally(() => (endingMerged = undefined));
-    return endingMerged;
+  async function checkMergedPrs(): Promise<void> {
+    await endingMerged.kick();
   }
 
-  // Runs the merge rule on the PRs of the open watches in the background, at most once each mergeMs, stores each
-  // verdict and merges on merge (merge-check.ts). At most one check at a time.
-  function checkMergeVerdicts(): Promise<void> {
-    if (mergeStopped || checkingVerdicts || now() - lastVerdictCheckAt < mergeMs) return Promise.resolve();
-    lastVerdictCheckAt = now();
-    checkingVerdicts = mergeCheck
-      .check()
-      .catch((err) => log(`merge verdict: ${err}`))
-      .finally(() => (checkingVerdicts = undefined));
-    return checkingVerdicts;
+  async function checkMergeVerdicts(): Promise<void> {
+    await checkingVerdicts.kick();
   }
 
-  // Publishes the done releases to GitHub and Linear in the background, at most once each mergeMs (publish-check.ts,
-  // ADR 0026). At most one check at a time.
-  function checkPublishes(): Promise<void> {
-    if (!publishCheck || mergeStopped || publishing || now() - lastPublishCheckAt < mergeMs) return Promise.resolve();
-    lastPublishCheckAt = now();
-    publishing = publishCheck
-      .check()
-      .catch((err) => log(`publish: ${err}`))
-      .finally(() => (publishing = undefined));
-    return publishing;
+  async function checkPublishes(): Promise<void> {
+    await publishing?.kick();
   }
 
   // Each open watch with a PR, also a watch without an issue. The merge marks a watch done once: a watch with
@@ -2942,7 +2978,7 @@ export function createRunner({
     const ids = new Set(watches.map((w) => w.id));
     for (const id of mergedLines.keys()) if (!ids.has(id)) mergedLines.delete(id);
     for (const w of watches) {
-      if (mergeStopped) return;
+      if (runnerStopped) return;
       if (!w.prUrl || w.mergeDoneAt) continue;
       const name = w.issue ?? `watch ${w.id}`;
       let line: string | null;
@@ -3001,12 +3037,12 @@ export function createRunner({
 
   // The watches with a PR and waiting checks (ADR 0024). A failure for one watch logs, and the next check tries again.
   async function pollWaitingChecks(): Promise<void> {
-    if (mergeStopped) return;
+    if (runnerStopped) return;
     const items = await client.checks.waiting();
     const ids = new Set(items.map((w) => w.watchId));
     for (const id of waitingLines.keys()) if (!ids.has(id)) waitingLines.delete(id);
     for (const w of items) {
-      if (mergeStopped) return;
+      if (runnerStopped) return;
       let line: string | null;
       try {
         line = await pollWaiting(w);
@@ -3147,7 +3183,7 @@ export function createRunner({
   // after a failed filing the user files or drops it. The link of the issue lets a later check close the watch.
   async function fileLeftovers(watchId: string, prUrl: string, name: string): Promise<void> {
     for (const e of await client.watches.extractions(watchId)) {
-      if (mergeStopped) return;
+      if (runnerStopped) return;
       if (e.status !== "unfiled" || e.filing || e.error) continue;
       // An extraction with no body gets only the line, with no empty lines before it.
       const line = `Filed by Watch Tower when ${prUrl} merged.`;
@@ -3316,14 +3352,14 @@ export function createRunner({
       if (held === "lost") return endLost();
       if (held === "held" && !signal.aborted && (changed || now() - workedAt >= pollMs)) {
         changed = false;
-        syncIssues();
-        hintSightings();
+        void syncIssues();
+        void hinting?.kick();
         void updateCheckout();
         void queueMerges();
         void checkMergedPrs();
         void checkMergeVerdicts();
         void checkPublishes();
-        sweepStacks();
+        void stackSweeping?.kick();
         await renewDuring(async () => {
           // At the signal, serve stops waiting for the poll, so a poll call that hangs does not hold the stop. The
           // poll ends in the background and starts no work. The claim does not run.
@@ -3359,20 +3395,18 @@ export function createRunner({
   }
 
   async function stop(): Promise<void> {
-    checkoutStopped = true;
-    mergeStopped = true;
-    turnsStopped = true;
+    runnerStopped = true;
     for (const controller of controllers) controller.abort();
-    syncStop.abort();
-    hintStop.abort();
-    diskStopped = true;
+    // Job.stop aborts at once, before the ports stop their commands.
+    const jobs = [sync, hinting, updating, queueing, endingMerged, checkingVerdicts, publishing, diskChecking, stackSweeping].map((j) => j?.stop());
+    // The port kills the prune, so stop() does not wait for it.
+    void pruning?.stop();
     disk?.stop?.();
-    stacksStopped = true;
     stacks?.stop();
     // A SIGTERM runs stop() two times. The acks start at the first stop only, so that a failed ack is sent
     // and logged once.
     stopAcks ??= ackAtStop();
-    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, checkingVerdicts, publishing, diskChecking, stackSweeping, stopAcks]);
+    await Promise.all([idle(), ...jobs, skipping, checking, stopAcks]);
     await Promise.all([reporting, diskReporting]);
     clearTimeout(leaseDeadline);
   }
@@ -3436,7 +3470,7 @@ const AGENT_TOOL = "Agent";
 const SUBAGENT = "Subagent";
 
 // Keeps the label of each Agent call of a message: its description, else its
-// subagent_type, else "Subagent". The label goes into the chat, so it is masked as the text is.
+// subagent_type, else "Subagent". The label goes into the messages, so it is masked as the text is.
 function addSubagents(
   subagents: Map<string, string>,
   message: Extract<SDKMessage, { type: "assistant" }>,

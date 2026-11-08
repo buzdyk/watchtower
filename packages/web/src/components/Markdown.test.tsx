@@ -241,7 +241,7 @@ describe("Markdown", () => {
     expect(box).not.toHaveTextContent("|");
     expect(rule(".markdown-table")).toMatch(/overflow-x:\s*auto/);
     expect(rule(".markdown-table")).toMatch(/max-width:\s*100%/);
-    // The items of the chat do not grow to the width of the table.
+    // The items of the messages do not grow to the width of the table.
     expect(css).toMatch(/\.chat > li,\s*\.subagent-messages > li\s*\{[^}]*min-width:\s*0/);
     // Above 768px the page is a grid of the sidebar and the content. The content does not grow to the width of the table.
     expect(css).toMatch(/@media \(min-width: 768px\)[\s\S]*\.content\s*\{[^}]*min-width:\s*0/);

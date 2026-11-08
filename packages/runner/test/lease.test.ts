@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, type Client, type InProgressWatch, LEASE_TTL_MS, Run, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError } from "@watchtower/contract";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import { createRunner, LEASE_LAPSED, LEASE_RENEW_MS, serveUntilStop } from "../src/runner.ts";
-import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, MAIN_SHA, release, result, run, settled, type Script, wakeup } from "./fakes.ts";
+import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, MAIN_SHA, release, result, run, settled, type Script, wakeup } from "./fakes.ts";
 
 const A = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
 const B = { runner: "5d1f7c7e-8b0e-4f6e-b3a4-2d8f6a9c4b02", pid: 202 };
@@ -813,6 +813,33 @@ describe("the runner lease", () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(s.fake.runs.update).not.toHaveBeenCalledWith("run2", expect.objectContaining({ status: "running" }));
       expect(s.fake.runs.interrupt).not.toHaveBeenCalledWith("run2", expect.anything(), expect.anything());
+      expect(s.fake.wakeups.ack).not.toHaveBeenCalledWith("wr2", expect.anything());
+      expect(s.fake.wakeups.ack).not.toHaveBeenCalledWith("wr2");
+      await s.end();
+    });
+
+    // The read of the live issue of the run ends after the deadline, and the issue is closed (WT-674). The runner
+    // does not hold the lease, so it does not fail the run and does not ack the wakeup.
+    it("refuses no run in a poll whose read of the issue the deadline passes", async () => {
+      const s = await servingTurn();
+      const cut = wakeup({ id: "wr2", runId: "run2", reason: "runner-restarted", refId: "run2" });
+      s.fake.wakeups.pending.mockResolvedValue([cut]);
+      s.fake.runs.get.mockImplementation(async (id: string) => run({ id, issue: "WT-13", status: "interrupted", sdkSessionId: "sdk-2" }));
+      const gate = deferred();
+      s.a.linear.getIssue.mockImplementation(async (key: string) => {
+        if (key === "WT-13") await gate.promise;
+        return issue({ key, status: "Done", closedAt: "2026-11-01T09:00:00.000Z" });
+      });
+      // The next work reads the wakeup, and the read of WT-13 waits.
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(s.a.linear.getIssue).toHaveBeenCalledWith("WT-13");
+      s.down(true);
+      await vi.advanceTimersByTimeAsync(s.heldAt.at(-1)! + LEASE_TTL_MS - Date.now());
+      expect(s.aborted()).toBe(1);
+
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(s.fake.runs.update).not.toHaveBeenCalledWith("run2", expect.anything());
       expect(s.fake.wakeups.ack).not.toHaveBeenCalledWith("wr2", expect.anything());
       expect(s.fake.wakeups.ack).not.toHaveBeenCalledWith("wr2");
       await s.end();

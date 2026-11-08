@@ -61,6 +61,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     error: null,
     chatBefore: null,
     sdkSessionId: null,
+    cwd: null,
     lastHeartbeatAt: null,
     createdAt: "2026-10-20T10:00:00.000Z",
     updatedAt: "2026-10-20T10:00:00.000Z",
@@ -70,6 +71,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     summary: null,
     opsFollowUp: null,
     heldBy: [],
+    waitsForCheck: null,
     fromSighting: false,
     ...overrides,
   });

@@ -383,6 +383,8 @@ export const runs = pgTable(
     // The follow-up action of an ops run. Null for no follow-up and for the other kinds.
     opsFollowUp: text("ops_follow_up").$type<OpsFollowUp>(),
     sdkSessionId: text("sdk_session_id"),
+    // The directory of the session of the run (Run.cwd). Null before the first turn.
+    cwd: text("cwd"),
     // Null until the runner starts the agent.
     lastHeartbeatAt: timestamptz("last_heartbeat_at"),
     createdAt: timestamptz("created_at").notNull(),
@@ -447,7 +449,7 @@ export const runDocuments = pgTable(
   (t) => [primaryKey({ columns: [t.runId, t.documentId] }), index("run_documents_watch_idx").on(t.watchId)],
 );
 
-// The chat of a watch: the messages of the user and the text of the agent in each run of the watch.
+// The messages of a watch: the text of the user and the text of the agent in each run of the watch.
 export const messages = pgTable(
   "messages",
   {
