@@ -637,7 +637,6 @@ describe("setStatus", () => {
 
 describe("getIssue", () => {
   const at = "2026-10-01T00:00:00.000Z";
-  // One request gets the issue, its state and its team.
   function stubIssue(over: Record<string, unknown>) {
     const issue = {
       identifier: "WT-7",

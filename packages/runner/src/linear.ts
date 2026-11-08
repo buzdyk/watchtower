@@ -513,7 +513,7 @@ export function toIssue(node: IssueNode): UpsertIssue {
   };
 }
 
-// timeout: the most milliseconds for one page of listIssues, for one request of createIssue, and for getIssue.
+// timeout: the most milliseconds for one request of request(), and for the upload of one file.
 export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: number } = {}): LinearPort {
   const sdk = new LinearClient({ apiKey });
 
