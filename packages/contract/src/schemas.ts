@@ -1566,20 +1566,50 @@ export const Ask = z.object({
   title: z.string(),
   body: z.string(),
   status: AskStatus,
+  // The page where the user does the action, and its label. Null when the agent gave no page, for an ask from
+  // before the column, and for the ask of a release check.
+  url: z.string().nullable(),
+  urlLabel: z.string().nullable(),
+  // The issue of the watch that asked. Null for a watch with no issue (a chat).
+  watchIssue: IssueKey.nullable(),
+  // The title of that issue in the synced issues. Null when the store has no row for it.
+  watchIssueTitle: z.string().nullable(),
+  // The kind of the run that recorded the ask.
+  runKind: RunKind.nullable(),
   createdAt: Timestamp,
   // When the user marked the ask done or dismissed it. Null for an open ask.
   closedAt: Timestamp.nullable(),
 });
 
+// The URL of the page of an action: http: or https: only, so a link on the card cannot run code or open a file.
+const ActionUrl = z
+  .string()
+  .trim()
+  .max(2000)
+  .refine((url) => {
+    try {
+      return ["http:", "https:"].includes(new URL(url).protocol);
+    } catch {
+      return false;
+    }
+  }, "an http: or https: URL");
+
 // The API finds the watch from the run.
-export const RecordAsk = z.object({
-  runId: Id,
-  title: z.string().trim().min(1),
-  // The steps of the action. An ask without steps does not tell the user what to do.
-  body: z.string().trim().min(1),
-  // As in CreateQuestion.
-  toolCallId: z.string().min(1).optional(),
-});
+export const RecordAsk = z
+  .object({
+    runId: Id,
+    title: z.string().trim().min(1),
+    // The steps of the action. An ask without steps does not tell the user what to do.
+    body: z.string().trim().min(1),
+    // The page where the user does the action: a PR, a Linear issue or document, a GitHub release, a page of the web
+    // app. Give it whenever the action has a page.
+    url: ActionUrl.optional(),
+    // A short label for the link to the url, for example "PR #12". Only with url. Without it the card shows "Open the page".
+    urlLabel: z.string().trim().min(1).max(40).optional(),
+    // As in CreateQuestion.
+    toolCallId: z.string().min(1).optional(),
+  })
+  .refine((a) => a.urlLabel === undefined || a.url !== undefined, { message: "urlLabel needs a url", path: ["urlLabel"] });
 
 // --- Release checks ----------------------------------------------------------
 

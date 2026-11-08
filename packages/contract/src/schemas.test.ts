@@ -13,6 +13,7 @@ import {
   OpsState,
   PutPublish,
   PutRelease,
+  RecordAsk,
   Release,
   RELEASE_IS,
   releaseIs,
@@ -627,5 +628,27 @@ describe("releases", () => {
     expect(RELEASE_IS).toBe("the release is ");
     expect(releaseIs("done")).toBe("the release is done");
     expect(releaseIs("not running")).toBe("the release is not running");
+  });
+});
+
+describe("record ask", () => {
+  const ask = { runId: "r1", title: "Merge PR #12", body: "The checks pass." };
+
+  it("takes an http or https url, trimmed, with an optional label of 1 to 40 characters", () => {
+    expect(RecordAsk.parse({ ...ask, url: " https://github.com/buzdyk/watchtower/pull/12 ", urlLabel: " PR #12 " })).toMatchObject({
+      url: "https://github.com/buzdyk/watchtower/pull/12",
+      urlLabel: "PR #12",
+    });
+    expect(RecordAsk.parse({ ...ask, url: "http://localhost:5173/inbox/asks" })).not.toHaveProperty("urlLabel");
+    expect(RecordAsk.parse({ ...ask, url: "https://a.io", urlLabel: "a".repeat(40) }).urlLabel).toHaveLength(40);
+    expect(RecordAsk.parse(ask)).not.toHaveProperty("url");
+  });
+
+  it("refuses a url with another scheme or no scheme, a url over 2000 characters, and a label without a url", () => {
+    for (const url of ["javascript:alert(1)", "file:///etc/passwd", "github.com/buzdyk/watchtower", "", `https://a.io/${"a".repeat(1990)}`]) {
+      expect(RecordAsk.safeParse({ ...ask, url }).success).toBe(false);
+    }
+    expect(RecordAsk.safeParse({ ...ask, urlLabel: "PR #12" }).success).toBe(false);
+    for (const urlLabel of [" ", "a".repeat(41)]) expect(RecordAsk.safeParse({ ...ask, url: "https://a.io", urlLabel }).success).toBe(false);
   });
 });

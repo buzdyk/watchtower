@@ -206,7 +206,7 @@ export function createToolset({
   // An action that only the user can do. The run does not wait for it, and does not learn of Done or Dismiss.
   const recordAsk = tool(
     RECORD_ASK,
-    "Record an action that only the user can do, such as merge a PR, set a token, log in to a service or check a proof by hand: a short title and the steps. It goes in the Asks list of the user. The run goes on.",
+    "Record an action that only the user can do, such as merge a PR, set a token, log in to a service or check a proof by hand: a short title and the steps. Whenever the action has a page (a PR, a Linear issue or document, a GitHub release, a page of the web app), give its http or https URL in url and a short label of 1 to 40 characters in urlLabel, for example \"PR #12\". The card shows that link first. It goes in the Asks list of the user. The run goes on.",
     askShape,
     (args, extra) =>
       call(RecordAsk, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {

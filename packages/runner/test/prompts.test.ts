@@ -91,10 +91,10 @@ describe("record_ask in the prompts", () => {
     systemAppend(true, true, { pr: 12, merge: true }),
   ];
 
-  it("tells each run to call record_ask for an action that only the user can do while the run goes on", () => {
+  it("tells each run to call record_ask for an action that only the user can do while the run goes on, with the URL of its page", () => {
     for (const append of appends) {
       expect(append).toMatch(
-        /^When an action that only the user can do comes up, and the run can go on without it, call record_ask with a short title and the steps\. For example: merge a PR, set a token, log in to a service, or check a proof by hand\. Do not only write it in a message\.$/m,
+        /^When an action that only the user can do comes up, and the run can go on without it, call record_ask with a short title and the steps\. For example: merge a PR, set a token, log in to a service, or check a proof by hand\. When the action has a page \(a PR, a Linear issue or document, a GitHub release, a page of the web app\), give its URL in url and a short label in urlLabel\. Do not only write it in a message\.$/m,
       );
     }
   });

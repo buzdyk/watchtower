@@ -588,6 +588,9 @@ export const asks = pgTable(
     title: text("title").notNull(),
     body: text("body").notNull(),
     status: text("status").$type<AskStatus>().notNull(),
+    // The page of the action and its label. Null when the agent gave no page.
+    url: text("url"),
+    urlLabel: text("url_label"),
     // The agent tool call that made the row.
     toolCallId: text("tool_call_id"),
     createdAt: timestamptz("created_at").notNull(),

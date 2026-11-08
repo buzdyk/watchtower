@@ -32,11 +32,7 @@ export function AsksPage() {
         <ol className="stack" aria-label="Asks">
           {list.map((ask) => (
             <li key={ask.id}>
-              <AskCard
-                ask={ask}
-                onChange={changed}
-                links={<Link to={`/watches/${encodeURIComponent(ask.watchId)}`}>Open the watch</Link>}
-              />
+              <AskCard ask={ask} onChange={changed} asker={<AskedBy ask={ask} />} />
             </li>
           ))}
         </ol>
@@ -52,21 +48,33 @@ export function AskList({ asks, onChange }: { asks: Ask[]; onChange: (ask: Ask) 
     <ol className="stack" aria-label="Asks">
       {asks.map((ask) => (
         <li key={ask.id}>
-          <AskCard ask={ask} onChange={onChange} />
+          <AskCard ask={ask} onChange={onChange} asker={ask.runKind && <p className="card-meta">Asked in the {ask.runKind} run</p>} />
         </li>
       ))}
     </ol>
   );
 }
 
+// The watch that asked: its issue and title, or Chat for a watch with no issue, and the kind of the run. A link
+// to the watch.
+function AskedBy({ ask }: { ask: Ask }) {
+  const watch = ask.watchIssue ? [ask.watchIssue, ask.watchIssueTitle].filter(Boolean).join(" ") : "Chat";
+  return (
+    <p className="card-meta">
+      Asked by <Link to={`/watches/${encodeURIComponent(ask.watchId)}`}>{watch}</Link>
+      {ask.runKind && ` · ${ask.runKind}`}
+    </p>
+  );
+}
+
 type CardProps = {
   ask: Ask;
   onChange: (ask: Ask) => void;
-  // Links under the card, for example to the watch of the ask.
-  links?: ReactNode;
+  // The line under the action link that names the watch or the run that asked.
+  asker?: ReactNode;
 };
 
-function AskCard({ ask, onChange, links }: CardProps) {
+function AskCard({ ask, onChange, asker }: CardProps) {
   const client = useClient();
   const id = useId();
   const [sending, setSending] = useState(false);
@@ -124,7 +132,15 @@ function AskCard({ ask, onChange, links }: CardProps) {
           Could not change the ask: {error}
         </p>
       )}
-      {links && <p className="run-links">{links}</p>}
+      {/* The page where the user does the action, first in the links. */}
+      {ask.url && (
+        <p className="run-links">
+          <a href={ask.url} target="_blank" rel="noreferrer">
+            {ask.urlLabel ?? "Open the page"}
+          </a>
+        </p>
+      )}
+      {asker}
     </article>
   );
 }
