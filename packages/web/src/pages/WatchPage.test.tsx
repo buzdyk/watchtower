@@ -1733,6 +1733,25 @@ describe("watch activity", () => {
     expect(client.runs.stop).toHaveBeenCalledExactlyOnceWith("r1");
   });
 
+  // The load after the stop never ends, so the card shows the run that the stop gave back.
+  it("shows the stopped run at once and loads the watch again", async ({ signal }) => {
+    const user = setupUser(signal);
+    const current = run({ kind: "implementation", status: "running" });
+    let loads = 0;
+    const client = fakeClient({
+      getWatch: () => (++loads === 1 ? Promise.resolve(withRuns(current)) : new Promise(() => {})),
+      stopRun: async () => ({ ...current, status: "failed", error: "Stopped by the user.", stoppedAt: current.updatedAt }),
+    });
+    const v = view(client, "/watches/w1");
+    await openRuns(user, v);
+    const runCard = await v.findByRole("article", { name: "WT-12 implementation" });
+    await user.click(within(runCard).getByRole("button", { name: "Stop" }));
+    await user.click(within(runCard).getByRole("button", { name: "Confirm" }));
+    expect(await within(runCard).findByText("Stopped by the user.")).toBeInTheDocument();
+    expect(within(runCard).getByText("failed")).toBeInTheDocument();
+    await waitFor(() => expect(client.watches.get).toHaveBeenCalledTimes(2));
+  });
+
   it("tells the run of each row when the watch has more than one run", async ({ signal }) => {
     const user = setupUser(signal);
     const second = run({ id: "r2", kind: "implementation", status: "running" });
