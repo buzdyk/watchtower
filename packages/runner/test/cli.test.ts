@@ -111,8 +111,10 @@ describe("cli serve", () => {
   }, 60_000);
 });
 
-// A process that serves with serveThenExit, as cli serve does. Its serve starts a GET /wakeups/pending that the
-// fake api does not answer, as a poll call that hangs, and returns at the signal. Its release posts to the api.
+// A process that serves with serveThenExit. Its serve starts a GET /wakeups/pending that the fake api does not
+// answer, as a poll call that hangs, and returns at the signal. Its release posts to the api. cli serve calls
+// serveThenExit (src/cli.ts), and no test runs that call: cli serve needs LINEAR_TOKEN, and a run of the runner
+// does not start it.
 const hungServe = `
 import { serveThenExit } from "./src/runner.ts";
 const api = process.env.FAKE_API;
@@ -127,7 +129,7 @@ const release = async () => void (await fetch(api + "/runner/release", { method:
 void serveThenExit({ serve, stop: async () => {}, release }, shutdown.signal);
 `;
 
-describe("cli serve at the stop", () => {
+describe("serveThenExit at the stop", () => {
   // make runner sends SIGKILL STOP_TIMEOUT (10 s) after its SIGTERM.
   const stopTimeoutMs = 10_000;
 
