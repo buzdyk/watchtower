@@ -6,7 +6,7 @@ import { ApiRequestError, type InProgressWatch, type ReplyRound, type ReplyRound
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { describe, expect, it, vi } from "vitest";
 import { createCheckout } from "../src/checkout.ts";
-import type { LinearIssue } from "../src/linear.ts";
+import { LinearLastingError, type LinearIssue } from "../src/linear.ts";
 import { textHash } from "../src/publish.ts";
 import { CONTRACT_STOP, createRunner, linearNote, type RunnerDeps } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
@@ -1643,6 +1643,28 @@ describe("implementation runs", () => {
     await runner.idle();
     expect(linear.comment).not.toHaveBeenCalled();
     expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
+  });
+
+  it("hand_back tells the agent to call it again after a comment error that is not lasting", async () => {
+    const res: unknown[] = [];
+    const { runner, linear } = setup({
+      queue: [run()],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        res.push(await call("hand_back", { gap: "No store chosen." }));
+        res.push(await call("hand_back", { gap: "No store chosen." }));
+        yield result();
+      },
+    });
+    linear.comment
+      .mockRejectedValueOnce(new Error("Linear timed out. Linear may have added the comment: read the comments of WT-12 before you add it again."))
+      .mockRejectedValueOnce(new LinearLastingError("Linear refused the comment."));
+    await runner.claim();
+    await runner.idle();
+    expect(res[0]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("Call hand_back again: it adds no second comment.") }] });
+    expect(res[1]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("Linear refused the comment.") }] });
+    expect(res[1]).not.toMatchObject({ content: [{ text: expect.stringContaining("Call hand_back again") }] });
+    expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "Scoping");
   });
 
   it("open_pr sets the PR URL on the run and on the watch", async () => {

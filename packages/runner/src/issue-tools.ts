@@ -2,7 +2,7 @@ import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk"
 import { samePr, type Client, type Question } from "@watchtower/contract";
 import { z } from "zod";
 import type { GitHubPort } from "./github.ts";
-import type { LinearPort } from "./linear.ts";
+import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { describeError } from "./post.ts";
 
 // The run of the agent. The runner supplies it. The model never sees it.
@@ -178,7 +178,13 @@ export function createIssueTools(
         run(async () => {
           // A comment can time out after Linear saved it. A second call then adds no second comment.
           const body = `${HAND_BACK_PREFIX}${gap}`;
-          if (!(await linear.comments(issue)).includes(body)) await linear.comment(issue, body);
+          // After an error that is not lasting, a second call is safe, so the error tells the agent to call again.
+          if (!(await linear.comments(issue)).includes(body)) {
+            await linear.comment(issue, body).catch((err: unknown) => {
+              if (err instanceof LinearLastingError || !(err instanceof Error)) throw err;
+              throw new Error(`${err.message} Call ${HAND_BACK} again: it adds no second comment.`);
+            });
+          }
           await linear.setStatus(issue, "Scoping");
           handedBack = true;
           return { status: "handed back to Scoping" };
