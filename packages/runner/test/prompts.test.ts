@@ -241,6 +241,15 @@ describe("merge prompts", () => {
     expect(prompt).toContain("call push_branch");
   });
 
+  it("say that the agent has no token for git fetch, and that the runner fetches before each turn (WT-587)", () => {
+    const prompt = mergePrompt(42, "main");
+    const fetch = prompt.indexOf(
+      "You have no GitHub token, so git fetch fails: do not run it. The runner fetches origin before each of your turns.",
+    );
+    expect(fetch).toBeGreaterThan(-1);
+    expect(fetch).toBeLessThan(prompt.indexOf("1. Run `make down` in the worktree."));
+  });
+
   it("stop the stack of the worktree with make down before the merge", () => {
     const prompt = mergePrompt(42, "main");
     const down = prompt.indexOf("1. Run `make down` in the worktree.");
