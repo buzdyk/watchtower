@@ -21,14 +21,14 @@
 //   startHandoff    "Start handoff" on the watch page, or POST /watches/:id/runs {"kind":"handoff"}.
 //   startAnswer     "Answer review" on the watch page, or POST /runs {"kind":"answer"} (ADR 0025). The run
 //                   pushes nothing and does not change the PR.
-//   queueMerge      checkMerges() and queueMerge(): a watch with no active run, whose PR is behind main
-//                   and has a conflict, and no merge run of the watch for this commit of main. At most
-//                   MAX_MERGES merge runs active.
+//   queueMerge      checkMerges() and queueMerge() (packages/runner/src/pr-flow.ts): a watch with no active
+//                   run, whose PR is behind main and has a conflict, and no merge run of the watch for this
+//                   commit of main. At most MAX_MERGES merge runs active.
 //   mergePr         the merge on GitHub. The overseer merges only after a handoff run of the PR ends done,
 //                   with no active run. ByRunner: the merge check (packages/runner/src/merge-check.ts and
 //                   mergeVerdict in packages/contract/src/merge.ts) merges an open PR with no conflict of a watch
 //                   that is not done and has no active run, when a closed review round covers the head.
-//   checkMerged     endMergedWatch() and POST /watches/:id/merged (markMerged in
+//   checkMerged     endMergedWatch() (pr-flow.ts) and POST /watches/:id/merged (markMerged in
 //                   packages/api/src/routes/watches.ts): the checks of Mark done, once for each PR.
 module pr {
   import base.* from "./base"
