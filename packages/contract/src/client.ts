@@ -398,7 +398,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       putDocument: (runId: string, documentId: string, input: s.PutRunDocument) =>
         call("PUT", `/runs/${id(runId)}/documents/${id(documentId)}`, s.RunDocument, input),
       // The Linear documents of the run. Newest updatedAt first.
-      documents: (runId: string) => call("GET", `/runs/${id(runId)}/documents`, z.array(s.RunDocument)),
+      documents: (runId: string, options?: RequestOptions) =>
+        call("GET", `/runs/${id(runId)}/documents`, z.array(s.RunDocument), undefined, options),
       // The runs that are the newest run of their worktree, of watches that are not in progress, whose last
       // report has a running service. Newest report first.
       stacks: () => call("GET", "/runs/stacks", z.array(s.Run)),

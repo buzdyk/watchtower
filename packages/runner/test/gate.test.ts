@@ -111,6 +111,29 @@ describe("push gate: Linear", () => {
   );
 });
 
+describe("push gate: Linear in a dev run", () => {
+  it("denies save_document and names save_issue_document", () => {
+    const decision = checkToolUse("mcp__linear__save_document", {}, { worktree, documents: true });
+    expect(decision).toEqual({ allow: false, reason: expect.stringContaining("save_issue_document") });
+    expect(decision).toEqual({ allow: false, reason: expect.not.stringContaining("upload_proof") });
+  });
+
+  it("does not name save_issue_document in a run without it", () => {
+    const decision = checkToolUse("mcp__linear__save_document", {}, { worktree });
+    expect(decision).toEqual({ allow: false, reason: expect.not.stringContaining("save_issue_document") });
+  });
+
+  it("gives the hook of a dev run the same reason", async () => {
+    const hook = pushGate(worktree, { documents: true }) as HookCallback;
+    const out = await hook(
+      { hook_event_name: "PreToolUse", tool_name: "mcp__linear__save_document", tool_input: {}, tool_use_id: "t1" } as never,
+      "t1",
+      { signal: new AbortController().signal },
+    );
+    expect(out).toMatchObject({ hookSpecificOutput: { permissionDecisionReason: expect.stringContaining("save_issue_document") } });
+  });
+});
+
 describe("push gate: files", () => {
   it.each([
     ["Edit", { file_path: join(worktree, "src/a.ts") }],
@@ -219,7 +242,7 @@ describe("push gate: handoff run", () => {
     (name) => {
       const decision = checkToolUse(`mcp__linear__${name}`, {}, ctx);
       expect(decision).toEqual({ allow: false, reason: expect.stringContaining("upload_proof") });
-      expect(decision).toEqual({ allow: false, reason: expect.stringContaining("save_proof_document") });
+      expect(decision).toEqual({ allow: false, reason: expect.stringContaining("save_issue_document") });
     },
   );
 

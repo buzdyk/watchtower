@@ -40,6 +40,13 @@ describe("record_extraction in the prompts", () => {
     );
   });
 
+  it("tells the implementation to deliver a document task with save_issue_document and no open_pr", () => {
+    expect(issuePrompt("implementation", issue())).toMatch(
+      /^When the issue asks for a document and no change to the repo, call save_issue_document .*do not call open_pr\. .*Commit nothing, and leave no uncommitted changes: a branch with work needs a PR\. The run ends done, and the issue moves to In Review\.$/m,
+    );
+    expect(issuePrompt("scoping", issue())).not.toContain("save_issue_document");
+  });
+
   it("tells the implementation that it has no GitHub token, that the runner fetches origin before each turn, and that the fetch can fail", () => {
     expect(issuePrompt("implementation", issue())).toMatch(
       /^ {3}You have no GitHub token, so git fetch fails: do not run it\. The runner fetches origin before each of your turns\. When that fetch fails, the refs of origin stay as they are\.$/m,
@@ -139,7 +146,7 @@ describe("handoff prompts", () => {
   });
 
   it("add the handoff lines only to a handoff run", () => {
-    expect(systemAppend(true, true, { pr: 42 })).toContain("push_branch, update_pr, upload_proof and save_proof_document");
+    expect(systemAppend(true, true, { pr: 42 })).toContain("push_branch, update_pr, upload_proof and save_issue_document");
     expect(systemAppend(true, true, { pr: 42 })).toContain("QUESTIONS — PR #42 <step>");
     expect(systemAppend(true, true, { pr: 42 })).toContain(
       "After the answer, start a new subagent for that step. Give it the report of the earlier subagent and the answers.",
@@ -189,7 +196,7 @@ describe("answer prompts", () => {
   });
 
   it("name none of the runner tools of a handoff or a merge run", () => {
-    expect(append).not.toMatch(/push_branch|update_pr|upload_proof|save_proof_document/);
+    expect(append).not.toMatch(/push_branch|update_pr|upload_proof|save_issue_document/);
     expect(systemAppend(true, true, { pr: 42 })).not.toContain("save_replies");
     expect(systemAppend(true, true, { pr: 42, merge: true })).not.toContain("save_replies");
   });
