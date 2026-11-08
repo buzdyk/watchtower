@@ -122,7 +122,29 @@ describe("createCheckoutJob", () => {
     report.resolve();
     await stopping;
     await job.updateCheckout(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(port.blocked).toHaveBeenCalledTimes(1);
+    expect(port.skip).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts no update after stop()", async () => {
+    const port = checkoutPort();
+    const { job } = checkoutJobOf(port);
+    await job.stop();
+    await job.updateCheckout(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(port.blocked).not.toHaveBeenCalled();
     expect(port.update).not.toHaveBeenCalled();
+  });
+
+  it("starts no check after stop(), when a turn enters the checkout", async () => {
+    const port = checkoutPort();
+    const { job } = checkoutJobOf(port);
+    await job.stop();
+    job.enter("r");
+    await job.updateCheckout(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(port.check).not.toHaveBeenCalled();
   });
 });
 
