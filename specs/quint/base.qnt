@@ -80,6 +80,8 @@ module base {
     // The answer run whose saved reply round waits for the send of the user, 0 for none, and the head at the save.
     replies: int,
     repliesAt: int,
+    // A send of the replies pushed while the newest round was open. open_review of a new round clears it.
+    sentInRound: bool,
   }
 
   type Run = {
@@ -299,7 +301,7 @@ module base {
     status: NoPr, id: 0, behind: false, conflicts: false, mergedBy: Nobody, mergedAfterHandoff: false,
     mergedSeen: false, mergeDone: false, mergeEnds: 0, handoffDue: false, dueByMerge: false,
     autoHandoffs: 0, pushedAt: 0, roundBy: 0, roundClosed: false, coversAt: 0, reviewedAt: 0, mergedAtRound: false,
-    replies: 0, repliesAt: 0,
+    replies: 0, repliesAt: 0, sentInRound: false,
   }
 
   pure val emptyWorld: World = {

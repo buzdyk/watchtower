@@ -468,7 +468,7 @@ module process {
   // open_review: the newest round of the PR, with this run as the reviewer. The round is open.
   action openReview(r: int): bool = all {
     inHandoffTurn(r),
-    w' = setPr(w, runWatch.get(r), q => { ...q, roundBy: r, roundClosed: false }).tick(),
+    w' = setPr(w, runWatch.get(r), q => { ...q, roundBy: r, roundClosed: false, sentInRound: false }).tick(),
   }
 
   // close_review: only the reviewer run closes its round, at the head. The model leaves out the findings, and a close
@@ -566,13 +566,17 @@ module process {
 
   // Send of the user on the reply round, then sendReplies in wakeup-actions.ts with no turn, after the turn of the run
   // (exclusive). A PR that is not open, or a head that moved since the save, fails the send with no push. Else the
-  // runner pushes the commits of the answer run: the model takes each send as a new head.
+  // runner pushes the commits of the answer run: the model takes each send as a new head. The send does not read
+  // the round of a handoff run: the poll checks only that the answer run is not in a turn, and the api route of the
+  // send does not check for an active run. A send while the newest round is open sets sentInRound.
   action sendReplies(watch: int): bool = {
     val r = pr(watch).replies
     val y = setPr(w, watch, q => { ...q, replies: 0 })
+    val roundOpen = pr(watch).roundBy != 0 and not(pr(watch).roundClosed)
     all {
       r != 0, not(at(r).inTurn),
-      if (pr(watch).status == PrOpen and pr(watch).pushedAt == pr(watch).repliesAt) w' = setPr(y, watch, q => { ...q, pushedAt: w.clock }).tick()
+      if (pr(watch).status == PrOpen and pr(watch).pushedAt == pr(watch).repliesAt)
+        w' = setPr(y, watch, q => { ...q, pushedAt: w.clock, sentInRound: q.sentInRound or roundOpen }).tick()
       else w' = y.tick(),
     }
   }
@@ -909,6 +913,10 @@ module process {
   // later push is not reviewed (overseerMergesUnreviewedTest).
   val runnerMergesReviewedHead = ISSUE_WATCHES.forall(x => (pr(x).status == PrMerged and pr(x).mergedBy == ByRunner) implies pr(x).mergedAtRound)
   val overseerMergesReviewedHead = ISSUE_WATCHES.forall(x => (pr(x).status == PrMerged and pr(x).mergedBy == ByOverseer) implies pr(x).mergedAtRound)
+  // The runner merges no head that a send of the replies pushed while the round was open. Gap: the send of the
+  // replies of an answer run pushes while a handoff run has its round open, and close_review takes the new head.
+  // runnerMergesReviewedHead holds, but the runner merges a head that the reviewer did not see (sendDuringRoundTest).
+  val runnerMergesNoSendInRound = ISSUE_WATCHES.forall(x => (pr(x).status == PrMerged and pr(x).mergedBy == ByRunner) implies not(pr(x).sentInRound))
 
   // The overseer never decides an item that needs a person: a question that needs a person, a deferred extraction,
   // and a sighting against the hint. This rule is an assumption, not a result: it restates the checks of canAnswer,
@@ -1290,4 +1298,18 @@ module process {
       .then(queueHandoff(2, 7)).then(claim(1, 7)).then(openReview(7)).then(closeReview(7)).then(endTurn(1, 7, Failed, false))
       .then(mergePr(ByRunner, 2))
       .expect(and { inv, at(7).status == Failed, runnerMergesReviewedHead, not(runnerMergesAfterHandoff) })
+
+  // Gap: the answer run saves its replies, and the handoff run opens its round. The user sends the replies while the
+  // round is open, and the send pushes a new head. close_review takes each head, so the round covers the new head,
+  // and the merge check of the runner merges it.
+  run sendDuringRoundTest =
+    prOpen
+      .then(startRun(2, 7, Answer)).then(claim(1, 7)).then(saveReplies(7)).then(endTurn(1, 7, Done, false))
+      .then(queueHandoff(2, 8)).then(claim(1, 8)).then(openReview(8))
+      .then(sendReplies(2))
+      .expect(and { inv, pr(2).sentInRound })
+      .then(closeReview(8)).then(endTurn(1, 8, Done, false))
+      .expect(canMerge(ByRunner, 2))
+      .then(mergePr(ByRunner, 2))
+      .expect(and { inv, runnerMergesReviewedHead, not(runnerMergesNoSendInRound) })
 }
