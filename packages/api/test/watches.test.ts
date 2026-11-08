@@ -776,7 +776,7 @@ describe("link an issue to a watch", () => {
     expect(await client.runs.create({ watchId: watch.id, kind: "implementation" })).toMatchObject({ issue: "WT-7" });
   });
 
-  // The run card shows the time of a finished run up to its updatedAt: a later link does not move it.
+  // A link keeps updatedAt of a finished run: the run card and the inbox show it as the end of the run.
   it("keeps the end time of a stopped and of a done run of a chat when an issue is linked later", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const { client } = await setup();
