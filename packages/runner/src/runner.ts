@@ -2627,28 +2627,35 @@ export function createRunner({
       return false;
     }
     if (signal.aborted) return true;
-    const low = lowDisks(disks, port.minFree);
-    const held = low.length > 0;
-    const errors = disks.filter((d) => d.error !== null).map((d) => `cannot read ${d.path}: ${d.error}`);
-    // The free space changes on each check, so a line logs when the hold, the low disks or the errors change.
-    const state = JSON.stringify([low.map((d) => d.path), errors]);
-    if (state !== lastDiskState) {
-      if (held) {
-        const each = low.map((d) => `${d.path} has ${formatGib(d.free!)} free`).join(", ");
-        log(`disk: ${each}, less than ${formatGib(port.minFree)}. The runner claims no run and resumes no run until the disk has space.`);
-      } else if (lastDiskHeld) {
-        log("disk: no disk is below the limit. Runs start again.");
+    // An error after the read holds nothing, as a failed read does. So diskHeld gets undefined only for a check
+    // that did not start.
+    try {
+      const low = lowDisks(disks, port.minFree);
+      const held = low.length > 0;
+      const errors = disks.filter((d) => d.error !== null).map((d) => `cannot read ${d.path}: ${d.error}`);
+      // The free space changes on each check, so a line logs when the hold, the low disks or the errors change.
+      const state = JSON.stringify([low.map((d) => d.path), errors]);
+      if (state !== lastDiskState) {
+        if (held) {
+          const each = low.map((d) => `${d.path} has ${formatGib(d.free!)} free`).join(", ");
+          log(`disk: ${each}, less than ${formatGib(port.minFree)}. The runner claims no run and resumes no run until the disk has space.`);
+        } else if (lastDiskHeld) {
+          log("disk: no disk is below the limit. Runs start again.");
+        }
+        for (const e of errors) log(`disk: ${e}`);
       }
-      for (const e of errors) log(`disk: ${e}`);
+      lastDiskHeld = held;
+      if (state !== lastDiskState || now() - lastDiskReportAt >= diskReportMs) {
+        lastDiskState = state;
+        lastDiskReportAt = now();
+        reportDisk({ minFree: port.minFree, disks, held }, state);
+      }
+      if (low.some((d) => d.path === DOCKER_DISK)) startPrune(port);
+      return held;
+    } catch (err) {
+      log(`disk: ${err}`);
+      return false;
     }
-    lastDiskHeld = held;
-    if (state !== lastDiskState || now() - lastDiskReportAt >= diskReportMs) {
-      lastDiskState = state;
-      lastDiskReportAt = now();
-      reportDisk({ minFree: port.minFree, disks, held }, state);
-    }
-    if (low.some((d) => d.path === DOCKER_DISK)) startPrune(port);
-    return held;
   }
 
   // On a low docker disk, runs make prune in the background, then checks the disks again. The prune frees
