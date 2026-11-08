@@ -42,9 +42,9 @@ const start = { kind: "scoping" as const, prompt: "Scope it.", cwd: "/repo", bra
 // The default pollMs of createRunner.
 const POLL_MS = 5_000;
 
-// A poll skips a wakeup whose resume started no turn: the next poll, and each poll less than pollMs after the end
-// of the resume. This makes the skipped poll and moves the clock of the runner by pollMs, so that the poll after
-// it tries the wakeup again.
+// A poll skips a wakeup whose resume started no turn or threw: the next poll, and each poll less than pollMs after
+// the end of the resume. Runs the poll that skips the wakeup, then moves the clock of the runner by pollMs, so that
+// the next poll tries the wakeup again.
 async function skipPoll(runner: { poll(): Promise<void>; idle(): Promise<void> }, pass: () => void): Promise<void> {
   await runner.poll();
   await runner.idle();
@@ -1399,8 +1399,8 @@ describe("wakeups", () => {
     ]);
   });
 
-  // A note whose post fails is not marked, so the next poll posts it.
-  it("posts the note of a blocked chat reply on the next poll when its post fails", async () => {
+  // A note whose post fails is not marked, so the poll after the skip posts it.
+  it("posts the note of a blocked chat reply on the poll after the skip when its post fails", async () => {
     const { fake, runner, calls, logs, clock } = setup(async function* () {
       yield result();
     });
@@ -1519,7 +1519,7 @@ describe("wakeups", () => {
       ["run1", { text: `Your message waits: ${conflict.message}. The agent gets it when the other run ends.` }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
 
-    // The other run ended: the next poll resumes the run with the message.
+    // The other run ended: the poll after the skip resumes the run with the message.
     await skipPoll(runner, () => (clock.now += POLL_MS));
     await runner.poll();
     await runner.idle();
@@ -1616,7 +1616,7 @@ describe("wakeups", () => {
       ["run1", { text: `Your answer waits: ${conflict.message}. The agent gets it when the other run ends.` }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
 
-    // The other run ended: the next poll resumes the run.
+    // The other run ended: the poll after the skip resumes the run.
     await skipPoll(runner, () => (clock.now += POLL_MS));
     await runner.poll();
     await runner.idle();
@@ -1717,7 +1717,7 @@ describe("wakeups", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
   });
 
-  it("keeps the chat-reply wakeup when the run cannot run again, so the next poll tries again", async () => {
+  it("keeps the chat-reply wakeup when the run cannot run again, so a later poll tries again", async () => {
     const { fake, runner, calls } = setup(async function* () {
       yield result();
     });
@@ -2654,7 +2654,7 @@ describe("restarts", () => {
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "No Agent SDK session to resume." });
   });
 
-  it("keeps the wakeup of a run with no SDK session ID when the update fails, so the next poll fails the run", async () => {
+  it("keeps the wakeup of a run with no SDK session ID when the update fails, so the poll after the skip fails the run", async () => {
     const { fake, runner, logs, clock } = setup(async function* () {
       yield result();
     });
@@ -3370,8 +3370,8 @@ describe("restarts", () => {
       expect(b.logs).toEqual([`question-answered q1: ${WAKEUP_NOT_PENDING}. Run run1 does not resume for it.`]);
     });
 
-    // The change to running commits, and its response is lost. The retry of the next poll carries the same
-    // wakeup: the API gives the run as it is, and the turn starts. Without the retry case, the retry gets 409,
+    // The change to running commits, and its response is lost. The retry of the poll after the skip carries the
+    // same wakeup: the API gives the run as it is, and the turn starts. Without the retry case, the retry gets 409,
     // no turn starts, and the heartbeat check interrupts the run.
     it("starts the turn on a retry of a change to running whose response was lost", async () => {
       const { fake, client, pending, run: current } = store(stored({ status: "waiting" }), [wakeup()]);
@@ -3401,8 +3401,9 @@ describe("restarts", () => {
       expect(current().status).toBe("done");
     });
 
-    // The first change to running applies and its response is lost. The next poll reads the run as running.
-    // The retry uses the read of the first try: a lost response does not change the turn or how the run ends.
+    // The first change to running applies and its response is lost. The poll after the skip reads the run as
+    // running. The retry uses the read of the first try: a lost response does not change the turn or how the run
+    // ends.
     function loseFirstResponse(fake: ReturnType<typeof fakeClient>["fake"]) {
       const apply = fake.runs.update.getMockImplementation()!;
       fake.runs.update.mockImplementationOnce(async (id, input) => {

@@ -7883,8 +7883,6 @@ describe("serve on the changes of the store", () => {
     await end(done);
   });
 
-  // The run that blocks the wakeup is a running run of another watch on the same issue. Each heartbeat of that run
-  // is a change of the runs, but the poll reads it as running, so the wakeup makes no call.
   // A resume that started no turn skips its wakeup for pollMs. A blocked wakeup with a count of the stream does not
   // wait for that time: the change of the runs can end the block.
   it("tries a blocked wakeup again at once on a change of the runs, also with a long pollMs", async () => {
@@ -7899,6 +7897,8 @@ describe("serve on the changes of the store", () => {
     await end(done);
   });
 
+  // The run that blocks the wakeup is a running run of another watch on the same issue. Each heartbeat of that run
+  // is a change of the runs, but the poll reads it as running, so the wakeup makes no call.
   it("skips a blocked wakeup with no call while a running run of another watch has the same issue", async () => {
     const { fake, stream, start, end } = blockedServing();
     const other = run({ id: "run9", watchId: "w9", issue: "WT-12", lastHeartbeatAt: new Date().toISOString() });
