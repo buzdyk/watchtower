@@ -3569,6 +3569,7 @@ export function createRunner({
     stopAcks ??= ackAtStop();
     await Promise.all([idle(), ...jobs, skipping, checking, stopAcks]);
     await Promise.all([reporting, diskReporting]);
+    // The deadline stays until here: stop() can wait for a first turn, and the lapse must still abort it.
     leasing.clearDeadline();
   }
 
