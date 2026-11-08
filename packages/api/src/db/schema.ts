@@ -42,6 +42,7 @@ import type {
   ReleasePr,
   ReleaseStatus,
   ReplyRoundStatus,
+  RunDocumentAction,
   RunKind,
   RunStackService,
   RunStatus,
@@ -252,6 +253,7 @@ export const releases = pgTable(
     prevSha: text("prev_sha"),
     failedStep: text("failed_step"),
     prs: jsonb("prs").$type<ReleasePr[]>().notNull(),
+    prsError: text("prs_error"),
     startedAt: timestamptz("started_at").notNull(),
     finishedAt: timestamptz("finished_at"),
     // The publish of the release (ADR 0026). number: the highest number + 1 when the release becomes done, not a
@@ -420,6 +422,29 @@ export const runStacks = pgTable("run_stacks", {
   error: text("error"),
   reportedAt: timestamptz("reported_at").notNull(),
 });
+
+// A Linear document that a run created or updated. One row for each run and document. action is the action of the
+// first save.
+export const runDocuments = pgTable(
+  "run_documents",
+  {
+    seq,
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id),
+    watchId: text("watch_id")
+      .notNull()
+      .references(() => watches.id),
+    issue: text("issue").notNull(),
+    documentId: text("document_id").notNull(),
+    url: text("url").notNull(),
+    title: text("title").notNull(),
+    action: text("action").$type<RunDocumentAction>().notNull(),
+    createdAt: timestamptz("created_at").notNull(),
+    updatedAt: timestamptz("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.documentId] }), index("run_documents_watch_idx").on(t.watchId)],
+);
 
 // The chat of a watch: the messages of the user and the text of the agent in each run of the watch.
 export const messages = pgTable(
@@ -624,9 +649,11 @@ export const searches = pgTable(
     error: text("error"),
     // The Jev score of the fetched pages (WT-683). Null with no score.
     injection: jsonb("injection").$type<SearchInjection>(),
+    // The agent tool call that made the row.
+    toolCallId: text("tool_call_id"),
     createdAt: timestamptz("created_at").notNull(),
   },
-  (t) => [index("searches_watch_idx").on(t.watchId)],
+  (t) => [index("searches_watch_idx").on(t.watchId), uniqueIndex("searches_tool_call_idx").on(t.toolCallId)],
 );
 
 // An issue list that the agent of a watch without an issue sent with suggest_issues.

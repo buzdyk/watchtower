@@ -808,4 +808,26 @@ describe("migrations", { timeout: 60_000 }, () => {
     const res = await releaseRoutes(store).request("/?unpublished=1");
     expect((await res.json()).map((r: { id: string }) => r.id)).toEqual(["running"]);
   });
+
+  it("give each old release a null prs_error", async () => {
+    const db = emptyDb();
+    const before = migrationsUpTo("20261107154925_release_number");
+    dirs.push(before);
+    await migrate(db, before, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    await db.execute(sql`INSERT INTO watches (id, created_at) VALUES ('ops', ${at})`);
+    for (const [id, status] of [["done", "done"], ["failed", "failed"], ["running", "running"]]) {
+      await db.execute(
+        sql`INSERT INTO runs (id, watch_id, kind, ops_action, prompt, status, created_at, updated_at) VALUES (${`run-${id}`}, 'ops', 'ops', 'release', '', ${status}, ${at}, ${at})`,
+      );
+      await db.execute(sql`INSERT INTO releases (id, run_id, status, prs, started_at) VALUES (${id}, ${`run-${id}`}, ${status}, '[]', ${at})`);
+    }
+    await migrate(db, migrationsFolder, silent);
+    const after = await rows<{ id: string; prs_error: string | null }>(db, sql`SELECT id, prs_error FROM releases ORDER BY id`);
+    expect(after).toEqual([
+      { id: "done", prs_error: null },
+      { id: "failed", prs_error: null },
+      { id: "running", prs_error: null },
+    ]);
+  });
 });

@@ -49,7 +49,7 @@ import type { GitHubPort, OpenPr, PrState } from "./github.ts";
 import { createBranchFiles } from "./branch-files.ts";
 import { createHints } from "./hints.ts";
 import type { JevPort } from "./jev.ts";
-import { HAND_BACK } from "./issue-tools.ts";
+import { HAND_BACK, SAVE_ISSUE_DOCUMENT } from "./issue-tools.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import type { ExecResult } from "./ops.ts";
@@ -73,6 +73,7 @@ import {
 } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./run-env.ts";
 import { createMergeCheck } from "./merge-check.ts";
+import { createPublishCheck } from "./publish-check.ts";
 import { ACTIVE, branchFilesOf, createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
 import { prRepo, recordsChecks, type RunnerRepos } from "./repos.ts";
@@ -159,6 +160,9 @@ export type RunnerDeps = {
   // Whether the runner queues a dev run for each published issue in Todo when a publish ends a scoping run done:
   // dev_after_scoping of watchtower.yaml (DevAfterScoping in config.ts).
   devAfterScoping?: DevAfterScoping;
+  // The checkout that gh of the publish check runs in: the checkout of the runner cli, not WATCHTOWER_REPO (ADR 0026).
+  // Without it, the runner publishes no release.
+  publishCwd?: string;
   // Whether the merge check merges a PR that the merge rule gives merge, and the hold paths of the rule:
   // auto_merge and merge_hold_paths of watchtower.yaml (ADR 0021).
   autoMerge?: AutoMerge;
@@ -422,6 +426,7 @@ export function createRunner({
   devAfterScoping = DEFAULT_CONFIG.devAfterScoping,
   autoMerge = DEFAULT_CONFIG.autoMerge,
   mergeHoldPaths = DEFAULT_CONFIG.mergeHoldPaths,
+  publishCwd,
   releaseTestPr = DEFAULT_CONFIG.releaseTestPr,
   now = Date.now,
   log = console.error,
@@ -496,6 +501,10 @@ export function createRunner({
   // response leaves the run running, so a retry reads the run as running: the entry gives it the read of the
   // first try. A success or a 409 of the change clears the entry, and so does a poll that does not list it.
   const readBefore = new Map<string, Run>();
+  // Run ID to the documents that save_issue_document created in the run. Each turn gets a new toolset, so the set
+  // lives here: a save with the id in a later turn, after a record that failed, still records "created". The end
+  // of the run, done or failed, clears its entry. A restart of the runner loses the sets.
+  const createdDocuments = new Map<string, Set<string>>();
   // IDs of the claimed runs whose work is in progress in this process, before and while their agent runs.
   const claimedIds = new Set<string>();
   // Set when the runner stops claiming: a claimed run has no readable ID, the claim body cannot be read, or the
@@ -609,6 +618,15 @@ export function createRunner({
     stopped: () => mergeStopped,
     log,
   });
+  // The publish check that runs, and when the last one started.
+  let publishing: Promise<void> | undefined;
+  let lastPublishCheckAt = -Infinity;
+  // The publish check also stops after the abort deadline of the lease, and after a lost lease: another runner can
+  // then hold the lease and publish the same release.
+  const publishCheck =
+    publishCwd === undefined
+      ? undefined
+      : createPublishCheck({ client, github, linear, root: publishCwd, stopped: () => mergeStopped || leaseLapsed || leaseLost, log });
   // The last error line of the filing of each leftover extraction. The same line logs once.
   const fileLines = new Map<string, string>();
   // The fetches and pushes of the runner and the updates and checks of the checkout run one at a time, in one
@@ -1009,6 +1027,12 @@ export function createRunner({
   // The issue tools need an implementation, a handoff, a merge or an answer run with a branch and a worktree. The PR of
   // a dev run goes into the base of the run: the branch of its blocker for a stacked run, else prBase. When
   // origin does not have that branch at open_pr, the PR goes into prBase.
+  function createdOf(runId: string): Set<string> {
+    let set = createdDocuments.get(runId);
+    if (!set) createdDocuments.set(runId, (set = new Set()));
+    return set;
+  }
+
   function workFor(r: Run): Parameters<typeof toolset>[0]["work"] {
     if (r.kind !== "implementation" && r.kind !== "handoff" && r.kind !== "merge" && r.kind !== "answer") return undefined;
     if (!r.branch || !r.worktree) return undefined;
@@ -1016,8 +1040,14 @@ export function createRunner({
       run: { id: r.id, watchId: r.watchId, branch: r.branch, worktree: r.worktree },
       linear,
       github: queuedGithub,
-      base: async () => (r.kind === "implementation" ? await order.onOrigin(r.base) : null) ?? prBase,
+      base: () => prBaseOf(r),
+      created: createdOf(r.id),
     };
+  }
+
+  // The base of the PR of a run: the base of a dev run when origin has that branch, else prBase.
+  async function prBaseOf(r: Run): Promise<string> {
+    return (r.kind === "implementation" ? await order.onOrigin(r.base) : null) ?? prBase;
   }
 
   // Files the extraction to Linear: a new issue, with no model call. No run resumes. The issue is in
@@ -1582,6 +1612,13 @@ export function createRunner({
   // interrupts it. The beats of the run start before the turn: the beats of stopBeats from
   // the change to running, or else new beats. The turn stops them at its end, before the activity flush.
   async function run(r: Working, prompt: string, cwd: string, options: TurnOptions = {}): Promise<Outcome> {
+    const outcome = await endTurn(r, prompt, cwd, options);
+    // A done or failed run ends: its created documents go. A waiting or interrupted run keeps them.
+    if (outcome === "done" || outcome === "failed") createdDocuments.delete(r.id);
+    return outcome;
+  }
+
+  async function endTurn(r: Working, prompt: string, cwd: string, options: TurnOptions): Promise<Outcome> {
     const stop = options.stopBeats ?? beat(r.id);
     let ended: TurnEnd;
     try {
@@ -1688,8 +1725,8 @@ export function createRunner({
     }: TurnOptions = {},
   ): Promise<TurnEnd> {
     const scoping = r.kind === "scoping";
-    // A chat turn on a failed implementation run that opens no PR and does not hand back leaves the run
-    // failed, with its earlier error.
+    // A chat turn on a failed implementation run that opens no PR, does not hand back and saves no document leaves
+    // the run failed, with its earlier error.
     const failed = chatBefore?.status === "failed" ? { error: chatBefore.error } : undefined;
     // A chat: the setup of a normal Claude Code session, with no push gate (ADR 0011).
     const chatRun = r.kind === "chat";
@@ -1747,7 +1784,7 @@ export function createRunner({
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
       // A scoping run and a chat search the web through a search session (ADR 0028).
-      ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask(r.id, question, signal) } : {}),
+      ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask({ id: r.id, watchId: r.watchId }, question, signal) } : {}),
     });
 
     // The hooks record the tool calls, the ends of the turns and the subagents of the run. They also run for
@@ -1874,7 +1911,10 @@ export function createRunner({
                 {
                   hooks: [
                     activity.gate(
-                      pushGate(cwd, handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer } } : {}),
+                      pushGate(cwd, {
+                        ...(handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer } } : {}),
+                        documents: tools.tools.some((t) => t.name === SAVE_ISSUE_DOCUMENT),
+                      }),
                     ),
                   ],
                 },
@@ -2006,12 +2046,26 @@ export function createRunner({
       if (failed) return { outcome: "failed", error: failed.error };
       return { outcome: "done", error: null };
     }
-    // The chat turn did not fix the failed run: it opened no PR and did not hand back. A failed open_pr
-    // call gives its own error below. A chat turn does not fix a failed handoff or merge run. It fixes a failed
-    // answer run when its last save_replies call saved the round.
+    // The chat turn did not fix the failed run: it opened no PR, did not hand back and saved no document. A failed
+    // open_pr call gives its own error below. A save that Linear refused or that the api did not record does not
+    // count. A document of the turn ends the run as at the end of a first turn: missingPr decides (ADR 0028). A
+    // document counts only for a run with no PR: a PR of the run needs the open_pr call that pushes the branch, so a
+    // document does not clear its earlier error. A chat turn does not fix a failed handoff or merge run. It fixes a
+    // failed answer run when its last save_replies call saved the round.
     const saved = tools.replies();
+    let documented =
+      r.kind === "implementation" && failed !== undefined && tools.documented() && !tools.handedBack() && tools.pr() === null;
+    if (documented) {
+      // A failed read fails the turn: it does not show that the run has no PR. missingPr does not read the PR again,
+      // because a later read that succeeds can end a run with a PR done.
+      try {
+        if ((await client.runs.get(r.id)).prUrl) documented = false;
+      } catch (err) {
+        error ??= masked(`The agent ended, and the runner could not read the PR of the run: ${message(err)}`, env);
+      }
+    }
     const fixed =
-      (r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null)) ||
+      (r.kind === "implementation" && (tools.handedBack() || tools.pr() !== null || documented)) ||
       (r.kind === "answer" && saved !== null && "roundId" in saved);
     // An answer run whose last save_replies call failed has no round of its last replies. A later call that saves
     // clears the error.
@@ -2029,9 +2083,20 @@ export function createRunner({
       }
       return { outcome: "failed", error: kept };
     }
-    // An implementation run ends with a PR or a hand back. An earlier turn can have opened the PR.
-    if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, chat);
-    if (error && !tools.handedBack()) return { outcome: "failed", error };
+    // An implementation run ends with a PR, a document or a hand back. An earlier turn can have opened the PR. A chat
+    // turn that fixes a failed run with a document gets the checks of a first turn.
+    if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, cwd, chat && !documented);
+    if (error && !tools.handedBack()) {
+      // A chat turn on a failed run that ends with a new error: the user sees the new error in the chat. For example,
+      // the turn saved a document and its branch has work, or its open_pr call failed.
+      if (failed && (r.kind === "implementation" || onPr)) {
+        const said = error.replace(/\.+$/, "");
+        log(`turn of run ${r.id}: ${said}. The run stays failed.`);
+        const text = masked(`${failedTurn(replied)}: ${said}.`, env);
+        await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
+      }
+      return { outcome: "failed", error };
+    }
     // The run that holds the draft waits for the publish, and the publish ends the run done. A clean draft
     // publishes with no click. A draft that the API refuses waits for the user. A turn after the publish
     // leaves the run done. A draft that is out of date cannot publish, so the run ends done, for example
@@ -2183,12 +2248,14 @@ export function createRunner({
     }
   }
 
-  // Null when the run ends with a PR, else the reason that it does not. The last open_pr call of the turn
-  // decides, also when the run has a PR: a call that failed before the push leaves the PR without the last
-  // commits. A call that pushed, then failed, counts when the run has a PR: the PR is on the branch of the run.
-  // When gh gave a different PR, the PR of the run is not open, so the call does not count. With no open_pr
-  // call, a chat turn needs no PR: the agent can have handed back in an earlier turn.
-  async function missingPr(r: Run, tools: Toolset, chat: boolean): Promise<string | null> {
+  // Null when the run ends with a PR, or with a document of its issue and a branch with no work, else the reason that it
+  // does not. The last
+  // open_pr call of the turn decides, also when the run has a PR: a call that failed before the push leaves the PR
+  // without the last commits. A call that pushed, then failed, counts when the run has a PR: the PR is on the branch
+  // of the run. When gh gave a different PR, the PR of the run is not open, so the call does not count. With no
+  // open_pr call, a chat turn needs no PR: the agent can have handed back in an earlier turn. A chat turn that saved a
+  // document on a failed run comes with chat false, so it gets the checks of a first turn.
+  async function missingPr(r: Run, tools: Toolset, cwd: string, chat: boolean): Promise<string | null> {
     const pr = tools.pr();
     if (pr && "url" in pr) return null;
     if (pr && !pr.pushed) return masked(pr.error, env);
@@ -2200,7 +2267,34 @@ export function createRunner({
       return masked(`The agent ended, and the runner could not read the PR of the run: ${message(err)}`, env);
     }
     if (pr) return prUrl && (!pr.opened || samePr(prUrl, pr.opened)) ? null : masked(pr.error, env);
-    return prUrl ? null : "The agent ended without a PR.";
+    if (prUrl) return null;
+    // A dev run with no open_pr call and no PR that saved a document of its issue, and whose branch has no work, delivers
+    // the document (ADR 0028): it ends done, and the issue moves to In Review. A failed move logs, and the run stays
+    // done. A read that the api does not answer is tried again: the document is in Linear, and one lost read must not
+    // fail the run.
+    let documents: number;
+    try {
+      documents = (await retryPost((o) => client.runs.documents(r.id, o))).length;
+    } catch (err) {
+      return masked(`The agent ended without a PR, and the runner could not read the documents of the run: ${message(err)}`, env);
+    }
+    if (!documents) return "The agent ended without a PR.";
+    // A document does not deliver the work of a branch: a branch with uncommitted changes or with commits ahead of the
+    // base of its PR needs a PR. A failed read of git fails the run: it does not show that the branch has no work.
+    try {
+      if ((await github.uncommitted({ cwd })).length > 0) return "The agent ended without a PR.";
+      const base = await prBaseOf(r);
+      const ahead = await github.ahead({ cwd, base });
+      if (!Number.isInteger(ahead)) throw new Error(`git gave no count of the commits ahead of origin/${base}`);
+      if (ahead > 0) return "The agent ended without a PR.";
+    } catch (err) {
+      return masked(`The agent ended without a PR, and the runner could not read the branch of the run: ${message(err)}`, env);
+    }
+    if (r.issue) {
+      const key = r.issue;
+      await linear.setStatus(key, "In Review").catch((err) => log(`move ${key} to In Review after run ${r.id}: ${message(err)}`));
+    }
+    return null;
   }
 
   // One agent for each run at a time.
@@ -2817,6 +2911,18 @@ export function createRunner({
     return checkingVerdicts;
   }
 
+  // Publishes the done releases to GitHub and Linear in the background, at most once each mergeMs (publish-check.ts,
+  // ADR 0026). At most one check at a time.
+  function checkPublishes(): Promise<void> {
+    if (!publishCheck || mergeStopped || publishing || now() - lastPublishCheckAt < mergeMs) return Promise.resolve();
+    lastPublishCheckAt = now();
+    publishing = publishCheck
+      .check()
+      .catch((err) => log(`publish: ${err}`))
+      .finally(() => (publishing = undefined));
+    return publishing;
+  }
+
   // Each open watch with a PR, also a watch without an issue. The merge marks a watch done once: a watch with
   // mergeDoneAt that the user reopened stays open. A failure for one watch logs, and the next check tries again.
   async function endMergedWatches(): Promise<void> {
@@ -3196,6 +3302,7 @@ export function createRunner({
         void queueMerges();
         void checkMergedPrs();
         void checkMergeVerdicts();
+        void checkPublishes();
         sweepStacks();
         await renewDuring(async () => {
           await poll().catch((err) => log(`poll: ${err}`));
@@ -3242,7 +3349,7 @@ export function createRunner({
     // A SIGTERM runs stop() two times. The acks start at the first stop only, so that a failed ack is sent
     // and logged once.
     stopAcks ??= ackAtStop();
-    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, checkingVerdicts, diskChecking, stackSweeping, stopAcks]);
+    await Promise.all([idle(), syncing, hinting, updating, skipping, checking, queueing, endingMerged, checkingVerdicts, publishing, diskChecking, stackSweeping, stopAcks]);
     await Promise.all([reporting, diskReporting]);
     clearTimeout(leaseDeadline);
   }
@@ -3259,7 +3366,7 @@ export function createRunner({
     await Promise.all([acks, ackAll([...delivered.values()].filter((w) => !acked.has(w.id)))]);
   }
 
-  return { startRun, poll, claim, serve, idle, stop, release, updateCheckout, queueMerges, checkMergedPrs, checkMergeVerdicts };
+  return { startRun, poll, claim, serve, idle, stop, release, updateCheckout, queueMerges, checkMergedPrs, checkMergeVerdicts, checkPublishes };
 }
 
 // Serves until the signal or a lost lease, then stops the runner. After a clean stop it releases the lease.

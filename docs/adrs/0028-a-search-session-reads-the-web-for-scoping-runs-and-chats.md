@@ -26,6 +26,7 @@ The search session has:
   sources })`. `strictMcpConfig` is set. It has no other server.
 - `settingSources: []`, so no settings, `CLAUDE.md`, hooks or servers of the user or the repo.
 - A new empty temp dir as its cwd. The runner removes the dir at the end.
+- `persistSession: false`, so no transcript of the session stays in `~/.claude/projects`.
 - The env of a run with no secret and no `WATCHTOWER_API_URL`.
 - The permission mode `dontAsk`: a tool that the list does not allow is denied.
 
@@ -33,7 +34,7 @@ The runner enforces each limit in its hooks and tools, not in the prompt:
 
 | Limit | Value |
 | --- | --- |
-| `search_web` calls in one run | 5. The 6th gets a tool error and starts no session. The runner process keeps the count in memory: a restart of the runner starts the count again. |
+| `search_web` calls in one run | 5. The 6th gets a tool error and starts no session. At the first call of a run in a runner process, the runner counts the stored searches of the run, from its watch. A search whose POST failed is not in the store, so a restart of the runner does not count it. |
 | Time of a session | 5 minutes. The runner then aborts the session. |
 | `WebSearch` calls in a session | 10. The hook denies the 11th. |
 | `fetch` calls in a session | 20. The 21st gets a tool error. |
@@ -113,10 +114,18 @@ Rejected:
 - The quote check covers runs of 12 words. A shorter quote or a paraphrase of a page can still leave
   the session.
 - A new tool in the search session, or a new run kind with `search_web`, needs a change to this ADR.
+- `packages/runner/src/search.ts` is a hold path of
+  [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md), in the default list and in
+  `merge_hold_paths` of `watchtower.yaml`. It holds the limits of the search session: the checks
+  of `fetch`, the quote check of `record_findings` and the options with no secret and no settings.
+  A change there can let the text of a page or a private address through, so a person merges it, as
+  with the test tools of [ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md).
 
 ## Related
 
 - ADRs: [0008](0008-watch-tower-holds-the-spec-until-scoping-is-complete.md),
+  [0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md),
+  [0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md),
   [0011](0011-chats-run-in-the-primary-checkout.md),
   [0015](0015-the-text-that-goes-to-jev.md),
   [0019](0019-chats-are-read-only.md).

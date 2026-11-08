@@ -12,6 +12,7 @@ import {
   Reply,
   ReplyRound,
   Run,
+  RunDocument,
   ScopingDraft,
   Search,
   Sighting,
@@ -154,6 +155,21 @@ export function check(overrides: Partial<Check> = {}): Check {
     askId: null,
     createdAt: "2026-10-20T10:05:00.000Z",
     doneAt: null,
+    ...overrides,
+  });
+}
+
+export function runDocument(overrides: Partial<RunDocument> = {}): RunDocument {
+  return RunDocument.parse({
+    runId: "r1",
+    watchId: "w1",
+    issue: "WT-12",
+    documentId: "d1",
+    url: "https://linear.app/wt/document/plan-d1",
+    title: "Plan",
+    action: "created",
+    createdAt: "2026-10-20T10:05:00.000Z",
+    updatedAt: "2026-10-20T10:05:00.000Z",
     ...overrides,
   });
 }

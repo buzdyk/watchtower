@@ -3,6 +3,7 @@ import { samePr, type Client, type Question } from "@watchtower/contract";
 import { z } from "zod";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
+import { describeError } from "./post.ts";
 
 // The run of the agent. The runner supplies it. The model never sees it.
 export type RunContext = {
@@ -21,13 +22,19 @@ export type IssueToolContext = {
   github: GitHubPort;
   // The branch that the PR goes into, read at each open_pr.
   base: () => Promise<string>;
+  // The documents that the run created. The runner keeps the set for the run, so a save with the id in a later
+  // turn, after a record that failed, still records "created". Without it, the set lives for this toolset.
+  created?: Set<string>;
 };
 
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 type Run = (send: () => Promise<unknown>) => Promise<CallToolResult>;
 
 export const HAND_BACK = "hand_back";
+export const SAVE_ISSUE_DOCUMENT = "save_issue_document";
 export const HAND_BACK_PREFIX = "Handed back by Watch Tower: ";
+
+const documentShape = { title: z.string().trim().min(1), content: z.string().min(1), id: z.string().min(1).optional() };
 
 export function issueUrl(key: string): string {
   return `https://linear.app/vibegarage/issue/${key}`;
@@ -44,15 +51,25 @@ export function prTitle(key: string, title: string): string {
   return `${key}: ${rest}`;
 }
 
-// The tools of an implementation run: open the draft PR, comment, and hand back. With `inReview`, the PR
-// is open and the issue stays In Review, so the tools leave out open_pr and hand_back. WT-193 tracks a
-// hand-back for a handoff run.
-export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = false }: { inReview?: boolean } = {}) {
+// The tools of an implementation run: open the draft PR, comment, save a document of the issue, and hand back.
+// With `inReview`, the PR is open and the issue stays In Review, so the tools leave out open_pr and hand_back.
+// WT-193 tracks a hand-back for a handoff run. Without `documents`, the tools leave out save_issue_document: only a
+// dev and a handoff run write a document.
+export function createIssueTools(
+  ctx: IssueToolContext,
+  run: Run,
+  { inReview = false, documents = true }: { inReview?: boolean; documents?: boolean } = {},
+) {
   const { client, issue, run: r, linear, github } = ctx;
   let handedBack = false;
   // The result of the last open_pr call of this turn: the PR URL, or the error of the tool. An error after the
   // push has `pushed`, and the PR that gh gave before the error.
   let pr: { url: string } | { error: string; pushed?: true; opened?: string } | null = null;
+  // The documents that the run created. A save with the id of one of them, after a record that failed, still
+  // records "created".
+  const created = ctx.created ?? new Set<string>();
+  // True after a save_issue_document call of this turn that Linear saved and the api recorded.
+  let documented = false;
 
   const tools: SdkMcpToolDefinition<any>[] = [
     tool(
@@ -122,6 +139,34 @@ export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = f
         return { status: "commented" };
       }),
     ),
+    tool(
+      SAVE_ISSUE_DOCUMENT,
+      `Create a document on ${issue}, or update the document of ${issue} with the id: the title and the content replace the old ones. Returns its id and URL.`,
+      documentShape,
+      (args) =>
+        run(async () => {
+          // The title as the api reads it: the api trims it, so a blank title fails here, before the save in Linear.
+          const parsed = z.object(documentShape).safeParse(args);
+          if (!parsed.success) {
+            throw new Error(`Invalid input. ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+          }
+          const { title, content, id } = parsed.data;
+          const saved = await linear.saveDocument({ issue, title, content, ...(id ? { id } : {}) });
+          if (!id) created.add(saved.id);
+          // The api records the save, so the runner knows at the end of a dev run that the run saved a document.
+          // Linear has the document: the error names it, so the agent saves it again with the id.
+          try {
+            const action = created.has(saved.id) ? "created" : "updated";
+            await client.runs.putDocument(r.id, saved.id, { issue, url: saved.url, title, action });
+          } catch (err) {
+            throw new Error(
+              `Linear saved the document ${saved.id} (${saved.url}), and Watch Tower could not record it: ${describeError(err)}. Call ${SAVE_ISSUE_DOCUMENT} again with id "${saved.id}".`,
+            );
+          }
+          documented = true;
+          return saved;
+        }),
+    ),
   ];
 
   tools.push(
@@ -139,8 +184,9 @@ export function createIssueTools(ctx: IssueToolContext, run: Run, { inReview = f
     ),
   );
 
-  const kept = inReview ? tools.filter((t) => t.name !== "open_pr" && t.name !== HAND_BACK) : tools;
-  return { tools: kept, handedBack: () => handedBack, pr: () => pr };
+  const dropped = new Set([...(inReview ? ["open_pr", HAND_BACK] : []), ...(documents ? [] : [SAVE_ISSUE_DOCUMENT])]);
+  const kept = tools.filter((t) => !dropped.has(t.name));
+  return { tools: kept, handedBack: () => handedBack, pr: () => pr, documented: () => documented };
 }
 
 function errorText(result: CallToolResult): string {

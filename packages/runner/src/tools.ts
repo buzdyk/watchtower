@@ -1,6 +1,5 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import {
-  ApiRequestError,
   CloseReview,
   CreateFinding,
   CreateFindingAnswer,
@@ -26,6 +25,7 @@ import { createAnswerTools, type SavedReplies } from "./answer-tools.ts";
 import { createHandoffTools, PUSH_BRANCH } from "./handoff-tools.ts";
 import { createIssueTools, type IssueToolContext } from "./issue-tools.ts";
 import type { LinearPort } from "./linear.ts";
+import { describeError } from "./post.ts";
 import { createScopingTools, type ScopingToolContext } from "./scoping-tools.ts";
 import { SEARCH_WEB, SearchQuestion } from "./search.ts";
 import { createTestTools, type TestToolContext } from "./test-tools.ts";
@@ -75,6 +75,8 @@ export type Toolset = {
   // The result of the last open_pr call of this turn. An error after the push has `pushed`, and the PR that gh
   // gave before the error. Null when the turn did not call it.
   pr: () => { url: string } | { error: string; pushed?: true; opened?: string } | null;
+  // True after a save_issue_document call of this turn that Linear saved and the api recorded.
+  documented: () => boolean;
   // The result of the last save_replies call of this turn. Null when the turn did not call it.
   replies: () => SavedReplies | null;
 };
@@ -224,6 +226,7 @@ export function createToolset({
       asked: () => asked,
       handedBack: () => false,
       pr: () => null,
+      documented: () => false,
       replies: () => null,
     };
   }
@@ -330,7 +333,10 @@ export function createToolset({
     ),
   );
 
-  const issueTools = work && issue ? createIssueTools({ ...work, client, issue }, run, { inReview: Boolean(handoff) }) : null;
+  // A merge and an answer run write no document (ADR 0028).
+  const documents = !handoff?.merge && !handoff?.answer;
+  const issueTools =
+    work && issue ? createIssueTools({ ...work, client, issue }, run, { inReview: Boolean(handoff), documents }) : null;
   if (issueTools) tools.push(...issueTools.tools);
   const answerTools =
     handoff?.answer && work && issue
@@ -353,6 +359,7 @@ export function createToolset({
     asked: () => asked,
     handedBack: () => issueTools?.handedBack() ?? false,
     pr: () => issueTools?.pr() ?? null,
+    documented: () => issueTools?.documented() ?? false,
     replies: () => answerTools?.replies() ?? null,
   };
 }
@@ -400,7 +407,7 @@ function searchWebTool(search: NonNullable<ToolContext["search"]>): SdkMcpToolDe
         const signal = (extra as { signal?: AbortSignal } | undefined)?.signal;
         return { content: [{ type: "text", text: await search(parsed.data, signal) }] };
       } catch (err) {
-        return failure(describe(err));
+        return failure(describeError(err));
       }
     },
   );
@@ -428,18 +435,10 @@ async function run(send: () => Promise<unknown>): Promise<CallToolResult> {
   try {
     return { content: [{ type: "text", text: JSON.stringify(await send()) }] };
   } catch (err) {
-    return failure(describe(err));
+    return failure(describeError(err));
   }
 }
 
 function failure(text: string): CallToolResult {
   return { content: [{ type: "text", text }], isError: true };
-}
-
-function describe(err: unknown): string {
-  if (err instanceof ApiRequestError) {
-    const issues = err.body?.issues?.map((i) => `${i.path}: ${i.message}`) ?? [];
-    return [`Watch Tower API error ${err.status}: ${err.message}`, ...issues].join("; ");
-  }
-  return err instanceof Error ? err.message : String(err);
 }

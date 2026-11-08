@@ -26,6 +26,7 @@ import type {
   MarkDraftDoc,
   MergedWatchResult,
   PutMergeVerdict,
+  PutRunDocument,
   RequestOptions,
   ReportCheckout,
   ReportDisk,
@@ -38,6 +39,7 @@ import type {
   Question,
   Review,
   Run,
+  RunDocument,
   SaveDraftDocRequest,
   ScopingDraft,
   RecordSearch,
@@ -49,7 +51,7 @@ import type {
   Suggestion,
   WatchWithRuns,
 } from "@watchtower/contract";
-import { CreateActivity, CreateReplyRound, FinishReplyRound, PostedReply, PutRelease, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, CreateActivity, CreateReplyRound, FinishReplyRound, PostedReply, PutPublish, PutRelease, PutRunDocument as PutRunDocumentBody, type Release, SetWatchPr, createClient, extractionHintAnswer, hintAnswer, type RunStatus, type UnreadableRunError } from "@watchtower/contract";
 import { vi } from "vitest";
 import type {
   CreateIssueInput,
@@ -243,6 +245,7 @@ export function fakeLinear(found: LinearIssue = issue()) {
     children: vi.fn(async (_key: string): Promise<LinearIssue[]> => []),
     setStatus: vi.fn(async (_key: string, _state: string) => now),
     comment: vi.fn(async (_key: string, _body: string) => {}),
+    comments: vi.fn(async (_key: string): Promise<string[]> => []),
     setDescription: vi.fn(
       async (_key: string, markdown: string, title?: string): Promise<WrittenIssue> => ({
         updatedAt: now,
@@ -324,6 +327,13 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
       }),
     ),
     mergePr: vi.fn(async (_input: { cwd: string; url: string; headSha: string }) => {}),
+    // The repo has no tag and no release, so no Latest release: createRelease makes the release of the tag in buzdyk/watchtower.
+    tagCommit: vi.fn(async (_input: { cwd: string; tag: string }): Promise<string | null> => null),
+    findRelease: vi.fn(async (_input: { cwd: string; tag: string }): Promise<string | null> => null),
+    latestRelease: vi.fn(async (_input: { cwd: string }): Promise<string | null> => null),
+    createRelease: vi.fn(
+      async (input: { cwd: string; tag: string; sha: string; notes: string; latest: boolean }) => `https://github.com/buzdyk/watchtower/releases/tag/${input.tag}`,
+    ),
   };
 }
 
@@ -488,6 +498,7 @@ export function release(over: Partial<Release> = {}): Release {
     commentedIssues: [],
     publishedAt: null,
     publishError: null,
+    prsError: null,
     ...over,
   };
 }
@@ -504,6 +515,8 @@ export function fakeClient() {
     ...round,
     replies: round.replies.map((reply) => ({ ...reply, postedAt: reply.postedAt ?? postedAt.get(reply.id) ?? null })),
   });
+  // The documents that the runs saved, as the API keeps them: one row for each run and document.
+  const documents: RunDocument[] = [];
   const fake = {
     questions: {
       create: vi.fn(async () => question({ status: "open", answer: null })),
@@ -567,6 +580,24 @@ export function fakeClient() {
         runId,
         createdAt: now,
       })),
+      // A second save of the same document keeps the action and createdAt, as the API does. The watch is w1. The
+      // rule of the API: the body must parse, else a 400 with the issues.
+      putDocument: vi.fn(async (runId: string, documentId: string, body: PutRunDocument): Promise<RunDocument> => {
+        const parsed = PutRunDocumentBody.safeParse(body);
+        if (!parsed.success) {
+          const issues = parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message }));
+          throw new ApiRequestError(400, { error: "validation failed", issues });
+        }
+        const input = parsed.data;
+        const old = documents.find((d) => d.runId === runId && d.documentId === documentId);
+        const row: RunDocument = old
+          ? { ...old, title: input.title, url: input.url, updatedAt: now }
+          : { runId, watchId: "w1", documentId, ...input, createdAt: now, updatedAt: now };
+        if (old) documents.splice(documents.indexOf(old), 1, row);
+        else documents.push(row);
+        return row;
+      }),
+      documents: vi.fn(async (runId: string, _options?: RequestOptions): Promise<RunDocument[]> => documents.filter((d) => d.runId === runId)),
       // The rule of the API: the body of the round must parse. The round is a draft of the watch w1.
       saveReplyRound: vi.fn(async (runId: string, input: CreateReplyRound) => {
         const { replies, ...round } = CreateReplyRound.parse(input);
@@ -747,6 +778,7 @@ export function fakeClient() {
         prevSha: null,
         failedStep: null,
         prs: [],
+        prsError: null,
         startedAt: now,
         finishedAt: now,
         number: 1,
@@ -756,6 +788,23 @@ export function fakeClient() {
         publishedAt: null,
         publishError: null,
       })),
+      // No done release waits for its publish.
+      unpublished: vi.fn(async (): Promise<Release[]> => []),
+      // The input parses, and done sets publishedAt. Unlike the API, the fake keeps no stored tag, githubUrl or commentedIssues.
+      publish: vi.fn(async (id: string, input: PutPublish): Promise<Release> => {
+        const p = PutPublish.parse(input);
+        return release({
+          id,
+          status: "done",
+          sha: MAIN_SHA,
+          number: 1,
+          tag: p.tag,
+          githubUrl: p.githubUrl,
+          commentedIssues: p.commentedIssues,
+          publishedAt: p.done ? now : null,
+          publishError: p.error,
+        });
+      }),
     },
     live: {
       get: vi.fn(async (_path: string): Promise<unknown> => ({ ok: true })),

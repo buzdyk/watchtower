@@ -145,9 +145,12 @@ export const Answer = z.object({
 
 export const QuestionStatus = z.enum(["open", "answered"]);
 
+// Only http and https, so the web app does not link a javascript: or data: URL.
+const HttpUrl = z.url({ protocol: /^https?$/, error: "an http or https URL" });
+
 // The ADR that records a decision: the ADR file on GitHub or the PR that adds it. A URL works across
-// repos and when ADRs move. Only http and https, so the web app does not link a javascript: URL.
-export const AdrUrl = z.url({ protocol: /^https?$/, error: "an http or https URL" });
+// repos and when ADRs move.
+export const AdrUrl = HttpUrl;
 
 export const Question = z.object({
   id: Id,
@@ -554,10 +557,10 @@ const SearchFields = z.object({
   summary: z.string().min(1).max(1_000).nullable(),
   // Each url is in fetched.
   sources: z.array(SearchSource).max(10),
-  // The queries of the search tool.
-  queries: z.array(z.string().max(300)).max(10),
-  // The URLs that the fetch tool read.
-  fetched: z.array(z.string().max(2_000)).max(20),
+  // The queries of the search tool. Not empty.
+  queries: z.array(z.string().min(1).max(300)).max(10),
+  // The URLs that the fetch tool read. Not empty.
+  fetched: z.array(z.string().min(1).max(2_000)).max(20),
   // Set only when failed. Not empty.
   error: z.string().min(1).max(500).nullable(),
   injection: SearchInjection.nullable(),
@@ -565,7 +568,11 @@ const SearchFields = z.object({
 
 // The body of POST /searches. The API finds the watch from the run. A key that is not in the schema gets 400, so
 // no text of a page goes into the store under another key.
-export const RecordSearch = SearchFields.extend({ injection: SearchFields.shape.injection.default(null) })
+export const RecordSearch = SearchFields.extend({
+  injection: SearchFields.shape.injection.default(null),
+  // As in CreateQuestion.
+  toolCallId: z.string().min(1).optional(),
+})
   .strict()
   .refine((s) => s.sources.every((source) => s.fetched.includes(source.url)), {
     message: "each source url is in fetched",
@@ -703,6 +710,33 @@ export const PutRunStack = RunStack.omit({ reportedAt: true })
     message: "give services or error, not both",
     path: ["error"],
   });
+
+// What the first save of a Linear document in a run did: created a new document, or updated a document that existed.
+export const RunDocumentAction = z.enum(["created", "updated"]);
+
+// A Linear document that a run created or updated. One row for each run and document.
+export const RunDocument = z.object({
+  runId: Id,
+  watchId: Id,
+  issue: IssueKey,
+  // The Linear id of the document.
+  documentId: Id,
+  url: HttpUrl,
+  title: z.string(),
+  // The action of the first save. A later save does not change it.
+  action: RunDocumentAction,
+  createdAt: Timestamp,
+  // The time of the last save.
+  updatedAt: Timestamp,
+});
+
+// The body of PUT /runs/:runId/documents/:documentId: the document as Linear returned it. The API does not read Linear.
+export const PutRunDocument = z.object({
+  issue: IssueKey,
+  url: HttpUrl,
+  title: z.string().trim().min(1),
+  action: RunDocumentAction,
+});
 
 // The status and the error of a done, failed or waiting run before a chat turn on it.
 export const ChatBefore = z.object({ status: z.enum(["done", "failed", "waiting"]), error: z.string().nullable() });
@@ -1220,6 +1254,9 @@ export const Release = z.object({
   // restart or the end of the run with no PUT lost the result.
   failedStep: z.string().nullable(),
   prs: z.array(ReleasePr),
+  // Why the supervisor could not read the PR list, the line that the run summary has. Then prs is empty. Null when
+  // the supervisor read the list, for a first release, while running, and when the release ended with no PUT.
+  prsError: z.string().nullable(),
   startedAt: Timestamp,
   finishedAt: Timestamp.nullable(),
   // The publish of the release (ADR 0026). number: set when the release becomes done, the highest number + 1. Null
@@ -1230,13 +1267,15 @@ export const Release = z.object({
   githubUrl: GithubReleaseUrl.nullable(),
   // The issues that got the Linear comment of the release.
   commentedIssues: z.array(IssueKey),
-  // Set when the GitHub release and each comment exist.
+  // Set when the GitHub release and each comment exist, or by the migration that adds number: then tag is null and
+  // the release was not published (ADR 0026).
   publishedAt: Timestamp.nullable(),
   publishError: z.string().nullable(),
 });
 
 // The body of PUT /runs/:id/release: the end of the release. The API fills the issue of each PR from the watches.
-// Strict: any other field gives 400.
+// prsError: why the PR list could not be read, with no PRs. A body with no prsError, from a supervisor before the
+// field, gets null. Strict: any other field gives 400.
 export const PutRelease = z
   .object({
     status: z.enum(["done", "failed"]),
@@ -1248,9 +1287,11 @@ export const PutRelease = z
         .strict()
         .refine((pr) => pr.url.endsWith(`/pull/${pr.number}`), { message: "the url is not the PR of the number", path: ["url"] }),
     ),
+    prsError: z.string().min(1).nullable().default(null),
   })
   .strict()
-  .refine((r) => r.status !== "done" || r.failedStep === null, { message: "a done release has no failed step", path: ["failedStep"] });
+  .refine((r) => r.status !== "done" || r.failedStep === null, { message: "a done release has no failed step", path: ["failedStep"] })
+  .refine((r) => r.prsError === null || r.prs.length === 0, { message: "a release with prsError has no PRs", path: ["prsError"] });
 
 // GET /releases?unpublished=1: only the done releases with no publishedAt, oldest first.
 export const ReleaseListQuery = z.object({ unpublished: z.literal("1").optional() });
@@ -1907,6 +1948,9 @@ export type Run = z.infer<typeof Run>;
 export type RunStackService = z.infer<typeof RunStackService>;
 export type RunStack = z.infer<typeof RunStack>;
 export type PutRunStack = z.input<typeof PutRunStack>;
+export type RunDocumentAction = z.infer<typeof RunDocumentAction>;
+export type RunDocument = z.infer<typeof RunDocument>;
+export type PutRunDocument = z.input<typeof PutRunDocument>;
 export type RunKind = z.infer<typeof RunKind>;
 export type StartKind = z.infer<typeof StartKind>;
 export type OpsAction = z.infer<typeof OpsAction>;

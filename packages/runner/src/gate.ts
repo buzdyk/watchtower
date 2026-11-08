@@ -2,7 +2,7 @@ import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { SAVE_REPLIES } from "./answer-tools.ts";
-import { HAND_BACK } from "./issue-tools.ts";
+import { HAND_BACK, SAVE_ISSUE_DOCUMENT } from "./issue-tools.ts";
 import { ASK_QUESTION } from "./tools.ts";
 
 // The push gate. Only the runner's tools push: open_pr, and push_branch in a handoff or a merge run. Nothing merges a PR.
@@ -20,6 +20,8 @@ export type GateContext = {
   // A merge run (merge: true) has the same rules, and only push_branch of these tools (ADR 0013).
   // An answer run (answer: true) has the same rules, and no tool that pushes or posts (ADR 0025).
   handoff?: { pr: number; merge?: boolean; answer?: boolean };
+  // True for a run with save_issue_document. Its Linear deny reason names the tool.
+  documents?: boolean;
   // True for a tool call of a subagent. A subagent does not ask the user, does not hand back and does not save
   // the replies.
   subagent?: boolean;
@@ -84,12 +86,15 @@ export function checkToolUse(toolName: string, input: unknown, ctx: GateContext)
   return ALLOW;
 }
 
-export function pushGate(worktree: string, { handoff }: Pick<GateContext, "handoff"> = {}): HookCallback {
+export function pushGate(
+  worktree: string,
+  { handoff, documents }: Pick<GateContext, "handoff" | "documents"> = {},
+): HookCallback {
   return async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {};
     // The SDK sets agent_id only for the tool calls of a subagent.
     const subagent = input.agent_id !== undefined;
-    const decision = checkToolUse(input.tool_name, input.tool_input, { worktree, handoff, subagent });
+    const decision = checkToolUse(input.tool_name, input.tool_input, { worktree, handoff, documents, subagent });
     if (decision.allow) return {};
     return {
       hookSpecificOutput: {
@@ -141,7 +146,12 @@ function checkLinear(name: string, ctx: GateContext): GateDecision {
   if (isLinearRead(name)) return ALLOW;
   if (ctx.handoff && !ctx.handoff.merge && !ctx.handoff.answer) {
     return deny(
-      `Linear ${name} is blocked: Linear is read-only in a run. Call upload_proof to attach a file to the issue, save_proof_document to write the proof document, comment to comment, and record_extraction to file work.`,
+      `Linear ${name} is blocked: Linear is read-only in a run. Call upload_proof to attach a file to the issue, ${SAVE_ISSUE_DOCUMENT} to write the proof document, comment to comment, and record_extraction to file work.`,
+    );
+  }
+  if (ctx.documents) {
+    return deny(
+      `Linear ${name} is blocked: Linear is read-only in a run. Call ${SAVE_ISSUE_DOCUMENT} to create or update a document of the issue, comment to comment, and record_extraction to file work.`,
     );
   }
   return deny(

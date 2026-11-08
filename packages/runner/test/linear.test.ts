@@ -830,6 +830,14 @@ describe("saveDocument", () => {
     expect(graphql[2]!.variables).toEqual({ id: "doc1", input: { title: "T", content: "C" } });
   });
 
+  it("returns the id that Linear gives for a document that the agent names by its slug", async () => {
+    const doc = { data: { document: { id: "doc1", issue: { id: "issue-uuid" } } } };
+    const { graphql } = stubRoutes([issueId, doc, saved("documentUpdate")]);
+    const res = await createLinear("lin_api_test").saveDocument({ issue: "WT-5", title: "T", content: "C", id: "t-0a1b2c" });
+    expect(res).toEqual({ id: "doc1", url: "https://linear.app/d/doc1" });
+    expect(graphql[2]!.variables).toEqual({ id: "t-0a1b2c", input: { title: "T", content: "C" } });
+  });
+
   it("refuses to update a document of another issue", async () => {
     const doc = { data: { document: { id: "doc9", issue: { id: "other-uuid" } } } };
     const { graphql } = stubRoutes([issueId, doc]);
@@ -837,5 +845,62 @@ describe("saveDocument", () => {
       createLinear("lin_api_test").saveDocument({ issue: "WT-5", title: "T", content: "C", id: "doc9" }),
     ).rejects.toThrow("The document doc9 is not a document of WT-5.");
     expect(graphql).toHaveLength(2);
+  });
+
+  it("refuses to update a document of a project, which has no issue", async () => {
+    const doc = { data: { document: { id: "doc8", issue: null } } };
+    const { graphql } = stubRoutes([issueId, doc]);
+    await expect(
+      createLinear("lin_api_test").saveDocument({ issue: "WT-5", title: "T", content: "C", id: "doc8" }),
+    ).rejects.toThrow("The document doc8 is not a document of WT-5.");
+    expect(graphql).toHaveLength(2);
+  });
+
+  it("refuses to update an unknown document with the error of Linear", async () => {
+    // Linear answers an unknown id with a GraphQL error.
+    const notFound = {
+      data: null,
+      errors: [
+        {
+          message: "Entity not found: Document",
+          path: ["document"],
+          extensions: { type: "invalid input", code: "INVALID_INPUT", userPresentableMessage: "Could not find referenced Document." },
+        },
+      ],
+    };
+    const { graphql } = stubRoutes([issueId, notFound]);
+    await expect(
+      createLinear("lin_api_test").saveDocument({ issue: "WT-5", title: "T", content: "C", id: "nope" }),
+    ).rejects.toThrow(/could not get the document nope: .*Entity not found: Document/);
+    expect(graphql).toHaveLength(2);
+  });
+
+  // Defensive: Linear answers an unknown id with an error, as above, and not with a null document.
+  it("refuses to update a document that Linear sends as null", async () => {
+    const { graphql } = stubRoutes([issueId, { data: { document: null } }]);
+    await expect(
+      createLinear("lin_api_test").saveDocument({ issue: "WT-5", title: "T", content: "C", id: "nope" }),
+    ).rejects.toThrow("Linear has no document nope.");
+    expect(graphql).toHaveLength(2);
+  });
+});
+
+describe("comments", () => {
+  const comments = (bodies: string[], pageInfo = { hasNextPage: false, endCursor: null as string | null }) => ({
+    data: { issue: { comments: { nodes: bodies.map((body) => ({ body })), pageInfo } } },
+  });
+
+  it("reads the body of each comment of the issue, of every page", async () => {
+    const { graphql } = stubRoutes([comments(["LGTM"], { hasNextPage: true, endCursor: "c2" }), comments(["Live in release-3 (`aaaaaaa`): x. PRs: #9"])]);
+    expect(await createLinear("lin_api_test").comments("WT-5")).toEqual(["LGTM", "Live in release-3 (`aaaaaaa`): x. PRs: #9"]);
+    expect(graphql.map((g) => g.variables)).toEqual([
+      { key: "WT-5", after: null },
+      { key: "WT-5", after: "c2" },
+    ]);
+  });
+
+  it("throws when Linear sends no issue", async () => {
+    stubRoutes([{ data: { issue: null } }]);
+    await expect(createLinear("lin_api_test").comments("WT-5")).rejects.toThrow("Linear sent no issue WT-5.");
   });
 });
