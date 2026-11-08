@@ -72,7 +72,7 @@ module base {
     // A turn of the agent is in progress. Running without a turn is a run with no heartbeat:
     // the heartbeat check interrupts it.
     inTurn: bool,
-    // The agent asked a question in this turn (tools.asked() in packages/runner/src/runner.ts).
+    // The agent asked a question in this turn (tools.asked() in packages/runner/src/agent-turn.ts).
     asked: bool,
     // The process whose turn the api knows: the last change to running. 0 for none.
     turnBy: int,
@@ -114,7 +114,7 @@ module base {
     startedOnComing: bool,
     // --- Segment 6 (issues and sightings) ---
     // createdAt and session above are also of segment 6.
-    // A chat-reply turn on a waiting run: the run waits again after the turn (keepWaiting in runner.ts).
+    // A chat-reply turn on a waiting run: the run waits again after the turn (keepWaiting in packages/runner/src/poll.ts).
     keepWaiting: bool,
     // --- Stop (WT-697) ---
     // The user stopped the run (Run.stoppedAt): the lock against each write that makes the run active again.
@@ -155,7 +155,7 @@ module base {
     linked: bool,
     // The runs whose agent turn this process runs.
     turns: Set[int],
-    // The wakeups that this process gave to a turn and did not ack yet (delivered in runner.ts). A
+    // The wakeups that this process gave to a turn and did not ack yet (delivered in packages/runner/src/acks.ts). A
     // crash loses them.
     delivered: Set[int],
   }

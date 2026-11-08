@@ -27,12 +27,12 @@
 //                   fixHereBlock, fixHere). Fix here adds a user message (addUserMessage in
 //                   packages/api/src/routes/messages.ts): a chat-reply wakeup for the latest run.
 //   defer           the overseer leaves the extraction for the user. The code has no such action.
-//   createIssue     fileExtraction() in packages/runner/src/runner.ts: linear.createIssue with the id of the
+//   createIssue     fileExtraction() in packages/runner/src/wakeup-actions.ts: linear.createIssue with the id of the
 //                   extraction, so a retry gets the same issue.
 //   link            POST /extractions/:id/link: filed, and after Scope or Dev a watch starts on the issue when
 //                   canStartWatch passes (startIfNoActiveRun).
 //   ackFile         the ack of the file-extraction wakeup in fileExtraction(), also on a later poll after the link.
-//   giveUp          fileFailed() and linkFound() in runner.ts, then POST /extractions/:id/fail: at the give-up, a
+//   giveUp          fileFailed() and linkFound() in wakeup-actions.ts, then POST /extractions/:id/fail: at the give-up, a
 //                   lookup that finds the issue links it. Else the error, and the ack of the wakeup.
 //   userStartsWatch the user starts a watch on the new Linear issue before the link (startWatch in
 //                   packages/api/src/routes/watches.ts).
@@ -73,7 +73,7 @@ module extractions {
 
   def ext(e: int): Extraction = w.extractions.get(e)
 
-  // startRun in runner.ts stores the worktree of an implementation, handoff or merge run at its start. An
+  // startRun in packages/runner/src/turns.ts stores the worktree of an implementation, handoff or merge run at its start. An
   // answer run also has a worktree, but it does not push (ADR 0025), so Fix here does not count it
   // (fixHereBlock in packages/api/src/routes/extractions.ts).
   pure def worktreeIn(x: World, r: int): bool =
@@ -91,7 +91,7 @@ module extractions {
   // The checks of doneBlocker before the unfiled check.
   def otherBlock(watch: int): bool = doneBlocked(w, watch) or messageWaits(watch)
   def blockedX(watch: int): bool = otherBlock(watch) or unfiledOf(watch).size() > 0
-  // isUnfiledBlock in pr-flow.ts: the unfiled check is the block.
+  // isUnfiledBlock (packages/contract/src/schemas.ts) in endMergedWatch(): the unfiled check is the block.
   def onlyUnfiledBlock(watch: int): bool = not(otherBlock(watch)) and unfiledOf(watch).size() > 0
 
   // requireUnfiled: unfiled and not filing.
@@ -219,7 +219,7 @@ module extractions {
   action devDone(r: int): bool = all { not(w.fixTurns.contains(r)), S3::devDone(r, false, false) }
   action endRun(r: int, s: RunStatus): bool = all { not(w.fixTurns.contains(r)), S3::endRun(r, s) }
 
-  // The oldest Fix here message of r. A turn takes one chat-reply wakeup (resume() in runner.ts).
+  // The oldest Fix here message of r. A turn takes one chat-reply wakeup (resume() in packages/runner/src/poll.ts).
   def oldestFix(r: int): int = fixWakeups(r).fold(-1, (a, k) => if (a == -1 or k.id < a) k.id else a)
 
   action resumeFix(r: int): bool = all {

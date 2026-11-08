@@ -1,0 +1,768 @@
+import {
+  ApiRequestError,
+  type Client,
+  isClosed,
+  type Question,
+  type Run,
+  RUN_IS_RUNNING,
+  RUN_IS_STOPPED,
+  STOPPED_BY_USER,
+  UnreadableRunError,
+  type Wakeup,
+  WAKEUP_NOT_PENDING,
+} from "@watchtower/contract";
+import { abortable } from "./abort.ts";
+import type { Acks } from "./acks.ts";
+import { answerComment } from "./activity.ts";
+import { NO_TURN, type Outcome, STOPPED } from "./agent-turn.ts";
+import type { createClaim } from "./claim.ts";
+import { isStopped, message, rawKind } from "./errors.ts";
+import type { GitHubPort } from "./github.ts";
+import type { LinearPort } from "./linear.ts";
+import type { Notes } from "./notes.ts";
+import type { KillResult, ProcessPort } from "./processes.ts";
+import { answersPrompt, chatReplyPrompt, issueLinkNote, resumePrompt, withIssueLine } from "./prompts.ts";
+import { masked } from "./run-env.ts";
+import type { Slots } from "./slots.ts";
+import type { Turns } from "./turns.ts";
+import type { createWakeupActions } from "./wakeup-actions.ts";
+
+const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
+// The missed heartbeats after which a running run that no runner process runs is interrupted.
+const STALE_BEATS = 3;
+
+// The wakeups whose turn completes a turn that was cut: a stop of the runner, or a usage limit.
+const CUT = new Set<string>(["runner-restarted", "usage-limit"]);
+// The wakeups of an answer of the user. A review-disputed wakeup is not in the set: it is a verdict of the reviewer
+// run, so its block gets no "Your answer waits" note.
+const ANSWERED = new Set<string>(["question-answered", "review-answered"]);
+
+// The block of an answer or chat-reply wakeup whose change to running got a 409. watchId and issue: the watch
+// and the issue of the run. While a running run has the same watch or the same issue, each change to running
+// gets a 409. seen: the count of runs changes at the start of the resume, or null when serve read no stream then.
+// noted: the messages of the watch have the note of the wakeup.
+type Block = { watchId: string; issue: string | null; seen: number | null; noted: boolean };
+
+// The log line of the stop of a run by the user.
+export function haltLine(runId: string, { killed, left }: KillResult): string {
+  if (left.length > 0) {
+    return `stop run ${runId}: processes of the run are left after the kills: ${left.join(", ")}. The next poll tries again.`;
+  }
+  return `stop run ${runId}: the user stopped the run. The runner killed ${killed.length} processes of the run.`;
+}
+
+// The poll of the pending wakeups: the resume of a run with its lock and its blocks, the wakeups with no turn, the
+// acks of the delivered wakeups, the interrupt of the stale runs, and the stop of a run by the user.
+export function createPoll({
+  client,
+  linear,
+  github,
+  root,
+  runner,
+  env,
+  maxRuns,
+  pollMs,
+  heartbeatMs,
+  processes,
+  slots,
+  turns,
+  actions,
+  acks,
+  notes,
+  claiming,
+  liveWorktree,
+  inFetchQueue,
+  diskHeld,
+  leaseGone,
+  runnerStopped,
+  runsSeen,
+  wake,
+  now,
+  log,
+}: {
+  client: Client;
+  linear: LinearPort;
+  github: GitHubPort;
+  // The primary checkout.
+  root: string;
+  // The ID of this runner process.
+  runner: string;
+  env: NodeJS.ProcessEnv;
+  maxRuns: number;
+  pollMs: number;
+  heartbeatMs: number;
+  processes: ProcessPort;
+  slots: Slots;
+  turns: Turns;
+  actions: Pick<ReturnType<typeof createWakeupActions>, "sendReplies" | "publish" | "file" | "prune" | "withChangedIssues">;
+  acks: Acks;
+  notes: Notes;
+  claiming: Pick<ReturnType<typeof createClaim>, "readPause" | "usagePaused" | "skipUnreadable" | "unfailed">;
+  // The worktree of the run, made again when the sweep removed it.
+  liveWorktree: (r: Run, worktree: string) => Promise<string>;
+  // Runs the task in the queue of the fetches and pushes of the runner.
+  inFetchQueue: <T>(task: () => Promise<T>) => Promise<T>;
+  // True when a disk has less free space than the limit.
+  diskHeld: () => Promise<boolean>;
+  // True after the abort deadline of the lease, or after a lost lease.
+  leaseGone: () => boolean;
+  // True after stop().
+  runnerStopped: () => boolean;
+  // The count of the "runs" changes of the stream of serve, or null when serve reads no stream now.
+  runsSeen: () => number | null;
+  // Starts a tick of serve at once.
+  wake: () => void;
+  now: () => number;
+  log: (message: string) => void;
+}) {
+  // The answer and chat-reply wakeups whose run cannot run now, by wakeup ID: the run is running, or another
+  // run is active. The runner logged them. A poll skips such a wakeup until the block can be gone. See stillBlocked.
+  const blocked = new Map<string, Block>();
+  // IDs of the answer wakeups whose run has an open question. The runner logged them.
+  const answersWait = new Set<string>();
+  // From the ID of the first wakeup of a turn to the run that resume read before the change to running. A lost
+  // response leaves the run running, so a retry reads the run as running: the entry gives it the read of the
+  // first try. A success or a 409 of the change clears the entry, and so does a poll that does not list it.
+  const readBefore = new Map<string, Run>();
+  // IDs of the wakeups whose resume could not read the live issue of the run. The runner logged them. A read that
+  // succeeds clears the entry, and so does a poll that does not list it.
+  const issueUnread = new Set<string>();
+  // Run ID to the stop in progress of the run: the abort and the kills (halt). A second stop of the run shares it.
+  const halting = new Map<string, Promise<KillResult>>();
+  // Wakeup ID to the work on its run-stopped wakeup. One at a time for each wakeup.
+  const stopping = new Map<string, Promise<void>>();
+  // IDs of the pending wakeups that wait for a free slot. The runner logged them.
+  const slotWaits = new Set<string>();
+  // Run IDs of the resumes that changed the run to running, so that the turn of the agent started. The end of the
+  // resume reads and clears the entry.
+  const turnStarted = new Set<string>();
+  // From the ID of a wakeup whose resume started no turn or threw, to the end time of that resume. at: the end
+  // time. skipped: a poll skipped the wakeup. See resumeEnded.
+  const resumeSkips = new Map<string, { at: number; skipped: boolean }>();
+  // IDs of the wakeups whose resume ended at the 409 that blocked them. The end of the resume reads and clears the
+  // entry. An entry in blocked from an earlier resume does not count: see resumeEnded.
+  const blockEnds = new Set<string>();
+
+  // Gives a run that this runner set running, with no turn, the status and the error of read. PATCH cannot set
+  // interrupted, so an interrupted run is interrupted again, as at a stop before the turn. Both calls carry this
+  // runner: 409 when another runner resumed the run.
+  async function putBack(read: Run): Promise<void> {
+    if (read.status === "waiting" || read.status === "failed" || read.status === "done") {
+      await client.runs.update(read.id, { status: read.status, error: read.error, runner: runner });
+    } else {
+      await client.runs.interrupt(read.id, read.error ?? STOPPED, { runner: runner });
+    }
+  }
+
+  // Resumes the run of the wakeup with its Agent SDK session ID. A done or failed run runs again: the same run, not
+  // a new one. The resume has its own controller of the run (slots.runStop): a stop of the run by the user ends the
+  // setup of the turn and the turn, and the resume then writes no status.
+  async function resume(wakeup: Wakeup): Promise<Outcome> {
+    const runStop = slots.runStop(wakeup.runId);
+    try {
+      return await resumeRun(wakeup, runStop.signal);
+    } catch (err) {
+      // 409 RUN_IS_STOPPED on a write before the turn, for example the change to failed of a run with no session: the
+      // user stopped the run, and the api acked its wakeups.
+      if (!runStop.signal.aborted && !isStopped(err)) throw err;
+      log(`run ${wakeup.runId}: the user stopped the run before its turn. The runner starts no turn.`);
+      return "failed";
+    } finally {
+      slots.dropRunStop(wakeup.runId, runStop);
+    }
+  }
+
+  async function resumeRun(wakeup: Wakeup, signal: AbortSignal): Promise<Outcome> {
+    const step = <T>(promise: Promise<T>) => abortable(promise, signal);
+    // Before each read of the run: a change of the runs after it lets a later poll try the wakeup again.
+    const seen = runsSeen();
+    // One turn gets each pending answer of the run. The poll starts it only when the run has no open
+    // question, so no answer to a question of this turn comes later. A delivered answer is in an earlier turn.
+    // A restart or usage-limit turn also gets the pending answers: the poll starts it first, and an answer
+    // can come while the run is running with no turn, for example when the change to waiting failed.
+    let wakeups = [wakeup];
+    let answered: Wakeup[] = [];
+    if (wakeup.reason === "question-answered" || CUT.has(wakeup.reason)) {
+      answered = (await client.wakeups.pending()).filter(
+        (w) => w.runId === wakeup.runId && w.reason === "question-answered" && !acks.has(w.id),
+      );
+    }
+    if (wakeup.reason === "question-answered") wakeups = answered.some((w) => w.id === wakeup.id) ? answered : [wakeup];
+    let found: Run;
+    try {
+      found = await client.runs.get(wakeup.runId);
+    } catch (err) {
+      // No turn and no ack: the wakeup waits for a runner that can read the run.
+      if (!(err instanceof UnreadableRunError)) throw err;
+      claiming.skipUnreadable("resume", err, wakeup.runId);
+      return "waiting";
+    }
+    // A retry of a change to running whose response was lost: the status, the error and chatBefore are
+    // those before the change, which wrote them. Each check below and the turn then read them as a first try.
+    const prior = readBefore.get(wakeups[0]!.id);
+    const retried = prior !== undefined && found.status === "running";
+    const read = retried ? { ...found, status: prior.status, error: prior.error, chatBefore: prior.chatBefore } : found;
+    // A run from before the kind was stored: an implementation run has a branch.
+    const r = { ...read, kind: read.kind ?? (read.branch ? "implementation" : "scoping") } satisfies Run;
+    // Only an interrupted run has a turn to resume. A run of a second stop, before the ack of the first
+    // wakeup, has two runner-restarted wakeups: the first resumes it, and the second ends here. A run that
+    // is running again has a turn in progress, or the heartbeat check interrupts it.
+    if (CUT.has(wakeup.reason) && r.status !== "interrupted") {
+      await client.wakeups.ack(wakeup.id);
+      return "done";
+    }
+    if (!r.sdkSessionId) {
+      // The run has no Agent SDK session ID. A chat message does not change its status or its error, and
+      // the runner gives it back: it waits for a run with a session.
+      if (wakeup.reason === "chat-reply") {
+        await client.wakeups.ack(wakeup.id, { delivered: false });
+        return "failed";
+      }
+      // The update comes before the ack. When the update fails, the wakeup stays pending, and the next poll
+      // tries again: an interrupted run with no wakeup blocks its watch.
+      await client.runs.update(r.id, { status: "failed", error: "No Agent SDK session to resume." });
+      for (const w of wakeups) await client.wakeups.ack(w.id);
+      return "failed";
+    }
+    // The claim reads the live issue only for the first turn. A wakeup can come after a close of the issue in
+    // Linear, so a scoping run on an issue and a dev run read it again before each turn (WT-674). Other kinds do
+    // not read it.
+    if (r.issue !== null && (r.kind === "scoping" || r.kind === "implementation")) {
+      let issue: Awaited<ReturnType<typeof linear.getIssue>>;
+      try {
+        issue = await linear.getIssue(r.issue);
+        issueUnread.delete(wakeup.id);
+      } catch (err) {
+        // No turn and no ack: a later poll tries the wakeup again. One log line for each wakeup, not one for each poll.
+        if (!issueUnread.has(wakeup.id)) {
+          issueUnread.add(wakeup.id);
+          log(`resume ${r.id}: read ${r.issue} in Linear: ${message(err)}. A later poll tries ${wakeup.reason} ${wakeup.refId} again.`);
+        }
+        return "waiting";
+      }
+      // The read can last up to the Linear timeout, so the lease can lapse during it. Then the runner writes nothing, as before the
+      // change to running below: the wakeup stays pending.
+      if (leaseGone()) return "waiting";
+      if (isClosed(issue)) {
+        const status = issue.status || "closed";
+        // The run has a turn of another wakeup, or the heartbeat check interrupts it. As after a 409 RUN_IS_RUNNING
+        // below, nothing is written or acked, and a later resume reads the issue again. A retry after a lost response
+        // has the status of its first read. It gets here only when that read was also running.
+        if (r.status === "running") {
+          for (const w of wakeups) {
+            const block = blocked.get(w.id);
+            blocked.set(w.id, { watchId: r.watchId, issue: r.issue, seen, noted: block?.noted ?? false });
+            if (block) continue;
+            log(`${w.reason} ${w.refId}: ${issue.key} is ${status}, and run ${r.id} is running. The runner reads the issue again when it stops running.`);
+          }
+          return "waiting";
+        }
+        // The run keeps its status and its error. The agent does not read the message, and the note tells the user.
+        if (wakeup.reason === "chat-reply") {
+          // A retry after a lost response: the change to running of the first try applied. The run gets its status
+          // and its error back, as at a stop before the turn.
+          if (retried) await putBack(r);
+          // After the writes: when a write fails, the next poll still has the read of the first try.
+          readBefore.delete(wakeups[0]!.id);
+          for (const w of wakeups) blocked.delete(w.id);
+          await client.wakeups.ack(wakeup.id);
+          await notes.postNote(r.id, `Your message did not reach the agent: ${issue.key} is ${status} in Linear.`);
+          return "failed";
+        }
+        // The update comes before the acks, as for a run with no session. On a retry after a lost response, the
+        // update also ends the running status of the first try.
+        const error = `${issue.key} is ${status}. A ${r.kind === "scoping" ? "scoping" : "dev"} run needs an open issue.`;
+        await client.runs.update(r.id, { status: "failed", error });
+        readBefore.delete(wakeups[0]!.id);
+        for (const w of wakeups) blocked.delete(w.id);
+        for (const w of wakeups) await client.wakeups.ack(w.id);
+        return "failed";
+      }
+    }
+    // A chat message to a run that waits for an answer: after the turn, the run waits for the answer
+    // again. A waiting run can have an answer whose wakeup is not done yet. An interrupted run can have an
+    // open question: the runner can stop after the status update and before the ack.
+    // A scoping run on an issue waits for the publish of its draft, not for an answer: its turn
+    // leaves it waiting anyway.
+    const draftRun = r.kind === "scoping" && r.issue !== null;
+    // A review-answered or review-disputed turn on a waiting run also leaves the run waiting, as a chat turn does.
+    // A question-answered turn needs no check: the poll starts it only when the run has no open question.
+    const review = wakeup.reason === "review-answered" || wakeup.reason === "review-disputed";
+    const between = wakeup.reason === "chat-reply" || CUT.has(wakeup.reason) || review;
+    const asked = between && (await client.questions.list({ runId: r.id, status: "open" })).length > 0;
+    // The status and the error of the run before the chat turn. The change to running of a chat turn keeps
+    // them on the run, so a restart or usage-limit turn after a stop, a crash or a usage limit in that turn
+    // runs as the chat turn, and ends as the chat turn would have ended. A review turn keeps only a waiting
+    // status, so its restart turn also leaves the run waiting.
+    const before =
+      wakeup.reason === "chat-reply" && (r.status === "done" || r.status === "failed" || r.status === "waiting")
+        ? { status: r.status, error: r.error }
+        : review && r.status === "waiting"
+          ? { status: r.status, error: r.error }
+          : CUT.has(wakeup.reason)
+            ? (r.chatBefore ?? undefined)
+            : undefined;
+    // A review turn is not a chat turn. The restart turn of a review turn on a waiting run reads chatBefore, so it
+    // is a chat turn, with no effect: keepWaiting is true, and turn() returns at the keepWaiting branch before it
+    // reads chat. After a hand back, missingPr does not run, and the note of a chat turn that did not start
+    // needs a done or failed status.
+    const chat = wakeup.reason === "chat-reply" || (CUT.has(wakeup.reason) && before !== undefined);
+    const keepWaiting = between && (before?.status === "waiting" || asked);
+    // A waiting run without an open question waits for an answer whose wakeup is not done yet, or for the
+    // publish of its draft.
+    const questionOpen = asked || (keepWaiting && !draftRun);
+    let prompt: string;
+    if (wakeup.reason === "chat-reply") {
+      const text = (await client.watches.messages(r.watchId)).find((m) => m.id === wakeup.refId)?.text;
+      if (text === undefined) throw new Error(`No message ${wakeup.refId} in watch ${r.watchId}.`);
+      prompt = chatReplyPrompt(text, questionOpen);
+    } else if (wakeup.reason === "question-answered") {
+      prompt = answersPrompt(await batchQuestions(r.id, wakeups));
+    } else {
+      prompt = await resumePrompt(client, wakeup, questionOpen);
+      // A run with another open question waits for that answer too: its answer turn gets all the answers. A
+      // restart turn that leaves the run waiting, for example of a chat turn on a waiting run, keeps the answers
+      // pending too: the answer turn after it gets them.
+      if (CUT.has(wakeup.reason) && !keepWaiting && answered.length > 0) {
+        wakeups = [wakeup, ...answered];
+        prompt = [prompt, answersPrompt(await batchQuestions(r.id, answered))].join("\n\n");
+      }
+    }
+    // After the abort deadline of the lease, or after a renew in the work of the tick gave lost, the runner starts
+    // no turn, as the claim does: the wakeup stays pending. A poll that began before the deadline gets here.
+    if (leaseGone()) return "waiting";
+    // The run runs again for the turn, so the page shows the agent at work. The change to running is the
+    // lock of the turn: the runner sends it also for a run that it read as running, and starts the turn only
+    // when the change succeeds. It carries the first wakeup of the batch and this runner, and sets chatBefore
+    // of the turn (a change without it clears it). 409: the run is running, the wakeup is not pending, the
+    // watch is done or another run is active. A retry of this runner after a lost response gets the run as it is.
+    readBefore.set(wakeups[0]!.id, r);
+    try {
+      await client.runs.update(r.id, {
+        status: "running",
+        error: null,
+        wakeupId: wakeups[0]!.id,
+        runner: runner,
+        ...(before ? { chatBefore: before } : {}),
+      });
+      readBefore.delete(wakeups[0]!.id);
+    } catch (err) {
+      if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
+      readBefore.delete(wakeups[0]!.id);
+      // The user stopped the run: the api failed it and locked it. The wakeups of the batch end, and no turn starts. A
+      // chat message goes back, so that it waits for the next run of the watch, as the api does at the stop.
+      if (err.message === RUN_IS_STOPPED) {
+        for (const w of wakeups) {
+          await (w.reason === "chat-reply" ? client.wakeups.ack(w.id, { delivered: false }) : client.wakeups.ack(w.id));
+          blocked.delete(w.id);
+        }
+        log(`${wakeup.reason} ${wakeup.refId}: ${err.message}. Run ${r.id} does not resume.`);
+        return "done";
+      }
+      // Another process acked the wakeup. The run stays as it is, and the next poll does not list the wakeup.
+      if (err.message === WAKEUP_NOT_PENDING) {
+        const w = wakeups[0]!;
+        blocked.delete(w.id);
+        log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} does not resume for it.`);
+        return "done";
+      }
+      // Another turn runs the run: the turn of another wakeup, or of this wakeup from another runner. As for a
+      // second stop above, the wakeup ends.
+      if (err.message === RUN_IS_RUNNING && CUT.has(wakeup.reason)) {
+        await client.wakeups.ack(wakeup.id);
+        blocked.delete(wakeup.id);
+        return "done";
+      }
+      // A done watch never lets the run run again. The runner gives a chat message back, and drops an
+      // answer. The api refuses done while an answer waits for its run, and Mark done of a chat acks the
+      // answer, so only an answer that is older than that check gets here. A chat message also goes back
+      // when a later run of the watch exists: that run reads it.
+      const watch = await client.watches.get(r.watchId);
+      const reply = wakeup.reason === "chat-reply";
+      const later = reply && (watch.runs.at(-1)?.id ?? r.id) !== r.id;
+      if (watch.doneAt !== null || later) {
+        for (const w of wakeups) {
+          log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} does not resume.`);
+          await (reply ? client.wakeups.ack(w.id, { delivered: false }) : client.wakeups.ack(w.id));
+          blocked.delete(w.id);
+        }
+        return "done";
+      }
+      // The run is running, or another run is active: the wakeup stays pending, and a later poll resumes the run.
+      // A running run with no turn gets no heartbeat: the heartbeat check interrupts it, and its runner-restarted
+      // wakeup goes first, with the pending answers. The error of the 409 gives the case, as the watch can change
+      // after the update. One log line for each wakeup. A message or an answer of the user gets one note for each
+      // batch, marked when its post succeeds. A restart or usage-limit wakeup gets none. A 409 on a run that was
+      // not running at the read is a race with the resume of another runner: no note.
+      const until = err.message === RUN_IS_RUNNING ? "it stops running" : "the other run ends";
+      const many = wakeups.length > 1;
+      const answers = many ? "Your answers wait" : "Your answer waits";
+      const what = wakeup.reason === "chat-reply" ? "Your message waits" : ANSWERED.has(wakeup.reason) ? answers : null;
+      const raced = err.message === RUN_IS_RUNNING && r.status !== "running";
+      let unnoted = false;
+      for (const w of wakeups) {
+        const block = blocked.get(w.id);
+        if (!block?.noted) unnoted = true;
+        blocked.set(w.id, { watchId: r.watchId, issue: r.issue, seen, noted: block?.noted ?? false });
+        if (block) continue;
+        log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} resumes when ${until}.`);
+      }
+      blockEnds.add(wakeup.id);
+      if (what !== null && !raced && unnoted) {
+        const text = `${what}: ${err.message}. The agent gets ${many && what === answers ? "them" : "it"} when ${until}.`;
+        if (await notes.postNote(r.id, text)) {
+          for (const w of wakeups) {
+            const block = blocked.get(w.id);
+            if (block) block.noted = true;
+          }
+        }
+      }
+      return "done";
+    }
+    for (const w of wakeups) blocked.delete(w.id);
+    turnStarted.add(r.id);
+    // The change to running set the heartbeat. The beats start now, not at the turn: the Linear calls below
+    // and the PR check of the turn have no time limit, and the heartbeat check of another runner must not
+    // find the run stale. The turn stops the beats at its end. The stop below is for an error before that.
+    const stopBeats = turns.beat(r.id);
+    try {
+      let afterTurn: (() => Promise<void>) | undefined;
+      if (wakeup.reason === "chat-reply" && draftRun) {
+        ({ prompt, afterTurn } = await step(actions.withChangedIssues(r.issue!, r.id, prompt)));
+      }
+      // The run is running now. liveWorktree waits for the slot of the sweep that runs, and makes the worktree again
+      // when the sweep removed it (WT-635).
+      const worktree = r.worktree ? await step(liveWorktree(r, r.worktree)) : null;
+      const cwd = worktree ?? root;
+      // The directory of the turn, for the command on the run card that resumes the session in a terminal. Only
+      // the run card reads it, so a failed write does not stop the turn.
+      if (r.cwd !== cwd) {
+        await client.runs.update(r.id, { cwd }).catch((err: unknown) => log(`run ${r.id}: set cwd: ${message(err)}`));
+      }
+      // The agent of an implementation run or a merge run has no GitHub token (ADR 0012, ADR 0013), so the runner
+      // fetches origin before each resume of these runs. The first turn gets fresh refs from the fetch of
+      // ensureWorktree.
+      if ((r.kind === "implementation" || r.kind === "merge") && worktree) await step(fetchBeforeTurn(r.id, cwd));
+      // The prompt has each wakeup, so a failed ack does not fail the turn: a later poll acks the wakeup and
+      // starts no turn. The acks come before the answer logs, so that a resume that runs again does not log
+      // an answer again.
+      const onStart = async () => {
+        const sent = await Promise.allSettled(wakeups.map((w) => client.wakeups.ack(w.id)));
+        sent.forEach((ack, i) => {
+          if (ack.status === "fulfilled") return;
+          const w = wakeups[i]!;
+          acks.add(w);
+          log(`ack ${w.reason} ${w.refId}: ${ack.reason}. A later poll or the stop acks it.`);
+        });
+        for (const w of wakeups) if (w.reason === "question-answered") await logAnswer(w.refId);
+      };
+      // A chat run whose watch got its issue by a link: the first turn on the issue gets the key, and the
+      // note marks the line as given for the run. The note posts at the init of the turn, so a turn that
+      // fails before the agent starts gives the line again next turn. A failed read or post also gives the
+      // line again next turn.
+      let onInit: (() => Promise<void>) | undefined;
+      if (r.kind === "chat" && r.issue) {
+        const note = issueLinkNote(r.issue);
+        const given = await step(notes.hasNote(r.id, r.watchId, [note]));
+        if (!given) prompt = withIssueLine(r.issue, prompt);
+        if (given === false) onInit = notes.noteAtInit(r.id, note);
+      }
+      return await turns.run({ ...r, worktree }, prompt, cwd, {
+        resumeId: r.sdkSessionId,
+        onStart,
+        keepWaiting,
+        chat,
+        chatBefore: before,
+        afterTurn,
+        stopBeats,
+        onInit,
+        before: { status: r.status, error: r.error },
+      });
+    } finally {
+      stopBeats();
+    }
+  }
+
+  // The questions of the answer wakeups, in the order of the questions. The API lists the questions of a
+  // run new first, and breaks a tie on the time with the order of the writes. A question that the list does
+  // not have comes at the end.
+  async function batchQuestions(runId: string, wakeups: Wakeup[]): Promise<Question[]> {
+    const ids = new Set(wakeups.map((w) => w.refId));
+    const listed = (await client.questions.list({ runId })).filter((q) => ids.has(q.id)).reverse();
+    const found = new Set(listed.map((q) => q.id));
+    const missing = [...ids].filter((id) => !found.has(id));
+    return [...listed, ...(await Promise.all(missing.map((id) => client.questions.get(id))))];
+  }
+
+  // A question in a watch without an issue gets no Linear comment.
+  async function logAnswer(questionId: string): Promise<void> {
+    try {
+      const q = await client.questions.get(questionId);
+      if (q.issue) await linear.comment(q.issue, answerComment(q));
+    } catch (err) {
+      log(`log answer ${questionId}: ${err}`);
+    }
+  }
+
+  // True when the run of the answer has an open question, or the check fails. The agent can ask more than
+  // one question in a turn: the answer waits, and the last answer resumes the run with all the answers. The
+  // check is in the poll, so that a chat reply to the run does not wait behind the answer. One log line for
+  // each wakeup, not one for each poll.
+  async function asking(wakeup: Wakeup): Promise<boolean> {
+    let open: number;
+    try {
+      open = (await client.questions.list({ runId: wakeup.runId, status: "open" })).length;
+    } catch (err) {
+      log(`read the open questions of run ${wakeup.runId}: ${err}`);
+      return true;
+    }
+    if (open === 0) {
+      answersWait.delete(wakeup.id);
+      return false;
+    }
+    if (!answersWait.has(wakeup.id)) {
+      answersWait.add(wakeup.id);
+      log(`question-answered ${wakeup.refId}: run ${wakeup.runId} has an open question. It resumes with all the answers.`);
+    }
+    return true;
+  }
+
+  // After each await, the poll returns when the signal aborted or stop() came. The poll can end after the stop,
+  // and then starts no resume, publish, send of replies, filing, ack or interrupt.
+  async function poll(signal?: AbortSignal): Promise<void> {
+    const stopped = () => runnerStopped() || signal?.aborted === true;
+    // A poll that fails before its wakeups clears the gate, so the claim goes on.
+    slots.clearWait();
+    // Before the wakeups: a pending answer to a run that is running with no turn starts a resume on each
+    // poll, and the check skips a run that a resume holds. The interrupt then makes a runner-restarted
+    // wakeup that this poll reads, and that goes first.
+    const running = await interruptStale(stopped).catch((err) => {
+      log(`heartbeat check: ${err}`);
+      return null;
+    });
+    if (stopped()) return;
+    const pending = await client.wakeups.pending();
+    if (stopped()) return;
+    claiming.readPause(pending);
+    const ids = new Set(pending.map((w) => w.id));
+    actions.prune(ids);
+    for (const id of blocked.keys()) if (!ids.has(id)) blocked.delete(id);
+    for (const id of answersWait) if (!ids.has(id)) answersWait.delete(id);
+    acks.prune(ids);
+    for (const id of readBefore.keys()) if (!ids.has(id)) readBefore.delete(id);
+    for (const id of slotWaits) if (!ids.has(id)) slotWaits.delete(id);
+    for (const id of resumeSkips.keys()) if (!ids.has(id)) resumeSkips.delete(id);
+    for (const id of issueUnread) if (!ids.has(id)) issueUnread.delete(id);
+    // A runner-restarted or usage-limit wakeup goes before the other wakeups of its run. Its turn completes the
+    // turn that the stop or the limit cut, and a later wakeup then resumes the run. Else a chat turn ends the
+    // run, and the restart turn then resumes a run that has no work to continue.
+    const restarted = (w: Wakeup) => CUT.has(w.reason);
+    // A run-stopped wakeup goes first: the stop ends the work on its run before a later wakeup of the run starts work.
+    const stoppedRun = (w: Wakeup) => w.reason === "run-stopped";
+    // A usage limit and a full disk hold the agent turns. A publish and a filing write only to Linear, so
+    // they go on.
+    const paused = claiming.usagePaused();
+    const held = pending.some((w) => !NO_TURN.has(w.reason)) && ((await diskHeld()) || paused);
+    // True after this poll left a wakeup for lack of a slot. The poll then starts no later resume: a slot can free
+    // during an await of the poll, and a later wakeup must not take it before the wakeup that waits.
+    let waiting = false;
+    // The runs of the wakeups that this poll skipped for a resume that started no turn or threw. The poll resumes no
+    // later wakeup of such a run, so a restart wakeup stays first.
+    const skippedRuns = new Set<string>();
+    const ordered = [
+      ...pending.filter(stoppedRun),
+      ...pending.filter(restarted),
+      ...pending.filter((w) => !restarted(w) && !stoppedRun(w)),
+    ];
+    for (const wakeup of ordered) {
+      // An ack or a check of an earlier wakeup awaits. The stop can come in that time.
+      if (stopped()) return;
+      if (wakeup.reason === "run-stopped") {
+        if (stopping.has(wakeup.id)) continue;
+        const task = stopRun(wakeup)
+          .catch((err) => log(`stop run ${wakeup.runId}: ${err}`))
+          .finally(() => stopping.delete(wakeup.id));
+        stopping.set(wakeup.id, task);
+        continue;
+      }
+      if (wakeup.reason === "scoping-complete") {
+        // No agent turn and no publish of the run at the same time.
+        if (turns.isActive(wakeup.runId)) continue;
+        turns.exclusive(wakeup.runId, () => actions.publish(wakeup)).catch((err) => log(`publish ${wakeup.refId}: ${err}`));
+        continue;
+      }
+      if (wakeup.reason === "send-replies") {
+        // No agent turn of this run while the runner sends, and one send at a time. Another run of the watch can
+        // commit in the shared worktree, so the send pushes the checked sha, not HEAD.
+        if (turns.isActive(wakeup.runId)) continue;
+        turns.exclusive(wakeup.runId, () => actions.sendReplies(wakeup)).catch((err) => log(`send the replies of round ${wakeup.refId}: ${err}`));
+        continue;
+      }
+      if (wakeup.reason === "file-extraction") {
+        actions.file(wakeup);
+        continue;
+      }
+      if (acks.has(wakeup.id)) {
+        // After a stop, the acks of the stop are the only acks of the delivered wakeups. The loop checks the stop
+        // before this ack.
+        await acks.ackDelivered(wakeup);
+        continue;
+      }
+      if (held || turns.isActive(wakeup.runId) || halting.has(wakeup.runId)) continue;
+      if (stillBlocked(wakeup.id, running)) continue;
+      if (skippedRuns.has(wakeup.runId)) continue;
+      const skip = resumeSkips.get(wakeup.id);
+      if (skip && (!skip.skipped || now() - skip.at < pollMs)) {
+        skip.skipped = true;
+        skippedRuns.add(wakeup.runId);
+        continue;
+      }
+      // The check awaits. Another caller of poll can start the run in that time.
+      if (wakeup.reason === "question-answered" && ((await asking(wakeup)) || turns.isActive(wakeup.runId))) continue;
+      if (stopped()) return;
+      // No free slot, or an earlier wakeup waits for one: the wakeup stays pending, and a later poll tries it again.
+      // The order of the wakeups thus holds, and a restart wakeup goes first. The poll runs before the claim, and
+      // slots.wait() stops the claim, so the resumes take the free slots first.
+      if (waiting || !slots.free()) {
+        waiting = true;
+        slots.wait();
+        if (!slotWaits.has(wakeup.id)) {
+          slotWaits.add(wakeup.id);
+          log(`${wakeup.reason} ${wakeup.refId}: run ${wakeup.runId} waits for a free slot: max_runs is ${maxRuns}.`);
+        }
+        continue;
+      }
+      slotWaits.delete(wakeup.id);
+      const runId = wakeup.runId;
+      resumeSkips.delete(wakeup.id);
+      slots.resumeStarted(runId);
+      let threw = false;
+      turns.exclusive(runId, () => resume(wakeup))
+        .catch((err) => {
+          threw = true;
+          log(`resume ${runId}: ${err}`);
+        })
+        .finally(() => {
+          slots.resumeEnded(runId);
+          resumeEnded(wakeup, threw);
+        });
+    }
+  }
+
+  // The work on a run-stopped wakeup: the stop of the work on its run in this runner (halt). When the kills leave no
+  // process of the run, the wakeup gets its ack. Else it stays pending, and the next poll tries again.
+  async function stopRun(wakeup: Wakeup): Promise<void> {
+    const result = await halt(wakeup.runId);
+    if (result.left.length === 0) await client.wakeups.ack(wakeup.id);
+    log(haltLine(wakeup.runId, result));
+  }
+
+  // Stops the work on the run in this runner, and only on this run: aborts its controller with STOPPED_BY_USER, then
+  // kills each process with the marker of the run. When the work on the run in this runner ends, it kills again: a
+  // process can start between the first kill and the end of the turn. A run with no work in this runner (waiting,
+  // interrupted, or after a restart of the runner) gets the kills only. A second call during a stop shares it.
+  function halt(runId: string): Promise<KillResult> {
+    const inFlight = halting.get(runId);
+    if (inFlight) return inFlight;
+    const stop = (async () => {
+      slots.abort(runId, STOPPED_BY_USER);
+      const first = await processes.killRun(runId);
+      const tasks = [turns.activeTask(runId), slots.claimTask(runId)].filter((t) => t !== undefined);
+      if (tasks.length === 0) return first;
+      await Promise.allSettled(tasks);
+      const second = await processes.killRun(runId);
+      // A process that the first call killed can still be in its exit at the second call: it counts once.
+      return { killed: [...new Set([...first.killed, ...second.killed])], left: second.left };
+    })().finally(() => halting.delete(runId));
+    halting.set(runId, stop);
+    return stop;
+  }
+
+  // A resume that started a turn frees a slot. A resume that started no turn or threw gets a skip: the poll skips its
+  // wakeup in the next poll and in each poll less than pollMs after the end, so the free slot goes to the later wakeups
+  // and the claim. A resume that ended at its own 409, with a count of the stream, gets no skip, as a change of the runs
+  // can end the block. It wakes serve: stillBlocked skips it, and the slot goes on. A retry that ends with no turn for
+  // another cause gets the skip, also when blocked has the entry of an earlier resume.
+  function resumeEnded(wakeup: Wakeup, threw: boolean): void {
+    const started = turnStarted.delete(wakeup.runId);
+    const blockEnd = blockEnds.delete(wakeup.id);
+    if (started && !threw) {
+      slots.slotFreed();
+      return;
+    }
+    if (!threw && blockEnd && (blocked.get(wakeup.id)?.seen ?? null) !== null) {
+      wake();
+      return;
+    }
+    resumeSkips.set(wakeup.id, { at: now(), skipped: false });
+  }
+
+  // A crash leaves a run running with no agent at work. When no process of this runner runs it and its
+  // last sign of life is older than STALE_BEATS heartbeats, the runner interrupts it, so a poll resumes it.
+  // The last sign of life is the last heartbeat, else the claim: a crash before the first heartbeat of
+  // startRun leaves a run with no heartbeat. Its resume fails it with no Agent SDK session. The runner that
+  // claimed a run beats from the claim, so a slow start in another runner does not go stale.
+  // The supervisor checks the ops runs, so the runner skips them (ADR 0017). It skips a run that it cannot
+  // read: a newer runner can run it. An unreadable ops run or a run in unfailed does not log.
+  // Returns the readable runs that are running after the check. After the stop, the check interrupts no run:
+  // another runner can hold the lease and run the turn of the run.
+  async function interruptStale(stopped: () => boolean): Promise<Run[]> {
+    const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
+    if (stopped()) return [];
+    for (const err of unreadable) {
+      if ((err.runId !== null && claiming.unfailed(err.runId)) || rawKind(err) === "ops") continue;
+      claiming.skipUnreadable("heartbeat check", err);
+    }
+    const running = new Map<string, Run>();
+    for (const r of runs) {
+      running.set(r.id, r);
+      if (r.kind === "ops" || turns.isActive(r.id) || slots.claimed(r.id)) continue;
+      const alive = r.lastHeartbeatAt ?? r.claimedAt;
+      if (alive === null || now() - Date.parse(alive) <= STALE_BEATS * heartbeatMs) continue;
+      // An interrupt before this one awaits. The stop can come in that time.
+      if (stopped()) return [];
+      try {
+        await client.runs.interrupt(r.id, NO_HEARTBEAT);
+        log(`run ${r.id}: ${NO_HEARTBEAT}`);
+      } catch (err) {
+        // 409: the run is not running any more, for example since its runner ended it.
+        if (!(err instanceof ApiRequestError && err.status === 409)) throw err;
+      }
+      running.delete(r.id);
+    }
+    return [...running.values()];
+  }
+
+  // True when a poll skips the blocked wakeup with no call, as the block cannot be gone yet. A run in running,
+  // the runs that this poll read as running, has the watch or the issue of the blocked run. This run can be the
+  // blocked run, another run of the watch, or a run of another watch on the same issue. Or the stream of serve gave no change of the runs
+  // since the start of the resume that found the block. A heartbeat is a change of the runs, so the count holds
+  // the wakeup only while no run beats. running is null when the poll could not read the runs.
+  function stillBlocked(wakeupId: string, running: Run[] | null): boolean {
+    const block = blocked.get(wakeupId);
+    if (!block) return false;
+    const blocks = (o: Run) => o.watchId === block.watchId || (block.issue !== null && o.issue === block.issue);
+    if (running?.some(blocks)) return true;
+    const seen = runsSeen();
+    return seen !== null && block.seen === seen;
+  }
+
+  // A fetch that fails does not stop the turn: the agent works on the refs that it has. After stop(), the turn
+  // aborts at its start, so it gets no fetch, also when its fetch waits in the queue.
+  async function fetchBeforeTurn(runId: string, cwd: string): Promise<void> {
+    try {
+      await inFetchQueue(async () => {
+        if (!runnerStopped()) await github.fetch({ cwd });
+      });
+    } catch (err) {
+      log(`run ${runId}: git fetch origin failed: ${masked(message(err), env)}. The turn starts on the refs that it has.`);
+    }
+  }
+
+  return {
+    poll,
+    halt,
+    // The stops of the runs and their wakeups in progress.
+    tasks: () => [...stopping.values(), ...halting.values()],
+  };
+}

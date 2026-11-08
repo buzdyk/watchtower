@@ -10,9 +10,9 @@
 // checks of the base. Of the merge rule: the checks of GitHub, the draft flag, the base, the hold paths, the
 // open questions and auto_merge. The model takes them as passed, so the runner merges when the other rows
 // pass. The verdict that the merge check stores changes no state of the model.
-// Maps to the code (packages/runner/src/runner.ts unless named):
-//   devDone         run(): the dev run ends done with the PR of open_pr. The watch takes the PR.
-//   queueHandoff    queueHandoff(), after a dev run or a merge run that ends done (WT-590). No handoff when the
+// Maps to the code (packages/runner/src unless named):
+//   devDone         run() (turns.ts): the dev run ends done with the PR of open_pr. The watch takes the PR.
+//   queueHandoff    queueHandoff() (turns.ts), after a dev run or a merge run that ends done (WT-590). No handoff when the
 //                   api stored a merge of the PR, or when a handoff run that is not failed has an updatedAt at or
 //                   after the open of the PR. After a merge run, a failed handoff run also counts, the last dev
 //                   run must have ended done with the PR, and prState (github.ts) must give the PR open. A 409 of
@@ -21,14 +21,14 @@
 //   startHandoff    "Start handoff" on the watch page, or POST /watches/:id/runs {"kind":"handoff"}.
 //   startAnswer     "Answer review" on the watch page, or POST /runs {"kind":"answer"} (ADR 0025). The run
 //                   pushes nothing and does not change the PR.
-//   queueMerge      checkMerges() and queueMerge() in packages/runner/src/pr-flow.ts: a watch with no active
-//                   run, whose PR is behind main and has a conflict, and no merge run of the watch for this
-//                   commit of main. At most MAX_MERGES merge runs active.
+//   queueMerge      checkMerges() and queueMerge() (pr-flow.ts): a watch with no active run, whose PR is
+//                   behind main and has a conflict, and no merge run of the watch for this commit of main. At
+//                   most maxMergeRuns merge runs active.
 //   mergePr         the merge on GitHub. The overseer merges only after a handoff run of the PR ends done,
 //                   with no active run. ByRunner: the merge check (packages/runner/src/merge-check.ts and
 //                   mergeVerdict in packages/contract/src/merge.ts) merges an open PR with no conflict of a watch
 //                   that is not done and has no active run, when a closed review round covers the head.
-//   checkMerged     endMergedWatch() in pr-flow.ts and POST /watches/:id/merged (markMerged in
+//   checkMerged     endMergedWatch() (pr-flow.ts) and POST /watches/:id/merged (markMerged in
 //                   packages/api/src/routes/watches.ts): the checks of Mark done, once for each PR.
 module pr {
   import base.* from "./base"
