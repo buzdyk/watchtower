@@ -9,8 +9,8 @@
 // Maps to the code:
 //   ask          POST /questions (packages/api/src/routes/questions.ts). The run stays running.
 //   endTurn      run() in packages/runner/src/runner.ts: tools.asked() gives waiting.
-//   answer       POST /questions/:id/answer: a question-answered wakeup for any run status that is not
-//                stopped. The answer to a question of a stopped run is stored with no wakeup.
+//   answer       POST /questions/:id/answer: a question-answered wakeup for any run that is not stopped
+//                (stoppedAt). The answer to a question of a stopped run is stored with no wakeup.
 //   resume       resume() in runner.ts: the change to running (PATCH /runs/:id with the wakeup),
 //                then the turn. The poll starts it only when the run has no open question.
 //   ackStart     onStart of resume(): the acks of the batch.

@@ -90,7 +90,7 @@ export function reviewRoutes(db: Api) {
       const input = await readBody(c, CreateFinding);
       const finding = await db.write(async (tx) => {
         const review = await requireReview(tx, c.req.param("id"));
-        // A stopped reviewer run gives no verdict on the answer: its finding would block Mark done.
+        // A stopped reviewer run gives no verdict on the answer: its finding would stay open with no verdict.
         requireNotStopped(await requireRun(tx, review.reviewerRunId));
         const taken = await first(
           tx
