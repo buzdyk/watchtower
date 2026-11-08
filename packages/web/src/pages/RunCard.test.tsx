@@ -332,6 +332,21 @@ describe("resume command", () => {
     expect(button).toHaveTextContent(/^Copy$/);
   });
 
+  it("says Could not copy when the clipboard write fails, and Copy again after a short time", async () => {
+    vi.useFakeTimers();
+    withClipboard(
+      vi.fn(async () => {
+        throw new Error("denied");
+      }),
+    );
+    const c = card(run({ status: "done", ...session }));
+    const button = within(c).getByRole("button", { name: "Copy the command that resumes the run" });
+    await act(async () => fireEvent.click(button));
+    expect(button).toHaveTextContent("Could not copy");
+    act(() => vi.advanceTimersByTime(1500));
+    expect(button).toHaveTextContent(/^Copy$/);
+  });
+
   it("shows the command in a read-only field with no button when the page has no Clipboard API", () => {
     Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
     const c = card(run({ status: "done", ...session }));
