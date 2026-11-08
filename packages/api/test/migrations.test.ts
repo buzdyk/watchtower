@@ -1,7 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
-import { type SQL, sql } from "drizzle-orm";
+import { is, type SQL, sql } from "drizzle-orm";
 import { pushSchema } from "drizzle-kit/api";
-import { PgDialect } from "drizzle-orm/pg-core";
+import { getTableConfig, PgDialect, PgTable } from "drizzle-orm/pg-core";
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -89,24 +89,73 @@ function pinProblems(migrations: string, hashes: string): string[] {
   return problems;
 }
 
+type Schema = Record<string, unknown>;
+
+// The definition of each primary key and unique constraint of the tables of `schema`, keyed by its name,
+// as pg_get_constraintdef gives it. A constraint on one column is in its column, and not in this list.
+function constraintDefs(schema: Schema): Record<string, string> {
+  const defs: Record<string, string> = {};
+  const columns = (cs: { name: string }[]) => `(${cs.map((c) => c.name).join(", ")})`;
+  for (const table of Object.values(schema)) {
+    if (!is(table, PgTable)) continue;
+    const config = getTableConfig(table);
+    for (const pk of config.primaryKeys) defs[pk.getName()] = `PRIMARY KEY ${columns(pk.columns)}`;
+    for (const u of config.uniqueConstraints) defs[u.getName()!] = `UNIQUE ${u.nullsNotDistinct ? "NULLS NOT DISTINCT " : ""}${columns(u.columns)}`;
+  }
+  return defs;
+}
+
+// The definitions of the constraints with these names in the store, keyed by name.
+async function storeDefs(db: Db, names: string[]): Promise<Record<string, string>> {
+  if (names.length === 0) return {};
+  const defs = await rows<{ name: string; def: string }>(
+    db,
+    sql`SELECT conname AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conname IN ${names}`,
+  );
+  return Object.fromEntries(defs.map((d) => [d.name, d.def]));
+}
+
+// A part of a pushSchema statement that drops or adds a constraint: its name, and the definition of an add in
+// the form of pg_get_constraintdef.
+function constraintChange(part: string): { name: string; add?: string } | undefined {
+  const m = part.trim().match(/^ALTER TABLE "\w+" (DROP|ADD) CONSTRAINT "(\w+)"(.*?);?$/s);
+  if (!m) return undefined;
+  if (m[1] === "DROP") return { name: m[2]! };
+  const add = m[3]!.trim().replaceAll(`"`, "").replace(/\s*\(/, " (").replace(/\s*,\s*/g, ", ");
+  return { name: m[2]!, add };
+}
+
+// The SQL that makes the public schema of the store equal to `schema`, without the noise of pushSchema.
 // pushSchema of drizzle-kit gives a drop and an add of each multi-column constraint, also when the store has
 // it as schema.ts has it: its introspection does not read the columns of such a constraint as schema.ts gives
-// them. So the drift test skips these statements, and checks each of these constraints in the store itself.
-const pushNoise: Record<string, string> = {
-  findings_review_label_unique: "UNIQUE (review_id, label)",
-  issue_blockers_issue_blocker_pk: "PRIMARY KEY (issue, blocker)",
-  run_documents_run_id_document_id_pk: "PRIMARY KEY (run_id, document_id)",
-  draft_docs_root_ref_pk: "PRIMARY KEY (root, ref)",
-};
-
-// The SQL that makes the public schema of the store equal to schema.ts, without the noise of pushSchema.
-async function drift(db: Db): Promise<string[]> {
-  const { statementsToExecute } = await pushSchema(schema, db as unknown as Parameters<typeof pushSchema>[1]);
-  const noise = (statement: string) =>
-    statement
-      .split("--> statement-breakpoint")
-      .every((part) => (part.trim().match(/^ALTER TABLE "\w+" (?:DROP|ADD) CONSTRAINT "(\w+)"/)?.[1] ?? "") in pushNoise);
+// them. A drop and an add of a name are noise only when there is one of each, and the add is the definition
+// in the store. A drop with no add, an add with no drop, or an add of a different definition is drift.
+async function drift(db: Db, of: Schema = schema): Promise<string[]> {
+  const { statementsToExecute } = await pushSchema(of, db as unknown as Parameters<typeof pushSchema>[1]);
+  const partsOf = (statement: string) => statement.split("--> statement-breakpoint").filter((part) => part.trim());
+  const changes = statementsToExecute.flatMap(partsOf).map(constraintChange);
+  const names = [...new Set(changes.flatMap((c) => (c ? [c.name] : [])))];
+  const store = await storeDefs(db, names);
+  const noiseNames = new Set(
+    names.filter((name) => {
+      const own = changes.filter((c) => c?.name === name);
+      const adds = own.filter((c) => c!.add !== undefined);
+      return own.length === 2 && adds.length === 1 && adds[0]!.add === store[name];
+    }),
+  );
+  const noise = (statement: string) => partsOf(statement).every((part) => noiseNames.has(constraintChange(part)?.name ?? ""));
   return statementsToExecute.filter((s) => !noise(s));
+}
+
+// A copy of schema.ts with `edit` applied, in a folder next to this file so that its imports resolve.
+async function schemaCopy(edit: (source: string) => string): Promise<Schema> {
+  const source = readFileSync(new URL("../src/db/schema.ts", import.meta.url), "utf8");
+  const edited = edit(source);
+  expect(edited).not.toBe(source);
+  const dir = mkdtempSync(join(new URL(".", import.meta.url).pathname, ".schema-copy-"));
+  dirs.push(dir);
+  writeFileSync(join(dir, "schema.ts"), edited);
+  return (await import(join(dir, "schema.ts"))) as Schema;
 }
 
 // Most tests migrate an empty PGlite of their own: about 5 s on CI, past the 15 s default under heavy load.
@@ -154,11 +203,25 @@ describe("migrations", { timeout: 60_000 }, () => {
       statements,
       `The migrations and schema.ts differ. Add this SQL to a new migration, or change schema.ts (see docs/migrations.md):\n\n${statements.join("\n--> statement-breakpoint\n")}\n`,
     ).toEqual([]);
-    const defs = await rows<{ name: string; def: string }>(
-      db,
-      sql`SELECT conname AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conname IN ${Object.keys(pushNoise)}`,
+    const expected = constraintDefs(schema);
+    expect(Object.keys(expected)).not.toEqual([]);
+    expect(await storeDefs(db, Object.keys(expected))).toEqual(expected);
+  });
+
+  it("give drift for a multi-column constraint with one more column in schema.ts", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsFolder, silent);
+    const copy = await schemaCopy((source) =>
+      source.replace(`unique("findings_review_label_unique").on(t.reviewId, t.label)`, `unique("findings_review_label_unique").on(t.reviewId, t.label, t.path)`),
     );
-    expect(Object.fromEntries(defs.map((d) => [d.name, d.def]))).toEqual(pushNoise);
+    expect((await drift(db, copy)).join("\n")).toMatch(/ADD CONSTRAINT "findings_review_label_unique" UNIQUE\("review_id","label","path"\)/);
+  });
+
+  it("give drift for a multi-column primary key that schema.ts no longer has", async () => {
+    const db = emptyDb();
+    await migrate(db, migrationsFolder, silent);
+    const copy = await schemaCopy((source) => source.replace(`(t) => [primaryKey({ columns: [t.issue, t.blocker] })],`, `() => [],`));
+    expect((await drift(db, copy)).join("\n")).toMatch(/DROP CONSTRAINT "issue_blockers_issue_blocker_pk"/);
   });
 
   it("give the SQL of a column that is in schema.ts and in no migration, and pass after a migration of that SQL", async () => {

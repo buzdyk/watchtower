@@ -28,7 +28,7 @@ The drift test migrates an empty PGlite. Then it runs `pushSchema` of `drizzle-k
 2. Copy the SQL into your migration, and add the data changes that it needs.
 3. Run the tests again.
 
-`pushSchema` gives a drop and an add of each multi-column constraint, also when the store is correct. The test skips these statements, and checks the constraints in the store itself. The list is `pushNoise` in `packages/api/test/migrations.test.ts`. Add a constraint to it only with its definition in the store. drizzle-kit is a dev dependency for this test only. A patch in `patches/` gives the query parameters of its introspection to the database.
+`pushSchema` gives a drop and an add of each multi-column constraint, also when the store is correct. The test skips a drop and an add of a constraint only when it has one of each for that name, and the add has the definition that the store has (`pg_get_constraintdef`). A drop with no add, an add with no drop, or an add with different columns is drift. The test also compares each primary key and unique constraint of the tables in `schema.ts` with its definition in the store. drizzle-kit is a dev dependency for this test only. A patch in `patches/` gives the query parameters of its introspection to the database.
 
 ## Add a table
 
