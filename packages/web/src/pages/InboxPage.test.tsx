@@ -1,6 +1,6 @@
 import { CLOCK_MS } from "../useLive.ts";
 import { act, waitFor, within } from "@testing-library/react";
-import { watchAdditions, watchChanges } from "../test/a11y.ts";
+import { headingFaults, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
 import { question, run, sighting, sightingHint, watch } from "../test/fixtures.ts";
@@ -935,6 +935,19 @@ describe("routing", () => {
     expect(within(meta).getByRole("link", { name: "WT-30" })).toBeInTheDocument();
     expect(meta).not.toHaveTextContent("Show the new issues in the inbox");
     expect(meta).not.toHaveTextContent("Todo");
+  });
+
+  it.each([
+    ["with an issue title", "New issue", 3],
+    ["with no issue title", null, 2],
+  ])("puts the headings of the description of a sighting %s below the heading above them, with no gap", async (_, issueTitle, level) => {
+    const sightings = [sighting({ issueTitle, issueDescription: "# Plan\n\nList them." })];
+    const v = view(fakeClient({ sightings: async () => sightings }), "/inbox/routing");
+
+    const card = await v.findByRole("article", { name: /^WT-30/ });
+    const region = within(card).getByRole("region", { name: "Description of WT-30" });
+    expect(within(region).getByRole("heading", { name: "Plan" })).toHaveProperty("tagName", `H${level}`);
+    expect(headingFaults(document.body)).toEqual([]);
   });
 
   it("names the actions with the issue key through the group of the card", async () => {

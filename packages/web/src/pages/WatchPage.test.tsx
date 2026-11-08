@@ -4801,6 +4801,33 @@ describe("watch checks", () => {
   });
 });
 
+describe("the headings of a check", () => {
+  it("puts the headings of a result and of a reason below the heading of their section, with no gap", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      getWatch: async () => withRuns(started),
+      checks: async () => [
+        check({ id: "c1", status: "passed", resultBody: "# Seen\n\nIt gave 200.", doneAt: "2026-10-21T10:00:00.000Z" }),
+        check({ id: "c2", title: "Older", status: "dropped", resultBody: "# Why\n\nThe PR closed.", doneAt: "2026-10-21T10:00:00.000Z" }),
+      ],
+    });
+    const v = view(client, "/watches/w1");
+    await user.click(await v.findByRole("tab", { name: "Checks" }));
+    const [passed, dropped] = within(v.getByRole("tabpanel", { name: /^Checks/ })).getAllByRole("article");
+    const result = within(passed!).getByRole("region", { name: "Result" });
+    expect(within(result).getAllByRole("heading").map((h) => [h.tagName, h.textContent])).toEqual([
+      ["H3", "What the check run saw"],
+      ["H4", "Seen"],
+    ]);
+    const reason = within(dropped!).getByRole("region", { name: "Reason" });
+    expect(within(reason).getAllByRole("heading").map((h) => [h.tagName, h.textContent])).toEqual([
+      ["H3", "Why the check was dropped"],
+      ["H4", "Why"],
+    ]);
+    expect(headingFaults(document.body)).toEqual([]);
+  });
+});
+
 // The Linear documents that the runs of a watch saved show under the header on each tab.
 describe("watch documents", () => {
   const block = (v: View) => within(v.getByRole("region", { name: "Documents" }));
