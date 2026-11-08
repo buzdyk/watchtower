@@ -141,4 +141,24 @@ describe("sseChanges", () => {
     expect(logs).toEqual([]);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+
+  // An onEvent that aborts the signal on a lost: the wait before the next connect sees the aborted signal.
+  it("ends at once when onEvent aborts the signal on a lost", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const stream = streamResponse();
+    const fetch = vi.fn(async () => stream.res);
+    const stop = new AbortController();
+    let done = false;
+    const running = sseChanges({ baseUrl: "http://api.test/", fetch, retryMs: 60_000, log: () => {} })((event) => {
+      if (event.kind === "lost") stop.abort();
+    }, stop.signal).then(() => (done = true));
+    stream.write("event: ready\ndata: {}\n\n");
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    stream.end();
+    await vi.waitFor(() => expect(stop.signal.aborted).toBe(true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await running;
+  });
 });
