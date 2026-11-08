@@ -123,9 +123,8 @@ const isQueuedCheck = (run: { kind: RunRow["kind"]; status: RunRow["status"] }) 
 // The run with its last stack report, or with null when the run has no report.
 // Only an ops run has a summary and a follow-up. An old row of another kind can have a summary: the API drops it.
 // Run does not show turnWakeupId and turnRunner: only the change to running and the runner checks read them.
-// Only a queued check run gets the wait as its waitsForCheck. Each other run gets null. A route does not read in
-// one transaction: a claim can make the run the active check run after the read of the run. The wait is then the
-// run itself, and the run gets null.
+// Only a queued check run gets the wait, and not when the wait is the run itself: a claim can start the run between
+// the two reads.
 export function toRun(
   { run: { turnWakeupId: _wakeup, turnRunner: _runner, ...row }, stack }: { run: RunRow; stack: StackRow | null },
   wait: CheckWait,
