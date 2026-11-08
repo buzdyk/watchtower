@@ -1619,7 +1619,8 @@ function AgentMessage({ message, box }: { message: Message; box: Box }) {
         <BoxToggle open={open} controls={bodyId} describedBy={open ? bodyId : lineId} onToggle={toggle} />
       </div>
       <div id={bodyId} hidden={!open}>
-        <Markdown text={message.text} />
+        {/* The message has no card title, so its headings go below the page title. */}
+        <Markdown text={message.text} top={2} />
       </div>
     </article>
   );

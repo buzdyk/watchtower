@@ -52,7 +52,8 @@ const states: Record<"empty" | "data" | "error", Overrides> = {
     runs: async () => [started],
     watches: async () => [watch()],
     getWatch: async () => withRuns(started),
-    messages: async () => [message()],
+    // A heading in a message has no card title above it.
+    messages: async () => [message({ text: "## The logs\n\nThe runner restarted." })],
     activity: async () => [activity()],
     allExtractions: async () => [extraction()],
     extractions: async () => [extraction()],

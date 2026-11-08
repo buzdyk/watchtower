@@ -195,7 +195,7 @@ function ReplyCard({ reply, pr, editable, editing, disabled, onEditing, onChange
         </form>
       ) : (
         <>
-          {reply.body ? <Markdown text={reply.body} /> : <p className="card-meta">No text: the runner only resolves the thread.</p>}
+          {reply.body ? <Markdown text={reply.body} top={4} /> : <p className="card-meta">No text: the runner only resolves the thread.</p>}
           {editable && (
             <div className="actions">
               <button type="button" className="secondary" disabled={busy} onClick={() => update({ dropped: !reply.dropped })}>

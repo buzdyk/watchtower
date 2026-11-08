@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
 import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, search, watch } from "../test/fixtures.ts";
-import { watchChanges } from "../test/a11y.ts";
+import { headingFaults, watchChanges } from "../test/a11y.ts";
 import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
@@ -983,6 +983,14 @@ describe("agent messages of the watch", () => {
     expect(toggle(v)).toHaveAccessibleName("Minimize");
     expect(body(v)).toBeVisible();
     expect(localStorage.getItem(key)).toBe("open");
+  });
+
+  it("puts the headings of an agent message right below the page title, with no gap", async () => {
+    const { v } = chat(async () => [], { messages: async () => [message({ text: "## The plan\n\n#### Steps\n\nRead the routes." })] });
+    const agent = await v.findByRole("article", { name: "Agent message" });
+    expect(within(agent).getByRole("heading", { level: 2, name: "The plan" })).toBeInTheDocument();
+    expect(within(agent).getByRole("heading", { level: 3, name: "Steps" })).toBeInTheDocument();
+    expect(headingFaults(document.body)).toEqual([]);
   });
 
   it("starts an agent message minimized when the store says so", async () => {

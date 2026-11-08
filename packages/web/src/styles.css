@@ -354,14 +354,10 @@ a {
   border-top: 1px solid var(--border);
 }
 
+/* Smaller than the main links. The color stays the muted one: a lighter color does not have the contrast
+   that axe asks for. */
 .nav-minor > ul > li > a {
   font-size: 0.875rem;
-  opacity: 0.7;
-}
-
-.nav-minor > ul > li > a:hover,
-.nav-minor > ul > li > a[aria-current="page"] {
-  opacity: 1;
 }
 
 /* A nav label with an icon in front of it. */

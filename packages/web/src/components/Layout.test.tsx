@@ -1,4 +1,6 @@
 import { act, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { extraction, question, run, sighting } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
@@ -11,6 +13,19 @@ const menuButton = (v: View) => v.getByRole("button", { name: "Menu" });
 const popup = (v: View) => v.queryByRole("navigation", { name: "Menu" });
 
 describe("layout", () => {
+  it("shows the minor nav links in the muted color, with no opacity that takes the contrast below what axe asks for", () => {
+    // Vitest gives an empty string for a CSS import, so the test reads the file. jsdom has no layout, so the
+    // proof checks the contrast with axe in a browser.
+    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
+    const minor = [...css.matchAll(/([^{}]*\.nav-minor[^{}]*)\{([^}]*)\}/g)].map((m) => m[2]);
+    expect(minor.join("")).not.toMatch(/opacity/);
+    const v = view(fakeClient());
+    const side = v.getByRole("navigation", { name: "Main" });
+    for (const name of ["Done", "Events", "Process", "Ops"]) {
+      expect(within(side).getByRole("link", { name }).closest(".nav-minor")).not.toBeNull();
+    }
+  });
+
   it("has a skip link first, which moves the focus to main", async ({ signal }) => {
     const v = view(fakeClient(), "/inbox/routing");
     const user = setupUser(signal);

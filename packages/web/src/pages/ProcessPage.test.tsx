@@ -6,7 +6,7 @@ import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
 const page = (v: View) => v.getByRole("region", { name: "Process" });
 const machine = (v: View, name: string) => within(page(v)).getByRole("region", { name: new RegExp(`^${name} \\w+\\.qnt$`) });
 const diagram = (v: View, name: string) => within(machine(v, name)).getByRole("group", { name: `${name} states` });
-const node = (v: View, name: string, state: string) => within(diagram(v, name)).getByRole("button", { name: new RegExp(`^${name} ${state}: `) });
+const node = (v: View, name: string, state: string) => within(diagram(v, name)).getByRole("button", { name: new RegExp(`^${name} ${state} `) });
 // The chips of a node: a list next to its button, not in it.
 const chips = (v: View, name: string, state: string) => within(diagram(v, name)).getByRole("list", { name: `${name} ${state} entities` });
 const phoneList = (v: View, name: string) => within(machine(v, name)).getByRole("list", { name: `${name} by state` });
@@ -55,13 +55,13 @@ describe("process page", () => {
       "PR pr.qnt",
     ]);
     expect(within(diagram(v, "Run")).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Run NoRun: 0",
-      "Run Queued: 1",
-      "Run Running: 2",
-      "Run Waiting: 1",
-      "Run Interrupted: 0",
-      "Run Done: 1",
-      "Run Failed: 0",
+      "Run NoRun 0",
+      "Run Queued queued 1",
+      "Run Running running 2",
+      "Run Waiting waiting 1",
+      "Run Interrupted interrupted 0",
+      "Run Done done · live only 1",
+      "Run Failed failed · live only 0",
     ]);
     expect(within(chips(v, "Run", "Waiting")).getByRole("link", { name: /WT-12/ })).toHaveAttribute("href", "/watches/w1");
     expect(within(chips(v, "Issue", "InProgress")).getByRole("link", { name: "WT-13" })).toHaveAttribute("href", "/issues/WT-13");
@@ -69,9 +69,9 @@ describe("process page", () => {
     // A link is not in a button: the children of a button are not links for a screen reader.
     for (const button of within(diagram(v, "Run")).getAllByRole("button")) expect(within(button).queryByRole("link")).toBeNull();
     // Each state shows its names in the api, and the states that show only the live entities say so.
-    expect(node(v, "Issue", "InScoping")).toHaveTextContent("InScopingScoping1");
-    expect(node(v, "Issue", "IssueDone")).toHaveTextContent("IssueDoneDone · live only0");
-    expect(node(v, "Sighting", "SightingOpen")).toHaveTextContent("SightingOpenopen0");
+    expect(node(v, "Issue", "InScoping")).toHaveTextContent("InScoping Scoping 1");
+    expect(node(v, "Issue", "IssueDone")).toHaveTextContent("IssueDone Done · live only 0");
+    expect(node(v, "Sighting", "SightingOpen")).toHaveTextContent("SightingOpen open 0");
     // The arrows carry the names of the actions of the spec.
     expect(within(diagram(v, "Run")).getByText("claim")).toBeInTheDocument();
   });
@@ -94,16 +94,16 @@ describe("process page", () => {
     const v = view(client(), "/process");
     await within(page(v)).findByRole("region", { name: /^PR pr/ });
     expect(within(diagram(v, "PR")).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-      "PR NoPr: 0",
-      "PR PrOpen: 1",
-      "PR PrMerged: 1",
-      "PR PrClosed: 0",
+      "PR NoPr 0",
+      "PR PrOpen open · live only 1",
+      "PR PrMerged merged · live only 1",
+      "PR PrClosed not in the api 0",
     ]);
     expect(within(chips(v, "PR", "PrOpen")).getByRole("link", { name: "WT-20 · handoff running" })).toHaveAttribute("href", "/watches/w3");
     expect(within(chips(v, "PR", "PrMerged")).getByRole("link", { name: "WT-21 · merge queued" })).toHaveAttribute("href", "/watches/w4");
-    expect(node(v, "PR", "PrOpen")).toHaveTextContent("PrOpenopen · live only1");
+    expect(node(v, "PR", "PrOpen")).toHaveTextContent("PrOpen open · live only 1");
     // The api does not store a closed PR: the state says so.
-    expect(node(v, "PR", "PrClosed")).toHaveTextContent("PrClosednot in the api0");
+    expect(node(v, "PR", "PrClosed")).toHaveTextContent("PrClosed not in the api 0");
     expect(machine(v, "PR")).toHaveTextContent("The api does not store a PR that closed with no merge");
     // The arrows are the moves that change the PR. The steps that keep it are notes of its state.
     expect(within(diagram(v, "PR")).getByText("closePr")).toBeInTheDocument();
@@ -163,7 +163,7 @@ describe("process page", () => {
   it("shows a live state that the spec does not have in red", async () => {
     const v = view(client(), "/process");
     await within(await within(page(v)).findByRole("group", { name: "Issue states" })).findByRole("button", {
-      name: "Issue Not in the spec: 1",
+      name: "Issue Not in the spec 1",
     });
     expect(within(chips(v, "Issue", "Not in the spec")).getByRole("link", { name: "WT-14: Triage" })).toHaveAttribute("href", "/issues/WT-14");
     // The run machine has no such entity, so it has no such node.

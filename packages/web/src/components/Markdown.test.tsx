@@ -255,10 +255,9 @@ describe("Markdown", () => {
     expect(rule(".message-markdown pre")).toMatch(/overflow-x:\s*auto/);
   });
 
-  it("shows a heading two levels below its Markdown level and smaller than the card title, and bold and italic", () => {
+  it("shows a heading below the card title, with no gap in the levels, and smaller than the card title, and bold and italic", () => {
     const box = show("# Plan\n\n## Steps\n\n### Three\n\n#### Four\n\n###### Six\n\nA **bold** and an *italic* word.");
-    const headings = [...box.querySelectorAll("h1, h2, h3, h4, h5, h6")];
-    expect(headings.map((h) => [h.tagName, h.textContent])).toEqual([
+    expect(screen.getAllByRole("heading").map((h) => [h.tagName, h.textContent])).toEqual([
       ["H3", "Plan"],
       ["H4", "Steps"],
       ["H5", "Three"],
@@ -269,6 +268,19 @@ describe("Markdown", () => {
     expect(box.querySelector("em")).toHaveTextContent("italic");
     const size = (body: string) => Number(/font-size:\s*([\d.]+)rem/.exec(body)?.[1]);
     expect(size(rule(".message-markdown :is(h1, h2, h3, h4, h5, h6)"))).toBeLessThan(size(rule(".card-title")));
+  });
+
+  it("starts the headings at the top level, and closes the gaps between the levels", () => {
+    render(
+      <MemoryRouter>
+        <Markdown text={"## Plan\n\n#### Steps\n\n### Back"} top={2} />
+      </MemoryRouter>,
+    );
+    expect(screen.getAllByRole("heading").map((h) => [h.tagName, h.textContent])).toEqual([
+      ["H2", "Plan"],
+      ["H3", "Steps"],
+      ["H3", "Back"],
+    ]);
   });
 
   it("shows an image as a link to it, not as an image", () => {
