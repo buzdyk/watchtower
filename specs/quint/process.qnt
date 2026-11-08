@@ -205,14 +205,18 @@ module process {
   }
 
   // The start of a turn of p on r (startTurn of segment 2): the batch goes to the agent, and onStart acks it. A failed
-  // ack leaves the batch in the delivered set of p. A turn on an issue that Linear has closed is recorded.
+  // ack leaves the batch in the delivered set of p. A turn on an issue that Linear has closed is recorded, and a turn
+  // of a dev run on an issue that Linear has In Review.
   pure def beginTurn(x: World, p: int, r: int, batch: Set[Wakeup], ackOk: bool, f: Run => Run): World = {
     val ids = batch.map(k => k.id)
     val i = issueIn(x, r)
     val y = { ...x, wakeups: x.wakeups.map(k => if (ids.contains(k.id)) { ...k, given: k.given + 1, acked: ackOk } else k) }
     val z = setRun(y, r, v => f({ ...v, status: Running, inTurn: true, asked: false, turnBy: p, session: true }))
       .setProc(p, q => { ...q, turns: q.turns.union(Set(r)), delivered: if (ackOk) q.delivered else q.delivered.union(ids) })
-    if (i != 0 and isClosed(x.issues.get(i).linear)) { ...z, startsOnClosed: z.startsOnClosed.union(Set(r)) } else z
+    val z2 = if (i != 0 and isClosed(x.issues.get(i).linear)) { ...z, startsOnClosed: z.startsOnClosed.union(Set(r)) } else z
+    if (i != 0 and x.runs.get(r).kind == Implementation and x.issues.get(i).linear == InReview)
+      { ...z2, devTurnsInReview: z2.devTurnsInReview.union(Set(r)) }
+    else z2
   }
 
   // The end of a watch (Mark done and the merge check): the waiting runs of a draft end done. A chat acks each answer
@@ -307,8 +311,7 @@ module process {
       works(p), mine(p, r), not(held(p)), x.status == Queued,
       if (claimRefused(r)) w' = setRun(w, r, y => { ...y, status: Failed }).tick()
       else {
-        val y0 = beginTurn(w, p, r, Set(), true, y => { ...y, keepWaiting: false })
-        val y1 = if (x.kind == Implementation and iss(i).linear == InReview) { ...y0, devClaimsInReview: y0.devClaimsInReview.union(Set(r)) } else y0
+        val y1 = beginTurn(w, p, r, Set(), true, y => { ...y, keepWaiting: false })
         // The dev run moves the issue to In Progress, and the scoping run opens the draft.
         val y2 = if (x.kind == Implementation and iss(i).linear != InProgress) setLinear(y1, i, InProgress) else y1
         val y3 = if (x.kind == Scoping and i != 0) setIssue(y2, i, s => { ...s, draftRun: r, published: false }) else y2
@@ -842,7 +845,8 @@ module process {
   // An issue in In Review has an open PR, and no dev run is active for it. Gaps: a person closes the PR on GitHub
   // (closedPrInReviewTest), a Fix here or a user message resumes the dev run of the PR (fixHereInReviewTest), and
   // the user queues a dev run while the store still has the issue in Todo (staleDevQueuedTest).
-  // What holds: the issue has a PR, and no claim of a dev run starts a turn while Linear has the issue In Review.
+  // What holds: the issue has a PR. A claim of a dev run starts no turn while Linear has the issue In Review
+  // (claimRefused), but a resume does (noDevTurnInReview, fixHereInReviewTest).
   // inReviewHasPr holds only because the model leaves out the dev run that ends done with a document of its issue and
   // no PR (ADR 0028, missingPr in runner.ts): that run moves the issue to In Review with no PR.
   val inReviewHasOpenPr = ISSUES.forall(i => iss(i).linear == InReview implies watchesOf(i).exists(x => pr(x).status == PrOpen))
@@ -850,7 +854,7 @@ module process {
   val inReviewHasPr = ISSUES.forall(i => iss(i).linear == InReview implies watchesOf(i).exists(x => pr(x).status != NoPr))
   val inReviewNoQueuedDev = ISSUES.forall(i => iss(i).linear == InReview implies
     activeOfIssue(w, i).forall(r => not(at(r).kind == Implementation and at(r).status == Queued)))
-  val noDevClaimInReview = w.devClaimsInReview == Set()
+  val noDevTurnInReview = w.devTurnsInReview == Set()
 
   // At most one active run for an issue, and in a watch (oneActivePerWatch of the base).
   val oneActivePerIssue = ISSUES.forall(i => activeOfIssue(w, i).size() <= 1)
@@ -916,7 +920,6 @@ module process {
     baseRules(w),
     noScopingOrDevOnClosed,
     inReviewHasPr,
-    noDevClaimInReview,
     oneActivePerIssue,
     answerReaches,
     mergeAfterHandoff,
@@ -1097,7 +1100,7 @@ module process {
     scoped
       .then(claim(1, 6)).then(record(1, 6, false)).then(commit(6)).then(openPr(6)).then(endTurn(1, 6, Done, false))
       .then(decideExtraction(ByUser, 1, FixAction)).then(resume(1, 6, true))
-      .expect(and { inv, iss(1).linear == InReview, at(6).status == Running, not(inReviewNoDevRun) })
+      .expect(and { inv, iss(1).linear == InReview, at(6).status == Running, not(inReviewNoDevRun), not(noDevTurnInReview) })
       .then(agentFixed(1, 6)).then(openPr(6)).then(endTurn(1, 6, Done, false))
       .expect(and { inv, inReviewNoDevRun, ext(1).status == Fixed })
 
@@ -1140,7 +1143,7 @@ module process {
       .then(startRun(2, 7, Implementation))
       .expect(and { inv, not(inReviewNoQueuedDev) })
       .then(claim(1, 7))
-      .expect(and { inv, at(7).status == Failed, not(at(7).inTurn), noDevClaimInReview })
+      .expect(and { inv, at(7).status == Failed, not(at(7).inTurn), noDevTurnInReview })
 
   // The send of the replies of an answer run pushes a new head after the round of the handoff. The runner does not
   // merge it.

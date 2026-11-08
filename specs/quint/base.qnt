@@ -270,8 +270,8 @@ module base {
     // process.qnt also as the PR of a handoff, merge or answer run was not open.
     refusedOnClosed: Set[int],
     // --- The composition (process.qnt) ---
-    // The dev runs whose claim started a turn while Linear had their issue In Review.
-    devClaimsInReview: Set[int],
+    // The dev runs that started a turn (a claim or a resume) while Linear had their issue In Review.
+    devTurnsInReview: Set[int],
   }
 
   pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false, turnBy: 0, updatedAt: 0, baseSha: 0, forPr: 0,
@@ -326,7 +326,7 @@ module base {
     startsOnClosed: Set(),
     refusedOnClosed: Set(),
     // --- The composition (process.qnt) ---
-    devClaimsInReview: Set(),
+    devTurnsInReview: Set(),
   }
 
   // --- Segment 4 (implementation) ---
