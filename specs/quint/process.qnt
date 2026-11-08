@@ -881,7 +881,9 @@ module process {
   val answerGivenOnce = w.wakeups.forall(k => k.reason == QuestionAnswered implies k.given <= 1)
 
   // A merge by the overseer comes only after a handoff run of the PR ended done. A person can merge on GitHub at any
-  // time. Gap: the merge check of the runner reads the round, not the run. A handoff run that closes its round and
+  // time. mergeAfterHandoff is an assumption, not a result: it restates a check of canMerge for ByOverseer, so it
+  // cannot fail. The api stores "user" for the overseer and for a person, so only the prompt of the overseer keeps
+  // to it. Gap: the merge check of the runner reads the round, not the run. A handoff run that closes its round and
   // then fails gives a merge with no done handoff run (runnerMergesAfterFailedHandoffTest).
   val mergeAfterHandoff = ISSUE_WATCHES.forall(x => (pr(x).status == PrMerged and pr(x).mergedBy == ByOverseer) implies pr(x).mergedAfterHandoff)
   val runnerMergesAfterHandoff = ISSUE_WATCHES.forall(x => (pr(x).status == PrMerged and pr(x).mergedBy == ByRunner) implies pr(x).mergedAfterHandoff)
@@ -893,7 +895,9 @@ module process {
   val overseerMergesReviewedHead = ISSUE_WATCHES.forall(x => (pr(x).status == PrMerged and pr(x).mergedBy == ByOverseer) implies pr(x).mergedAtRound)
 
   // The overseer never decides an item that needs a person: a question that needs a person, a deferred extraction,
-  // and a sighting against the hint.
+  // and a sighting against the hint. This rule is an assumption, not a result: it restates the checks of canAnswer,
+  // canDecideExtraction, canDeferExtraction and canDecideSighting, so it cannot fail. The api stores "user" for the
+  // overseer and for a person, so only the prompt of the overseer keeps to it.
   val overseerLeavesPersonItems = and {
     QUESTIONS.forall(q => w.questions.get(q).answeredBy == ByOverseer implies not(w.questions.get(q).needsUser)),
     EXTRACTIONS.forall(e => ext(e).deferred implies ext(e).decidedBy != DecidedByOverseer),
