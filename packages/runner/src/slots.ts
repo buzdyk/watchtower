@@ -1,5 +1,5 @@
 // The slots of maxRuns: the claimed runs and the resume turns, with the controller of each run for its stop by
-// the user. The claim and the poll take and free the slots through these functions.
+// the user.
 export function createSlots({
   maxRuns,
   wake,

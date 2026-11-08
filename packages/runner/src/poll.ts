@@ -154,9 +154,9 @@ export function createPoll({
     }
   }
 
-  // Resumes the run of the wakeup with its Agent SDK session ID. A done or failed run runs again: the
-  // same run, not a new one. The resume has its own controller of the run (runStops): a stop of the run by the user
-  // ends the setup of the turn and the turn, and the resume then writes no status.
+  // Resumes the run of the wakeup with its Agent SDK session ID. A done or failed run runs again: the same run, not
+  // a new one. The resume has its own controller of the run (slots.runStop): a stop of the run by the user ends the
+  // setup of the turn and the turn, and the resume then writes no status.
   async function resume(wakeup: Wakeup): Promise<Outcome> {
     const runStop = slots.runStop(wakeup.runId);
     try {
@@ -622,7 +622,7 @@ export function createPoll({
       if (stopped()) return;
       // No free slot, or an earlier wakeup waits for one: the wakeup stays pending, and a later poll tries it again.
       // The order of the wakeups thus holds, and a restart wakeup goes first. The poll runs before the claim, and
-      // slotWaiting stops the claim, so the resumes take the free slots first.
+      // slots.wait() stops the claim, so the resumes take the free slots first.
       if (waiting || !slots.free()) {
         waiting = true;
         slots.wait();

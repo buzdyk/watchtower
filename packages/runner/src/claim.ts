@@ -517,7 +517,7 @@ export function createClaim({
 
   return {
     claim,
-    // Reads the pause of the pending wakeups. Each poll calls it with the wakeups that it read.
+    // Reads the pause of the pending wakeups.
     readPause: (pending: Wakeup[]) => {
       storedPause = pauseOf(pending);
     },

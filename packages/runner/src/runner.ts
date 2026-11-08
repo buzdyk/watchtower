@@ -111,7 +111,7 @@ export type RunnerDeps = {
   // The least time between two passes of the report of the stacks. The first tick reports.
   stackReportMs?: number;
   // The wait after a claim stops on a run with no readable ID, before the runner claims again. Each stop in
-  // a row doubles the wait, up to CLAIM_RETRY_MAX_MS.
+  // a row doubles the wait, up to CLAIM_RETRY_MAX_MS (claim.ts).
   claimRetryMs?: number;
   // The least time between two checks for open PRs that are behind origin/<prBase>, between two checks
   // for merged PRs, and between two merge checks.
@@ -330,8 +330,6 @@ export function createRunner({
     halt: (runId) => polling.halt(runId),
     log,
   });
-  // The claim, the hold check of the queue, the setup of a claimed run, the claim stop, the usage limit and the
-  // unreadable runs. The setup starts the turn through startRun.
   const claiming = createClaim({
     client,
     linear,
