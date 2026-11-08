@@ -36,6 +36,7 @@ function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2 } = {}) {
   const slots = createSlots({ maxRuns, wake: () => {} });
   const startRun = vi.fn(async () => "done" as const);
   const lines: string[] = [];
+  const clock = { now: T0 };
   const claim = createClaim({
     client: client as unknown as Client,
     linear: fakeLinear() as unknown as LinearPort,
@@ -57,10 +58,10 @@ function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2 } = {}) {
     noteAtInit: () => async () => {},
     beat: () => () => {},
     startRun,
-    now: () => T0,
+    now: () => clock.now,
     log: (line) => lines.push(line),
   });
-  return { claim, client, slots, startRun, lines };
+  return { claim, client, slots, startRun, lines, clock };
 }
 
 describe("createClaim", () => {
@@ -116,11 +117,19 @@ describe("createClaim", () => {
   });
 
   it("stops the claims on a claimed run with no readable ID until the retry", async () => {
-    const { claim, client } = claimOf({ claims: [unreadableRun(null), run()] });
+    const claimed = run();
+    const { claim, client, slots, clock } = claimOf({ claims: [unreadableRun(null), claimed] });
     await claim.claim();
     await claim.claim();
     expect(client.runs.claim).toHaveBeenCalledOnce();
     expect(client.runner.report).toHaveBeenLastCalledWith(expect.objectContaining({ claimStop: expect.objectContaining({ retryAt: iso(T0 + 60_000) }) }));
+    clock.now = T0 + 60_000;
+    await claim.claim();
+    expect(client.runs.claim).toHaveBeenCalledTimes(3);
+    expect(slots.claimed(claimed.id)).toBe(true);
+    expect(client.runner.report).toHaveBeenLastCalledWith({ claimStop: null, usageLimit: null });
+    await Promise.all(slots.claimTasks());
+    await settled();
   });
 
   it("logs an unreadable run once", () => {
