@@ -58,7 +58,7 @@ export function createPrFlow({
   client: Client;
   github: GitHubPort;
   linear: LinearPort;
-  // The primary checkout: git and gh of the checks run there.
+  // The primary checkout: git and gh of the merge queue, the merged check and the merge check run there.
   root: string;
   // The merge queue fetches origin in the queue of the fetches.
   queue: FetchQueue;
@@ -414,12 +414,10 @@ export function createPrFlow({
     return { landed: false, line: `the chain of base PRs has more than ${MAX_BASE_LEVELS} levels` };
   }
 
-  // The merged PR of the branch that carries the code of the child to the next base, from the PRs of the branch,
-  // the newest first. A branch can have more than one PR. For a merged child: the first PR that merged at or after
-  // the child, so the earliest PR with its code. For an open child: the newest merged PR, and only when no PR of
-  // the branch is open. An open PR can carry new commits of the branch that the child builds on, and a retarget
-  // would then show them in the diff of the child. Else a line for the log, or null while the code of the child
-  // can still land through an open PR.
+  // The merged PR of the branch that carries the code of the child to the next base. prs: the PRs of the branch,
+  // newest first. A merged child: the earliest PR that merged at or after the child. An open child: the newest
+  // merged PR, only when no PR of the branch is open: an open PR can carry new commits that a retarget would show
+  // in the diff of the child. Else a line for the log, or null while the code of the child can still land.
   function carrier(
     branch: string,
     child: { url: string; mergedAt: string } | null,
