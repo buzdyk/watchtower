@@ -819,17 +819,25 @@ module process {
     { nondet watch = WATCHES.oneOf() any { sendMessage(watch), markDone(watch), reopen(watch) } },
   }
 
-  // The way of an issue from the claim to the merge by the runner, with the choices that go on: the same actions as
-  // in progress.
+  // The way of an issue from a new issue in Todo to the merge by the runner: the same actions as in progress, with
+  // only the choices that go on. The claim takes a queued run, and the other actions of a run take a run in a turn.
   action way = any {
-    { nondet p = PROCS.oneOf() nondet r = RUNS.oneOf() any { claim(p, r), endTurn(p, r, Done, false) } },
-    { nondet r = RUNS.oneOf() any { commit(r), openPr(r), openReview(r), closeReview(r) } },
+    { nondet i = ISSUES.oneOf() any { createIssue(i, Todo), sync(i) } },
+    { nondet i = ISSUES.oneOf() nondet watch = ISSUE_WATCHES.oneOf() nondet r = runsOf(watch).oneOf() decideSighting(ByUser, i, Dev, watch, r) },
+    { nondet p = PROCS.filter(p => works(p)).oneOf() nondet r = RUNS.filter(r => at(r).status == Queued and mine(p, r)).oneOf() claim(p, r) },
+    { nondet r = RUNS.filter(r => at(r).inTurn).oneOf()
+      any { commit(r), openPr(r), openReview(r), closeReview(r), endTurn(at(r).turnBy, r, Done, false) } },
     { nondet watch = ISSUE_WATCHES.oneOf() nondet r = runsOf(watch).oneOf() any { queueHandoff(watch, r), mergePr(ByRunner, watch) } },
   }
 
-  // progress has three times the weight of noise, and way two times, so that the random traces reach the handoff and
-  // the merge.
-  action step = any { progress, progress, progress, way, way, noise }
+  // way has four times the weight of progress, and progress three times the weight of noise. With less weight on
+  // way, a merge by the runner comes in about one of 1500 traces of 100 steps, and runnerMergesReviewedHead has
+  // almost no check. With this weight, it comes in about one of 150 traces.
+  action step = any {
+    progress, progress, progress,
+    way, way, way, way, way, way, way, way, way, way, way, way,
+    noise,
+  }
 
   // --- Rules that must always hold ----------------------------------------------------------------
 
