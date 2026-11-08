@@ -16,7 +16,8 @@ export type HandoffToolContext = {
   prUrl: string;
   linear: LinearPort;
   github: GitHubPort;
-  // The values of the runner secrets, by name. upload_proof sends no file that contains one.
+  // The values of the runner secrets, by name. upload_proof sends no file that contains one. A context without them
+  // gets no upload_proof.
   secrets?: Record<string, string>;
 };
 
@@ -78,7 +79,7 @@ export function proofData(path: string, real: string, secrets: Record<string, st
 }
 
 export function createHandoffTools(ctx: HandoffToolContext, run: Run): SdkMcpToolDefinition<any>[] {
-  const { issue, branch, worktree, prUrl, linear, github, secrets = {} } = ctx;
+  const { issue, branch, worktree, prUrl, linear, github, secrets } = ctx;
   return [
     tool(
       PUSH_BRANCH,
@@ -102,23 +103,33 @@ export function createHandoffTools(ctx: HandoffToolContext, run: Run): SdkMcpToo
           return { prUrl, body: body !== undefined ? "set" : "unchanged", ready: Boolean(ready) };
         }),
     ),
-    tool(
-      UPLOAD_PROOF,
-      `Upload a file of the worktree as an attachment on ${issue}. Returns the asset URL of the file, for the proof document.`,
-      { path: z.string().min(1), title: z.string().min(1).optional() },
-      ({ path, title }) =>
-        run(async () => {
-          const real = fileInWorktree(worktree, path);
-          const data = proofData(path, real, secrets);
-          const url = await linear.uploadAttachment({
-            issue,
-            filename: basename(real),
-            contentType: contentType(real),
-            data,
-            title: title ?? basename(real),
-          });
-          return { url };
-        }),
-    ),
+    ...(secrets ? [uploadProofTool({ issue, worktree, linear, secrets }, run)] : []),
   ];
+}
+
+// upload_proof: a file of the worktree goes to the issue of the run (ADR 0009, ADR 0028).
+export function uploadProofTool(
+  { issue, worktree, linear, secrets }: Pick<HandoffToolContext, "issue" | "worktree" | "linear"> & { secrets: Record<string, string> },
+  run: Run,
+): SdkMcpToolDefinition<any> {
+  return tool(
+    UPLOAD_PROOF,
+    `Upload a file of the worktree as an attachment on ${issue}. Returns the asset URL of the file, for a document of the issue. ` +
+      "Delete the file after the upload, or write it to a path that git ignores: a proof file goes into no commit. " +
+      "A run that ends without a PR fails when the worktree has a file that git does not ignore.",
+    { path: z.string().min(1), title: z.string().min(1).optional() },
+    ({ path, title }) =>
+      run(async () => {
+        const real = fileInWorktree(worktree, path);
+        const data = proofData(path, real, secrets);
+        const url = await linear.uploadAttachment({
+          issue,
+          filename: basename(real),
+          contentType: contentType(real),
+          data,
+          title: title ?? basename(real),
+        });
+        return { url };
+      }),
+  );
 }
