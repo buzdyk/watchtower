@@ -335,7 +335,7 @@ describe("a usage limit", () => {
     fake.runs.list.mockResolvedValue([run({ id: "run1", lastHeartbeatAt: iso(T0) })]);
     await runner.poll();
     expect(store.pending).toEqual([expect.objectContaining({ reason: "runner-restarted", dueAt: null })]);
-    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", { status: "running", error: null });
+    expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running" }));
     store.clock.now = RESET;
     fake.runs.list.mockResolvedValue([]);
     await runner.poll();
