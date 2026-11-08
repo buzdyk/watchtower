@@ -287,7 +287,7 @@ export function createRunner({
   // The acks of the delivered wakeups, and the notes of the runner in the messages of a watch.
   const acks = createAcks({ client, log });
   const notes = createNotes({ client, log });
-  // The worktree of a run: made through the queue of the fetches, and made again when the sweep removed it.
+  // The worktree of a run.
   const { liveWorktree, ensureWorktree } = createRunWorktree({ client, worktrees, stacks, fetchOrigin, env, log });
   // The agent turn of a run, with the controllers of the turns.
   const agentTurn = createAgentTurn({

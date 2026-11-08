@@ -98,7 +98,7 @@ const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
 // An answer run has the tools of a handoff run, and only the skills of /answer-pr (ADR 0025).
 const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
-// A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list is a second guard on the tools list.
+// A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list is a second check on the tools list.
 const CHAT_TOOLS = BASE_TOOLS;
 // A chat reads the web only through search_web (ADR 0030).
 const CHAT_DISALLOWED = ["Agent", "Bash", "Edit", "Write", "NotebookEdit", "WebSearch", "WebFetch"];
@@ -385,7 +385,7 @@ export function createAgentTurn({
             ...(r.kind === "handoff" ? { skills: HANDOFF_SKILLS } : {}),
             ...(r.kind === "answer" ? { skills: ANSWER_SKILLS } : {}),
             // A scoping agent reads the repo and writes only to Watch Tower. A check run too, and the disallow list is a
-            // second guard, as in a chat.
+            // second check, as in a chat.
             ...(scoping ? { tools: BASE_TOOLS } : {}),
             ...(checkRun ? { tools: BASE_TOOLS, disallowedTools: CHAT_DISALLOWED } : {}),
             systemPrompt: {

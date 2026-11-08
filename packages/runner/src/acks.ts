@@ -8,7 +8,7 @@ import type { Client, Wakeup } from "@watchtower/contract";
 export const STOP_ACK_TIMEOUT_MS = 5_000;
 
 // The acks of the delivered wakeups: the wakeups whose turn started, and whose ack failed. This module is the one
-// owner of delivered. The poll and the resume change it only through its functions.
+// owner of delivered. The other modules change it only through its functions.
 export function createAcks({ client, log }: { client: Client; log: (message: string) => void }) {
   // The wakeups whose turn started, and whose ack failed, by ID. The prompt of the turn has them, so a poll before a stop
   // acks them and starts no turn. stop() acks them before the exit, so that the next runner gives no turn to them.
