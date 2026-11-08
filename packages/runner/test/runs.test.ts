@@ -478,7 +478,7 @@ describe("claim", () => {
       maxRuns: number,
       queue: Run[] = [],
       log?: (message: string) => void,
-      serve: { pollMs?: number; changes?: ChangeStream } = {},
+      serve: { pollMs?: number; changes?: ChangeStream; now?: () => number } = {},
     ) {
       const gates = new Map<string, () => void>();
       const s = setup({
@@ -576,6 +576,23 @@ describe("claim", () => {
       await end("sdk-run1");
       await vi.waitFor(() => expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2"]), { timeout: 1_000 });
       await end("sdk-run2");
+      stop.abort();
+      await serving;
+      await runner.idle();
+    });
+
+    it("serve starts no tick when a turn frees its slot and no wakeup waits for a slot", async () => {
+      const { fake, runner, gates, pending, end } = interrupted(2, [], undefined, { pollMs: 30_000 });
+      fake.wakeups.pending.mockResolvedValue(pending.slice(0, 1));
+      const stop = new AbortController();
+      const serving = runner.serve(stop.signal);
+      await vi.waitFor(() => expect(gates.has("sdk-run1")).toBe(true));
+      fake.wakeups.pending.mockResolvedValue([]);
+      const reads = fake.wakeups.pending.mock.calls.length;
+      await end("sdk-run1");
+      await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "waiting" })));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(fake.wakeups.pending.mock.calls.length).toBe(reads);
       stop.abort();
       await serving;
       await runner.idle();
@@ -681,6 +698,96 @@ describe("claim", () => {
       fake.wakeups.pending.mockResolvedValue([]);
       await end("sdk-run2");
       await runner.idle();
+    });
+
+    it("serve does not poll again at once when a resume throws", async () => {
+      const { fake, runner } = interrupted(1, [], undefined, { pollMs: 30_000 });
+      // The message of the chat reply does not exist, so the resume throws. Each read of the wakeups waits for a
+      // timer, so that a loop of ticks does not stop the timers of the test.
+      const reply = wakeup({ id: "w1", runId: "run1", reason: "chat-reply", refId: "m404" });
+      fake.wakeups.pending.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        return [reply];
+      });
+      const stop = new AbortController();
+      const serving = runner.serve(stop.signal);
+      await vi.waitFor(() => expect(fake.wakeups.pending).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(fake.wakeups.pending.mock.calls.length).toBeLessThanOrEqual(2);
+      stop.abort();
+      await serving;
+      await runner.idle();
+    });
+
+    it("serve gives the slot to the next wakeup and to the claim when the resume of the first wakeup starts no turn", async () => {
+      const s = interrupted(1, [run({ id: "r9", issue: "WT-9" })], undefined, { pollMs: 100 });
+      const { fake, runner, calls, pending, end } = s;
+      // The runner cannot read run1, so each resume of its restart wakeup ends with no turn.
+      const get = fake.runs.get.getMockImplementation()!;
+      fake.runs.get.mockImplementation(async (id) => {
+        if (id !== "run1") return get(id);
+        const raw = { ...run({ id: "run1" }), kind: "deploy" };
+        throw new UnreadableRunError("run1", raw, Run.safeParse(raw).error!);
+      });
+      // Each read of the wakeups waits for a timer, so that a loop of ticks does not stop the timers of the test.
+      let listed = pending.slice(0, 2);
+      fake.wakeups.pending.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        return listed;
+      });
+      const stop = new AbortController();
+      const serving = runner.serve(stop.signal);
+      await vi.waitFor(() => expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run2"]), { timeout: 2_000 });
+      listed = pending.slice(0, 1);
+      await end("sdk-run2");
+      await vi.waitFor(() => expect(calls.map((c) => c.options.resume ?? "claimed")).toEqual(["sdk-run2", "claimed"]), { timeout: 2_000 });
+      await end("claimed");
+      stop.abort();
+      await serving;
+      await runner.idle();
+    });
+
+    // The next poll of serve comes pollMs after the end of the work of a tick. The resume can end before that end,
+    // so the next poll can come pollMs or more after the end of the resume.
+    it("skips a wakeup whose resume started no turn in the next poll, also when it comes pollMs later", async () => {
+      let clock = 0;
+      const { fake, runner, calls, pending, end } = interrupted(1, [], undefined, { pollMs: 1_000, now: () => clock });
+      const get = fake.runs.get.getMockImplementation()!;
+      fake.runs.get.mockImplementation(async (id) => {
+        if (id !== "run1") return get(id);
+        const raw = { ...run({ id: "run1" }), kind: "deploy" };
+        throw new UnreadableRunError("run1", raw, Run.safeParse(raw).error!);
+      });
+      fake.wakeups.pending.mockResolvedValue(pending.slice(0, 2));
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toHaveLength(0);
+      clock += 1_000;
+      await runner.poll();
+      await vi.waitFor(() => expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run2"]));
+      fake.wakeups.pending.mockResolvedValue([]);
+      await end("sdk-run2");
+      await runner.idle();
+    });
+
+    it("skips a wakeup whose resume started no turn in each poll less than pollMs after the end", async () => {
+      let clock = 0;
+      const { fake, runner, pending } = interrupted(1, [], undefined, { pollMs: 1_000, now: () => clock });
+      fake.runs.get.mockImplementation(async () => {
+        const raw = { ...run({ id: "run1" }), kind: "deploy" };
+        throw new UnreadableRunError("run1", raw, Run.safeParse(raw).error!);
+      });
+      fake.wakeups.pending.mockResolvedValue(pending.slice(0, 1));
+      for (const at of [0, 0, 999]) {
+        clock = at;
+        await runner.poll();
+        await runner.idle();
+      }
+      expect(fake.runs.get).toHaveBeenCalledTimes(1);
+      clock = 1_000;
+      await runner.poll();
+      await runner.idle();
+      expect(fake.runs.get).toHaveBeenCalledTimes(2);
     });
 
     it("stops the claim loop at claimed runs + resume turns", async () => {
@@ -7569,7 +7676,7 @@ describe("serve on the changes of the store", () => {
 
   // An answer wakeup whose run is done while another run of the watch waits: no run beats, and only a change
   // of the runs can end the block.
-  function blockedServing() {
+  function blockedServing(pollMs = 5) {
     const { fake, client } = fakeClient();
     const stream = fakeChanges();
     const calls: string[] = [];
@@ -7584,7 +7691,7 @@ describe("serve on the changes of the store", () => {
       linear: fakeLinear(),
       github: fakeGitHub(),
       worktrees: fakeWorktrees(),
-      pollMs: 5,
+      pollMs,
       changes: stream.changes,
       log: () => {},
     });
@@ -7622,6 +7729,20 @@ describe("serve on the changes of the store", () => {
 
   // The run that blocks the wakeup is a running run of another watch on the same issue. Each heartbeat of that run
   // is a change of the runs, but the poll reads it as running, so the wakeup makes no call.
+  // A resume that started no turn skips its wakeup for pollMs. A blocked wakeup with a count of the stream does not
+  // wait for that time: the change of the runs can end the block.
+  it("tries a blocked wakeup again at once on a change of the runs, also with a long pollMs", async () => {
+    const { fake, stream, calls, start, end } = blockedServing(60 * 60_000);
+    fake.runs.update.mockRejectedValueOnce(conflict());
+    const done = start();
+    await stream.open;
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledTimes(1));
+    stream.send({ kind: "change", topic: "runs" });
+    await vi.waitFor(() => expect(calls).toEqual(["turn"]));
+    await end(done);
+  });
+
   it("skips a blocked wakeup with no call while a running run of another watch has the same issue", async () => {
     const { fake, stream, start, end } = blockedServing();
     const other = run({ id: "run9", watchId: "w9", issue: "WT-12", lastHeartbeatAt: new Date().toISOString() });
