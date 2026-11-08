@@ -847,9 +847,12 @@ describe("publish of a draft", () => {
     const publishWakeup = state.pending[0]!;
     state.pending = [wakeup({ id: "w0", reason: "chat-reply", refId: "m1" })];
     await runner.poll();
+    // The resume read the issue before the change to running (WT-674). The publish reads it too.
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalled());
+    const reads = linear.getIssue.mock.calls.length;
     state.pending = [publishWakeup];
     await runner.poll();
-    expect(linear.getIssue).not.toHaveBeenCalled();
+    expect(linear.getIssue).toHaveBeenCalledTimes(reads);
     release();
     await runner.idle();
     await runner.poll();

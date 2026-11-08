@@ -1265,6 +1265,35 @@ export function createRunner({
       for (const w of wakeups) await client.wakeups.ack(w.id);
       return "failed";
     }
+    // The claim reads the live issue only for the first turn. A wakeup can come after a close of the issue in
+    // Linear, so a scoping run on an issue and a dev run read it again before each turn (WT-674). Answer, merge,
+    // check and chat runs do not need an open issue.
+    if (r.issue !== null && (r.kind === "scoping" || r.kind === "implementation")) {
+      let issue: Awaited<ReturnType<typeof linear.getIssue>>;
+      try {
+        issue = await linear.getIssue(r.issue);
+      } catch (err) {
+        // No turn and no ack: a later poll tries the wakeup again.
+        log(`resume ${r.id}: read ${r.issue} in Linear: ${message(err)}. A later poll tries ${wakeup.reason} ${wakeup.refId} again.`);
+        return "waiting";
+      }
+      if (isClosed(issue)) {
+        const status = issue.status || "closed";
+        readBefore.delete(wakeups[0]!.id);
+        for (const w of wakeups) blocked.delete(w.id);
+        // The run keeps its status and its error. The agent does not read the message, and the note tells the user.
+        if (wakeup.reason === "chat-reply") {
+          await client.wakeups.ack(wakeup.id);
+          await postNote(r.id, `Your message did not reach the agent: ${issue.key} is ${status} in Linear.`);
+          return "failed";
+        }
+        // The update comes before the acks, as for a run with no session.
+        const error = `${issue.key} is ${status}. A ${r.kind === "scoping" ? "scoping" : "dev"} run needs an open issue.`;
+        await client.runs.update(r.id, { status: "failed", error });
+        for (const w of wakeups) await client.wakeups.ack(w.id);
+        return "failed";
+      }
+    }
     // A chat message to a run that waits for an answer: after the turn, the run waits for the answer
     // again. A waiting run can have an answer whose wakeup is not done yet. An interrupted run can have an
     // open question: the runner can stop after the status update and before the ack.

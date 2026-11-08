@@ -23,6 +23,7 @@ import {
   fakeWorktrees,
   fakeQuery,
   init,
+  issue,
   message,
   question,
   result,
@@ -2052,6 +2053,108 @@ describe("wakeups", () => {
 
 });
 
+// A resume reads the live issue of a scoping run on an issue and of a dev run before the change to running (WT-674).
+describe("a resume on a closed issue", () => {
+  const CUT_REASONS = new Set(["runner-restarted", "usage-limit"]);
+  const kinds = [
+    { kind: "scoping" as const, name: "scoping", over: {} },
+    { kind: "implementation" as const, name: "dev", over: { branch: "greg/wt-12-store-the-runs", worktree: "/wt/WT-12" } },
+  ];
+  const answerReasons = ["question-answered", "review-answered", "review-disputed", "runner-restarted", "usage-limit"] as const;
+  const refOf = (reason: string) => (reason === "chat-reply" ? "m1" : reason === "question-answered" ? "q1" : "run1");
+
+  function resumeSetup(kind: (typeof kinds)[number], reason: string, status: string) {
+    const s = setup(async function* () {
+      yield init("sdk-1");
+      yield result();
+    });
+    // The draft of the scoping run is open, so a turn would call autoPublish().
+    s.fake.drafts.get.mockResolvedValue(draft({ completedAt: null }));
+    s.linear.getIssue.mockResolvedValue(issue({ status }));
+    const runStatus = CUT_REASONS.has(reason) ? "interrupted" : "done";
+    s.fake.runs.get.mockResolvedValue(stored({ kind: kind.kind, status: runStatus, error: "boom", ...kind.over }));
+    s.fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    s.fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: reason as never, refId: refOf(reason) })]);
+    return s;
+  }
+
+  describe.each(kinds)("a $name run", (kind) => {
+    it.each(["chat-reply", ...answerReasons])("starts the turn of a %s wakeup on an open issue", async (reason) => {
+      const { fake, runner, calls, linear } = resumeSetup(kind, reason, "In Progress");
+      await runner.poll();
+      await runner.idle();
+      expect(linear.getIssue).toHaveBeenCalledWith("WT-12");
+      expect(calls).toHaveLength(1);
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running", wakeupId: "w1" }));
+      expect(fake.wakeups.ack).toHaveBeenCalledWith("w1");
+    });
+
+    it.each(["Done", "Canceled"])("gives no turn to a chat-reply wakeup on a %s issue, keeps the run, acks and notes", async (status) => {
+      const { fake, runner, calls } = resumeSetup(kind, "chat-reply", status);
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toHaveLength(0);
+      expect(fake.runs.update).not.toHaveBeenCalled();
+      expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
+      expect(fake.runs.addMessage).toHaveBeenCalledWith(
+        "run1",
+        { text: `Your message did not reach the agent: WT-12 is ${status} in Linear.` },
+        { timeoutMs: POST_TIMEOUT_MS },
+      );
+      expect(fake.drafts.complete).not.toHaveBeenCalled();
+    });
+
+    it.each(answerReasons.flatMap((reason) => ["Done", "Canceled"].map((status) => [reason, status] as const)))(
+      "gives no turn to a %s wakeup on a %s issue, fails the run, then acks",
+      async (reason, status) => {
+        const { fake, runner, calls } = resumeSetup(kind, reason, status);
+        await runner.poll();
+        await runner.idle();
+        expect(calls).toHaveLength(0);
+        expect(fake.runs.update.mock.calls).toEqual([
+          ["run1", { status: "failed", error: `WT-12 is ${status}. A ${kind.name} run needs an open issue.` }],
+        ]);
+        expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
+        expect(fake.runs.update.mock.invocationCallOrder[0]!).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
+        expect(fake.runs.addMessage).not.toHaveBeenCalled();
+        expect(fake.drafts.complete).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["chat-reply", ...answerReasons])("keeps a %s wakeup with no turn and no ack when the read of Linear fails", async (reason) => {
+      const { fake, runner, calls, linear, logs } = resumeSetup(kind, reason, "Done");
+      linear.getIssue.mockRejectedValue(new Error("Linear is down"));
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toHaveLength(0);
+      expect(fake.runs.update).not.toHaveBeenCalled();
+      expect(fake.wakeups.ack).not.toHaveBeenCalled();
+      expect(logs).toContainEqual(expect.stringContaining("resume run1: read WT-12 in Linear: Linear is down."));
+      // A later poll tries the wakeup again, and Linear answers.
+      linear.getIssue.mockResolvedValue(issue({ status: "In Progress" }));
+      fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: reason as never, refId: refOf(reason) })]);
+      await runner.poll();
+      await runner.idle();
+      expect(calls).toHaveLength(1);
+    });
+  });
+
+  it.each(["answer", "merge", "check", "chat"] as const)("does not read the issue for a %s run", async (kind) => {
+    const { fake, runner, linear } = setup(async function* () {
+      yield init("sdk-1");
+      yield result();
+    });
+    linear.getIssue.mockResolvedValue(issue({ status: "Done" }));
+    fake.runs.get.mockResolvedValue(stored({ kind, status: "done" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running" }));
+    expect(linear.getIssue).not.toHaveBeenCalled();
+  });
+});
+
 // The query of a script that waits until stop() aborts it.
 const untilAborted = (options: { abortController?: AbortController }) =>
   new Promise((_, reject) =>
@@ -3558,15 +3661,18 @@ describe("restarts", () => {
         const read = deferred();
         const linearA = fakeLinear();
         const get = linearA.getIssue.getMockImplementation()!;
+        // The first read is the check of the issue before the change to running (WT-674). The second is the read of
+        // the changed issues.
+        let reads = 0;
         linearA.getIssue.mockImplementation(async (key) => {
-          await read.promise;
+          if (++reads > 1) await read.promise;
           return get(key);
         });
         const a = runner(client, script, { linear: linearA, heartbeatMs: 1_000 });
         const b = runner(client, script, { heartbeatMs: 1_000 });
 
         await a.runner.poll();
-        await vi.waitFor(() => expect(linearA.getIssue).toHaveBeenCalled());
+        await vi.waitFor(() => expect(linearA.getIssue).toHaveBeenCalledTimes(2));
         // Longer than three missed heartbeats.
         await vi.advanceTimersByTimeAsync(10_000);
         await b.runner.poll();
