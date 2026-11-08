@@ -651,7 +651,11 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       const found = (await request<IssueIdData>(ISSUE_ID_QUERY, { key }, `get ${key}`))?.issue;
       if (!found) throw new Error(`Linear sent no issue ${key}.`);
       const input = { issueId: found.id, body };
-      const res = await request<CommentCreateData>(COMMENT_CREATE_MUTATION, { input }, `add the comment to ${key}`);
+      // After a timeout or a failed connection, Linear can have the comment. A second call then adds it again.
+      const res = await request<CommentCreateData>(COMMENT_CREATE_MUTATION, { input }, `add the comment to ${key}`).catch((err) => {
+        if (err instanceof LinearLastingError) throw err;
+        throw new Error(`${err.message} Linear may have added the comment: read the comments of ${key} before you add it again.`);
+      });
       if (!res?.commentCreate.success) throw new Error(`Linear did not add the comment to ${key}.`);
     },
 

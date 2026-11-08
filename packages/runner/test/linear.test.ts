@@ -710,9 +710,24 @@ describe("comment", () => {
           : new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason))),
       ),
     );
-    await expect(createLinear("lin_api_test", { timeout: 10 }).comment("WT-7", "Done.")).rejects.toThrow(
-      /Linear could not add the comment to WT-7: .*(timeout|timed out)/i,
+    const err = await createLinear("lin_api_test", { timeout: 10 })
+      .comment("WT-7", "Done.")
+      .catch((e: unknown) => e);
+    expect(err).not.toBeInstanceOf(LinearLastingError);
+    expect((err as Error).message).toMatch(/Linear could not add the comment to WT-7: .*(timeout|timed out)/i);
+    expect((err as Error).message).toContain(
+      "Linear may have added the comment: read the comments of WT-7 before you add it again.",
     );
+  });
+
+  it("gives a lasting error of the comment as it is", async () => {
+    stubLinear(found, { errors: [{ message: "Bad body", extensions: { type: "invalid input" } }] });
+    const err = await createLinear("lin_api_test")
+      .comment("WT-7", "Done.")
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LinearLastingError);
+    expect((err as Error).message).toContain("Linear could not add the comment to WT-7");
+    expect((err as Error).message).not.toContain("Linear may have added the comment");
   });
 });
 
