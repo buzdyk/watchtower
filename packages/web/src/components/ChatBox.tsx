@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 
-// A box of the chat: a suggestion list, a question or an agent message. The user minimizes it to one line or opens it.
+// A box of the messages of the watch: a suggestion list, a question or an agent message. The user minimizes it to one line or opens it.
 export type BoxState = "min" | "open";
 
 // The ids are global, so the key has no watch id.

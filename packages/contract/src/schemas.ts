@@ -18,7 +18,7 @@ export const INT4_MAX = 2_147_483_647;
 
 // --- Messages ----------------------------------------------------------------
 
-// The messages of a watch: the messages of the user and the text the agent writes in each run of the watch.
+// The messages of a watch: the text of the user and the text of the agent in each run of the watch.
 export const MessageAuthor = z.enum(["agent", "user"]);
 
 // The subagent of an agent message: the session started it with the `Agent` tool.
