@@ -3861,6 +3861,75 @@ describe("merge runs", () => {
     expect(calls).toHaveLength(0);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "A merge run has no branch.", runner: RUNNER_ID }]);
   });
+
+  // The agent has no GitHub token (ADR 0013), so the runner fetches origin before each resume of a merge run (WT-587).
+  it("fetch origin in the worktree before the turn of a resumed merge run, in the queue of the fetches", async () => {
+    const { fake, runner, github, calls, stored } = setup({ queue: [], mergeMain: "always", script: async function* () { yield result(); } });
+    fake.runs.get.mockResolvedValue(stored({ kind: "merge", branch: "greg/wt-12-store-the-runs", worktree: "/repo/.worktrees/wt-12" }));
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+    // The fetch of a merge check holds the queue: the fetch of the resume waits for its end.
+    const pending = deferred();
+    github.fetch.mockImplementationOnce(() => pending.promise);
+    const check = runner.queueMerges();
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w1" })]);
+    await runner.poll();
+    await settled();
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }]]);
+    expect(calls).toHaveLength(0);
+    pending.resolve();
+    await check;
+    await runner.idle();
+    expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
+    // The fetch ends before the turn starts: the ack of the wakeup is at the start of the turn.
+    expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.wakeups.ack.mock.invocationCallOrder[0]!);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.resume).toBe("sdk-1");
+  });
+
+  it("start the turn of a resumed merge run when the fetch of origin fails, and log the error", async () => {
+    const log = vi.fn();
+    const { fake, runner, github, calls, stored } = setup({ log, queue: [], script: async function* () { yield result(); } });
+    fake.runs.get.mockResolvedValue(stored({ kind: "merge", branch: "greg/wt-12-store-the-runs", worktree: "/repo/.worktrees/wt-12" }));
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+    github.fetch.mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(log).toHaveBeenCalledWith(
+      "run run1: git fetch origin failed: git fetch failed: fatal: unable to access. The turn starts on the refs that it has.",
+    );
+  });
+
+  it("not fetch origin for a resumed merge run when the runner stops before the fetch", async () => {
+    const { fake, runner, github, stored } = setup({ queue: [], script: async function* () { yield result(); } });
+    const worktree = "/repo/.worktrees/wt-12";
+    fake.runs.get.mockResolvedValue(stored({ kind: "merge", branch: "greg/wt-12-store-the-runs", worktree }));
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    let stopping: Promise<void> | undefined;
+    fake.runs.update.mockImplementation(async (_id: string, input: unknown) => {
+      const patch = input as Partial<Run>;
+      if (patch.status === "running" && !stopping) stopping = runner.stop();
+      return stored({ kind: "merge", branch: "greg/wt-12-store-the-runs", worktree, ...patch });
+    });
+    await runner.poll();
+    await runner.idle();
+    await stopping;
+    expect(stopping).toBeDefined();
+    expect(github.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["handoff", "answer"] as const)("not fetch origin before the turn of a resumed %s run", async (kind) => {
+    const { fake, runner, github, calls, stored } = setup({ queue: [], script: async function* () { yield result(); } });
+    fake.runs.get.mockResolvedValue(stored({ kind, branch: "greg/wt-12-store-the-runs", worktree: "/repo/.worktrees/wt-12" }));
+    fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(github.fetch).not.toHaveBeenCalled();
+  });
 });
 
 describe("merge runs that the runner queues", () => {
