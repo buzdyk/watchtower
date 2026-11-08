@@ -3052,7 +3052,7 @@ export function createRunner({
   }
 
   // Sets the base of an open stacked PR to the base of its repo (baseOf), after its base PR landed. The merge queue
-  // of queueMerges then applies. The line of a failure, else null: the next check tries again.
+  // of queueMerges then applies to a PR of the target repo. The line of a failure, else null: the next check tries again.
   async function retarget(w: InProgressWatch, prUrl: string, base: string, name: string): Promise<string | null> {
     try {
       await github.retargetPr({ cwd: worktrees.root, url: prUrl, base });
