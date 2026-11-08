@@ -300,7 +300,7 @@ describe("watch messages", () => {
     const second = { ...watch({ id: "w2", issue: "WT-13" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [run({ id: "r2", watchId: "w2", issue: "WT-13", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
     const client = fakeClient({
       getWatch: async (id) => (id === "w1" ? withRuns(started) : second),
-      messages: async (watchId) => (watchId === "w1" ? [message({ text: "Chat of r1." })] : new Promise(() => {})),
+      messages: async (watchId) => (watchId === "w1" ? [message({ text: "A message of r1." })] : new Promise(() => {})),
     });
     function GoToW2() {
       const navigate = useNavigate();
@@ -316,13 +316,13 @@ describe("watch messages", () => {
         </ClientProvider>,
       ).container,
     );
-    expect(await v.findByText("Chat of r1.")).toBeInTheDocument();
+    expect(await v.findByText("A message of r1.")).toBeInTheDocument();
     await user.click(v.getByRole("button", { name: "Go to w2" }));
-    expect(v.queryByText("Chat of r1.")).not.toBeInTheDocument();
+    expect(v.queryByText("A message of r1.")).not.toBeInTheDocument();
     expect(client.watches.get).toHaveBeenCalledWith("w2");
   });
 
-  it("keeps the same log from the empty chat to the first message", async () => {
+  it("keeps the same log from no messages to the first message", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let messages: ReturnType<typeof message>[] = [];
     const { v } = chat(async () => [], { messages: async () => messages });
@@ -476,7 +476,7 @@ describe("watch messages", () => {
     const log = await v.findByRole("log", { name: "Messages" });
     await within(log).findByText("Thanks.");
 
-    // The items of the chat list, not the items of the list in a group.
+    // The items of the list of the messages, not the items of the list in a group.
     const list = within(log).getAllByRole("list")[0]!;
     const items = within(list).getAllByRole("listitem", { hidden: true }).filter((li) => li.parentElement === list);
     const expected = [
@@ -541,7 +541,7 @@ describe("watch messages", () => {
     expect(within(groups[1]!).getByText("Naming 2.")).not.toBeVisible();
   });
 
-  it("sends a message and shows it in the chat", async ({ signal }) => {
+  it("sends a message and shows it in the messages", async ({ signal }) => {
     const user = setupUser(signal);
     const sent = message({ id: "m9", author: "user", runId: null, text: "Use SQLite.", createdAt: "2026-10-20T10:30:00.000Z" });
     const { client, v } = chat(async () => [], { addMessage: async () => sent });
@@ -555,7 +555,7 @@ describe("watch messages", () => {
     await waitFor(() => expect(box).toHaveFocus());
   });
 
-  it("puts the message box above the chat, and a sent message on top of the chat", async ({ signal }) => {
+  it("puts the message box above the messages, and a sent message on top of the messages", async ({ signal }) => {
     const user = setupUser(signal);
     const sent = message({ id: "m9", author: "user", runId: null, text: "Use SQLite.", createdAt: "2026-10-20T10:30:00.000Z" });
     const { v } = chat(async () => [], {
@@ -1896,7 +1896,7 @@ describe("watch draft", () => {
     const { client, v } = drafted({ getDraft: async () => epic, ofIssue: async () => [] });
     await user.click(await v.findByRole("tab", { name: "Draft" }));
     await within(v.getByRole("tabpanel", { name: "Draft" })).findByRole("region", { name: "Parent" });
-    // The lists of the draft. The chat lists its run with no status, and the app lists all open questions.
+    // The lists of the draft. The messages list the questions of the run with no status, and the app lists all open questions.
     const ofDraft = () =>
       client.questions.list.mock.calls
         .map(([params]) => params ?? {})

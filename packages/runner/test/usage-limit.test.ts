@@ -754,7 +754,7 @@ describe("a usage limit", () => {
       expect(first.store.current.status).toBe("waiting");
     });
 
-    it("leaves a done handoff run done after a restart when its PR merged while the run was interrupted, and tells the user in the chat", async () => {
+    it("leaves a done handoff run done after a restart when its PR merged while the run was interrupted, and tells the user in the messages", async () => {
       const handoff = run({ kind: "handoff", status: "done", branch: "greg/wt-12", worktree: "/wt", sdkSessionId: "sdk-1" });
       const first = await cut(handoff, chatReply);
       expect(first.store.current.chatBefore).toEqual({ status: "done", error: null });

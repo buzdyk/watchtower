@@ -68,7 +68,7 @@ type SubagentGroup = { kind: "subagent"; subagent: MessageSubagent; messages: Me
 // without a ticket that its agents recorded. Asks: the actions that its agents left to the user. Searches: the searches
 // of the web of its runs, only on a watch with searches. Activity: the tool calls and the subagents of its runs, newest
 // first. Draft: the spec drafts of the epic of its issue;
-// a watch without an issue has no draft. Actions: the controls of the watch. The key makes a new chat for each watch.
+// a watch without an issue has no draft. Actions: the controls of the watch. The key makes new messages state for each watch.
 export function WatchPage() {
   const watchId = useParams().id ?? "";
   return <WatchChat key={watchId} watchId={watchId} />;
@@ -147,7 +147,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   const [draftFailed, setDraftFailed] = useState(false);
   // The question that the user answered last. Its card gets the focus.
   const [focusId, setFocusId] = useState<string | null>(null);
-  // The minimized or open state of each action box of the chat.
+  // The minimized or open state of each action box of the messages.
   const boxes = useChatBoxes();
   // An answer can make Mark done wait for the run. The watch tells if it does, as after a sent message.
   const answered = (q: Question) => {

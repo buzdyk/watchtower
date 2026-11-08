@@ -447,7 +447,7 @@ export const runDocuments = pgTable(
   (t) => [primaryKey({ columns: [t.runId, t.documentId] }), index("run_documents_watch_idx").on(t.watchId)],
 );
 
-// The chat of a watch: the messages of the user and the text of the agent in each run of the watch.
+// The messages of a watch: the messages of the user and the text of the agent in each run of the watch.
 export const messages = pgTable(
   "messages",
   {
