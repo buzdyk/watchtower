@@ -30,7 +30,7 @@
 //   startRun      POST /watches/:id/runs (startRun, insertRun and requireChatFits in runs.ts): a chat takes
 //                 only chat runs, also after the link. A dev run needs DEV_STATUSES in the store, and a scoping
 //                 run an issue that is not closed in the store (requireOpenIssue).
-//   claim         claim() and work() in packages/runner/src/runner.ts. A dev run reads the live status: not in
+//   claim         claim() and work() in packages/runner/src/claim.ts. A dev run reads the live status: not in
 //                 DEV_STATUSES fails the run, else the runner moves the issue to In Progress. A scoping run
 //                 reads the live issue: closed (isClosed) fails the run, else it opens the draft
 //                 (POST /drafts/:root).

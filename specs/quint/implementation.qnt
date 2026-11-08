@@ -23,13 +23,13 @@
 //   startOther   insertRun of a scoping run on the issue: the same run checks, and no status check.
 //   claim        POST /runs/claim (runs.ts): a queued run with an empty heldBy. The model leaves out the
 //                order of the claim (the oldest first).
-//   begin        work(): the live Linear status must be in DEV_STATUSES, else the run fails. Then order.of with
-//                atClaim (orderOf in packages/runner/src/order.ts, pickOrder): a held run goes back to the
-//                queue with heldBy. Else the run keeps its branch and its base, ensureWorktree makes the
+//   begin        work() (packages/runner/src/claim.ts): the live Linear status must be in DEV_STATUSES, else
+//                the run fails. Then order.of with atClaim (orderOf in packages/runner/src/order.ts, pickOrder):
+//                a held run goes back to the queue with heldBy. Else the run keeps its branch and its base, ensureWorktree makes the
 //                worktree, and the issue goes to In Progress. ok false: an error before the turn fails the run.
-//   holdCheck    holdQueued() with order.check(): the copy of the blockers in the api. A held run stays held
-//                while the last sync is not newer than the hold (updatedAt), or the copy does not have the
-//                issue.
+//   holdCheck    holdQueued() (claim.ts) with order.check(): the copy of the blockers in the api. A held run
+//                stays held while the last sync is not newer than the hold (updatedAt), or the copy does not
+//                have the issue.
 //   blockerDev   a dev run of a blocker is queued, or ends: the runs of the blocker in the api (blockerRuns in
 //                order.ts).
 //   sync         the sync of the issue store (packages/runner/src/sync.ts): the copy takes Linear.
