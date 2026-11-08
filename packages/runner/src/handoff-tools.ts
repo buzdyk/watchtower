@@ -115,8 +115,8 @@ export function uploadProofTool(
   return tool(
     UPLOAD_PROOF,
     `Upload a file of the worktree as an attachment on ${issue}. Returns the asset URL of the file, for a document of the issue. ` +
-      "When the run ends with a document and no PR, delete the file after the upload, or write it to a path that git ignores: " +
-      "a file that git does not ignore fails the run.",
+      "Delete the file after the upload, or write it to a path that git ignores: a proof file goes into no commit. " +
+      "A run that ends without a PR fails when the worktree has a file that git does not ignore.",
     { path: z.string().min(1), title: z.string().min(1).optional() },
     ({ path, title }) =>
       run(async () => {

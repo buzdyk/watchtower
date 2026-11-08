@@ -144,11 +144,12 @@ describe("handoff tools", () => {
     expect(setup({ handoff: false, kind: "chat" }).names).not.toContain("upload_proof");
   });
 
-  it("upload_proof of a dev run says to delete the file, or to write it to a path that git ignores, for a run with no PR", () => {
+  it("upload_proof of a dev run says to delete the file, or to write it to a path that git ignores, for each run", () => {
     const { description } = setup({ handoff: false }).toolset.tools.find((t) => t.name === "upload_proof")!;
     expect(description).toContain("for a document of the issue.");
-    expect(description).toContain("When the run ends with a document and no PR, delete the file after the upload");
-    expect(description).toContain("or write it to a path that git ignores");
+    expect(description).toContain("Delete the file after the upload, or write it to a path that git ignores");
+    expect(description).toContain("a proof file goes into no commit.");
+    expect(description).not.toContain("and no PR");
   });
 
   it("upload_proof skips an empty secret", async () => {
