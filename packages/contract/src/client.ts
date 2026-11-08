@@ -205,8 +205,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
         call("GET", `/watches${query({ ...params, issues: issues.join(",") || undefined })}`, z.array(s.Watch)),
       get: (watchId: string) => call("GET", `/watches/${id(watchId)}`, s.WatchWithRuns),
       // The user ends the watch. 409 while a run of the watch is queued, running, waiting or interrupted, a
-      // question of one of its runs is open, a review of one of its runs has an open finding, a message waits
-      // for the agent, an answer waits for its run, or an extraction is unfiled. A chat does not wait for
+      // question of one of its runs is open (not of a stopped run), a review of one of its runs has an open
+      // finding (not of a stopped reviewer run), a message waits for the agent, an answer waits for its run, or an extraction is unfiled. A chat does not wait for
       // a message or an answer: the api closes their wakeups.
       done: (watchId: string) => call("POST", `/watches/${id(watchId)}/done`, s.Watch),
       // The user opens a done watch again. An open watch stays as it is. 409 when another watch on the issue
@@ -371,7 +371,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // when another check run is running, waiting or interrupted. A change to waiting gets 409 when the run is
       // not running, for example interrupted or done. On a waiting run, it changes nothing: a retry gets 200. A
       // change to waiting, done or failed with a runner gets 409 when the turn of the run is of another runner,
-      // or when the run is interrupted.
+      // or when the run is interrupted. On a stopped run, a body with status or error gets 409 RUN_IS_STOPPED,
+      // before the check of the runner.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
@@ -380,7 +381,12 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // 409 when the run is not running, or, with a runner, when the turn of the run is of another runner.
       interrupt: (runId: string, reason: string, more: Omit<s.InterruptRun, "reason"> = {}) =>
         call("POST", `/runs/${id(runId)}/interrupt`, s.Run, { reason, ...more } satisfies s.InterruptRun),
-      // The runner starts the agent of the run, and then beats while the agent works.
+      // The user stops a running, waiting or interrupted run that is not an ops run. The run fails with
+      // STOPPED_BY_USER and gets stoppedAt, its pending wakeups end, and the runner gets a run-stopped wakeup.
+      // 409 for another status, an ops run, or while a publish of the draft of the run waits for the runner.
+      stop: (runId: string) => call("POST", `/runs/${id(runId)}/stop`, s.Run),
+      // The runner starts the agent of the run, and then beats while the agent works. 409 RUN_IS_STOPPED on a
+      // stopped run.
       heartbeat: (runId: string) => call("POST", `/runs/${id(runId)}/heartbeat`, s.Run),
       // The text the agent writes in the run. It goes into the messages of the watch of the run.
       addMessage: (runId: string, input: s.CreateAgentMessage, options?: RequestOptions) =>

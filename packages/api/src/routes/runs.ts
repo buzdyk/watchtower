@@ -16,7 +16,9 @@ import {
   Run,
   RUN_IS_NOT_RUNNING,
   RUN_IS_RUNNING,
+  RUN_IS_STOPPED,
   RUN_TURN_OF_OTHER_RUNNER,
+  STOPPED_BY_USER,
   UpdateRun,
   WAKEUP_NOT_PENDING,
   type Activity,
@@ -25,6 +27,7 @@ import {
   type RunDocument,
   type RunStack,
   type StartKind,
+  type WakeupReason,
   type Watch,
   PutRelease,
   type Release,
@@ -34,7 +37,7 @@ import { activeRunStatuses, checks, fields, releases, type Row, runStacks, runs,
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate, watchHasActiveRun } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
 import { endChecks } from "./checks.ts";
-import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
+import { giveBackMessage, insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { failRunningRelease, finishRelease } from "./releases.ts";
 import { addReplyRound } from "./reply-rounds.ts";
 import { listRunDocuments, putRunDocument } from "./run-documents.ts";
@@ -81,6 +84,19 @@ function requireTurnRunner(run: RunRow, runner: string | undefined) {
   if (runner === undefined) return;
   if (run.status === "interrupted" || (run.turnRunner !== null && run.turnRunner !== runner)) throw conflict(RUN_TURN_OF_OTHER_RUNNER);
 }
+
+// Throws 409 RUN_IS_STOPPED when the user stopped the run: the stop is the lock against each write that makes
+// the run active again (WT-667).
+export function requireNotStopped(run: { stoppedAt: string | null }) {
+  if (run.stoppedAt) throw conflict(RUN_IS_STOPPED);
+}
+
+// The statuses of a run that the user can stop.
+const stoppable: ReadonlySet<RunRow["status"]> = new Set(["running", "waiting", "interrupted"]);
+
+// The wakeups that a stop keeps pending: they start no agent turn. The runner files the extraction, and the send
+// of the replies ends with its own ack.
+const keptOnStop: WakeupReason[] = ["file-extraction", "send-replies"];
 
 // The statuses that end a turn. A change to one of them with a runner checks the runner of the turn.
 const turnEnds: ReadonlySet<RunRow["status"]> = new Set(["waiting", "done", "failed"]);
@@ -402,6 +418,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       const input = await readBody(c, UpdateRun);
       const run = await db.write(async (tx): Promise<Run> => {
         const run = await requireRun(tx, c.req.param("id"));
+        // A change of status or error of a stopped run gets 409 before the runner check: a late end of the turn
+        // that the user stopped does not overwrite the stop. A write with neither, for example of sdkSessionId,
+        // goes on.
+        if (input.status || input.error !== undefined) requireNotStopped(run);
         if (input.status && turnEnds.has(input.status)) requireTurnRunner(run, input.runner);
         const { wakeupId, runner = null } = input;
         // The change to running with a wakeup is the lock of the turn of that wakeup: a runner that read the
@@ -519,9 +539,48 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       });
       return c.json(row satisfies Run);
     })
+    // The user stops the run. stoppedAt is the lock: no later change of status, heartbeat or wakeup makes the run
+    // active again. Each wakeup that the stop acks gets delivered false: no agent got it. A chat-reply message
+    // goes to a later run of the watch. An ops run is the supervisor's: no stop. While a publish of the draft of the
+    // run waits for the runner (a scoping-complete wakeup of the run), the stop gets 409: an ack of that wakeup
+    // would end the publish while the runner does its steps.
+    .post("/:id/stop", async (c) => {
+      const row = await db.write(async (tx) => {
+        const run = await requireRun(tx, c.req.param("id"));
+        if (run.kind === "ops") throw conflict("an ops run cannot be stopped");
+        if (!stoppable.has(run.status)) {
+          throw conflict(`only a running, waiting or interrupted run can be stopped; the run is ${run.status}`);
+        }
+        const publish = await first(
+          tx
+            .select({ id: wakeups.id })
+            .from(wakeups)
+            .where(and(eq(wakeups.runId, run.id), eq(wakeups.reason, "scoping-complete"), isNull(wakeups.ackedAt)))
+            .limit(1),
+        );
+        if (publish) throw conflict("a publish of the draft waits for the runner");
+        const at = now();
+        const [row] = await tx
+          .update(runs)
+          .set({ status: "failed", error: STOPPED_BY_USER, stoppedAt: at, turnWakeupId: null, updatedAt: at })
+          .where(eq(runs.id, run.id))
+          .returning(fields(runs));
+        const acked = await tx
+          .update(wakeups)
+          .set({ ackedAt: at, delivered: false })
+          .where(and(eq(wakeups.runId, run.id), isNull(wakeups.ackedAt), notInArray(wakeups.reason, keptOnStop)))
+          .returning(fields(wakeups));
+        for (const wakeup of acked) if (wakeup.reason === "chat-reply") await giveBackMessage(tx, wakeup, wakeup.refId);
+        await addWakeup(tx, { reason: "run-stopped", runId: run.id, refId: run.id });
+        await endOpsWatch(tx, run, row!);
+        return withStack(tx, row!);
+      });
+      return c.json(row satisfies Run);
+    })
     .post("/:id/heartbeat", async (c) => {
       const row = await db.write(async (tx) => {
         const run = await requireRun(tx, c.req.param("id"));
+        requireNotStopped(run);
         const [row] = await tx
           .update(runs)
           .set({ lastHeartbeatAt: now() })

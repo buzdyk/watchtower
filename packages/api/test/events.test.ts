@@ -92,6 +92,18 @@ describe("GET /events", () => {
     expect(topics).toEqual(expect.arrayContaining(["watches", "runs"]));
   });
 
+  it("sends the changes of the runs and the wakeups from POST /runs/:id/stop", async () => {
+    const { app, db, client } = await setup();
+    const run = await agentRun(client, "WT-1");
+    const stream = await connect(app);
+    expect(await stream.next()).toEqual([ready]);
+    await client.runs.stop(run.id);
+    await mark(db);
+    const topics: string[] = [];
+    while (topics.at(-1) !== "issue_sync") topics.push(...(await stream.next()).map((f) => JSON.parse((f as { data: string }).data).topic));
+    expect(topics).toEqual(expect.arrayContaining(["runs", "wakeups"]));
+  });
+
   it("sends the change of the searches from POST /searches", async () => {
     const { app, db, client } = await setup();
     const run = await agentRun(client, "WT-1");

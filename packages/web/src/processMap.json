@@ -84,8 +84,29 @@
           "name": "resume",
           "from": "Failed",
           "to": "Running",
-          "what": "A message resumes the run.",
+          "what": "A message resumes a failed run that the user did not stop.",
           "test": "runResumeFailedTest"
+        },
+        {
+          "name": "stop",
+          "from": "Running",
+          "to": "Failed",
+          "what": "The user stops the run. No later write makes it active again.",
+          "test": "runStopRunningTest"
+        },
+        {
+          "name": "stop",
+          "from": "Waiting",
+          "to": "Failed",
+          "what": "The user stops the run. No later write makes it active again.",
+          "test": "runStopWaitingTest"
+        },
+        {
+          "name": "stop",
+          "from": "Interrupted",
+          "to": "Failed",
+          "what": "The user stops the run. No later write makes it active again.",
+          "test": "runStopInterruptedTest"
         }
       ],
       "anyMoves": [],

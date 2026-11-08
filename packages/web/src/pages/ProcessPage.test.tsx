@@ -183,6 +183,7 @@ describe("process page", () => {
       "endTurn → Done: The turn ends, and the run is done.",
       "endTurn → Failed: The turn ends with an error.",
       "interrupt → Interrupted: The runner stops before the turn ends.",
+      "stop → Failed: The user stops the run. No later write makes it active again.",
     ]);
     await user.click(node(v, "Run", "Running"));
     expect(within(machine(v, "Run")).queryByRole("region", { name: "Run Running" })).not.toBeInTheDocument();

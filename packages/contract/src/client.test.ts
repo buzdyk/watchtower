@@ -23,6 +23,7 @@ const run = {
   heldBy: [],
   waitsForCheck: null,
   fromSighting: false,
+  stoppedAt: null,
   error: null,
   chatBefore: null,
   sdkSessionId: null,

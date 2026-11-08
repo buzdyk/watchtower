@@ -1055,4 +1055,28 @@ describe("migrations", { timeout: 60_000 }, () => {
       { id: "no-worktree", cwd: null },
     ]);
   });
+
+  it("give each old run a null stopped_at", async () => {
+    const db = emptyDb();
+    const before = migrationsUpTo("20261108033258_run_cwd");
+    await migrate(db, before, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    // One watch for each run: a watch has one active run at most.
+    for (const status of ["done", "failed", "interrupted", "queued", "running", "waiting"]) {
+      await db.execute(sql`INSERT INTO watches (id, created_at) VALUES (${status}, ${at})`);
+      await db.execute(
+        sql`INSERT INTO runs (id, watch_id, kind, prompt, status, created_at, updated_at) VALUES (${status}, ${status}, 'implementation', '', ${status}, ${at}, ${at})`,
+      );
+    }
+    await migrate(db, migrationsFolder, silent);
+    const after = await rows<{ id: string; stopped_at: string | null }>(db, sql`SELECT id, stopped_at FROM runs ORDER BY id`);
+    expect(after).toEqual(
+      ["done", "failed", "interrupted", "queued", "running", "waiting"].map((id) => ({ id, stopped_at: null })),
+    );
+    const [column] = await rows<{ is_nullable: string; column_default: string | null }>(
+      db,
+      sql`SELECT is_nullable, column_default FROM information_schema.columns WHERE table_name = 'runs' AND column_name = 'stopped_at'`,
+    );
+    expect(column).toEqual({ is_nullable: "YES", column_default: null });
+  });
 });

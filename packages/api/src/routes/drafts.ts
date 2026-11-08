@@ -19,7 +19,7 @@ import {
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { draftDocs, drafts, fields, issues, questions, type Row, runs, wakeups } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, validate } from "../http.ts";
-import { active, requireRun } from "./runs.ts";
+import { active, requireNotStopped, requireRun } from "./runs.ts";
 import { addWakeup } from "./wakeups.ts";
 
 type DraftRow = typeof drafts.$inferSelect;
@@ -342,6 +342,8 @@ export function draftRoutes(db: Api) {
         if (!draft) throw notFound("draft");
         if (draft.completedAt) throw conflict("the draft is published: Linear holds the epic");
         if (await publishing(tx, root)) throw conflict("a publish of the draft waits for the runner");
+        // The runner publishes the draft with the run of the draft: a stopped run gets no wakeup.
+        requireNotStopped(await requireRun(tx, draft.runId));
         const stale = await outdated(tx, draft);
         if (stale) throw conflict(`the draft is out of date: ${stale}`);
         const docs = await docRows(tx, root);

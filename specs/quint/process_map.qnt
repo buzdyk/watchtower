@@ -54,7 +54,10 @@ module process_map {
       { name: "resume", from: Waiting, to: Running, what: "The answer resumes the run.", test: "runResumeWaitingTest" },
       { name: "resume", from: Interrupted, to: Running, what: "A wakeup resumes the run.", test: "runResumeInterruptedTest" },
       { name: "resume", from: Done, to: Running, what: "A message resumes the run.", test: "runResumeDoneTest" },
-      { name: "resume", from: Failed, to: Running, what: "A message resumes the run.", test: "runResumeFailedTest" },
+      { name: "resume", from: Failed, to: Running, what: "A message resumes a failed run that the user did not stop.", test: "runResumeFailedTest" },
+      { name: "stop", from: Running, to: Failed, what: "The user stops the run. No later write makes it active again.", test: "runStopRunningTest" },
+      { name: "stop", from: Waiting, to: Failed, what: "The user stops the run. No later write makes it active again.", test: "runStopWaitingTest" },
+      { name: "stop", from: Interrupted, to: Failed, what: "The user stops the run. No later write makes it active again.", test: "runStopInterruptedTest" },
     ],
     anyMoves: [],
     notes: [],
@@ -159,11 +162,14 @@ module run_map {
 
   // The actions of B::step, each with its name. A new action of base_machine adds its line here.
   action createRun(r: int): bool = all { B::createRun(r), record("createRun") }
+  action createRunOf(r: int, kind: RunKind): bool = all { B::createRunOf(r, kind), record("createRun") }
   action claim(r: int): bool = all { B::claim(r), record("claim") }
   action endTurn(r: int, s: RunStatus): bool = all { B::endTurn(r, s), record("endTurn") }
   action interrupt(r: int): bool = all { B::interrupt(r), record("interrupt") }
   action resume(r: int): bool = all { B::resume(r), record("resume") }
   action markDone(watch: int): bool = all { B::markDone(watch), record("markDone") }
+  action wake(r: int, reason: WakeupReason): bool = all { B::wake(r, reason), record("wake") }
+  action stop(r: int): bool = all { B::stop(r), record("stop") }
 
   action step = {
     nondet r = RUNS.oneOf()
@@ -171,7 +177,8 @@ module run_map {
     // Each status, not only the ones that B::step picks: the checks of the actions of the segment decide. A check
     // that lets a new status in then gives a move that the map does not list.
     nondet s = statesOf(RUN_MACHINE).oneOf()
-    any { createRun(r), claim(r), endTurn(r, s), interrupt(r), resume(r), markDone(watch) }
+    nondet reason = Set(QuestionAnswered, ChatReply, RunnerRestarted, UsageLimit).oneOf()
+    any { createRun(r), claim(r), endTurn(r, s), interrupt(r), resume(r), markDone(watch), wake(r, reason), stop(r) }
   }
 
   // Each change of a run status is a move of the map, by the action that the map names. The simulator then
@@ -201,6 +208,13 @@ module run_map {
     .expect(before("resume", 1, Done, Running)).then(resume(1)).expect(after(1, Running))
   run runResumeFailedTest = init.then(createRun(1)).then(claim(1)).then(endTurn(1, Failed))
     .expect(before("resume", 1, Failed, Running)).then(resume(1)).expect(after(1, Running))
+  // The stop of a run that is not an ops run. After it, resume is not enabled: the failed run stays failed.
+  run runStopRunningTest = init.then(createRunOf(1, Implementation)).then(claim(1))
+    .expect(before("stop", 1, Running, Failed)).then(stop(1)).expect(after(1, Failed) and not(B::canResume(1)))
+  run runStopWaitingTest = init.then(createRunOf(1, Implementation)).then(claim(1)).then(endTurn(1, Waiting))
+    .expect(before("stop", 1, Waiting, Failed)).then(stop(1)).expect(after(1, Failed) and not(B::canResume(1)))
+  run runStopInterruptedTest = init.then(createRunOf(1, Implementation)).then(claim(1)).then(interrupt(1))
+    .expect(before("stop", 1, Interrupted, Failed)).then(stop(1)).expect(after(1, Failed) and not(B::canResume(1)))
 }
 
 // The witnesses of the issue moves and the sighting moves, in segment 6.

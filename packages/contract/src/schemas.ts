@@ -450,6 +450,8 @@ export const PostedReply = z.object({ wakeupId: Id, replyId: Id });
 // the root of the draft, and its runId is the run of the draft.
 // A send-replies wakeup resumes no run: the runner posts the replies of the round to GitHub. Its refId is
 // the reply round, and its runId is the run of the round.
+// run-stopped: the user stopped the run (POST /runs/:id/stop). Its runId and its refId are the run. The runner
+// stops the turn of the run, and starts no turn of it.
 export const WakeupReason = z.enum([
   "question-answered",
   "review-answered",
@@ -460,6 +462,7 @@ export const WakeupReason = z.enum([
   "scoping-complete",
   "usage-limit",
   "send-replies",
+  "run-stopped",
 ]);
 
 // What starts after the filing of an extraction. scope: the new issue is in Scoping, and the link starts
@@ -801,6 +804,9 @@ export const Run = z.object({
   // True only for the dev run that Dev on a sighting starts (POST /sightings/:id/decision, action dev).
   // The runner then accepts the live status in SIGHTING_DEV_STATUSES also. False for each other run.
   fromSighting: z.boolean(),
+  // When the user stopped the run (POST /runs/:id/stop). A stopped run is failed, and no later write makes it
+  // active again. Null: the user did not stop the run.
+  stoppedAt: Timestamp.nullable(),
 });
 
 export const CreateRun = z
@@ -891,8 +897,8 @@ export const WatchWithRuns = Watch.extend({
   // give it to the agent yet. A disputed verdict on an answer of the run also counts as an answer. Mark done waits
   // for the run to read the answer, except in a chat.
   answerWaits: z.boolean(),
-  // True when the latest run ended before its agent started: it has no Agent SDK session ID. No agent
-  // reads a new message now. The next run reads it when its agent has a session.
+  // True when the latest run ended before its agent started (it has no Agent SDK session ID), or the user
+  // stopped it. No agent reads a new message now. The next run reads it when its agent has a session.
   latestRunUnstarted: z.boolean(),
   // The waiting scoping run that waits only for the publish of its draft, for example a run whose agent saved no
   // spec. It does not block Mark done, and Mark done ends it done. Null when the watch has no such run.
@@ -992,6 +998,12 @@ export const WAKEUP_NOT_PENDING = "the wakeup is not pending";
 // of the turn of the run, and of such a change of an interrupted run. The turn of the caller ended, for example
 // when it lost the api, and another runner resumed the run.
 export const RUN_TURN_OF_OTHER_RUNNER = "the turn of the run is of another runner";
+// The error of the 409 of a write that can make a stopped run active again or change its stop: a PATCH with a
+// status or an error, a heartbeat, a publish of the draft of the run, a question of the run, or a finding of a
+// review of the run.
+export const RUN_IS_STOPPED = "the run is stopped";
+// The error of a run that the user stopped.
+export const STOPPED_BY_USER = "Stopped by the user.";
 
 // --- Issues ----------------------------------------------------------------
 
@@ -1462,7 +1474,7 @@ export const PendingExtractionHint = z.object({
   // out of each message, then cuts the dialog with extractionDialog.
   dialog: z.array(DialogMessage),
   // The worktree of the latest run of the watch. The runner reads the branch files from it. Null when the latest
-  // run has no worktree or is an answer run: Fix here refuses an answer run.
+  // run has no worktree, is an answer run or is stopped: Fix here refuses them.
   worktree: z.string().nullable(),
 });
 

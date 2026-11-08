@@ -34,10 +34,11 @@ import { useLive } from "../useLive.ts";
 
 export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status === "unfiled").length;
 
-// True when Fix here can go to the latest run of a watch: the run has a worktree and is not an answer run.
-// An answer run does not push, so the api refuses Fix here with 409 (ADR 0025).
-export const fixesHere = (latest: Pick<Run, "kind" | "worktree"> | undefined) =>
-  Boolean(latest?.worktree) && latest?.kind !== "answer";
+// True when Fix here can go to the latest run of a watch: the run has a worktree, is not an answer run and is
+// not stopped. An answer run does not push (ADR 0025), and a stopped run gets no wakeup, so the api refuses Fix
+// here with 409.
+export const fixesHere = (latest: Pick<Run, "kind" | "worktree" | "stoppedAt"> | undefined) =>
+  Boolean(latest?.worktree) && latest?.kind !== "answer" && !latest?.stoppedAt;
 
 // An extraction with the facts of its watch that the card needs.
 type WatchedExtraction = { extraction: Extraction; fixable: boolean; open: boolean };

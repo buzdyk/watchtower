@@ -180,6 +180,7 @@ export function run(over: Partial<Run> = {}): Run {
     heldBy: [],
     waitsForCheck: null,
     fromSighting: false,
+    stoppedAt: null,
     ...over,
   };
 }

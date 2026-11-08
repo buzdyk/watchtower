@@ -73,6 +73,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     heldBy: [],
     waitsForCheck: null,
     fromSighting: false,
+    stoppedAt: null,
     ...overrides,
   });
 }
