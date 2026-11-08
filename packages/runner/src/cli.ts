@@ -12,7 +12,7 @@ import { publishCwdFromCheckout } from "./publish-check.ts";
 import { createLinear } from "./linear.ts";
 import { createOps, spawnExec } from "./ops.ts";
 import { runnerRepos } from "./repos.ts";
-import { createRunner, serveUntilStop } from "./runner.ts";
+import { createRunner, serveThenExit } from "./runner.ts";
 import { stackSweepFromEnv } from "./stacks.ts";
 import { createSupervisor, patientClient, stopOnSignals } from "./supervisor.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
@@ -127,8 +127,8 @@ async function serve(): Promise<void> {
       void runner.stop();
     });
   }
-  // A runner that lost the lease exits 1. A clean stop releases the lease after stop() ends.
-  if ((await serveUntilStop(runner, shutdown.signal)) !== 0) process.exit(1);
+  // A runner that lost the lease exits 1. A clean stop exits 0 after the release.
+  await serveThenExit(runner, shutdown.signal);
 }
 
 // The supervisor runs the ops runs in the checkout of this cli, outside the runner and outside compose (ADR 0017).

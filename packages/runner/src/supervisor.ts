@@ -188,9 +188,11 @@ export function createSupervisor({
   }
 
   // A crash of the supervisor leaves its ops run running. The run is interrupted after STALE_BEATS heartbeats
-  // with no sign of life, and its runner-restarted wakeup resumes it.
+  // with no sign of life, and its runner-restarted wakeup resumes it. stop() does not wait for the tick, so after
+  // each await the check returns when the stop came: another supervisor can resume the run and run its turn.
   async function interruptStale(): Promise<void> {
     const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
+    if (stopped) return;
     // The runner checks each run that is not an ops run, also a run of a kind that the supervisor does not know.
     // A run in unfailed is a run that the supervisor fails later. Neither logs.
     for (const err of unreadable) {
@@ -201,6 +203,8 @@ export function createSupervisor({
       if (r.kind !== "ops" || r.id === current) continue;
       const alive = r.lastHeartbeatAt ?? r.claimedAt;
       if (alive === null || now() - Date.parse(alive) <= STALE_BEATS * heartbeatMs) continue;
+      // An interrupt before this one awaits. The stop can come in that time.
+      if (stopped) return;
       try {
         await client.runs.interrupt(r.id, SUPERVISOR_NO_HEARTBEAT);
         log(`ops run ${r.id}: ${SUPERVISOR_NO_HEARTBEAT}`);
