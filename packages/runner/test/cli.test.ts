@@ -84,8 +84,8 @@ describe("cli run", () => {
 
 // Runs cli serve with the env and returns the error of the exit. A closed port and a timeout: without
 // the guard, no runner reaches an api or stays up.
-function serve(env: Record<string, string>): Promise<unknown> {
-  return exec("node_modules/.bin/tsx", ["src/cli.ts", "serve"], {
+function serve(env: Record<string, string>, args: string[] = []): Promise<unknown> {
+  return exec("node_modules/.bin/tsx", ["src/cli.ts", "serve", ...args], {
     cwd: dir,
     timeout: childMs,
     env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", ...env },
@@ -107,6 +107,13 @@ describe("cli serve", () => {
     expect(await serve({ WATCHTOWER_RUN: "", LINEAR_TOKEN: "" })).toMatchObject({
       code: 1,
       stderr: "serve needs LINEAR_TOKEN. Set it to a Linear API key.\n",
+    });
+  }, 60_000);
+
+  it("fails on --max-runs 0", async () => {
+    expect(await serve({ WATCHTOWER_RUN: "", LINEAR_TOKEN: "x" }, ["--max-runs", "0"])).toMatchObject({
+      code: 1,
+      stderr: "--max-runs must be a whole number of 1 or more.\n",
     });
   }, 60_000);
 });
