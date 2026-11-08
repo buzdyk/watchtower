@@ -1807,7 +1807,7 @@ describe("implementation runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
   });
 
-  it("leave a failed run failed, with its earlier error, after a chat turn that fails, and tell the user in the chat and the log", async () => {
+  it("leave a failed run failed, with its earlier error, after a chat turn that fails, and tell the user in the messages and the log", async () => {
     const logs: string[] = [];
     const { fake, runner, runUpdates, stored } = setup({
       queue: [],
@@ -1984,7 +1984,7 @@ describe("implementation runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "The agent ended without a PR.", runner: RUNNER_ID }]);
     expect(linear.setStatus).not.toHaveBeenCalled();
     expect(fake.runs.create).not.toHaveBeenCalled();
-    // The user sees in the chat that the run stays failed, and why.
+    // The user sees in the messages that the run stays failed, and why.
     expect(fake.runs.addMessage).toHaveBeenCalledWith(
       "run1",
       { text: expect.stringContaining("The agent ended without a PR") },
@@ -2057,7 +2057,7 @@ describe("implementation runs", () => {
     expect(fake.runs.create).not.toHaveBeenCalled();
   });
 
-  it("fail the run with the error of a chat turn that saves a document and then fails, and tell the user in the chat", async () => {
+  it("fail the run with the error of a chat turn that saves a document and then fails, and tell the user in the messages", async () => {
     const { fake, runner, github, linear, runUpdates, stored } = setup({
       queue: [],
       script: async function* ({ call }) {
@@ -2217,7 +2217,7 @@ describe("implementation runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected", runner: RUNNER_ID }]);
   });
 
-  it("fail a failed run on a chat turn whose open_pr fails, and tell the user in the chat", async () => {
+  it("fail a failed run on a chat turn whose open_pr fails, and tell the user in the messages", async () => {
     const logs: string[] = [];
     const { fake, runner, github, runUpdates, stored } = setup({
       queue: [],
@@ -2244,7 +2244,7 @@ describe("implementation runs", () => {
     expect(logs).toEqual([`turn of run run1: ${error.replace(/\.$/, "")}. The run stays failed.`]);
   });
 
-  it("post the open_pr error once in the chat after a chat turn on a failed run that saves a document and whose open_pr fails", async () => {
+  it("post the open_pr error once in the messages after a chat turn on a failed run that saves a document and whose open_pr fails", async () => {
     const { fake, runner, github, linear, runUpdates, stored } = setup({
       queue: [],
       script: async function* ({ call }) {
@@ -3186,7 +3186,7 @@ describe("handoff runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "gh pr view failed: HTTP 401: Bad credentials", runner: RUNNER_ID }]);
   });
 
-  it("leave a done handoff run done after a chat message when its PR merged, and tell the user in the chat", async () => {
+  it("leave a done handoff run done after a chat message when its PR merged, and tell the user in the messages", async () => {
     const { fake, runner, calls, github, runUpdates } = resumeHandoff({ status: "done" }, "chat-reply");
     github.findOpenPr.mockResolvedValueOnce(null);
     await runner.poll();
@@ -3223,7 +3223,7 @@ describe("handoff runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "git push failed: rejected", runner: RUNNER_ID }]);
   });
 
-  it("leave a failed handoff run failed, with its earlier error, after a chat message when its PR merged, and tell the user in the chat", async () => {
+  it("leave a failed handoff run failed, with its earlier error, after a chat message when its PR merged, and tell the user in the messages", async () => {
     const { fake, runner, calls, github, runUpdates } = resumeHandoff(
       { status: "failed", error: "git push failed: rejected" },
       "chat-reply",
