@@ -25,7 +25,8 @@ The runner sends this text to Jev as is, apart from one filter: the issue text, 
 text, the watch messages, the paths of the branch files, and the URL and the text of each page
 that a search fetched. Jev is hosted and can keep this text. The page text comes from the public web. It can hold a
 secret that a page leaks, and the filter takes out the formats that it knows. The store does not
-keep the page text: the search gets only the model, the highest score and the flagged URLs. The runner
+keep the page text: the search gets only the model, the highest score, the flagged URLs and the
+unscored URLs. The runner
 sends no file and no diff to Jev. A watch message can quote a part of a file. That text goes to
 Jev as part of the message, through the filter.
 
