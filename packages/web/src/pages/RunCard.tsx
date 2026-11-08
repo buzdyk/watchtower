@@ -55,11 +55,17 @@ export function HeldBy({ run }: { run: Run }) {
 }
 
 // The command that resumes the Agent SDK session of the run in a terminal of the devcontainer. The SDK stores the
-// session under ~/.claude/projects/ in a folder for the directory of the run, so the command starts in cwd. A single
-// quote in cwd ends the quoted string, adds an escaped quote and starts a new quoted string.
+// session under ~/.claude/projects/ in a folder for the directory of the run, so the command starts in cwd. The API
+// accepts any string as the session ID, so the command quotes it as it quotes cwd.
 export function resumeCommand(run: Pick<Run, "cwd" | "sdkSessionId">): string | null {
   if (!run.cwd || !run.sdkSessionId) return null;
-  return `cd '${run.cwd.replaceAll("'", "'\\''")}' && claude --resume ${run.sdkSessionId}`;
+  return `cd ${quoted(run.cwd)} && claude --resume ${quoted(run.sdkSessionId)}`;
+}
+
+// A shell word for the text. A single quote in the text ends the quoted string, adds an escaped quote and starts a
+// new quoted string.
+function quoted(text: string): string {
+  return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
 // Only a done, failed or waiting run shows the command. The runner writes to the session of a queued, running or

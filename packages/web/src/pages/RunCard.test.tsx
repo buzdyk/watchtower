@@ -235,7 +235,7 @@ describe("agent status card", () => {
 
 describe("resume command", () => {
   const session = { sdkSessionId: "sdk-1", cwd: "/repo/.worktrees/wt-12" };
-  const command = "cd '/repo/.worktrees/wt-12' && claude --resume sdk-1";
+  const command = "cd '/repo/.worktrees/wt-12' && claude --resume 'sdk-1'";
   const withClipboard = (writeText: (text: string) => Promise<void>) =>
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
 
@@ -276,7 +276,7 @@ describe("resume command", () => {
   });
 
   it("quotes a cwd with a space or a single quote", () => {
-    expect(resumeCommand({ sdkSessionId: "s", cwd: "/a b/it's" })).toBe("cd '/a b/it'\\''s' && claude --resume s");
+    expect(resumeCommand({ sdkSessionId: "s", cwd: "/a b/it's" })).toBe("cd '/a b/it'\\''s' && claude --resume 's'");
   });
 
   // A fake claude on the PATH prints its directory and its arguments.
@@ -294,6 +294,25 @@ describe("resume command", () => {
         encoding: "utf8",
       });
       expect(out.trim()).toBe(`${cwd} --resume sdk-1`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // The API accepts any string as the session ID. The fake claude prints each argument on its own line, and a
+  // second command prints pwned.
+  it("gives a session ID with shell syntax to claude as one argument, and runs no other command", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "resume-")));
+    try {
+      const bin = join(root, "bin");
+      mkdirSync(bin);
+      writeFileSync(join(bin, "claude"), '#!/bin/sh\nprintf "%s\\n" "$@"\n');
+      chmodSync(join(bin, "claude"), 0o755);
+      const out = execFileSync("bash", ["-c", resumeCommand({ sdkSessionId: "x; echo pwned", cwd: root })!], {
+        env: { PATH: `${bin}:${process.env.PATH}` },
+        encoding: "utf8",
+      });
+      expect(out).toBe("--resume\nx; echo pwned\n");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
