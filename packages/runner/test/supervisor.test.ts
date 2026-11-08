@@ -33,7 +33,7 @@ import {
   stopOnSignals,
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
-import { assistant, fakeClient, init, question, release, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
+import { assistant, deferred, fakeClient, init, question, release, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
 import { callTool, fakeExec, isRead, tempCheckout } from "./ops-fakes.ts";
 
 type Turn = (ctx: {
@@ -924,6 +924,42 @@ describe("the supervisor", () => {
       ["ops1", SUPERVISOR_NO_HEARTBEAT],
       ["ops1", SUPERVISOR_NO_HEARTBEAT],
     ]);
+  });
+
+  it("interrupts and reads no ops run when runs.listReadable answers after the stop", async () => {
+    const at = Date.parse("2026-10-28T10:00:00.000Z");
+    const s = await setup([], { now: () => at });
+    const gate = deferred();
+    // Another supervisor can resume the run after the stop and run its turn.
+    const stale = opsRun({ lastHeartbeatAt: new Date(at - 91_000).toISOString() });
+    const raw = { ...opsRun({ id: "ops9" }), opsAction: "reboot" };
+    const parseError = new z.ZodError([{ code: "custom", path: ["opsAction"], message: "Invalid input", input: "reboot" }]);
+    const unreadable = [new UnreadableRunError("ops9", raw, parseError)];
+    s.fake.runs.listReadable.mockImplementationOnce(() => gate.promise.then(() => ({ runs: [stale], unreadable })));
+    const tick = s.supervisor.tick();
+    await settled();
+    await s.supervisor.stop();
+    gate.resolve();
+    await tick;
+    expect(s.fake.runs.interrupt).not.toHaveBeenCalled();
+    expect(s.log.mock.calls.filter(([l]) => String(l).startsWith("interrupt stale"))).toEqual([]);
+  });
+
+  it("interrupts no second stale ops run when the interrupt of the first answers after the stop", async () => {
+    const at = Date.parse("2026-10-28T10:00:00.000Z");
+    const s = await setup([], { now: () => at });
+    const gate = deferred();
+    const old = new Date(at - 91_000).toISOString();
+    s.fake.runs.list.mockResolvedValue([opsRun({ lastHeartbeatAt: old }), opsRun({ id: "ops2", lastHeartbeatAt: old })]);
+    s.fake.runs.interrupt.mockImplementationOnce((id: string, reason: string) =>
+      gate.promise.then(() => opsRun({ id, status: "interrupted", error: reason })),
+    );
+    const tick = s.supervisor.tick();
+    await vi.waitFor(() => expect(s.fake.runs.interrupt).toHaveBeenCalled());
+    await s.supervisor.stop();
+    gate.resolve();
+    await tick;
+    expect(s.fake.runs.interrupt.mock.calls.map(([id]) => id)).toEqual(["ops1"]);
   });
 
   describe("a run that the contract cannot read", () => {
