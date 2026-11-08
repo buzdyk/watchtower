@@ -360,4 +360,15 @@ describe("a stopped run", () => {
     expect(await t.client.questions.list({ runId: run.id, status: "open" })).toEqual([expect.objectContaining({ id: q.id })]);
     expect((await t.call("POST", `/questions/${q.id}/answer`, { optionKey: "a" })).status).toBe(200);
   });
+
+  it("does not block Mark done with an open finding of its review round", async () => {
+    const t = await setup();
+    const reviewer = await runIn(t.client, "running");
+    const review = (await t.call("POST", "/reviews", reviewInput(reviewer.id))).body;
+    expect((await t.call("POST", `/reviews/${review.id}/findings`, findingInput("B1"))).status).toBe(201);
+    await t.client.runs.stop(reviewer.id);
+    const done = await t.call("POST", `/watches/${reviewer.watchId}/done`);
+    expect(done.status).toBe(200);
+    expect(done.body.doneAt).toEqual(expect.any(String));
+  });
 });
