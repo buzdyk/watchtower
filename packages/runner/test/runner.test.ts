@@ -2691,7 +2691,7 @@ describe("restarts", () => {
     await runner.idle();
     expect(calls.map((c) => c.prompt.split("\n")[0])).toEqual([
       "The runner restarted before your last turn ended. Check the state of the worktree, then continue the work.",
-      "The user wrote in the chat of the watch. Answer the message. Then stop and wait for the next message.",
+      "The user wrote in the messages of the watch. Answer the message. Then stop and wait for the next message.",
     ]);
     expect(pending).toEqual([]);
     expect(current).toMatchObject({ status: "done", error: null });

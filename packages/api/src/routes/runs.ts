@@ -515,7 +515,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       const run = await requireRun(db, c.req.param("id"));
       return c.json((await listRunDocuments(db, run.id)) satisfies RunDocument[]);
     })
-    // The text of the agent goes into the chat of the watch of the run.
+    // The text of the agent goes into the messages of the watch of the run.
     .post("/:id/messages", async (c) => {
       const input = await readBody(c, CreateAgentMessage);
       const row = await db.write(async (tx) => {

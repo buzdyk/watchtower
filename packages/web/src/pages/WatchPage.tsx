@@ -102,7 +102,7 @@ function RunRedirectTo({ runId }: { runId: string }) {
   );
 }
 
-type Tab = "chat" | "runs" | "extractions" | "asks" | "checks" | "searches" | "activity" | "draft" | "actions";
+type Tab = "messages" | "runs" | "extractions" | "asks" | "checks" | "searches" | "activity" | "draft" | "actions";
 
 function WatchChat({ watchId }: { watchId: string }) {
   const client = useClient();
@@ -142,7 +142,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   const documents = useLive(() => client.watches.documents(watchId), topicsOf("documents"));
   const activity = useLive(() => client.watches.activity(watchId), topicsOf("activity"));
   const rounds = useLive(() => client.watches.replyRounds(watchId), topicsOf("replyRounds"));
-  const [tab, setTab] = useState<Tab>("chat");
+  const [tab, setTab] = useState<Tab>("messages");
   // True when the draft could not load and no earlier load gave a draft.
   const [draftFailed, setDraftFailed] = useState(false);
   // The question that the user answered last. Its card gets the focus.
@@ -179,7 +179,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   const unfiled = extractions.data ? unfiledCount(extractions.data) : 0;
   const open = asks.data ? openCount(asks.data) : 0;
   const tabs: { key: Tab; label: ReactNode }[] = [
-    { key: "chat", label: "Messages" },
+    { key: "messages", label: "Messages" },
     {
       key: "runs",
       label: (
@@ -275,7 +275,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   // the box, so an answered question does not start open after a reload.
   const showQuestion = (questionId: string) => {
     flushSync(() => {
-      setTab("chat");
+      setTab("messages");
       boxes.show(boxKey("question", questionId));
     });
     document.getElementById(`${id}-question-${questionId}`)?.focus();
@@ -414,7 +414,7 @@ function WatchChat({ watchId }: { watchId: string }) {
       </div>
       {/* The panels stay in the page, so the log is there before the first message.
           A screen reader announces a message only when it goes into a log that is already there. */}
-      <div id={`${id}-chat`} role="tabpanel" aria-labelledby={`${id}-chat-tab`} hidden={tab !== "chat"}>
+      <div id={`${id}-messages`} role="tabpanel" aria-labelledby={`${id}-messages-tab`} hidden={tab !== "messages"}>
         <LoadState state={state} />
         {state.data && <FactsNote chat={state.data} />}
         {/* An ops watch takes no message: the ops agent reads only the answers to its questions (ADR 0017). */}

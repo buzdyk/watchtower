@@ -1966,7 +1966,7 @@ export function createRunner({
           addSubagents(subagents, message, (text) => masked(text, env));
           const text = masked(assistantText(message), env);
           const subagent = subagentOf(subagents, message);
-          // The chat is the chat of the watch of the run.
+          // The text goes into the messages of the watch of the run.
           if (text) {
             await retryPost((o) => client.runs.addMessage(r.id, { text, subagent }, o)).then(
               () => (replied ||= message.parent_tool_use_id === null),

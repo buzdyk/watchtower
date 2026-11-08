@@ -401,11 +401,11 @@ export function withIssueLine(key: string, prompt: string): string {
   return [issueLinkNote(key), "", prompt].join("\n");
 }
 
-// The user wrote in the chat of the watch. The agent answers in one turn, and the run waits again.
+// The user wrote in the messages of the watch. The agent answers in one turn, and the run waits again.
 // questionOpen: the run waits for the answer to a question of the agent.
 export function chatReplyPrompt(text: string, questionOpen = false): string {
   return [
-    "The user wrote in the chat of the watch. Answer the message. Then stop and wait for the next message.",
+    "The user wrote in the messages of the watch. Answer the message. Then stop and wait for the next message.",
     ...(questionOpen ? [QUESTION_OPEN] : []),
     "",
     "Message from the user:",

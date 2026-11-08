@@ -404,7 +404,7 @@ describe("a usage limit", () => {
     await runner.idle();
     expect(calls.map((c) => c.prompt.split("\n")[0])).toEqual([
       PROMPT,
-      "The user wrote in the chat of the watch. Answer the message. Then stop and wait for the next message.",
+      "The user wrote in the messages of the watch. Answer the message. Then stop and wait for the next message.",
     ]);
     expect(store.pending).toEqual([]);
   });

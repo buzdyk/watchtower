@@ -29,14 +29,14 @@ const started = run({ status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.0
 
 const withRuns = (...runs: ReturnType<typeof run>[]) => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null as string | null, suggestions: [], searches: [], runs });
 
-// The chat of watch w1 with the run r1, with these questions.
+// The messages of watch w1 with the run r1, with these questions.
 function chat(questions: () => Promise<ReturnType<typeof question>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
   const client = fakeClient({ getWatch: async () => withRuns(started), ofRun: questions, ...more });
   renderApp(client, "/watches/w1");
   return client;
 }
 
-describe("watch chat", () => {
+describe("watch messages", () => {
   it("shows the question with its issue, context and options", async () => {
     chat(async () => [question()]);
     const q = await screen.findByRole("article", { name: "Which store holds agent messages?" });
@@ -291,7 +291,7 @@ describe("watch chat", () => {
     expect(client.questions.list).toHaveBeenCalledWith({ runId: "r1" });
   });
 
-  it("does not show the chat of the last watch after a move to another watch", async () => {
+  it("does not show the messages of the last watch after a move to another watch", async () => {
     const user = userEvent.setup();
     const second = { ...watch({ id: "w2", issue: "WT-13" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [run({ id: "r2", watchId: "w2", issue: "WT-13", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })] };
     const client = fakeClient({
@@ -2204,6 +2204,9 @@ describe("watch draft", () => {
     expect(tab("Messages")).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tabpanel", { name: "Messages" })).toBeVisible();
     expect(screen.getByRole("log", { name: "Messages" })).toBeVisible();
+    // The key of the tab is messages, also in the IDs of the tab and its panel.
+    expect(tab("Messages").id).toMatch(/-messages-tab$/);
+    expect(screen.getByRole("tabpanel", { name: "Messages" }).id).toMatch(/-messages$/);
     for (const role of ["tab", "tabpanel", "log"]) {
       expect(screen.queryByRole(role, { name: "Chat", hidden: true })).not.toBeInTheDocument();
     }
