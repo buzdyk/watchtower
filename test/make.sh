@@ -365,6 +365,8 @@ out=$(make -s -f Makefile -f - ENV_FILE="$tmp/env" print <<<'print: ; @echo "[$(
 check "runner with no MAX_RUNS passes no --max-runs" '[ "$out" = "[pnpm --filter @watchtower/runner start serve]" ]'
 out=$(make -s -f Makefile -f - ENV_FILE="$tmp/env" MAX_RUNS=3 print <<<'print: ; @echo "[$(RUNNER)]"')
 check "runner MAX_RUNS=3 passes --max-runs 3" '[ "$out" = "[pnpm --filter @watchtower/runner start serve --max-runs 3]" ]'
+out=$(MAX_RUNS=3 make -s -f Makefile -f - ENV_FILE="$tmp/env" print <<<'print: ; @echo "[$(RUNNER)]"')
+check "runner with MAX_RUNS=3 in the env of make passes --max-runs 3" '[ "$out" = "[pnpm --filter @watchtower/runner start serve --max-runs 3]" ]'
 m runner >/dev/null
 old=$(cat "$tmp/runner.pid")
 m COMPOSE="sh $tmp/compose" up >/dev/null
