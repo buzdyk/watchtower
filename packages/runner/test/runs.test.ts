@@ -70,6 +70,8 @@ function setup({
   repos,
   releaseTestPr,
   webSearch,
+  pollMs,
+  changes,
 }: {
   script?: Script;
   found?: LinearIssue;
@@ -92,6 +94,8 @@ function setup({
   repos?: RunnerDeps["repos"];
   releaseTestPr?: number | null;
   webSearch?: RunnerDeps["webSearch"];
+  pollMs?: number;
+  changes?: ChangeStream;
 } = {}) {
   const { fake, client } = shared ?? fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
@@ -123,6 +127,8 @@ function setup({
     repos,
     releaseTestPr,
     webSearch,
+    pollMs,
+    changes,
   });
   const runUpdates = () => fake.runs.update.mock.calls;
   // A stored run that the runner resumes, as the API gives it back.
@@ -468,12 +474,18 @@ describe("claim", () => {
   describe("slots of maxRuns", () => {
     // Interrupted runs run1, run2 and run3, each with a runner-restarted wakeup, and an agent turn that holds
     // until the test ends it. Each session ID names its run.
-    function interrupted(maxRuns: number, queue: Run[] = [], log?: (message: string) => void) {
+    function interrupted(
+      maxRuns: number,
+      queue: Run[] = [],
+      log?: (message: string) => void,
+      serve: { pollMs?: number; changes?: ChangeStream } = {},
+    ) {
       const gates = new Map<string, () => void>();
       const s = setup({
         maxRuns,
         queue,
         log,
+        ...serve,
         script: async function* ({ options }) {
           const id = options.resume ?? "claimed";
           yield init(id);
@@ -534,6 +546,38 @@ describe("claim", () => {
         "runner-restarted run3: run run3 waits for a free slot: max_runs is 1.",
       ]);
       await end("sdk-run1");
+      await runner.idle();
+    });
+
+    it("serve resumes a waiting run at once when a turn frees its slot after the change of its end", async () => {
+      let send: (event: StreamEvent) => void = () => {};
+      const changes: ChangeStream = (onEvent, signal) => {
+        send = onEvent;
+        return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      };
+      const s = interrupted(1, [], undefined, { pollMs: 30_000, changes });
+      const { fake, runner, calls, gates, pending, end } = s;
+      fake.wakeups.pending.mockResolvedValue(pending.slice(0, 2));
+      // The end update of run1 sends a change of the runs, and the tick of that change reads the slot of run1 in
+      // use. The slot frees 200 ms later.
+      const update = fake.runs.update.getMockImplementation()!;
+      fake.runs.update.mockImplementation(async (id, body) => {
+        if (id === "run1" && (body as { status?: string }).status === "waiting") {
+          fake.wakeups.pending.mockResolvedValue(pending.slice(1, 2));
+          send({ kind: "change", topic: "runs" });
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+        return update(id, body);
+      });
+      const stop = new AbortController();
+      const serving = runner.serve(stop.signal);
+      await vi.waitFor(() => expect(gates.size).toBe(1));
+      expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1"]);
+      await end("sdk-run1");
+      await vi.waitFor(() => expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run1", "sdk-run2"]), { timeout: 1_000 });
+      await end("sdk-run2");
+      stop.abort();
+      await serving;
       await runner.idle();
     });
 

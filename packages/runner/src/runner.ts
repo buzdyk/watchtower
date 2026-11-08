@@ -513,6 +513,9 @@ export function createRunner({
   const resuming = new Set<string>();
   // IDs of the pending wakeups that wait for a free slot. The runner logged them.
   const slotWaits = new Set<string>();
+  // Called when a claimed run or a resume turn frees its slot. serve sets it to start a tick at once, so that a
+  // wakeup that waits for a slot does not wait for pollMs.
+  let slotFreed: () => void = () => {};
   // Set when the runner stops claiming: a claimed run has no readable ID, the claim body cannot be read, or the
   // api has another contract version. The runner claims again after a wait. delay: the wait of this stop. A
   // readable run or no run clears it. The same version on GET /health also clears a version stop.
@@ -865,6 +868,7 @@ export function createRunner({
           stopBeats();
           working.delete(key);
           claimedIds.delete(r.id);
+          slotFreed();
         });
       working.set(key, task);
     }
@@ -2440,7 +2444,13 @@ export function createRunner({
       slotWaits.delete(wakeup.id);
       const runId = wakeup.runId;
       resuming.add(runId);
-      exclusive(runId, () => resume(wakeup).finally(() => resuming.delete(runId))).catch((err) => log(`resume ${runId}: ${err}`));
+      // The slot frees after exclusive frees the run, so that the tick of slotFreed can resume the run again.
+      exclusive(runId, () => resume(wakeup))
+        .catch((err) => log(`resume ${runId}: ${err}`))
+        .finally(() => {
+          resuming.delete(runId);
+          slotFreed();
+        });
     }
   }
 
@@ -3290,6 +3300,10 @@ export function createRunner({
     let changed = true;
     // The end of the last work. -Infinity: the work is due.
     let workedAt = -Infinity;
+    slotFreed = () => {
+      changed = true;
+      waker.wake();
+    };
     const streaming = changes
       ? changes((event) => {
           // A ready can follow missed changes, so it counts as a change of the runs. After a lost, the count does
