@@ -37,9 +37,13 @@ for spec in "${SPECS[@]}"; do
     test)
       quint typecheck "$file"
       quint test "$file" --main "$main"
-      # The output of a failed run has the trace that breaks the rule. A run that passes gives its result line.
-      if ! out=$(quint run "$file" --main "$main" --step "$step" --invariant inv --max-samples "$SAMPLES" --max-steps "$steps" 2>&1); then
+      # The output of a failed run has the trace that breaks the rule. A run that passes gives its result line. A
+      # failure also gives the exit code, as a run that fails can have no output.
+      rc=0
+      out=$(quint run "$file" --main "$main" --step "$step" --invariant inv --max-samples "$SAMPLES" --max-steps "$steps" 2>&1) || rc=$?
+      if (( rc != 0 )); then
         echo "$out"
+        echo "quint run failed with exit code $rc" >&2
         exit 1
       fi
       grep -E '^\[ok\]' <<<"$out"
