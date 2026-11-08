@@ -2335,23 +2335,23 @@ export function createRunner({
     return true;
   }
 
-  // A wakeup whose turn started and whose ack failed: the ack only, with no turn. A timeoutMs ends the wait for an api that does not answer.
+  // A wakeup whose turn started and whose ack failed: the ack only, with no turn. Each ack has the timeout
+  // STOP_ACK_TIMEOUT_MS, so an api that does not answer holds the stop STOP_ACK_TIMEOUT_MS at most.
   // A stop can come while the ack of a poll is in flight. The ack of the stop then awaits that ack and sends
   // no second ack: the api gets one ack at a time, and a failed ack logs once. After a failed ack of the poll,
-  // the stop does not send its ack, as with a failed ack of the stop. The ack of the poll has the timeout of the
-  // acks of the stop, so the stop waits for it STOP_ACK_TIMEOUT_MS at most.
-  function ackDelivered(wakeup: Wakeup, options?: { timeoutMs: number }): Promise<void> {
+  // the stop does not send its ack, as with a failed ack of the stop.
+  function ackDelivered(wakeup: Wakeup): Promise<void> {
     const inFlight = acking.get(wakeup.id);
     if (inFlight) return inFlight;
     // The callback of finally runs after the set, also when the ack fails at once.
-    const ack = sendAck(wakeup, options).finally(() => acking.delete(wakeup.id));
+    const ack = sendAck(wakeup).finally(() => acking.delete(wakeup.id));
     acking.set(wakeup.id, ack);
     return ack;
   }
 
-  async function sendAck(wakeup: Wakeup, options?: { timeoutMs: number }): Promise<void> {
+  async function sendAck(wakeup: Wakeup): Promise<void> {
     try {
-      await (options ? client.wakeups.ack(wakeup.id, undefined, options) : client.wakeups.ack(wakeup.id));
+      await client.wakeups.ack(wakeup.id, undefined, { timeoutMs: STOP_ACK_TIMEOUT_MS });
       delivered.delete(wakeup.id);
     } catch (err) {
       log(`ack ${wakeup.reason} ${wakeup.refId}: ${err}`);
@@ -2418,7 +2418,7 @@ export function createRunner({
       if (delivered.has(wakeup.id)) {
         // After a stop, the acks of the stop are the only acks of the delivered wakeups. The loop checks the stop
         // before this ack.
-        await ackDelivered(wakeup, { timeoutMs: STOP_ACK_TIMEOUT_MS });
+        await ackDelivered(wakeup);
         continue;
       }
       if (held || active.has(wakeup.runId)) continue;
@@ -3376,7 +3376,7 @@ export function createRunner({
   async function ackAtStop(): Promise<void> {
     const acked = new Set(delivered.keys());
     const ackAll = (wakeups: Wakeup[]) =>
-      Promise.all(wakeups.map((w) => ackDelivered(w, { timeoutMs: STOP_ACK_TIMEOUT_MS })));
+      Promise.all(wakeups.map((w) => ackDelivered(w)));
     const acks = ackAll([...delivered.values()]);
     await idle();
     await Promise.all([acks, ackAll([...delivered.values()].filter((w) => !acked.has(w.id)))]);
