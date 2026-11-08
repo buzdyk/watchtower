@@ -14,14 +14,10 @@ import {
   type Client,
   DEV_STATUSES,
   type EpicMember,
-  type InProgressWatch,
   isClosed,
-  isUnfiledBlock,
   type MessageSubagent,
   type Question,
   type Reply,
-  type ReplyRound,
-  type ReplyRoundStatus,
   type Run,
   type ScopingDraft,
   RunKind,
@@ -34,7 +30,6 @@ import {
   UnreadableBodyError,
   UnreadableRunError,
   type Wakeup,
-  type WaitingChecks,
   SIGHTING_DEV_STATUSES,
 } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
@@ -50,7 +45,7 @@ import { createDiskJob } from "./disk-job.ts";
 import { createFetchQueue } from "./fetch-queue.ts";
 import type { ChangeStream } from "./events.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
-import type { GitHubPort, OpenPr, PrState } from "./github.ts";
+import type { GitHubPort, OpenPr } from "./github.ts";
 import { createBranchFiles } from "./branch-files.ts";
 import { createHints } from "./hints.ts";
 import type { JevPort } from "./jev.ts";
@@ -76,12 +71,11 @@ import {
   withUserMessage,
 } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./run-env.ts";
-import { createMergeCheck } from "./merge-check.ts";
-import { createPublishCheck } from "./publish-check.ts";
+import { createPrFlow } from "./pr-flow.ts";
 import { createProcessPort, type KillResult, type ProcessPort } from "./processes.ts";
-import { ACTIVE, branchFilesOf, createOrder } from "./order.ts";
+import { branchFilesOf, createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
-import { prRepo, recordsChecks, type RunnerRepos } from "./repos.ts";
+import { recordsChecks, type RunnerRepos } from "./repos.ts";
 import { createSyncJob } from "./sync-job.ts";
 import { activityLog } from "./tool-activity.ts";
 import { createWebSearch, type WebSearch } from "./search.ts";
@@ -89,7 +83,6 @@ import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
 import type { StackReportPort } from "./stack-report.ts";
 import type { StackSweepPort } from "./stacks.ts";
 import { createStacksJob } from "./stacks-job.ts";
-import { periodic } from "./periodic.ts";
 import { inWorktrees, type WorktreePort } from "./worktree.ts";
 
 export { LEASE_LAPSED, LEASE_RENEW_MS } from "./lease.ts";
@@ -281,8 +274,6 @@ const STOPPED = "The runner stopped before the turn ended.";
 const NO_HEARTBEAT = "No heartbeat. The runner stopped without a clean shutdown.";
 // The missed heartbeats after which a running run that no runner process runs is interrupted.
 const STALE_BEATS = 3;
-// The most base PRs that the merged check follows from the base of a stacked PR.
-const MAX_BASE_LEVELS = 5;
 // The longest time that the end of a turn waits for the activity posts. An API that does not answer does
 // not hold the status of the run.
 export const ACTIVITY_FLUSH_MS = 30_000;
@@ -335,18 +326,6 @@ const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
 // An answer run has the tools of a handoff run, and only the skills of /answer-pr (ADR 0025).
 const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
-// The statuses of a reply round whose fix commits are not on origin yet. A sent or superseded round lets a merge
-// run go on, and so does a failed round with each reply posted (unsent()).
-const UNSENT_ROUNDS: readonly ReplyRoundStatus[] = ["draft", "sending", "failed"];
-
-// True when a reply round holds a merge run. A send posts only after its push, so a failed round with each reply
-// that is not dropped posted has its fix commits on origin: only a resolve is left.
-function unsent(round: ReplyRound): boolean {
-  if (!UNSENT_ROUNDS.includes(round.status)) return false;
-  if (round.status !== "failed") return true;
-  const live = round.replies.filter((r) => !r.dropped);
-  return live.length === 0 || live.some((r) => r.postedAt === null);
-}
 // A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list is a second guard on the tools list.
 const CHAT_TOOLS = BASE_TOOLS;
 // A chat reads the web only through search_web (ADR 0030).
@@ -581,67 +560,6 @@ export function createRunner({
     : undefined;
   // The sync of the Linear issues with its resync, and the Jev hints.
   const syncing = createSyncJob({ client, linear, syncMs, hints, hintMs, log });
-  // Checks for open PRs that are behind origin/<prBase> in the background, at most once each mergeMs, and queues a
-  // merge run as mergeMain says.
-  const queueing = periodic({ name: "merge check", every: mergeMs, run: () => checkMerges(), now, log });
-  // The last error of the merge check of each issue. The same error logs once, not on each check.
-  const mergeErrors = new Map<string, string>();
-  // The branch of each issue that the merge check took from Linear. The branch of an issue does not change.
-  const mergeBranches = new Map<string, string>();
-  // The commits of origin/<branch> and origin/<prBase> of each issue that got no merge run at the last
-  // check: its branch had no open PR, another open PR, or a PR whose base is not prBase. GitHub gets no
-  // new question, and the log no new line, until one of the two commits moves. base: the base of the PR of the
-  // watch at that check, null when the branch had no open PR or another open PR.
-  const noOpenPr = new Map<string, { commits: string; base: string | null }>();
-  // The count of retargets. A merge check that a retarget passed keeps no entry of a base that is not prBase: gh
-  // can give it the base from before the retarget.
-  let retargets = 0;
-  // The same commits of each issue whose merge had no conflicts at the last check, with mergeMain conflicts.
-  // The API and git merge-tree get no new call until one of the two commits moves.
-  const noConflicts = new Map<string, string>();
-  // Checks the PRs of the open watches for a merge in the background, at most once each mergeMs, and ends the
-  // watch of a merged PR. Then it polls the watches with waiting checks. mergeMain does not turn it off.
-  const endingMerged = periodic({
-    name: "merged check",
-    every: mergeMs,
-    run: () =>
-      endMergedWatches()
-        .catch((err) => log(`merged check: ${err}`))
-        .then(() => pollWaitingChecks().catch((err) => log(`merged check of waiting checks: ${err}`))),
-    now,
-    log,
-  });
-  // The last line of the check of merged PRs for each watch: a blocked Mark done or an error. The same line
-  // logs once.
-  const mergedLines = new Map<string, string>();
-  // The same for each watch of the poll of waiting checks.
-  const waitingLines = new Map<string, string>();
-  // Runs the merge rule on the PRs of the open watches in the background, at most once each mergeMs, stores each
-  // verdict and merges on merge (merge-check.ts).
-  const checkingVerdicts = periodic({ name: "merge verdict", every: mergeMs, run: () => mergeCheck.check(), now, log });
-  const mergeCheck = createMergeCheck({
-    client,
-    github,
-    root: worktrees.root,
-    autoMerge,
-    holdPaths: mergeHoldPaths,
-    // Without the target repo, the check holds each PR with the number of the test PR: a hold is the safe side.
-    testPr: releaseTestPr === null ? null : { pr: releaseTestPr, repo: repos?.target ?? null },
-    stopped: () => runnerStopped,
-    log,
-  });
-  // The publish check also stops after the abort deadline of the lease, and after a lost lease: another runner can
-  // then hold the lease and publish the same release.
-  const publishCheck =
-    publishCwd === undefined
-      ? undefined
-      : createPublishCheck({ client, github, linear, root: publishCwd, stopped: () => runnerStopped || leasing.lapsed() || leasing.lost(), log });
-  // Publishes the done releases to GitHub and Linear in the background, at most once each mergeMs (publish-check.ts,
-  // ADR 0026).
-  const publishing =
-    publishCheck && periodic({ name: "publish", every: mergeMs, run: () => publishCheck.check(), now, log });
-  // The last error line of the filing of each leftover extraction. The same line logs once.
-  const fileLines = new Map<string, string>();
   // The fetches and pushes of the runner and the updates and checks of the checkout, one at a time.
   const fetchQueue = createFetchQueue(github);
   const { inFetchQueue, fetchOrigin, queuedGithub } = fetchQueue;
@@ -651,6 +569,28 @@ export function createRunner({
   const diskJob = disk && createDiskJob({ client, port: disk, diskReportMs, now, log });
   // The sweep and the report of the stacks.
   const stacksJob = createStacksJob({ stacks, stackSweepMs, stacksReport, stackReportMs, now, log });
+  // The PR flow (pr-flow.ts).
+  const prFlow = createPrFlow({
+    client,
+    github,
+    linear,
+    root: worktrees.root,
+    queue: fetchQueue,
+    prBase,
+    repos,
+    mergeMs,
+    maxMergeRuns,
+    mergeMain,
+    autoMerge,
+    mergeHoldPaths,
+    releaseTestPr,
+    publishCwd,
+    stopped: () => runnerStopped,
+    leaseGone: () => leasing.lapsed() || leasing.lost(),
+    now,
+    log,
+  });
+  const { queueMerges, checkMergedPrs, checkMergeVerdicts, checkPublishes } = prFlow;
 
   // Starts the agent of a claimed run. When the agent gets its Agent SDK session, the API makes a
   // chat-reply wakeup for each message that the user sent while the run started, and a poll gives it
@@ -2853,351 +2793,6 @@ export function createRunner({
     }
   }
 
-  // Starts the merge check of queueing, unless mergeMain or maxMergeRuns turns it off.
-  async function queueMerges(): Promise<void> {
-    if (mergeMain === "never" || maxMergeRuns < 1) return;
-    await queueing.kick();
-  }
-
-  // A watch gets a merge run when it is not done, has an issue, has no active run, and its PR is the open PR
-  // of its branch, has the base prBase, is behind origin/<prBase> and passes mergeMain. No merge run of the
-  // watch may have the commit of origin/<prBase> already: a failed merge run does not run again until the base
-  // moves. A watch with an active run gets its merge run on a later check, after the run ends.
-  async function checkMerges(): Promise<void> {
-    const root = worktrees.root;
-    // One fetch updates the remote refs of all the worktrees.
-    await fetchOrigin(root);
-    const baseSha = await github.head({ cwd: root, ref: `origin/${prBase}` });
-    if (!baseSha) throw new Error(`origin/${prBase} does not exist.`);
-    const watches = await client.inProgress.list();
-    // An issue that left the list loses its entries, so that the maps do not grow.
-    const issues = new Set(watches.map((w) => w.issue));
-    for (const map of [mergeErrors, mergeBranches, noOpenPr, noConflicts]) {
-      for (const issue of map.keys()) if (!issues.has(issue)) map.delete(issue);
-    }
-    let merging = watches.filter((w) => w.latestRun?.kind === "merge" && ACTIVE.includes(w.latestRun.status)).length;
-    // Oldest first: the inProgress list is newest first.
-    for (const w of [...watches].reverse()) {
-      if (runnerStopped || merging >= maxMergeRuns) return;
-      if (!w.issue || !w.prUrl || (w.latestRun && ACTIVE.includes(w.latestRun.status))) continue;
-      // A chat gets no merge run: the api refuses a merge run in a chat (ADR 0011).
-      if (w.latestRun?.kind === "chat") continue;
-      try {
-        if (await queueMerge(w, w.issue, baseSha)) merging++;
-        mergeErrors.delete(w.issue);
-      } catch (err) {
-        const line = `merge check ${w.issue}: ${err}`;
-        if (mergeErrors.get(w.issue) !== line) log(line);
-        mergeErrors.set(w.issue, line);
-      }
-    }
-  }
-
-  // True when the runner queued a merge run in the watch.
-  async function queueMerge(w: InProgressWatch, issue: string, baseSha: string): Promise<boolean> {
-    const root = worktrees.root;
-    const retargetsAtStart = retargets;
-    let branch = w.latestRun?.branch ?? mergeBranches.get(issue);
-    if (!branch) {
-      branch = (await linear.getIssue(issue)).branch;
-      mergeBranches.set(issue, branch);
-    }
-    const head = await github.head({ cwd: root, ref: `origin/${branch}` });
-    if (!head) return false;
-    if ((await github.behind({ cwd: root, branch, base: prBase })) === 0) return false;
-    // The fetch does not prune, so the branch of a merged or closed PR stays on origin.
-    const commits = `${head} ${baseSha}`;
-    if (noOpenPr.get(issue)?.commits === commits || noConflicts.get(issue) === commits) return false;
-    const { runs } = await client.watches.get(w.id);
-    if (runs.some((r) => r.kind === "merge" && r.baseSha === baseSha)) return false;
-    // The fix commits of an answer run stay local until the user sends its round (ADR 0025). A merge run pushes
-    // them, so it waits while the newest round is a draft, sends, or failed before each reply went out. Only an
-    // answer run saves a round.
-    if (runs.some((r) => r.kind === "answer")) {
-      const [round] = await client.watches.replyRounds(w.id);
-      if (round && unsent(round)) return false;
-    }
-    // A merge with no conflicts can wait for the user: "Merge main" on the watch page, or a handoff run.
-    if (mergeMain === "conflicts" && !(await github.conflicts({ cwd: root, branch, base: prBase }))) {
-      noConflicts.set(issue, commits);
-      return false;
-    }
-    // A merge run works on the PR of the watch, whose base is prBase. Another open PR of the branch, or another
-    // base, fails the run at its start.
-    const open = await github.findOpenPr({ cwd: root, branch });
-    if (!open || !w.prUrl || !samePr(open.url, w.prUrl)) {
-      if (open) log(`merge check ${issue}: the open PR of ${branch} is ${open.url}, not the PR of the watch ${w.prUrl}`);
-      // A retarget changes the base of the PR, not which PR is open.
-      noOpenPr.set(issue, { commits, base: null });
-      return false;
-    }
-    if (open.base !== prBase) {
-      log(`merge check ${issue}: the base of ${open.url} is ${open.base}, not ${prBase}`);
-      if (retargets === retargetsAtStart) noOpenPr.set(issue, { commits, base: open.base });
-      return false;
-    }
-    noOpenPr.delete(issue);
-    try {
-      const r = await client.runs.create({ watchId: w.id, kind: "merge", baseSha });
-      log(`run ${r.id}: queued a merge of origin/${prBase} at ${baseSha.slice(0, 7)} into ${branch}`);
-      return true;
-    } catch (err) {
-      // 409: the watch got an active run, or it is done, since the list. A later check tries again.
-      if (err instanceof ApiRequestError && err.status === 409) return false;
-      throw err;
-    }
-  }
-
-  async function checkMergedPrs(): Promise<void> {
-    await endingMerged.kick();
-  }
-
-  async function checkMergeVerdicts(): Promise<void> {
-    await checkingVerdicts.kick();
-  }
-
-  async function checkPublishes(): Promise<void> {
-    await publishing?.kick();
-  }
-
-  // Each open watch with a PR, also a watch without an issue. The merge marks a watch done once: a watch with
-  // mergeDoneAt that the user reopened stays open. A failure for one watch logs, and the next check tries again.
-  async function endMergedWatches(): Promise<void> {
-    const watches = await client.inProgress.list();
-    const ids = new Set(watches.map((w) => w.id));
-    for (const id of mergedLines.keys()) if (!ids.has(id)) mergedLines.delete(id);
-    for (const w of watches) {
-      if (runnerStopped) return;
-      if (!w.prUrl || w.mergeDoneAt) continue;
-      const name = w.issue ?? `watch ${w.id}`;
-      let line: string | null;
-      try {
-        line = await endMergedWatch(w, w.prUrl, name);
-      } catch (err) {
-        line = `merged check ${name}: ${err}`;
-      }
-      if (line && mergedLines.get(w.id) !== line) log(line);
-      if (line) mergedLines.set(w.id, line);
-      else mergedLines.delete(w.id);
-    }
-  }
-
-  // The line to log when the watch stays open after the merge of its PR, else null. A watch whose merge the
-  // API stored (prMergedAt) gets no new question to GitHub: only the checks of Mark done can still fail.
-  // A stacked PR has the branch of another PR as its base. Its merge ends the watch only when its
-  // code is on the base of its repo (baseOf): each base PR of the chain merged at or after the PR above it merged
-  // into its branch, and the lowest base PR merged into the base. An open stacked PR whose base PR landed gets that base.
-  async function endMergedWatch(w: InProgressWatch, prUrl: string, name: string): Promise<string | null> {
-    let mergedAt = w.prMergedAt;
-    if (!mergedAt) {
-      const pr = await github.prState({ cwd: worktrees.root, url: prUrl });
-      if (pr.state === "CLOSED") return null;
-      const at = await baseOf(prUrl);
-      if (pr.state === "OPEN" && pr.base === at.base) {
-        // GitHub can retarget a stacked PR when it deletes the branch of the merged base PR. The entry of a merge
-        // check that saw the old base then stays, because the commits do not move. Without the entry, the next
-        // merge check asks GitHub again. An entry of no open PR, or of another open PR, stays. The merge check
-        // knows only prBase, so the clean-up applies only to that base.
-        const entry = w.issue && at.base === prBase ? noOpenPr.get(w.issue) : undefined;
-        if (w.issue && entry?.base && entry.base !== prBase) noOpenPr.delete(w.issue);
-        return null;
-      }
-      if (pr.state === "MERGED" && pr.base === at.base) {
-        mergedAt = pr.mergedAt;
-      } else {
-        // An open PR has no merge time, so the order of the merges does not apply to it.
-        const chain = await landing(pr.base, pr.state === "MERGED" ? { url: prUrl, mergedAt: pr.mergedAt } : null, at);
-        if (pr.state === "OPEN") {
-          if (chain.landed) return await retarget(w, prUrl, at.base, name);
-          return chain.line && `merged check ${name}: no retarget of ${prUrl}: ${chain.line}`;
-        }
-        if (!chain.landed) {
-          return chain.line && `merged check ${name}: ${prUrl} merged into ${pr.base}, but the watch stays open: ${chain.line}`;
-        }
-        mergedAt = chain.mergedAt;
-      }
-    }
-    const { watch, blocked } = await client.watches.merged(w.id, { prUrl, mergedAt });
-    if (blocked && isUnfiledBlock(blocked)) await fileLeftovers(w.id, prUrl, name);
-    if (blocked) return `merged check ${name}: ${prUrl} merged, but the watch stays open: ${blocked}`;
-    if (watch.mergeDoneAt) log(`merged check ${name}: ${prUrl} merged, so the watch is done`);
-    return null;
-  }
-
-  // The watches with a PR and waiting checks (ADR 0024). A failure for one watch logs, and the next check tries again.
-  async function pollWaitingChecks(): Promise<void> {
-    if (runnerStopped) return;
-    const items = await client.checks.waiting();
-    const ids = new Set(items.map((w) => w.watchId));
-    for (const id of waitingLines.keys()) if (!ids.has(id)) waitingLines.delete(id);
-    for (const w of items) {
-      if (runnerStopped) return;
-      let line: string | null;
-      try {
-        line = await pollWaiting(w);
-      } catch (err) {
-        line = `merged check watch ${w.watchId}: ${err}`;
-      }
-      if (line && waitingLines.get(w.watchId) !== line) log(line);
-      if (line) waitingLines.set(w.watchId, line);
-      else waitingLines.delete(w.watchId);
-    }
-  }
-
-  // The line to log for a watch with waiting checks, else null. Only a release of Watch Tower runs a check, so a PR
-  // in another repo drops them, with no call to GitHub. The open watches are the job of endMergedWatch. For a done
-  // watch with no known merge: a closed PR drops its checks, and a merge into the base of its repo, also through the
-  // chain of a stacked PR, sets prMergedAt, so that the next release starts them. The watch stays done. An open PR
-  // gets nothing, and no retarget. The base and the repo of the chain come from baseOf.
-  async function pollWaiting({ watchId, prUrl, doneAt, prMergedAt }: WaitingChecks): Promise<string | null> {
-    if (!prUrl) return null;
-    const name = `watch ${watchId}`;
-    if (repos?.watchtower && prRepo(prUrl) !== repos.watchtower) return drop(watchId, prUrl, "other-repo", name);
-    if (!doneAt || prMergedAt) return null;
-    const pr = await github.prState({ cwd: worktrees.root, url: prUrl });
-    if (pr.state === "CLOSED") return drop(watchId, prUrl, "closed", name);
-    if (pr.state !== "MERGED") return null;
-    let mergedAt = pr.mergedAt;
-    const at = await baseOf(prUrl);
-    if (pr.base !== at.base) {
-      const chain = await landing(pr.base, { url: prUrl, mergedAt: pr.mergedAt }, at);
-      if (!chain.landed) return chain.line && `merged check ${name}: ${prUrl} merged into ${pr.base}, but its release checks wait: ${chain.line}`;
-      mergedAt = chain.mergedAt;
-    }
-    await client.watches.merged(watchId, { prUrl, mergedAt });
-    log(`merged check ${name}: ${prUrl} of the done watch merged, so a release after the merge starts its release checks`);
-    return null;
-  }
-
-  // Drops the waiting checks of the watch for the reason, with one line for the checks that the API dropped.
-  async function drop(watchId: string, prUrl: string, reason: "closed" | "other-repo", name: string): Promise<null> {
-    const dropped = await client.watches.dropChecks(watchId, { prUrl, reason });
-    const why = reason === "closed" ? "closed without a merge" : "is in another repo than Watch Tower";
-    const n = dropped.length;
-    if (n > 0) log(`merged check ${name}: ${prUrl} ${why}, so the runner dropped ${n} waiting release ${n === 1 ? "check" : "checks"}`);
-    return null;
-  }
-
-  // The base that a PR merges into, and the repo of its chain of base PRs (ADR 0024).
-  // The base of the target repo is prBase, and gh reads the chain in worktrees.root. A PR of another repo (the repo
-  // of Watch Tower, when the runner targets a product repo) merges into the default branch of its repo, and its
-  // chain is in its repo. A runner that cannot read the target repo, or a URL that is not a GitHub PR, gets prBase.
-  async function baseOf(prUrl: string): Promise<{ base: string; repo?: string }> {
-    const repo = prRepo(prUrl);
-    if (!repos?.target || !repo || repo === repos.target) return { base: prBase };
-    return { base: await github.defaultBranch({ cwd: worktrees.root, repo }), repo };
-  }
-
-  // Sets the base of an open stacked PR to the base of its repo (baseOf), after its base PR landed. The merge queue
-  // of queueMerges then applies to a PR of the target repo. The line of a failure, else null: the next check tries again.
-  async function retarget(w: InProgressWatch, prUrl: string, base: string, name: string): Promise<string | null> {
-    try {
-      await github.retargetPr({ cwd: worktrees.root, url: prUrl, base });
-    } catch (err) {
-      return `merged check ${name}: retarget of ${prUrl} to ${base} failed: ${err}`;
-    }
-    // The merge check kept "no open PR on prBase" for the commits of the branch and of prBase. The new base does
-    // not change them, so the next merge check asks GitHub again.
-    retargets++;
-    if (w.issue) noOpenPr.delete(w.issue);
-    log(`merged check ${name}: the base PR of ${prUrl} landed, so the runner retargets it to ${base}`);
-    return null;
-  }
-
-  // Follows the chain of base PRs from the branch until a PR merged into the base: prBase, or at.base for the
-  // branches of at.repo. landed: the merge time of that PR. Else a line for the log, or null while a base PR is open: a later check looks again. The walk
-  // stops after MAX_BASE_LEVELS levels, or at a branch that it saw before, so that a cycle of bases cannot loop.
-  // child is the PR that merged into the branch, null for an open PR. A base PR carries the code of the child
-  // only when the child merged at or before the base PR merged.
-  async function landing(
-    branch: string,
-    child: { url: string; mergedAt: string } | null,
-    at: { base: string; repo?: string } = { base: prBase },
-  ): Promise<{ landed: true; mergedAt: string } | { landed: false; line: string | null }> {
-    const seen = new Set<string>();
-    for (let level = 0; level < MAX_BASE_LEVELS; level++) {
-      if (seen.has(branch)) return { landed: false, line: `the chain of base PRs comes back to ${branch}` };
-      seen.add(branch);
-      const step = carrier(branch, child, await github.branchPrs({ cwd: worktrees.root, branch, repo: at.repo }), at.base);
-      if (!step.pr) return { landed: false, line: step.line };
-      const pr = step.pr;
-      child = { url: pr.url, mergedAt: pr.mergedAt };
-      if (pr.base === at.base) return { landed: true, mergedAt: pr.mergedAt };
-      branch = pr.base;
-    }
-    return { landed: false, line: `the chain of base PRs has more than ${MAX_BASE_LEVELS} levels` };
-  }
-
-  // The merged PR of the branch that carries the code of the child to the next base, from the PRs of the branch,
-  // the newest first. A branch can have more than one PR. For a merged child: the first PR that merged at or after
-  // the child, so the earliest PR with its code. For an open child: the newest merged PR, and only when no PR of
-  // the branch is open. An open PR can carry new commits of the branch that the child builds on, and a retarget
-  // would then show them in the diff of the child. Else a line for the log, or null while the code of the child
-  // can still land through an open PR.
-  function carrier(
-    branch: string,
-    child: { url: string; mergedAt: string } | null,
-    prs: Array<PrState & { url: string; base: string }>,
-    base: string,
-  ): { pr: { url: string; mergedAt: string; base: string }; line?: never } | { pr?: never; line: string | null } {
-    const merged = prs.flatMap((pr) => (pr.state === "MERGED" ? [{ url: pr.url, mergedAt: pr.mergedAt, base: pr.base }] : []));
-    const newestMerged = merged[0];
-    const open = prs.find((pr) => pr.state === "OPEN");
-    if (child) {
-      const childAt = Date.parse(child.mergedAt);
-      let earliest: (typeof merged)[number] | undefined;
-      for (const pr of merged) {
-        const at = Date.parse(pr.mergedAt);
-        if (at >= childAt && (!earliest || at < Date.parse(earliest.mergedAt))) earliest = pr;
-      }
-      if (earliest) return { pr: earliest };
-      if (open) return { line: null };
-      if (newestMerged) {
-        return {
-          line: `${child.url} merged into ${branch} after the PR of ${branch} merged into ${newestMerged.base}, so its code is not on ${base}`,
-        };
-      }
-    } else {
-      if (open && newestMerged) return { line: `${branch} has the open PR ${open.url}, so its code can change` };
-      if (open) return { line: null };
-      if (newestMerged) return { pr: newestMerged };
-    }
-    const newest = prs[0];
-    if (!newest) return { line: `${branch} has no PR` };
-    return { line: `the PR of ${branch}, ${newest.url}, closed without a merge` };
-  }
-
-  // Files each leftover extraction of the watch of a merged PR to Backlog, in the team of the extraction
-  // (ADR 0016). Only an unfiled extraction that is not filing and has no error: the runner files it once, and
-  // after a failed filing the user files or drops it. The link of the issue lets a later check close the watch.
-  async function fileLeftovers(watchId: string, prUrl: string, name: string): Promise<void> {
-    for (const e of await client.watches.extractions(watchId)) {
-      if (runnerStopped) return;
-      if (e.status !== "unfiled" || e.filing || e.error) continue;
-      // An extraction with no body gets only the line, with no empty lines before it.
-      const line = `Filed by Watch Tower when ${prUrl} merged.`;
-      try {
-        // leftover: the API files only an unfiled extraction, so a drop since the list stays, and it records
-        // the action as of "watchtower", not of the user.
-        await client.extractions.file(e.id, { body: e.body.trim() ? `${e.body}\n\n${line}` : line, leftover: true });
-      } catch (err) {
-        // 409: the user or Jev filed, dropped or fixed the extraction since the list. Another error logs, and the
-        // runner goes on to the next extraction. The next check tries this extraction again. The same error
-        // line logs once.
-        if (err instanceof ApiRequestError && err.status === 409) {
-          fileLines.delete(e.id);
-        } else {
-          const errLine = `merged check ${name}: file extraction ${e.id}: ${err}`;
-          if (fileLines.get(e.id) !== errLine) log(errLine);
-          fileLines.set(e.id, errLine);
-        }
-        continue;
-      }
-      fileLines.delete(e.id);
-      log(`merged check ${name}: ${prUrl} merged, so the runner files extraction ${e.id} to Backlog`);
-    }
-  }
-
   // Each tick takes or renews the lease first, and works only when this runner holds it. A tick comes each
   // LEASE_RENEW_MS at most, and renewDuring renews during the work. The work runs on a wake, or when pollMs passed
   // since the last work. A wake during a tick starts the next tick at once, so no change after the reads is lost.
@@ -3290,7 +2885,7 @@ export function createRunner({
     runnerStopped = true;
     for (const controller of controllers) controller.abort();
     // Each stop() aborts its jobs at once, before it stops the commands of its ports.
-    const jobs = [syncing, checkoutJob, queueing, endingMerged, checkingVerdicts, publishing, diskJob, stacksJob].map((j) => j?.stop());
+    const jobs = [syncing, checkoutJob, prFlow, diskJob, stacksJob].map((j) => j?.stop());
     // A SIGTERM runs stop() two times. The acks start at the first stop only, so that a failed ack is sent
     // and logged once.
     stopAcks ??= ackAtStop();

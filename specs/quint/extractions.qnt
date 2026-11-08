@@ -45,9 +45,9 @@
 //                   the message while no turn got it.
 //   markDone        doneBlocker in packages/api/src/routes/watches.ts: the checks of the base, a message that waits
 //                   (messageWaits), and last the unfiled extractions (unfiledBlock).
-//   checkMerged     endMergedWatch() and fileLeftovers() in runner.ts, and markMerged in watches.ts: when the
-//                   unfiled block is the only block, the runner files each unfiled extraction that is not filing
-//                   and has no error, with leftover.
+//   checkMerged     endMergedWatch() and fileLeftovers() in packages/runner/src/pr-flow.ts, and markMerged in
+//                   watches.ts: when the unfiled block is the only block, the runner files each unfiled extraction
+//                   that is not filing and has no error, with leftover.
 module extractions {
   import base.* from "./base"
   import pr as S3 from "./pr"
@@ -91,7 +91,7 @@ module extractions {
   // The checks of doneBlocker before the unfiled check.
   def otherBlock(watch: int): bool = doneBlocked(w, watch) or messageWaits(watch)
   def blockedX(watch: int): bool = otherBlock(watch) or unfiledOf(watch).size() > 0
-  // isUnfiledBlock in runner.ts: the unfiled check is the block.
+  // isUnfiledBlock in pr-flow.ts: the unfiled check is the block.
   def onlyUnfiledBlock(watch: int): bool = not(otherBlock(watch)) and unfiledOf(watch).size() > 0
 
   // requireUnfiled: unfiled and not filing.
