@@ -650,7 +650,8 @@ export function createRunner({
   ): Promise<Outcome> {
     return exclusive(claimed.id, async () => {
       const set = { ...(baseSha ? { baseSha } : {}), ...(base ? { base } : {}) };
-      await client.runs.update(claimed.id, { worktree, branch, ...set });
+      // cwd: the directory of the session, for the command on the run card that resumes it in a terminal.
+      await client.runs.update(claimed.id, { worktree, branch, cwd, ...set });
       await client.runs.heartbeat(claimed.id);
       const r: Working = { ...claimed, kind, worktree, branch, ...set, ...(prUrl ? { checkedPr: prUrl } : {}) };
       if (r.issue && epic) await client.drafts.open(r.issue, { runId: r.id, members: epic });
@@ -1409,6 +1410,8 @@ export function createRunner({
       // when the sweep removed it (WT-635).
       const worktree = r.worktree ? await liveWorktree(r, r.worktree) : null;
       const cwd = worktree ?? worktrees.root;
+      // The directory of the turn, for the command on the run card that resumes the session in a terminal.
+      if (r.cwd !== cwd) await client.runs.update(r.id, { cwd });
       // The agent has no GitHub token (ADR 0012), so the runner fetches origin before each resume of an implementation
       // run. The first turn gets fresh refs from the fetch of ensureWorktree.
       if (r.kind === "implementation" && worktree) await fetchBeforeTurn(r.id, cwd);

@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { Heart, HeartCrack, HeartPulse } from "lucide-react";
 import type { Run } from "@watchtower/contract";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -9,6 +10,9 @@ import { CLOCK_MS, useNow } from "../useLive.ts";
 // shows the last one and no health. The heartbeat is for information only: it does not change the
 // status of a run.
 const HEARTBEAT_LIMIT_MS = 2 * 60_000;
+
+// How long the copy button of the resume command says Copied.
+const COPIED_MS = 1500;
 
 type RunCardProps = {
   run: Run;
@@ -28,6 +32,7 @@ export function RunCard({ run }: RunCardProps) {
       <p className="run-time">{elapsed(run)}</p>
       <HeldBy run={run} />
       {run.error && <p className={run.status === "interrupted" ? "run-reason" : "run-error"}>{run.error}</p>}
+      <ResumeCommand run={run} />
     </article>
   );
 }
@@ -46,6 +51,65 @@ export function HeldBy({ run }: { run: Run }) {
         </span>
       ))}
     </p>
+  );
+}
+
+// The command that resumes the Agent SDK session of the run in a terminal of the devcontainer. The SDK stores the
+// session under ~/.claude/projects/ in a folder for the directory of the run, so the command starts in cwd. A single
+// quote in cwd ends the quoted string, adds an escaped quote and starts a new quoted string.
+export function resumeCommand(run: Pick<Run, "cwd" | "sdkSessionId">): string | null {
+  if (!run.cwd || !run.sdkSessionId) return null;
+  return `cd '${run.cwd.replaceAll("'", "'\\''")}' && claude --resume ${run.sdkSessionId}`;
+}
+
+// Only a done, failed or waiting run shows the command. The runner writes to the session of a queued, running or
+// interrupted run, or resumes it. A waiting run resumes on an answer in Watch Tower too, so the card warns.
+// A page that is not on localhost or https has no Clipboard API: the command shows in a read-only field that
+// the user can select, with no button.
+export function ResumeCommand({ run }: { run: Run }) {
+  const command = resumeCommand(run);
+  if (!command || (run.status !== "done" && run.status !== "failed" && run.status !== "waiting")) return null;
+  const canCopy = typeof navigator !== "undefined" && typeof navigator.clipboard?.writeText === "function";
+  return (
+    <div className="run-resume">
+      {canCopy ? (
+        <p className="run-resume-command">
+          <code>{command}</code>
+          <CopyCommand command={command} />
+        </p>
+      ) : (
+        <input
+          className="run-resume-field"
+          type="text"
+          readOnly
+          aria-label="Command that resumes the run"
+          value={command}
+          onFocus={(e) => e.currentTarget.select()}
+        />
+      )}
+      {run.status === "waiting" && <p className="run-held">Answer in the terminal or here, not both.</p>}
+    </div>
+  );
+}
+
+function CopyCommand({ command }: { command: string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const copy = async () => {
+    clearTimeout(timer.current);
+    try {
+      await navigator.clipboard.writeText(command);
+      setState("copied");
+    } catch {
+      setState("failed");
+    }
+    timer.current = setTimeout(() => setState("idle"), COPIED_MS);
+  };
+  return (
+    <button type="button" className="link-button" aria-label="Copy the command that resumes the run" onClick={copy}>
+      <span aria-live="polite">{state === "copied" ? "Copied" : state === "failed" ? "Could not copy" : "Copy"}</span>
+    </button>
   );
 }
 

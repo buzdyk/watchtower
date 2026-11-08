@@ -88,7 +88,7 @@ describe("startRun", () => {
       yield result();
     });
     expect(await runner.startRun(claimed, start)).toBe("done");
-    expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", { worktree: null, branch: null });
+    expect(fake.runs.update).toHaveBeenNthCalledWith(1, "run1", { worktree: null, branch: null, cwd: "/repo" });
     expect(fake.runs.heartbeat).toHaveBeenCalledWith("run1");
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID });
@@ -765,6 +765,24 @@ describe("wakeups", () => {
     expect(calls[0]!.options.resume).toBe("sdk-1");
     expect(fake.runs.update.mock.calls).toEqual([
       ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
+      ["run1", { cwd: "/repo" }],
+      ["run1", { status: "done", runner: RUNNER_ID }],
+    ]);
+  });
+
+  // The run card shows the command that resumes the session in its directory. A run that has the directory of the
+  // turn gets no write.
+  it("sets cwd at the start of a resume turn only when the run has another directory", async () => {
+    const { fake, runner, calls } = setup(async function* () {
+      yield result();
+    });
+    fake.runs.get.mockResolvedValue(stored({ status: "failed", error: "boom", cwd: "/repo" }));
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls[0]!.options.cwd).toBe("/repo");
+    expect(fake.runs.update.mock.calls).toEqual([
+      ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
       ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
   });
@@ -825,6 +843,7 @@ describe("wakeups", () => {
       expect(calls[0]!.prompt).toMatch(/\n\nYour question to the user is still open\. Do not ask it again\. Its answer comes in a later turn\.$/);
       expect(fake.runs.update.mock.calls).toEqual([
         ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "waiting", error: null } }],
+        ["run1", { cwd: "/repo" }],
         ["run1", { status: "waiting", runner: RUNNER_ID }],
       ]);
     });
@@ -853,6 +872,7 @@ describe("wakeups", () => {
     expect(calls[0]!.prompt).not.toContain("Your question to the user is still open.");
     expect(fake.runs.update.mock.calls).toEqual([
       ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
+      ["run1", { cwd: "/repo" }],
       ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
   });
@@ -939,6 +959,7 @@ describe("wakeups", () => {
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "SQLite it is.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update.mock.calls).toEqual([
       ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "done", error: null } }],
+      ["run1", { cwd: "/repo" }],
       ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
   });
@@ -963,8 +984,9 @@ describe("wakeups", () => {
       chatBefore: { status: "failed", error: "boom" },
     });
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "Retried.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
+    expect(fake.runs.update).toHaveBeenNthCalledWith(2, "run1", { cwd: "/repo" });
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "done", runner: RUNNER_ID });
-    expect(fake.runs.update).toHaveBeenCalledTimes(2);
+    expect(fake.runs.update).toHaveBeenCalledTimes(3);
   });
 
   it("resumes the latest run in its worktree on the message of Fix here, and fix_extraction marks the extraction fixed", async () => {
@@ -1216,6 +1238,7 @@ describe("wakeups", () => {
     expect(fake.runs.addMessage).toHaveBeenCalledWith("run1", { text: "I wait for your answer.", subagent: null }, { timeoutMs: POST_TIMEOUT_MS });
     expect(fake.runs.update.mock.calls).toEqual([
       ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String), chatBefore: { status: "waiting", error: null } }],
+      ["run1", { cwd: "/repo" }],
       ["run1", { status: "waiting", runner: RUNNER_ID }],
     ]);
     expect(fake.drafts.complete).not.toHaveBeenCalled();
@@ -2599,6 +2622,7 @@ describe("restarts", () => {
     expect(ackedBeforeResult).toBe(true);
     expect(fake.runs.update.mock.calls).toEqual([
       ["run1", { status: "running", error: null, wakeupId: "w1", runner: expect.any(String) }],
+      ["run1", { cwd: "/repo" }],
       ["run1", { status: "done", runner: RUNNER_ID }],
     ]);
   });
