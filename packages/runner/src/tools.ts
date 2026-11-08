@@ -181,7 +181,7 @@ export function createToolset({
     return [askQuestion, recordDecision];
   };
 
-  // The user of a watch without an issue asks which issues to pick up. The list shows as cards in the chat.
+  // The user of a watch without an issue asks which issues to pick up. The list shows as cards in the messages of the watch.
   const suggestIssues = tool(
     SUGGEST_ISSUES,
     "Send a list of Linear issues that fit the ask of the user. Each item is an issue key and a summary of one or two sentences: why the issue fits. The watch page shows the list as cards with a button that starts a watch. The run goes on.",

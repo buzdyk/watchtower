@@ -18,7 +18,7 @@ export const INT4_MAX = 2_147_483_647;
 
 // --- Messages ----------------------------------------------------------------
 
-// The chat of a watch: the messages of the user and the text the agent writes in each run of the watch.
+// The messages of a watch: the text of the user and the text of the agent in each run of the watch.
 export const MessageAuthor = z.enum(["agent", "user"]);
 
 // The subagent of an agent message: the session started it with the `Agent` tool.
@@ -172,7 +172,7 @@ export const Question = z.object({
 
 export const CreateQuestion = z
   .object({
-    // A question without a run has no chat to answer it in, so the run is required.
+    // A question without a run has no messages to answer it in, so the run is required.
     runId: Id,
     // No issue: the API takes the issue of the watch of the run. It drops an issue that an old client sends.
     question: z.string().min(1),
@@ -438,7 +438,7 @@ export const PostedReply = z.object({ wakeupId: Id, replyId: Id });
 // --- Wakeups -----------------------------------------------------------------
 
 // The one resume signal (ADR 0004): an answered question, a review round where every
-// finding has an answer, or a user message in the chat of the watch (chat-reply). The runner reads
+// finding has an answer, or a user message of the watch (chat-reply). The runner reads
 // pending wakeups and resumes the run.
 // review-disputed: the reviewer disputed the answer to a finding, so the finding is open again. Its refId is the
 // finding ID, and its runId is the author run of the last answer to the finding.
@@ -483,7 +483,7 @@ export const Wakeup = z.object({
   createdAt: Timestamp,
 });
 
-// delivered: false when the runner did not give the chat message to the agent: the run has no Agent SDK
+// delivered: false when the runner did not give the user message to the agent: the run has no Agent SDK
 // session, its watch is done, or a later run of the watch exists. The message then waits for a run again.
 export const AckWakeup = z.object({ delivered: z.boolean().default(true) });
 
@@ -618,7 +618,7 @@ export const Search = SearchFields.extend({
 // The decision of the merge rule (mergeVerdict in merge.ts).
 export const MergeDecision = z.enum(["merge", "wait", "hold"]);
 
-// A watch holds all the work on one topic or ticket: its chat, its runs and its extractions.
+// A watch holds all the work on one topic or ticket: its messages, its runs and its extractions.
 // It can link to one Linear issue, or to none.
 export const Watch = z.object({
   id: Id,

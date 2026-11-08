@@ -234,7 +234,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // watch is an ops watch.
       startRun: (watchId: string, input: s.StartWatchRun) =>
         call("POST", `/watches/${id(watchId)}/runs`, s.Run, input),
-      // The chat of the watch: the messages of the user and of all its runs. Oldest first.
+      // The messages of the watch: the messages of the user and of all its runs. Oldest first.
       messages: (watchId: string) => call("GET", `/watches/${id(watchId)}/messages`, z.array(s.Message)),
       // A user message. It resumes the latest run, now or when its agent gets an Agent SDK session.
       // 409 when the watch is done or is an ops watch.
@@ -381,7 +381,7 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
         call("POST", `/runs/${id(runId)}/interrupt`, s.Run, { reason, ...more } satisfies s.InterruptRun),
       // The runner starts the agent of the run, and then beats while the agent works.
       heartbeat: (runId: string) => call("POST", `/runs/${id(runId)}/heartbeat`, s.Run),
-      // The text the agent writes in the run. It goes into the chat of the watch of the run.
+      // The text the agent writes in the run. It goes into the messages of the watch of the run.
       addMessage: (runId: string, input: s.CreateAgentMessage, options?: RequestOptions) =>
         call("POST", `/runs/${id(runId)}/messages`, s.Message, input, options),
       // A tool call, an end of a turn, or a start or end of a subagent in the run.
