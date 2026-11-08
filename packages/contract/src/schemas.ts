@@ -532,13 +532,17 @@ export const SearchSource = z
   .strict();
 
 // The Jev score of the fetched pages for instructions to an agent (WT-683). It is a warning only: it blocks
-// nothing. model: the model that answered. max: the highest p of a scored page. flagged: the fetched URLs with a p at
-// the threshold of the runner or over it. Null when the runner has no Jev, or when no page got a score.
+// nothing. Null only when the runner has no Jev. model: the model that answered, and max: the highest p of a scored
+// page. They are both null when no page got a score: each Jev call failed, or the search fetched no page. flagged:
+// the fetched URLs with a p at the threshold of the runner or over it. unscored: the fetched URLs with no score,
+// because each Jev call for the URL failed. A URL with a score for one fetch is not unscored, so no URL is in
+// flagged and in unscored.
 export const SearchInjection = z
   .object({
-    model: z.string().min(1).max(100),
-    max: z.number().min(0).max(1),
+    model: z.string().min(1).max(100).nullable(),
+    max: z.number().min(0).max(1).nullable(),
     flagged: z.array(z.string().max(2_000)).max(20),
+    unscored: z.array(z.string().max(2_000)).max(20),
   })
   .strict();
 
@@ -570,6 +574,22 @@ export const RecordSearch = SearchFields.extend({ injection: SearchFields.shape.
   })
   .refine((s) => s.injection === null || s.injection.flagged.every((url) => s.fetched.includes(url)), {
     message: "each flagged url is in fetched",
+    path: ["injection", "flagged"],
+  })
+  .refine((s) => s.injection === null || s.injection.unscored.every((url) => s.fetched.includes(url)), {
+    message: "each unscored url is in fetched",
+    path: ["injection", "unscored"],
+  })
+  .refine((s) => s.injection === null || !s.injection.unscored.some((url) => s.injection!.flagged.includes(url)), {
+    message: "no url is flagged and unscored",
+    path: ["injection", "unscored"],
+  })
+  .refine((s) => s.injection === null || (s.injection.model === null) === (s.injection.max === null), {
+    message: "model and max are both null or both set",
+    path: ["injection", "max"],
+  })
+  .refine((s) => s.injection === null || s.injection.max !== null || s.injection.flagged.length === 0, {
+    message: "a flagged url needs a score",
     path: ["injection", "flagged"],
   })
   .refine((s) => (s.status === "done" ? s.summary !== null : s.summary === null), {

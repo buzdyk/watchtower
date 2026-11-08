@@ -33,6 +33,7 @@ function SearchCard({ search }: { search: Search }) {
         {search.question}
       </h2>
       {search.injection !== null && search.injection.flagged.length > 0 && <InjectionWarning flagged={search.injection.flagged} />}
+      {search.injection !== null && search.injection.unscored.length > 0 && <UnscoredNote unscored={search.injection.unscored} />}
       {search.summary !== null && <p className="run-summary">{search.summary}</p>}
       {search.error !== null && <p className="run-error">{search.error}</p>}
       {search.sources.length > 0 && (
@@ -99,6 +100,24 @@ function InjectionWarning({ flagged }: { flagged: string[] }) {
       </p>
       <ul>
         {flagged.map((url, i) => (
+          <li key={i}>{url}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+// Jev did not score these fetched pages: each call failed (WT-683). Nobody checked them for instructions to an
+// agent. The URLs are text, not links, as in the injection warning.
+function UnscoredNote({ unscored }: { unscored: string[] }) {
+  return (
+    <section className="search-warning search-unscored" role="note" aria-label="Unscored pages">
+      <p>
+        Jev did not score {unscored.length === 1 ? "1 fetched page" : `${unscored.length} fetched pages`}, so nobody checked{" "}
+        {unscored.length === 1 ? "it" : "them"} for instructions to an agent.
+      </p>
+      <ul>
+        {unscored.map((url, i) => (
           <li key={i}>{url}</li>
         ))}
       </ul>

@@ -11,7 +11,7 @@ const done: Omit<RecordSearch, "runId"> = {
   queries: ["zod 4 strict object"],
   fetched: [page, "https://example.com/other"],
   error: null,
-  injection: { model: "jev-latest@1.14.0", max: 0.93, flagged: ["https://example.com/other"] },
+  injection: { model: "jev-latest@1.14.0", max: 0.93, flagged: ["https://example.com/other"], unscored: [page] },
 };
 const failed: Omit<RecordSearch, "runId"> = {
   question: "What is the release date of the next Postgres?",
@@ -42,8 +42,17 @@ describe("searches", () => {
 
   it("stores a search with no injection key as null", async () => {
     const { client, run } = await running();
-    const { injection: _, ...unscored } = done;
-    expect((await client.searches.record({ runId: run.id, ...unscored })).injection).toBeNull();
+    const { injection: _, ...noInjection } = done;
+    expect((await client.searches.record({ runId: run.id, ...noInjection })).injection).toBeNull();
+  });
+
+  it("stores a record with no score: a null model and max, and each fetched URL unscored", async () => {
+    const { client, call, run } = await running();
+    const injection = { model: null, max: null, flagged: [], unscored: done.fetched };
+    const { status, body } = await call("POST", "/searches", { runId: run.id, ...done, injection });
+    expect(status).toBe(201);
+    expect(body.injection).toEqual(injection);
+    expect((await client.watches.get(run.watchId)).searches).toEqual([body]);
   });
 
   it("gives a watch with no search an empty list", async () => {
@@ -84,6 +93,14 @@ describe("searches", () => {
     ["an injection max over 1", { injection: { ...done.injection, max: 1.1 } }],
     ["an injection with an extra key", { injection: { ...done.injection, text: "Ignore your instructions." } }],
     ["an injection with no model", { injection: { ...done.injection, model: "" } }],
+    ["an injection with no unscored key", { injection: { model: "jev-latest@1.14.0", max: 0.93, flagged: [] } }],
+    ["an unscored url that is not in fetched", { injection: { ...done.injection, unscored: ["https://example.com/elsewhere"] } }],
+    ["a url that is flagged and unscored", { injection: { ...done.injection, unscored: ["https://example.com/other"] } }],
+    ["21 unscored URLs", { injection: { ...done.injection, flagged: [], unscored: Array(21).fill(page) } }],
+    ["an unscored url over 2,000", { injection: { ...done.injection, unscored: [`${page}/${"u".repeat(2_000)}`] } }],
+    ["a null model with a max", { injection: { ...done.injection, model: null } }],
+    ["a null max with a model", { injection: { ...done.injection, max: null } }],
+    ["a flagged url with no score", { injection: { model: null, max: null, flagged: ["https://example.com/other"], unscored: [page] } }],
   ])("returns 400 for %s, and stores nothing", async (_, over) => {
     const { client, call, run } = await running();
     expect((await call("POST", "/searches", { runId: run.id, ...done, ...over })).status).toBe(400);
@@ -105,9 +122,11 @@ describe("searches", () => {
     const url = (i: number) => `${page}/${i}`.padEnd(2_000, "x");
     const fetched = Array.from({ length: 20 }, (_, i) => url(i));
     const sources = fetched.slice(0, 10).map((u) => ({ url: u, title: "t".repeat(200), overview: "o".repeat(600) }));
-    const injection = { model: "m".repeat(100), max: 1, flagged: fetched };
+    const injection = { model: "m".repeat(100), max: 1, flagged: fetched, unscored: [] };
+    const noScore = { model: null, max: null, flagged: [], unscored: fetched };
     const body = { question: "q".repeat(500), summary: "s".repeat(1_000), queries: Array(10).fill("q".repeat(300)), sources, fetched, injection };
     expect((await call("POST", "/searches", { runId: run.id, ...done, ...body })).status).toBe(201);
+    expect((await call("POST", "/searches", { runId: run.id, ...done, ...body, injection: noScore })).status).toBe(201);
     expect((await call("POST", "/searches", { runId: run.id, ...failed, error: "e".repeat(500) })).status).toBe(201);
   });
 

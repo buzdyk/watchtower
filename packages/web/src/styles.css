@@ -737,6 +737,12 @@ a {
   margin: 0;
 }
 
+/* No score is not a finding: the warn colors, not the danger colors. */
+.search-unscored {
+  color: var(--warn-text);
+  background: var(--warn-soft);
+}
+
 /* A decision of the agent: muted, with a ring, so that it reads apart from answered. */
 .badge-auto-resolved {
   color: var(--muted);

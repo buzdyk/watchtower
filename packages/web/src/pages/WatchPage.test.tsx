@@ -4680,8 +4680,8 @@ describe("watch searches", () => {
   it("warns on a search with flagged pages, and names them as text", async () => {
     const user = userEvent.setup();
     page([
-      search({ injection: { model: "jev-latest@1.14.0", max: 0.91, flagged: ["https://zod.dev/v4"] } }),
-      search({ id: "se2", injection: { model: "jev-latest@1.14.0", max: 0.1, flagged: [] } }),
+      search({ injection: { model: "jev-latest@1.14.0", max: 0.91, flagged: ["https://zod.dev/v4"], unscored: [] } }),
+      search({ id: "se2", injection: { model: "jev-latest@1.14.0", max: 0.1, flagged: [], unscored: [] } }),
     ]);
     await user.click(await screen.findByRole("tab", { name: "Searches" }));
     const [flagged, clean] = panel().getAllByRole("article");
@@ -4690,17 +4690,41 @@ describe("watch searches", () => {
     expect(warning).toHaveTextContent("https://zod.dev/v4");
     expect(within(warning).queryByRole("link")).not.toBeInTheDocument();
     expect(within(clean!).queryByRole("note", { name: "Injection warning" })).not.toBeInTheDocument();
+    expect(panel().queryByRole("note", { name: "Unscored pages" })).not.toBeInTheDocument();
   });
 
   it("warns in the plural on a search with two flagged pages, and names both as text", async () => {
     const user = userEvent.setup();
     const flagged = ["https://zod.dev/v4", "https://example.com/blog/zod"];
-    page([search({ fetched: flagged, injection: { model: "jev-latest@1.14.0", max: 0.8, flagged } })]);
+    page([search({ fetched: flagged, injection: { model: "jev-latest@1.14.0", max: 0.8, flagged, unscored: [] } })]);
     await user.click(await screen.findByRole("tab", { name: "Searches" }));
     const warning = within(panel().getByRole("article")).getByRole("note", { name: "Injection warning" });
     expect(warning).toHaveTextContent("2 fetched pages likely hold instructions for an agent. Read the findings from them with care.");
     expect(within(warning).getAllByRole("listitem").map((li) => li.textContent)).toEqual(flagged);
     expect(within(warning).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("notes the unscored page of a search, names it as text, and gives no injection warning", async () => {
+    const user = userEvent.setup();
+    page([search({ injection: { model: "jev-latest@1.14.0", max: 0.1, flagged: [], unscored: ["https://zod.dev/v4"] } })]);
+    await user.click(await screen.findByRole("tab", { name: "Searches" }));
+    const card = within(panel().getByRole("article"));
+    const note = card.getByRole("note", { name: "Unscored pages" });
+    expect(note).toHaveTextContent("Jev did not score 1 fetched page, so nobody checked it for instructions to an agent.");
+    expect(within(note).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["https://zod.dev/v4"]);
+    expect(within(note).queryByRole("link")).not.toBeInTheDocument();
+    expect(card.queryByRole("note", { name: "Injection warning" })).not.toBeInTheDocument();
+  });
+
+  it("notes in the plural a search with no score, where Jev scored no fetched page", async () => {
+    const user = userEvent.setup();
+    const fetched = ["https://zod.dev/api", "https://zod.dev/v4"];
+    page([search({ fetched, injection: { model: null, max: null, flagged: [], unscored: fetched } })]);
+    await user.click(await screen.findByRole("tab", { name: "Searches" }));
+    const note = within(panel().getByRole("article")).getByRole("note", { name: "Unscored pages" });
+    expect(note).toHaveTextContent("Jev did not score 2 fetched pages, so nobody checked them for instructions to an agent.");
+    expect(within(note).getAllByRole("listitem").map((li) => li.textContent)).toEqual(fetched);
+    expect(within(note).queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("shows a fetched URL that is not http or https as text, not as a link", async () => {
