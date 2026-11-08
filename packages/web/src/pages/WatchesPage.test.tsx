@@ -1070,6 +1070,16 @@ describe("done list", () => {
       expect(within(region).getByRole("listitem")).toHaveTextContent("Running: api");
     });
 
+    it("says so when the stacks could not refresh after an empty list", async () => {
+      let stacks = (): Promise<ReturnType<typeof up>[]> => Promise.resolve([]);
+      const v = view(fakeClient({ done: async () => [issueRow({ key: "WT-50" })], stacks: () => stacks() }), "/watches/done");
+      expect(await v.findByRole("article", { name: "WT-50" })).toBeInTheDocument();
+      stacks = () => Promise.reject(new Error("HTTP 500"));
+      await act(async () => changes.change("run_stacks"));
+      expect(await v.findByRole("alert")).toHaveTextContent("Could not refresh the stacks still up: HTTP 500");
+      expect(v.queryByRole("region", { name: "Stacks still up" })).not.toBeInTheDocument();
+    });
+
     it("is not a live region: a screen reader does not announce a change of a stack", async () => {
       const v = view(fakeClient({ stacks: async () => [up({ watchId: "w2", issue: "WT-2" }, [["api", "running"]])] }), "/watches/done");
       const region = await v.findByRole("region", { name: "Stacks still up" });

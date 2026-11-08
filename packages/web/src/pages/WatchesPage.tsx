@@ -279,7 +279,14 @@ function StacksStillUp({ state }: { state: Live<Run[]> }) {
       </p>
     );
   }
-  if (!data || data.length === 0) return null;
+  if (!data) return null;
+  if (data.length === 0) {
+    return error ? (
+      <p className="state state-error" role="alert">
+        Could not refresh the stacks still up: {error.message}
+      </p>
+    ) : null;
+  }
   return (
     <section className="stacks-up" aria-labelledby="stacks-up-title">
       <h2 id="stacks-up-title" className="section-title">
