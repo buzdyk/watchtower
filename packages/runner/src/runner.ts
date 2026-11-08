@@ -1688,6 +1688,10 @@ export function createRunner({
 
   async function endTurn(r: Working, prompt: string, cwd: string, options: TurnOptions): Promise<Outcome> {
     const stop = options.stopBeats ?? beat(r.id);
+    // The stop of the run by the user. It can come after the turn, while a write of its end is in flight: the api then
+    // gives 409, and the end treats it as the stop, with no error line.
+    const userStop = runStops.get(r.id)?.signal;
+    const byUser = (err: unknown) => isStopped(err) || userStop?.reason === STOPPED_BY_USER;
     let ended: TurnEnd;
     try {
       ended = await turn(r, prompt, cwd, { ...options, stopBeats: stop });
@@ -1696,17 +1700,19 @@ export function createRunner({
     }
     const { outcome, error, usageLimit, prUrl, handedBack, stoppedBeforeStart, stoppedByUser } = ended;
     // No status and no interrupt: the api failed the run at the stop, and each such write gets 409 RUN_IS_STOPPED.
-    if (stoppedByUser) return "failed";
+    if (stoppedByUser || userStop?.reason === STOPPED_BY_USER) return "failed";
     // PATCH cannot set interrupted, so an interrupted run is interrupted again: its new runner-restarted wakeup
     // ends at the CUT check. When the PATCH fails, the run stays running, and the heartbeat check of the next
     // runner interrupts it.
     const back = options.before;
     if (stoppedBeforeStart && back && (back.status === "waiting" || back.status === "failed" || back.status === "done")) {
       // The put back carries this runner: 409 when another runner resumed the run.
+      let stoppedNow = false;
       await client.runs.update(r.id, { status: back.status, error: back.error, runner: lease.runner }).catch((err) => {
-        log(`put back run ${r.id} after a stop before its turn: ${err}`);
+        if (byUser(err)) stoppedNow = true;
+        else log(`put back run ${r.id} after a stop before its turn: ${err}`);
       });
-      return back.status;
+      return stoppedNow ? "failed" : back.status;
     }
     if (outcome === "interrupted") {
       // The API sets the run interrupted with a runner-restarted wakeup, or failed after too many in a row.
@@ -1716,21 +1722,26 @@ export function createRunner({
       if (usageLimit) holdUsage(usageLimit.resumeAt, usageLimit.limit);
       // The interrupt carries this runner: 409 when another runner resumed the run.
       const more = { ...(usageLimit ? { resumeAt: new Date(usageLimit.resumeAt).toISOString() } : {}), runner: lease.runner };
+      let stoppedNow = false;
       const stored = await client.runs.interrupt(r.id, error ?? STOPPED, more).catch((err) => {
-        log(`interrupt run ${r.id}: ${err}`);
+        if (byUser(err)) stoppedNow = true;
+        else log(`interrupt run ${r.id}: ${err}`);
         return null;
       });
-      return stored?.status === "failed" ? "failed" : outcome;
+      return stoppedNow || stored?.status === "failed" ? "failed" : outcome;
     }
     // The end carries this runner: 409 when another runner resumed the run.
     const update = outcome === "failed" ? { status: outcome, error, runner: lease.runner } : { status: outcome, runner: lease.runner };
+    let stoppedNow = false;
     const stored = await client.runs.update(r.id, update).then(
       () => true,
       (err) => {
-        log(`end run ${r.id}: ${err}`);
+        if (byUser(err)) stoppedNow = true;
+        else log(`end run ${r.id}: ${err}`);
         return false;
       },
     );
+    if (stoppedNow) return "failed";
     // The end of a merge run also queues the handoff: a merge run queued after the dev run makes its queue get
     // 409 (WT-590).
     const handoffDue = (r.kind === "implementation" && !handedBack) || r.kind === "merge";
@@ -1818,6 +1829,14 @@ export function createRunner({
     const stopTurn = () => abortController.abort(STOPPED_BY_USER);
     if (userStop?.aborted) stopTurn();
     else userStop?.addEventListener("abort", stopTurn, { once: true });
+    // True when the user stopped the run: in the turn, or after the query ended. The end of the turn then writes
+    // nothing to the run and does not move its issue: the api failed the run.
+    const stoppedByUser = () => abortController.signal.reason === STOPPED_BY_USER || userStop?.reason === STOPPED_BY_USER;
+    // A message of the end of the turn. A run that the user stopped gets none.
+    const endMessage = async (text: string) => {
+      if (stoppedByUser()) return;
+      await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
+    };
     // runPr catches its errors.
     const pr = onPr ? await runPr(r, cwd) : undefined;
     const handoff =
@@ -2080,7 +2099,7 @@ export function createRunner({
       log(`activity ${r.id}: ${activity.pending()} posts not sent after ${ACTIVITY_FLUSH_MS} ms. The run gets its status.`);
     }
     // The user stopped the run: the api failed it. The end of the turn writes nothing to it.
-    if (abortController.signal.reason === STOPPED_BY_USER) return { outcome: "failed", error: STOPPED_BY_USER, stoppedByUser: true };
+    if (stoppedByUser()) return { outcome: "failed", error: STOPPED_BY_USER, stoppedByUser: true };
     if (error === null && !stopped) await afterTurn?.();
     if (stopped && !started) return { outcome: "interrupted", error, stoppedBeforeStart: true };
 
@@ -2112,16 +2131,14 @@ export function createRunner({
           : scoping && r.issue
             ? await draftWait(r.issue, r.id)
             : await answerWait(r.id);
-        const text = masked(`${failedTurn(replied)}: ${error.replace(/\.+$/, "")}.${wait}`, env);
-        await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
+        await endMessage(masked(`${failedTurn(replied)}: ${error.replace(/\.+$/, "")}.${wait}`, env));
       }
       return { outcome: "waiting", error: null };
     }
     // A chat message to a done or failed handoff run whose PR merged or closed. The run keeps its status,
     // a failed run keeps its earlier error, and a message tells the user that the agent did not reply.
     if (chat && notStarted && (chatBefore?.status === "done" || failed) && error) {
-      const text = masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.`, env);
-      await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
+      await endMessage(masked(`The agent could not reply: ${error.replace(/\.+$/, "")}.`, env));
       if (failed) return { outcome: "failed", error: failed.error };
       return { outcome: "done", error: null };
     }
@@ -2157,22 +2174,20 @@ export function createRunner({
       if (error) {
         const said = error.replace(/\.+$/, "");
         log(`turn of run ${r.id}: ${said}. The run stays failed${kept === error ? "" : " with its earlier error"}.`);
-        const text = masked(`${failedTurn(replied)}: ${said}.`, env);
-        await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
+        await endMessage(masked(`${failedTurn(replied)}: ${said}.`, env));
       }
       return { outcome: "failed", error: kept };
     }
     // An implementation run ends with a PR, a document or a hand back. An earlier turn can have opened the PR. A chat
     // turn that fixes a failed run with a document gets the checks of a first turn.
-    if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, cwd, chat && !documented);
+    if (!error && r.kind === "implementation" && !tools.handedBack()) error = await missingPr(r, tools, cwd, chat && !documented, stoppedByUser);
     if (error && !tools.handedBack()) {
       // A chat turn on a failed run that ends with a new error: the user sees the new error in the messages. For example,
       // the turn saved a document and its branch has work, or its open_pr call failed.
       if (failed && (r.kind === "implementation" || onPr)) {
         const said = error.replace(/\.+$/, "");
         log(`turn of run ${r.id}: ${said}. The run stays failed.`);
-        const text = masked(`${failedTurn(replied)}: ${said}.`, env);
-        await retryPost((o) => client.runs.addMessage(r.id, { text }, o)).catch((err) => log(`message ${r.id}: ${err}`));
+        await endMessage(masked(`${failedTurn(replied)}: ${said}.`, env));
       }
       return { outcome: "failed", error };
     }
@@ -2186,7 +2201,7 @@ export function createRunner({
         return null;
       });
       if (!draft?.completedAt && !draft?.outdated) {
-        if (draft && !draft.publishing) await autoPublish(r.issue, r.id);
+        if (draft && !draft.publishing && !stoppedByUser()) await autoPublish(r.issue, r.id);
         return { outcome: "waiting", error: null };
       }
     }
@@ -2334,7 +2349,8 @@ export function createRunner({
   // of the run. When gh gave a different PR, the PR of the run is not open, so the call does not count. With no
   // open_pr call, a chat turn needs no PR: the agent can have handed back in an earlier turn. A chat turn that saved a
   // document on a failed run comes with chat false, so it gets the checks of a first turn.
-  async function missingPr(r: Run, tools: Toolset, cwd: string, chat: boolean): Promise<string | null> {
+  // stopped: true when the user stopped the run. The issue then does not move.
+  async function missingPr(r: Run, tools: Toolset, cwd: string, chat: boolean, stopped: () => boolean): Promise<string | null> {
     const pr = tools.pr();
     if (pr && "url" in pr) return null;
     if (pr && !pr.pushed) return masked(pr.error, env);
@@ -2369,7 +2385,7 @@ export function createRunner({
     } catch (err) {
       return masked(`The agent ended without a PR, and the runner could not read the branch of the run: ${message(err)}`, env);
     }
-    if (r.issue) {
+    if (r.issue && !stopped()) {
       const key = r.issue;
       await linear.setStatus(key, "In Review").catch((err) => log(`move ${key} to In Review after run ${r.id}: ${message(err)}`));
     }

@@ -48,6 +48,7 @@ function setup({ script, queue = [], heartbeatMs, maxRuns }: { script?: Script; 
   const linear = fakeLinear();
   const worktrees = fakeWorktrees();
   const processes = fakeProcesses();
+  const github = fakeGitHub();
   const lines: string[] = [];
   const runner = createRunner({
     lease: TEST_LEASE,
@@ -55,7 +56,7 @@ function setup({ script, queue = [], heartbeatMs, maxRuns }: { script?: Script; 
     query: q.query,
     toolset: q.toolset,
     linear,
-    github: fakeGitHub(),
+    github,
     worktrees,
     processes,
     heartbeatMs,
@@ -63,7 +64,7 @@ function setup({ script, queue = [], heartbeatMs, maxRuns }: { script?: Script; 
     log: (line) => lines.push(line),
   });
   const statusWrites = () => fake.runs.update.mock.calls.filter(([, input]) => (input as object) && "status" in (input as object));
-  return { fake, runner, calls: q.calls, linear, worktrees, processes, lines, statusWrites };
+  return { fake, runner, calls: q.calls, linear, github, worktrees, processes, lines, statusWrites };
 }
 
 describe("stop of a run", () => {
@@ -92,6 +93,42 @@ describe("stop of a run", () => {
     expect(fake.runs.interrupt).not.toHaveBeenCalled();
     expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
     expect(lines).toContain("stop run run1: the user stopped the run. The runner killed 4 processes of the run.");
+  });
+
+  it("a stop after the query ends, before the end of the turn, moves no Linear status and writes no status", async () => {
+    const { fake, runner, linear, github, processes, lines, statusWrites } = setup({ queue: [run({ kind: "implementation" })] });
+    // The dev run opened no PR, and its branch has no work: one document of the run would end it done and move its
+    // issue to In Review. The read of the documents waits until the stop came.
+    github.ahead.mockResolvedValue(0);
+    const documents = deferred();
+    fake.runs.documents.mockImplementationOnce(async () => {
+      await documents.promise;
+      return [{ runId: "run1" } as Awaited<ReturnType<typeof fake.runs.documents>>[number]];
+    });
+    await runner.claim();
+    await vi.waitFor(() => expect(fake.runs.documents).toHaveBeenCalled());
+    fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
+    await runner.poll();
+    await vi.waitFor(() => expect(processes.killRun).toHaveBeenCalledTimes(1));
+    documents.resolve();
+    await runner.idle();
+    expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Review");
+    expect(statusWrites()).toEqual([]);
+    expect(fake.runs.interrupt).not.toHaveBeenCalled();
+    expect(lines.filter((line) => line.startsWith("end run"))).toEqual([]);
+    expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
+  });
+
+  it("a stop that comes during the write of the end of the turn: the 409 RUN_IS_STOPPED gives no end run error line", async () => {
+    const { fake, runner, lines } = setup({ queue: [run({ issue: null, kind: "scoping" })] });
+    fake.runs.update.mockImplementation(async (_id, input) => {
+      if ("status" in (input as object)) throw isStopped();
+      return run();
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: TEST_LEASE.runner });
+    expect(lines.filter((line) => line.startsWith("end run"))).toEqual([]);
   });
 
   it("in the setup of a claimed run: the setup step ends, no turn starts, and the work writes no status", async () => {
