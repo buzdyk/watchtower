@@ -334,6 +334,7 @@ describe("a usage limit", () => {
     // The heartbeat check interrupts the run that stays running, and its wakeup waits for the end of the pause.
     fake.runs.list.mockResolvedValue([run({ id: "run1", lastHeartbeatAt: iso(T0) })]);
     await runner.poll();
+    await runner.idle();
     expect(store.pending).toEqual([expect.objectContaining({ reason: "runner-restarted", dueAt: null })]);
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running" }));
     store.clock.now = RESET;
