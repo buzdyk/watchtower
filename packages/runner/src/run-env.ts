@@ -1,4 +1,5 @@
 import type { RunKind } from "@watchtower/contract";
+import { RUN_ID_ENV } from "./processes.ts";
 
 // The runner keeps these for its own tools. The agent of a run never gets them.
 export const SECRETS = ["GH_TOKEN", "GITHUB_TOKEN", "LINEAR_TOKEN", "JEV_API_TOKEN", "WATCHTOWER_TOKEN"];
@@ -20,7 +21,8 @@ export const MAKE_STATE = [
   "ENV_FILE",
   "PRIMARY_ENV_FILE",
 ];
-const RUNNER_ONLY = ["WATCHTOWER_API_URL", ...MAKE_STATE];
+// The marker of a run (RUN_ID_ENV) is of the run, not of the runner: a runner env that has one does not pass it on.
+const RUNNER_ONLY = ["WATCHTOWER_API_URL", RUN_ID_ENV, ...MAKE_STATE];
 
 // The secrets that the session of a run of the kind gets (ADR 0012). gh and git use GH_TOKEN: a handoff
 // run and an answer run (ADR 0025) fetch origin and read their PR and its threads. A chat has no Bash, so it
@@ -42,9 +44,11 @@ const SESSION_SECRETS: Partial<Record<RunKind, string[]>> = {
 const RUN_ENV: Record<string, string> = { WATCHTOWER_RUN: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" };
 
 // kind: the kind of the run. Null: a run from before the kind was stored, with no secret.
-export function sessionEnv(env: NodeJS.ProcessEnv, kind: RunKind | null): Record<string, string> {
+// runId: the run of the session. The env gets its marker (RUN_ID_ENV), and each process of the agent inherits
+// it, so the stop of the run finds and kills them (ProcessPort).
+export function sessionEnv(env: NodeJS.ProcessEnv, kind: RunKind | null, runId?: string): Record<string, string> {
   const given = (kind && SESSION_SECRETS[kind]) ?? [];
-  const out: Record<string, string> = { ...RUN_ENV };
+  const out: Record<string, string> = { ...RUN_ENV, ...(runId ? { [RUN_ID_ENV]: runId } : {}) };
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined || Object.hasOwn(RUN_ENV, key) || RUNNER_ONLY.includes(key)) continue;
     if (!SECRETS.includes(key) || given.includes(key)) out[key] = value;

@@ -65,6 +65,7 @@ import type {
   WrittenIssue,
 } from "../src/linear.ts";
 import type { CheckoutPort } from "../src/checkout.ts";
+import type { KillResult } from "../src/processes.ts";
 import { epicMember } from "../src/publish.ts";
 import type { OpenPr, PrMergeInput, PrState } from "../src/github.ts";
 import type { QueryFn } from "../src/runner.ts";
@@ -970,4 +971,9 @@ export function deferred() {
 // immediate. A test awaits it before it asserts that something did not happen, with no wait on a clock.
 export function settled(): Promise<void> {
   return new Promise((r) => setImmediate(r));
+}
+
+// A stand-in for the /proc port. Each killRun finds no process of the run, unless a test sets its result.
+export function fakeProcesses() {
+  return { killRun: vi.fn(async (_runId: string): Promise<KillResult> => ({ killed: [], left: [] })) };
 }
