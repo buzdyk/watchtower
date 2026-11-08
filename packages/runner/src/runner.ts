@@ -519,6 +519,9 @@ export function createRunner({
   // From the ID of a wakeup whose resume started no turn or threw, to the end time of that resume. at: the end
   // time. skipped: a poll skipped the wakeup. See resumeEnded.
   const resumeSkips = new Map<string, { at: number; skipped: boolean }>();
+  // IDs of the wakeups whose resume ended at the 409 that blocked them. The end of the resume reads and clears the
+  // entry. An entry in blocked from an earlier resume does not count: see resumeEnded.
+  const blockEnds = new Set<string>();
   // True when the last poll left a wakeup of an agent turn for lack of a slot. The claim then claims no run, so
   // that a slot that frees goes to that wakeup at the next poll. Each poll sets it again.
   let slotWaiting = false;
@@ -1408,6 +1411,7 @@ export function createRunner({
         if (block) continue;
         log(`${w.reason} ${w.refId}: ${err.message}. Run ${r.id} resumes when ${until}.`);
       }
+      blockEnds.add(wakeup.id);
       if (what !== null && !raced && unnoted) {
         const text = `${what}: ${err.message}. The agent gets ${many && what === answers ? "them" : "it"} when ${until}.`;
         if (await postNote(r.id, text)) {
@@ -2487,18 +2491,19 @@ export function createRunner({
     }
   }
 
-  // A resume that started a turn frees a slot. A resume that started no turn or threw gets a skip: the poll skips
-  // its wakeup in the next poll and in each poll less than pollMs after the end. Thus the wakeup does not take the
-  // free slot from the later wakeups and the claim. A blocked wakeup with a count of the stream gets no skip, as a
-  // change of the runs can end its block. It wakes serve: stillBlocked skips it, and the slot goes to the later
-  // wakeups or the claim.
+  // A resume that started a turn frees a slot. A resume that started no turn or threw gets a skip: the poll skips its
+  // wakeup in the next poll and in each poll less than pollMs after the end, so the free slot goes to the later wakeups
+  // and the claim. A resume that ended at its own 409, with a count of the stream, gets no skip, as a change of the runs
+  // can end the block. It wakes serve: stillBlocked skips it, and the slot goes on. A retry that ends with no turn for
+  // another cause gets the skip, also when blocked has the entry of an earlier resume.
   function resumeEnded(wakeup: Wakeup, threw: boolean): void {
     const started = turnStarted.delete(wakeup.runId);
+    const blockEnd = blockEnds.delete(wakeup.id);
     if (started && !threw) {
       slotFreed();
       return;
     }
-    if (!threw && (blocked.get(wakeup.id)?.seen ?? null) !== null) {
+    if (!threw && blockEnd && (blocked.get(wakeup.id)?.seen ?? null) !== null) {
       wakeServe();
       return;
     }

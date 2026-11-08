@@ -7971,6 +7971,30 @@ describe("serve on the changes of the store", () => {
     await end(done);
   });
 
+  // The retry after the change of the runs ends with no turn for another cause: the runner cannot read the run.
+  // The block of the first resume does not wake serve again, so the wakeup gets a skip and no loop of polls.
+  it("serve does not poll again at once when the run of a blocked wakeup is unreadable at the retry", async () => {
+    const { fake, stream, start, end } = blockedServing(60 * 60_000);
+    fake.runs.update.mockRejectedValueOnce(conflict());
+    const done = start();
+    await stream.open;
+    stream.send({ kind: "ready" });
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledTimes(1));
+    const raw = { ...run({ id: "run1" }), kind: "deploy" };
+    fake.runs.get.mockRejectedValue(new UnreadableRunError("run1", raw, Run.safeParse(raw).error!));
+    // Each read of the wakeups waits for a timer, so that a loop of ticks does not stop the timers of the test.
+    fake.wakeups.pending.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      return [wakeup()];
+    });
+    const gets = fake.runs.get.mock.calls.length;
+    stream.send({ kind: "change", topic: "runs" });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(fake.runs.get.mock.calls.length - gets).toBeGreaterThanOrEqual(1);
+    expect(fake.runs.get.mock.calls.length - gets).toBeLessThanOrEqual(2);
+    await end(done);
+  });
+
   it("polls after pollMs with no change", async () => {
     const { fake, stream, end } = serving(20);
     await stream.open;
