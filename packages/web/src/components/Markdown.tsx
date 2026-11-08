@@ -90,11 +90,10 @@ function htmlAsText() {
   return walk;
 }
 
-// The headings of a text go below the heading above the text: the highest Markdown level of the text becomes
-// top, and the others keep their steps from it. A heading goes at most one level below the heading before it,
-// so a screen reader finds no gap, for example with top 3, "# A" then "### B" gives h3 then h4.
-// Level 6 is the lowest level.
-// The headings go in the order of the page: the footnotes show at the end, in the order of their first reference.
+// The headings of a text start at top: its highest Markdown level becomes top, and the others keep their steps
+// from it. A heading goes at most one level below the one before it, so the levels have no gap. Level 6 is the lowest.
+// For example, with top 3, "# A" then "### B" gives h3 then h4.
+// The footnotes show at the end, in the order of their first reference, so their headings count in that order.
 // A footnote with no reference does not show, so its headings do not count.
 function headingLevels({ top }: { top: number }) {
   return (tree: Node) => {

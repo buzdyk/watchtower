@@ -9,10 +9,15 @@ export function Layout() {
   useQuestionAlerts();
   const main = useRef<HTMLElement>(null);
   // The link moves the focus to the page, past the nav. The router owns the URL, so the link does not
-  // change its hash.
+  // change its hash. Main can get the focus only until the focus leaves it. A click on text in main thus puts
+  // the focus on the body, and the focus checks of the pages read the body as no control with the focus.
   const skip = (event: MouseEvent) => {
     event.preventDefault();
-    main.current?.focus();
+    const target = main.current;
+    if (!target) return;
+    target.tabIndex = -1;
+    target.addEventListener("blur", () => target.removeAttribute("tabindex"), { once: true });
+    target.focus();
   };
   return (
     <StartDraftProvider>
@@ -30,7 +35,7 @@ export function Layout() {
             <NavLinks />
           </nav>
         </aside>
-        <main id="main" className="content" ref={main} tabIndex={-1}>
+        <main id="main" className="content" ref={main}>
           <Outlet />
         </main>
       </div>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 type Added<T> = {
-  // The items that the last list with new items added.
+  // The new items of the last list that added items.
   items: T[];
   // The length of that list.
   count: number;

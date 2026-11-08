@@ -1,4 +1,4 @@
-import { act, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { extraction, extractionHint, run, watch } from "../test/fixtures.ts";
 import { percentText } from "./Extractions.tsx";
@@ -254,6 +254,23 @@ describe("extractions page", () => {
     await act(async () => changes.change("extractions"));
     await waitFor(() => expect(within(page(v)).getAllByRole("article")).toHaveLength(1));
     expect(within(page(v)).getByRole("heading", { name: "Second" })).toBeInTheDocument();
+  });
+
+  it("moves the focus to the heading of the card after a click on its text and then on Drop", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      allExtractions: async () => [extraction()],
+      watches: async () => [watch()],
+      dropExtraction: async () => extraction({ status: "dropped" }),
+    });
+    const v = view(client, "/inbox/extractions");
+    const card = await within(page(v)).findByRole("article", { name: "Retry the Linear sync" });
+    // A click on text gives the focus to no control. Safari and Firefox on macOS do not give the focus to a button
+    // on a click, so the click on Drop is an event with no focus change.
+    await user.click(within(card).getByText("It stops after one error."));
+    expect(v.getByRole("main")).not.toHaveFocus();
+    fireEvent.click(within(card).getByRole("button", { name: "Drop" }));
+    await waitFor(() => expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toHaveFocus());
   });
 
   describe("the focus after a load takes out the dropped card", () => {

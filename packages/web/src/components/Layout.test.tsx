@@ -38,6 +38,20 @@ describe("layout", () => {
     const main = v.getByRole("main");
     expect(main).toHaveFocus();
     expect(within(main).getByRole("heading", { level: 1, name: "Routing" })).toBeInTheDocument();
+    // Main can get the focus only from the skip link. When the focus leaves main, a click on its text cannot
+    // give the focus to main again.
+    await user.tab();
+    expect(main).not.toHaveFocus();
+    expect(main).not.toHaveAttribute("tabindex");
+  });
+
+  it("gives the focus to no control, not to main, on a click in main outside a control", async ({ signal }) => {
+    const v = view(fakeClient(), "/inbox/routing");
+    const user = setupUser(signal);
+    const main = v.getByRole("main");
+    expect(main).not.toHaveAttribute("tabindex");
+    await user.click(main);
+    expect(document.body).toHaveFocus();
   });
 
   it("shows the app name and the nav links in the side menu, with Inbox and Watches as titles and Chats apart", async () => {
