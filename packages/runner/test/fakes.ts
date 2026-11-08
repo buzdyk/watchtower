@@ -42,6 +42,8 @@ import type {
   RunDocument,
   SaveDraftDocRequest,
   ScopingDraft,
+  RecordSearch,
+  Search,
   SightingHint,
   UpsertIssue,
   Wakeup,
@@ -753,6 +755,9 @@ export function fakeClient() {
       result: vi.fn(async (id: string, input: { runId: string; result: Check["status"]; body: string }): Promise<Check> =>
         check({ id, status: input.result, checkRunId: input.runId, resultBody: input.body }),
       ),
+    },
+    searches: {
+      record: vi.fn(async (input: RecordSearch): Promise<Search> => ({ id: "s1", watchId: "w1", createdAt: now, ...input })),
     },
     // list and finish: the release of the ops run ops1, running, the first release by default. get: a done release
     // at MAIN_SHA, for the release checks.

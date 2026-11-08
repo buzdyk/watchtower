@@ -34,6 +34,8 @@ const FILE_TOOLS: Record<string, string> = {
   MultiEdit: "file_path",
   NotebookEdit: "notebook_path",
 };
+// The built-in web tools. No run of the gate has them: a scoping run searches through search_web (ADR 0028).
+const WEB_TOOLS = new Set(["WebSearch", "WebFetch"]);
 const WRAPPERS = new Set(["env", "command", "exec", "nohup", "time", "nice", "sudo", "xargs", "timeout"]);
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "eval"]);
 const GIT_OPTIONS_WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"]);
@@ -74,6 +76,9 @@ export function isLinearRead(name: string): boolean {
 export function checkToolUse(toolName: string, input: unknown, ctx: GateContext): GateDecision {
   const fields = (input ?? {}) as Record<string, unknown>;
   if (ctx.subagent && MAIN_AGENT_TOOLS.has(toolName)) return checkSubagent(toolName, ctx);
+  if (WEB_TOOLS.has(toolName)) {
+    return deny(`${toolName} is blocked: a run reads the web only through search_web, and only a scoping run and a chat have it (ADR 0028).`);
+  }
   if (toolName === "Bash") return checkCommand(String(fields.command ?? ""), ctx);
   if (toolName.startsWith(LINEAR_PREFIX)) return checkLinear(toolName.slice(LINEAR_PREFIX.length), ctx);
   const key = FILE_TOOLS[toolName];
