@@ -13,7 +13,8 @@ pnpm --filter @watchtower/specs verify     # the model checker (Apalache) on eac
 ```
 
 `pnpm test` and `pnpm typecheck` at the root also run them. `SAMPLES` (default 2000) and `STEPS` (default
-30) set the number and the length of the random traces of `test`. For a deep run:
+30) set the number and the length of the random traces of `test`. A line of `SPECS` can name its own length
+(`<file>:<main>:<step>:<steps>`), and that length replaces `STEPS`. For a deep run:
 
 ```sh
 SAMPLES=50000 STEPS=60 pnpm --filter @watchtower/specs test
@@ -41,10 +42,10 @@ sudo apt-get update && sudo apt-get install -y openjdk-17-jre-headless
 | `implementation.qnt` | `implementation` | Segment 4: the dev run. The start of the run, the order of the dev runs (hold or stack), the push gate, `open_pr`, the hand back, and the chat turn that fixes a failed dev run. |
 | `extractions.qnt` | `extractions` | Segment 5: the extractions. The record by the agent, the Jev hint and its action with auto, the decision by the user or the overseer, the filing to Linear and the watch of Scope and Dev, Fix here, the unfiled block of Mark done, and the merge that files the leftovers. |
 | `issue.qnt` | `issue` | Segment 6: the issue lifecycle. The Linear status and its copy in the api, the sighting, Jev's hint and the decision, the watch of an issue, the link of a chat, the draft and its publish to Todo, and the user message that Mark done of a chat gives back. |
-| `process.qnt` | `process` | The composition (WT-42): the actions of all six segments on one world, with the agent, two runners, the supervisor, the user and the overseer. It checks the rules that cross segments, and its witnesses take one issue the whole way, also with a crash. A gap that it found is a witness that expects the broken rule. `step` gives the actions that take an issue on its way three times the weight of the others: for a deep run that reaches the handoff and the merge, use `STEPS=100`. |
+| `process.qnt` | `process` | The composition (WT-42): the actions of all six segments on one world, with the agent, two runners, the supervisor, the user and the overseer. It checks the rules that cross segments, and its witnesses take one issue the whole way, also with a crash. A gap that it found is a witness that expects the broken rule. `step` gives the actions that take an issue on its way more weight than the others, and `check.sh` runs it with 100 steps, so that its traces reach the handoff and the merge. |
 | `process_map.qnt` | `run_map`, `issue_map`, `pr_map` | The process map of the Process tab of the web app (WT-43): the states, the moves and the notes of the run, issue, sighting and PR machines as pure values (module `process_map`), and a witness for each move and each note in its segment. `export-process-map.mjs` writes them to `packages/web/src/processMap.json`. |
 
-Add each new spec to `SPECS` in `check.sh`.
+Add each new spec to `SPECS` in `check.sh`, as `<file>:<main module>[:<step>[:<steps>]]`.
 
 ## Process map
 
