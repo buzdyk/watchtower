@@ -176,7 +176,9 @@ export function createIssueTools(
       { gap: z.string().min(1) },
       ({ gap }) =>
         run(async () => {
-          await linear.comment(issue, `${HAND_BACK_PREFIX}${gap}`);
+          // A comment can time out after Linear saved it. A second call then adds no second comment.
+          const body = `${HAND_BACK_PREFIX}${gap}`;
+          if (!(await linear.comments(issue)).includes(body)) await linear.comment(issue, body);
           await linear.setStatus(issue, "Scoping");
           handedBack = true;
           return { status: "handed back to Scoping" };

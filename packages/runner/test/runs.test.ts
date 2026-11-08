@@ -1612,6 +1612,39 @@ describe("implementation runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
+  it("hand_back comments once and moves the issue to Scoping", async () => {
+    const { runner, linear } = setup({
+      queue: [run()],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("hand_back", { gap: "No store chosen." });
+        yield result();
+      },
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(linear.comment).toHaveBeenCalledTimes(1);
+    expect(linear.comment).toHaveBeenCalledWith("WT-12", "Handed back by Watch Tower: No store chosen.");
+    expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
+  });
+
+  it("hand_back adds no second comment when the issue has the hand-back comment", async () => {
+    const { runner, linear } = setup({
+      queue: [run()],
+      script: async function* ({ call }) {
+        yield init("sdk-1");
+        await call("hand_back", { gap: "No store chosen." });
+        yield result();
+      },
+    });
+    // A first call saved the comment, and its commentCreate timed out.
+    linear.comments.mockResolvedValue(["Handed back by Watch Tower: No store chosen."]);
+    await runner.claim();
+    await runner.idle();
+    expect(linear.comment).not.toHaveBeenCalled();
+    expect(linear.setStatus).toHaveBeenLastCalledWith("WT-12", "Scoping");
+  });
+
   it("open_pr sets the PR URL on the run and on the watch", async () => {
     const { fake, runner, github, runUpdates } = setup({
       script: async function* ({ call }) {
