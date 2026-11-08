@@ -150,6 +150,27 @@ describe("handoff tools", () => {
     expect(linear.uploadAttachment).toHaveBeenCalled();
   });
 
+  it.each([
+    ["a handoff run", "handoff", true],
+    ["a dev run", "implementation", false],
+  ] as const)("upload_proof is not in %s without the secrets, so no file goes out unchecked", (_run, kind, handoff) => {
+    const { client } = fakeClient();
+    const linear = fakeLinear();
+    const toolset = createToolset({
+      client,
+      runId: "run1",
+      watchId: "w1",
+      issue: "WT-12",
+      linear,
+      work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree }, linear, github: fakeGitHub(), base: async () => "main" },
+      ...(handoff ? { handoff: { prUrl } } : {}),
+      kind,
+    });
+    const names = toolset.tools.map((t) => t.name);
+    expect(names).not.toContain("upload_proof");
+    expect(names).toContain("save_issue_document");
+    if (handoff) expect(names).toEqual(expect.arrayContaining(["push_branch", "update_pr"]));
+  });
 });
 
 describe("save_issue_document", () => {

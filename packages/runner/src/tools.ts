@@ -49,7 +49,8 @@ export type ToolContext = {
   // (merge: true) gets only push_branch of them (ADR 0013). An answer run (answer: true) gets none of them, and
   // save_replies (ADR 0025). A dev run gets upload_proof of them (ADR 0028).
   handoff?: { prUrl: string; merge?: boolean; answer?: boolean };
-  // The values of the runner secrets, by name. upload_proof sends no file that contains one.
+  // The values of the runner secrets, by name. upload_proof sends no file that contains one. A toolset without them
+  // has no upload_proof.
   secrets?: Record<string, string>;
   // Only a scoping run on an issue gets the draft tools. The issue is the root of the draft.
   scoping?: Omit<ScopingToolContext, "client" | "runId" | "root">;
@@ -353,7 +354,7 @@ export function createToolset({
     const context = { issue, branch: r.branch, worktree: r.worktree, ...pr, linear: l, github, secrets };
     const handoffTools = createHandoffTools(context, run);
     tools.push(...(merge ? handoffTools.filter((t) => t.name === PUSH_BRANCH) : handoffTools));
-  } else if (kind === "implementation" && work && issue) {
+  } else if (kind === "implementation" && work && issue && secrets) {
     // A dev run uploads a file of its worktree for its document (ADR 0028).
     tools.push(uploadProofTool({ issue, worktree: work.run.worktree, linear: work.linear, secrets }, run));
   }

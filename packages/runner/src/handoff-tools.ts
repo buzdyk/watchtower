@@ -16,7 +16,8 @@ export type HandoffToolContext = {
   prUrl: string;
   linear: LinearPort;
   github: GitHubPort;
-  // The values of the runner secrets, by name. upload_proof sends no file that contains one.
+  // The values of the runner secrets, by name. upload_proof sends no file that contains one. A context without them
+  // gets no upload_proof.
   secrets?: Record<string, string>;
 };
 
@@ -78,7 +79,7 @@ export function proofData(path: string, real: string, secrets: Record<string, st
 }
 
 export function createHandoffTools(ctx: HandoffToolContext, run: Run): SdkMcpToolDefinition<any>[] {
-  const { issue, branch, worktree, prUrl, linear, github, secrets = {} } = ctx;
+  const { issue, branch, worktree, prUrl, linear, github, secrets } = ctx;
   return [
     tool(
       PUSH_BRANCH,
@@ -102,14 +103,14 @@ export function createHandoffTools(ctx: HandoffToolContext, run: Run): SdkMcpToo
           return { prUrl, body: body !== undefined ? "set" : "unchanged", ready: Boolean(ready) };
         }),
     ),
-    uploadProofTool({ issue, worktree, linear, secrets }, run),
+    ...(secrets ? [uploadProofTool({ issue, worktree, linear, secrets }, run)] : []),
   ];
 }
 
 // upload_proof: a file of the worktree goes to the issue of the run. A handoff run and a dev run have it (ADR 0009,
 // ADR 0028).
 export function uploadProofTool(
-  { issue, worktree, linear, secrets = {} }: Pick<HandoffToolContext, "issue" | "worktree" | "linear" | "secrets">,
+  { issue, worktree, linear, secrets }: Pick<HandoffToolContext, "issue" | "worktree" | "linear"> & { secrets: Record<string, string> },
   run: Run,
 ): SdkMcpToolDefinition<any> {
   return tool(
