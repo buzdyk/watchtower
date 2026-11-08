@@ -518,7 +518,7 @@ describe("claim", () => {
       await runner.poll();
       await settled();
       expect(calls).toHaveLength(2);
-      expect(fake.wakeups.ack).not.toHaveBeenCalledWith("w3", expect.anything());
+      expect(fake.wakeups.ack.mock.calls.map(([id]) => id)).not.toContain("w3");
       await end("sdk-run1");
       fake.wakeups.pending.mockResolvedValue(pending.slice(1));
       await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "waiting" })));
