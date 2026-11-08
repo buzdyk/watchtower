@@ -821,7 +821,7 @@ describe("a release", () => {
       expect(fake.runs.addMessage).not.toHaveBeenCalled();
       await call(OP_FINISH, { status: "failed", summary: "The release cannot run." });
       expect(tools.finished()!.summary).toContain(`The release did not run. ${reason}`);
-      expect(tools.finished()!.release).toEqual({ status: "failed", sha: "a".repeat(40), failedStep: null, prs: [] });
+      expect(tools.finished()!.release).toEqual({ status: "failed", sha: "a".repeat(40), failedStep: null, prs: [], prsError: null });
     }
   });
 
@@ -831,7 +831,7 @@ describe("a release", () => {
     expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true, problem: null });
     expect((await call(OP_FINISH, { status: "done", summary: "Released." })).error).toBe(false);
     const finished = tools.finished()!;
-    expect(finished).toMatchObject({ status: "done", followUp: null, release: { status: "done", sha: HEAD, failedStep: null, prs: [] } });
+    expect(finished).toMatchObject({ status: "done", followUp: null, release: { status: "done", sha: HEAD, failedStep: null, prs: [], prsError: null } });
     expect(finished.summary).toContain("The release ran up, the follow-up of these files.");
     expect(finished.summary).toContain(`The release is at ${HEAD} with no PRs.`);
     // prevSha is null: no git log.
@@ -850,7 +850,25 @@ describe("a release", () => {
       { number: 281, title: "Runner: send the replies", url: "https://github.com/buzdyk/watchtower/pull/281" },
       { number: 282, title: "Send the replies from the web app", url: "https://github.com/buzdyk/watchtower/pull/282" },
     ]);
+    expect(tools.finished()!.release!.prsError).toBeNull();
     expect(tools.finished()!.summary).toContain(`The release is at ${HEAD} with 2 PRs: #281, #282.`);
+  });
+
+  it("has no prsError when git reads the PRs since prevSha and there are none", async () => {
+    const { call, tools } = await since([], { log: "" });
+    await call(OP_EXECUTE);
+    await call(OP_HEALTH);
+    await call(OP_FINISH, { status: "done", summary: "Released." });
+    expect(tools.finished()!.release).toMatchObject({ status: "done", prs: [], prsError: null });
+    expect(tools.finished()!.summary).not.toContain("The release has no PR list");
+  });
+
+  it("masks the secrets of prsError as those of the summary", async () => {
+    const { call, fake, tools } = await opsSetup("release", { branch: "feature" }, { mask: (t) => t.replaceAll("s3cret", "[redacted]") });
+    fake.releases.list.mockRejectedValue(new Error("400 token s3cret"));
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "failed", summary: "The release cannot run." });
+    expect(tools.finished()!.release!.prsError).toBe("The release has no PR list: the supervisor cannot read the release of the run: 400 token [redacted].");
   });
 
   it("has no report, and says that the release cannot be recorded, when op_finish cannot read the sha of HEAD", async () => {
@@ -885,6 +903,9 @@ describe("a release", () => {
     await call(OP_FINISH, { status: "done", summary: "Released." });
     expect(tools.finished()!.release!.prs).toEqual([]);
     expect(tools.finished()!.summary).toContain("The release has no PR list: git cannot read the PRs since cccccccccccc");
+    const prsError = tools.finished()!.release!.prsError!;
+    expect(prsError).toMatch(/^The release has no PR list: git cannot read the PRs since cccccccccccc: .*fatal: bad revision\.$/);
+    expect(tools.finished()!.summary.split("\n\n")).toContain(prsError);
   });
 
   it("gives an empty PR list with the reason when op_execute did not run and the api cannot give the release of the run", async () => {
@@ -892,8 +913,9 @@ describe("a release", () => {
     fake.releases.list.mockRejectedValue(new Error("400 bad"));
     await call(OP_EXECUTE);
     expect((await call(OP_FINISH, { status: "failed", summary: "The release cannot run." })).error).toBe(false);
-    expect(tools.finished()!.release).toMatchObject({ status: "failed", prs: [] });
-    expect(tools.finished()!.summary).toContain("The release has no PR list: the supervisor cannot read the release of the run: 400 bad.");
+    const line = "The release has no PR list: the supervisor cannot read the release of the run: 400 bad.";
+    expect(tools.finished()!.release).toMatchObject({ status: "failed", prs: [], prsError: line });
+    expect(tools.finished()!.summary).toContain(line);
   });
 
   it("a failed release names no follow-up and says to start a release again", async () => {
@@ -922,7 +944,7 @@ describe("a release", () => {
       expect((await call(OP_FINISH, { status: "done", summary: "Released." })).error).toBe(true);
       await call(OP_FINISH, { status: "failed", summary: `${step} failed.` });
       const finished = tools.finished()!;
-      expect(finished.release).toEqual({ status: "failed", sha: HEAD, failedStep: step, prs: [] });
+      expect(finished.release).toEqual({ status: "failed", sha: HEAD, failedStep: step, prs: [], prsError: null });
       // A release names no follow-up (ADR 0023).
       expect(finished.followUp).toBeNull();
       expect(finished.summary).toContain(`\`${step}\` exited with 2.`);
@@ -950,7 +972,7 @@ describe("a release", () => {
     expect(clock.at - start).toBeGreaterThanOrEqual(3 * 60_000);
     expect((await call(OP_FINISH, { status: "done", summary: "Released." })).text).toBe("done needs a healthy op_health. watchtower-api is exited Use status failed.");
     await call(OP_FINISH, { status: "failed", summary: "The api is down." });
-    expect(tools.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: "op_health", prs: [] });
+    expect(tools.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: "op_health", prs: [], prsError: null });
   });
 
   it("refuses failed after each step exited 0 until op_health ran, and after a healthy op_health", async () => {
@@ -1028,7 +1050,7 @@ describe("a release", () => {
     expect(after.finished()).toBeNull();
     await callTool(after, OP_FINISH, { status: "failed", summary: "The supervisor stopped during the release." });
     // The restart lost the result of the steps: the failed step is op_execute, not null.
-    expect(after.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: "op_execute", prs: [] });
+    expect(after.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: "op_execute", prs: [], prsError: null });
   });
 });
 

@@ -270,7 +270,7 @@ describe("the supervisor", () => {
       ]);
       expect(s.exec.lines()).toContain(`git diff --name-only ${PREV} HEAD`);
       expect(s.fake.releases.finish.mock.calls).toEqual([
-        ["ops1", { status: "done", sha: HEAD, failedStep: null, prs: [{ number: 281, title: "Runner: send the replies", url: "https://github.com/buzdyk/watchtower/pull/281" }] }, { timeoutMs: POST_TIMEOUT_MS }],
+        ["ops1", { status: "done", sha: HEAD, failedStep: null, prs: [{ number: 281, title: "Runner: send the replies", url: "https://github.com/buzdyk/watchtower/pull/281" }], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }],
       ]);
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", opsFollowUp: null, error: null }));
       const { report, end } = ends(s);
@@ -282,7 +282,7 @@ describe("the supervisor", () => {
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
       expect(s.exec.lines().filter((l) => !isRead(l)).at(-1)).toBe("make up");
-      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "done", sha: HEAD, failedStep: null, prs: [] }, { timeoutMs: POST_TIMEOUT_MS });
+      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "done", sha: HEAD, failedStep: null, prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS });
     });
 
     it("asks while runs are running, and runs the steps only on go-on", async () => {
@@ -316,7 +316,7 @@ describe("the supervisor", () => {
       await tickAndWait(s.supervisor);
       expect(s.fake.questions.create).not.toHaveBeenCalled();
       expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["git fetch origin main"]);
-      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: "a".repeat(40), failedStep: null, prs: [] }, { timeoutMs: POST_TIMEOUT_MS });
+      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: "a".repeat(40), failedStep: null, prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS });
       const end = s.fake.runs.update.mock.calls.at(-1)![1] as { status: string; summary: string };
       expect(end.status).toBe("failed");
       expect(end.summary).toContain("The release did not run. The checkout is on feature, not on main.");
@@ -327,7 +327,7 @@ describe("the supervisor", () => {
       s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
-      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [] }, { timeoutMs: POST_TIMEOUT_MS });
+      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS });
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", opsFollowUp: null, error: expect.stringContaining("`make up` exited with 2.") }));
       expect(s.exec.lines().filter((l) => !isRead(l)).at(-1)).toBe("make up");
     });
@@ -336,7 +336,7 @@ describe("the supervisor", () => {
       const s = await setup([releaseTurn("failed", "The stack is not healthy.")], { exec: { services: [{ name: "watchtower-db", state: "exited", health: null }] } });
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
-      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: HEAD, failedStep: "op_health", prs: [] }, { timeoutMs: POST_TIMEOUT_MS });
+      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: HEAD, failedStep: "op_health", prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS });
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", error: expect.stringContaining("watchtower-db is exited") }));
     });
 
@@ -369,7 +369,7 @@ describe("the supervisor", () => {
       await tickAndWait(s.supervisor);
       expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);
       // The restart lost the result of the steps: the failed step is op_execute, not null.
-      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: "a".repeat(40), failedStep: "op_execute", prs: [] }, { timeoutMs: POST_TIMEOUT_MS }]]);
+      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: "a".repeat(40), failedStep: "op_execute", prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }]]);
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
     });
 
@@ -540,7 +540,7 @@ describe("the supervisor", () => {
         );
         s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
         await tickAndWait(s.supervisor);
-        expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [] }, { timeoutMs: POST_TIMEOUT_MS }]]);
+        expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }]]);
         const update = s.fake.runs.update.mock.calls.findIndex(([, u]) => (u as { status?: string }).status === "failed");
         expect(s.fake.releases.finish.mock.invocationCallOrder[0]!).toBeLessThan(s.fake.runs.update.mock.invocationCallOrder[update]!);
         expect(s.fake.runs.update.mock.calls[update]![1]).toMatchObject({ status: "failed", summary: expect.stringContaining(NO_FINISH) });
@@ -568,7 +568,7 @@ describe("the supervisor", () => {
         );
         s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
         await tickAndWait(s.supervisor);
-        expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: step, prs: [] }, { timeoutMs: POST_TIMEOUT_MS }]]);
+        expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: step, prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }]]);
         expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", summary: expect.stringContaining(NO_FINISH) }));
       });
     }
@@ -596,7 +596,7 @@ describe("the supervisor", () => {
       expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ status: "failed" }));
       finish({ exitCode: 2, output: "boom\n" });
       await s.supervisor.idle();
-      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [] }, { timeoutMs: POST_TIMEOUT_MS }]]);
+      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }]]);
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", summary: expect.stringContaining(NO_FINISH) }));
     });
 
@@ -628,7 +628,7 @@ describe("the supervisor", () => {
       s.fake.watches.messages.mockRejectedValue(new Error("the api is down"));
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
-      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: "a".repeat(40), failedStep: null, prs: [] }, { timeoutMs: POST_TIMEOUT_MS }]]);
+      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: "a".repeat(40), failedStep: null, prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }]]);
       expect(s.fake.runs.update).toHaveBeenLastCalledWith(
         "ops1",
         expect.objectContaining({

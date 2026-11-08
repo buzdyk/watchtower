@@ -10,6 +10,8 @@
 
 [ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md) lets the runner process merge a PR that passes the merge rule, with its own token. A run still does not merge.
 
+[ADR 0028](0028-dev-runs-and-handoff-runs-save-documents-of-their-issue.md) gives a dev run `save_issue_document`, and ends a dev run done with a document of its issue and no PR.
+
 Status: accepted
 Date: 2026-10-23
 

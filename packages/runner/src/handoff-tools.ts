@@ -6,7 +6,8 @@ import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 
 // The writes of a handoff run (ADR 0009). The runner keeps the GitHub and Linear tokens, so the agent
-// and each subagent write to the PR and the issue only through these tools.
+// and each subagent write to the PR and the issue only through these tools, and through save_issue_document of
+// the issue tools.
 export type HandoffToolContext = {
   issue: string;
   // The branch and the worktree of the run, and the PR of the branch.
@@ -25,7 +26,6 @@ type Run = (send: () => Promise<unknown>) => Promise<CallToolResult>;
 export const PUSH_BRANCH = "push_branch";
 export const UPDATE_PR = "update_pr";
 export const UPLOAD_PROOF = "upload_proof";
-export const SAVE_PROOF_DOCUMENT = "save_proof_document";
 
 const CONTENT_TYPES: Record<string, string> = {
   ".png": "image/png",
@@ -119,12 +119,6 @@ export function createHandoffTools(ctx: HandoffToolContext, run: Run): SdkMcpToo
           });
           return { url };
         }),
-    ),
-    tool(
-      SAVE_PROOF_DOCUMENT,
-      `Create a document on ${issue}, or update the document of ${issue} with the id. Returns its id and URL.`,
-      { title: z.string().min(1), content: z.string().min(1), id: z.string().min(1).optional() },
-      ({ title, content, id }) => run(() => linear.saveDocument({ issue, title, content, ...(id ? { id } : {}) })),
     ),
   ];
 }
