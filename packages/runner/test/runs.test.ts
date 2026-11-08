@@ -814,6 +814,50 @@ describe("claim", () => {
       expect(fake.runs.get).toHaveBeenCalledTimes(2);
     });
 
+    // The run of w1 is running after the change, and the worktree check throws before the turn. The wakeup stays
+    // pending.
+    function throwsAfterRunning() {
+      const s = interrupted(1, [], undefined, { pollMs: 30_000 });
+      const get = s.fake.runs.get.getMockImplementation()!;
+      s.fake.runs.get.mockImplementation(async (id) =>
+        id === "run1" ? { ...(await get(id)), worktree: "/repo/.worktrees/wt-1", issue: "WT-1", branch: "wt-1" } : get(id),
+      );
+      s.worktrees.present.mockRejectedValue(new Error("the worktree check failed"));
+      s.fake.wakeups.pending.mockResolvedValue(s.pending.slice(0, 2));
+      return s;
+    }
+
+    it("skips a wakeup whose resume threw after the change to running in the next poll", async () => {
+      const { fake, runner, calls, end } = throwsAfterRunning();
+      await runner.poll();
+      await runner.idle();
+      expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "running" }));
+      await runner.poll();
+      await vi.waitFor(() => expect(calls.map((c) => c.options.resume)).toEqual(["sdk-run2"]));
+      expect(fake.runs.get.mock.calls.filter(([id]) => id === "run1")).toHaveLength(1);
+      fake.wakeups.pending.mockResolvedValue([]);
+      await end("sdk-run2");
+      await runner.idle();
+    });
+
+    it("serve does not poll again at once when a resume throws after the change to running and a wakeup waits", async () => {
+      const { fake, runner, worktrees } = throwsAfterRunning();
+      // Each read of the wakeups waits for a timer, so that a loop of ticks does not stop the timers of the test.
+      const listed = fake.wakeups.pending.getMockImplementation()!;
+      fake.wakeups.pending.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        return listed();
+      });
+      const stop = new AbortController();
+      const serving = runner.serve(stop.signal);
+      await vi.waitFor(() => expect(worktrees.present).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(fake.wakeups.pending.mock.calls.length).toBeLessThanOrEqual(2);
+      stop.abort();
+      await serving;
+      await runner.idle();
+    });
+
     // Else the chat turn ends the run, and the restart wakeup then finds no interrupted run: the cut turn does not
     // go on.
     it("resumes no later wakeup of a run in a poll that skips its restart wakeup", async () => {
