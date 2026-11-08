@@ -1,4 +1,4 @@
-# 0028. Migrations are hand-written SQL files, applied by name
+# 0029. Migrations are hand-written SQL files, applied by name
 
 Status: accepted
 Date: 2026-11-08

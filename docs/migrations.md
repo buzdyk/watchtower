@@ -2,7 +2,7 @@
 
 ## Write a migration
 
-The schema is in `packages/api/src/db/schema.ts`, and the migrations are in `packages/api/migrations/`. A migration is one SQL file that you write by hand (ADR 0028). The name of the file is the UTC time and a slug, for example `20261025012231_watch_flags.sql`. The first migration is the baseline of ADR 0014: it makes the schema in an empty database. A table that a route orders by has a `seq` identity column. The API leaves `seq` out of its responses.
+The schema is in `packages/api/src/db/schema.ts`, and the migrations are in `packages/api/migrations/`. A migration is one SQL file that you write by hand (ADR 0029). The name of the file is the UTC time and a slug, for example `20261025012231_watch_flags.sql`. The first migration is the baseline of ADR 0014: it makes the schema in an empty database. A table that a route orders by has a `seq` identity column. The API leaves `seq` out of its responses.
 
 To change the schema:
 

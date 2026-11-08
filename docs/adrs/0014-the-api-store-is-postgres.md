@@ -3,7 +3,7 @@
 Status: accepted
 Date: 2026-10-27
 
-[ADR 0028](0028-migrations-are-hand-written-sql-files-applied-by-name.md) replaces the migration
+[ADR 0029](0029-migrations-are-hand-written-sql-files-applied-by-name.md) replaces the migration
 part of this ADR: the migration files, the migrator and its lock.
 
 ## Context
