@@ -283,6 +283,15 @@ describe("Markdown", () => {
     ]);
   });
 
+  it("gives the headings of a footnote their levels in the order of the page, where the footnotes show at the end", () => {
+    const box = show("Text[^1].\n\n[^1]: A note.\n\n    # Note title\n\n### Deep");
+    expect(screen.getAllByRole("heading").map((h) => [h.tagName, h.textContent])).toEqual([
+      ["H3", "Deep"],
+      ["H3", "Note title"],
+    ]);
+    expect(box.querySelector("section.footnotes h3")).toHaveTextContent("Note title");
+  });
+
   it("shows an image as a link to it, not as an image", () => {
     const box = show("![the chart](https://example.com/chart.png)");
     expect(box.querySelector("img")).toBeNull();

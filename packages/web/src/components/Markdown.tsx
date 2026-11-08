@@ -92,15 +92,28 @@ function htmlAsText() {
 
 // The headings of a text go below the heading above the text: the highest Markdown level of the text becomes
 // top, and the others keep their steps from it. A heading goes at most one level below the heading before it,
-// so a screen reader finds no gap, for example "# A" then "### B" gives h3 then h4. Level 6 is the lowest level.
+// so a screen reader finds no gap, for example with top 3, "# A" then "### B" gives h3 then h4.
+// Level 6 is the lowest level.
+// The headings go in the order of the page: the footnotes show at the end, in the order of their first reference.
+// A footnote with no reference does not show, so its headings do not count.
 function headingLevels({ top }: { top: number }) {
   return (tree: Node) => {
     const headings: Node[] = [];
+    const notes = new Map<string, Node>();
+    const order: string[] = [];
     const walk = (node: Node) => {
       if (node.type === "heading") headings.push(node);
+      if (node.type === "footnoteDefinition") {
+        if (node.identifier !== undefined && !notes.has(node.identifier)) notes.set(node.identifier, node);
+        return;
+      }
+      if (node.type === "footnoteReference" && node.identifier !== undefined && !order.includes(node.identifier))
+        order.push(node.identifier);
       node.children?.forEach(walk);
     };
     walk(tree);
+    // A footnote can refer to a footnote, so the order grows in the loop.
+    for (let at = 0; at < order.length; at++) notes.get(order[at]!)?.children?.forEach(walk);
     const highest = Math.min(...headings.map((h) => h.depth ?? 1));
     let before = top - 1;
     for (const heading of headings) {
