@@ -1093,9 +1093,10 @@ module process {
       .then(claim(1, 2))
       .expect(and { inv, at(2).status == Running, at(2).inTurn, iss(1).linear == InProgress })
 
-  // A dev run that the user starts in the watch is not from a sighting: insertRun refuses it while the store has the
-  // issue in Backlog (requireDevStatus). The watch takes a scoping run after the stop of the first one.
-  run devNotFromSightingOnBacklogTest =
+  // The watch of a scoping run on an issue in Backlog takes no dev run from the user: a run that the user starts is not
+  // from a sighting, and insertRun refuses a dev run while the store has the issue in Backlog (requireDevStatus). The
+  // watch takes a scoping run after the stop of the first one. The test starts no dev run.
+  run devWatchNeedsDevStatusTest =
     init
       .then(createIssue(1, Backlog)).then(sync(1)).then(decideSighting(ByUser, 1, Scope, 2, 2))
       .expect(not(at(2).fromSighting))

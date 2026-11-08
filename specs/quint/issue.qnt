@@ -645,8 +645,9 @@ module issue {
       .then(decide(ByOverseer, 1, Dev, 2, 2)).then(claim(2))
       .expect(and { inv, w.runs.get(2).status == Running, w.runs.get(2).kind == Implementation, iss(1).linear == InProgress })
 
-  // A dev decision needs Backlog or Todo in the store.
-  run devNeedsTodoTest =
+  // A dev decision needs Backlog or Todo in the store. The store has the issue in Scoping, so Dev is refused until the
+  // sync of Todo.
+  run devRefusedInScopingTest =
     init
       .then(createIssue(1, InScoping)).then(sync(1))
       .expect(and { not(canDecide(ByUser, 1, Dev)), canDecide(ByUser, 1, Scope) })
