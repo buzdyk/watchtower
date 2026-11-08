@@ -7,7 +7,7 @@ import { now } from "../http.ts";
 import { addWakeup } from "./wakeups.ts";
 import { isOps } from "./watches.ts";
 
-// The chat of the watch, oldest first.
+// The messages of the watch, oldest first.
 export async function listMessages(store: Reader, watchId: string): Promise<Message[]> {
   const rows = await store
     .select(fields(messages))
