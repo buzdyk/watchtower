@@ -17,6 +17,7 @@ const withSuggestions = (...suggestions: Suggestion[]) => ({
   issueStatus: null,
   runs: [started],
   suggestions,
+  searches: [],
 });
 
 // Two lists of the agent, both with WT-20.

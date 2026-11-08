@@ -14,6 +14,7 @@ import {
   Run,
   RunDocument,
   ScopingDraft,
+  Search,
   Sighting,
   SightingHint,
   Suggestion,
@@ -169,6 +170,23 @@ export function runDocument(overrides: Partial<RunDocument> = {}): RunDocument {
     action: "created",
     createdAt: "2026-10-20T10:05:00.000Z",
     updatedAt: "2026-10-20T10:05:00.000Z",
+    ...overrides,
+  });
+}
+
+export function search(overrides: Partial<Search> = {}): Search {
+  return Search.parse({
+    id: "se1",
+    watchId: "w1",
+    runId: "r1",
+    question: "Does zod 4 keep .strict() on objects?",
+    status: "done",
+    summary: "Yes. A strict object still refuses unknown keys.",
+    sources: [{ url: "https://zod.dev/api", title: "Zod API", overview: "The page lists .strict() on objects." }],
+    queries: ["zod 4 strict object"],
+    fetched: ["https://zod.dev/api", "https://zod.dev/v4"],
+    error: null,
+    createdAt: "2026-10-20T10:05:00.000Z",
     ...overrides,
   });
 }

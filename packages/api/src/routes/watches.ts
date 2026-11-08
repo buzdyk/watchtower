@@ -56,6 +56,7 @@ import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "
 import { listReplyRounds } from "./reply-rounds.ts";
 import { listWatchDocuments } from "./run-documents.ts";
 import { active, insertRun, requireChatFits, selectRuns, toRun } from "./runs.ts";
+import { listSearches } from "./searches.ts";
 import { addSuggestion, listSuggestions } from "./suggestions.ts";
 
 export async function requireWatch(store: Reader, id: string): Promise<Watch> {
@@ -464,6 +465,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
         latestRunUnstarted: await latestRunUnstarted(db, watch.id),
         draftWaitRunId: await draftWaitRun(db, watch.id),
         issueStatus: await issueStatus(db, watch.issue),
+        searches: await listSearches(db, watch.id),
       } satisfies WatchWithRuns);
     })
     // The activity of all the runs of the watch, newest first.

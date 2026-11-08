@@ -10,7 +10,7 @@ export const READS = {
   sightings: ["sightings", "sighting_hints", "issues", "issue_blockers"],
   runs: ["runs", "run_stacks"],
   watches: ["watches"],
-  watch: ["watches", "runs", "run_stacks", "suggestions", "messages", "wakeups", "issues", "issue_blockers"],
+  watch: ["watches", "runs", "run_stacks", "suggestions", "searches", "messages", "wakeups", "issues", "issue_blockers"],
   messages: ["messages"],
   extractions: ["extractions", "extraction_hints", "wakeups"],
   allExtractions: ["extractions", "extraction_hints", "wakeups"],
