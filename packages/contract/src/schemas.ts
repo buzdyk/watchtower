@@ -1566,11 +1566,10 @@ export const Ask = z.object({
   title: z.string(),
   body: z.string(),
   status: AskStatus,
-  // The page where the user does the action, and its label. Null when the agent gave no page, and for an ask from
-  // before the column.
+  // The page where the user does the action, and its label. Null when the agent gave no page.
   url: z.string().nullable(),
   urlLabel: z.string().nullable(),
-  // The issue of the watch that asked. Null for a watch with no issue (a chat).
+  // The issue of the watch that asked. Null for a watch with no issue: a chat, an ops watch or a check watch.
   watchIssue: IssueKey.nullable(),
   // The title of that issue in the synced issues. Null when the store has no row for it.
   watchIssueTitle: z.string().nullable(),
@@ -1680,7 +1679,7 @@ export const RecordCheckResult = z
     // What the agent saw. For needs-user: the steps of the user.
     body: z.string().trim().min(1),
     // As in RecordAsk. The API copies them to the ask of a needs-user result. A passed or failed result makes no ask,
-    // so the API ignores them there.
+    // but the API still refuses a url or a label that RecordAsk refuses.
     url: ActionUrl.optional(),
     urlLabel: UrlLabel.optional(),
   })

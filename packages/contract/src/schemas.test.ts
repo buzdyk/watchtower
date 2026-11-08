@@ -658,7 +658,7 @@ describe("record ask", () => {
     expect(RecordAsk.safeParse({ ...ask, url: `https://a.io${"?".padEnd(1988, "a")}` }).success).toBe(false);
   });
 
-  it("refuses a url with another scheme or no scheme, a url over 2000 characters, and a label without a url", () => {
+  it("refuses a url with another scheme or no scheme, with a user name or password, over 2000 characters, and a label without a url or a blank or long label", () => {
     for (const url of [
       "javascript:alert(1)",
       "file:///etc/passwd",

@@ -55,10 +55,15 @@ export function AskList({ asks, onChange }: { asks: Ask[]; onChange: (ask: Ask) 
   );
 }
 
-// The watch that asked: its issue and title, or Chat for a watch with no issue, and the kind of the run. A link
-// to the watch.
+// The name of a watch with no issue, by the kind of its run.
+const NO_ISSUE_NAMES: Partial<Record<NonNullable<Ask["runKind"]>, string>> = { chat: "Chat", check: "Release check", ops: "Ops" };
+
+// The watch that asked: its issue and title, or for a watch with no issue a name by the kind of the run. Then the
+// kind of the run. A link to the watch.
 function AskedBy({ ask }: { ask: Ask }) {
-  const watch = ask.watchIssue ? [ask.watchIssue, ask.watchIssueTitle].filter(Boolean).join(" ") : "Chat";
+  const watch = ask.watchIssue
+    ? [ask.watchIssue, ask.watchIssueTitle].filter(Boolean).join(" ")
+    : ((ask.runKind && NO_ISSUE_NAMES[ask.runKind]) ?? "A watch with no issue");
   return (
     <p className="card-meta">
       Asked by <Link to={`/watches/${encodeURIComponent(ask.watchId)}`}>{watch}</Link>

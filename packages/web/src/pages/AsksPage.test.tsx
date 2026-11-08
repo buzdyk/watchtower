@@ -70,6 +70,24 @@ describe("asks page", () => {
     expect(within(noKind).getByRole("link", { name: "WT-1" })).toHaveAttribute("href", "/watches/w1");
   });
 
+  it.for([
+    ["check", "Release check"],
+    ["ops", "Ops"],
+  ] as const)("names a watch with no issue by the kind of its run: %s is %s, not Chat", async ([runKind, name]) => {
+    const v = view(fakeClient({ allAsks: async () => [ask({ watchId: "w2", watchIssue: null, watchIssueTitle: null, runKind })] }), "/inbox/asks");
+    const card = await within(page(v)).findByRole("article", { name: "Merge PR #12" });
+    expect(within(card).getByText(/^Asked by/)).toHaveTextContent(new RegExp(`^Asked by ${name} · ${runKind}$`));
+    expect(within(card).queryByRole("link", { name: "Chat" })).not.toBeInTheDocument();
+    expect(within(card).getByRole("link", { name })).toHaveAttribute("href", "/watches/w2");
+  });
+
+  it("names a watch with no issue and no run kind A watch with no issue", async () => {
+    const v = view(fakeClient({ allAsks: async () => [ask({ watchId: "w2", watchIssue: null, watchIssueTitle: null, runKind: null })] }), "/inbox/asks");
+    const card = await within(page(v)).findByRole("article", { name: "Merge PR #12" });
+    expect(within(card).getByText(/^Asked by/)).toHaveTextContent(/^Asked by A watch with no issue$/);
+    expect(within(card).getByRole("link", { name: "A watch with no issue" })).toHaveAttribute("href", "/watches/w2");
+  });
+
   it("shows the count of the open asks in the nav, under Inbox", async () => {
     const v = view(fakeClient({ allAsks: async () => [ask({ id: "k1" }), ask({ id: "k2" })] }), "/");
     const inbox = within(side(v)).getByRole("list", { name: "Inbox" });

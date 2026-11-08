@@ -100,7 +100,6 @@ describe("watchtower tools", () => {
     expect(fake.asks.record).not.toHaveBeenCalled();
   });
 
-  // The mock gives the 400: this test checks only that the tool gives an api 400 back to the agent.
   it("record_ask gives a 400 of the api back to the agent as a tool error", async () => {
     const { fake, call } = setup();
     fake.asks.record.mockRejectedValueOnce(new ApiRequestError(400, { error: "url: an http: or https: URL" }));
