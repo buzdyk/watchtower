@@ -929,9 +929,9 @@ export function createRunner({
       claimedIds.add(r.id);
       const runStop = new AbortController();
       runStops.set(r.id, runStop);
-      // The claim set the run running. The beats start now, not at the turn: the Linear read, the worktree
-      // and the checkout update have no time limit, and the heartbeat check of another runner must not find
-      // the run stale. The turn of startRun takes these beats and stops them at its end, before the flush.
+      // The claim set the run running. The beats start now, not at the turn: the Linear read can last up to its
+      // timeout, the worktree and the checkout update have no time limit, and the heartbeat check of another runner
+      // must not find the run stale. The turn of startRun takes these beats and stops them at its end, before the flush.
       const stopBeats = beat(r.id);
       const task = work(r, stopBeats, runStop.signal)
         .catch((err) => log(`run ${r.id}: ${err}`))
@@ -1397,7 +1397,7 @@ export function createRunner({
         }
         return "waiting";
       }
-      // The read has no time limit, so the lease can lapse during it. Then the runner writes nothing, as before the
+      // The read can last up to the Linear timeout, so the lease can lapse during it. Then the runner writes nothing, as before the
       // change to running below: the wakeup stays pending.
       if (leaseLapsed || leaseLost) return "waiting";
       if (isClosed(issue)) {

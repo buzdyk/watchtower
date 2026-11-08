@@ -301,6 +301,34 @@ const CHILDREN_QUERY = `
   }
 `;
 
+// The issue, its state and its team in one request. The lazy state and team of the SDK model would make
+// two more requests, with no timeout.
+const ISSUE_QUERY = `
+  query WatchtowerIssue($key: String!) {
+    issue(id: $key) {
+      identifier title description branchName updatedAt archivedAt trashed completedAt canceledAt
+      state { name }
+      team { key }
+    }
+  }
+`;
+
+type IssueData = {
+  issue: {
+    identifier: string;
+    title: string;
+    description: string | null;
+    branchName: string;
+    updatedAt: string;
+    archivedAt: string | null;
+    trashed: boolean | null;
+    completedAt: string | null;
+    canceledAt: string | null;
+    state: { name: string } | null;
+    team: { key: string } | null;
+  } | null;
+};
+
 const COMMENTS_QUERY = `
   query WatchtowerComments($key: String!, $after: String) {
     issue(id: $key) {
@@ -370,6 +398,28 @@ const ISSUE_ID_QUERY = `
 `;
 
 type IssueIdData = { issue: { id: string } | null };
+
+// The issue, and the states of its team with the name, in one request.
+const ISSUE_STATE_QUERY = `
+  query WatchtowerIssueState($key: String!, $name: String!) {
+    issue(id: $key) {
+      id
+      team { key states(filter: { name: { eq: $name } }) { nodes { id } } }
+    }
+  }
+`;
+
+type IssueStateData = {
+  issue: { id: string; team: { key: string; states: { nodes: { id: string }[] } } | null } | null;
+};
+
+const COMMENT_CREATE_MUTATION = `
+  mutation WatchtowerCommentCreate($input: CommentCreateInput!) {
+    commentCreate(input: $input) { success }
+  }
+`;
+
+type CommentCreateData = { commentCreate: { success: boolean } };
 
 // The issues that block the issue: the "blocks" relations of other issues to it. One page for each request.
 const BLOCKERS_QUERY = `
@@ -485,17 +535,9 @@ export function toIssue(node: IssueNode): UpsertIssue {
   };
 }
 
-// timeout: the most milliseconds for one page of listIssues, and for one request of createIssue.
+// timeout: the most milliseconds for one request of request(), and for the upload of one file.
 export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: number } = {}): LinearPort {
   const sdk = new LinearClient({ apiKey });
-
-  async function issue(key: string) {
-    try {
-      return await sdk.issue(key);
-    } catch (err) {
-      throw new Error(`Linear could not get ${key}: ${err instanceof Error ? err.message : err}`);
-    }
-  }
 
   // One GraphQL request that stops after the timeout or when the signal aborts. what: the words
   // for the error, for example "list the issues".
@@ -512,6 +554,15 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       const text = `Linear could not ${what}: ${err instanceof Error ? err.message : err}`;
       throw lasting(err) ? new LinearLastingError(text) : new Error(text);
     }
+  }
+
+  // After a timeout or a failed connection, Linear can have saved the item, and a second call saves it again. The
+  // error that is not lasting gets the note, which tells the agent what to read first.
+  function unsure(note: string) {
+    return (err: unknown): never => {
+      if (err instanceof LinearLastingError) throw err;
+      throw new Error(`${err instanceof Error ? err.message : err} ${note}`);
+    };
   }
 
   // Changes the issue, and returns the issue after the change. what: the words for the error.
@@ -562,18 +613,19 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
     },
 
     async getIssue(key) {
-      const found = await issue(key);
-      const [state, team] = await Promise.all([found.state, found.team]);
+      const found = (await request<IssueData>(ISSUE_QUERY, { key }, `get ${key}`))?.issue;
+      if (!found) throw new Error(`Linear sent no issue ${key}.`);
+      const closedAt = found.completedAt ?? found.canceledAt;
       return {
         key: found.identifier,
         title: found.title,
         description: found.description ?? "",
-        status: state?.name ?? "",
-        team: team?.key ?? "",
+        status: found.state?.name ?? "",
+        team: found.team?.key ?? "",
         branch: found.branchName,
-        updatedAt: found.updatedAt.toISOString(),
+        updatedAt: new Date(found.updatedAt).toISOString(),
         archived: Boolean(found.archivedAt || found.trashed),
-        closedAt: (found.completedAt ?? found.canceledAt)?.toISOString() ?? null,
+        closedAt: closedAt ? new Date(closedAt).toISOString() : null,
       };
     },
 
@@ -595,19 +647,23 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
     },
 
     async setStatus(key, stateName) {
-      const found = await issue(key);
-      const team = await found.team;
+      const found = (await request<IssueStateData>(ISSUE_STATE_QUERY, { key, name: stateName }, `get ${key}`))?.issue;
+      if (!found) throw new Error(`Linear sent no issue ${key}.`);
+      const team = found.team;
       if (!team) throw new Error(`Linear issue ${key} has no team.`);
-      const states = await team.states({ filter: { name: { eq: stateName } } });
-      const state = states.nodes[0];
+      const state = team.states.nodes[0];
       if (!state) throw new Error(`Linear team ${team.key} has no status "${stateName}".`);
       return (await updateIssue(found.id, { stateId: state.id }, `move ${key} to ${stateName}`)).updatedAt;
     },
 
     async comment(key, body) {
-      const found = await issue(key);
-      const res = await sdk.createComment({ issueId: found.id, body });
-      if (!res.success) throw new Error(`Linear did not add the comment to ${key}.`);
+      const found = (await request<IssueIdData>(ISSUE_ID_QUERY, { key }, `get ${key}`))?.issue;
+      if (!found) throw new Error(`Linear sent no issue ${key}.`);
+      const input = { issueId: found.id, body };
+      const res = await request<CommentCreateData>(COMMENT_CREATE_MUTATION, { input }, `add the comment to ${key}`).catch(
+        unsure(`Linear may have added the comment: read the comments of ${key} before you add it again.`),
+      );
+      if (!res?.commentCreate.success) throw new Error(`Linear did not add the comment to ${key}.`);
     },
 
     async comments(key) {
@@ -737,7 +793,9 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       });
       if (!put.ok) throw new Error(`Linear could not store ${filename}: HTTP ${put.status}.`);
       const input = { issueId: key, url: file.assetUrl, title };
-      const res = await request<AttachmentCreateData>(ATTACHMENT_CREATE_MUTATION, { input }, `attach ${filename} to ${key}`);
+      const res = await request<AttachmentCreateData>(ATTACHMENT_CREATE_MUTATION, { input }, `attach ${filename} to ${key}`).catch(
+        unsure(`Linear may have attached ${filename}: read the attachments of ${key} before you attach it again.`),
+      );
       if (!res?.attachmentCreate.success) throw new Error(`Linear did not attach ${filename} to ${key}.`);
       return file.assetUrl;
     },
@@ -764,6 +822,10 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
           DOCUMENT_CREATE_MUTATION,
           { input },
           `create the document "${title}" on ${key}`,
+        ).catch(
+          unsure(
+            `Linear may have created the document: read the documents of ${key}, and give the id of the document to change it.`,
+          ),
         );
         saved = res?.documentCreate;
       }
