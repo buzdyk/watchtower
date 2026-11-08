@@ -3702,7 +3702,7 @@ describe("start dev run", () => {
     expect(client.watches.startRun).toHaveBeenCalledWith("w1", { kind: "implementation", prompt: "" });
   });
 
-  it.for(["Scoping", "Backlog", "Done", null])("is not on a watch whose issue is %s", async (issueStatus, { signal }) => {
+  it.for([["Scoping"], ["Backlog"], ["Done"], [null]] as const)("is not on a watch whose issue is %s", async ([issueStatus], { signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient({ getWatch: async () => scoped({ issueStatus }) }), "/watches/w1");
     await openActions(user, v);
