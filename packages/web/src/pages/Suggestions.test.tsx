@@ -78,7 +78,7 @@ function page(suggestions: Suggestion[], more: Parameters<typeof fakeClient>[0] 
 }
 
 describe("suggestion cards", () => {
-  it("shows the list in the chat at its time, one card for each item in the order of the agent", async () => {
+  it("shows the list in the messages at its time, one card for each item in the order of the agent", async () => {
     const { v } = page(
       [
         suggestion({
@@ -795,7 +795,7 @@ describe("suggestion cards", () => {
     expect(within(await card(v, "WT-20")).queryByRole("button", { name: "Start dev" })).not.toBeInTheDocument();
   });
 
-  it("shows one alert above the chat for two lists when no load gave facts, and a later load removes it", async () => {
+  it("shows one alert above the messages for two lists when no load gave facts, and a later load removes it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let fail = true;
     const { v } = page(twoLists, {

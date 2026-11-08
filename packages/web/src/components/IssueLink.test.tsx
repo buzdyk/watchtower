@@ -84,7 +84,7 @@ describe("issue title next to the key", () => {
     for (const card of cards) expectTitle(card, "WT-12", "Store the runs");
   });
 
-  it("shows the title on the run card and the question card of the watch chat", async ({ signal }) => {
+  it("shows the title on the run card and the question card of the watch messages", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(
       fakeClient({
