@@ -70,4 +70,20 @@ describe("createWakeupActions", () => {
     await Promise.all(actions.tasks());
     expect(client.extractions.fail).toHaveBeenCalledTimes(1);
   });
+
+  it("starts the time of a failed filing again after a prune that does not list the wakeup", async () => {
+    const linear = fakeLinear();
+    linear.createIssue.mockRejectedValue(new Error("Linear down"));
+    const { actions, client, tick } = actionsOf(linear);
+    const w = wakeup({ id: "w1", reason: "file-extraction", refId: "x1" });
+    actions.file(w);
+    await Promise.all(actions.tasks());
+    // The wakeup is not pending, so the prune removes the failure at 0. The try after fileGiveUpMs is a new
+    // first failure, and does not report.
+    actions.prune(new Set());
+    tick(60_000);
+    actions.file(w);
+    await Promise.all(actions.tasks());
+    expect(client.extractions.fail).not.toHaveBeenCalled();
+  });
 });

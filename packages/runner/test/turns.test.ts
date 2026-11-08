@@ -39,13 +39,19 @@ describe("createTurns", () => {
   it("holds a run active while its work runs, one task for each run", async () => {
     const { turns } = turnsOf();
     const gate = deferred();
+    const other = deferred();
     const task = turns.exclusive("run1", async () => (await gate.promise, "done"));
+    const second = turns.exclusive("run2", async () => (await other.promise, "failed"));
     expect(turns.isActive("run1")).toBe(true);
     expect(turns.activeTask("run1")).toBe(task);
-    expect(turns.tasks()).toEqual([task]);
+    expect(turns.activeTask("run2")).toBe(second);
+    expect(turns.tasks()).toEqual([task, second]);
     gate.resolve();
     await expect(task).resolves.toBe("done");
     expect(turns.isActive("run1")).toBe(false);
+    expect(turns.tasks()).toEqual([second]);
+    other.resolve();
+    await expect(second).resolves.toBe("failed");
     expect(turns.tasks()).toEqual([]);
   });
 
