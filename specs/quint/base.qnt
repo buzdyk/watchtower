@@ -64,6 +64,24 @@ module base {
     dueByMerge: bool,
     // The handoff runs of this PR that the runner queued.
     autoHandoffs: int,
+    // --- The composition (process.qnt) ---
+    // The clock of the last push to the head of the PR: open_pr of a dev run, push_branch of a handoff run, the end
+    // of a merge run that ends done, and the send of the replies of an answer run. The clock is the head.
+    pushedAt: int,
+    // The newest review round of the PR (the rounds of reviews.ts): its reviewer run, 0 for none. Closed: close_review
+    // set its coversSha, and coversAt is the head that it covers.
+    roundBy: int,
+    roundClosed: bool,
+    coversAt: int,
+    // The clock of the last close of a round of the PR, 0 for none.
+    reviewedAt: int,
+    // At the merge, a round of the PR closed after the last push (reviewedAt > pushedAt).
+    mergedAtRound: bool,
+    // The answer run whose saved reply round waits for the send of the user, 0 for none, and the head at the save.
+    replies: int,
+    repliesAt: int,
+    // A send of the replies pushed while the newest round was open. open_review of a new round clears it.
+    sentInRound: bool,
   }
 
   type Run = {
@@ -116,9 +134,15 @@ module base {
     // createdAt and session above are also of segment 6.
     // A chat-reply turn on a waiting run: the run waits again after the turn (keepWaiting in packages/runner/src/poll.ts).
     keepWaiting: bool,
+    // The dev run that Dev on a sighting started (Run.fromSighting). Its claim also takes an issue in Backlog.
+    fromSighting: bool,
     // --- Stop (WT-697) ---
     // The user stopped the run (Run.stoppedAt): the lock against each write that makes the run active again.
     stopped: bool,
+    // --- The rules only ---
+    // The run failed at least once after its queue. A chat turn or an answer can resume a failed run, so its
+    // status alone does not show that it failed. The api stores no such field: only the rules read it.
+    failedOnce: bool,
   }
 
   type Question = {
@@ -250,8 +274,12 @@ module base {
     msgWaits: int -> bool,
     // The runs whose claim or resume started a turn while Linear had their issue Done or Canceled.
     startsOnClosed: Set[int],
-    // The wakeups that a resume acked with no turn, as Linear had the issue of the run Done or Canceled.
+    // The wakeups that a resume acked with no turn, as Linear had the issue of the run Done or Canceled. In
+    // process.qnt also as the PR of a handoff, merge or answer run was not open.
     refusedOnClosed: Set[int],
+    // --- The composition (process.qnt) ---
+    // The dev runs that started a turn (a claim or a resume) while Linear had their issue In Review.
+    devTurnsInReview: Set[int],
   }
 
   pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false, turnBy: 0, updatedAt: 0, baseSha: 0, forPr: 0,
@@ -260,9 +288,10 @@ module base {
     handedBack: false, pushed: Set(), chatBefore: NoRun, turnPr: NoCall, turnHandedBack: false,
     claimedHeld: false, startedHeld: false, startedOnComing: false,
     // --- Segment 6 (issues and sightings) ---
-    keepWaiting: false,
+    keepWaiting: false, fromSighting: false,
     // --- Stop (WT-697) ---
     stopped: false,
+    failedOnce: false,
   }
   pure val noQuestion: Question = {
     runId: 0, status: NoQuestion, needsUser: false, deferred: false, answeredBy: Nobody, askedAt: 0, answeredAt: 0,
@@ -271,7 +300,8 @@ module base {
   pure val noPr: Pr = {
     status: NoPr, id: 0, behind: false, conflicts: false, mergedBy: Nobody, mergedAfterHandoff: false,
     mergedSeen: false, mergeDone: false, mergeEnds: 0, handoffDue: false, dueByMerge: false,
-    autoHandoffs: 0,
+    autoHandoffs: 0, pushedAt: 0, roundBy: 0, roundClosed: false, coversAt: 0, reviewedAt: 0, mergedAtRound: false,
+    replies: 0, repliesAt: 0, sentInRound: false,
   }
 
   pure val emptyWorld: World = {
@@ -304,6 +334,8 @@ module base {
     msgWaits: WATCHES.mapBy(_ => false),
     startsOnClosed: Set(),
     refusedOnClosed: Set(),
+    // --- The composition (process.qnt) ---
+    devTurnsInReview: Set(),
   }
 
   // --- Segment 4 (implementation) ---
@@ -354,21 +386,77 @@ module base {
   // A stopped run gets no wakeup that starts a turn (addWakeup in packages/api/src/routes/wakeups.ts).
   pure def canWake(w: World, r: int): bool = runExists(w, r) and not(w.runs.get(r).stopped)
 
+  // LIMIT, restartsInARow, outcome and interruptRun of segments 2 and 4 are here, not in runner.qnt and
+  // implementation.qnt: quint verify does not flatten a single-name import.
+  // INTERRUPT_LIMIT in packages/contract/src/schemas.ts.
+  pure val LIMIT = 3
+
+  // The runner-restarted wakeups of r since its last answer or chat wakeup (interruptsInARow).
+  pure def restartsInARow(x: World, r: int): int = {
+    val counted = x.wakeups.filter(k => k.runId == r and k.reason != UsageLimit)
+    val others = counted.filter(k => k.reason != RunnerRestarted).map(k => k.id)
+    val last = others.fold(-1, (a, b) => if (b > a) b else a)
+    counted.filter(k => k.reason == RunnerRestarted and k.id > last).size()
+  }
+
+  // The outcome of the turn of a dev run (the end of turn()). err: the turn ended with an error.
+  pure def outcome(x: Run, err: bool): RunStatus = {
+    val chat = x.chatBefore != NoRun
+    val fixed = x.turnHandedBack or x.turnPr != NoCall
+    // missingPr: the last open_pr call of the turn decides. With no call, a chat turn needs no PR.
+    val missing = if (x.turnPr == PrOk) false else if (x.turnPr == PrError) true else if (chat) false else not(x.prUrl)
+    if (x.chatBefore == Failed and not(fixed)) Failed
+    else if (x.turnHandedBack) Done
+    else if (err or missing) Failed
+    else Done
+  }
+
   // --- Writes -----------------------------------------------------------------------------
 
-  // Each write of a run sets its updatedAt.
-  pure def setRun(w: World, r: int, f: Run => Run): World = { ...w, runs: w.runs.setBy(r, x => { ...f(x), updatedAt: w.clock }) }
+  // Each write of a run sets its updatedAt. A write that fails the run sets failedOnce, and a queue clears it.
+  pure def setRun(w: World, r: int, f: Run => Run): World = {
+    ...w,
+    runs: w.runs.setBy(r, x => {
+      val y = f(x)
+      { ...y, updatedAt: w.clock, failedOnce: y.failedOnce or y.status == Failed }
+    }),
+  }
   pure def setQuestion(w: World, q: int, f: Question => Question): World = { ...w, questions: w.questions.setBy(q, f) }
   pure def tick(w: World): World = { ...w, clock: w.clock + 1 }
 
+  // The latest run of the watch (latestRun in packages/api/src/routes/messages.ts), 0 for none.
+  pure def latestRunOf(w: World, watch: int): int =
+    runsOf(watch).fold(0, (a, r) => if (runExists(w, r) and (a == 0 or w.runs.get(r).createdAt > w.runs.get(a).createdAt)) r else a)
+
   // POST /runs/:id/stop, in one write: the run fails with stoppedAt, its turn ends, and each pending wakeup of the
   // run gets an ack with delivered false, because no agent got it. The model has only turn wakeups, so the stop
-  // acks each one. It leaves out the run-stopped wakeup of the runner, and the message of a chat-reply that goes
-  // to a later run of the watch.
+  // acks each one. It leaves out the run-stopped wakeup of the runner. The stop gives back the message of each
+  // chat-reply that it acks (giveBackMessage in packages/api/src/routes/messages.ts): the latest run of the watch
+  // gets a chat-reply wakeup when it is another run with a session that is not stopped, else the message waits.
   pure def stopRun(w: World, r: int): World = {
     val y = setRun(w, r, x => { ...x, status: Failed, inTurn: false, turnBy: 0, stopped: true })
-    { ...y, wakeups: y.wakeups.map(k => if (k.runId == r and not(k.acked)) { ...k, acked: true, delivered: false } else k) }
+    val back = y.wakeups.exists(k => k.runId == r and not(k.acked) and k.reason == ChatReply)
+    val z = { ...y, wakeups: y.wakeups.map(k => if (k.runId == r and not(k.acked)) { ...k, acked: true, delivered: false } else k) }
+    val watch = runWatch.get(r)
+    val latest = latestRunOf(z, watch)
+    if (not(back)) z
+    else if (latest != 0 and latest != r and z.runs.get(latest).session and canWake(z, latest))
+      { ...z, msgWaits: z.msgWaits.set(watch, false),
+        wakeups: z.wakeups.union(Set({ id: w.clock, reason: ChatReply, runId: latest, ref: 0, acked: false, delivered: true, given: 0 })) }
+    else { ...z, msgWaits: z.msgWaits.set(watch, true) }
   }
+
+  // POST /runs/:id/interrupt from the process by. 409 (no change) when the run is not running, or when it
+  // has a turn of a process other than by. by 0: no process check (the heartbeat check).
+  pure def interruptRun(x: World, r: int, reason: WakeupReason, by: int): World =
+    if (x.runs.get(r).status != Running) x
+    else if (by != 0 and x.runs.get(r).inTurn and x.runs.get(r).turnBy != by) x
+    else if (reason == RunnerRestarted and restartsInARow(x, r) >= LIMIT)
+      setRun(x, r, y => { ...y, status: Failed, inTurn: false, turnBy: 0 }).tick()
+    else {
+      val k = { id: x.clock, reason: reason, runId: r, ref: 0, acked: false, delivered: true, given: 0 }
+      { ...setRun(x, r, y => { ...y, status: Interrupted, inTurn: false, turnBy: 0 }), wakeups: x.wakeups.union(Set(k)), usagePause: x.usagePause or reason == UsageLimit }.tick()
+    }
 
   // --- Rules that every segment checks -------------------------------------------------------
 
@@ -472,14 +560,15 @@ module base_machine {
 
   action init = w' = emptyWorld
 
-  // POST /watches/:id/runs: a queued run, only with no other active run and in a watch that is not done.
+  // POST /watches/:id/runs: a queued run with its createdAt, only with no other active run and in a watch that is
+  // not done.
   action createRunOf(r: int, kind: RunKind): bool = {
     val watch = runWatch.get(r)
     all {
       w.runs.get(r).status == NoRun,
       not(w.watchDone.get(watch)),
       activeRuns(w, watch).size() == 0,
-      w' = setRun(w, r, _ => { ...noRun, status: Queued, kind: kind }).tick(),
+      w' = setRun(w, r, _ => { ...noRun, status: Queued, kind: kind, createdAt: w.clock }).tick(),
     }
   }
 
@@ -489,9 +578,19 @@ module base_machine {
     createRunOf(r, kind)
   }
 
-  action claim(r: int): bool = all {
-    w.runs.get(r).status == Queued,
-    w' = setRun(w, r, x => { ...x, status: Running, inTurn: true }).tick(),
+  // The claim starts the turn, and the agent gets a session. The first session of the latest run of the watch wakes
+  // a message that waits (wakeForWaitingMessages in packages/api/src/routes/runs.ts): the run gets a chat-reply
+  // wakeup, and the message does not wait.
+  action claim(r: int): bool = {
+    val watch = runWatch.get(r)
+    val y = setRun(w, r, x => { ...x, status: Running, inTurn: true, session: true })
+    all {
+      w.runs.get(r).status == Queued,
+      w' = (if (w.msgWaits.get(watch) and latestRunOf(w, watch) == r)
+        { ...y, msgWaits: y.msgWaits.set(watch, false),
+          wakeups: y.wakeups.union(Set({ id: w.clock, reason: ChatReply, runId: r, ref: 0, acked: false, delivered: true, given: 0 })) }
+        else y).tick(),
+    }
   }
 
   action endTurn(r: int, s: RunStatus): bool = all {
@@ -583,6 +682,35 @@ module base_machine {
         not(canResume(1)),
         not(canWake(w, 1)),
         not(canStop(w, 1)),
+        inv,
+      })
+
+  // Witness: the stop of a run acks its chat-reply wakeup and gives the message back to a later run of the watch
+  // with a session: that run gets a chat-reply wakeup, and the message does not wait.
+  run stopGivesMessageTest =
+    init
+      .then(createRunOf(6, Implementation)).then(claim(6)).then(endTurn(6, Done))
+      .then(createRunOf(7, Implementation)).then(claim(7)).then(endTurn(7, Done))
+      .then(resume(6)).then(wake(6, ChatReply))
+      .then(stop(6))
+      .expect(and {
+        latestRunOf(w, 2) == 7,
+        w.wakeups.exists(k => k.runId == 7 and k.reason == ChatReply and not(k.acked)),
+        w.wakeups.forall(k => k.runId == 6 implies (k.acked and not(k.delivered))),
+        not(w.msgWaits.get(2)),
+        inv,
+      })
+
+  // Witness: a message that waits after a stop wakes the next run of the watch at its claim.
+  run claimWakesWaitingMessageTest =
+    init
+      .then(createRunOf(6, Implementation)).then(claim(6)).then(wake(6, ChatReply))
+      .then(stop(6))
+      .expect(w.msgWaits.get(2))
+      .then(createRunOf(7, Implementation)).then(claim(7))
+      .expect(and {
+        w.wakeups.exists(k => k.runId == 7 and k.reason == ChatReply and not(k.acked)),
+        not(w.msgWaits.get(2)),
         inv,
       })
 

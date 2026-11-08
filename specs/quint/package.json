@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "bash check.sh typecheck",
-    "test": "bash check.sh test",
+    "test": "bash check.sh test && bash check-steps.test.sh",
     "verify": "bash check.sh verify",
     "export": "node export-process-map.mjs"
   },

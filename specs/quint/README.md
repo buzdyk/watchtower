@@ -13,7 +13,10 @@ pnpm --filter @watchtower/specs verify     # the model checker (Apalache) on eac
 ```
 
 `pnpm test` and `pnpm typecheck` at the root also run them. `SAMPLES` (default 2000) and `STEPS` (default
-30) set the number and the length of the random traces of `test`. For a deep run:
+30) set the number and the length of the random traces of `test`. A line of `SPECS` can name its own length
+(`<file>:<main>:<step>:<steps>`), and in `test` that length replaces `STEPS`. `verify` checks each spec to the
+depth `STEPS` and ignores the length of the line (`check-steps.test.sh`, which `test` also runs, checks it).
+For a deep run:
 
 ```sh
 SAMPLES=50000 STEPS=60 pnpm --filter @watchtower/specs test
@@ -23,11 +26,12 @@ The package is in the pnpm workspace, so `pnpm install` gets Quint with the lock
 checks run the specs. The first `quint run` downloads the Rust evaluator to `~/.quint`, so it needs
 network access once.
 
-`verify` needs Java 17 or later, and the devcontainer has no Java. Install it, then run `verify`. The
-first `quint verify` downloads Apalache.
+`verify` needs Java 21 or later: quint 0.33.1 pins Apalache 0.62.4, which needs Java 21. The devcontainer has
+Java 17. Install Java 21, then run `verify`. The first `quint verify` downloads Apalache. `verify` skips `process_map.qnt`: the flattener of quint 0.33.1 cannot
+flatten its imports with an alias, and its main modules only wrap the machines of the other specs.
 
 ```sh
-sudo apt-get update && sudo apt-get install -y openjdk-17-jre-headless
+sudo apt-get update && sudo apt-get install -y openjdk-21-jre-headless
 ```
 
 ## Specs
@@ -41,9 +45,10 @@ sudo apt-get update && sudo apt-get install -y openjdk-17-jre-headless
 | `implementation.qnt` | `implementation` | Segment 4: the dev run. The start of the run, the order of the dev runs (hold or stack), the push gate, `open_pr`, the hand back, and the chat turn that fixes a failed dev run. |
 | `extractions.qnt` | `extractions` | Segment 5: the extractions. The record by the agent, the Jev hint and its action with auto, the decision by the user or the overseer, the filing to Linear and the watch of Scope and Dev, Fix here, the unfiled block of Mark done, and the merge that files the leftovers. |
 | `issue.qnt` | `issue` | Segment 6: the issue lifecycle. The Linear status and its copy in the api, the sighting, Jev's hint and the decision, the watch of an issue, the link of a chat, the draft and its publish to Todo, and the user message that Mark done of a chat gives back. |
+| `process.qnt` | `process` | The composition (WT-42): the actions of all six segments on one world, with all the actors. It checks the rules that cross segments. Its witnesses take one issue the whole way, also with a crash, and a gap that it found is a witness that expects the broken rule. `check.sh` runs it with 100 steps (see `step`). |
 | `process_map.qnt` | `run_map`, `issue_map`, `pr_map` | The process map of the Process tab of the web app (WT-43): the states, the moves and the notes of the run, issue, sighting and PR machines as pure values (module `process_map`), and a witness for each move and each note in its segment. `export-process-map.mjs` writes them to `packages/web/src/processMap.json`. |
 
-Add each new spec to `SPECS` in `check.sh`.
+Add each new spec to `SPECS` in `check.sh`, as `<file>:<main module>[:<step>[:<steps>]]`.
 
 ## Process map
 
