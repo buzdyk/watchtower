@@ -16,4 +16,9 @@ describe("READS", () => {
   it("gives only issues for the issue titles", () => {
     expect(READS.issueTitles).toEqual(["issues"]);
   });
+
+  // Each read of an ask joins the watch for its issue and the synced issues for the title (selectAsks).
+  it("gives watches and issues for the asks", () => {
+    expect(READS.asks).toEqual(["asks", "watches", "issues"]);
+  });
 });

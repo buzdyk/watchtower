@@ -14,7 +14,7 @@ export const READS = {
   messages: ["messages"],
   extractions: ["extractions", "extraction_hints", "wakeups"],
   allExtractions: ["extractions", "extraction_hints", "wakeups"],
-  asks: ["asks"],
+  asks: ["asks", "watches", "issues"],
   checks: ["checks"],
   documents: ["run_documents"],
   replyRounds: ["reply_rounds", "replies"],

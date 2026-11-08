@@ -119,6 +119,16 @@ describe("asks page", () => {
     await waitFor(() => expect(within(page(v)).getAllByRole("article")).toHaveLength(2));
   });
 
+  it("loads the page again on a change of the watches, for a watch that got an issue", async () => {
+    let list = [ask({ watchIssue: null, watchIssueTitle: null, runKind: "chat" })];
+    const v = view(fakeClient({ allAsks: async () => list }), "/inbox/asks");
+    const card = await within(page(v)).findByRole("article", { name: "Merge PR #12" });
+    expect(within(card).getByText(/^Asked by/)).toHaveTextContent(/^Asked by Chat · chat$/);
+    list = [ask({ runKind: "chat" })];
+    await act(async () => changes.change("watches"));
+    await waitFor(() => expect(within(page(v)).getByText(/^Asked by/)).toHaveTextContent(/^Asked by WT-1 Sync the issues · chat$/));
+  });
+
   describe("the body of an ask", () => {
     const card = async (body: string) => {
       const v = view(fakeClient({ allAsks: async () => [ask({ body })] }), "/inbox/asks");
