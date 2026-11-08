@@ -268,8 +268,7 @@ export function DonePage() {
 
 // The stacks of done watches that are still up, for example in a target repo with no down target, so the sweep
 // of ADR 0022 did not stop them. The list only reads: the user stops a stack in a terminal. The list is not a
-// live region: a screen reader does not announce a change of a stack. An error of a load is an alert, as in
-// PageState.
+// live region: a screen reader does not announce a change of a stack.
 function StacksStillUp({ state }: { state: Live<Run[]> }) {
   const { data, error } = state;
   if (error && !data) {

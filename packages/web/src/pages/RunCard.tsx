@@ -13,7 +13,7 @@ import { CLOCK_MS, useNow } from "../useLive.ts";
 // status of a run.
 const HEARTBEAT_LIMIT_MS = 2 * 60_000;
 
-// The runner reports the stack of a worktree each 30 s (WT-158). After three missed reports, the card does not
+// The runner reports the stack of a worktree each 30 s (WT-158). After three missed reports, the web app does not
 // trust the last one: the state of the stack is unknown.
 export const STACK_REPORT_LIMIT_MS = 90_000;
 
