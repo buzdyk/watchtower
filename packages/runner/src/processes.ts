@@ -8,8 +8,9 @@ export const RUN_ID_ENV = "WATCHTOWER_RUN_ID";
 export const KILL_ROUNDS = 20;
 export const KILL_WAIT_MS = 100;
 
-// killed: the count of the processes that got a SIGKILL. left: the pids of the last scan, when it found processes of the run.
-export type KillResult = { killed: number; left: number[] };
+// killed: the pids of the processes that got a SIGKILL, each pid once. left: the pids of the last scan, when it found
+// processes of the run.
+export type KillResult = { killed: number[]; left: number[] };
 
 export type ProcessPort = {
   // Kills each process whose /proc/<pid>/environ has the marker of the run: SIGKILL, scan again, until a scan
@@ -18,7 +19,9 @@ export type ProcessPort = {
 };
 
 // The port on /proc. It reads only the processes of its own uid: the environ of another uid cannot be read, and
-// the scan skips it. A zombie has an empty environ, so the scan does not find it.
+// the scan skips it. A process of the same uid that is not dumpable, such as ssh-agent or gpg-agent, also has an
+// environ that cannot be read, and the scan does not find it. The environ of a zombie cannot be read, so the scan
+// does not find it.
 export function createProcessPort({
   proc = "/proc",
   kill = (pid: number) => process.kill(pid, "SIGKILL"),
@@ -51,8 +54,8 @@ export function createProcessPort({
       const killed = new Set<number>();
       for (let round = 1; ; round++) {
         const found = await scan(runId);
-        if (found.length === 0) return { killed: killed.size, left: [] };
-        if (round === rounds) return { killed: killed.size, left: found };
+        if (found.length === 0) return { killed: [...killed], left: [] };
+        if (round === rounds) return { killed: [...killed], left: found };
         for (const pid of found) {
           try {
             kill(pid);

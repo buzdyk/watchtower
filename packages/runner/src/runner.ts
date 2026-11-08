@@ -522,8 +522,7 @@ export function createRunner({
   // start. The stop of the run by the user aborts it with STOPPED_BY_USER. Each run has its own controller, so the stop
   // of one run does not abort the work on another run.
   const runStops = new Map<string, AbortController>();
-  // Run ID to the stop in progress of the run: the abort and the kills (halt). A run-stopped wakeup and a heartbeat
-  // that gets RUN_IS_STOPPED share it.
+  // Run ID to the stop in progress of the run: the abort and the kills (halt). A second stop of the run shares it.
   const halting = new Map<string, Promise<KillResult>>();
   // Wakeup ID to the work on its run-stopped wakeup. One at a time for each wakeup.
   const stopping = new Map<string, Promise<void>>();
@@ -2553,7 +2552,8 @@ export function createRunner({
       if (tasks.length === 0) return first;
       await Promise.allSettled(tasks);
       const second = await processes.killRun(runId);
-      return { killed: first.killed + second.killed, left: second.left };
+      // A process that the first call killed can still be in its exit at the second call: it counts once.
+      return { killed: [...new Set([...first.killed, ...second.killed])], left: second.left };
     })().finally(() => halting.delete(runId));
     halting.set(runId, stop);
     return stop;
@@ -2563,7 +2563,7 @@ export function createRunner({
     if (left.length > 0) {
       return `stop run ${runId}: processes of the run are left after the kills: ${left.join(", ")}. The next poll tries again.`;
     }
-    return `stop run ${runId}: the user stopped the run. The runner killed ${killed} processes of the run.`;
+    return `stop run ${runId}: the user stopped the run. The runner killed ${killed.length} processes of the run.`;
   }
 
   // A crash leaves a run running with no agent at work. When no process of this runner runs it and its
