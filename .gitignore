@@ -19,6 +19,10 @@
 # Proof files from /proof-pr. They go to Linear, never into git.
 .walkthrough/
 
+# Temporary folders of the api tests (db-new.test.ts, migrations.test.ts). A killed run can leave them.
+packages/api/test/.db new-*/
+packages/api/test/.schema-copy-*/
+
 # Node and Vite.
 node_modules/
 dist/
