@@ -78,7 +78,9 @@ A branch from before WT-684 can have a migration in `packages/api/drizzle/`. The
 7. Run the tests. When the drift test fails, compare its SQL with your migration.
 8. Start the stack with `make up`.
 
-When `migrations.applied` exists and does not have the name of your file, the API applies the file again, and the start can fail. This occurs when the API started on the new code before the move, or when the file changed. Insert the name by hand, with the stack up:
+When `migrations.applied` exists and does not have the name of your file, the API applies the file again, and the start can fail. This occurs when the API started on the new code before the move, or when the file changed. On the start that creates `migrations.applied`, the API logs each hash of the drizzle table that matches no file. Such a migration is not carried over, so it runs again after it moves in. A migration that changes only data can run a second time with no error, so the start does not show it. When the log names a hash of your migration, do the insert below.
+
+Insert the name by hand, with the stack up:
 
 ```sh
 docker compose exec watchtower-db psql -U watchtower watchtower \

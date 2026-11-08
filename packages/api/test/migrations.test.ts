@@ -318,6 +318,18 @@ describe("migrations", { timeout: 60_000 }, () => {
       expect(carried!.n).toBe(names().indexOf(last) + 1);
       expect(await drift(db)).toEqual([]);
     });
+
+    it("log each hash of the drizzle table that matches no file, and carry over the others", async () => {
+      const db = await drizzleStore(names().at(-1)!);
+      const orphan = "0".repeat(64);
+      await db.execute(sql`INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES (${orphan}, ${Date.UTC(2026, 9, 1)})`);
+      const lines: string[] = [];
+      await migrate(db, migrationsFolder, (line) => lines.push(line));
+      expect(lines).toEqual([
+        `migration: the drizzle hash ${orphan} (created_at 2026-10-01T00:00:00.000Z) matches no file, so it is not carried over to migrations.applied`,
+      ]);
+      expect(await applied(db)).toEqual(names());
+    });
   });
 
   it("apply nothing on a second run", async () => {

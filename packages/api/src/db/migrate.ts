@@ -38,12 +38,12 @@ export async function migrate(db: Db, migrationsFolder: string, log: (line: stri
   const migrations = readMigrations(migrationsFolder);
   const applied = await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${LOCK_KEY})`);
-    return appliedNames(tx, migrations);
+    return appliedNames(tx, migrations, log);
   });
   for (const migration of migrations.filter((m) => !applied.has(m.name))) {
     const lines = await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${LOCK_KEY})`);
-      if ((await appliedNames(tx, migrations)).has(migration.name)) return [];
+      if ((await appliedNames(tx, migrations, log)).has(migration.name)) return [];
       for (const statement of migration.sql.split(BREAKPOINT)) {
         if (statement.trim()) await tx.execute(sql.raw(statement));
       }
@@ -66,23 +66,37 @@ const exists = async (tx: Execute, table: string) =>
 
 // The names in migrations.applied. Call it under the lock. The first call on a store creates the table. On a
 // store that drizzle-orm migrated, it also inserts the name of each migration whose hash is in
-// drizzle.__drizzle_migrations, so those do not apply again. The drizzle table stays, and is not read again.
-async function appliedNames(tx: Execute, migrations: Migration[]): Promise<Set<string>> {
+// drizzle.__drizzle_migrations, so those do not apply again. It logs each hash of the drizzle table that no file
+// has: that migration is not carried over. The drizzle table stays, and is not read again.
+async function appliedNames(tx: Execute, migrations: Migration[], log: (line: string) => void): Promise<Set<string>> {
   if (!(await exists(tx, `"migrations"."applied"`))) {
     await tx.execute(sql`CREATE SCHEMA IF NOT EXISTS "migrations"`);
     await tx.execute(
       sql`CREATE TABLE "migrations"."applied" ("name" text PRIMARY KEY, "applied_at" timestamptz NOT NULL DEFAULT now())`,
     );
     if (await exists(tx, `"drizzle"."__drizzle_migrations"`)) {
-      const rows = await select<{ hash: string }>(tx, sql`SELECT hash FROM "drizzle"."__drizzle_migrations"`);
+      const rows = await select<{ hash: string; created_at: string | number | null }>(
+        tx,
+        sql`SELECT hash, created_at FROM "drizzle"."__drizzle_migrations" ORDER BY id`,
+      );
       const hashes = new Set(rows.map((r) => r.hash));
       for (const m of migrations.filter((m) => hashes.has(m.hash))) {
         await tx.execute(sql`INSERT INTO "migrations"."applied" ("name") VALUES (${m.name})`);
+      }
+      const fileHashes = new Set(migrations.map((m) => m.hash));
+      for (const r of rows.filter((r) => !fileHashes.has(r.hash))) {
+        log(`migration: the drizzle hash ${r.hash}${createdAt(r.created_at)} matches no file, so it is not carried over to migrations.applied`);
       }
     }
   }
   const rows = await select<{ name: string }>(tx, sql`SELECT name FROM "migrations"."applied"`);
   return new Set(rows.map((r) => r.name));
+}
+
+// The created_at of a drizzle row, a time in ms, as " (created_at <ISO time>)". Empty when it is null or not a time.
+function createdAt(value: string | number | null): string {
+  const date = new Date(value === null ? NaN : Number(value));
+  return Number.isNaN(date.getTime()) ? "" : ` (created_at ${date.toISOString()})`;
 }
 
 async function takeLog(tx: Execute): Promise<string[]> {
