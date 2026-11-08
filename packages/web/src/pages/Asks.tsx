@@ -65,9 +65,12 @@ function AskedBy({ ask }: { ask: Ask }) {
     ? [ask.watchIssue, ask.watchIssueTitle].filter(Boolean).join(" ")
     : ((ask.runKind && NO_ISSUE_NAMES[ask.runKind]) ?? "A watch with no issue");
   return (
+    // One span, so the flex gap of card-meta does not split the line.
     <p className="card-meta">
-      Asked by <Link to={`/watches/${encodeURIComponent(ask.watchId)}`}>{watch}</Link>
-      {ask.runKind && ` · ${ask.runKind}`}
+      <span>
+        Asked by <Link to={`/watches/${encodeURIComponent(ask.watchId)}`}>{watch}</Link>
+        {ask.runKind && ` · ${ask.runKind}`}
+      </span>
     </p>
   );
 }
