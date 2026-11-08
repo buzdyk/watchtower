@@ -21,7 +21,6 @@ export type GateContext = {
   // An answer run (answer: true) has the same rules, and no tool that pushes or posts (ADR 0025).
   handoff?: { pr: number; merge?: boolean; answer?: boolean };
   // True for a run with save_issue_document and upload_proof (ADR 0028). Its Linear deny reason names both.
-  // A handoff run gets the reason of a handoff run.
   documents?: boolean;
   // True for a tool call of a subagent. A subagent does not ask the user, does not hand back and does not save
   // the replies.
