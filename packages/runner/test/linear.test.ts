@@ -594,44 +594,125 @@ describe("setDescription", () => {
   });
 });
 
-describe("setStatus", () => {
-  const at = "2026-10-01T00:00:00.000Z";
-  // The SDK reads the issue, then its team and the states of the team. Then the update is one request.
-  // The SDK model of an issue reads reactions and sharedAccess.
-  const issue = { id: "uuid-wt-7", identifier: "WT-7", team: { id: "team-wt" }, createdAt: at, updatedAt: at };
-  const todo = { id: "state-todo", name: "Todo", createdAt: at, updatedAt: at };
-  const sdkBodies = [
-    { data: { issue: { ...issue, reactions: [], sharedAccess: { sharedWithUsers: [] } } } },
-    { data: { team: { id: "team-wt", key: "WT", createdAt: at, updatedAt: at } } },
-    { data: { team: { states: { nodes: [todo], pageInfo: { hasNextPage: false, hasPreviousPage: false } } } } },
-  ];
+// A stand-in for Linear that sends the bodies in order.
+function stubLinear(...bodies: unknown[]) {
+  const requests: { query: string; variables: Record<string, unknown> }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init: RequestInit) => {
+      requests.push(JSON.parse(init.body as string));
+      return new Response(JSON.stringify(bodies[requests.length - 1]), { headers: { "Content-Type": "application/json" } });
+    }),
+  );
+  return requests;
+}
 
-  // A stand-in for Linear that sends the bodies in order.
-  function stubLinear(...bodies: unknown[]) {
-    const requests: { query: string; variables: Record<string, unknown> }[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (_url: string, init: RequestInit) => {
-        requests.push(JSON.parse(init.body as string));
-        return new Response(JSON.stringify(bodies[requests.length - 1]), { headers: { "Content-Type": "application/json" } });
-      }),
-    );
-    return requests;
-  }
+// A stand-in for Linear that never answers. The fetch rejects only when its signal aborts.
+function stubStalled() {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason))),
+    ),
+  );
+}
+
+describe("setStatus", () => {
+  const found = { data: { issue: { id: "uuid-wt-7", team: { key: "WT", states: { nodes: [{ id: "state-todo" }] } } } } };
 
   it("moves the issue to the state of its team with the name, and returns the updatedAt after the change", async () => {
-    const requests = stubLinear(...sdkBodies, {
+    const requests = stubLinear(found, {
       data: { issueUpdate: { success: true, issue: { updatedAt: "2026-10-07T00:00:00Z" } } },
     });
     expect(await createLinear("lin_api_test").setStatus("WT-7", "Todo")).toBe("2026-10-07T00:00:00.000Z");
-    expect(requests[2]!.variables).toMatchObject({ id: "team-wt", filter: { name: { eq: "Todo" } } });
-    expect(requests[3]!.query).toMatch(/issueUpdate\(id: \$id, input: \$input\)/);
-    expect(requests[3]!.variables).toEqual({ id: "uuid-wt-7", input: { stateId: "state-todo" } });
+    expect(requests).toHaveLength(2);
+    expect(requests[0]!.query).toContain("states(filter: { name: { eq: $name } })");
+    expect(requests[0]!.variables).toEqual({ key: "WT-7", name: "Todo" });
+    expect(requests[1]!.query).toMatch(/issueUpdate\(id: \$id, input: \$input\)/);
+    expect(requests[1]!.variables).toEqual({ id: "uuid-wt-7", input: { stateId: "state-todo" } });
   });
 
   it("throws when Linear answers success but sends no issue", async () => {
-    stubLinear(...sdkBodies, { data: { issueUpdate: { success: true, issue: null } } });
+    stubLinear(found, { data: { issueUpdate: { success: true, issue: null } } });
     await expect(createLinear("lin_api_test").setStatus("WT-7", "Todo")).rejects.toThrow("Linear did not move WT-7 to Todo.");
+  });
+
+  it("throws when the team of the issue has no state with the name", async () => {
+    stubLinear({ data: { issue: { id: "uuid-wt-7", team: { key: "WT", states: { nodes: [] } } } } });
+    await expect(createLinear("lin_api_test").setStatus("WT-7", "Todo")).rejects.toThrow('Linear team WT has no status "Todo".');
+  });
+
+  it("throws when Linear sends no issue", async () => {
+    stubLinear({ data: { issue: null } });
+    await expect(createLinear("lin_api_test").setStatus("WT-7", "Todo")).rejects.toThrow("Linear sent no issue WT-7.");
+  });
+
+  it("stops the request when the timeout passes", async () => {
+    stubStalled();
+    await expect(createLinear("lin_api_test", { timeout: 10 }).setStatus("WT-7", "Todo")).rejects.toThrow(
+      /Linear could not get WT-7: .*(timeout|timed out)/i,
+    );
+  });
+
+  it("stops the update when the timeout passes", async () => {
+    let n = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init: RequestInit) =>
+        n++ === 0
+          ? Promise.resolve(new Response(JSON.stringify(found), { headers: { "Content-Type": "application/json" } }))
+          : new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason))),
+      ),
+    );
+    await expect(createLinear("lin_api_test", { timeout: 10 }).setStatus("WT-7", "Todo")).rejects.toThrow(
+      /Linear could not move WT-7 to Todo: .*(timeout|timed out)/i,
+    );
+  });
+});
+
+describe("comment", () => {
+  const found = { data: { issue: { id: "uuid-wt-7" } } };
+
+  it("adds the comment to the issue", async () => {
+    const requests = stubLinear(found, { data: { commentCreate: { success: true } } });
+    await createLinear("lin_api_test").comment("WT-7", "Done.");
+    expect(requests).toHaveLength(2);
+    expect(requests[0]!.variables).toEqual({ key: "WT-7" });
+    expect(requests[1]!.query).toContain("commentCreate(input: $input)");
+    expect(requests[1]!.variables).toEqual({ input: { issueId: "uuid-wt-7", body: "Done." } });
+  });
+
+  it("throws when Linear does not add the comment", async () => {
+    stubLinear(found, { data: { commentCreate: { success: false } } });
+    await expect(createLinear("lin_api_test").comment("WT-7", "Done.")).rejects.toThrow("Linear did not add the comment to WT-7.");
+  });
+
+  it("throws when Linear sends no issue", async () => {
+    stubLinear({ data: { issue: null } });
+    await expect(createLinear("lin_api_test").comment("WT-7", "Done.")).rejects.toThrow("Linear sent no issue WT-7.");
+  });
+
+  it("stops the request when the timeout passes", async () => {
+    stubStalled();
+    await expect(createLinear("lin_api_test", { timeout: 10 }).comment("WT-7", "Done.")).rejects.toThrow(
+      /Linear could not get WT-7: .*(timeout|timed out)/i,
+    );
+  });
+
+  it("stops the comment when the timeout passes", async () => {
+    let n = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init: RequestInit) =>
+        n++ === 0
+          ? Promise.resolve(new Response(JSON.stringify(found), { headers: { "Content-Type": "application/json" } }))
+          : new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason))),
+      ),
+    );
+    await expect(createLinear("lin_api_test", { timeout: 10 }).comment("WT-7", "Done.")).rejects.toThrow(
+      /Linear could not add the comment to WT-7: .*(timeout|timed out)/i,
+    );
   });
 });
 
@@ -668,13 +749,7 @@ describe("getIssue", () => {
   });
 
   it("stops the request when the timeout passes", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        (_url: string, init: RequestInit) =>
-          new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason))),
-      ),
-    );
+    stubStalled();
     await expect(createLinear("lin_api_test", { timeout: 10 }).getIssue("WT-7")).rejects.toThrow(
       /Linear could not get WT-7: .*(timeout|timed out)/i,
     );

@@ -399,6 +399,28 @@ const ISSUE_ID_QUERY = `
 
 type IssueIdData = { issue: { id: string } | null };
 
+// The issue, and the states of its team with the name: one request, in place of the lazy team and states of the SDK.
+const ISSUE_STATE_QUERY = `
+  query WatchtowerIssueState($key: String!, $name: String!) {
+    issue(id: $key) {
+      id
+      team { key states(filter: { name: { eq: $name } }) { nodes { id } } }
+    }
+  }
+`;
+
+type IssueStateData = {
+  issue: { id: string; team: { key: string; states: { nodes: { id: string }[] } } | null } | null;
+};
+
+const COMMENT_CREATE_MUTATION = `
+  mutation WatchtowerCommentCreate($input: CommentCreateInput!) {
+    commentCreate(input: $input) { success }
+  }
+`;
+
+type CommentCreateData = { commentCreate: { success: boolean } };
+
 // The issues that block the issue: the "blocks" relations of other issues to it. One page for each request.
 const BLOCKERS_QUERY = `
   query WatchtowerBlockers($key: String!, $after: String) {
@@ -517,14 +539,6 @@ export function toIssue(node: IssueNode): UpsertIssue {
 export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: number } = {}): LinearPort {
   const sdk = new LinearClient({ apiKey });
 
-  async function issue(key: string) {
-    try {
-      return await sdk.issue(key);
-    } catch (err) {
-      throw new Error(`Linear could not get ${key}: ${err instanceof Error ? err.message : err}`);
-    }
-  }
-
   // One GraphQL request that stops after the timeout or when the signal aborts. what: the words
   // for the error, for example "list the issues".
   async function request<T>(query: string, variables: Record<string, unknown>, what: string, signal?: AbortSignal) {
@@ -624,19 +638,21 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
     },
 
     async setStatus(key, stateName) {
-      const found = await issue(key);
-      const team = await found.team;
+      const found = (await request<IssueStateData>(ISSUE_STATE_QUERY, { key, name: stateName }, `get ${key}`))?.issue;
+      if (!found) throw new Error(`Linear sent no issue ${key}.`);
+      const team = found.team;
       if (!team) throw new Error(`Linear issue ${key} has no team.`);
-      const states = await team.states({ filter: { name: { eq: stateName } } });
-      const state = states.nodes[0];
+      const state = team.states.nodes[0];
       if (!state) throw new Error(`Linear team ${team.key} has no status "${stateName}".`);
       return (await updateIssue(found.id, { stateId: state.id }, `move ${key} to ${stateName}`)).updatedAt;
     },
 
     async comment(key, body) {
-      const found = await issue(key);
-      const res = await sdk.createComment({ issueId: found.id, body });
-      if (!res.success) throw new Error(`Linear did not add the comment to ${key}.`);
+      const found = (await request<IssueIdData>(ISSUE_ID_QUERY, { key }, `get ${key}`))?.issue;
+      if (!found) throw new Error(`Linear sent no issue ${key}.`);
+      const input = { issueId: found.id, body };
+      const res = await request<CommentCreateData>(COMMENT_CREATE_MUTATION, { input }, `add the comment to ${key}`);
+      if (!res?.commentCreate.success) throw new Error(`Linear did not add the comment to ${key}.`);
     },
 
     async comments(key) {
