@@ -225,15 +225,38 @@ describe("run card stop", () => {
     expect(within(article).getByRole("button", { name: "Stop" })).toHaveFocus();
   });
 
+  // A browser moves the focus from the disabled Confirm to the body, and jsdom keeps it on Confirm. The test
+  // moves the focus to the issue link and then off it, so the body has the focus as in a browser.
   it("moves the focus to the reason of the stopped run after a confirm by keyboard", async () => {
     const user = userEvent.setup();
     const r = run({ id: "r1", kind: "implementation", status: "running" });
-    const { article } = stopCard(r, async () => ({ ...r, status: "failed", error: STOPPED_BY_USER, stoppedAt: r.updatedAt }));
+    let resolve: (stopped: Run) => void = () => {};
+    const { article } = stopCard(r, () => new Promise<Run>((yes) => (resolve = yes)));
     within(article).getByRole("button", { name: "Stop" }).focus();
     await user.keyboard("{Enter}");
     expect(within(article).getByRole("button", { name: "Confirm" })).toHaveFocus();
     await user.keyboard("{Enter}");
+    expect(within(article).getByRole("button", { name: "Stopping…" })).toBeDisabled();
+    const link = within(article).getByRole("link", { name: /^WT-12/ });
+    link.focus();
+    link.blur();
+    expect(document.body).toHaveFocus();
+    resolve({ ...r, status: "failed", error: STOPPED_BY_USER, stoppedAt: r.updatedAt });
     await waitFor(() => expect(within(article).getByText("Stopped by the user.")).toHaveFocus());
+  });
+
+  it("keeps the focus on the element that the user moved it to while the stop was sent", async () => {
+    const user = userEvent.setup();
+    const r = run({ id: "r1", kind: "implementation", status: "running" });
+    let resolve: (stopped: Run) => void = () => {};
+    const { article } = stopCard(r, () => new Promise<Run>((yes) => (resolve = yes)));
+    await user.click(within(article).getByRole("button", { name: "Stop" }));
+    await user.click(within(article).getByRole("button", { name: "Confirm" }));
+    const link = within(article).getByRole("link", { name: /^WT-12/ });
+    link.focus();
+    resolve({ ...r, status: "failed", error: STOPPED_BY_USER, stoppedAt: r.updatedAt });
+    await waitFor(() => expect(within(article).getByText("failed")).toBeInTheDocument());
+    expect(link).toHaveFocus();
   });
 
   it("sends one stop when the user clicks Stopping… again", async () => {
@@ -311,7 +334,8 @@ describe("run card stop", () => {
     await user.click(within(article).getByRole("button", { name: "Stop" }));
     await user.click(within(article).getByRole("button", { name: "Confirm" }));
     rerender({ ...r, status: "done" });
-    document.body.focus();
+    (document.activeElement as HTMLElement).blur();
+    expect(document.body).toHaveFocus();
     reject(new ApiRequestError(409, { error: "run is not active" }));
     await waitFor(() => expect(within(article).getByText(/^Ran for /)).toHaveFocus());
   });

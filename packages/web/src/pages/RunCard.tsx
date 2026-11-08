@@ -117,7 +117,10 @@ function StopRun({
     try {
       const stopped = await client.runs.stop(run.id);
       setConfirming(false);
-      focusNext.current = "error";
+      // A browser moves the focus from the disabled Confirm to the body. When the user moved the focus to
+      // another element while the stop was sent, the focus stays there.
+      const focused = document.activeElement;
+      if (!focused || focused === document.body || stopArea.current?.contains(focused)) focusNext.current = "error";
       onStopped?.(stopped);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
