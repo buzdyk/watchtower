@@ -51,10 +51,8 @@ for spec in "${SPECS[@]}"; do
       grep -E '^\[ok\]' <<<"$out"
       ;;
     verify)
-      # The flattener of quint 0.33.1 does not carry the names of a module that process_map.qnt imports with an
-      # alias (base_machine as B, issue as I, pr as P), so verify fails on it with QNT404 before Apalache starts.
-      # Its main modules only wrap the machines of the other specs, and verify checks those specs. So verify skips
-      # process_map.qnt.
+      # quint 0.33.1 cannot flatten the aliased imports of process_map.qnt (QNT404). Its modules only wrap the other
+      # specs, which verify checks.
       if [[ $file == process_map.qnt ]]; then
         echo "skipped: the flattener of quint 0.33.1 cannot flatten the aliased imports of $file"
         continue

@@ -386,8 +386,8 @@ module base {
   // A stopped run gets no wakeup that starts a turn (addWakeup in packages/api/src/routes/wakeups.ts).
   pure def canWake(w: World, r: int): bool = runExists(w, r) and not(w.runs.get(r).stopped)
 
-  // LIMIT, restartsInARow, outcome and interruptRun are of segments 2 and 4. They are here because process.qnt uses
-  // them: the flattener of quint verify does not find the names of a single-name import (import runner.interruptRun).
+  // LIMIT, restartsInARow, outcome and interruptRun of segments 2 and 4 are here, not in runner.qnt and
+  // implementation.qnt: quint verify does not flatten a single-name import.
   // INTERRUPT_LIMIT in packages/contract/src/schemas.ts.
   pure val LIMIT = 3
 
