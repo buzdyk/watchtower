@@ -61,6 +61,17 @@ describe("periodic", () => {
     await second;
   });
 
+  it("starts a run on each kick with every 0, also after the clock steps back", async () => {
+    let n = 0;
+    const run = vi.fn(async () => ++n);
+    const clock = { now: 10_000 };
+    const job = periodic({ name: "job", every: 0, run, now: () => clock.now, log: () => {} });
+    expect(await job.kick()).toBe(1);
+    clock.now = 9000;
+    expect(await job.kick()).toBe(2);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
   it("gives the result of the run", async () => {
     const job = periodic({ name: "job", every: 0, run: async () => 7, log: () => {} });
     expect(await job.kick()).toBe(7);

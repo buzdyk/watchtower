@@ -19,7 +19,7 @@ export function periodic<T = void>({
   log,
 }: {
   name: string;
-  // The least time in ms between two starts.
+  // The least time in ms between two starts. 0 is no wait, also after the clock steps back.
   every: number;
   run: (signal: AbortSignal) => Promise<T>;
   now?: () => number;
@@ -32,7 +32,7 @@ export function periodic<T = void>({
   return {
     kick({ force = false } = {}) {
       if (running) return running;
-      if (stopped.signal.aborted || (!force && now() - lastStart < every)) return Promise.resolve(undefined);
+      if (stopped.signal.aborted || (!force && every > 0 && now() - lastStart < every)) return Promise.resolve(undefined);
       lastStart = now();
       let started: Promise<T>;
       try {
