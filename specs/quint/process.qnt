@@ -831,9 +831,10 @@ module process {
     { nondet watch = ISSUE_WATCHES.oneOf() nondet r = runsOf(watch).oneOf() any { queueHandoff(watch, r), mergePr(ByRunner, watch) } },
   }
 
-  // way has four times the weight of progress, and progress three times the weight of noise. With less weight on
-  // way, a merge by the runner comes in about one of 1500 traces of 100 steps, and runnerMergesReviewedHead has
-  // almost no check. With this weight, it comes in about one of 150 traces.
+  // way has four times the weight of progress, and progress three times the weight of noise. With this weight, a
+  // merge by the runner comes in about one of 30 traces of 100 steps. Then the simulator checks the rules after a
+  // merge by the runner: mergeEndsOnce, doneWatchIsIdle of the base, noScopingOrDevOnClosed on the issue that the
+  // merge moves to Done, and oneHandoffPerPr up to the merge.
   action step = any {
     progress, progress, progress,
     way, way, way, way, way, way, way, way, way, way, way, way,
@@ -898,8 +899,11 @@ module process {
   val runnerMergesAfterHandoff = ISSUE_WATCHES.forall(x => (pr(x).status == PrMerged and pr(x).mergedBy == ByRunner) implies pr(x).mergedAfterHandoff)
 
   // The merge check of the runner merges only a head that a closed round covers: a round of the PR closed after the
-  // last push. canMerge reads the newest round, and this rule reads the clocks of the close and of the push. Gap: the
-  // overseer merges after a done handoff, also when a later push is not reviewed (overseerMergesUnreviewedTest).
+  // last push. canMerge reads the newest round, and this rule reads the clocks of the close and of the push.
+  // runnerMergesReviewedHead follows from roundAtHead in canMerge, so it cannot fail: only closeReview sets coversAt,
+  // to the pushedAt of that time, and reviewedAt to the clock. Each push sets pushedAt to a new clock, so
+  // coversAt == pushedAt gives reviewedAt > pushedAt. Gap: the overseer merges after a done handoff, also when a
+  // later push is not reviewed (overseerMergesUnreviewedTest).
   val runnerMergesReviewedHead = ISSUE_WATCHES.forall(x => (pr(x).status == PrMerged and pr(x).mergedBy == ByRunner) implies pr(x).mergedAtRound)
   val overseerMergesReviewedHead = ISSUE_WATCHES.forall(x => (pr(x).status == PrMerged and pr(x).mergedBy == ByOverseer) implies pr(x).mergedAtRound)
 
