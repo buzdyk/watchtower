@@ -144,6 +144,13 @@ describe("handoff tools", () => {
     expect(setup({ handoff: false, kind: "chat" }).names).not.toContain("upload_proof");
   });
 
+  it("upload_proof of a dev run says to delete the file, or to write it to a path that git ignores, for a run with no PR", () => {
+    const { description } = setup({ handoff: false }).toolset.tools.find((t) => t.name === "upload_proof")!;
+    expect(description).toContain("for a document of the issue.");
+    expect(description).toContain("When the run ends with a document and no PR, delete the file after the upload");
+    expect(description).toContain("or write it to a path that git ignores");
+  });
+
   it("upload_proof skips an empty secret", async () => {
     const { linear, call } = setup({ secrets: { GH_TOKEN: "" } });
     expect((await call("upload_proof", { path: "out.log" })).isError).toBeUndefined();
