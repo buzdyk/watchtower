@@ -61,7 +61,7 @@ export type ToolContext = {
   // The test PR of release_test_pr: a check run also gets the test tools, which write only to it and its watch
   // (ADR 0027). Another run ignores it.
   test?: Omit<TestToolContext, "client">;
-  // search_web: the fence with the findings of a search session (ADR 0028). Only a scoping run and a chat get the
+  // search_web: the fence with the findings of a search session (ADR 0030). Only a scoping run and a chat get the
   // tool, also when the context of another run has `search`.
   search?: (question: string, signal?: AbortSignal) => Promise<string>;
 };
@@ -394,7 +394,7 @@ function checkRunTools(client: Client, runId: string): SdkMcpToolDefinition<any>
   ];
 }
 
-// A search of the web through a search session that only reads (ADR 0028). The result is the fence as text, not JSON.
+// A search of the web through a search session that only reads (ADR 0030). The result is the fence as text, not JSON.
 function searchWebTool(search: NonNullable<ToolContext["search"]>): SdkMcpToolDefinition<any> {
   return tool(
     SEARCH_WEB,

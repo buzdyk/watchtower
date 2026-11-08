@@ -1,6 +1,7 @@
 import { ExtractionAction, extractionDialog, type DialogMessage, type PendingExtractionHint } from "@watchtower/contract";
 import { z } from "zod";
 import extraction from "./jev-extraction.json" with { type: "json" };
+import injection from "./jev-injection.json" with { type: "json" };
 import routing from "./jev-routing.json" with { type: "json" };
 import { masked } from "./run-env.ts";
 
@@ -21,9 +22,15 @@ export type ExtractionAnswer = { model: string; probabilities: Record<Extraction
 // The question of the extraction hints, for example "extraction@v1". It is EXTRACTION_QUESTION of the contract.
 export const EXTRACTION_HINT_QUESTION = `${extraction.decision}@${extraction.variant}`;
 
+// A page that a search fetched (WT-683): its URL and the text that fetch gave the search agent.
+export type InjectionInput = { url: string; text: string };
+// p: the probability that the page holds instructions for an agent.
+export type InjectionAnswer = { model: string; p: number };
+
 export type JevPort = {
   routing(input: RoutingInput, signal?: AbortSignal): Promise<RoutingAnswer>;
   extraction(input: ExtractionInput, signal?: AbortSignal): Promise<ExtractionAnswer>;
+  injection(input: InjectionInput, signal?: AbortSignal): Promise<InjectionAnswer>;
 };
 
 // Why a Jev call failed:
@@ -86,6 +93,9 @@ export const branchFilesText = (files: string[]) =>
         ...(files.length > BRANCH_FILES ? [`… ${files.length - BRANCH_FILES} more …`] : []),
       ].join("\n");
 
+// The parts of the injection state, after the context.
+export const injectionText = ({ url, text }: InjectionInput) => `URL: ${url}\n\nPage text:\n${text}`;
+
 export const extractionState = (input: ExtractionInput) => [
   extraction.context,
   parentIssueText(input.issue),
@@ -134,7 +144,7 @@ export function jevState(parts: string[], env: NodeJS.ProcessEnv): { state: stri
 export type JevOptions = { env: NodeJS.ProcessEnv; log?: (message: string) => void; fetch?: typeof fetch; timeoutMs?: number };
 
 export function createJev(token: string, { env, log = console.error, fetch: doFetch = fetch, timeoutMs = 10_000 }: JevOptions): JevPort {
-  // One request path for each Jev call. kind: "routing", "extraction", "eval".
+  // One request path for each Jev call. kind: "routing", "extraction", "injection", "eval".
   // A new call names its text in ADR 0015.
   // earlier: the redactions that the caller made before, for the log.
   const request = async (kind: string, parts: string[], questions: unknown, signal?: AbortSignal, earlier = 0): Promise<unknown> => {
@@ -182,6 +192,12 @@ export function createJev(token: string, { env, log = console.error, fetch: doFe
       const probabilities = Object.fromEntries(ExtractionAction.options.map((a) => [a, got[a]!])) as Record<ExtractionAction, number>;
       return { model, probabilities };
     },
+    async injection(input, signal) {
+      const { model, answers } = await answer("injection", [injection.context, injectionText(input)], injection.questions, signal);
+      const p = answers[injection.key]?.probabilities.agent;
+      if (p === undefined) throw new JevError(`Jev: no probability for agent in the answer to ${injection.key}`, "rejected");
+      return { model, p };
+    },
   };
 }
 
@@ -193,6 +209,7 @@ const parseJson = (text: string): unknown => {
   }
 };
 
-// The Jev port when the env has JEV_API_TOKEN. Without the token, the sightings and the extractions get no hint.
+// The Jev port when the env has JEV_API_TOKEN. Without the token, the sightings and the extractions get no hint, and
+// the searches get no injection score.
 export const jevFromEnv = (env: NodeJS.ProcessEnv, log?: (message: string) => void): JevPort | undefined =>
   env.JEV_API_TOKEN ? createJev(env.JEV_API_TOKEN, { env, log }) : undefined;

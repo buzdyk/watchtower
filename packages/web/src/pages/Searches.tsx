@@ -32,6 +32,8 @@ function SearchCard({ search }: { search: Search }) {
       <h2 id={`${id}-title`} className="card-title">
         {search.question}
       </h2>
+      {search.injection !== null && search.injection.flagged.length > 0 && <InjectionWarning flagged={search.injection.flagged} />}
+      {search.injection !== null && search.injection.unscored.length > 0 && <UnscoredNote unscored={search.injection.unscored} />}
       {search.summary !== null && <p className="run-summary">{search.summary}</p>}
       {search.error !== null && <p className="run-error">{search.error}</p>}
       {search.sources.length > 0 && (
@@ -84,5 +86,41 @@ function SearchCard({ search }: { search: Search }) {
         )}
       </details>
     </article>
+  );
+}
+
+// Jev scored these fetched pages as likely to hold instructions for an agent (WT-683). It is a warning only: the
+// search went on. The URLs are text, not links, so that the card does not invite a click on them.
+function InjectionWarning({ flagged }: { flagged: string[] }) {
+  return (
+    <section className="search-warning" role="note" aria-label="Injection warning">
+      <p>
+        {flagged.length === 1 ? "1 fetched page" : `${flagged.length} fetched pages`} likely {flagged.length === 1 ? "holds" : "hold"}{" "}
+        instructions for an agent. Read the findings from {flagged.length === 1 ? "it" : "them"} with care.
+      </p>
+      <ul>
+        {flagged.map((url, i) => (
+          <li key={i}>{url}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+// Jev did not score these fetched pages: each call failed (WT-683). Nobody checked them for instructions to an
+// agent. The URLs are text, not links, as in the injection warning.
+function UnscoredNote({ unscored }: { unscored: string[] }) {
+  return (
+    <section className="search-warning search-unscored" role="note" aria-label="Unscored pages">
+      <p>
+        Jev did not score {unscored.length === 1 ? "1 fetched page" : `${unscored.length} fetched pages`}, so nobody checked{" "}
+        {unscored.length === 1 ? "it" : "them"} for instructions to an agent.
+      </p>
+      <ul>
+        {unscored.map((url, i) => (
+          <li key={i}>{url}</li>
+        ))}
+      </ul>
+    </section>
   );
 }

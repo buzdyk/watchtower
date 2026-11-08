@@ -741,6 +741,26 @@ a {
   background: var(--warn-soft);
 }
 
+/* Jev scored a fetched page of a search as likely to hold instructions for an agent. */
+.search-warning {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.search-warning p,
+.search-warning ul {
+  margin: 0;
+}
+
+/* No score is not a finding: the warn colors, not the danger colors. */
+.search-unscored {
+  color: var(--warn-text);
+  background: var(--warn-soft);
+}
+
 /* Muted, with a ring: a decision of the agent, so that it reads apart from answered, and a release that was not
    published. */
 .badge-auto-resolved,
