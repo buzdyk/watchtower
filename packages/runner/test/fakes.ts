@@ -169,6 +169,7 @@ export function run(over: Partial<Run> = {}): Run {
     error: null,
     chatBefore: null,
     sdkSessionId: null,
+    cwd: null,
     lastHeartbeatAt: null,
     createdAt: now,
     updatedAt: now,
@@ -974,5 +975,5 @@ export function settled(): Promise<void> {
 
 // A stand-in for the /proc port. Each killRun finds no process of the run, unless a test sets its result.
 export function fakeProcesses() {
-  return { killRun: vi.fn(async (_runId: string): Promise<KillResult> => ({ killed: 0, left: [] })) };
+  return { killRun: vi.fn(async (_runId: string): Promise<KillResult> => ({ killed: [], left: [] })) };
 }

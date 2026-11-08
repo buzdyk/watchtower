@@ -180,8 +180,10 @@ export async function answerWaits(store: Reader, watchId: string): Promise<boole
 
 // The check of Mark done that keeps the watch open, with the text of its 409. Null when all the checks pass.
 // A queued run would start after the end, so it blocks the same as a running, waiting or interrupted run. An
-// open question blocks, because its answer resumes the run. An open finding in a review of a run of the watch
-// blocks: a finding with no answer, or a finding with a disputed answer. A message that waits for the agent
+// open question blocks, because its answer resumes the run. An open question of a stopped run does not block: its
+// answer is stored, and it resumes no run. An open finding in a review of a run of the watch
+// blocks: a finding with no answer, or a finding with a disputed answer. An open finding of a review whose reviewer
+// run is stopped does not block: no verdict comes from that run. A message that waits for the agent
 // blocks, because it resumes the run. An answer that waits for its run blocks, because the resume of a done watch
 // fails. A chat skips these two checks, because a person leads it (closeWaits). An extraction that the runner
 // files is still unfiled. The unfiled check is last, and the merged-PR check of the runner matches its text with
@@ -201,7 +203,7 @@ export async function doneBlocker(store: Store, watch: Watch, skip?: string): Pr
       .select({ id: questions.id })
       .from(questions)
       .innerJoin(runs, eq(runs.id, questions.runId))
-      .where(and(eq(runs.watchId, watch.id), eq(questions.status, "open")))
+      .where(and(eq(runs.watchId, watch.id), eq(questions.status, "open"), isNull(runs.stoppedAt)))
       .limit(1),
   );
   if (question) return "a run of the watch has an open question";
@@ -211,7 +213,7 @@ export async function doneBlocker(store: Store, watch: Watch, skip?: string): Pr
       .from(findings)
       .innerJoin(reviews, eq(reviews.id, findings.reviewId))
       .innerJoin(runs, eq(runs.id, reviews.reviewerRunId))
-      .where(and(eq(runs.watchId, watch.id), eq(findings.status, "open")))
+      .where(and(eq(runs.watchId, watch.id), eq(findings.status, "open"), isNull(runs.stoppedAt)))
       .limit(1),
   );
   if (finding) return "a review of the watch has an open finding";

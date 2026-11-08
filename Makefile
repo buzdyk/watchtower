@@ -34,8 +34,8 @@ NET_GRACE ?= 300
 PRUNE_AGE ?= 72h
 COMPOSE := BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(DOCKER) compose $(if $(PROJECT),-p $(PROJECT))
 SERVICES := watchtower-db watchtower-api watchtower-web watchtower-browser
-MAX_RUNS ?= 5
-RUNNER ?= pnpm --filter @watchtower/runner start serve --max-runs $(MAX_RUNS)
+# MAX_RUNS=N passes --max-runs N. Without it, max_runs of watchtower.yaml or the default of the runner decides.
+RUNNER ?= pnpm --filter @watchtower/runner start serve$(if $(MAX_RUNS), --max-runs $(MAX_RUNS))
 # The test points DATA at a temp dir.
 DATA ?= .data
 # The data dir of watchtower-db. compose.yaml mounts .data/pg.

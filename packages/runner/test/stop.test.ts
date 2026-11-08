@@ -1,9 +1,11 @@
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { ApiRequestError, type Run, RUN_IS_STOPPED, STOPPED_BY_USER } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
+import type { DiskPort } from "../src/disk.ts";
 import { createRunner } from "../src/runner.ts";
 import {
   deferred,
+  draft,
   fakeClient,
   fakeGitHub,
   fakeLinear,
@@ -11,10 +13,13 @@ import {
   fakeQuery,
   fakeWorktrees,
   init,
+  issue,
+  question,
   result,
   run,
   settled,
   TEST_LEASE,
+  message,
   wakeup,
   type Script,
 } from "./fakes.ts";
@@ -38,7 +43,13 @@ function untilAborted(events: string[], started: { resolve: () => void }): Scrip
   };
 }
 
-function setup({ script, queue = [], heartbeatMs, maxRuns }: { script?: Script; queue?: Run[]; heartbeatMs?: number; maxRuns?: number } = {}) {
+function setup({
+  script,
+  queue = [],
+  heartbeatMs,
+  maxRuns,
+  disk,
+}: { script?: Script; queue?: Run[]; heartbeatMs?: number; maxRuns?: number; disk?: DiskPort } = {}) {
   const { fake, client } = fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
   const q = fakeQuery(script ?? (async function* () {
@@ -48,6 +59,7 @@ function setup({ script, queue = [], heartbeatMs, maxRuns }: { script?: Script; 
   const linear = fakeLinear();
   const worktrees = fakeWorktrees();
   const processes = fakeProcesses();
+  const github = fakeGitHub();
   const lines: string[] = [];
   const runner = createRunner({
     lease: TEST_LEASE,
@@ -55,15 +67,16 @@ function setup({ script, queue = [], heartbeatMs, maxRuns }: { script?: Script; 
     query: q.query,
     toolset: q.toolset,
     linear,
-    github: fakeGitHub(),
+    github,
     worktrees,
     processes,
     heartbeatMs,
     maxRuns,
+    disk,
     log: (line) => lines.push(line),
   });
   const statusWrites = () => fake.runs.update.mock.calls.filter(([, input]) => (input as object) && "status" in (input as object));
-  return { fake, runner, calls: q.calls, linear, worktrees, processes, lines, statusWrites };
+  return { fake, runner, calls: q.calls, linear, github, worktrees, processes, lines, statusWrites };
 }
 
 describe("stop of a run", () => {
@@ -74,9 +87,10 @@ describe("stop of a run", () => {
       queue: [run({ kind: "implementation" })],
       script: untilAborted(events, started),
     });
+    const killed = [[41, 42], [43, 44]];
     processes.killRun.mockImplementation(async () => {
       events.push("kill");
-      return { killed: 2, left: [] };
+      return { killed: killed.shift()!, left: [] };
     });
     await runner.claim();
     await started.promise;
@@ -92,6 +106,42 @@ describe("stop of a run", () => {
     expect(fake.runs.interrupt).not.toHaveBeenCalled();
     expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
     expect(lines).toContain("stop run run1: the user stopped the run. The runner killed 4 processes of the run.");
+  });
+
+  it("a stop after the query ends, before the end of the turn, moves no Linear status and writes no status", async () => {
+    const { fake, runner, linear, github, processes, lines, statusWrites } = setup({ queue: [run({ kind: "implementation" })] });
+    // The dev run opened no PR, and its branch has no work: one document of the run would end it done and move its
+    // issue to In Review. The read of the documents waits until the stop came.
+    github.ahead.mockResolvedValue(0);
+    const documents = deferred();
+    fake.runs.documents.mockImplementationOnce(async () => {
+      await documents.promise;
+      return [{ runId: "run1" } as Awaited<ReturnType<typeof fake.runs.documents>>[number]];
+    });
+    await runner.claim();
+    await vi.waitFor(() => expect(fake.runs.documents).toHaveBeenCalled());
+    fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
+    await runner.poll();
+    await vi.waitFor(() => expect(processes.killRun).toHaveBeenCalledTimes(1));
+    documents.resolve();
+    await runner.idle();
+    expect(linear.setStatus).not.toHaveBeenCalledWith("WT-12", "In Review");
+    expect(statusWrites()).toEqual([]);
+    expect(fake.runs.interrupt).not.toHaveBeenCalled();
+    expect(lines.filter((line) => line.startsWith("end run"))).toEqual([]);
+    expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
+  });
+
+  it("a stop that comes during the write of the end of the turn: the 409 RUN_IS_STOPPED gives no end run error line", async () => {
+    const { fake, runner, lines } = setup({ queue: [run({ issue: null, kind: "scoping" })] });
+    fake.runs.update.mockImplementation(async (_id, input) => {
+      if ("status" in (input as object)) throw isStopped();
+      return run();
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "done", runner: TEST_LEASE.runner });
+    expect(lines.filter((line) => line.startsWith("end run"))).toEqual([]);
   });
 
   it("in the setup of a claimed run: the setup step ends, no turn starts, and the work writes no status", async () => {
@@ -121,6 +171,18 @@ describe("stop of a run", () => {
     expect(fake.wakeups.ack.mock.calls).toEqual([["w1"]]);
   });
 
+  it("in a resume, before the change to running: a chat-reply goes back with delivered false", async () => {
+    const { fake, runner, calls } = setup();
+    fake.runs.get.mockResolvedValue(run({ kind: "implementation", status: "done", sdkSessionId: "sdk-1" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Rename the table." })]);
+    fake.runs.update.mockRejectedValueOnce(isStopped());
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "c1", reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.wakeups.ack.mock.calls).toEqual([["c1", { delivered: false }]]);
+    expect(calls).toEqual([]);
+  });
+
   it("in a resume, the stop ends the setup of the turn: no turn starts, and the resume writes no status", async () => {
     const { fake, runner, calls, worktrees, processes, statusWrites } = setup();
     fake.runs.get.mockResolvedValue(run({ status: "waiting", sdkSessionId: "sdk-1", worktree: "/repo/.worktrees/wt-12", branch: "b" }));
@@ -139,9 +201,106 @@ describe("stop of a run", () => {
     expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
   });
 
+  it("in the setup of a claimed run, after a failed step: the 409 RUN_IS_STOPPED on the change to failed gives no error line", async () => {
+    const { fake, runner, calls, linear, lines } = setup({ queue: [run({ kind: "implementation" })] });
+    // The user stopped the run before the claim read the issue. The issue is Done, so the setup fails, and each
+    // status write gets 409 RUN_IS_STOPPED.
+    linear.getIssue.mockResolvedValue(issue({ status: "Done" }));
+    fake.runs.update.mockImplementation(async (_id, input) => {
+      if ("status" in (input as object)) throw isStopped();
+      return run();
+    });
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toEqual([]);
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", expect.objectContaining({ status: "failed" }));
+    expect(lines.filter((line) => line.startsWith("run run1:") && line.includes(RUN_IS_STOPPED))).toEqual([]);
+    expect(lines).toContain("run run1: the user stopped the run before its turn. The runner starts no turn.");
+  });
+
+  it("a second claimed run of an issue with a run in this runner: the 409 RUN_IS_STOPPED on its change to failed ends the claim with no error", async () => {
+    const gate = deferred();
+    const { fake, runner } = setup({
+      queue: [run({ kind: "implementation" }), run({ id: "run2", kind: "implementation" })],
+      script: async function* () {
+        yield init("sdk-1");
+        await gate.promise;
+        yield result();
+      },
+    });
+    fake.runs.update.mockImplementation(async (id, input) => {
+      if (id === "run2" && "status" in (input as object)) throw isStopped();
+      return run();
+    });
+    await expect(runner.claim()).resolves.toBeUndefined();
+    expect(fake.runs.update).toHaveBeenCalledWith("run2", expect.objectContaining({ status: "failed" }));
+    gate.resolve();
+    await runner.idle();
+  });
+
+  it("in a resume of a run with no session: the 409 RUN_IS_STOPPED on the change to failed gives no error line", async () => {
+    const { fake, runner, calls, lines } = setup();
+    fake.runs.get.mockResolvedValue(run({ status: "interrupted", sdkSessionId: null }));
+    fake.runs.update.mockRejectedValueOnce(isStopped());
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w1", reason: "runner-restarted", refId: "run1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "failed", error: "No Agent SDK session to resume." });
+    expect(calls).toEqual([]);
+    expect(lines.filter((line) => line.includes(RUN_IS_STOPPED))).toEqual([]);
+  });
+
+  it("a stop during the read of the questions at the end of a failed chat turn of a waiting run: no message of the end", async () => {
+    const { fake, runner, processes, statusWrites } = setup({
+      script: async function* () {
+        throw new Error("overloaded");
+      },
+    });
+    fake.runs.get.mockResolvedValue(run({ status: "waiting", sdkSessionId: "sdk-1" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why do you wait?" })]);
+    const open = [question({ status: "open", answer: null })];
+    // The first read is the check of the resume. The second read is at the end of the turn: it waits until the stop came.
+    const endRead = deferred();
+    fake.questions.list.mockResolvedValueOnce(open).mockImplementationOnce(async () => {
+      await endRead.promise;
+      return open;
+    });
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "c1", reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await vi.waitFor(() => expect(fake.questions.list).toHaveBeenCalledTimes(2));
+    fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
+    await runner.poll();
+    await vi.waitFor(() => expect(processes.killRun).toHaveBeenCalled());
+    endRead.resolve();
+    await runner.idle();
+    expect(fake.runs.addMessage).not.toHaveBeenCalled();
+    // The change to running only.
+    expect(statusWrites()).toHaveLength(1);
+  });
+
+  it("a stop during the read of the draft at the end of a scoping run on an issue: no publish", async () => {
+    const { fake, runner, processes, statusWrites } = setup({ queue: [run({ kind: "scoping" })] });
+    // The first read is the check that the run holds the draft. The second read is at the end of the turn: it waits
+    // until the stop came.
+    const endRead = deferred();
+    fake.drafts.get.mockResolvedValueOnce(draft()).mockImplementationOnce(async () => {
+      await endRead.promise;
+      return draft();
+    });
+    await runner.claim();
+    await vi.waitFor(() => expect(fake.drafts.get).toHaveBeenCalledTimes(2));
+    fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
+    await runner.poll();
+    await vi.waitFor(() => expect(processes.killRun).toHaveBeenCalled());
+    endRead.resolve();
+    await runner.idle();
+    expect(fake.drafts.complete).not.toHaveBeenCalled();
+    expect(statusWrites()).toEqual([]);
+  });
+
   it("of a run with no turn in this runner: kills only, acks, and starts no turn", async () => {
     const { fake, runner, calls, processes, lines } = setup();
-    processes.killRun.mockResolvedValueOnce({ killed: 3, left: [] });
+    processes.killRun.mockResolvedValueOnce({ killed: [7, 8, 9], left: [] });
     fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
     await runner.poll();
     await runner.idle();
@@ -158,6 +317,8 @@ describe("stop of a run", () => {
     fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
     await runner.poll();
     await runner.idle();
+    // The stop does not read the run.
+    expect(fake.runs.get).not.toHaveBeenCalled();
     expect(processes.killRun.mock.calls).toEqual([["run1"]]);
     expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
     expect(fake.runs.update).not.toHaveBeenCalled();
@@ -175,9 +336,71 @@ describe("stop of a run", () => {
     expect(calls).toEqual([]);
   });
 
+  it("counts a process once when the first kill leaves it in its exit and the second kill kills it again", async () => {
+    const started = deferred();
+    const { fake, runner, processes, lines } = setup({ queue: [run({ kind: "implementation" })], script: untilAborted([], started) });
+    processes.killRun.mockResolvedValueOnce({ killed: [42], left: [42] }).mockResolvedValueOnce({ killed: [42], left: [] });
+    await runner.claim();
+    await started.promise;
+    fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
+    await runner.poll();
+    await runner.idle();
+    expect(processes.killRun).toHaveBeenCalledTimes(2);
+    expect(lines).toContain("stop run run1: the user stopped the run. The runner killed 1 processes of the run.");
+    expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
+  });
+
+  it("two polls and a heartbeat during one stop: one halt and one ack", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const gate = deferred();
+      const started = deferred();
+      // The turn does not end at the abort: it ends when the gate opens.
+      const { fake, runner, processes } = setup({
+        queue: [run({ kind: "implementation" })],
+        heartbeatMs: 1_000,
+        script: async function* () {
+          yield init("sdk-1");
+          started.resolve();
+          await gate.promise;
+          yield result();
+        },
+      });
+      await runner.claim();
+      await started.promise;
+      fake.wakeups.pending.mockResolvedValue([stoppedWakeup()]);
+      await runner.poll();
+      await settled();
+      await runner.poll();
+      fake.runs.heartbeat.mockRejectedValue(isStopped());
+      await vi.advanceTimersByTimeAsync(1_000);
+      gate.resolve();
+      await runner.idle();
+      expect(processes.killRun.mock.calls).toEqual([["run1"], ["run1"]]);
+      expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("during a disk hold: the stop kills and acks, and the other wakeups wait", async () => {
+    const disk: DiskPort = { minFree: 10, check: async () => [{ path: "/", free: 1, size: 100, error: null }] };
+    const { fake, runner, calls, processes } = setup({ disk });
+    fake.wakeups.pending.mockResolvedValueOnce([
+      wakeup({ id: "w2", runId: "run2", reason: "question-answered", refId: "q2" }),
+      stoppedWakeup(),
+    ]);
+    await runner.poll();
+    await runner.idle();
+    expect(processes.killRun.mock.calls).toEqual([["run1"]]);
+    expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
+    expect(fake.runs.get).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+
   it("with processes left after the kills: logs the pids, and the wakeup stays pending until a later poll kills them all", async () => {
     const { fake, runner, processes, lines } = setup();
-    processes.killRun.mockResolvedValueOnce({ killed: 1, left: [4321, 4322] });
+    processes.killRun.mockResolvedValueOnce({ killed: [4320], left: [4321, 4322] });
     fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
     await runner.poll();
     await runner.idle();

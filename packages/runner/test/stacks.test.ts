@@ -1243,7 +1243,7 @@ describe("parseComposeLs", () => {
 });
 
 describe("the sweep in the runner", () => {
-  function runnerWith(stacks: StackSweepPort | undefined, clock: { t: number }) {
+  function runnerWith(stacks: StackSweepPort | undefined, clock: { t: number }, log: (line: string) => void = () => {}) {
     return createRunner({
       client: fakeClient().client,
       query: () => (async function* () {})(),
@@ -1254,7 +1254,7 @@ describe("the sweep in the runner", () => {
       stackSweepMs: 5 * 60_000,
       pollMs: 1_000,
       now: () => clock.t,
-      log: () => {},
+      log,
       lease: TEST_LEASE,
     });
   }
@@ -1315,6 +1315,21 @@ describe("the sweep in the runner", () => {
     await tick();
     expect(sweep).toHaveBeenCalledTimes(1);
     await runner.stop();
+  });
+
+  it("logs stacks: <err> for a sweep that throws", async () => {
+    const lines: string[] = [];
+    const sweep = vi.fn(async () => {
+      throw new Error("x");
+    });
+    const runner = runnerWith({ sweep, stop: vi.fn(), slot: () => undefined }, { t: 1_000_000 }, (line) => lines.push(line));
+    const signal = new AbortController();
+    const serving = runner.serve(signal.signal);
+    await vi.waitFor(() => expect(lines).toContain("stacks: Error: x"));
+    signal.abort();
+    await serving;
+    await runner.stop();
+    expect(sweep).toHaveBeenCalledTimes(1);
   });
 
   it("stops the sweep at stop()", async () => {

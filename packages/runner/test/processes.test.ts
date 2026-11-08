@@ -43,13 +43,15 @@ describe.runIf(process.platform === "linux")("the /proc port", () => {
       env: { ...process.env, [RUN_ID_ENV]: stopped },
     });
     const kept = spawn("sleep", ["600"], { env: { ...process.env, [RUN_ID_ENV]: other }, stdio: "ignore" });
-    expect(await until(stopped, 2)).toHaveLength(2);
+    const pids = await until(stopped, 2);
+    expect(pids).toHaveLength(2);
     expect(await until(other, 1)).toEqual([kept.pid]);
 
     const killed = await port.killRun(stopped);
 
-    expect(killed).toEqual({ killed: 2, left: [] });
-    expect(await createProcessPort({ rounds: 1 }).killRun(stopped)).toEqual({ killed: 0, left: [] });
+    expect(killed).toEqual({ killed: expect.arrayContaining(pids), left: [] });
+    expect(killed.killed).toHaveLength(2);
+    expect(await createProcessPort({ rounds: 1 }).killRun(stopped)).toEqual({ killed: [], left: [] });
     expect(alive(kept.pid!)).toBe(true);
   });
 
@@ -60,6 +62,6 @@ describe.runIf(process.platform === "linux")("the /proc port", () => {
     const [pid] = await until(runId, 1);
     // A kill that does nothing: the process stays.
     const stubborn = createProcessPort({ kill: () => {}, rounds: 3, waitMs: 10 });
-    expect(await stubborn.killRun(runId)).toEqual({ killed: 1, left: [pid] });
+    expect(await stubborn.killRun(runId)).toEqual({ killed: [pid], left: [pid] });
   });
 });

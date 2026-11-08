@@ -64,6 +64,7 @@ describe("the process map", () => {
       "endTurn>Done",
       "endTurn>Failed",
       "interrupt>Interrupted",
+      "stop>Failed",
     ]);
     expect(movesFrom(machine("sighting"), "Dismissed")).toEqual([]);
   });

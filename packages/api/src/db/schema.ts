@@ -383,6 +383,8 @@ export const runs = pgTable(
     // The follow-up action of an ops run. Null for no follow-up and for the other kinds.
     opsFollowUp: text("ops_follow_up").$type<OpsFollowUp>(),
     sdkSessionId: text("sdk_session_id"),
+    // The directory of the session of the run (Run.cwd). Null before the first turn.
+    cwd: text("cwd"),
     // Null until the runner starts the agent.
     lastHeartbeatAt: timestamptz("last_heartbeat_at"),
     createdAt: timestamptz("created_at").notNull(),

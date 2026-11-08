@@ -4,7 +4,7 @@
 // (packages/contract/src/schemas.ts: RunStatus, RunKind, QuestionStatus, WakeupReason).
 // Also the runner and supervisor processes, the runner lease, the pull request of each watch, the
 // commit of main, the dev-run fields and the blockers (segment 4), the extractions (segment 5), and the
-// issues, sightings, drafts and waiting messages (segment 6).
+// issues, sightings, drafts and waiting messages (segment 6), and the stop of a run by the user (WT-697).
 // Leaves out: text and asks. A segment adds the fields that it needs to World, in a block with its
 // name, and emptyWorld gives them a start value.
 // Maps to the code: a world is the store of the api (packages/api/src/db/schema.ts). An id set is
@@ -116,6 +116,9 @@ module base {
     // createdAt and session above are also of segment 6.
     // A chat-reply turn on a waiting run: the run waits again after the turn (keepWaiting in runner.ts).
     keepWaiting: bool,
+    // --- Stop (WT-697) ---
+    // The user stopped the run (Run.stoppedAt): the lock against each write that makes the run active again.
+    stopped: bool,
   }
 
   type Question = {
@@ -245,8 +248,10 @@ module base {
     watchIssue: int -> int,
     // A user message of the watch has no chat-reply wakeup that waits or that the agent read.
     msgWaits: int -> bool,
-    // The runs whose claim started a turn while Linear had their issue Done or Canceled.
+    // The runs whose claim or resume started a turn while Linear had their issue Done or Canceled.
     startsOnClosed: Set[int],
+    // The wakeups that a resume acked with no turn, as Linear had the issue of the run Done or Canceled.
+    refusedOnClosed: Set[int],
   }
 
   pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false, turnBy: 0, updatedAt: 0, baseSha: 0, forPr: 0,
@@ -256,6 +261,8 @@ module base {
     claimedHeld: false, startedHeld: false, startedOnComing: false,
     // --- Segment 6 (issues and sightings) ---
     keepWaiting: false,
+    // --- Stop (WT-697) ---
+    stopped: false,
   }
   pure val noQuestion: Question = {
     runId: 0, status: NoQuestion, needsUser: false, deferred: false, answeredBy: Nobody, askedAt: 0, answeredAt: 0,
@@ -296,6 +303,7 @@ module base {
     watchIssue: WATCHES.mapBy(_ => 0),
     msgWaits: WATCHES.mapBy(_ => false),
     startsOnClosed: Set(),
+    refusedOnClosed: Set(),
   }
 
   // --- Segment 4 (implementation) ---
@@ -326,13 +334,25 @@ module base {
     pending(w).filter(k => k.runId == r and k.reason == QuestionAnswered)
 
   // The checks of Mark done (doneBlocker in packages/api/src/routes/watches.ts) that the model has: no
-  // active run, no open question, and, except in a chat, no answer that waits for its run. The model
-  // leaves out the checks of findings, messages and unfiled extractions.
+  // active run, no open question, and, except in a chat, no answer that waits for its run. The open question of
+  // a stopped run does not block: its answer resumes no run. The model leaves out the checks of findings,
+  // messages and unfiled extractions.
   pure def doneBlocked(w: World, watch: int): bool = or {
     activeRuns(w, watch).size() > 0,
-    runsOf(watch).exists(r => hasOpenQuestion(w, r)),
+    runsOf(watch).exists(r => hasOpenQuestion(w, r) and not(w.runs.get(r).stopped)),
     not(isChat(watch)) and runsOf(watch).exists(r => pendingAnswers(w, r).size() > 0),
   }
+
+  // The checks of POST /runs/:id/stop (packages/api/src/routes/runs.ts): a running, waiting or interrupted run
+  // that is not an ops run, and no publish of its draft waits for the runner (a scoping-complete wakeup of the run).
+  pure def canStop(w: World, r: int): bool = and {
+    Set(Running, Waiting, Interrupted).contains(w.runs.get(r).status),
+    w.runs.get(r).kind != Ops,
+    ISSUES.forall(i => w.issues.get(i).publishing != r),
+  }
+
+  // A stopped run gets no wakeup that starts a turn (addWakeup in packages/api/src/routes/wakeups.ts).
+  pure def canWake(w: World, r: int): bool = runExists(w, r) and not(w.runs.get(r).stopped)
 
   // --- Writes -----------------------------------------------------------------------------
 
@@ -340,6 +360,15 @@ module base {
   pure def setRun(w: World, r: int, f: Run => Run): World = { ...w, runs: w.runs.setBy(r, x => { ...f(x), updatedAt: w.clock }) }
   pure def setQuestion(w: World, q: int, f: Question => Question): World = { ...w, questions: w.questions.setBy(q, f) }
   pure def tick(w: World): World = { ...w, clock: w.clock + 1 }
+
+  // POST /runs/:id/stop, in one write: the run fails with stoppedAt, its turn ends, and each pending wakeup of the
+  // run gets an ack with delivered false, because no agent got it. The model has only turn wakeups, so the stop
+  // acks each one. It leaves out the run-stopped wakeup of the runner, and the message of a chat-reply that goes
+  // to a later run of the watch.
+  pure def stopRun(w: World, r: int): World = {
+    val y = setRun(w, r, x => { ...x, status: Failed, inTurn: false, turnBy: 0, stopped: true })
+    { ...y, wakeups: y.wakeups.map(k => if (k.runId == r and not(k.acked)) { ...k, acked: true, delivered: false } else k) }
+  }
 
   // --- Rules that every segment checks -------------------------------------------------------
 
@@ -358,11 +387,20 @@ module base {
   // A done watch has no active run.
   pure def doneWatchIsIdle(w: World): bool = WATCHES.forall(watch => w.watchDone.get(watch) implies activeRuns(w, watch).size() == 0)
 
+  // A stopped run stays failed with no turn, and has no pending wakeup: the stop acks them, and no wakeup comes
+  // after it.
+  pure def stopLocks(w: World): bool = RUNS.forall(r => w.runs.get(r).stopped implies and {
+    w.runs.get(r).status == Failed,
+    not(w.runs.get(r).inTurn),
+    pending(w).forall(k => k.runId != r),
+  })
+
   pure def baseRules(w: World): bool = and {
     refsExist(w),
     oneActivePerWatch(w),
     turnOnlyWhenRunning(w),
     doneWatchIsIdle(w),
+    stopLocks(w),
   }
 
   // --- Segment 5 (extractions) ---
@@ -425,7 +463,8 @@ module base {
 }
 
 // The run status machine alone, with no questions: the moves that the api allows. It checks the
-// base rules, and shows that the model reaches each status.
+// base rules, and shows that the model reaches each status. A wakeup of the machine is a turn wakeup with no
+// question: the stop acks it, and a stopped run gets no new one.
 module base_machine {
   import base.* from "./base"
 
@@ -434,15 +473,20 @@ module base_machine {
   action init = w' = emptyWorld
 
   // POST /watches/:id/runs: a queued run, only with no other active run and in a watch that is not done.
-  action createRun(r: int): bool = {
+  action createRunOf(r: int, kind: RunKind): bool = {
     val watch = runWatch.get(r)
     all {
       w.runs.get(r).status == NoRun,
       not(w.watchDone.get(watch)),
       activeRuns(w, watch).size() == 0,
-      nondet kind = Set(Scoping, Implementation, Review, Handoff, Merge, Answer, Chat, Ops, Check).oneOf()
       w' = setRun(w, r, _ => { ...noRun, status: Queued, kind: kind }).tick(),
     }
+  }
+
+  // A run of each kind.
+  action createRun(r: int): bool = {
+    nondet kind = Set(Scoping, Implementation, Review, Handoff, Merge, Answer, Chat, Ops, Check).oneOf()
+    createRunOf(r, kind)
   }
 
   action claim(r: int): bool = all {
@@ -462,16 +506,37 @@ module base_machine {
     w' = setRun(w, r, x => { ...x, status: Interrupted, inTurn: false }).tick(),
   }
 
-  // A change to running of a run that is not running: no other active run, and the watch is not done.
-  action resume(r: int): bool = {
+  // A wakeup of the run (addWakeup): for example a chat reply, or a runner-restarted wakeup.
+  action wake(r: int, reason: WakeupReason): bool = all {
+    canWake(w, r),
+    w' = { ...w, wakeups: w.wakeups.union(Set({ id: w.clock, reason: reason, runId: r, ref: 0, acked: false, delivered: true, given: 0 })) }.tick(),
+  }
+
+  // A change to running of a run that is not running: no other active run, the watch is not done, and the user did
+  // not stop the run (409 RUN_IS_STOPPED).
+  def canResume(r: int): bool = {
     val watch = runWatch.get(r)
-    val s = w.runs.get(r).status
-    all {
-      Set(Waiting, Interrupted, Done, Failed).contains(s),
+    and {
+      Set(Waiting, Interrupted, Done, Failed).contains(w.runs.get(r).status),
+      not(w.runs.get(r).stopped),
       not(w.watchDone.get(watch)),
       activeRuns(w, watch).exclude(Set(r)).size() == 0,
-      w' = setRun(w, r, x => { ...x, status: Running, inTurn: true }).tick(),
     }
+  }
+
+  // The turn gets the pending wakeups of the run, and the runner acks them.
+  action resume(r: int): bool = all {
+    canResume(r),
+    w' = {
+      ...setRun(w, r, x => { ...x, status: Running, inTurn: true }),
+      wakeups: w.wakeups.map(k => if (k.runId == r and not(k.acked)) { ...k, acked: true, given: k.given + 1 } else k),
+    }.tick(),
+  }
+
+  // POST /runs/:id/stop.
+  action stop(r: int): bool = all {
+    canStop(w, r),
+    w' = stopRun(w, r).tick(),
   }
 
   action markDone(watch: int): bool = all {
@@ -484,7 +549,8 @@ module base_machine {
     nondet r = RUNS.oneOf()
     nondet watch = WATCHES.oneOf()
     nondet s = Set(Waiting, Done, Failed).oneOf()
-    any { createRun(r), claim(r), endTurn(r, s), interrupt(r), resume(r), markDone(watch) }
+    nondet reason = Set(QuestionAnswered, ChatReply, RunnerRestarted, UsageLimit).oneOf()
+    any { createRun(r), claim(r), endTurn(r, s), interrupt(r), resume(r), markDone(watch), wake(r, reason), stop(r) }
   }
 
   val inv = baseRules(w)
@@ -501,4 +567,25 @@ module base_machine {
       .then(createRun(3)).then(claim(3)).then(endTurn(3, Waiting))
       .then(createRun(4)).then(claim(4)).then(interrupt(4))
       .expect(eachStatus and inv)
+
+  // Witness: the stop fails a running run, ends its turn, and acks its wakeup with delivered false. After it, no
+  // resume and no new wakeup.
+  run runStopTest =
+    init
+      .then(createRunOf(1, Implementation)).then(claim(1)).then(wake(1, RunnerRestarted))
+      .expect(canStop(w, 1))
+      .then(stop(1))
+      .expect(and {
+        w.runs.get(1).status == Failed,
+        w.runs.get(1).stopped,
+        not(w.runs.get(1).inTurn),
+        w.wakeups.forall(k => k.acked and not(k.delivered)),
+        not(canResume(1)),
+        not(canWake(w, 1)),
+        not(canStop(w, 1)),
+        inv,
+      })
+
+  // Witness: no stop of an ops run.
+  run runStopOpsTest = init.then(createRunOf(1, Ops)).then(claim(1)).expect(not(canStop(w, 1)))
 }
