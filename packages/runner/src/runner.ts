@@ -2529,7 +2529,7 @@ export function createRunner({
     return updating.kick().then(() => {});
   }
 
-  // The update of updateCheckout. stop() aborts the signal.
+  // The fast-forward of the checkout. stop() aborts the signal.
   function runCheckoutUpdate(signal: AbortSignal): Promise<void> {
     const port = checkout!;
     return port
@@ -2628,8 +2628,7 @@ export function createRunner({
       return false;
     }
     if (signal.aborted) return true;
-    // An error after the read holds nothing, as a failed read does. So diskHeld gets undefined only for a check
-    // that did not start.
+    // An error after the read holds nothing, as a failed read does.
     try {
       const low = lowDisks(disks, port.minFree);
       const held = low.length > 0;
