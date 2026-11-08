@@ -122,6 +122,7 @@ The runner reads the compose stack of each worktree in `.worktrees/` of `WATCHTO
 - The project is the last `COMPOSE_PROJECT_NAME` in the `.env` of the worktree. The runner reads its services with `docker compose -p <project> ps --all --format json`, with cwd `/` and a timeout of 30 seconds. It runs no other Docker command.
 - A worktree with no project in its `.env` gets a report with the error `the worktree has no compose project`, and no Docker command. A `ps` that fails gives a report with no services and the first line of the error.
 - When the directory of the newest run of a worktree is gone, and its last report has a running service, the report says `the worktree is gone`.
+- When a run does not parse, it can be the newest run of a worktree, so the report sends no `PUT`. `.data/runner.log` says once which runs do not parse. When `.worktrees/` does not read, and the cause is not a missing directory, the report sends no `PUT` and `.data/runner.log` says it once. A missing `.worktrees/` has no worktree.
 - The report never reports the project of the main checkout or of the checkout of the runner cli. When `WATCHTOWER_REPO` is the checkout of the runner, the runner reports no stack, and logs one line.
 - The report only reads, so it runs also with `WATCHTOWER_STACK_CLEANUP=0` and in a worktree runner. Only the sweep stops a stack.
 
