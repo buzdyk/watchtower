@@ -26,3 +26,12 @@ export async function retryPost<T>(post: (options: RequestOptions) => Promise<T>
     }
   }
 }
+
+// The text of an error for the agent. An error of the api names its status and the issues of the body.
+export function describeError(err: unknown): string {
+  if (err instanceof ApiRequestError) {
+    const issues = err.body?.issues?.map((i) => `${i.path}: ${i.message}`) ?? [];
+    return [`Watch Tower API error ${err.status}: ${err.message}`, ...issues].join("; ");
+  }
+  return err instanceof Error ? err.message : String(err);
+}

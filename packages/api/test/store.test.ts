@@ -53,7 +53,8 @@ describe("the store", () => {
     try {
       await expect(openDb("postgres://127.0.0.1:1/x")).rejects.toThrow();
       const pool = Pool.mock.results[0]!.value as pg.Pool;
-      pool.emit("connect", db.$client);
+      // A pg client for the listeners: `on` for the error listener, `query` on the PGlite of the test.
+      pool.emit("connect", { on: () => {}, query: (text: string) => db.$client.query(text) });
     } finally {
       Pool.mockRestore();
     }

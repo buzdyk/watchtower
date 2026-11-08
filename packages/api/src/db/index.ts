@@ -50,16 +50,7 @@ export const migrationsFolder = fileURLToPath(new URL("../../drizzle", import.me
 // `api` (ADR 0014), not the pool, runs the writes one at a time. A query inside a transaction must use the
 // transaction: a query on the database runs on another connection, outside the transaction and its lock.
 export async function openDb(url: string): Promise<Db & { $client: pg.Pool }> {
-  const pool = new pg.Pool({ connectionString: url, max: 4 });
-  // An idle connection that the server closes, for example on a restart of Postgres, emits an error. The
-  // pool opens a new connection for the next query, so the api logs it and goes on.
-  pool.on("error", (err) => console.error("store: idle connection error:", err.message));
-  // The store reads the text form of a timestamptz with DateStyle ISO (see isoFromDriver). The database or the
-  // role can set a different DateStyle, so each new connection sets ISO before its first query. The
-  // options of the pool do not do this: pg uses the options of the URL in their place.
-  pool.on("connect", (client) => {
-    client.query("SET DateStyle = ISO").catch((err: Error) => console.error("store: SET DateStyle failed:", err.message));
-  });
+  const pool = openPool(url);
   const db = drizzle({ client: pool, schema });
   try {
     await migrate(db, migrationsFolder);
@@ -68,6 +59,25 @@ export async function openDb(url: string): Promise<Db & { $client: pg.Pool }> {
     throw err;
   }
   return db;
+}
+
+// The pool of the store, with the error listeners that keep a dropped connection from ending the process.
+export function openPool(url: string): pg.Pool {
+  const pool = new pg.Pool({ connectionString: url, max: 4 });
+  // An idle connection that the server closes, for example on a restart of Postgres, emits an error. The
+  // pool opens a new connection for the next query, so the api logs it and goes on.
+  pool.on("error", (err) => console.error("store: idle connection error:", err.message));
+  // The store reads the text form of a timestamptz with DateStyle ISO (see isoFromDriver). The database or the
+  // role can set a different DateStyle, so each new connection sets ISO before its first query. The
+  // options of the pool do not do this: pg uses the options of the URL in their place.
+  pool.on("connect", (client) => {
+    // pg-pool takes its error listener off a client while the client is checked out. A connection that drops
+    // during a query or a transaction then emits an error with no listener, and the process exits (WT-673). The
+    // query of the client rejects, so the caller gets the error.
+    client.on("error", (err) => console.error("store: connection error:", err.message));
+    client.query("SET DateStyle = ISO").catch((err: Error) => console.error("store: SET DateStyle failed:", err.message));
+  });
+  return pool;
 }
 
 // The store at `url` for the log: the host, the port and the database, never the user or the password. The

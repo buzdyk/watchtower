@@ -530,7 +530,7 @@ describe("releases", () => {
   const ok = { status: "done", sha: "a".repeat(40), failedStep: null, prs: [{ number: 3, title: "t", url: "https://github.com/o/r/pull/3" }] };
 
   it("takes the end of a release, and no other field in it or in a PR", () => {
-    expect(PutRelease.parse(ok)).toEqual(ok);
+    expect(PutRelease.parse(ok)).toEqual({ ...ok, prsError: null });
     expect(PutRelease.safeParse({ ...ok, finishedAt: "2026-11-01T00:00:00.000Z" }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], issue: "WT-1" }] }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, status: "running" }).success).toBe(false);
@@ -560,6 +560,17 @@ describe("releases", () => {
     expect(PutRelease.safeParse({ ...ok, failedStep: "make up" }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, status: "failed", failedStep: "make up" }).success).toBe(true);
     expect(PutRelease.safeParse({ ...ok, status: "failed", failedStep: null }).success).toBe(true);
+  });
+
+  it("takes prsError only with no PRs, gives null with no field, and needs text in it", () => {
+    const none = { ...ok, prs: [] };
+    expect(PutRelease.parse(none).prsError).toBeNull();
+    expect(PutRelease.parse({ ...none, prsError: null }).prsError).toBeNull();
+    expect(PutRelease.parse({ ...none, prsError: "The release has no PR list." }).prsError).toBe("The release has no PR list.");
+    const withPr = PutRelease.safeParse({ ...ok, prsError: "The release has no PR list." });
+    expect(withPr.success).toBe(false);
+    expect(withPr.error?.issues).toMatchObject([{ path: ["prsError"], message: "a release with prsError has no PRs" }]);
+    expect(PutRelease.safeParse({ ...none, prsError: "" }).success).toBe(false);
   });
 
   describe("PutPublish", () => {

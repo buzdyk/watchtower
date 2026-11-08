@@ -203,20 +203,27 @@ function ReleaseRow({ release }: { release: Release }) {
           </span>
         )}
       </p>
+      {release.status === "done" && <ReleasePublish release={release} />}
       {release.failedStep && <p className="run-error">Failed step: {release.failedStep}</p>}
       {/* The failed step is null when op_execute did not run, or when a restart lost its result (ADR 0023). */}
       {release.status === "failed" && !release.failedStep && (
         <p className="run-error">No failed step recorded. Open the watch for the cause.</p>
       )}
-      {/* A first release has no previous SHA, so it has no PR list (ADR 0023). An empty list can also
-          mean that the PR list could not be read: the run summary has the error. */}
-      {release.prs.length === 0 && release.status !== "running" && (
-        <p className="state">
-          {release.prevSha === null
-            ? "First release: no PR list."
-            : "No PRs listed. The watch says why when the list could not be read."}
-        </p>
-      )}
+      {/* prsError: the supervisor could not read the PR list. A release with no sha ended with no report of the
+          supervisor. A first release has no previous SHA, so it has no PR list (ADR 0023). */}
+      {release.prs.length === 0 &&
+        release.status !== "running" &&
+        (release.prsError !== null ? (
+          <p className="run-error">{release.prsError}</p>
+        ) : (
+          <p className="state">
+            {release.sha === null
+              ? "No report from the supervisor: no PR list."
+              : release.prevSha === null
+                ? "First release: no PR list."
+                : "No PRs."}
+          </p>
+        ))}
       {release.prs.length > 0 && (
         <ul className="release-prs" aria-label="PRs">
           {release.prs.map((pr) => (
@@ -234,6 +241,42 @@ function ReleaseRow({ release }: { release: Release }) {
         <Link to={`/runs/${encodeURIComponent(release.runId)}`}>Open the watch</Link>
       </p>
     </article>
+  );
+}
+
+// A release that the migration numbered has a publishedAt but no tag: it was not published (ADR 0026). A publishing
+// or failed row shows the tag that the publish will give. The publish check tries a failed publish again by itself,
+// so the row has no button to publish again.
+function ReleasePublish({ release }: { release: Release }) {
+  if (release.publishedAt && !release.tag) {
+    return (
+      <p className="card-meta">
+        <span className="badge badge-not-published">not published</span>
+      </p>
+    );
+  }
+  const tag = release.tag ?? (release.number !== null ? `release-${release.number}` : null);
+  const state = release.publishedAt ? "published" : release.publishError ? "publish failed" : "publishing";
+  return (
+    <>
+      <p className="card-meta">
+        {tag &&
+          (release.githubUrl ? (
+            <a href={release.githubUrl} target="_blank" rel="noreferrer">
+              {tag}
+            </a>
+          ) : (
+            <span>{tag}</span>
+          ))}
+        <span className={`badge badge-${state.replace(" ", "-")}`}>{state}</span>
+        {release.publishedAt && (
+          <span>
+            Published <time dateTime={release.publishedAt}>{formatDate(release.publishedAt)}</time>
+          </span>
+        )}
+      </p>
+      {!release.publishedAt && release.publishError && <p className="run-error">{release.publishError}</p>}
+    </>
   );
 }
 

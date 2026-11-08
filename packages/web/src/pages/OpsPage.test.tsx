@@ -38,6 +38,7 @@ const release = (overrides: Partial<Release>): Release => ({
   prevSha: null,
   failedStep: null,
   prs: [],
+  prsError: null,
   startedAt: "2026-11-01T10:00:00.000Z",
   finishedAt: "2026-11-01T10:05:00.000Z",
   number: (overrides.status ?? "done") === "done" ? 1 : null,
@@ -432,6 +433,53 @@ describe("ops page", () => {
     expect(within(done).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/runs/op1");
   });
 
+  it("shows the tag, the link to the GitHub release and the publish state of each done release", async () => {
+    const url = (n: number) => `https://github.com/o/r/releases/tag/release-${n}`;
+    const releases = [
+      release({ id: "r4", runId: "op4", status: "failed", failedStep: "make up" }),
+      release({ id: "r3", runId: "op3", number: 3, publishError: "GitHub: 502 Bad Gateway" }),
+      release({ id: "r2", runId: "op2", number: 2, tag: "release-2", githubUrl: url(2) }),
+      release({ tag: "release-1", githubUrl: url(1), publishedAt: "2026-11-01T10:06:00.000Z" }),
+    ];
+    renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const [failed, error, publishing, published] = within(await releaseList()).getAllByRole("article") as [
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+    ];
+
+    expect(within(published).getByRole("link", { name: "release-1" })).toHaveAttribute("href", url(1));
+    expect(within(published).getByText("published")).toHaveClass("badge-published");
+    expect(within(published).getByText(/^Published/).querySelector("time")).toHaveAttribute("dateTime", "2026-11-01T10:06:00.000Z");
+
+    expect(within(publishing).getByRole("link", { name: "release-2" })).toHaveAttribute("href", url(2));
+    expect(within(publishing).getByText("publishing")).toHaveClass("badge-publishing");
+    expect(within(publishing).queryByText(/^Published/)).not.toBeInTheDocument();
+
+    // No GitHub release yet: the tag has no link.
+    expect(within(error).getByText("release-3")).not.toHaveAttribute("href");
+    expect(within(error).queryByRole("link", { name: "release-3" })).not.toBeInTheDocument();
+    expect(within(error).getByText("publish failed")).toHaveClass("badge-publish-failed");
+    expect(within(error).getByText("GitHub: 502 Bad Gateway")).toHaveClass("run-error");
+    expect(within(error).queryByRole("button")).not.toBeInTheDocument();
+
+    expect(within(failed).queryByText(/^(published|publishing|publish failed)$/)).not.toBeInTheDocument();
+    expect(within(failed).queryByText(/^release-/)).not.toBeInTheDocument();
+  });
+
+  it("shows a release that the migration numbered as not published, with no tag (ADR 0026)", async () => {
+    const releases = [release({ number: 5, tag: null, githubUrl: null, publishedAt: "2026-11-07T15:49:25.000Z" })];
+    renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const [done] = within(await releaseList()).getAllByRole("article") as [HTMLElement];
+
+    expect(within(done).getByText("not published")).toHaveClass("badge-not-published");
+    expect(within(done).queryByText("published")).not.toBeInTheDocument();
+    expect(within(done).queryByText(/^Published/)).not.toBeInTheDocument();
+    expect(within(done).queryByText(/release-5/)).not.toBeInTheDocument();
+    expect(within(done).queryByRole("link", { name: /release-5/ })).not.toBeInTheDocument();
+  });
+
   it(`shows the newest ${RELEASES_SHOWN} releases`, async () => {
     const releases = Array.from({ length: RELEASES_SHOWN + 5 }, (_, i) => release({ id: `r${i}`, runId: `op${i}`, number: RELEASES_SHOWN + 5 - i }));
     renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
@@ -471,21 +519,28 @@ describe("ops page", () => {
     expect(within(row).queryByText("No SHA yet")).not.toBeInTheDocument();
   });
 
-  it("tells a first release with no PR list from a release with an empty PR list, and does not say that it has no PRs", async () => {
+  it("says why a release has no PRs: none, a first release, the error of the PR list, or no report of the supervisor", async () => {
+    const error = "The release has no PR list: git cannot read the PRs since a1b2c3d4e5f6: fatal: bad revision.";
     const releases = [
-      release({ id: "r3", runId: "op3", status: "running", sha: null, finishedAt: null, prevSha: SHA }),
-      release({ id: "r2", runId: "op2", prevSha: SHA, prs: [], number: 2 }),
+      release({ id: "r6", runId: "op6", status: "running", sha: null, finishedAt: null, prevSha: SHA }),
+      release({ id: "r5", runId: "op5", status: "failed", sha: null, prevSha: SHA }),
+      release({ id: "r4", runId: "op4", status: "failed", failedStep: "make up", prevSha: null, prsError: "The release has no PR list: the supervisor cannot read the release of the run: 500." }),
+      release({ id: "r3", runId: "op3", prevSha: SHA, prsError: error, number: 3 }),
+      release({ id: "r2", runId: "op2", prevSha: SHA, number: 2 }),
       release({ prevSha: null }),
     ];
     renderApp(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
-    const [running, none, first] = within(await releaseList()).getAllByRole("article") as [HTMLElement, HTMLElement, HTMLElement];
-    const emptyList = "No PRs listed. The watch says why when the list could not be read.";
-    expect(within(first).getByText("First release: no PR list.")).toBeInTheDocument();
-    expect(within(first).queryByText(emptyList)).not.toBeInTheDocument();
-    expect(within(none).getByText(emptyList)).toBeInTheDocument();
-    expect(within(none).queryByText("No PRs.")).not.toBeInTheDocument();
-    expect(within(none).queryByText("First release: no PR list.")).not.toBeInTheDocument();
-    expect(within(running).queryByText(/^(No PRs listed\.|First release: no PR list\.)/)).not.toBeInTheDocument();
+    const [running, noReport, apiError, gitError, none, first] = within(await releaseList()).getAllByRole("article") as HTMLElement[];
+    const texts = /^(No PRs\.|First release: no PR list\.|No report from the supervisor: no PR list\.|The release has no PR list: .*)$/;
+    const only = (row: HTMLElement, text: string) => {
+      expect(within(row).getAllByText(texts).map((p) => p.textContent)).toEqual([text]);
+    };
+    only(none!, "No PRs.");
+    only(first!, "First release: no PR list.");
+    only(gitError!, error);
+    only(apiError!, "The release has no PR list: the supervisor cannot read the release of the run: 500.");
+    only(noReport!, "No report from the supervisor: no PR list.");
+    expect(within(running!).queryByText(texts)).not.toBeInTheDocument();
   });
 
   it("says that the releases could not load, and does not say that there is no release", async () => {

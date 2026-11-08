@@ -11,6 +11,7 @@ import {
   CreateRun,
   INTERRUPT_LIMIT,
   InterruptRun,
+  PutRunDocument,
   PutRunStack,
   Run,
   RUN_IS_NOT_RUNNING,
@@ -21,6 +22,7 @@ import {
   type Activity,
   type Message,
   type ReplyRound,
+  type RunDocument,
   type RunStack,
   type StartKind,
   type Watch,
@@ -35,6 +37,7 @@ import { endChecks } from "./checks.ts";
 import { insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { failRunningRelease, finishRelease } from "./releases.ts";
 import { addReplyRound } from "./reply-rounds.ts";
+import { listRunDocuments, putRunDocument } from "./run-documents.ts";
 import { addWakeup } from "./wakeups.ts";
 import {
   doneBlocker,
@@ -501,6 +504,16 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         return withStack(tx, run);
       });
       return c.json(row satisfies Run);
+    })
+    // Record a Linear document that the run created or updated. See putRunDocument.
+    .put("/:id/documents/:documentId", async (c) => {
+      const input = await readBody(c, PutRunDocument);
+      const row = await db.write((tx) => putRunDocument(tx, c.req.param("id"), c.req.param("documentId"), input));
+      return c.json(row satisfies RunDocument);
+    })
+    .get("/:id/documents", async (c) => {
+      const run = await requireRun(db, c.req.param("id"));
+      return c.json((await listRunDocuments(db, run.id)) satisfies RunDocument[]);
     })
     // The text of the agent goes into the chat of the watch of the run.
     .post("/:id/messages", async (c) => {
