@@ -678,6 +678,14 @@ module issue {
       .then(complete(1)).then(publish(1))
       .expect(and { inv, w.runs.get(2).status == Done, iss(1).published })
 
+  // While a publish of the draft waits for the runner, the stop of the waiting run of the draft is refused (canStop
+  // in base.qnt).
+  run stopWhilePublishTest =
+    init
+      .then(createIssue(1, InScoping)).then(sync(1))
+      .then(decide(ByUser, 1, Scope, 2, 2)).then(claim(2)).then(saveSpec(2)).then(endTurn(2, Waiting))
+      .expect(and { iss(1).publishing == 2, w.runs.get(2).status == Waiting, not(canStop(w, 2)) })
+
   // A link takes no closed issue.
   run linkClosedTest =
     init

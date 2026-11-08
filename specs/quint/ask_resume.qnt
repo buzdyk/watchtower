@@ -3,18 +3,20 @@
 // Models: the agent asks in a turn, and the run waits after the turn. The user or the overseer
 // answers, and the answer makes a wakeup. The runner resumes the run with all the pending answers
 // of the run in one turn, and acks them at the start of the turn. Mark done, the drop of the
-// answers of a chat, and the overseer's end of a waiting run.
+// answers of a chat, the overseer's end of a waiting run, and the stop of a run by the user.
 // Leaves out: the runner stop and crash, the heartbeat check and the usage limit (segment 2), chat
 // messages, the publish of a draft, record_decision (an answer with no wakeup).
 // Maps to the code:
 //   ask          POST /questions (packages/api/src/routes/questions.ts). The run stays running.
 //   endTurn      run() in packages/runner/src/runner.ts: tools.asked() gives waiting.
-//   answer       POST /questions/:id/answer: a question-answered wakeup for any run status.
+//   answer       POST /questions/:id/answer: a question-answered wakeup for any run status that is not
+//                stopped. The answer to a question of a stopped run is stored with no wakeup.
 //   resume       resume() in runner.ts: the change to running (PATCH /runs/:id with the wakeup),
 //                then the turn. The poll starts it only when the run has no open question.
 //   ackStart     onStart of resume(): the acks of the batch.
 //   dropAnswers  resume() after a 409 on a done watch: the runner acks each answer.
 //   markDone     markDone() and closeWaits() in packages/api/src/routes/watches.ts.
+//   stop         POST /runs/:id/stop (packages/api/src/routes/runs.ts).
 //   overseer     a Claude session that a person starts over SSH. It answers through the same api
 //                as the user, so the store records "user" for both. It defers a question that
 //                needs a person (packages/runner/src has no such flag: the overseer reads the text).
@@ -116,11 +118,13 @@ module ask_resume {
     d == ByUser or (d == ByOverseer and not(w.questions.get(q).needsUser)),
   }
 
+  // A stopped run gets no wakeup: the answer is stored, and resumes no run.
   action answer(d: Answerer, q: int): bool = {
     val question = w.questions.get(q)
+    val wake = if (canWake(w, question.runId)) Set({ id: w.clock, reason: QuestionAnswered, runId: question.runId, ref: q, acked: false, delivered: true, given: 0 }) else Set()
     all {
       canAnswer(d, q),
-      w' = { ...w, wakeups: w.wakeups.union(Set({ id: w.clock, reason: QuestionAnswered, runId: question.runId, ref: q, acked: false, delivered: true, given: 0 })) }
+      w' = { ...w, wakeups: w.wakeups.union(wake) }
         .setQuestion(q, x => { ...x, status: Answered, answeredBy: d, answeredAt: w.clock })
         .tick(),
     }
@@ -156,6 +160,12 @@ module ask_resume {
     w' = { ...w, watchDone: w.watchDone.set(watch, true), wakeups: closed }.tick(),
   }
 
+  // The user stops a run. An open question of the run stays open, and does not block Mark done.
+  action stop(r: int): bool = all {
+    canStop(w, r),
+    w' = stopRun(w, r).tick(),
+  }
+
   action step = {
     nondet r = RUNS.oneOf()
     nondet q = QUESTIONS.oneOf()
@@ -165,7 +175,7 @@ module ask_resume {
     nondet d = Set(ByUser, ByOverseer).oneOf()
     any {
       createRun(r), claim(r), ask(r, q, needsUser), endTurn(r, s), resume(r), ackStart(r), dropAnswers(r),
-      answer(d, q), defer(q), endWaiting(r), markDone(watch),
+      answer(d, q), defer(q), endWaiting(r), markDone(watch), stop(r),
     }
   }
 
@@ -177,18 +187,21 @@ module ask_resume {
   val waitingHasReason = RUNS.forall(r =>
     w.runs.get(r).status == Waiting implies (hasOpenQuestion(w, r) or pendingAnswers(w, r).size() > 0))
 
-  // An open question belongs to an active run, so its answer has a run to resume.
+  // An open question belongs to an active run, so its answer has a run to resume. A stopped run is the exception:
+  // its answer resumes no run.
   val openQuestionHasActiveRun = QUESTIONS.forall(q => {
     val question = w.questions.get(q)
-    question.status == Open implies isActive(w.runs.get(question.runId).status)
+    question.status == Open implies (isActive(w.runs.get(question.runId).status) or w.runs.get(question.runId).stopped)
   })
 
-  // Each answer has one wakeup. An answer goes to no agent only in a chat that is done.
+  // Each answer has one wakeup, except an answer to a question of a stopped run. An answer goes to no agent only in
+  // a chat that is done, or when the stop acks its wakeup.
   val noLostAnswer = QUESTIONS.forall(q => {
     val question = w.questions.get(q)
+    val stopped = w.runs.get(question.runId).stopped
     question.status == Answered implies and {
-      answerWakeups(q).size() == 1,
-      answerWakeups(q).forall(k => (k.acked and not(k.delivered)) implies (isChat(runWatch.get(k.runId)) and w.watchDone.get(runWatch.get(k.runId)))),
+      answerWakeups(q).size() == 1 or (stopped and answerWakeups(q).size() == 0),
+      answerWakeups(q).forall(k => (k.acked and not(k.delivered)) implies (stopped or (isChat(runWatch.get(k.runId)) and w.watchDone.get(runWatch.get(k.runId))))),
     }
   })
 
@@ -269,4 +282,14 @@ module ask_resume {
       .then(createRun(2)).then(claim(2)).then(ask(2, 1, false)).then(endTurn(2, Waiting))
       .then(answer(ByUser, 1)).then(endWaiting(2))
       .expect(not(canMarkDone(2)))
+
+  // The user stops a run that waits for the answer to its open question. The question stays open, does not block
+  // Mark done, and its answer resumes no run.
+  run stopOpenQuestionTest =
+    init
+      .then(createRun(2)).then(claim(2)).then(ask(2, 1, false)).then(endTurn(2, Waiting))
+      .then(stop(2))
+      .expect(and { inv, w.runs.get(2).status == Failed, w.questions.get(1).status == Open, canMarkDone(2) })
+      .then(answer(ByUser, 1))
+      .expect(and { inv, w.wakeups.size() == 0, not(canResume(2)) })
 }
