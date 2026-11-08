@@ -422,6 +422,29 @@ describe("the runner lease", () => {
     await b.runner.stop();
   });
 
+  it("ends at once when the signal aborts during a take in flight", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+    const { fake, client } = fakeClient();
+    const a = runnerOn(client, A, done, { pollMs: 30_000 });
+    const stop = new AbortController();
+    let ended = false;
+    const serving = a.runner.serve(stop.signal).finally(() => (ended = true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.wakeups.pending).toHaveBeenCalledOnce();
+
+    // The SIGTERM comes during the take of the tick at 10 s.
+    fake.runner.lease.mockImplementationOnce(async () => {
+      stop.abort();
+      throw new ApiTimeoutError(10_000);
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(stop.signal.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(ended).toBe(true);
+    expect(await serving).toBe("stopped");
+    await a.runner.stop();
+  });
+
   // The renews during the poll fail, so the lease of A can end in it.
   it("does not claim after a poll that took longer than the lease with failed renews", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
