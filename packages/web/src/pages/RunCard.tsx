@@ -39,13 +39,12 @@ export function RunCard({ run, onStopped }: RunCardProps) {
   );
 }
 
-// The user can stop a running, waiting or interrupted run that is not an ops run. A queued run has no
-// runner yet, and the supervisor owns an ops run.
+// A queued run has no runner yet, and the supervisor owns an ops run.
 const stoppable = (run: Run) =>
   run.kind !== "ops" && (run.status === "running" || run.status === "waiting" || run.status === "interrupted");
 
-// The user stops the run after a confirm, as Mark done of the watch. The run fails with "Stopped by the user."
-// and never resumes. The error of the API, such as the 409 of a run that ended, shows on the card.
+// The run fails with "Stopped by the user." and never resumes, so the user confirms first. The API error,
+// such as a 409, shows on the card.
 function StopRun({ run, onStopped }: { run: Run; onStopped?: (run: Run) => void }) {
   const client = useClient();
   const id = useId();
