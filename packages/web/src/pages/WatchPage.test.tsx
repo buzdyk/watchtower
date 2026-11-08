@@ -1804,7 +1804,7 @@ describe("watch activity", () => {
     const user = setupUser(signal);
     const v = view(fakeClient({ getWatch: async () => withRuns(started), activity: async () => [activity()] }), "/watches/w1");
     await user.click(await v.findByRole("tab", { name: "Activity" }));
-    const box = await v.findByRole("region", { name: "Scroll box" });
+    const box = await v.findByRole("region", { name: "Activity table" });
     expect(box).toHaveAttribute("tabindex", "0");
     expect(within(box).getByRole("table", { name: "Activity" })).toBeInTheDocument();
   });
