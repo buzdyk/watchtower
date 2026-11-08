@@ -99,8 +99,13 @@ describe("createCheckoutJob", () => {
     const { job } = checkoutJobOf(port);
     expect(job.running()).toBeUndefined();
     const updating = job.updateCheckout(true);
-    expect(job.running()).toBeDefined();
+    let settled = false;
+    const running = job.running()!.then(() => (settled = true));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(settled).toBe(false);
     update.resolve(CURRENT);
+    await running;
+    expect(settled).toBe(true);
     await updating;
     expect(job.running()).toBeUndefined();
     await job.stop();
