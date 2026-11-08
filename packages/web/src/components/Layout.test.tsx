@@ -11,6 +11,18 @@ const menuButton = (v: View) => v.getByRole("button", { name: "Menu" });
 const popup = (v: View) => v.queryByRole("navigation", { name: "Menu" });
 
 describe("layout", () => {
+  it("has a skip link first, which moves the focus to main", async ({ signal }) => {
+    const v = view(fakeClient(), "/inbox/routing");
+    const user = setupUser(signal);
+    await user.tab();
+    const skip = v.getByRole("link", { name: "Skip to main content" });
+    expect(skip).toHaveFocus();
+    await user.click(skip);
+    const main = v.getByRole("main");
+    expect(main).toHaveFocus();
+    expect(within(main).getByRole("heading", { level: 1, name: "Routing" })).toBeInTheDocument();
+  });
+
   it("shows the app name and the nav links in the side menu, with Inbox and Watches as titles and Chats apart", async () => {
     const v = view(fakeClient({ sightings: async () => [sighting()] }));
     const side = v.getByRole("navigation", { name: "Main" });

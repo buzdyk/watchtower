@@ -87,6 +87,28 @@ a {
 
 /* Shell */
 
+/* Hidden until it has the focus. The first Tab of a page shows it. */
+.skip-link {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: 100;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--accent-text);
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+/* The skip link moves the focus to main. Main is not a control, so it shows no ring. */
+.content:focus {
+  outline: none;
+}
+
 .shell {
   min-height: 100vh;
 }

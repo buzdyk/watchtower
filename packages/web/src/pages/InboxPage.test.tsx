@@ -1,5 +1,6 @@
 import { CLOCK_MS } from "../useLive.ts";
 import { act, waitFor, within } from "@testing-library/react";
+import { watchChanges } from "../test/a11y.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
 import { question, run, sighting, sightingHint, watch } from "../test/fixtures.ts";
@@ -1156,5 +1157,85 @@ describe("the disk hold on the questions page", () => {
     state = held({ held: false });
     await reload();
     expect(hold(v)).toBeNull();
+  });
+});
+
+describe("the new count on the inbox pages", () => {
+  const runs = [run({ id: "r1", status: "waiting", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" })];
+
+  it("announces the new count of the sightings when a poll adds one, and nothing when a poll changes nothing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let open = [sighting()];
+    const client = fakeClient({ sightings: async () => open });
+    const v = view(client, "/inbox/routing");
+    await v.findByRole("article", { name: "WT-30 New issue" });
+    const status = v.getByRole("status", { name: "New sightings" });
+    // The first load announces nothing.
+    expect(status).toBeEmptyDOMElement();
+
+    open = [sighting({ id: "si2", issue: "WT-31", issueTitle: "Other issue" }), sighting()];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent("2 open sightings, 1 new."));
+
+    const changed = watchChanges(status);
+    const loads = client.sightings.list.mock.calls.length;
+    await reload();
+    await waitFor(() => expect(client.sightings.list.mock.calls.length).toBeGreaterThan(loads));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(changed()).toBe(0);
+  });
+
+  it("announces nothing when a poll takes a sighting out", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let open = [sighting(), sighting({ id: "si2", issue: "WT-31", issueTitle: "Other issue" })];
+    const v = view(fakeClient({ sightings: async () => open }), "/inbox/routing");
+    await v.findByRole("article", { name: "WT-30 New issue" });
+    const changed = watchChanges(v.getByRole("status", { name: "New sightings" }));
+
+    open = [sighting()];
+    await reload();
+    await waitFor(() => expect(v.queryByRole("article", { name: /WT-31/ })).not.toBeInTheDocument());
+    expect(changed()).toBe(0);
+  });
+
+  it("announces the new count of the questions when a poll adds one, and nothing when a poll changes nothing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let open = [question()];
+    const client = fakeClient({ runs: async () => runs, open: async () => open });
+    const v = view(client, "/inbox/questions");
+    await v.findByRole("article", { name: "Which store holds agent messages?" });
+    const status = v.getByRole("status", { name: "New questions" });
+    expect(status).toBeEmptyDOMElement();
+
+    open = [question(), question({ id: "q2", question: "Which port?", createdAt: "2026-10-20T10:30:00.000Z" })];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent("2 open questions, 1 new."));
+
+    const changed = watchChanges(status);
+    const loads = client.questions.list.mock.calls.length;
+    await reload();
+    await waitFor(() => expect(client.questions.list.mock.calls.length).toBeGreaterThan(loads));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(changed()).toBe(0);
+  });
+
+  it("announces a new question again when the count is the same as in the last announcement", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let open = [question()];
+    const v = view(fakeClient({ runs: async () => runs, open: async () => open }), "/inbox/questions");
+    await v.findByRole("article", { name: "Which store holds agent messages?" });
+    const status = v.getByRole("status", { name: "New questions" });
+
+    open = [question(), question({ id: "q2", question: "Which port?" })];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent("2 open questions, 1 new."));
+    const before = status.firstElementChild;
+
+    // q2 goes and q3 comes: the text is the same, but the node is new, so a screen reader reads it.
+    open = [question(), question({ id: "q3", question: "Which shell?" })];
+    await reload();
+    await v.findByRole("article", { name: "Which shell?" });
+    expect(status).toHaveTextContent("2 open questions, 1 new.");
+    expect(status.firstElementChild).not.toBe(before);
   });
 });

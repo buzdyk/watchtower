@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
 import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, search, watch } from "../test/fixtures.ts";
+import { watchChanges } from "../test/a11y.ts";
 import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
@@ -1005,6 +1006,46 @@ describe("agent messages of the watch", () => {
     expect(body(v, name)).not.toBeVisible();
     expect(within(article(v, name)).getByText("Grill: State")).toBeVisible();
     expect(localStorage.getItem(key)).toBe("min");
+  });
+});
+
+describe("the announcement of new messages", () => {
+  it("announces a new agent message of a poll once, and nothing when a poll changes nothing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let messages = [message()];
+    const { client, v } = chat(async () => [], { messages: async () => messages });
+    await v.findByRole("article", { name: "Agent message" });
+    // The log does not announce by itself: ChatNews says each message once.
+    expect(v.getByRole("log", { name: "Messages" })).toHaveAttribute("aria-live", "off");
+    const status = v.getByRole("status", { name: "New messages" });
+    // The first load announces nothing.
+    expect(status).toBeEmptyDOMElement();
+
+    messages = [message({ id: "m2", text: "## Done\n\nThe tests pass.", createdAt: "2026-10-20T10:05:00.000Z" }), ...messages];
+    await reload();
+    await waitFor(() => expect(status).toHaveTextContent(/^Agent: Done$/));
+
+    const changed = watchChanges(status);
+    const loads = client.watches.messages.mock.calls.length;
+    await reload();
+    await waitFor(() => expect(client.watches.messages.mock.calls.length).toBeGreaterThan(loads));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(changed()).toBe(0);
+  });
+
+  it("announces a new open question, and not a message of the user", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let questions: ReturnType<typeof question>[] = [];
+    let messages = [message()];
+    const { v } = chat(async () => questions, { messages: async () => messages });
+    await v.findByRole("article", { name: "Agent message" });
+    const status = v.getByRole("status", { name: "New messages" });
+
+    messages = [message({ id: "m2", author: "user", text: "Go on.", createdAt: "2026-10-20T10:01:00.000Z" }), ...messages];
+    questions = [question({ createdAt: "2026-10-20T10:02:00.000Z" })];
+    await reload();
+    await v.findByRole("article", { name: "Which store holds agent messages?" });
+    await waitFor(() => expect(status).toHaveTextContent(/^Question: Which store holds agent messages\?$/));
   });
 });
 
