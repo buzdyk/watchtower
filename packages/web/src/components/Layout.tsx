@@ -16,7 +16,14 @@ export function Layout() {
     const target = main.current;
     if (!target) return;
     target.tabIndex = -1;
-    target.addEventListener("blur", () => target.removeAttribute("tabindex"), { once: true });
+    // Main also gets a blur when the window loses the focus. Main stays the active element then, so it keeps the
+    // tabindex, and gets the focus again when the window gets the focus.
+    const leave = () => {
+      if (document.activeElement === target) return;
+      target.removeAttribute("tabindex");
+      target.removeEventListener("blur", leave);
+    };
+    target.addEventListener("blur", leave);
     target.focus();
   };
   return (
