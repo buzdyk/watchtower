@@ -14,7 +14,9 @@ pnpm --filter @watchtower/specs verify     # the model checker (Apalache) on eac
 
 `pnpm test` and `pnpm typecheck` at the root also run them. `SAMPLES` (default 2000) and `STEPS` (default
 30) set the number and the length of the random traces of `test`. A line of `SPECS` can name its own length
-(`<file>:<main>:<step>:<steps>`), and that length replaces `STEPS`. For a deep run:
+(`<file>:<main>:<step>:<steps>`), and in `test` that length replaces `STEPS`. `verify` checks each spec to the
+depth `STEPS` and ignores the length of the line (`check-steps.test.sh`, which `test` also runs, checks it).
+For a deep run:
 
 ```sh
 SAMPLES=50000 STEPS=60 pnpm --filter @watchtower/specs test
