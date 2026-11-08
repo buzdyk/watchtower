@@ -13,7 +13,6 @@ import {
   LEASE_TTL_MS,
   type Client,
   DEV_STATUSES,
-  type DiskSpace,
   type EpicMember,
   type InProgressWatch,
   isClosed,
@@ -23,7 +22,6 @@ import {
   type Reply,
   type ReplyRound,
   type ReplyRoundStatus,
-  type ReportDisk,
   type Run,
   type ScopingDraft,
   RunKind,
@@ -43,10 +41,13 @@ import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { abortable, sleep } from "./abort.ts";
 import { createLease, LEASE_LAPSED, LEASE_RENEW_MS, LEASE_TIMEOUT_MS } from "./lease.ts";
 import { answerComment } from "./activity.ts";
-import { type CheckoutPort, type CheckoutUpdate, failure, toReport } from "./checkout.ts";
+import type { CheckoutPort } from "./checkout.ts";
+import { createCheckoutJob } from "./checkout-job.ts";
 import { type AutoMerge, DEFAULT_CONFIG, type DevAfterScoping, type HandoffAfterDev, type MergeMain } from "./config.ts";
 import { contractReader } from "./contract-check.ts";
-import { DOCKER_DISK, type DiskPort, formatGib, lowDisks, PRUNE_COOLDOWN_MS } from "./disk.ts";
+import type { DiskPort } from "./disk.ts";
+import { createDiskJob } from "./disk-job.ts";
+import { createFetchQueue } from "./fetch-queue.ts";
 import type { ChangeStream } from "./events.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort, OpenPr, PrState } from "./github.ts";
@@ -56,7 +57,6 @@ import type { JevPort } from "./jev.ts";
 import { HAND_BACK, SAVE_ISSUE_DOCUMENT } from "./issue-tools.ts";
 import { LinearLastingError, type LinearPort } from "./linear.ts";
 import { createLinearMcp, linearProxy } from "./linear-mcp.ts";
-import type { ExecResult } from "./ops.ts";
 import { changedIssues, changedSection, epicMember, PublishError, publishDraft, publishedIssues, readEpic } from "./publish.ts";
 import {
   answerPrompt,
@@ -82,12 +82,13 @@ import { createProcessPort, type KillResult, type ProcessPort } from "./processe
 import { ACTIVE, branchFilesOf, createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
 import { prRepo, recordsChecks, type RunnerRepos } from "./repos.ts";
-import { createSync } from "./sync.ts";
+import { createSyncJob } from "./sync-job.ts";
 import { activityLog } from "./tool-activity.ts";
 import { createWebSearch, type WebSearch } from "./search.ts";
 import { ASK_QUESTION, createToolset, type Toolset } from "./tools.ts";
 import type { StackReportPort } from "./stack-report.ts";
 import type { StackSweepPort } from "./stacks.ts";
+import { createStacksJob } from "./stacks-job.ts";
 import { periodic } from "./periodic.ts";
 import { inWorktrees, type WorktreePort } from "./worktree.ts";
 
@@ -285,9 +286,6 @@ const MAX_BASE_LEVELS = 5;
 // The longest time that the end of a turn waits for the activity posts. An API that does not answer does
 // not hold the status of the run.
 export const ACTIVITY_FLUSH_MS = 30_000;
-// The reason of a check while a turn runs in the primary checkout. A skip gives it after the blocker of
-// an update, or alone when no blocker stops an update.
-const TURN_IN_CHECKOUT = "a turn runs in the checkout";
 
 // The topics of the store that can give the runner work: a queued run, or a pending wakeup.
 export const WAKE_TOPICS: ReadonlySet<string> = new Set(["runs", "wakeups"]);
@@ -349,8 +347,6 @@ function unsent(round: ReplyRound): boolean {
   const live = round.replies.filter((r) => !r.dropped);
   return live.length === 0 || live.some((r) => r.postedAt === null);
 }
-// The lines at the end of the output of make prune that the log keeps.
-const PRUNE_LOG_LINES = 10;
 // A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list is a second guard on the tools list.
 const CHAT_TOOLS = BASE_TOOLS;
 // A chat reads the web only through search_web (ADR 0030).
@@ -469,7 +465,7 @@ export function createRunner({
   const controllers = new Set<AbortController>();
   // True after stop(). A resume turn that begins later is aborted at once: stop() came during an await of its
   // resume. The background jobs stop on their own stop(). The work of the background jobs that is not a Job (the
-  // ports, the checkout skip and check, the loops in a job) reads it.
+  // ports, the loops in a job) reads it.
   let runnerStopped = false;
   // The runner lease. At its abort deadline the runner aborts each turn in progress, as stop() does.
   const leasing = createLease({
@@ -580,62 +576,11 @@ export function createRunner({
   const unreadableLogged = new Set<string | null>();
   // One connection to the Linear MCP server for all the agents.
   const linearRemote = linearToken ? linearMcp(linearToken) : undefined;
-  const issueSync = createSync({ client, linear });
-  // The sync of the Linear issues. stop() aborts it, so that the sync does not wait for Linear. A run gives false
-  // when the sync failed or the runner stopped, else true. It logs its own error.
-  const sync = periodic({
-    name: "sync",
-    every: syncMs,
-    run: (signal) =>
-      issueSync.sync(signal).then(
-        () => true,
-        (err) => {
-          if (!signal.aborted) log(`sync: ${err}`);
-          return false;
-        },
-      ),
-    log,
-  });
-  // A forced sync came during a sync in flight: one more sync starts after it, and this promise ends after that sync.
-  let resync: Promise<boolean> | undefined;
   const hints = jev
     ? createHints({ client, jev, branchFiles: branchFilesOf(createBranchFiles({ base: `origin/${prBase}`, log }), order, prBase), log })
     : undefined;
-  // Asks Jev about the open sightings and the unfiled extractions in the background, as the sync does.
-  const hinting = hints && periodic({ name: "hints", every: hintMs, run: (signal) => hints.hint(signal), log });
-  // The runs with a turn in the primary checkout. The checkout updates only when it has no such turn,
-  // so that no agent reads files that change under it.
-  const inRoot = new Set<string>();
-  // The update of the checkout. updateCheckout keeps the wait of checkoutMs, because a check of the checkout also restarts that wait.
-  const updating = periodic({ name: "checkout", every: 0, run: (signal) => runCheckoutUpdate(signal), now, log });
-  // A check of the checkout during a turn there: a fetch and a count, with no fast-forward. No turn waits for it.
-  let checking: Promise<void> | undefined;
-  // The fetch and the count of a skip that the local blockers gave, after the update returned. No run waits for it.
-  let skipping: Promise<void> | undefined;
-  let lastCheckoutAt = -Infinity;
-  // Sweeps the stacks in the background, at most once each stackSweepMs.
-  const stackSweeping = stacks && periodic({ name: "stacks", every: stackSweepMs, run: () => stacks.sweep(), now, log });
-  // Reports the stacks in the background, at most once each stackReportMs. A stop aborts the pass.
-  const stackReporting =
-    stacksReport && periodic({ name: "stacks report", every: stackReportMs, run: (signal) => stacksReport.report(signal), now, log });
-  // The last result that the runner logged. A skip with the same reason logs once, not on each tick.
-  let lastCheckoutLog = "";
-  // The reports of the updates to the API. A turn in the checkout does not wait for them.
-  let reporting: Promise<void> | undefined;
-  // A check of the disks. Calls that come while it runs share it. A run gives true when a disk holds the runs.
-  const diskChecking = disk && periodic({ name: "disk", every: 0, run: (signal) => checkDisk(disk, signal), now, log });
-  let lastDiskReportAt = -Infinity;
-  // The low disks and the read errors of the last report. A change logs once and reports at once.
-  let lastDiskState = "";
-  let lastDiskHeld = false;
-  let diskReporting: Promise<void> | undefined;
-  // The error of the last report that failed. A failed report sends again on each check, so the same error
-  // logs once.
-  let lastDiskReportError = "";
-  // The make prune that runs on a low docker disk, with the check after it. stop() does not wait for it. The
-  // cooldown starts at the end of a prune, so startPrune keeps it.
-  const pruning = disk?.prune && periodic({ name: "disk", every: 0, run: (signal) => runPrune(disk, signal), now, log });
-  let lastPruneEndedAt = -Infinity;
+  // The sync of the Linear issues with its resync, and the Jev hints.
+  const syncing = createSyncJob({ client, linear, syncMs, hints, hintMs, log });
   // Checks for open PRs that are behind origin/<prBase> in the background, at most once each mergeMs, and queues a
   // merge run as mergeMain says.
   const queueing = periodic({ name: "merge check", every: mergeMs, run: () => checkMerges(), now, log });
@@ -697,15 +642,15 @@ export function createRunner({
     publishCheck && periodic({ name: "publish", every: mergeMs, run: () => publishCheck.check(), now, log });
   // The last error line of the filing of each leftover extraction. The same line logs once.
   const fileLines = new Map<string, string>();
-  // The fetches and pushes of the runner and the updates and checks of the checkout run one at a time, in one
-  // queue: the worktrees share the refs of the repo, and two of them at a time can fail on a ref lock.
-  let fetching: Promise<unknown> = Promise.resolve();
-  // The github of the issue tools: a push writes refs/remotes/origin/<branch>, so it waits in the queue too.
-  const queuedGithub: GitHubPort = {
-    ...github,
-    push: (input) => inFetchQueue(() => github.push(input)),
-    pushHead: (input) => inFetchQueue(() => github.pushHead(input)),
-  };
+  // The fetches and pushes of the runner and the updates and checks of the checkout, one at a time.
+  const fetchQueue = createFetchQueue(github);
+  const { inFetchQueue, fetchOrigin, queuedGithub } = fetchQueue;
+  // The update of the primary checkout, its skip, its check during a turn there and its report.
+  const checkoutJob = createCheckoutJob({ client, port: checkout, root: worktrees.root, checkoutMs, queue: fetchQueue, env, now, log });
+  // The check of the disks, its report, the hold of the runs and the prune.
+  const diskJob = disk && createDiskJob({ client, port: disk, diskReportMs, now, log });
+  // The sweep and the report of the stacks.
+  const stacksJob = createStacksJob({ stacks, stackSweepMs, stacksReport, stackReportMs, now, log });
 
   // Starts the agent of a claimed run. When the agent gets its Agent SDK session, the API makes a
   // chat-reply wakeup for each message that the user sent while the run started, and a poll gives it
@@ -2029,7 +1974,7 @@ export function createRunner({
     let replied = false;
     // A turn in the primary checkout waits for an update that runs, and no update starts during the turn.
     const inCheckout = cwd === worktrees.root;
-    if (inCheckout) inRoot.add(r.id);
+    if (inCheckout) checkoutJob.enter(r.id);
     // True when stop() aborted the query.
     let stopped = false;
     // The last rate_limit_event of the query when it rejected a request, and whether the last assistant message
@@ -2044,7 +1989,8 @@ export function createRunner({
     // A stop before it is a stop before the turn started.
     let started = false;
     try {
-      if (inCheckout && updating.active) await updating.kick();
+      const update = inCheckout ? checkoutJob.running() : undefined;
+      if (update) await update;
       if (pr && "error" in pr) {
         if (abortController.signal.aborted) throw new Error(STOPPED);
         // The agent does not start. The ack ends the wakeup, so the run does not resume again.
@@ -2220,7 +2166,7 @@ export function createRunner({
       stopBeats();
       controllers.delete(abortController);
       userStop?.removeEventListener("abort", stopTurn);
-      inRoot.delete(r.id);
+      checkoutJob.leave(r.id);
     }
     // The last activity of the turn is in the store before the run gets its status, or the wait ends after
     // ACTIVITY_FLUSH_MS.
@@ -2836,231 +2782,17 @@ export function createRunner({
     log(`${where}: ${unreadableLine(err, runId)}. The runner skips the run: a newer runner can read it.`);
   }
 
-  // Starts a sync of the Linear issues in the background, so that a slow or failed Linear call does not stop the
-  // wakeups and the runs. At most one sync at a time. force skips the wait of syncMs, for a change in Linear that the
-  // store must get at once. A forced call during a sync in flight starts one more sync after it, as the sync in
-  // flight can have read Linear before the change. The promise of a forced call ends after a sync that started after
-  // the call. It gives false when that sync failed or the runner stopped, else true.
   function syncIssues(force = false): Promise<boolean> {
-    if (runnerStopped) return Promise.resolve(false);
-    if (sync.active && force) {
-      resync ??= sync.kick().then(() => {
-        resync = undefined;
-        return syncIssues(true);
-      });
-      return resync;
-    }
-    // undefined: the wait of syncMs skipped the sync.
-    return sync.kick({ force }).then((ok) => ok ?? true);
+    return syncing.syncIssues(force);
   }
 
-  // Fast-forwards the primary checkout in the background, at most once each checkoutMs. force skips the wait,
-  // for a run that starts there. At most one update at a time, and none during a turn there: then the runner
-  // only checks the checkout. A failed update leaves the checkout as it is. The update reads the local blockers
-  // first, out of the queue of the fetches. A blocker returns the update at once, and skipCheckout fetches,
-  // counts and reports in the queue. A failed read is a blocker, and its error is the reason of the skip.
   function updateCheckout(force = false): Promise<void> {
-    if (!checkout || runnerStopped) return Promise.resolve();
-    if (updating.active) return updating.kick().then(() => {});
-    // A skip in the background reads the checkout that it found blocked. A new update waits for the next call.
-    if (skipping) return Promise.resolve();
-    // A last update in the future means that the clock stepped back. The wait then has passed.
-    const since = now() - lastCheckoutAt;
-    if (!force && since >= 0 && since < checkoutMs) return Promise.resolve();
-    if (inRoot.size) {
-      checkCheckout(checkout);
-      return Promise.resolve();
-    }
-    lastCheckoutAt = now();
-    return updating.kick().then(() => {});
+    return checkoutJob.updateCheckout(force);
   }
 
-  // The fast-forward of the checkout. stop() aborts the signal.
-  function runCheckoutUpdate(signal: AbortSignal): Promise<void> {
-    const port = checkout!;
-    return port
-      .blocked()
-      // A read that fails, such as a docker compose ls that times out, is a blocker. A full update would
-      // read the stacks again and wait for the same timeout. The skip gives no current for this blocker.
-      .then(
-        (blocked) => (blocked === null ? null : { reason: blocked, failed: false }),
-        (err: unknown) => ({ reason: failure(err), failed: true }),
-      )
-      .then((blocked) => {
-        // stop() can come while the update reads the blockers, or waits for a fetch. The update does not start then.
-        if (signal.aborted) return;
-        if (blocked !== null) return skipCheckout(port, blocked.reason, blocked.failed);
-        const next = fetching
-          .then(() => (signal.aborted ? undefined : port.update()))
-          .then((result) => result && settleCheckout(port.base, result));
-        fetching = next.catch(() => {});
-        return next;
-      })
-      .catch((err) => log(`checkout: ${err}`));
-  }
-
-  // The fetch and the count of a skip that blocked() gave. It waits in the queue of the fetches, and no
-  // caller waits for it. It fast-forwards nothing. failed says that blocked() threw.
-  function skipCheckout(port: CheckoutPort, blocked: string, failed: boolean): void {
-    skipping = fetching
-      .then(() => (runnerStopped ? undefined : port.skip(blocked, failed)))
-      .then((result) => result && settleCheckout(port.base, result))
-      .catch((err) => log(`checkout: ${err}`))
-      .finally(() => (skipping = undefined));
-    fetching = skipping;
-  }
-
-  // During a turn in the checkout, the runner fetches and counts, and reports the state, so that the web
-  // app does not say that the runner stopped its reports. A checkout at origin/<base> is current, else the
-  // report is a skip. The fetch moves only refs. The caller does not wait.
-  function checkCheckout(port: CheckoutPort): void {
-    if (checking) return;
-    lastCheckoutAt = now();
-    // The check fetches too, so it waits in the queue of the fetches.
-    checking = fetching
-      .then(() => (runnerStopped ? undefined : port.check(TURN_IN_CHECKOUT)))
-      .then((result) => result && settleCheckout(port.base, result))
-      .catch((err) => log(`checkout: ${err}`))
-      .finally(() => (checking = undefined));
-    fetching = checking;
-  }
-
-  function settleCheckout(base: string, result: CheckoutUpdate): void {
-    const line =
-      result.status === "updated"
-        ? `checkout: fast-forwarded ${worktrees.root} from ${result.from.slice(0, 7)} to ${result.to.slice(0, 7)}`
-        : result.status === "skipped"
-          ? `checkout: not updated: ${result.reason}`
-          : "";
-    if (line && line !== lastCheckoutLog) log(line);
-    lastCheckoutLog = line;
-    reportCheckout(base, result);
-  }
-
-  // The web app shows the last report, so the user sees a checkout that stays old. The reports go
-  // one after the other, so the API keeps the newest. The reason is the error text of git or docker, so
-  // it leaves the runner without the secret values, as a run error does.
-  function reportCheckout(base: string, result: CheckoutUpdate): void {
-    const report = toReport(base, result);
-    if (report.reason) report.reason = masked(report.reason, env);
-    const next: Promise<void> = (reporting ?? Promise.resolve())
-      .then(() => client.checkout.report(report))
-      .then(
-        () => undefined,
-        (err) => log(`checkout: report failed: ${err}`),
-      )
-      .finally(() => {
-        if (reporting === next) reporting = undefined;
-      });
-    reporting = next;
-  }
-
-  // True when a disk has less free space than the limit: then the runner starts no agent turn, and the
-  // wakeups stay pending until the disk has space again. A run that runs goes on. A disk that the runner
-  // cannot read holds nothing, and the web app shows its error.
-  // After stop(), a check that settles holds the claims and the resumes, and logs and reports nothing.
+  // True when a disk has less free space than the limit: the runner starts no agent turn (disk-job.ts).
   async function diskHeld(): Promise<boolean> {
-    if (!diskChecking) return false;
-    return (await diskChecking.kick({ force: true })) ?? true;
-  }
-
-  async function checkDisk(port: DiskPort, signal: AbortSignal): Promise<boolean> {
-    let disks: DiskSpace[];
-    try {
-      disks = await port.check();
-    } catch (err) {
-      if (signal.aborted) return true;
-      log(`disk: ${err}`);
-      return false;
-    }
-    if (signal.aborted) return true;
-    // An error after the read holds nothing, as a failed read does.
-    try {
-      const low = lowDisks(disks, port.minFree);
-      const held = low.length > 0;
-      const errors = disks.filter((d) => d.error !== null).map((d) => `cannot read ${d.path}: ${d.error}`);
-      // The free space changes on each check, so a line logs when the hold, the low disks or the errors change.
-      const state = JSON.stringify([low.map((d) => d.path), errors]);
-      if (state !== lastDiskState) {
-        if (held) {
-          const each = low.map((d) => `${d.path} has ${formatGib(d.free!)} free`).join(", ");
-          log(`disk: ${each}, less than ${formatGib(port.minFree)}. The runner claims no run and resumes no run until the disk has space.`);
-        } else if (lastDiskHeld) {
-          log("disk: no disk is below the limit. Runs start again.");
-        }
-        for (const e of errors) log(`disk: ${e}`);
-      }
-      lastDiskHeld = held;
-      if (state !== lastDiskState || now() - lastDiskReportAt >= diskReportMs) {
-        lastDiskState = state;
-        lastDiskReportAt = now();
-        reportDisk({ minFree: port.minFree, disks, held }, state);
-      }
-      if (low.some((d) => d.path === DOCKER_DISK)) startPrune(port);
-      return held;
-    } catch (err) {
-      log(`disk: ${err}`);
-      return false;
-    }
-  }
-
-  // On a low docker disk, runs make prune in the background, then checks the disks again. The prune frees
-  // only the docker disk, so a low / starts no prune. One prune at a time, and none for PRUNE_COOLDOWN_MS
-  // after the last one ended. The port settles the prune by its time limit, so a hung prune does not stop the
-  // prunes for good.
-  function startPrune(port: DiskPort): void {
-    if (!pruning || port.minFree <= 0 || pruning.active || now() - lastPruneEndedAt < PRUNE_COOLDOWN_MS) return;
-    void pruning.kick();
-  }
-
-  async function runPrune(port: DiskPort, signal: AbortSignal): Promise<void> {
-    log(`disk: ${DOCKER_DISK} is low, the runner runs make prune`);
-    let result: ExecResult;
-    try {
-      result = await port.prune!();
-    } catch (err) {
-      result = { exitCode: 127, output: `${err instanceof Error ? err.message : String(err)}\n` };
-    }
-    lastPruneEndedAt = now();
-    if (signal.aborted) return;
-    log(`disk: make prune exited with code ${result.exitCode}`);
-    for (const line of lastLines(result.output, PRUNE_LOG_LINES)) log(`disk: ${line}`);
-    // A check that started before the end of the prune does not see the space that it freed.
-    if (diskChecking?.active) await diskChecking.kick();
-    if (!signal.aborted) await diskHeld();
-  }
-
-  // The web app shows the last report. The reports go one after the other, so the API keeps the newest.
-  // When a report fails and no later check changed the state, the next check reports again, so that the
-  // web app does not show an old hold for diskReportMs. The state stays, so the next check logs nothing again.
-  function reportDisk(report: ReportDisk, state: string): void {
-    const next: Promise<void> = (diskReporting ?? Promise.resolve())
-      .then(() => client.disk.report(report))
-      .then(
-        () => {
-          lastDiskReportError = "";
-        },
-        (err) => {
-          const error = String(err);
-          if (error !== lastDiskReportError) log(`disk: report failed: ${error}`);
-          lastDiskReportError = error;
-          if (lastDiskState === state) lastDiskReportAt = -Infinity;
-        },
-      )
-      .finally(() => {
-        if (diskReporting === next) diskReporting = undefined;
-      });
-    diskReporting = next;
-  }
-
-  function inFetchQueue<T>(work: () => Promise<T>): Promise<T> {
-    const next = fetching.then(work);
-    fetching = next.catch(() => {});
-    return next;
-  }
-
-  function fetchOrigin(cwd: string): Promise<void> {
-    return inFetchQueue(() => github.fetch({ cwd }));
+    return diskJob ? diskJob.held() : false;
   }
 
   // A fetch that fails does not stop the turn: the agent works on the refs that it has. After stop(), the turn
@@ -3513,14 +3245,13 @@ export function createRunner({
       if (held === "held" && !signal.aborted && (changed || now() - workedAt >= pollMs)) {
         changed = false;
         void syncIssues();
-        void hinting?.kick();
+        void syncing.hint();
         void updateCheckout();
         void queueMerges();
         void checkMergedPrs();
         void checkMergeVerdicts();
         void checkPublishes();
-        void stackSweeping?.kick();
-        void stackReporting?.kick();
+        stacksJob.kick();
         await leasing.renewDuring(async () => {
           // At the signal, serve stops waiting for the poll, so a poll call that hangs does not hold the stop. The
           // poll ends in the background and starts no work. The claim does not run.
@@ -3559,16 +3290,11 @@ export function createRunner({
     runnerStopped = true;
     for (const controller of controllers) controller.abort();
     // Job.stop aborts at once, before the ports stop their commands.
-    const jobs = [sync, hinting, updating, queueing, endingMerged, checkingVerdicts, publishing, diskChecking, stackSweeping, stackReporting].map((j) => j?.stop());
-    // The port kills the prune, so stop() does not wait for it.
-    void pruning?.stop();
-    disk?.stop?.();
-    stacks?.stop();
+    const jobs = [syncing, checkoutJob, queueing, endingMerged, checkingVerdicts, publishing, diskJob, stacksJob].map((j) => j?.stop());
     // A SIGTERM runs stop() two times. The acks start at the first stop only, so that a failed ack is sent
     // and logged once.
     stopAcks ??= ackAtStop();
-    await Promise.all([idle(), ...jobs, skipping, checking, stopAcks]);
-    await Promise.all([reporting, diskReporting]);
+    await Promise.all([idle(), ...jobs, stopAcks]);
     leasing.clearDeadline();
   }
 
@@ -3721,8 +3447,3 @@ function createWaker() {
 
 // The reason that a turn ends before its agent starts. Its message is the error of the run.
 class TurnError extends Error {}
-
-// The last lines of the text that are not empty.
-function lastLines(text: string, count: number): string[] {
-  return text.split("\n").map((l) => l.trimEnd()).filter((l) => l !== "").slice(-count);
-}

@@ -1,0 +1,227 @@
+import { describe, expect, it, vi } from "vitest";
+import type { Client, DiskSpace } from "@watchtower/contract";
+import type { CheckoutPort, CheckoutUpdate } from "../src/checkout.ts";
+import { createCheckoutJob } from "../src/checkout-job.ts";
+import { createDiskJob } from "../src/disk-job.ts";
+import { createFetchQueue } from "../src/fetch-queue.ts";
+import type { GitHubPort } from "../src/github.ts";
+import type { LinearPort } from "../src/linear.ts";
+import { createStacksJob } from "../src/stacks-job.ts";
+import { createSyncJob } from "../src/sync-job.ts";
+
+// A promise and the functions that settle it.
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+const CURRENT: CheckoutUpdate = { status: "current", commit: "abc1234" };
+
+function checkoutPort(overrides: Partial<CheckoutPort> = {}): CheckoutPort {
+  return {
+    base: "main",
+    update: vi.fn(async () => CURRENT),
+    blocked: vi.fn(async () => null),
+    skip: vi.fn(async () => CURRENT),
+    check: vi.fn(async () => CURRENT),
+    ...overrides,
+  };
+}
+
+function checkoutJobOf(port: CheckoutPort, report = vi.fn(async () => {})) {
+  const github = { fetch: vi.fn(async () => {}) } as unknown as GitHubPort;
+  const client = { checkout: { report } } as unknown as Client;
+  const job = createCheckoutJob({ client, port, root: "/repo", checkoutMs: 60_000, queue: createFetchQueue(github), env: {}, now: Date.now, log: () => {} });
+  return { job, report };
+}
+
+describe("createFetchQueue", () => {
+  it("runs the work one at a time, and a failed work does not stop the next", async () => {
+    const order: string[] = [];
+    const first = deferred();
+    const github = { fetch: vi.fn(async ({ cwd }: { cwd: string }) => void order.push(`fetch ${cwd}`)) } as unknown as GitHubPort;
+    const queue = createFetchQueue(github);
+    const a = queue.inFetchQueue(async () => {
+      await first.promise;
+      order.push("a");
+      throw new Error("a failed");
+    });
+    const b = queue.fetchOrigin("/repo");
+    await Promise.resolve();
+    expect(order).toEqual([]);
+    first.resolve();
+    await expect(a).rejects.toThrow("a failed");
+    await b;
+    expect(order).toEqual(["a", "fetch /repo"]);
+  });
+
+  it("puts the pushes of the queued github in the queue", async () => {
+    const order: string[] = [];
+    const held = deferred();
+    const github = { push: vi.fn(async () => void order.push("push")), pushHead: vi.fn(async () => void order.push("pushHead")) } as unknown as GitHubPort;
+    const queue = createFetchQueue(github);
+    const blocking = queue.inFetchQueue(() => held.promise);
+    const pushes = Promise.all([queue.queuedGithub.push({} as never), queue.queuedGithub.pushHead({} as never)]);
+    await Promise.resolve();
+    expect(order).toEqual([]);
+    held.resolve();
+    await Promise.all([blocking, pushes]);
+    expect(order).toEqual(["push", "pushHead"]);
+  });
+});
+
+describe("createCheckoutJob", () => {
+  it("checks the checkout in place of an update while a turn runs there", async () => {
+    const port = checkoutPort();
+    const { job, report } = checkoutJobOf(port);
+    job.enter("run-1");
+    await job.updateCheckout(true);
+    await job.stop();
+    expect(port.update).not.toHaveBeenCalled();
+    expect(port.check).toHaveBeenCalledWith("a turn runs in the checkout");
+    expect(report).toHaveBeenCalledTimes(1);
+  });
+
+  it("updates after the turn leaves", async () => {
+    const port = checkoutPort();
+    const { job } = checkoutJobOf(port);
+    job.enter("run-1");
+    job.leave("run-1");
+    await job.updateCheckout(true);
+    expect(port.update).toHaveBeenCalledTimes(1);
+    await job.stop();
+  });
+
+  it("gives the update that runs to a turn, and none when no update runs", async () => {
+    const update = deferred<CheckoutUpdate>();
+    const port = checkoutPort({ update: vi.fn(() => update.promise) });
+    const { job } = checkoutJobOf(port);
+    expect(job.running()).toBeUndefined();
+    const updating = job.updateCheckout(true);
+    expect(job.running()).toBeDefined();
+    update.resolve(CURRENT);
+    await updating;
+    expect(job.running()).toBeUndefined();
+    await job.stop();
+  });
+
+  it("stop() waits for the skip and its report, and no update starts after it", async () => {
+    const skip = deferred<CheckoutUpdate>();
+    const report = deferred();
+    const reportFn = vi.fn(() => report.promise);
+    const port = checkoutPort({ blocked: vi.fn(async () => "a compose stack is up"), skip: vi.fn(() => skip.promise) });
+    const { job } = checkoutJobOf(port, reportFn);
+    await job.updateCheckout(true);
+    await vi.waitFor(() => expect(port.skip).toHaveBeenCalled());
+    let stopped = false;
+    const stopping = job.stop().then(() => (stopped = true));
+    skip.resolve(CURRENT);
+    await vi.waitFor(() => expect(reportFn).toHaveBeenCalled());
+    expect(stopped).toBe(false);
+    report.resolve();
+    await stopping;
+    await job.updateCheckout(true);
+    expect(port.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("createDiskJob", () => {
+  const disks = (free: number): DiskSpace[] => [{ path: "/", free, size: 100, error: null }];
+
+  it("holds the runs while a disk is low, and holds them after stop()", async () => {
+    let free = 1;
+    const port = { minFree: 10, check: vi.fn(async () => disks(free)), stop: vi.fn() };
+    const client = { disk: { report: vi.fn(async () => {}) } } as unknown as Client;
+    const job = createDiskJob({ client, port, diskReportMs: 60_000, now: Date.now, log: () => {} });
+    expect(await job.held()).toBe(true);
+    free = 50;
+    expect(await job.held()).toBe(false);
+    await job.stop();
+    expect(port.stop).toHaveBeenCalledTimes(1);
+    expect(await job.held()).toBe(true);
+  });
+
+  it("stop() waits for the report in flight", async () => {
+    const report = deferred();
+    const port = { minFree: 10, check: vi.fn(async () => disks(50)) };
+    const client = { disk: { report: vi.fn(() => report.promise) } } as unknown as Client;
+    const job = createDiskJob({ client, port, diskReportMs: 60_000, now: Date.now, log: () => {} });
+    await job.held();
+    let stopped = false;
+    const stopping = job.stop().then(() => (stopped = true));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(stopped).toBe(false);
+    report.resolve();
+    await stopping;
+  });
+});
+
+describe("createSyncJob", () => {
+  // A sync that reads the cursor through cursor(), and finds no issue and no relation in Linear.
+  function syncJobOf(cursor: () => Promise<{ at: string | null; keys: string[] }>) {
+    const client = { issues: { cursor: vi.fn(cursor), setBlockers: vi.fn(async () => {}), synced: vi.fn(async () => {}) } } as unknown as Client;
+    const linear = {
+      listIssues: vi.fn(async () => ({ issues: [], gone: [], next: null })),
+      listBlockings: vi.fn(async () => ({ blockings: [], next: null })),
+    } as unknown as LinearPort;
+    return { job: createSyncJob({ client, linear, syncMs: 60_000, hints: undefined, hintMs: 30_000, log: () => {} }), client };
+  }
+
+  it("a forced sync during a sync in flight starts one more sync after it", async () => {
+    const first = deferred<{ at: string | null; keys: string[] }>();
+    let syncs = 0;
+    const { job } = syncJobOf(() => (++syncs === 1 ? first.promise : Promise.resolve({ at: null, keys: [] })));
+    const a = job.syncIssues();
+    const b = job.syncIssues(true);
+    expect(job.syncIssues(true)).toBe(b);
+    expect(syncs).toBe(1);
+    first.resolve({ at: null, keys: [] });
+    await Promise.all([a, b]);
+    expect(syncs).toBe(2);
+    await job.stop();
+  });
+
+  it("gives false after stop()", async () => {
+    const { job } = syncJobOf(async () => ({ at: null, keys: [] }));
+    await job.stop();
+    expect(await job.syncIssues(true)).toBe(false);
+  });
+
+  it("stop() aborts the round of hints and waits for it", async () => {
+    let aborted = false;
+    const hints = {
+      hint: (signal: AbortSignal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(void (aborted = true)))),
+    };
+    const job = createSyncJob({ client: {} as Client, linear: {} as LinearPort, syncMs: 60_000, hints, hintMs: 30_000, log: () => {} });
+    void job.hint();
+    await job.stop();
+    expect(aborted).toBe(true);
+  });
+});
+
+describe("createStacksJob", () => {
+  it("kicks the sweep and the report, and stop() kills the sweep and waits for both", async () => {
+    const report = deferred();
+    const stacks = { sweep: vi.fn(async () => {}), stop: vi.fn(), slot: () => undefined };
+    const stacksReport = { report: vi.fn((signal: AbortSignal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => report.promise.then(resolve)))) };
+    const job = createStacksJob({ stacks, stackSweepMs: 60_000, stacksReport, stackReportMs: 30_000, now: Date.now, log: () => {} });
+    job.kick();
+    job.kick();
+    expect(stacks.sweep).toHaveBeenCalledTimes(1);
+    expect(stacksReport.report).toHaveBeenCalledTimes(1);
+    let stopped = false;
+    const stopping = job.stop().then(() => (stopped = true));
+    expect(stacks.stop).toHaveBeenCalledTimes(1);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(stopped).toBe(false);
+    report.resolve();
+    await stopping;
+  });
+
+  it("does nothing without the ports", async () => {
+    const job = createStacksJob({ stacks: undefined, stackSweepMs: 1, stacksReport: undefined, stackReportMs: 1, now: Date.now, log: () => {} });
+    job.kick();
+    await job.stop();
+  });
+});
