@@ -534,6 +534,20 @@ export const SearchSource = z
   })
   .strict();
 
+// The Jev score of the fetched pages for instructions to an agent (WT-683). It is a warning only: it blocks
+// nothing. Null only when the runner has no Jev. model: the model that answered, and max: the highest p of a scored
+// page. They are both null when no page got a score: each Jev call failed, or the search fetched no page. flagged:
+// the fetched URLs with a p at the threshold of the runner or over it. unscored: the fetched URLs that are not flagged
+// and have a text with no score, because its Jev call failed. So no URL is in flagged and in unscored.
+export const SearchInjection = z
+  .object({
+    model: z.string().min(1).max(100).nullable(),
+    max: z.number().min(0).max(1).nullable(),
+    flagged: z.array(z.string().max(2_000)).max(20),
+    unscored: z.array(z.string().max(2_000)).max(20),
+  })
+  .strict();
+
 const SearchFields = z.object({
   // The run that called search_web.
   runId: Id,
@@ -549,11 +563,13 @@ const SearchFields = z.object({
   fetched: z.array(z.string().min(1).max(2_000)).max(20),
   // Set only when failed. Not empty.
   error: z.string().min(1).max(500).nullable(),
+  injection: SearchInjection.nullable(),
 });
 
 // The body of POST /searches. The API finds the watch from the run. A key that is not in the schema gets 400, so
 // no text of a page goes into the store under another key.
 export const RecordSearch = SearchFields.extend({
+  injection: SearchFields.shape.injection.default(null),
   // As in CreateQuestion.
   toolCallId: z.string().min(1).optional(),
 })
@@ -561,6 +577,26 @@ export const RecordSearch = SearchFields.extend({
   .refine((s) => s.sources.every((source) => s.fetched.includes(source.url)), {
     message: "each source url is in fetched",
     path: ["sources"],
+  })
+  .refine((s) => s.injection === null || s.injection.flagged.every((url) => s.fetched.includes(url)), {
+    message: "each flagged url is in fetched",
+    path: ["injection", "flagged"],
+  })
+  .refine((s) => s.injection === null || s.injection.unscored.every((url) => s.fetched.includes(url)), {
+    message: "each unscored url is in fetched",
+    path: ["injection", "unscored"],
+  })
+  .refine((s) => s.injection === null || !s.injection.unscored.some((url) => s.injection!.flagged.includes(url)), {
+    message: "no url is flagged and unscored",
+    path: ["injection", "unscored"],
+  })
+  .refine((s) => s.injection === null || (s.injection.model === null) === (s.injection.max === null), {
+    message: "model and max are both null or both set",
+    path: ["injection", "max"],
+  })
+  .refine((s) => s.injection === null || s.injection.max !== null || s.injection.flagged.length === 0, {
+    message: "a flagged url needs a score",
+    path: ["injection", "flagged"],
   })
   .refine((s) => (s.status === "done" ? s.summary !== null : s.summary === null), {
     message: "a done search has a summary, and a failed search has none",
@@ -1991,6 +2027,7 @@ export type SearchStatus = z.infer<typeof SearchStatus>;
 export type SearchSource = z.infer<typeof SearchSource>;
 export type RecordSearch = z.input<typeof RecordSearch>;
 export type Search = z.infer<typeof Search>;
+export type SearchInjection = z.infer<typeof SearchInjection>;
 export type DropReason = z.infer<typeof DropReason>;
 export type DropChecks = z.input<typeof DropChecks>;
 export type ExtractionAction = z.infer<typeof ExtractionAction>;

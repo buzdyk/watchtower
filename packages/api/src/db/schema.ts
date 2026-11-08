@@ -46,6 +46,7 @@ import type {
   RunKind,
   RunStackService,
   RunStatus,
+  SearchInjection,
   SearchSource,
   SearchStatus,
   Severity,
@@ -646,6 +647,8 @@ export const searches = pgTable(
     queries: jsonb("queries").$type<string[]>().notNull(),
     fetched: jsonb("fetched").$type<string[]>().notNull(),
     error: text("error"),
+    // The Jev score of the fetched pages (WT-683). Null with no score.
+    injection: jsonb("injection").$type<SearchInjection>(),
     // The agent tool call that made the row.
     toolCallId: text("tool_call_id"),
     createdAt: timestamptz("created_at").notNull(),
