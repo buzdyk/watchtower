@@ -362,19 +362,22 @@ describe("fetch", () => {
     expect(text).toBe("Привет");
   });
 
-  it("reads a page whose meta tag says UTF-16 as UTF-8", async () => {
-    let text = "";
-    const page = "https://example.com/utf16";
+  it("reads a page whose meta tag gives a label of UTF-16 as UTF-8", async () => {
+    const labels = ["utf-16", "utf-16le", "UTF-16BE", "unicode", "ucs-2", "csunicode", "iso-10646-ucs-2", "unicodefeff", "unicodefffe"];
+    const texts: string[] = [];
+    const pages = labels.map((label) => `https://example.com/utf16-${label}`);
     const { search } = harness(
       steps(async ({ search: web, call }) => {
-        await web("q", [page]);
-        text = JSON.parse((await call("fetch", { url: page })).text).text;
+        await web("q", pages);
+        for (const page of pages) texts.push(JSON.parse((await call("fetch", { url: page })).text).text);
       }),
       {},
-      { [page]: () => ({ status: 200, location: null, contentType: "text/html", body: chunks('<meta charset="utf-16"><p>Plain café</p>') }) },
+      Object.fromEntries(
+        labels.map((label, i) => [pages[i]!, () => ({ status: 200, location: null, contentType: "text/html", body: chunks(`<meta charset="${label}"><p>Plain café</p>`) })]),
+      ),
     );
     await search.ask(RUN1, QUESTION);
-    expect(text).toBe("Plain café");
+    expect(texts).toEqual(labels.map(() => "Plain café"));
   });
 
   it("refuses a host that resolves to a blocked address in the socket lookup of the GET", async () => {
