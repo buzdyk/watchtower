@@ -206,7 +206,7 @@ describe("the new count on the asks page", () => {
     vi.useRealTimers();
   });
 
-  it("announces the new count of the open asks when a poll adds one, and nothing when a poll changes nothing", async () => {
+  it("announces the new count of the open asks when a poll adds one, and nothing when a poll adds a closed ask or changes nothing", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let all = [ask()];
     const client = fakeClient({ allAsks: async () => all });
@@ -214,6 +214,16 @@ describe("the new count on the asks page", () => {
     await within(page(v)).findByRole("article", { name: "Merge PR #12" });
     const status = within(page(v)).getByRole("status", { name: "New asks" });
     // The first load announces nothing.
+    expect(status).toBeEmptyDOMElement();
+
+    // The page loads only the open asks, so a poll that gets a closed ask from the api changes no count.
+    all = [ask({ id: "k3", title: "Closed", status: "done", closedAt: closed, createdAt: "2026-10-20T11:00:00.000Z" }), ask()];
+    const before = client.asks.list.mock.calls.length;
+    await reload();
+    await waitFor(() => expect(client.asks.list.mock.calls.length).toBeGreaterThan(before));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(client.asks.list).toHaveBeenLastCalledWith({ status: "open" });
+    expect(within(page(v)).queryByRole("article", { name: "Closed" })).not.toBeInTheDocument();
     expect(status).toBeEmptyDOMElement();
 
     all = [ask({ id: "k2", title: "Set the token", createdAt: "2026-10-20T11:00:00.000Z" }), ask()];
