@@ -5,7 +5,7 @@ import { Link } from "react-router";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { issueUrl } from "./IssueLink.tsx";
-import { scrollBox } from "./scrollBox.ts";
+import { useScrollBox } from "./scrollBox.ts";
 
 const schemes = new Set(["http:", "https:", "mailto:"]);
 // The URL of a Linear issue of the workspace, without the key.
@@ -43,11 +43,18 @@ function MessageLink({ href, children }: ComponentProps<"a">) {
 
 // A wide table scrolls in its own box, so the page does not scroll to the side.
 function MessageTable({ children }: ComponentProps<"table">) {
+  const box = useScrollBox<HTMLDivElement>("Table");
   return (
-    <div className="markdown-table" {...scrollBox("Table")}>
+    <div className="markdown-table" {...box}>
       <table>{children}</table>
     </div>
   );
+}
+
+// A code block scrolls to the side.
+function CodeBlock({ children }: ComponentProps<"pre">) {
+  const box = useScrollBox<HTMLPreElement>("Code");
+  return <pre {...box}>{children}</pre>;
 }
 
 const components: Components = {
@@ -58,8 +65,7 @@ const components: Components = {
     <MessageLink href={typeof src === "string" ? src : undefined}>{alt || src || "image"}</MessageLink>
   ),
   table: ({ children }) => <MessageTable>{children}</MessageTable>,
-  // A code block scrolls to the side.
-  pre: ({ children }) => <pre {...scrollBox("Code")}>{children}</pre>,
+  pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
 };
 
 type Node = {

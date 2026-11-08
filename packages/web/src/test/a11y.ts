@@ -45,3 +45,44 @@ export function watchAdditions(element: Node): () => number {
     return records.filter((r) => r.type === "characterData" || r.addedNodes.length > 0).length;
   };
 }
+
+// The layout of the boxes that scroll, for useScrollBox. jsdom has no layout and no ResizeObserver, so each
+// box gets the scrollWidth and the clientWidth that the test sets, and resize() calls each ResizeObserver.
+// Call restore() at the end of the test.
+export function mockOverflow(widths: { scrollWidth: number; clientWidth: number }) {
+  const proto = HTMLElement.prototype;
+  const scrollWidth = Object.getOwnPropertyDescriptor(proto, "scrollWidth");
+  const clientWidth = Object.getOwnPropertyDescriptor(proto, "clientWidth");
+  const resizeObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+  const callbacks = new Set<() => void>();
+  Object.defineProperty(proto, "scrollWidth", { configurable: true, get: () => widths.scrollWidth });
+  Object.defineProperty(proto, "clientWidth", { configurable: true, get: () => widths.clientWidth });
+  class FakeResizeObserver {
+    #callback: () => void;
+    constructor(callback: () => void) {
+      this.#callback = callback;
+    }
+    observe() {
+      callbacks.add(this.#callback);
+    }
+    unobserve() {}
+    disconnect() {
+      callbacks.delete(this.#callback);
+    }
+  }
+  Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, writable: true, value: FakeResizeObserver });
+  return {
+    resize(next: { scrollWidth: number; clientWidth: number }) {
+      Object.assign(widths, next);
+      callbacks.forEach((callback) => callback());
+    },
+    restore() {
+      for (const [name, descriptor] of [["scrollWidth", scrollWidth], ["clientWidth", clientWidth]] as const) {
+        if (descriptor) Object.defineProperty(proto, name, descriptor);
+        else delete (proto as unknown as Record<string, unknown>)[name];
+      }
+      if (resizeObserver) Object.defineProperty(globalThis, "ResizeObserver", resizeObserver);
+      else delete (globalThis as Record<string, unknown>).ResizeObserver;
+    },
+  };
+}

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
 import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, search, watch } from "../test/fixtures.ts";
-import { headingFaults, watchAdditions, watchChanges } from "../test/a11y.ts";
+import { headingFaults, mockOverflow, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 
@@ -1799,11 +1799,12 @@ describe("watch activity", () => {
   });
 
   // The table can be wider than a phone screen. Its box scrolls, so a keyboard user must be able to focus it.
+  // The table has the name "Activity", so the region has a different name: a screen reader reads each name one time.
   it("puts the box of the activity table in the tab order as a named region", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient({ getWatch: async () => withRuns(started), activity: async () => [activity()] }), "/watches/w1");
     await user.click(await v.findByRole("tab", { name: "Activity" }));
-    const box = await v.findByRole("region", { name: "Activity table" });
+    const box = await v.findByRole("region", { name: "Scroll box" });
     expect(box).toHaveAttribute("tabindex", "0");
     expect(within(box).getByRole("table", { name: "Activity" })).toBeInTheDocument();
   });
@@ -2316,9 +2317,44 @@ describe("watch draft", () => {
     const created = within(panel).getByRole("article", { name: "Retry the sync" });
     expect(within(created).queryByRole("figure")).toBeNull();
     expect(within(created).getByText(/## What\s+Retry\./)).toBeVisible();
-    // A long line scrolls to the side, so a keyboard user can focus the box of the diff and of the markdown.
-    expect(within(diff).getByRole("group", { name: "Changes" })).toHaveAttribute("tabindex", "0");
-    expect(within(created).getByRole("group", { name: "Markdown" })).toHaveAttribute("tabindex", "0");
+    // jsdom has no layout, so no box is wider than its content, and no box is a tab stop.
+    expect(within(diff).queryByRole("group")).toBeNull();
+    expect(within(created).queryByRole("group")).toBeNull();
+    expect(panel.querySelectorAll("pre.spec[tabindex]")).toHaveLength(0);
+  });
+
+  // .spec wraps its lines, so only a long word, for example a URL, makes a box scroll to the side.
+  // A keyboard user can then focus the box of the diff and of the markdown, and scroll it.
+  it("puts the box of the diff and of the markdown in the tab order only while the content is wider than the box", async ({ signal }) => {
+    const layout = mockOverflow({ scrollWidth: 300, clientWidth: 300 });
+    try {
+      const user = setupUser(signal);
+      const { v } = drafted({ getDraft: async () => epic });
+      await user.click(await v.findByRole("tab", { name: "Draft" }));
+      const panel = v.getByRole("tabpanel", { name: "Draft" });
+      const diff = within(await within(panel).findByRole("region", { name: "Parent" })).getByRole("figure", { name: "Changes in the last turn" });
+      const created = within(panel).getByRole("article", { name: "Retry the sync" });
+      const boxes = [diff.querySelector("pre.spec")!, created.querySelector("pre.spec")!];
+      for (const box of boxes) {
+        expect(box).not.toHaveAttribute("tabindex");
+        expect(box).not.toHaveAttribute("role");
+        expect(box).not.toHaveAttribute("aria-label");
+      }
+
+      act(() => layout.resize({ scrollWidth: 600, clientWidth: 300 }));
+      expect(within(diff).getByRole("group", { name: "Changes" })).toBe(boxes[0]);
+      expect(within(created).getByRole("group", { name: "Markdown" })).toBe(boxes[1]);
+      for (const box of boxes) expect(box).toHaveAttribute("tabindex", "0");
+
+      act(() => layout.resize({ scrollWidth: 300, clientWidth: 300 }));
+      for (const box of boxes) {
+        expect(box).not.toHaveAttribute("tabindex");
+        expect(box).not.toHaveAttribute("role");
+        expect(box).not.toHaveAttribute("aria-label");
+      }
+    } finally {
+      layout.restore();
+    }
   });
 
   it("shows no diff when only a newline at the end changed", async ({ signal }) => {

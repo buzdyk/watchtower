@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
+import { mockOverflow } from "../test/a11y.ts";
 import { Markdown } from "./Markdown.tsx";
 
 // The test counts the times that the message is parsed. The renderer stays the real one.
@@ -241,8 +242,8 @@ describe("Markdown", () => {
     expect(box).not.toHaveTextContent("|");
     expect(rule(".markdown-table")).toMatch(/overflow-x:\s*auto/);
     expect(rule(".markdown-table")).toMatch(/max-width:\s*100%/);
-    // A keyboard user can focus the box and scroll it. A message can have more than one table, so the box is a group.
-    expect(screen.getByRole("group", { name: "Table" })).toHaveAttribute("tabindex", "0");
+    // jsdom has no layout, so the table is not wider than its box, and the box is not a tab stop.
+    expect(box.querySelector(".markdown-table")).not.toHaveAttribute("tabindex");
     // The items of the messages do not grow to the width of the table.
     expect(css).toMatch(/\.chat > li,\s*\.subagent-messages > li\s*\{[^}]*min-width:\s*0/);
     // Above 768px the page is a grid of the sidebar and the content. The content does not grow to the width of the table.
@@ -255,9 +256,63 @@ describe("Markdown", () => {
     expect(box.querySelector("pre > code")!.textContent).toBe("if x:\n    go()\n");
     expect(rule(".message-markdown pre")).toMatch(/white-space:\s*pre;/);
     expect(rule(".message-markdown pre")).toMatch(/overflow-x:\s*auto/);
-    // A keyboard user can focus the code block and scroll it.
-    expect(screen.getByRole("group", { name: "Code" })).toBe(box.querySelector("pre"));
-    expect(box.querySelector("pre")).toHaveAttribute("tabindex", "0");
+  });
+
+  // A keyboard user can focus a box that scrolls and scroll it with the arrow keys. A box that does not scroll
+  // is not a tab stop and has no name. A message can have more than one table or code block, so the box is a group.
+  it.each([
+    { name: "Table", text: "| Case | Result |\n| -- | -- |\n| A | B |", selector: ".markdown-table" },
+    { name: "Code", text: "```\nif x:\n    go()\n```", selector: "pre" },
+  ])("puts the box of a $name in the tab order only while its content is wider than the box", ({ name, text, selector }) => {
+    const layout = mockOverflow({ scrollWidth: 300, clientWidth: 300 });
+    try {
+      const box = show(text).querySelector(selector)!;
+      expect(box).not.toHaveAttribute("tabindex");
+      expect(box).not.toHaveAttribute("role");
+      expect(box).not.toHaveAttribute("aria-label");
+
+      act(() => layout.resize({ scrollWidth: 600, clientWidth: 300 }));
+      expect(screen.getByRole("group", { name })).toBe(box);
+      expect(box).toHaveAttribute("tabindex", "0");
+
+      act(() => layout.resize({ scrollWidth: 300, clientWidth: 300 }));
+      expect(box).not.toHaveAttribute("tabindex");
+      expect(box).not.toHaveAttribute("role");
+      expect(box).not.toHaveAttribute("aria-label");
+    } finally {
+      layout.restore();
+    }
+  });
+
+  it("checks the width of the box again when the text changes", () => {
+    const widths = { scrollWidth: 300, clientWidth: 300 };
+    const layout = mockOverflow(widths);
+    try {
+      const page = (text: string) => (
+        <MemoryRouter>
+          <Markdown text={text} />
+        </MemoryRouter>
+      );
+      const { container, rerender } = render(page("```\nshort\n```"));
+      expect(container.querySelector("pre")).not.toHaveAttribute("tabindex");
+      // A new text gives no resize to the observer of the box, for example when the box has a fixed width.
+      widths.scrollWidth = 600;
+      rerender(page("```\na very long line\n```"));
+      expect(container.querySelector("pre")).toHaveAttribute("tabindex", "0");
+    } finally {
+      layout.restore();
+    }
+  });
+
+  it("puts a box in the tab order when its content is wider than the box at the first render", () => {
+    const layout = mockOverflow({ scrollWidth: 600, clientWidth: 300 });
+    try {
+      const box = show("```\nif x:\n    go()\n```");
+      expect(screen.getByRole("group", { name: "Code" })).toBe(box.querySelector("pre"));
+      expect(box.querySelector("pre")).toHaveAttribute("tabindex", "0");
+    } finally {
+      layout.restore();
+    }
   });
 
   it("shows a heading below the card title, with no gap in the levels, and smaller than the card title, and bold and italic", () => {

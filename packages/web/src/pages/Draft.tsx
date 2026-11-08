@@ -8,7 +8,7 @@ import {
   type ScopingDraft,
 } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
-import { scrollBox } from "../components/scrollBox.ts";
+import { useScrollBox } from "../components/scrollBox.ts";
 import { lineDiff } from "../diff.ts";
 import { formatDate } from "../time.ts";
 
@@ -253,13 +253,16 @@ function DocCard({ doc }: { doc: DraftDoc }) {
 function Spec({ doc }: { doc: DraftDoc }) {
   const id = useId();
   const diff = doc.previous === null ? [] : lineDiff(doc.previous, doc.markdown);
-  if (diff.every((line) => line.kind === "same")) {
-    return <pre className="spec" {...scrollBox("Markdown")}>{doc.markdown}</pre>;
+  const same = diff.every((line) => line.kind === "same");
+  // .spec wraps its lines, so only a long word, for example a URL, makes the box scroll to the side.
+  const box = useScrollBox<HTMLPreElement>(same ? "Markdown" : "Changes");
+  if (same) {
+    return <pre className="spec" {...box}>{doc.markdown}</pre>;
   }
   return (
     <figure className="diff-figure" aria-labelledby={`${id}-caption`}>
       <figcaption id={`${id}-caption`} className="diff-caption">Changes in the last turn</figcaption>
-      <pre className="spec diff" {...scrollBox("Changes")}>
+      <pre className="spec diff" {...box}>
         {diff.map((line, i) =>
           line.kind === "add" ? (
             <ins key={i}>{`+ ${line.text}`}</ins>

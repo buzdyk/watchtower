@@ -28,7 +28,9 @@ export function ActivityList({ activity, runs }: { activity: Activity[]; runs: R
       {activity.length >= ACTIVITY_LIST_LIMIT && (
         <p className="activity-note">The newest {ACTIVITY_LIST_LIMIT} events.</p>
       )}
-      <div className="activity-table" {...scrollBox("Activity table", "region")}>
+      {/* The table can be wider than a phone screen, so its box is always a tab stop. The table has the name
+          "Activity", so the box has a different name: a screen reader does not read the same name two times. */}
+      <div className="activity-table" {...scrollBox("Scroll box", "region")}>
         <table aria-label="Activity">
           <thead>
             <tr>
