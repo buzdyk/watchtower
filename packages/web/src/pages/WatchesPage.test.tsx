@@ -2,22 +2,11 @@ import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, type DoneIssue, type DoneRow } from "@watchtower/contract";
 import { inProgressWatch, issue, run, watch } from "../test/fixtures.ts";
-import { changes, fakeClient, renderApp, setupUser } from "../test/render.tsx";
+import { changes, fakeClient, renderApp, setupUser, type View, view } from "../test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
 });
-
-// A test that passes its timeout does not stop. Vitest cleans up and starts the next test, but the body of the
-// late test continues. Two items prevent that the late test acts on the page of the next test:
-// - setupUser stops the user events of the late test at its next key or pointer action, because vitest aborts
-//   the signal of the test. User-event sends each key to the focused element of the document, so a query
-//   cannot stop it.
-// - view gives the queries of the container of the test. The late test finds only its own page, which the
-//   cleanup removed.
-// The fireEvent, act and fake timer calls of a late test continue.
-type View = ReturnType<typeof within>;
-const view = (client: ReturnType<typeof fakeClient>, path: string): View => within(renderApp(client, path).container);
 
 const promptBox = (v: View) => v.getByRole("textbox", { name: "Prompt" });
 const keyField = (v: View) => v.getByRole("textbox", { name: "Issue key" });
@@ -590,6 +579,21 @@ describe("watches in progress", () => {
     const card = await v.findByRole("article");
     expect(card).toHaveTextContent("Waiting for WT-7, WT-8");
     expect(within(card).getByRole("link", { name: "WT-8" })).toHaveAttribute("href", "/issues/WT-8");
+  });
+
+  it("shows the active check run that the queued check run of a watch waits for, with a link to its watch", async () => {
+    const release = { id: "rel1", sha: "1a2b3c4".padEnd(40, "0") };
+    const waits = run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release } });
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ issue: null, latestRun: waits })] }), "/watches/chats");
+    const card = await v.findByRole("article");
+    expect(card).toHaveTextContent("Waiting for the check run of release 1a2b3c4. Open the watch of the check run.");
+    expect(within(card).getByRole("link", { name: "Open the watch of the check run" })).toHaveAttribute("href", "/watches/w0");
+  });
+
+  it("shows no check wait for a run whose waitsForCheck is null", async () => {
+    const latestRun = run({ kind: "check", issue: null });
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ issue: null, latestRun })] }), "/watches/chats");
+    expect(await v.findByRole("article")).not.toHaveTextContent("check run");
   });
 
   it("shows the empty text of the section", async () => {

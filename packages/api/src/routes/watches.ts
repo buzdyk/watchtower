@@ -55,7 +55,7 @@ import { listExtractions } from "./extractions.ts";
 import { addUserMessage, latestRunUnstarted, listMessages, messageWaits } from "./messages.ts";
 import { listReplyRounds } from "./reply-rounds.ts";
 import { listWatchDocuments } from "./run-documents.ts";
-import { active, insertRun, requireChatFits, selectRuns, toRun } from "./runs.ts";
+import { active, insertRun, requireChatFits, selectRuns, toRuns } from "./runs.ts";
 import { listSearches } from "./searches.ts";
 import { addSuggestion, listSuggestions } from "./suggestions.ts";
 
@@ -458,7 +458,7 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
         .orderBy(asc(runs.createdAt), asc(runs.seq));
       return c.json({
         ...watch,
-        runs: list.map(toRun),
+        runs: await toRuns(db, list),
         suggestions: await listSuggestions(db, watch.id),
         messageWaits: await messageWaits(db, watch.id),
         answerWaits: await answerWaits(db, watch.id),

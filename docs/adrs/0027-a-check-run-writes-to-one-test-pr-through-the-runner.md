@@ -57,6 +57,12 @@ releases close together each start a check run: the later check run waits in the
 first ends, and the claim gives the other runs in that time. The rule applies to all check runs,
 also when `release_test_pr` is not set.
 
+A change to `running` of a check run through `PATCH /runs/:id` gets 409 while another check run is
+active. The error names the active check run. Each `Run` that the api gives has `waitsForCheck`:
+for a queued check run, the active check run, its watch and the release that started it, else
+null. The watch page and the watches list show the short SHA of that release, with a link to the
+watch of the active check run. So a queue behind a long usage-limit interrupt does not look stuck.
+
 A write to GitHub can fail after GitHub stored it, for example on a timeout or a network error. The
 error of `test_post` then says that the post can be on the PR, and that the agent reads the PR
 before a retry. When GitHub refuses the post with a 4xx status, the error gives the refusal and
@@ -112,7 +118,8 @@ Rejected:
 - The user sets up the test PR and its open watch with an issue. When the PR closes or the watch
   is done, each check that needs a write becomes an ask again.
 - The runner never merges the test PR.
-- A check run of a later release starts only after the check run before it ends.
+- A check run of a later release starts only after the check run before it ends. The pages show
+  which check run it waits for.
 - A new write in a check run needs a new tool with the same gate, and a change to this ADR.
 
 ## Related
@@ -123,4 +130,4 @@ Rejected:
   [0024](0024-a-release-runs-the-release-checks-in-a-read-only-check-run.md),
   [0025](0025-answer-runs-draft-the-replies-of-a-review-round.md),
   [0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md).
-- Issues: WT-646, WT-631, WT-617.
+- Issues: WT-646, WT-631, WT-617, WT-680.
