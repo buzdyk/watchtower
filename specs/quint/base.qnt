@@ -65,10 +65,21 @@ module base {
     // The handoff runs of this PR that the runner queued.
     autoHandoffs: int,
     // --- The composition (process.qnt) ---
-    // The clock of the last push to the head of the PR: open_pr, or the end of a merge run.
+    // The clock of the last push to the head of the PR: open_pr of a dev run, push_branch of a handoff run, the end
+    // of a merge run that ends done, and the send of the replies of an answer run. The clock is the head.
     pushedAt: int,
-    // At the merge, a closed review round of a done handoff run covered the head.
+    // The newest review round of the PR (the rounds of reviews.ts): its reviewer run, 0 for none. Closed: close_review
+    // set its coversSha, and coversAt is the head that it covers.
+    roundBy: int,
+    roundClosed: bool,
+    coversAt: int,
+    // The clock of the last close of a round of the PR, 0 for none.
+    reviewedAt: int,
+    // At the merge, a round of the PR closed after the last push (reviewedAt > pushedAt).
     mergedAtRound: bool,
+    // The answer run whose saved reply round waits for the send of the user, 0 for none, and the head at the save.
+    replies: int,
+    repliesAt: int,
   }
 
   type Run = {
@@ -255,8 +266,12 @@ module base {
     msgWaits: int -> bool,
     // The runs whose claim or resume started a turn while Linear had their issue Done or Canceled.
     startsOnClosed: Set[int],
-    // The wakeups that a resume acked with no turn, as Linear had the issue of the run Done or Canceled.
+    // The wakeups that a resume acked with no turn, as Linear had the issue of the run Done or Canceled. In
+    // process.qnt also as the PR of a handoff, merge or answer run was not open.
     refusedOnClosed: Set[int],
+    // --- The composition (process.qnt) ---
+    // The dev runs whose claim started a turn while Linear had their issue In Review.
+    devClaimsInReview: Set[int],
   }
 
   pure val noRun: Run = { status: NoRun, kind: Scoping, inTurn: false, asked: false, turnBy: 0, updatedAt: 0, baseSha: 0, forPr: 0,
@@ -276,7 +291,8 @@ module base {
   pure val noPr: Pr = {
     status: NoPr, id: 0, behind: false, conflicts: false, mergedBy: Nobody, mergedAfterHandoff: false,
     mergedSeen: false, mergeDone: false, mergeEnds: 0, handoffDue: false, dueByMerge: false,
-    autoHandoffs: 0, pushedAt: 0, mergedAtRound: false,
+    autoHandoffs: 0, pushedAt: 0, roundBy: 0, roundClosed: false, coversAt: 0, reviewedAt: 0, mergedAtRound: false,
+    replies: 0, repliesAt: 0,
   }
 
   pure val emptyWorld: World = {
@@ -309,6 +325,8 @@ module base {
     msgWaits: WATCHES.mapBy(_ => false),
     startsOnClosed: Set(),
     refusedOnClosed: Set(),
+    // --- The composition (process.qnt) ---
+    devClaimsInReview: Set(),
   }
 
   // --- Segment 4 (implementation) ---
