@@ -7680,7 +7680,7 @@ describe("check runs", () => {
   });
 });
 
-// search_web: a scoping run and a chat search the web through a search session; no other run has it (ADR 0028).
+// search_web: a scoping run and a chat search the web through a search session; no other run has it (ADR 0030).
 describe("search_web", () => {
   const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
   const FENCE = '<untrusted-web-data search="s1">\nfindings\n</untrusted-web-data>';

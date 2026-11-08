@@ -107,7 +107,7 @@ export type RunnerDeps = {
   // run gets record_check and the poll drops no check of another repo.
   repos?: RunnerRepos;
   toolset?: typeof createToolset;
-  // The search sessions of search_web in a scoping run or a chat (ADR 0028). Without it, the runner makes one with
+  // The search sessions of search_web in a scoping run or a chat (ADR 0030). Without it, the runner makes one with
   // query, client and env.
   webSearch?: WebSearch;
   heartbeatMs?: number;
@@ -345,7 +345,7 @@ function unsent(round: ReplyRound): boolean {
 const PRUNE_LOG_LINES = 10;
 // A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list is a second guard on the tools list.
 const CHAT_TOOLS = BASE_TOOLS;
-// A chat reads the web only through search_web (ADR 0028).
+// A chat reads the web only through search_web (ADR 0030).
 const CHAT_DISALLOWED = ["Agent", "Bash", "Edit", "Write", "NotebookEdit", "WebSearch", "WebFetch"];
 // A chat loads the setup of a normal Claude Code session (ADR 0011).
 const CHAT_SETTINGS: NonNullable<Options["settingSources"]> = ["user", "project", "local"];
@@ -1783,7 +1783,7 @@ export function createRunner({
       ...(checkRun && testPr ? { test: { ...testPr, github, cwd: worktrees.root } } : {}),
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.
       ...(drafting ? { scoping: { turn: randomUUID() } } : {}),
-      // A scoping run and a chat search the web through a search session (ADR 0028).
+      // A scoping run and a chat search the web through a search session (ADR 0030).
       ...(scoping || chatRun ? { search: (question: string, signal?: AbortSignal) => search.ask({ id: r.id, watchId: r.watchId }, question, signal) } : {}),
     });
 

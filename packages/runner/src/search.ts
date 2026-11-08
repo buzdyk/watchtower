@@ -19,7 +19,7 @@ import { sessionEnv } from "./run-env.ts";
 import type { QueryFn } from "./runner.ts";
 
 // search_web: a scoping run or a chat asks a question, and a search session in the runner process reads the web
-// and gives findings in its own words (ADR 0028). The session has only WebSearch, fetch and record_findings. No
+// and gives findings in its own words (ADR 0030). The session has only WebSearch, fetch and record_findings. No
 // text of a page leaves it, apart from the text that goes to Jev for the injection score (ADR 0015): the caller gets
 // the summary and the sources, the store gets them with the queries and the fetched URLs. The runner enforces each
 // limit here, not the prompt.
