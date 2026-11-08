@@ -21,4 +21,12 @@ describe("READS", () => {
   it("gives watches and issues for the asks", () => {
     expect(READS.asks).toEqual(["asks", "watches", "issues"]);
   });
+
+  // GET /watches/:id gives each run with its stack, and GET /runs/stacks reads run_stacks. GET /done does
+  // not read run_stacks, so a stack report does not load the done list again.
+  it("gives run_stacks for the watch view and the stacks, not for the done list", () => {
+    expect(READS.watch).toContain("run_stacks");
+    expect(READS.stacks).toContain("run_stacks");
+    expect(READS.done).not.toContain("run_stacks");
+  });
 });

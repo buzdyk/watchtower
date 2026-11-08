@@ -2089,3 +2089,12 @@ button.secondary:disabled {
   color: var(--muted);
   text-decoration: line-through;
 }
+
+/* The stacks of done watches that are still up, above the done watches. */
+.stacks-up {
+  margin-bottom: var(--space-4);
+}
+
+.stack-up.card-meta {
+  margin: 0;
+}

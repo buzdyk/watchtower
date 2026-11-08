@@ -13,6 +13,10 @@ import { CLOCK_MS, useNow } from "../useLive.ts";
 // status of a run.
 const HEARTBEAT_LIMIT_MS = 2 * 60_000;
 
+// The runner reports the stack of a worktree each 30 s (WT-158). After three missed reports, the web app does not
+// trust the last one: the state of the stack is unknown.
+export const STACK_REPORT_LIMIT_MS = 90_000;
+
 // How long the copy button of the resume command says Copied.
 const COPIED_MS = 1500;
 
@@ -20,10 +24,13 @@ type RunCardProps = {
   run: Run;
   // Gets the failed run after a stop, so the page shows it before the next load.
   onStopped?: (run: Run) => void;
+  // False on an older run of a worktree: the runner reports the stack only to the newest run of the worktree
+  // (ADR 0010), so the last report of an older run gets old and does not change.
+  showStack?: boolean;
 };
 
 // The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted.
-export function RunCard({ run, onStopped }: RunCardProps) {
+export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
   const kind = run.kind ?? "from status";
   const lineId = useId();
   const errorLine = `${lineId}-error`;
@@ -41,6 +48,7 @@ export function RunCard({ run, onStopped }: RunCardProps) {
       </p>
       <HeldBy run={run} />
       <WaitsForCheck run={run} />
+      {showStack && <RunStackLine run={run} />}
       {run.error && (
         <p id={errorLine} className={run.status === "interrupted" ? "run-reason" : "run-error"} tabIndex={-1}>
           {run.error}
@@ -276,6 +284,54 @@ function WaitsForCheckText({ wait }: { wait: NonNullable<Run["waitsForCheck"]> }
       . <Link to={`/watches/${encodeURIComponent(wait.watchId)}`}>Open the watch of the check run</Link>.
     </>
   );
+}
+
+// The time for the age of a stack report. The clock can stop in a hidden tab or a sleep, so it uses the later time.
+export function useStackNow(): number {
+  const clock = useNow(CLOCK_MS);
+  return Math.max(clock, Date.now());
+}
+
+// True when the report is too old to show its state: the state of the stack is unknown (ADR 0010). Each view of a
+// report checks this before it shows the state.
+export function stackIsOld(stack: NonNullable<Run["stack"]>, now: number): boolean {
+  return now - new Date(stack.reportedAt).getTime() > STACK_REPORT_LIMIT_MS;
+}
+
+// The last stack report of the run, read-only (ADR 0010). Null before the first report. The line is not a live
+// region: a screen reader does not announce a change of the stack that the user did not cause.
+export function RunStackLine({ run }: { run: Run }) {
+  const now = useStackNow();
+  const stack = run.stack;
+  if (!stack) return null;
+  const at = stack.reportedAt;
+  if (stackIsOld(stack, now)) {
+    return (
+      <p className="run-held">
+        Stack unknown since <time dateTime={at}>{formatDate(at)}</time>
+      </p>
+    );
+  }
+  return (
+    <>
+      <p className="run-held">
+        {stackState(stack)}, reported{" "}
+        <time dateTime={at} title={formatDate(at)}>
+          {formatRelative(at, now)}
+        </time>
+      </p>
+      {stack.worktreeRunnerPid !== null && <p className="run-held">A runner runs in this worktree</p>}
+    </>
+  );
+}
+
+// The state of a stack report that is not old: the caller checks stackIsOld first.
+export function stackState(stack: NonNullable<Run["stack"]>): string {
+  if (stack.services === null) return `Could not read the stack: ${stack.error ?? "no error given"}`;
+  const notRunning = stack.services.filter((s) => s.state !== "running");
+  if (stack.services.length === 0 || notRunning.length === stack.services.length) return "Stack down";
+  if (notRunning.length === 0) return "Stack up";
+  return `Stack partly up: ${notRunning.map((s) => `${s.name} ${s.state}`).join(", ")}`;
 }
 
 // The heartbeat icon of a running or waiting run. Null for another status, or before the first heartbeat.
