@@ -117,8 +117,10 @@ Rejected:
   behind until the user starts a merge run or a handoff run merges the base. A stacked PR stays
   stale until its retarget (WT-555).
 - A merge run can push conflict fixes that nobody reviewed. The review of the PR covers them.
-- A resume of a merge run merges `origin/main` as the fetch before the resume finds it. The
-  `baseSha` of the run stays the sha of the first turn.
+- A merge that starts after a resume of a merge run merges `origin/main` as the fetch before the
+  resume finds it. A merge that was in progress at the resume keeps its base, so the branch can
+  stay behind the new base, as the first item says. The `baseSha` of the run stays the sha of the
+  first turn.
 - A checkout with local changes, or with a stack up, stays old. The runner log says why, once
   for each reason. The web app shows the reason and how far the checkout is behind.
 - New runner code in the checkout takes effect only after a manual restart.
