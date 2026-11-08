@@ -24,10 +24,13 @@ type RunCardProps = {
   run: Run;
   // Gets the failed run after a stop, so the page shows it before the next load.
   onStopped?: (run: Run) => void;
+  // False on an older run of a worktree: the runner reports the stack only to the newest run of the worktree
+  // (ADR 0010), so the last report of an older run gets old and does not change.
+  showStack?: boolean;
 };
 
 // The error of an interrupted run is a reason, not a failure: the runner resumes the run. It shows muted.
-export function RunCard({ run, onStopped }: RunCardProps) {
+export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
   const kind = run.kind ?? "from status";
   const lineId = useId();
   const errorLine = `${lineId}-error`;
@@ -45,7 +48,7 @@ export function RunCard({ run, onStopped }: RunCardProps) {
       </p>
       <HeldBy run={run} />
       <WaitsForCheck run={run} />
-      <RunStackLine run={run} />
+      {showStack && <RunStackLine run={run} />}
       {run.error && (
         <p id={errorLine} className={run.status === "interrupted" ? "run-reason" : "run-error"} tabIndex={-1}>
           {run.error}
