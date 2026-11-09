@@ -30,7 +30,7 @@ import { watchRoutes } from "./routes/watches.ts";
 // Without a token, the API accepts every request. Access is then limited by who can reach it.
 // activityRetentionDays: the API lists an activity row for this many days. The next activity that comes
 // in after that deletes the row.
-// changes: the feed of GET /events. eventPingMs: the interval of its ping comment.
+// changes: the feed of GET /events. eventPingMs: the interval of its ping event.
 // extractionAuto: the API does the action of the answer of each hint for EXTRACTION_QUESTION (WATCHTOWER_EXTRACTION_AUTO).
 export type AppOptions = {
   db: Db;
