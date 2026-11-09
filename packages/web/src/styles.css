@@ -1,18 +1,44 @@
 :root {
-  --bg: #f6f7f9;
-  --surface: #ffffff;
-  --text: #1d2330;
-  --muted: #5d6677;
-  --border: #dfe3ea;
-  --accent: #2f5bd3;
-  --accent-text: #ffffff;
-  --accent-soft: #e6ecfb;
-  --warn-soft: #fbf0d9;
-  --warn-text: #7a5200;
-  --danger: #b3261e;
-  --danger-soft: #fbe4e2;
-  --ok-soft: #e2f3e8;
-  --ok-text: #1e6b3a;
+  /* A 12-step gray scale (Radix slate). Each step has the same job in light and dark: 1–2 app backgrounds,
+     3–5 component backgrounds (normal, hover, active), 6–8 borders, 9–10 solid colors, 11–12 text (low and high
+     contrast). */
+  --gray-1: #fcfcfd;
+  --gray-2: #f9f9fb;
+  --gray-3: #f0f0f3;
+  --gray-4: #e8e8ec;
+  --gray-5: #e0e1e6;
+  --gray-6: #d9d9e0;
+  --gray-7: #cdced6;
+  --gray-8: #b9bbc6;
+  --gray-9: #8b8d98;
+  --gray-10: #80838d;
+  --gray-11: #60646c;
+  --gray-12: #1c2024;
+
+  /* Status roles (GitHub Primer). fg is text and icons, muted is a soft background, emphasis is a solid
+     background with --fg-on-emphasis on it. */
+  --fg-on-emphasis: #ffffff;
+  --accent-fg: #0969da;
+  --accent-muted: #ddf4ff;
+  --accent-emphasis: #0969da;
+  --success-fg: #1a7f37;
+  --success-muted: #dafbe1;
+  --success-emphasis: #1f883d;
+  --attention-fg: #9a6700;
+  --attention-muted: #fff8c5;
+  --attention-emphasis: #9a6700;
+  --danger-fg: #d1242f;
+  --danger-muted: #ffebe9;
+  --danger-emphasis: #cf222e;
+  --done-fg: #8250df;
+  --done-muted: #fbefff;
+  --done-emphasis: #8250df;
+  --severe-fg: #bc4c00;
+  --severe-muted: #fff1e5;
+  --severe-emphasis: #bc4c00;
+  --neutral-fg: #59636e;
+  --neutral-muted: #818b981f;
+  --neutral-emphasis: #59636e;
 
   --font: "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -32,28 +58,55 @@
   --space-5: 24px;
   --space-6: 32px;
   --sidebar: 220px;
-  --shadow: 0 1px 2px rgb(16 24 40 / 6%);
+  /* Shadows and the backdrop of a popup. Black with alpha (Radix black A), so that they follow no tint. In dark,
+     a card has no shadow, and a popup needs a darker shadow to show on a dark page. */
+  --shadow: 0 1px 2px rgb(0 0 0 / 6%);
+  --shadow-popup: 0 8px 24px rgb(0 0 0 / 16%);
+  --backdrop: rgb(0 0 0 / 40%);
 
   color-scheme: light dark;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #12151b;
-    --surface: #1a1e26;
-    --text: #e6e9ef;
-    --muted: #9aa3b2;
-    --border: #2c323d;
-    --accent: #8aa8ff;
-    --accent-text: #0f1420;
-    --accent-soft: #24304d;
-    --warn-soft: #3a2f17;
-    --warn-text: #f1cf86;
-    --danger: #ff8a80;
-    --danger-soft: #3d2120;
-    --ok-soft: #1c3526;
-    --ok-text: #8fd6a8;
+    --gray-1: #111113;
+    --gray-2: #18191b;
+    --gray-3: #212225;
+    --gray-4: #272a2d;
+    --gray-5: #2e3135;
+    --gray-6: #363a3f;
+    --gray-7: #43484e;
+    --gray-8: #5a6169;
+    --gray-9: #696e77;
+    --gray-10: #777b84;
+    --gray-11: #b0b4ba;
+    --gray-12: #edeef0;
+
+    --fg-on-emphasis: #ffffff;
+    --accent-fg: #4493f8;
+    --accent-muted: #388bfd1a;
+    --accent-emphasis: #1f6feb;
+    --success-fg: #3fb950;
+    --success-muted: #2ea04326;
+    --success-emphasis: #238636;
+    --attention-fg: #d29922;
+    --attention-muted: #bb800926;
+    --attention-emphasis: #9e6a03;
+    --danger-fg: #f85149;
+    --danger-muted: #f851491a;
+    --danger-emphasis: #da3633;
+    --done-fg: #ab7df8;
+    --done-muted: #ab7df826;
+    --done-emphasis: #8957e5;
+    --severe-fg: #db6d28;
+    --severe-muted: #db6d281a;
+    --severe-emphasis: #bd561d;
+    --neutral-fg: #9198a1;
+    --neutral-muted: #656c7633;
+    --neutral-emphasis: #656c76;
     --shadow: none;
+    --shadow-popup: 0 8px 24px rgb(0 0 0 / 60%);
+    --backdrop: rgb(0 0 0 / 60%);
   }
 }
 
@@ -65,8 +118,8 @@
 
 body {
   margin: 0;
-  background: var(--bg);
-  color: var(--text);
+  background: var(--gray-1);
+  color: var(--gray-12);
   font-family: var(--font);
   font-size: var(--text-md);
   line-height: var(--leading-row);
@@ -108,11 +161,11 @@ table,
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-fg);
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-fg);
   outline-offset: 2px;
 }
 
@@ -139,8 +192,8 @@ a {
   z-index: 100;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius);
-  background: var(--accent);
-  color: var(--accent-text);
+  background: var(--accent-emphasis);
+  color: var(--fg-on-emphasis);
   transform: translateY(-200%);
 }
 
@@ -176,8 +229,8 @@ a {
   align-items: center;
   justify-content: space-between;
   padding: var(--space-3) var(--space-4);
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  background: var(--gray-2);
+  border-bottom: 1px solid var(--gray-6);
 }
 
 .sidebar {
@@ -190,9 +243,9 @@ a {
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   font: inherit;
-  color: var(--text);
+  color: var(--gray-12);
   background: transparent;
-  border: 1px solid var(--border);
+  border: 1px solid var(--gray-6);
   border-radius: var(--radius);
   cursor: pointer;
 }
@@ -231,10 +284,10 @@ a {
   right: var(--space-4);
   left: var(--space-4);
   padding: var(--space-2);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--gray-2);
+  border: 1px solid var(--gray-6);
   border-radius: var(--radius);
-  box-shadow: 0 8px 24px rgb(16 24 40 / 16%);
+  box-shadow: var(--shadow-popup);
 }
 
 @media (min-width: 768px) {
@@ -258,8 +311,8 @@ a {
     gap: var(--space-5);
     height: 100vh;
     padding: var(--space-5) var(--space-4);
-    background: var(--surface);
-    border-right: 1px solid var(--border);
+    background: var(--gray-2);
+    border-right: 1px solid var(--gray-6);
   }
 
   .sidebar .brand {
@@ -292,14 +345,14 @@ a {
   align-items: center;
   justify-content: space-between;
   padding: var(--space-2) var(--space-3);
-  color: var(--muted);
+  color: var(--gray-11);
   text-decoration: none;
   border-radius: 8px;
 }
 
 .nav-links > li > a:hover {
-  color: var(--text);
-  background: var(--bg);
+  color: var(--gray-12);
+  background: var(--gray-4);
 }
 
 .nav-title {
@@ -307,7 +360,7 @@ a {
   padding: var(--space-3) var(--space-3) var(--space-1);
   font-size: var(--text-sm);
   font-weight: 600;
-  color: var(--muted);
+  color: var(--gray-11);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -331,7 +384,7 @@ a {
   font: inherit;
   font-size: var(--text-lg);
   line-height: 1;
-  color: var(--muted);
+  color: var(--gray-11);
   cursor: pointer;
   background: none;
   border: 1px solid transparent;
@@ -340,8 +393,8 @@ a {
 
 .nav-add:hover,
 .nav-add[aria-expanded="true"] {
-  color: var(--accent);
-  background: var(--accent-soft);
+  color: var(--accent-fg);
+  background: var(--accent-muted);
 }
 
 .modal-backdrop {
@@ -353,17 +406,17 @@ a {
   justify-content: center;
   padding: 10vh var(--space-4) var(--space-4);
   overflow-y: auto;
-  background: rgb(16 24 40 / 40%);
+  background: var(--backdrop);
 }
 
 .modal {
   width: 100%;
   max-width: 560px;
   padding: var(--space-4);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--gray-2);
+  border: 1px solid var(--gray-6);
   border-radius: var(--radius);
-  box-shadow: 0 8px 24px rgb(16 24 40 / 16%);
+  box-shadow: var(--shadow-popup);
 }
 
 /* The form is a card on a page. In the popup, the popup is the card. */
@@ -395,11 +448,11 @@ a {
 .nav-minor {
   margin-top: var(--space-3);
   padding-top: var(--space-2);
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--gray-6);
 }
 
-/* Smaller than the main links. The color stays the muted one: a lighter color does not have the contrast
-   that axe asks for. */
+/* Smaller than the main links. The color stays gray 11: a lighter gray does not have the contrast that axe asks
+   for. */
 .nav-minor > ul > li > a {
   font-size: var(--text-sm);
 }
@@ -413,8 +466,8 @@ a {
 
 .nav-links > li > a[aria-current="page"] {
   font-weight: 600;
-  color: var(--accent);
-  background: var(--accent-soft);
+  color: var(--accent-fg);
+  background: var(--accent-muted);
 }
 
 .count {
@@ -423,15 +476,15 @@ a {
   font-size: var(--text-sm);
   font-weight: 600;
   line-height: 1.6;
-  color: var(--accent-text);
+  color: var(--fg-on-emphasis);
   text-align: center;
-  background: var(--accent);
+  background: var(--accent-emphasis);
   border-radius: 999px;
 }
 
 .count-error {
-  color: var(--danger);
-  background: var(--danger-soft);
+  color: var(--danger-fg);
+  background: var(--danger-muted);
 }
 
 /* The count and the mark of a nav link stay together at the right edge. */
@@ -452,7 +505,7 @@ a {
 }
 
 .dashboard-count {
-  color: var(--muted);
+  color: var(--gray-11);
   /* The error text next to the count wraps, the count does not. */
   white-space: nowrap;
 }
@@ -466,20 +519,20 @@ a {
 .state {
   padding: var(--space-5);
   margin: 0;
-  color: var(--muted);
+  color: var(--gray-11);
   text-align: center;
-  background: var(--surface);
-  border: 1px dashed var(--border);
+  background: var(--gray-2);
+  border: 1px dashed var(--gray-6);
   border-radius: var(--radius);
 }
 
 .state-error {
-  color: var(--danger);
+  color: var(--danger-fg);
 }
 
 .checkout-state {
   margin: var(--space-4) 0 0;
-  color: var(--muted);
+  color: var(--gray-11);
   font-size: var(--text-sm);
 }
 
@@ -560,19 +613,19 @@ a {
 .checkout-state.checkout-warn {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius);
-  color: var(--warn-text);
-  background: var(--warn-soft);
+  color: var(--attention-fg);
+  background: var(--attention-muted);
 }
 
 .last-sync {
   margin: 0 0 var(--space-4);
-  color: var(--muted);
+  color: var(--gray-11);
   font-size: var(--text-sm);
 }
 
 .state.state-error {
   margin-bottom: var(--space-4);
-  background: var(--danger-soft);
+  background: var(--danger-muted);
   border-style: solid;
   border-color: transparent;
 }
@@ -603,7 +656,7 @@ a {
 .select-box {
   margin: var(--space-4) 0 0;
   cursor: pointer;
-  accent-color: var(--accent);
+  accent-color: var(--accent-fg);
   opacity: 0.3;
   transition: opacity 0.15s;
 }
@@ -626,7 +679,7 @@ a {
   align-items: center;
   min-height: 2.25rem;
   font-size: var(--text-sm);
-  color: var(--muted);
+  color: var(--gray-11);
 }
 
 .bulk-all {
@@ -653,8 +706,8 @@ a {
 .card {
   padding: var(--space-4) var(--space-5);
   overflow-wrap: anywhere;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--gray-2);
+  border: 1px solid var(--gray-6);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
 }
@@ -666,7 +719,7 @@ a {
   align-items: center;
   margin: 0 0 var(--space-2);
   font-size: var(--text-xs);
-  color: var(--muted);
+  color: var(--gray-11);
 }
 
 .blockers ul {
@@ -698,25 +751,25 @@ a {
 /* A long title wraps, so a card at phone width does not scroll to the side. */
 .issue-title {
   min-width: 0;
-  color: var(--text);
+  color: var(--gray-12);
   overflow-wrap: anywhere;
 }
 
 .context,
 .summary {
   margin: 0 0 var(--space-4);
-  color: var(--muted);
+  color: var(--gray-11);
   white-space: pre-wrap;
 }
 
 .summary {
-  color: var(--text);
+  color: var(--gray-12);
 }
 
 .run-time {
   margin: 0;
   font-size: var(--text-xs);
-  color: var(--muted);
+  color: var(--gray-11);
 }
 
 .heartbeat {
@@ -724,15 +777,15 @@ a {
 }
 
 .heartbeat-healthy {
-  color: var(--ok-text);
+  color: var(--success-fg);
 }
 
 .heartbeat-unhealthy {
-  color: var(--danger);
+  color: var(--danger-fg);
 }
 
 .heartbeat-waiting {
-  color: var(--muted);
+  color: var(--gray-11);
 }
 
 .working-heartbeat {
@@ -749,7 +802,7 @@ a {
 }
 
 .message-working .message-text {
-  color: var(--muted);
+  color: var(--gray-11);
 }
 
 .badge {
@@ -759,8 +812,8 @@ a {
   font-weight: 600;
   line-height: 1.7;
   vertical-align: middle;
-  color: var(--muted);
-  background: var(--bg);
+  color: var(--neutral-fg);
+  background: var(--neutral-muted);
   border-radius: 999px;
 }
 
@@ -771,59 +824,80 @@ a {
 }
 
 .run-count-running {
-  color: var(--accent);
+  color: var(--accent-fg);
 }
 
 .run-count-waiting {
-  color: var(--warn-text);
+  color: var(--attention-fg);
 }
 
 .run-count-failed {
-  color: var(--danger);
+  color: var(--danger-fg);
 }
 
 .run-count-done {
-  color: var(--ok-text);
+  color: var(--success-fg);
 }
 
+.run-count-interrupted {
+  color: var(--severe-fg);
+}
+
+.run-count-queued {
+  color: var(--attention-fg);
+}
+
+/* Each .badge-* class points to a status role. A badge with no class of its own (not started, unknown, dropped)
+   keeps the neutral role of .badge. */
 .badge-accent,
 .badge-running {
-  color: var(--accent);
-  background: var(--accent-soft);
+  color: var(--accent-fg);
+  background: var(--accent-muted);
 }
 
 .badge-waiting,
 .badge-needs-user,
-.badge-interrupted,
 .badge-queued,
 .badge-publishing {
-  color: var(--warn-text);
-  background: var(--warn-soft);
+  color: var(--attention-fg);
+  background: var(--attention-muted);
 }
 
 .badge-done,
 .badge-passed,
 .badge-published {
-  color: var(--ok-text);
-  background: var(--ok-soft);
+  color: var(--success-fg);
+  background: var(--success-muted);
 }
 
 .badge-failed,
 .badge-publish-failed {
-  color: var(--danger);
-  background: var(--danger-soft);
+  color: var(--danger-fg);
+  background: var(--danger-muted);
+}
+
+/* A merged PR and a done watch: the done role, so that a done watch reads apart from a done run. */
+.badge-merged,
+.badge-watch-done {
+  color: var(--done-fg);
+  background: var(--done-muted);
+}
+
+.badge-interrupted {
+  color: var(--severe-fg);
+  background: var(--severe-muted);
 }
 
 /* The findings of a search of the web: nobody checked them. */
 .badge-unchecked {
-  color: var(--warn-text);
-  background: var(--warn-soft);
+  color: var(--attention-fg);
+  background: var(--attention-muted);
 }
 
 /* Jev scored a fetched page of a search as likely to hold instructions for an agent. */
 .search-warning {
-  color: var(--danger);
-  background: var(--danger-soft);
+  color: var(--danger-fg);
+  background: var(--danger-muted);
   border-radius: var(--radius);
   padding: var(--space-2) var(--space-3);
   overflow-wrap: anywhere;
@@ -834,19 +908,19 @@ a {
   margin: 0;
 }
 
-/* No score is not a finding: the warn colors, not the danger colors. */
+/* No score is not a finding: the attention role, not the danger role. */
 .search-unscored {
-  color: var(--warn-text);
-  background: var(--warn-soft);
+  color: var(--attention-fg);
+  background: var(--attention-muted);
 }
 
-/* Muted, with a ring: a decision of the agent, so that it reads apart from answered, and a release that was not
+/* Neutral, with a ring: a decision of the agent, so that it reads apart from answered, and a release that was not
    published. */
 .badge-auto-resolved,
 .badge-not-published {
-  color: var(--muted);
+  color: var(--neutral-fg);
   background: transparent;
-  box-shadow: inset 0 0 0 1px var(--border);
+  box-shadow: inset 0 0 0 1px var(--gray-6);
 }
 
 /* Answer form */
@@ -866,18 +940,18 @@ a {
   align-items: flex-start;
   padding: var(--space-3);
   cursor: pointer;
-  border: 1px solid var(--border);
+  border: 1px solid var(--gray-6);
   border-radius: 8px;
 }
 
 .option:has(input:checked) {
-  background: var(--accent-soft);
-  border-color: var(--accent);
+  background: var(--accent-muted);
+  border-color: var(--accent-fg);
 }
 
 .option input {
   margin: 0.3em 0 0;
-  accent-color: var(--accent);
+  accent-color: var(--accent-fg);
 }
 
 .option-body {
@@ -891,7 +965,7 @@ a {
 
 .option-description {
   font-size: var(--text-sm);
-  color: var(--muted);
+  color: var(--gray-11);
 }
 
 .free-text textarea {
@@ -899,10 +973,10 @@ a {
   width: 100%;
   padding: var(--space-3);
   font: inherit;
-  color: var(--text);
+  color: var(--gray-12);
   resize: vertical;
-  background: var(--bg);
-  border: 1px solid var(--border);
+  background: var(--gray-1);
+  border: 1px solid var(--gray-6);
   border-radius: 8px;
 }
 
@@ -917,9 +991,9 @@ button.primary {
   padding: var(--space-2) var(--space-4);
   font: inherit;
   font-weight: 600;
-  color: var(--accent-text);
+  color: var(--fg-on-emphasis);
   cursor: pointer;
-  background: var(--accent);
+  background: var(--accent-emphasis);
   border: 0;
   border-radius: 8px;
 }
@@ -937,7 +1011,7 @@ button.primary:disabled {
 }
 
 .facts dt {
-  color: var(--muted);
+  color: var(--gray-11);
 }
 
 .facts dd {
@@ -949,7 +1023,7 @@ button.primary:disabled {
 }
 
 .adr-none {
-  color: var(--muted);
+  color: var(--gray-11);
 }
 
 .adr-form .actions,
@@ -1014,7 +1088,7 @@ button.primary:disabled {
   display: inline-flex;
   flex-shrink: 0;
   padding: var(--space-1);
-  color: var(--muted);
+  color: var(--gray-11);
 }
 
 .icon-link:hover,
@@ -1061,7 +1135,7 @@ button.primary:disabled {
 }
 
 .box-line > .box-line-text {
-  color: var(--text);
+  color: var(--gray-12);
 }
 
 /* A closed row with an answer. The question and the answer share the free width of the line: 3 parts go to the
@@ -1084,7 +1158,7 @@ button.box-toggle {
   flex-shrink: 0;
   padding: var(--space-1);
   margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) 0 0;
-  color: var(--muted);
+  color: var(--gray-11);
   cursor: pointer;
   background: none;
   border: 0;
@@ -1093,7 +1167,7 @@ button.box-toggle {
 
 button.box-toggle:hover,
 button.box-toggle:focus-visible {
-  color: var(--text);
+  color: var(--gray-12);
 }
 
 /* The button and its status. The wrapper takes the margins, so at the end of a flex row it goes to the right. */
@@ -1107,7 +1181,7 @@ button.box-toggle:focus-visible {
 
 button.copy-button {
   padding: var(--space-1);
-  color: var(--muted);
+  color: var(--gray-11);
   cursor: pointer;
   background: none;
   border: 0;
@@ -1116,7 +1190,7 @@ button.copy-button {
 
 button.copy-button:hover,
 button.copy-button:focus-visible {
-  color: var(--text);
+  color: var(--gray-12);
 }
 
 /* A value with its copy button, inside a line of text. The button sits next to the value, not at the end of the line. */
@@ -1187,19 +1261,19 @@ button.copy-quiet.copy-failed {
   right: 0;
   z-index: 1;
   padding: 2px var(--space-1);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--gray-2);
+  border: 1px solid var(--gray-6);
   border-radius: 6px;
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-popup);
   font-size: var(--text-xs);
   font-weight: 400;
-  color: var(--muted);
+  color: var(--gray-11);
   white-space: nowrap;
 }
 
 .copy-status-failed,
 button.copy-button.copy-failed {
-  color: var(--danger);
+  color: var(--danger-fg);
 }
 
 /* The Actions tab: the PR control, the link form and the run row, one under the other. */
@@ -1213,7 +1287,7 @@ button.copy-button.copy-failed {
   gap: var(--space-1);
   align-content: start;
   font-size: var(--text-sm);
-  color: var(--muted);
+  color: var(--gray-11);
 }
 
 .watch-fields {
@@ -1240,14 +1314,14 @@ button.link-button {
   padding: 0;
   font: inherit;
   font-size: var(--text-sm);
-  color: var(--muted);
+  color: var(--gray-11);
   cursor: pointer;
   background: none;
   border: 0;
 }
 
 button.link-button:hover:not(:disabled) {
-  color: var(--text);
+  color: var(--gray-12);
 }
 
 button.link-button:disabled {
@@ -1263,9 +1337,9 @@ button.link-button:disabled {
   padding: var(--space-2) var(--space-3);
   font: inherit;
   font-size: var(--text-md);
-  color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--border);
+  color: var(--gray-12);
+  background: var(--gray-1);
+  border: 1px solid var(--gray-6);
   border-radius: 8px;
 }
 
@@ -1275,12 +1349,12 @@ button.link-button:disabled {
 
 .field input[aria-invalid="true"],
 .field textarea[aria-invalid="true"] {
-  border-color: var(--danger);
+  border-color: var(--danger-fg);
 }
 
 .field-error,
 .run-error {
-  color: var(--danger);
+  color: var(--danger-fg);
 }
 
 /* The message box is above the messages, so the space is below it. */
@@ -1303,13 +1377,13 @@ button.link-button:disabled {
 }
 
 .run-reason {
-  color: var(--muted);
+  color: var(--gray-11);
 }
 
 .run-held {
   margin: var(--space-2) 0 0;
   font-size: var(--text-sm);
-  color: var(--muted);
+  color: var(--gray-11);
 }
 
 /* The command that resumes the run in a terminal. A long path wraps. */
@@ -1355,13 +1429,13 @@ button.link-button:disabled {
 }
 
 .message-user {
-  border-color: var(--accent);
+  border-color: var(--accent-fg);
 }
 
 /* A withdrawn message: no agent gets it. */
 .message-withdrawn {
-  color: var(--muted);
-  border-color: var(--border);
+  color: var(--gray-11);
+  border-color: var(--gray-6);
 }
 
 /* An agent message is Markdown. Its blocks have a gap between them and none at the edges of the card. */
@@ -1383,15 +1457,15 @@ button.link-button:disabled {
 
 .message-markdown blockquote {
   padding-left: var(--space-3);
-  color: var(--muted);
-  border-left: 3px solid var(--border);
+  color: var(--gray-11);
+  border-left: 3px solid var(--gray-6);
 }
 
 .message-markdown code {
   padding: 0 var(--space-1);
   font-family: var(--font-mono);
   font-size: 0.875em;
-  background: var(--bg);
+  background: var(--gray-3);
   border-radius: 4px;
 }
 
@@ -1425,8 +1499,8 @@ button.link-button:disabled {
   overflow-x: auto;
   white-space: pre;
   overflow-wrap: normal;
-  background: var(--bg);
-  border: 1px solid var(--border);
+  background: var(--gray-3);
+  border: 1px solid var(--gray-6);
   border-radius: 8px;
 }
 
@@ -1455,12 +1529,12 @@ button.link-button:disabled {
 .markdown-table :is(th, td) {
   padding: var(--space-1) var(--space-2);
   text-align: left;
-  border: 1px solid var(--border);
+  border: 1px solid var(--gray-6);
 }
 
 .subagent > summary {
   font-size: var(--text-sm);
-  color: var(--muted);
+  color: var(--gray-11);
   cursor: pointer;
 }
 
@@ -1520,7 +1594,7 @@ button.link-button:disabled {
 .watch-blocked {
   margin: 0;
   font-size: var(--text-sm);
-  color: var(--muted);
+  color: var(--gray-11);
 }
 
 /* The publish of a draft: the summary, the reasons and the button, one under the other. */
@@ -1536,7 +1610,7 @@ button.link-button:disabled {
 
 .draft-publish-note {
   font-size: var(--text-sm);
-  color: var(--muted);
+  color: var(--gray-11);
 }
 
 .watch-confirm {
@@ -1585,7 +1659,7 @@ button.link-button:disabled {
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-bottom: var(--space-4);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--gray-6);
 }
 
 .tab {
@@ -1595,7 +1669,7 @@ button.link-button:disabled {
   padding: var(--space-2) var(--space-3);
   margin-bottom: -1px;
   font: inherit;
-  color: var(--muted);
+  color: var(--gray-11);
   cursor: pointer;
   background: none;
   border: 0;
@@ -1603,33 +1677,33 @@ button.link-button:disabled {
 }
 
 .tab:hover {
-  color: var(--text);
+  color: var(--gray-12);
 }
 
 .tab[aria-selected="true"] {
   font-weight: 600;
-  color: var(--accent);
-  border-bottom-color: var(--accent);
+  color: var(--accent-fg);
+  border-bottom-color: var(--accent-fg);
 }
 
 .badge-unfiled,
 .badge-filing,
 .badge-fixing,
 .badge-open {
-  color: var(--warn-text);
-  background: var(--warn-soft);
+  color: var(--attention-fg);
+  background: var(--attention-muted);
 }
 
 .badge-filed,
 .badge-fixed {
-  color: var(--ok-text);
-  background: var(--ok-soft);
+  color: var(--success-fg);
+  background: var(--success-muted);
 }
 
 /* Sightings */
 
 .sighting-title {
-  color: var(--text);
+  color: var(--gray-12);
 }
 
 .sighting .card-title {
@@ -1638,9 +1712,9 @@ button.link-button:disabled {
 
 button.badge-blocked {
   font-family: inherit;
-  color: var(--danger);
+  color: var(--danger-fg);
   cursor: pointer;
-  background: var(--danger-soft);
+  background: var(--danger-muted);
   border: 0;
 }
 
@@ -1675,7 +1749,7 @@ button.badge-blocked:hover {
 
 .sighting-hint {
   font-variant-numeric: tabular-nums;
-  border: 1px solid var(--border);
+  border: 1px solid var(--gray-6);
 }
 
 /* Five buttons with a percent each do not fit in one row on a phone: a row wraps, and a label stays whole. */
@@ -1700,7 +1774,7 @@ button.badge-blocked:hover {
 
 .sighting-note {
   margin: var(--space-1) 0 0;
-  color: var(--muted);
+  color: var(--gray-11);
   font-size: var(--text-sm);
 }
 
@@ -1753,10 +1827,10 @@ button.badge-blocked:hover {
   padding: var(--space-2) var(--space-3);
   font: inherit;
   font-size: var(--text-sm);
-  color: var(--text);
+  color: var(--gray-12);
   resize: vertical;
-  background: var(--bg);
-  border: 1px solid var(--border);
+  background: var(--gray-1);
+  border: 1px solid var(--gray-6);
   border-radius: 8px;
 }
 
@@ -1775,10 +1849,10 @@ button.badge-blocked:hover {
 button.secondary {
   padding: var(--space-2) var(--space-4);
   font: inherit;
-  color: var(--text);
+  color: var(--gray-12);
   cursor: pointer;
   background: none;
-  border: 1px solid var(--border);
+  border: 1px solid var(--gray-6);
   border-radius: 8px;
 }
 
@@ -1796,18 +1870,18 @@ button.secondary:disabled {
 }
 
 .badge-update {
-  color: var(--accent);
-  background: var(--accent-soft);
+  color: var(--accent-fg);
+  background: var(--accent-muted);
 }
 
 .badge-create {
-  color: var(--ok-text);
-  background: var(--ok-soft);
+  color: var(--success-fg);
+  background: var(--success-muted);
 }
 
 .badge-cancel {
-  color: var(--danger);
-  background: var(--danger-soft);
+  color: var(--danger-fg);
+  background: var(--danger-muted);
 }
 
 .spec {
@@ -1816,7 +1890,7 @@ button.secondary:disabled {
   overflow-x: auto;
   font-size: var(--text-sm);
   white-space: pre-wrap;
-  background: var(--bg);
+  background: var(--gray-3);
   border-radius: 8px;
 }
 
@@ -1826,7 +1900,7 @@ button.secondary:disabled {
 
 .diff-caption {
   font-size: var(--text-sm);
-  color: var(--muted);
+  color: var(--gray-11);
 }
 
 /* One block for each line. An empty line keeps its height. */
@@ -1837,13 +1911,13 @@ button.secondary:disabled {
 }
 
 .diff ins {
-  color: var(--ok-text);
-  background: var(--ok-soft);
+  color: var(--success-fg);
+  background: var(--success-muted);
 }
 
 .diff del {
-  color: var(--danger);
-  background: var(--danger-soft);
+  color: var(--danger-fg);
+  background: var(--danger-muted);
 }
 
 /* Suggested issues: the cards of one list sit inside the card of the list. */
@@ -1864,8 +1938,8 @@ button.secondary:disabled {
 .activity-table {
   max-width: 100%;
   overflow-x: auto;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--gray-2);
+  border: 1px solid var(--gray-6);
   border-radius: var(--radius);
 }
 
@@ -1879,11 +1953,11 @@ button.secondary:disabled {
   padding: var(--space-1) var(--space-3);
   text-align: left;
   vertical-align: top;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--gray-6);
 }
 
 .activity-table th {
-  color: var(--muted);
+  color: var(--gray-11);
   font-weight: 600;
 }
 
@@ -1902,24 +1976,24 @@ button.secondary:disabled {
 }
 
 .activity-table tr.activity-failed td {
-  color: var(--danger);
+  color: var(--danger-fg);
 }
 
 .activity-table tr.activity-denied td {
-  color: var(--warn-text);
-  background: var(--warn-soft);
+  color: var(--severe-fg);
+  background: var(--severe-muted);
 }
 
 .activity-note {
   margin: 0 0 var(--space-2);
-  color: var(--muted);
+  color: var(--gray-11);
   font-size: var(--text-sm);
 }
 
 /* The Process tab: a diagram of each status machine of the specs on a wide screen, a list by state on a phone. */
 .process-intro {
   margin: 0 0 var(--space-4);
-  color: var(--muted);
+  color: var(--gray-11);
 }
 
 .process-machine {
@@ -1933,7 +2007,7 @@ button.secondary:disabled {
 
 .process-about {
   margin: 0 0 var(--space-3);
-  color: var(--muted);
+  color: var(--gray-11);
   font-size: var(--text-sm);
 }
 
@@ -1943,7 +2017,7 @@ button.secondary:disabled {
 }
 
 .process-spec {
-  color: var(--muted);
+  color: var(--gray-11);
   font-size: var(--text-sm);
   font-weight: 400;
 }
@@ -1957,8 +2031,8 @@ button.secondary:disabled {
   max-width: 100%;
   height: auto;
   padding: var(--space-3);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--gray-2);
+  border: 1px solid var(--gray-6);
   border-radius: var(--radius);
 }
 
@@ -1967,13 +2041,13 @@ button.secondary:disabled {
 }
 
 .process-node rect {
-  fill: var(--bg);
-  stroke: var(--border);
+  fill: var(--gray-3);
+  stroke: var(--gray-6);
   stroke-width: 1.5;
 }
 
 .process-node-button:hover rect {
-  stroke: var(--accent);
+  stroke: var(--accent-fg);
 }
 
 .process-node-button:focus {
@@ -1981,8 +2055,8 @@ button.secondary:disabled {
 }
 
 .process-node-selected rect {
-  fill: var(--accent-soft);
-  stroke: var(--accent);
+  fill: var(--accent-muted);
+  stroke: var(--accent-fg);
   stroke-width: 2.5;
 }
 
@@ -1991,8 +2065,8 @@ button.secondary:disabled {
 }
 
 .process-node-unmapped rect {
-  fill: var(--danger-soft);
-  stroke: var(--danger);
+  fill: var(--danger-muted);
+  stroke: var(--danger-fg);
 }
 
 .process-node-unmapped.process-node-selected rect {
@@ -2001,7 +2075,7 @@ button.secondary:disabled {
 
 /* The focus ring: thicker and in the text color, so it differs from the selected node, also on a selected node. */
 .process-node-button:focus-visible rect {
-  stroke: var(--text);
+  stroke: var(--gray-12);
   stroke-width: 3.5;
   stroke-dasharray: 6 3;
 }
@@ -2016,23 +2090,23 @@ button.secondary:disabled {
 }
 
 .process-node-name {
-  fill: var(--text);
+  fill: var(--gray-12);
   font-size: var(--text-lg);
   font-weight: 650;
 }
 
 .process-node-unmapped .process-node-name {
-  fill: var(--danger);
+  fill: var(--danger-fg);
 }
 
 .process-node-api {
-  fill: var(--muted);
+  fill: var(--gray-11);
   font-size: var(--text-xs);
 }
 
 .process-node-count {
-  fill: var(--muted);
-  color: var(--muted);
+  fill: var(--gray-11);
+  color: var(--gray-11);
   font-size: var(--text-md);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -2040,19 +2114,19 @@ button.secondary:disabled {
 
 .process-edge path {
   fill: none;
-  stroke: var(--muted);
+  stroke: var(--gray-11);
   stroke-width: 1.5;
 }
 
 .process-arrowhead {
-  fill: var(--muted);
+  fill: var(--gray-11);
 }
 
 .process-edge-label {
-  fill: var(--muted);
+  fill: var(--gray-11);
   font-size: var(--text-xs);
   paint-order: stroke;
-  stroke: var(--surface);
+  stroke: var(--gray-2);
   stroke-width: 4px;
 }
 
@@ -2071,22 +2145,22 @@ button.secondary:disabled {
   padding: 0 var(--space-2);
   font-weight: 600;
   line-height: 1.8;
-  color: var(--accent);
+  color: var(--accent-fg);
   text-decoration: none;
   white-space: nowrap;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--gray-2);
+  border: 1px solid var(--gray-6);
   border-radius: 999px;
 }
 
 .process-chip:hover {
-  border-color: var(--accent);
+  border-color: var(--accent-fg);
 }
 
 .process-chip-unmapped {
-  color: var(--danger);
-  background: var(--danger-soft);
-  border-color: var(--danger);
+  color: var(--danger-fg);
+  background: var(--danger-muted);
+  border-color: var(--danger-fg);
 }
 
 .process-chip-state {
@@ -2095,37 +2169,37 @@ button.secondary:disabled {
 
 .process-chip-detail {
   font-weight: 400;
-  color: var(--muted);
+  color: var(--gray-11);
 }
 
 /* The steps that keep a state: a box next to the state, with a dashed line to it. */
 .process-notes rect {
-  fill: var(--surface);
-  stroke: var(--border);
+  fill: var(--gray-2);
+  stroke: var(--gray-6);
   stroke-dasharray: 3 3;
 }
 
 .process-notes-link {
   fill: none;
-  stroke: var(--border);
+  stroke: var(--gray-6);
   stroke-width: 1.5;
   stroke-dasharray: 3 3;
 }
 
 .process-notes-head {
-  fill: var(--muted);
+  fill: var(--gray-11);
   font-size: var(--text-xs);
   font-weight: 600;
 }
 
 .process-notes-name {
-  fill: var(--text);
+  fill: var(--gray-12);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
 
 .process-more {
-  color: var(--muted);
+  color: var(--gray-11);
   line-height: 1.8;
 }
 
@@ -2133,25 +2207,25 @@ button.secondary:disabled {
 .process-next {
   padding-left: var(--space-5);
   margin: var(--space-2) 0 0;
-  color: var(--muted);
+  color: var(--gray-11);
   font-size: var(--text-sm);
 }
 
 .process-detail {
   padding: var(--space-4) var(--space-5);
   margin-top: var(--space-3);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--gray-2);
+  border: 1px solid var(--gray-6);
   border-radius: var(--radius);
 }
 
 .process-state-api {
-  color: var(--muted);
+  color: var(--gray-11);
   font-weight: 400;
 }
 
 .process-detail-unmapped {
-  border-color: var(--danger);
+  border-color: var(--danger-fg);
 }
 
 .process-detail h3 {
@@ -2196,8 +2270,8 @@ button.secondary:disabled {
 
 .process-group {
   padding: var(--space-3) var(--space-4);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--gray-2);
+  border: 1px solid var(--gray-6);
   border-radius: var(--radius);
 }
 
@@ -2212,11 +2286,11 @@ button.secondary:disabled {
 }
 
 .process-group-unmapped {
-  border-color: var(--danger);
+  border-color: var(--danger-fg);
 }
 
 .process-group-unmapped h3 {
-  color: var(--danger);
+  color: var(--danger-fg);
 }
 
 @media (min-width: 768px) {
@@ -2234,7 +2308,7 @@ button.secondary:disabled {
 .replies {
   margin-top: var(--space-3);
   padding-left: var(--space-4);
-  border-left: 2px solid var(--border);
+  border-left: 2px solid var(--gray-6);
 }
 
 .replies-title {
@@ -2267,23 +2341,23 @@ button.secondary:disabled {
 }
 
 .badge-draft {
-  color: var(--accent);
-  background: var(--accent-soft);
+  color: var(--accent-fg);
+  background: var(--accent-muted);
 }
 
 .badge-sending {
-  color: var(--warn-text);
-  background: var(--warn-soft);
+  color: var(--attention-fg);
+  background: var(--attention-muted);
 }
 
 .badge-sent {
-  color: var(--ok-text);
-  background: var(--ok-soft);
+  color: var(--success-fg);
+  background: var(--success-muted);
 }
 
 .reply-dropped .message-markdown,
 .reply-dropped > p:not(.card-meta) {
-  color: var(--muted);
+  color: var(--gray-11);
   text-decoration: line-through;
 }
 

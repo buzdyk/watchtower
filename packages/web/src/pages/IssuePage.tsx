@@ -265,7 +265,7 @@ function WatchItem({ watch, run }: { watch: Watch; run: Run | null }) {
       {watch.doneAt && (
         <>
           {" "}
-          <span id={doneBadge} className="badge badge-done">
+          <span id={doneBadge} className="badge badge-watch-done">
             done
           </span>
         </>
