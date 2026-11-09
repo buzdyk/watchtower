@@ -68,8 +68,12 @@ export function streamHub(stream: Stream) {
   const ports = new Set<MessagePort>();
   let unsubscribe: (() => void) | undefined;
   let ready = false;
+  let failed = false;
   const send = (event: StreamEvent) => {
-    if (event.kind !== "change") ready = event.kind === "ready";
+    if (event.kind !== "change") {
+      ready = event.kind === "ready";
+      failed = event.kind === "lost";
+    }
     for (const port of ports) port.postMessage(event);
   };
   const stop = (port: MessagePort) => {
@@ -77,6 +81,7 @@ export function streamHub(stream: Stream) {
     unsubscribe();
     unsubscribe = undefined;
     ready = false;
+    failed = false;
   };
   return {
     connect(port: MessagePort) {
@@ -85,7 +90,8 @@ export function streamHub(stream: Stream) {
         if (data !== "start" || ports.has(port)) return;
         ports.add(port);
         if (!unsubscribe) unsubscribe = stream.subscribe(send);
-        else port.postMessage((ready ? { kind: "ready" } : { kind: "lost" }) satisfies StreamEvent);
+        else if (ready) port.postMessage({ kind: "ready" } satisfies StreamEvent);
+        else if (failed) port.postMessage({ kind: "lost" } satisfies StreamEvent);
       };
       // A browser with the close event of MessagePort tells when the tab of a port goes. The tab also sends
       // stop on pagehide.

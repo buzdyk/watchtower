@@ -346,9 +346,31 @@ describe("streamHub", () => {
     stream.send("ready");
     stream.send("change", change("watches"));
     stream.fail();
-    // The stream was not ready when port two started.
     expect(one.events).toEqual(["ready", "watches", "lost"]);
-    expect(two.events).toEqual(["lost", "ready", "watches", "lost"]);
+    expect(two.events).toEqual(["ready", "watches", "lost"]);
+  });
+
+  it("sends nothing to a port that starts while the first connection opens, until ready", () => {
+    const hub = streamHub(eventSourceStream("/api/events"));
+    const one = tabPort(hub);
+    one.start();
+    const stream = FakeEventSource.all[0]!;
+    const early = tabPort(hub);
+    early.start();
+    expect(early.events).toEqual([]);
+    stream.send("ready");
+    expect(early.events).toEqual(["ready"]);
+
+    // The last stop clears the error: the next stream opens with no lost.
+    stream.fail();
+    one.stop();
+    early.stop();
+    one.start();
+    const next = tabPort(hub);
+    next.start();
+    expect(next.events).toEqual([]);
+    FakeEventSource.all[1]!.send("ready");
+    expect(next.events).toEqual(["ready"]);
   });
 
   it("sends ready at once to a port that starts while the stream is open", () => {
@@ -356,13 +378,7 @@ describe("streamHub", () => {
     const one = tabPort(hub);
     one.start();
     const stream = FakeEventSource.all[0]!;
-
-    // Before ready, the port gets lost, then the ready of the stream.
-    const early = tabPort(hub);
-    early.start();
-    expect(early.events).toEqual(["lost"]);
     stream.send("ready");
-    expect(early.events).toEqual(["lost", "ready"]);
 
     const late = tabPort(hub);
     late.start();
@@ -456,9 +472,8 @@ describe("pageChanges", () => {
     stream.send("change", change("runs"));
     vi.advanceTimersByTime(50);
     stream.fail();
-    // The stream was not ready when tab two started.
     expect(one.topics()).toEqual(["ready", ["runs", "watches"], "lost"]);
-    expect(two.topics()).toEqual(["lost", "ready", ["runs", "watches"], "lost"]);
+    expect(two.topics()).toEqual(["ready", ["runs", "watches"], "lost"]);
 
     // A view that mounts later in a tab loads on the lost or the ready of the worker.
     const three = listen(pageChanges());
