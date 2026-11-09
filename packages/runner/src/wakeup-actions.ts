@@ -298,7 +298,7 @@ export function createWakeupActions({
           const open = (await client.watches.list({ issue: key })).find((w) => w.doneAt === null);
           queued = open
             ? await client.runs.create({ watchId: open.id, kind: "implementation" })
-            : (await client.watches.create({ issue: key, kind: "implementation" })).run;
+            : (await client.watches.create({ issue: key, kind: "implementation", startedBy: "watchtower" })).run;
         }
         log(`run ${queued.id}: queued a dev run of ${key} after the publish of ${root}`);
       } catch (err) {

@@ -1093,6 +1093,7 @@ describe("the disk hold on the questions page", () => {
     expect(line).toHaveTextContent(
       "Disk space is low: /var/lib/docker and / have less than 5.0 GiB free. No run starts or resumes, so a sent message or an answer waits until there is space again. See the Dashboard.",
     );
+    expect([...line.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["/var/lib/docker", "/"]);
     expect(line.closest("[role=status]")).not.toBeNull();
     expect(within(line).getByRole("link", { name: "Dashboard" })).toHaveAttribute("href", "/");
   });

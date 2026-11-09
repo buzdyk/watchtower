@@ -292,6 +292,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
         return request("GET", path, undefined, { timeoutMs: LIVE_GET_TIMEOUT_MS });
       },
     },
+    // A page of the events feed: the open questions first, then the events, newest first. Its next is the before of
+    // the page after it.
+    feed: (params: { before?: string; limit?: number; actor?: s.Actor } = {}) => call("GET", `/feed${query(params)}`, s.FeedPage),
     extractions: {
       // The extractions of all the watches, in the order of ExtractionListQuery. With a limit, a page of at most
       // limit rows. Its next is the cursor of the page after it. An empty status sends no status, as no status

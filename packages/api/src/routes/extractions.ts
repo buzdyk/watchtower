@@ -551,8 +551,9 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         // after the check, so the start runs in a savepoint: its conflict rolls back only the start. Any other
         // error rolls back the link. The check also skips a scoping start when the issue is closed in the store.
         const kind = then === "scope" ? "scoping" : "implementation";
-        const started =
-          then && (await canStartWatch(tx, issue, kind)) ? await startIfNoActiveRun(tx, { issue, kind, prompt: "", fromSighting: false }) : null;
+        // Only the user picks Scope or Dev, so the user starts the watch.
+        const start = { issue, kind, prompt: "", fromSighting: false, startedBy: "user" } as const;
+        const started = then && (await canStartWatch(tx, issue, kind)) ? await startIfNoActiveRun(tx, start) : null;
         const [row] = await tx
           .update(extractions)
           .set({ status: "filed", issue, error: null, startedWatchId: started?.watch.id ?? null, decidedAt: now() })

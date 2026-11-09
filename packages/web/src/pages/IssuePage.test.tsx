@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
 import { issue, question, run, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
+import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -64,6 +65,17 @@ describe("issue page header", () => {
       "https://linear.app/vibegarage/issue/WT-86",
     );
     expect(client.issues.get).toHaveBeenCalledWith("WT-86");
+  });
+
+  it("copies the issue key, with the copy button outside the heading", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeText = mockClipboard();
+    const v = view(issueClient(), "/issues/WT-86");
+    const heading = await v.findByRole("heading", { level: 1, name: "WT-86 Issue page tabs" });
+    expect(within(heading).queryByRole("button")).not.toBeInTheDocument();
+    expectQuietButtonsInRows();
+    await user.click(within(header(v)).getByRole("button", { name: "Copy issue ID" }));
+    expect(writeText).toHaveBeenCalledWith("WT-86");
   });
 
   it("shows the key and Open in Linear, with no title and no status, when the issue is not synced", async () => {

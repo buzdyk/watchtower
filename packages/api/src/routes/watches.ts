@@ -20,6 +20,7 @@ import {
   samePr,
   unfiledBlock,
   type Activity,
+  type Actor,
   type Ask,
   type Check,
   type Extraction,
@@ -123,19 +124,19 @@ async function hasRunOfKind(store: Reader, watchId: string, kind: "chat" | "ops"
   return Boolean(row);
 }
 
-// Starts the watch and its first run. An open sighting of the issue becomes watched, with the
+// Starts the watch and its first run. startedBy: who starts it. An open sighting of the issue becomes watched, with the
 // prompt as its message. More than one chat can be open (ADR 0019). A scoping run needs an issue that is
 // not closed in the store (requireOpenIssue).
 export async function startWatch(
   store: Store,
-  input: { issue: string | null; kind: StartKind; prompt: string; fromSighting: boolean },
+  input: { issue: string | null; kind: StartKind; prompt: string; fromSighting: boolean; startedBy: Actor },
 ): Promise<StartedWatch> {
   if (input.issue && input.kind === "scoping") await requireOpenIssue(store, input.issue);
   if (input.issue) await requireNoOpenWatch(store, input.issue);
   const at = now();
   const [watch] = await store
     .insert(watches)
-    .values({ id: randomUUID(), issue: input.issue, createdAt: at })
+    .values({ id: randomUUID(), issue: input.issue, createdAt: at, startedBy: input.startedBy })
     .returning(fields(watches));
   const run = await insertRun(store, watch!, input.kind, input.prompt, { fromSighting: input.fromSighting });
   if (input.issue) {

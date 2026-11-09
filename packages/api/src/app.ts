@@ -12,6 +12,7 @@ import { doneRoutes } from "./routes/done.ts";
 import { draftRoutes } from "./routes/drafts.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { extractionRoutes } from "./routes/extractions.ts";
+import { feedRoutes } from "./routes/feed.ts";
 import { findingRoutes } from "./routes/findings.ts";
 import { inProgressRoutes } from "./routes/in-progress.ts";
 import { issueRoutes } from "./routes/issues.ts";
@@ -58,6 +59,7 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   });
 
   app.route("/events", eventRoutes(changes, { pingMs: eventPingMs }));
+  app.route("/feed", feedRoutes(db));
   app.route("/questions", questionRoutes(db));
   app.route("/reviews", reviewRoutes(db));
   app.route("/findings", findingRoutes(db));
