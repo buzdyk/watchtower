@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError, type Reply, type ReplyRound, type ReplyRoundStatus } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { CopyButton } from "../components/CopyButton.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 
 // The statuses of a round that the user can edit and send, as in the api.
@@ -66,11 +67,15 @@ export function RepliesPanel({ round, running, onChange }: Props) {
     <section className="replies" aria-labelledby={`${id}-title`}>
       {/* The run cards have no heading, so the title of the panel is an h2 below the page title, as the cards of
           the other tabs. */}
-      <h2 id={`${id}-title`} ref={title} tabIndex={-1} className="card-meta replies-title">
-        <span>Replies</span>
-        <span className={`badge badge-${round.status}`}>{round.status}</span>
-        <code title={round.headSha}>{round.headSha.slice(0, 7)}</code>
-      </h2>
+      {/* The copy button is outside the heading, so the name of the heading does not hold its label. */}
+      <div className="card-meta replies-title">
+        <h2 id={`${id}-title`} ref={title} tabIndex={-1} className="replies-heading">
+          <span>Replies</span>
+          <span className={`badge badge-${round.status}`}>{round.status}</span>
+          <code title={round.headSha}>{round.headSha.slice(0, 7)}</code>
+        </h2>
+        <CopyButton text={round.headSha} label="Copy SHA" quiet />
+      </div>
       <div role="status">
         <span className="visually-hidden">The round is {round.status}.</span>
         {round.error && <p className="run-error">{round.error}</p>}

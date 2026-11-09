@@ -1049,6 +1049,50 @@ button.copy-button:focus-visible {
   color: var(--text);
 }
 
+/* A value with its copy button, inside a line of text. The button sits next to the value, not at the end of the line. */
+.copy-value {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.copy-value button.copy-button {
+  margin: calc(-1 * var(--space-1)) 0;
+}
+
+/* A long branch name breaks, so it does not widen the card. */
+.copy-value code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* In a title line, the button sits after the heading. In a line of text, after the status. */
+.title-line button.copy-button {
+  margin: 0;
+}
+
+.checkout-state button.copy-button {
+  margin: 0 0 0 var(--space-1);
+  padding: 0;
+  vertical-align: middle;
+}
+
+/* A quiet button shows only on hover and on focus of its row. Opacity keeps it a tab stop. A screen with no hover
+   shows it always. */
+button.copy-quiet {
+  opacity: 0;
+}
+
+:is(.card-meta, .copy-row, .title-line):is(:hover, :focus-within) button.copy-quiet {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  button.copy-quiet {
+    opacity: 1;
+  }
+}
+
 /* The Actions tab: the PR control, the link form and the run row, one under the other. */
 .watch-controls {
   display: grid;
@@ -2085,6 +2129,19 @@ button.secondary:disabled {
 
 .replies-title {
   margin: 0 0 var(--space-2);
+}
+
+.replies-heading {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: inherit;
+  align-items: center;
+  margin: 0;
+  font-size: inherit;
+}
+
+.replies-title button.copy-button {
+  margin: calc(-1 * var(--space-1)) 0;
 }
 
 .badge-draft {

@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { Link } from "react-router";
 import type { OpsAction, OpsState, Release, Run } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { CopySha } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { topicsOf } from "../topics.ts";
 import { formatDate, formatRelative } from "../time.ts";
@@ -190,7 +191,7 @@ function ReleaseRow({ release }: { release: Release }) {
       <p id={`${id}-title`} className="card-meta">
         <span className={`badge badge-${release.status}`}>{release.status}</span>
         {release.sha ? (
-          <code title={release.sha}>{release.sha.slice(0, 7)}</code>
+          <CopySha sha={release.sha} />
         ) : (
           <span>{release.status === "running" ? "No SHA yet" : "No SHA"}</span>
         )}

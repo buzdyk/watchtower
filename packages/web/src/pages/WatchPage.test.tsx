@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
 import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, search, watch } from "../test/fixtures.ts";
+import { mockClipboard } from "../test/clipboard.ts";
 import { headingFaults, mockOverflow, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
@@ -2515,6 +2516,45 @@ describe("watch header", () => {
     await openRuns(user, v);
     const card = v.getByRole("article", { name: "WT-12 handoff" });
     expect(within(card).queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
+  });
+
+  it("copies the issue ID and the branch from the header", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeText = mockClipboard();
+    const v = view(
+      fakeClient({
+        getWatch: async () =>
+          withRuns(
+            run({ id: "r1", kind: "implementation", status: "done", branch: "buzdykgregory/wt-12-old" }),
+            run({ id: "r2", kind: "handoff", status: "done", branch: "buzdykgregory/wt-12-store" }),
+            run({ id: "r3", kind: "chat", status: "done", branch: null }),
+          ),
+        getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages" }),
+      }),
+      "/watches/w1",
+    );
+    const heading = await v.findByRole("heading", { level: 1, name: "Store the agent messages" });
+    const header = heading.closest("header")!;
+    await user.click(within(heading.parentElement!).getByRole("button", { name: "Copy issue ID" }));
+    expect(writeText).toHaveBeenLastCalledWith("WT-12");
+    // The branch of the latest run that has one.
+    expect(await within(header).findByText("buzdykgregory/wt-12-store")).toBeInTheDocument();
+    await user.click(within(header).getByRole("button", { name: "Copy branch" }));
+    expect(writeText).toHaveBeenLastCalledWith("buzdykgregory/wt-12-store");
+  });
+
+  it("copies the branch of a watch without an issue, and shows no branch line with no branch", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeText = mockClipboard();
+    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run({ branch: "wt-chat" })), issue: null }) }), "/watches/w1");
+    const header = (await v.findByRole("heading", { level: 1, name: "Watch" })).closest("header")!;
+    await user.click(await within(header).findByRole("button", { name: "Copy branch" }));
+    expect(writeText).toHaveBeenLastCalledWith("wt-chat");
+    cleanup();
+    const w = view(fakeClient({ getWatch: async () => ({ ...withRuns(started), issue: null }) }), "/watches/w1");
+    const none = (await w.findByRole("heading", { level: 1, name: "Watch" })).closest("header")!;
+    expect(await within(none).findByText(/^Started/)).toBeInTheDocument();
+    expect(within(none).queryByRole("button", { name: "Copy branch" })).not.toBeInTheDocument();
   });
 
   it("shows the PR of a watch without an issue", async () => {

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 
-const SHOWN_MS = 1500;
+// How long the button says Copied, or Could not copy.
+export const SHOWN_MS = 2000;
 
 // A plain http page has no navigator.clipboard, so the copy uses a textarea and execCommand.
 async function writeText(text: string): Promise<void> {
@@ -26,7 +27,10 @@ async function writeText(text: string): Promise<void> {
   }
 }
 
-export function CopyButton({ text, label = "Copy message" }: { text: string; label?: string }) {
+// quiet: the button shows only on hover and on focus of its row (a .card-meta, a .copy-row or a .title-line), so the row
+// stays quiet.
+// It stays a tab stop: the focus of the button is a focus in the row, so it shows.
+export function CopyButton({ text, label = "Copy message", quiet = false }: { text: string; label?: string; quiet?: boolean }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -46,7 +50,7 @@ export function CopyButton({ text, label = "Copy message" }: { text: string; lab
   // The status is not in the button: the children of a button are presentational, so a screen reader can skip them.
   return (
     <>
-      <button type="button" className="copy-button" aria-label={label} title={label} onClick={copy}>
+      <button type="button" className={quiet ? "copy-button copy-quiet" : "copy-button"} aria-label={label} title={label} onClick={copy}>
         <Icon className="icon" size={16} aria-hidden="true" focusable="false" />
       </button>
       <span className="visually-hidden" role="status">
@@ -54,4 +58,20 @@ export function CopyButton({ text, label = "Copy message" }: { text: string; lab
       </span>
     </>
   );
+}
+
+// A value that the user copies to a terminal or to GitHub: a SHA, a run ID, a branch or an issue key. The page shows
+// the short form, with the full value in the title. The button copies the full value.
+export function CopyValue({ value, short = value, label }: { value: string; short?: string; label: string }) {
+  return (
+    <span className="copy-value">
+      <code title={value}>{short}</code>
+      <CopyButton text={value} label={label} quiet />
+    </span>
+  );
+}
+
+// A SHA as its first 7 characters, as git shows it. The button copies the full SHA.
+export function CopySha({ sha, label = "Copy SHA" }: { sha: string; label?: string }) {
+  return <CopyValue value={sha} short={sha.slice(0, 7)} label={label} />;
 }

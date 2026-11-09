@@ -3,6 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Run } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { CopySha, CopyValue } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate, formatDuration, formatRelative } from "../time.ts";
 import { CLOCK_MS, useNow } from "../useLive.ts";
@@ -43,6 +44,7 @@ export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
         <span className={`badge badge-${run.status}`}>{run.status}</span>
         <RunHeartbeat run={run} />
       </p>
+      <RunIds run={run} />
       <p id={timeLine} className="run-time" tabIndex={-1}>
         {elapsed(run)}
       </p>
@@ -57,6 +59,28 @@ export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
       <StopRun run={run} onStopped={onStopped} errorLine={errorLine} timeLine={timeLine} />
       <ResumeCommand run={run} />
     </article>
+  );
+}
+
+// The values of the run that the user copies to a terminal or to GitHub: the run ID (a UUID, shown as its first 8
+// characters), the branch, and the base SHA of a merge run. Each has a copy button.
+function RunIds({ run }: { run: Run }) {
+  return (
+    <p className="card-meta">
+      <span>
+        Run <CopyValue value={run.id} short={run.id.slice(0, 8)} label="Copy run ID" />
+      </span>
+      {run.branch && (
+        <span>
+          Branch <CopyValue value={run.branch} label="Copy branch" />
+        </span>
+      )}
+      {run.baseSha && (
+        <span>
+          Base <CopySha sha={run.baseSha} label="Copy base SHA" />
+        </span>
+      )}
+    </p>
   );
 }
 

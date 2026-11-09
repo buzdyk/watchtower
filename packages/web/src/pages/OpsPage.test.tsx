@@ -2,6 +2,7 @@ import { act, within } from "@testing-library/react";
 import type { OpsState, Release, Run } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { run } from "../test/fixtures.ts";
+import { mockClipboard } from "../test/clipboard.ts";
 import { RELEASES_SHOWN, SUPERVISOR_STALE_MS } from "./OpsPage.tsx";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { FALLBACK_LOAD_MS } from "../useLive.ts";
@@ -461,7 +462,8 @@ describe("ops page", () => {
     expect(within(error).queryByRole("link", { name: "release-3" })).not.toBeInTheDocument();
     expect(within(error).getByText("publish failed")).toHaveClass("badge-publish-failed");
     expect(within(error).getByText("GitHub: 502 Bad Gateway")).toHaveClass("run-error");
-    expect(within(error).queryByRole("button")).not.toBeInTheDocument();
+    // The only button is the copy button of the SHA.
+    expect(within(error).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Copy SHA"]);
 
     expect(within(failed).queryByText(/^(published|publishing|publish failed)$/)).not.toBeInTheDocument();
     expect(within(failed).queryByText(/^release-/)).not.toBeInTheDocument();
@@ -485,6 +487,16 @@ describe("ops page", () => {
     const links = within(await releaseList(v)).getAllByRole("link", { name: "Open the watch" });
     expect(links).toHaveLength(RELEASES_SHOWN);
     expect(links[0]).toHaveAttribute("href", "/runs/op0");
+  });
+
+  it("copies the full SHA of a release from its row", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeText = mockClipboard();
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({})] }), "/ops");
+    const row = within(await releaseList(v)).getByRole("article");
+    expect(within(row).getByText(SHA.slice(0, 7))).toHaveAttribute("title", SHA);
+    await user.click(within(row).getByRole("button", { name: "Copy SHA" }));
+    expect(writeText).toHaveBeenCalledWith(SHA);
   });
 
   it("says that there is no release yet", async () => {

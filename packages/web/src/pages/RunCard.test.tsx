@@ -11,6 +11,7 @@ import { ClientProvider } from "../client.tsx";
 import { IssueTitlesProvider } from "../issueTitles.tsx";
 import { run } from "../test/fixtures.ts";
 import { fakeClient, setupUser } from "../test/render.tsx";
+import { mockClipboard } from "../test/clipboard.ts";
 import { formatDate } from "../time.ts";
 import type { WebClient } from "../client.tsx";
 import { AgentWorking, RunCard, resumeCommand } from "./RunCard.tsx";
@@ -164,6 +165,32 @@ describe("run card", () => {
     const error = within(failed).getByText("worktree already exists");
     expect(error).toHaveClass("run-error");
     expect(error).not.toHaveClass("run-reason");
+  });
+});
+
+describe("run card copy", () => {
+  const id = "3f2c9a10-5b7e-4d21-9c3a-0e8f6b1d2a47";
+  const baseSha = "0123456789abcdef0123456789abcdef01234567";
+
+  it("copies the full run ID, the branch and the full base SHA", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeText = mockClipboard();
+    const c = card(run({ id, kind: "merge", status: "done", branch: "buzdykgregory/wt-743-copy", baseSha }));
+    expect(within(c).getByText("3f2c9a10")).toHaveAttribute("title", id);
+    expect(within(c).getByText("0123456")).toHaveAttribute("title", baseSha);
+    await user.click(within(c).getByRole("button", { name: "Copy run ID" }));
+    expect(writeText).toHaveBeenLastCalledWith(id);
+    await user.click(within(c).getByRole("button", { name: "Copy branch" }));
+    expect(writeText).toHaveBeenLastCalledWith("buzdykgregory/wt-743-copy");
+    await user.click(within(c).getByRole("button", { name: "Copy base SHA" }));
+    expect(writeText).toHaveBeenLastCalledWith(baseSha);
+  });
+
+  it("shows only the run ID when the run has no branch and no base SHA", () => {
+    const c = card(run({ id }));
+    expect(within(c).getByRole("button", { name: "Copy run ID" })).toBeInTheDocument();
+    expect(within(c).queryByRole("button", { name: "Copy branch" })).not.toBeInTheDocument();
+    expect(within(c).queryByRole("button", { name: "Copy base SHA" })).not.toBeInTheDocument();
   });
 });
 
@@ -524,7 +551,7 @@ describe("resume command", () => {
   it.each(["queued", "running", "interrupted"] as const)("shows no command on a %s run: the runner has the session", (status) => {
     const c = card(run({ status, ...session }));
     expect(c).not.toHaveTextContent("claude --resume");
-    expect(within(c).queryByRole("button", { name: /Copy/ })).not.toBeInTheDocument();
+    expect(within(c).queryByRole("button", { name: "Copy the command that resumes the run" })).not.toBeInTheDocument();
   });
 
   it.each([
@@ -533,7 +560,7 @@ describe("resume command", () => {
   ])("shows no command on a run with %s", (_, fields) => {
     const c = card(run({ status: "done", ...fields }));
     expect(c).not.toHaveTextContent("claude --resume");
-    expect(within(c).queryByRole("button", { name: /Copy/ })).not.toBeInTheDocument();
+    expect(within(c).queryByRole("button", { name: "Copy the command that resumes the run" })).not.toBeInTheDocument();
   });
 
   it("quotes a cwd with a space or a single quote", () => {
@@ -614,7 +641,7 @@ describe("resume command", () => {
     const field = within(c).getByRole("textbox", { name: "Command that resumes the run" });
     expect(field).toHaveValue(command);
     expect(field).toHaveAttribute("readonly");
-    expect(within(c).queryByRole("button", { name: /Copy/ })).not.toBeInTheDocument();
+    expect(within(c).queryByRole("button", { name: "Copy the command that resumes the run" })).not.toBeInTheDocument();
   });
 });
 

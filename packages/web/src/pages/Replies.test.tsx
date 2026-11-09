@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { headingFaults } from "../test/a11y.ts";
 import { reply, replyRound, run, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, setupUser, view } from "../test/render.tsx";
+import { mockClipboard } from "../test/clipboard.ts";
 
 const answerRun = (over: Partial<Run> = {}) => run({ kind: "answer", status: "done", ...over });
 const withRuns = (...runs: Run[]) => ({
@@ -28,6 +29,17 @@ async function show(signal: AbortSignal, round: ReplyRound, more: Parameters<typ
 }
 
 describe("replies panel", () => {
+  it("copies the full head SHA of the round, with the copy button outside the heading", async ({ signal }) => {
+    const headSha = "0123456789abcdef0123456789abcdef01234567";
+    const { user, panel } = await show(signal, replyRound({ headSha }));
+    const writeText = mockClipboard();
+    const heading = panel.getByRole("heading", { level: 2, name: /^Replies/ });
+    expect(heading).toHaveTextContent("0123456");
+    expect(within(heading).queryByRole("button")).not.toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: "Copy SHA" }));
+    expect(writeText).toHaveBeenCalledWith(headSha);
+  });
+
   it("shows each reply with its thread, triage and text under the answer run", async ({ signal }) => {
     const { region, panel } = await show(signal, replyRound(), {}, [answerRun(), run({ id: "r0", kind: "handoff", status: "done" })]);
     // The panel is in the item of the answer run r1, not in the item of the run r0.
@@ -118,10 +130,12 @@ describe("replies panel", () => {
     const { user, region, panel } = await show(signal, replyRound(), {
       sendReplyRound: async () => replyRound({ status: "failed", error: "gh api failed: HTTP 502" }),
     });
-    expect(panel.getByRole("status")).toHaveTextContent("The round is draft.");
+    // The status of the copy button of the head SHA comes first.
+    const status = () => panel.getAllByRole("status")[1];
+    expect(status()).toHaveTextContent("The round is draft.");
     await user.click(panel.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(region.querySelector("h2")).toHaveFocus());
-    expect(panel.getByRole("status")).toHaveTextContent("The round is failed.gh api failed: HTTP 502");
+    expect(status()).toHaveTextContent("The round is failed.gh api failed: HTTP 502");
   });
 
   it("drops a reply and undoes the drop; Send is disabled when each reply is dropped", async ({ signal }) => {
@@ -171,7 +185,8 @@ describe("replies panel", () => {
   it.for<ReplyRoundStatus>(["sending", "sent", "superseded"])("shows a round in %s read-only, with its status", async (status, { signal }) => {
     const { panel } = await show(signal, replyRound({ status }));
     expect(panel.getByText(status)).toBeInTheDocument();
-    expect(panel.queryByRole("button")).not.toBeInTheDocument();
+    // The only button is the copy button of the head SHA.
+    expect(panel.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Copy SHA"]);
   });
 
   it("shows the PR number next to a reply on a thread of another PR", async ({ signal }) => {
