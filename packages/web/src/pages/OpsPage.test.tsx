@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChangesProvider } from "../changes.tsx";
 import { ClientProvider } from "../client.tsx";
 import { run } from "../test/fixtures.ts";
+import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 import { OpsPage, RELEASES_PAGE, SUPERVISOR_STALE_MS } from "./OpsPage.tsx";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
@@ -478,7 +479,8 @@ describe("ops page", () => {
     expect(within(error).queryByRole("link", { name: "release-3" })).not.toBeInTheDocument();
     expect(within(error).getByText("publish failed")).toHaveClass("badge-publish-failed");
     expect(within(error).getByText("GitHub: 502 Bad Gateway")).toHaveClass("run-error");
-    expect(within(error).queryByRole("button")).not.toBeInTheDocument();
+    // The only button is the copy button of the SHA.
+    expect(within(error).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Copy SHA"]);
 
     expect(within(failed).queryByText(/^(published|publishing|publish failed)$/)).not.toBeInTheDocument();
     expect(within(failed).queryByText(/^release-/)).not.toBeInTheDocument();
@@ -534,6 +536,51 @@ describe("ops page", () => {
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
     expect(within(await releaseList(v)).getAllByRole("article")).toHaveLength(RELEASES_PAGE);
     expect(within(page(v)).queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+  });
+
+  it("copies the full SHA of a release from its row", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeText = mockClipboard();
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({})] }), "/ops");
+    const row = within(await releaseList(v)).getByRole("article");
+    expect(within(row).getByText(SHA.slice(0, 7))).toHaveAttribute("title", SHA);
+    expectQuietButtonsInRows();
+    await user.click(within(row).getByRole("button", { name: "Copy SHA" }));
+    expect(writeText).toHaveBeenCalledWith(SHA);
+  });
+
+  // The card has the name of its title line. The copy button and its status are outside the title, so a copy does not
+  // change the name of the card.
+  it("keeps the copy button and its status out of the name of a release card", async ({ signal }) => {
+    const user = setupUser(signal);
+    mockClipboard();
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({})] }), "/ops");
+    const row = within(await releaseList(v)).getByRole("article");
+    const title = document.getElementById(row.getAttribute("aria-labelledby")!)!;
+    expect(title).toHaveTextContent(SHA.slice(0, 7));
+    expect(within(title).queryByRole("button")).not.toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Copy SHA" }));
+    expect(within(row).getByRole("status")).toHaveTextContent("Copied");
+    expect(row).toHaveAccessibleName(/^done.*a1b2c3d.*Started/);
+    expect(row).not.toHaveAccessibleName(/Cop(y|ied)/);
+  });
+
+  // A release line has the name of its status, SHA and date. Its copy button is outside them.
+  it("copies the full SHA of a release line, and keeps the copy button out of the name of the line", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeText = mockClipboard();
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({ prevSha: "f".repeat(40) })] }), "/ops");
+    const line = within(await releaseList(v)).getByRole("article");
+    expect(line).toHaveClass("release-line");
+    expectQuietButtonsInRows();
+    await user.click(within(line).getByRole("button", { name: "Copy SHA" }));
+    expect(writeText).toHaveBeenCalledWith(SHA);
+    expect(within(line).getByRole("status")).toHaveTextContent("Copied");
+    for (const part of line.getAttribute("aria-labelledby")!.split(" ")) {
+      expect(within(document.getElementById(part)!).queryByRole("button")).not.toBeInTheDocument();
+    }
+    expect(line).toHaveAccessibleName(/^done a1b2c3d /);
+    expect(line).not.toHaveAccessibleName(/Cop(y|ied)/);
   });
 
   it("says that there is no release yet", async () => {

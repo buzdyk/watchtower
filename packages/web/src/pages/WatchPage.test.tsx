@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
 import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, search, watch } from "../test/fixtures.ts";
+import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 import { headingFaults, mockOverflow, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
@@ -1584,7 +1585,7 @@ describe("watch extractions", () => {
       expect(within(card).getByRole("button", { name: "Back to unfiled" })).toBeEnabled();
     });
 
-    it("shows a fixed extraction with its badge, the short sha and no action", async ({ signal }) => {
+    it("shows a fixed extraction with its badge, the short sha with its copy button, and no action", async ({ signal }) => {
       const user = setupUser(signal);
       const { v } = fixable(async () => [extraction({ status: "fixed", sha })]);
       await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
@@ -1593,7 +1594,12 @@ describe("watch extractions", () => {
       await v.findByRole("log", { name: "Messages", hidden: true });
       expect(within(card).getByText("fixed")).toHaveClass("badge-fixed");
       expect(within(card).getByText("0123456")).toHaveAttribute("title", sha);
-      expect(buttons(card)).toEqual([]);
+      // The only button copies the full sha.
+      expect(within(card).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Copy SHA"]);
+      const writeText = mockClipboard();
+      expectQuietButtonsInRows(card);
+      await user.click(within(card).getByRole("button", { name: "Copy SHA" }));
+      expect(writeText).toHaveBeenCalledWith(sha);
     });
   });
 
@@ -2515,6 +2521,47 @@ describe("watch header", () => {
     await openRuns(user, v);
     const card = v.getByRole("article", { name: "WT-12 handoff" });
     expect(within(card).queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
+  });
+
+  it("copies the issue ID and the branch from the header", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeText = mockClipboard();
+    const v = view(
+      fakeClient({
+        getWatch: async () =>
+          withRuns(
+            run({ id: "r1", kind: "implementation", status: "done", branch: "buzdykgregory/wt-12-old" }),
+            run({ id: "r2", kind: "handoff", status: "done", branch: "buzdykgregory/wt-12-store" }),
+            run({ id: "r3", kind: "chat", status: "done", branch: null }),
+          ),
+        getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages" }),
+      }),
+      "/watches/w1",
+    );
+    const heading = await v.findByRole("heading", { level: 1, name: "Store the agent messages" });
+    const header = heading.closest("header")!;
+    await user.click(within(heading.parentElement!).getByRole("button", { name: "Copy issue ID" }));
+    expect(writeText).toHaveBeenLastCalledWith("WT-12");
+    // The branch of the latest run that has one.
+    expect(await within(header).findByText("buzdykgregory/wt-12-store")).toBeInTheDocument();
+    expectQuietButtonsInRows();
+    await user.click(within(header).getByRole("button", { name: "Copy branch" }));
+    expect(writeText).toHaveBeenLastCalledWith("buzdykgregory/wt-12-store");
+  });
+
+  it("copies the branch of a watch without an issue, and shows no branch line with no branch", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeText = mockClipboard();
+    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run({ branch: "wt-chat" })), issue: null }) }), "/watches/w1");
+    const header = (await v.findByRole("heading", { level: 1, name: "Watch" })).closest("header")!;
+    await user.click(await within(header).findByRole("button", { name: "Copy branch" }));
+    expect(writeText).toHaveBeenLastCalledWith("wt-chat");
+    expectQuietButtonsInRows();
+    cleanup();
+    const w = view(fakeClient({ getWatch: async () => ({ ...withRuns(started), issue: null }) }), "/watches/w1");
+    const none = (await w.findByRole("heading", { level: 1, name: "Watch" })).closest("header")!;
+    expect(await within(none).findByText(/^Started/)).toBeInTheDocument();
+    expect(within(none).queryByRole("button", { name: "Copy branch" })).not.toBeInTheDocument();
   });
 
   it("shows the PR of a watch without an issue", async () => {
@@ -4801,7 +4848,7 @@ describe("the merge verdict on the watch page", () => {
     expect(within(section).getByText("hold")).toBeInTheDocument();
     expect(section).toHaveTextContent(`Merge verdict hold at ccccccc, since ${formatDate(at)}`);
     // The decision line is a live region: the verdict changes over the change stream.
-    expect(within(section).getByRole("status")).toHaveTextContent(`Merge verdict hold at ccccccc, since ${formatDate(at)}`);
+    expect(within(section).getAllByRole("status")[0]).toHaveTextContent(`Merge verdict hold at ccccccc, since ${formatDate(at)}`);
     expect(section).toHaveTextContent("The runner does not merge the PR. A person merges it, or a change to the PR removes the reasons.");
     expect(within(section).getAllByRole("listitem").map((li) => li.textContent)).toEqual(reasons);
     await openRuns(user, v);
@@ -4817,8 +4864,27 @@ describe("the merge verdict on the watch page", () => {
     expect(within(section).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["checks pending: test"]);
     current = { ...current, mergeVerdict: verdictOf("merge", []) };
     await act(async () => changes.ready());
-    await waitFor(() => expect(within(v.getByRole("region", { name: "Merge verdict" })).getByRole("status")).toHaveTextContent("Merge verdict merge at ccccccc"));
+    await waitFor(() => expect(within(v.getByRole("region", { name: "Merge verdict" })).getAllByRole("status")[0]).toHaveTextContent("Merge verdict merge at ccccccc"));
     expect(within(v.getByRole("region", { name: "Merge verdict" })).queryByRole("list")).not.toBeInTheDocument();
+  });
+
+  // The copy button is outside the live region, so a copy does not change the text of the verdict.
+  it("copies the full head SHA of the verdict", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeText = mockClipboard();
+    const v = view(
+      fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done" })), prUrl: pr, mergeVerdict: verdictOf("hold", reasons) }) }),
+      "/watches/w1",
+    );
+    const section = await v.findByRole("region", { name: "Merge verdict" });
+    expect(within(section).getByText("ccccccc")).toHaveAttribute("title", "c".repeat(40));
+    expectQuietButtonsInRows(section);
+    await user.click(within(section).getByRole("button", { name: "Copy SHA" }));
+    expect(writeText).toHaveBeenCalledWith("c".repeat(40));
+    const [verdict, copied] = within(section).getAllByRole("status");
+    expect(copied).toHaveTextContent("Copied");
+    expect(verdict).toHaveTextContent(`Merge verdict hold at ccccccc, since ${formatDate(at)}`);
+    expect(verdict).not.toHaveTextContent("Copied");
   });
 
   it("says that the check waits for the end of an active run", async () => {
