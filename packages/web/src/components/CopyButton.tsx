@@ -64,8 +64,8 @@ export function CopyButton({ text, label = "Copy message", quiet = false }: { te
   );
 }
 
-// A value that the user copies to a terminal or to GitHub: a SHA, a run ID, a branch or an issue key. The page shows
-// the short form, with the full value in the title. The button copies the full value.
+// A value with its copy button. The page shows the short form, with the full value in the title. The button copies
+// the full value.
 export function CopyValue({ value, short = value, label }: { value: string; short?: string; label: string }) {
   return (
     <span className="copy-value">
