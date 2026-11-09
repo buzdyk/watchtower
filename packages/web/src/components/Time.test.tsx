@@ -26,10 +26,13 @@ describe("Time", () => {
     expect(formatDate(at)).toMatch(/Oct 23, 2026, 11:55/);
   });
 
-  it("holds the ISO time in dateTime for a screen reader", () => {
+  // A screen reader reads the title as the description. The dateTime holds the ISO time for a machine.
+  it("gives the exact date and time as the accessible description, and the ISO time in dateTime", () => {
     const at = ago(5 * 60);
     render(<Time at={at} />);
-    expect(screen.getByText("5 minutes ago")).toHaveAttribute("dateTime", at);
+    const el = screen.getByText("5 minutes ago");
+    expect(el).toHaveAccessibleDescription(formatDate(at));
+    expect(el).toHaveAttribute("dateTime", at);
   });
 
   it("updates the text when a minute passes, with one timer for the page", async () => {
