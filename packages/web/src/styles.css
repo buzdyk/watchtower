@@ -521,13 +521,30 @@ a {
   overflow-wrap: anywhere;
 }
 
-/* The supervisor line of the Ops page has space under it, before the cards. */
+/* The supervisor line of the Ops page has space under it, before the tabs. */
 .ops-supervisor {
   margin-bottom: var(--space-4);
 }
 
 .ops-releases {
   margin-top: var(--space-5);
+}
+
+/* A release with nothing to show but its status is one line, with less padding than a card. */
+.release-line {
+  padding: var(--space-2) var(--space-4);
+}
+
+.release-line .card-meta {
+  margin: 0;
+}
+
+.release-line .run-error {
+  margin: 0;
+}
+
+.ops-more {
+  margin: var(--space-4) 0 0;
 }
 
 .release-prs {
@@ -2155,4 +2172,13 @@ button.secondary:disabled {
 
 .stack-up.card-meta {
   margin: 0;
+}
+
+/* A done ops or check watch: one line, with no title line under it. */
+.card-line .card-meta {
+  margin: 0;
+}
+
+.card-line-title {
+  font-weight: 600;
 }

@@ -17,8 +17,9 @@ app three fixed ops actions: `runner`, `pull` and `up`. It says that a new actio
 
 ## Decision
 
-The web app has a Release button next to the three ops buttons. The user starts each release
-with this button. The button uses the same disable rules as the other ops buttons.
+The web app has a Release button on the Ops page, in the Releases tab. The three other ops buttons
+are in the Commands tab. The user starts each release with the Release button. The Release button
+uses the same disable rules as the other ops buttons.
 
 A release is the fourth ops action `release`. It runs as an ops run of ADR 0017, with the same
 supervisor, tools, cwd and env. At most one ops run is active at a time.

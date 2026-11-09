@@ -20,7 +20,7 @@ export const READS = {
   replyRounds: ["reply_rounds", "replies"],
   activity: ["activity", "runs"],
   inProgress: ["watches", "issues", "runs", "run_stacks", "questions", "extractions", "messages", "wakeups"],
-  done: ["watches", "issues", "runs"],
+  done: ["watches", "issues", "runs", "releases", "messages"],
   stacks: ["runs", "run_stacks", "watches"],
   draft: ["drafts", "draft_docs", "issues", "runs", "wakeups", "questions"],
   checkout: ["checkout_report"],
