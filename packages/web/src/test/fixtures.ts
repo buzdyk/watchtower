@@ -103,6 +103,7 @@ export function watch(overrides: Partial<Watch> = {}): Watch {
     prMergedAt: null,
     mergeDoneAt: null,
     mergeVerdict: null,
+    startedBy: null,
     ...overrides,
   });
 }

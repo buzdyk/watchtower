@@ -2765,6 +2765,7 @@ describe("watch header", () => {
       prMergedAt: merged as string | null,
       mergeDoneAt: null as string | null,
       mergeVerdict: null,
+      startedBy: null,
       doneAt: null as string | null,
     };
     const client = fakeClient({

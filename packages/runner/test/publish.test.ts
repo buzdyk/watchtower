@@ -1288,7 +1288,7 @@ describe("dev runs after a publish", () => {
     issues.set("WT-14", { ...issues.get("WT-14")!, status: "In Progress" });
     // new-b is WT-201 and has an open watch. new-a is WT-200 and has only a done watch.
     fake.watches.list.mockImplementation(async (params) => {
-      const w = { createdAt: later, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null };
+      const w = { createdAt: later, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null };
       if (params?.issue === "WT-201") return [{ ...w, id: "w-open", issue: "WT-201", doneAt: null }];
       if (params?.issue === "WT-200") return [{ ...w, id: "w-old", issue: "WT-200", doneAt: later }];
       return [];
@@ -1297,7 +1297,7 @@ describe("dev runs after a publish", () => {
     // The blocker WT-201 first, then WT-200. WT-14 kept In Progress, WT-13 is a cancel, and the root has children.
     expect(devRuns(fake)).toEqual([
       { watchId: "w-open", kind: "implementation" },
-      { issue: "WT-200", kind: "implementation" },
+      { issue: "WT-200", kind: "implementation", startedBy: "watchtower" },
     ]);
     expect(fake.runs.create.mock.invocationCallOrder[0]!).toBeLessThan(fake.watches.create.mock.invocationCallOrder[0]!);
     expect(fake.watches.list.mock.calls.map(([p]) => p)).toEqual([{ issue: "WT-201" }, { issue: "WT-200" }]);
@@ -1317,7 +1317,7 @@ describe("dev runs after a publish", () => {
     fake.runs.create.mockRejectedValueOnce(new ApiRequestError(409, { error: "issue WT-201 has an active run" }));
     fake.watches.list.mockImplementation(async (params) =>
       params?.issue === "WT-201"
-        ? [{ id: "w-open", issue: "WT-201", createdAt: later, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null }]
+        ? [{ id: "w-open", issue: "WT-201", createdAt: later, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null }]
         : [],
     );
     fake.watches.create.mockRejectedValueOnce(new Error("HTTP 503"));
@@ -1333,6 +1333,8 @@ describe("dev runs after a publish", () => {
       "queue a dev run of WT-14 after the publish of WT-12: HTTP 503",
     ]);
     expect(fake.watches.create.mock.calls.map(([input]) => input.issue)).toEqual(["WT-14", "WT-200"]);
+    // The runner starts the watch, so its startedBy is watchtower.
+    expect(fake.watches.create.mock.calls.map(([input]) => input.startedBy)).toEqual(["watchtower", "watchtower"]);
     expect(logs).toContain("run run-WT-200: queued a dev run of WT-200 after the publish of WT-12");
   });
 

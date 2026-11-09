@@ -28,6 +28,7 @@ export const READS = {
   runner: ["runner_report"],
   ops: ["runs", "supervisor_report"],
   releases: ["releases"],
+  feed: ["runs", "watches", "issues", "questions", "extractions", "messages", "releases"],
 } as const satisfies Record<string, readonly ChangeTopic[]>;
 
 // The topics of a view with these reads.

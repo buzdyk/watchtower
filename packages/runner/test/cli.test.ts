@@ -24,7 +24,7 @@ async function cli(args: string[]): Promise<unknown[]> {
     req.on("data", (chunk) => (data += chunk));
     req.on("end", () => {
       bodies.push(JSON.parse(data || "null"));
-      const watch = { id: "w1", issue: "WT-1", createdAt: "2026-01-01T00:00:00.000Z", doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null };
+      const watch = { id: "w1", issue: "WT-1", createdAt: "2026-01-01T00:00:00.000Z", doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null };
       res.writeHead(201, { "content-type": "application/json" });
       res.end(JSON.stringify({ watch, run: run({ watchId: "w1", issue: "WT-1", kind: "scoping", status: "queued" }) }));
     });
@@ -45,29 +45,29 @@ async function cli(args: string[]): Promise<unknown[]> {
 
 describe("cli run", () => {
   it("starts a scoping run without --kind", async () => {
-    expect(await cli(["run", "WT-1"])).toEqual([{ issue: "WT-1", prompt: "", kind: "scoping" }]);
+    expect(await cli(["run", "WT-1"])).toEqual([{ issue: "WT-1", prompt: "", kind: "scoping", startedBy: "user" }]);
   }, 60_000);
 
   it("starts the kind of --kind", async () => {
     expect(await cli(["run", "WT-1", "--kind", "implementation"])).toEqual([
-      { issue: "WT-1", prompt: "", kind: "implementation" },
+      { issue: "WT-1", prompt: "", kind: "implementation", startedBy: "user" },
     ]);
   }, 60_000);
 
   it("starts a handoff run with --kind handoff", async () => {
-    expect(await cli(["run", "WT-1", "--kind", "handoff"])).toEqual([{ issue: "WT-1", prompt: "", kind: "handoff" }]);
+    expect(await cli(["run", "WT-1", "--kind", "handoff"])).toEqual([{ issue: "WT-1", prompt: "", kind: "handoff", startedBy: "user" }]);
   }, 60_000);
 
   it("starts a merge run with --kind merge", async () => {
-    expect(await cli(["run", "WT-1", "--kind", "merge"])).toEqual([{ issue: "WT-1", prompt: "", kind: "merge" }]);
+    expect(await cli(["run", "WT-1", "--kind", "merge"])).toEqual([{ issue: "WT-1", prompt: "", kind: "merge", startedBy: "user" }]);
   }, 60_000);
 
   it("starts an answer run with --kind answer", async () => {
-    expect(await cli(["run", "WT-1", "--kind", "answer"])).toEqual([{ issue: "WT-1", prompt: "", kind: "answer" }]);
+    expect(await cli(["run", "WT-1", "--kind", "answer"])).toEqual([{ issue: "WT-1", prompt: "", kind: "answer", startedBy: "user" }]);
   }, 60_000);
 
   it("starts a chat without an issue, with or without --kind chat", async () => {
-    const chat = { issue: null, prompt: "Write an ADR", kind: "chat" };
+    const chat = { issue: null, prompt: "Write an ADR", kind: "chat", startedBy: "user" };
     expect(await cli(["run", "--prompt", "Write an ADR"])).toEqual([chat]);
     expect(await cli(["run", "--kind", "chat", "--prompt", "Write an ADR"])).toEqual([chat]);
   }, 120_000);
