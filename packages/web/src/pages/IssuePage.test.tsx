@@ -205,6 +205,8 @@ describe("issue page tabs", () => {
     expect(rows[2]).toHaveTextContent(/^Watch started .+ Latest run done done$/);
     // The run badge and the done badge of a done watch whose latest run is done show different text.
     expect(badges(rows[2]!)).toEqual(["run done", "done"]);
+    // The done badge of the watch has the done role, apart from the success role of the done run.
+    expect([...rows[2]!.querySelectorAll(".badge")].at(-1)).toHaveClass("badge-watch-done");
     expect(badges(rows[0]!)).toEqual(["run running"]);
     // The badges are outside the link, so the underline of the link ends at the date. They describe the link.
     // The test library trims the text of each element, so it drops the space at the end of the hidden label.
