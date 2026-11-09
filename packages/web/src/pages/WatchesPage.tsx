@@ -484,9 +484,9 @@ function DoneWatchCard({ watch }: { watch: DoneWatch }) {
             {done}
             {/* A reopen and a later Mark done give a new doneAt, so the merge did not close the watch. */}
             {watch.doneAt && watch.mergeDoneAt === watch.doneAt ? (
-              <span className="badge badge-done">Closed on merge</span>
+              <span className="badge badge-merged">Closed on merge</span>
             ) : (
-              <span className="badge">Marked done</span>
+              <span className="badge badge-watch-done">Marked done</span>
             )}
           </>
         ) : (

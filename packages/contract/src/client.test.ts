@@ -189,7 +189,7 @@ describe("runs.failUnreadable", () => {
 
 describe("watches.create", () => {
   const started = {
-    watch: { id: "w1", issue: "WT-12", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null },
+    watch: { id: "w1", issue: "WT-12", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null },
     run: { ...run, status: "queued", claimedAt: null },
   };
   const input = { prompt: "Look into it", issue: "WT-12" };
@@ -401,6 +401,34 @@ describe("extractions.list", () => {
     const c = client(200, page);
     expect(await c.api.extractions.list({ status: [] })).toEqual(page);
     expect(url(c)).toBe("http://api/extractions");
+  });
+});
+
+describe("feed", () => {
+  const url = (c: ReturnType<typeof client>) => c.fetch.mock.calls[0]![0];
+  const event = {
+    id: "r1-done",
+    at: "2026-11-01T10:00:00.000Z",
+    actor: "agent",
+    kind: "run-done",
+    watchId: "w1",
+    watchTitle: "Sync the issues",
+    issue: "WT-1",
+    text: "Dev run done in 3 min.",
+    detail: null,
+    prUrl: null,
+  };
+
+  it("sends the cursor, the limit and the actor, and parses the page", async () => {
+    const c = client(200, { events: [event], next: "abc" });
+    expect(await c.api.feed({ before: "xyz", limit: 20, actor: "agent" })).toEqual({ events: [event], next: "abc" });
+    expect(url(c)).toBe("http://api/feed?before=xyz&limit=20&actor=agent");
+  });
+
+  it("sends no query without params", async () => {
+    const c = client(200, { events: [], next: null });
+    await c.api.feed();
+    expect(url(c)).toBe("http://api/feed");
   });
 });
 

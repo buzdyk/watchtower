@@ -1,5 +1,6 @@
 import { useClient } from "../client.tsx";
 import { useNow, useLive } from "../useLive.ts";
+import { CopyButton } from "./CopyButton.tsx";
 import { Time } from "./Time.tsx";
 import { topicsOf } from "../topics.ts";
 
@@ -37,13 +38,16 @@ export function CheckoutLine() {
   }
   // An unknown commit is words, not a commit, so it is not code.
   const commit = report.commit ? <code>{report.commit.slice(0, 7)}</code> : "an unknown commit";
-  const origin = `origin/${report.base}`;
+  // The copy button is outside the status, so a copy does not change the text of the status.
+  const copy = report.commit && <CopyButton text={report.commit} label="Copy SHA" quiet />;
+  const origin = <code>origin/{report.base}</code>;
   if (report.status !== "skipped") {
     return (
-      <p className="checkout-state">
+      <p className="checkout-state copy-row">
         <span role="status">
           Checkout at {commit}, current with {origin}.
-        </span>{" "}
+        </span>
+        {copy}{" "}
         Checked <Time at={report.reportedAt} />.
       </p>
     );
@@ -51,18 +55,21 @@ export function CheckoutLine() {
   // A skip with no count (a failed fetch, or git could not count) does not say that the checkout is current.
   const { behind } = report;
   return (
-    <p className="checkout-state checkout-warn">
+    <p className="checkout-state checkout-warn copy-row">
       <span role="status">
         {behind ? (
-          `Checkout behind ${origin} by ${behind} commit${behind === 1 ? "" : "s"}`
+          <>
+            Checkout behind {origin} by {behind} commit{behind === 1 ? "" : "s"}
+          </>
         ) : (
           <>
             Checkout at {commit}
-            {behind === null && `, count behind ${origin} unknown`}
+            {behind === null && <>, count behind {origin} unknown</>}
           </>
         )}
         : not updated: {report.reason}.
-      </span>{" "}
+      </span>
+      {!behind && copy}{" "}
       Checked <Time at={report.reportedAt} />.
     </p>
   );

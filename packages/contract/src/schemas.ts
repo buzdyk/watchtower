@@ -621,6 +621,9 @@ export const Search = SearchFields.extend({
 // The decision of the merge rule (mergeVerdict in merge.ts).
 export const MergeDecision = z.enum(["merge", "wait", "hold"]);
 
+// Who did an action: the user, an agent of a run, or Watch Tower itself (the api, the runner, a sighting or Jev).
+export const Actor = z.enum(["user", "agent", "watchtower"]);
+
 // A watch holds all the work on one topic or ticket: its messages, its runs and its extractions.
 // It can link to one Linear issue, or to none.
 export const Watch = z.object({
@@ -647,6 +650,8 @@ export const Watch = z.object({
   mergeVerdict: z
     .object({ decision: MergeDecision, reasons: z.array(z.string()), headSha: Sha, at: Timestamp })
     .nullable(),
+  // Who started the watch. Null for a watch from before the store recorded it.
+  startedBy: Actor.nullable(),
 });
 
 // --- Runs --------------------------------------------------------------------
@@ -829,6 +834,8 @@ export const CreateWatch = z
     prompt: z.string().default(""),
     issue: IssueKey.nullable().default(null),
     kind: StartKind.optional(),
+    // Who starts the watch. Without it: the user.
+    startedBy: Actor.default("user"),
   })
   .refine((w) => w.issue !== null || w.prompt.trim() !== "", {
     message: "write a prompt, or give an issue key",
@@ -1968,6 +1975,66 @@ export const MarkDraftDoc = z
 export const FailPublish = z.object({ runId: Id, wakeupId: Id, failure: PublishFailure });
 export const FinishPublish = z.object({ runId: Id, wakeupId: Id });
 
+// --- Feed --------------------------------------------------------------------
+
+// The kinds of the events of GET /feed. Each source table gives some of them.
+export const FeedEventKind = z.enum([
+  "run-started",
+  "run-done",
+  "run-failed",
+  "watch-started",
+  "pr-opened",
+  "watch-done",
+  "question-asked",
+  "question-decided",
+  "question-answered",
+  "extraction-filed",
+  "extraction-dropped",
+  "extraction-fixed",
+  "message",
+  "release-done",
+  "release-failed",
+]);
+
+// One event of the feed. The api makes it from the rows of the source tables: the feed has no table of its own.
+export const FeedEvent = z.object({
+  // A stable key: the source, the ID of its row and the event, for example `run:${runId}-done`. The source keeps the
+  // keys unique when a watch and a run have the same ID.
+  id: z.string().min(1),
+  at: Timestamp,
+  // Null only for the start of a watch from before Watch.startedBy, and for an extraction from before its decidedBy.
+  actor: Actor.nullable(),
+  kind: FeedEventKind,
+  watchId: Id.nullable(),
+  // The title of the issue, the ops action, "Release check", the first line of the prompt of the first run, the
+  // issue key, or "No prompt".
+  watchTitle: z.string(),
+  issue: IssueKey.nullable(),
+  text: z.string(),
+  // The summary or the error of a run, the answer of a question, or the failed step or else the prsError of a release.
+  detail: z.string().nullable(),
+  prUrl: z.string().url().nullable(),
+});
+
+// The most events in one page of GET /feed, and the size of a page without limit.
+export const FEED_PAGE_MAX = 200;
+export const FEED_PAGE_DEFAULT = 50;
+
+// The query of GET /feed. before: the next of the page before. actor: only the events of this actor.
+export const FeedQuery = z.object({
+  before: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(FEED_PAGE_MAX).default(FEED_PAGE_DEFAULT),
+  actor: Actor.optional(),
+});
+
+// The open questions first, then the other events, newest first. next: the cursor of the last event of the page
+// when more events come after it. Else null.
+// The feed is live, so a walk over its pages can give an event two times. For example, an open question gets an
+// answer between two pages: it is on the first page and again on a later page. The client removes the duplicates
+// by id. A question that opens after the client read the first page does not show on a later page. It shows when
+// the client reads the first page again.
+export const FeedPage = z.object({ events: z.array(FeedEvent), next: z.string().nullable() });
+
 // --- Errors ------------------------------------------------------------------
 
 export const ApiError = z.object({
@@ -2019,6 +2086,11 @@ export type Wakeup = z.infer<typeof Wakeup>;
 export type AckWakeup = z.input<typeof AckWakeup>;
 export type WakeupReason = z.infer<typeof WakeupReason>;
 export type Watch = z.infer<typeof Watch>;
+export type Actor = z.infer<typeof Actor>;
+export type FeedEventKind = z.infer<typeof FeedEventKind>;
+export type FeedEvent = z.infer<typeof FeedEvent>;
+export type FeedQuery = z.input<typeof FeedQuery>;
+export type FeedPage = z.infer<typeof FeedPage>;
 export type CreateWatch = z.input<typeof CreateWatch>;
 export type LinkWatch = z.input<typeof LinkWatch>;
 export type SetWatchPr = z.input<typeof SetWatchPr>;

@@ -420,7 +420,11 @@ describe("Markdown", () => {
     ]);
     expect(box.querySelector("strong")).toHaveTextContent("bold");
     expect(box.querySelector("em")).toHaveTextContent("italic");
-    const size = (body: string) => Number(/font-size:\s*([\d.]+)rem/.exec(body)?.[1]);
+    // The sizes are tokens of the size scale, in rem in :root.
+    const size = (body: string) => {
+      const name = /font-size:\s*var\((--text-\w+)\)/.exec(body)?.[1];
+      return Number(new RegExp(`${name}:\\s*([\\d.]+)rem`).exec(rule(":root"))?.[1]);
+    };
     expect(size(rule(".message-markdown :is(h1, h2, h3, h4, h5, h6)"))).toBeLessThan(size(rule(".card-title")));
   });
 

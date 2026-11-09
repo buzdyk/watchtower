@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
 import { issue, question, run, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
+import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -64,6 +65,17 @@ describe("issue page header", () => {
       "https://linear.app/vibegarage/issue/WT-86",
     );
     expect(client.issues.get).toHaveBeenCalledWith("WT-86");
+  });
+
+  it("copies the issue key, with the copy button outside the heading", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeText = mockClipboard();
+    const v = view(issueClient(), "/issues/WT-86");
+    const heading = await v.findByRole("heading", { level: 1, name: "WT-86 Issue page tabs" });
+    expect(within(heading).queryByRole("button")).not.toBeInTheDocument();
+    expectQuietButtonsInRows();
+    await user.click(within(header(v)).getByRole("button", { name: "Copy issue ID" }));
+    expect(writeText).toHaveBeenCalledWith("WT-86");
   });
 
   it("shows the key and Open in Linear, with no title and no status, when the issue is not synced", async () => {
@@ -205,6 +217,8 @@ describe("issue page tabs", () => {
     expect(rows[2]).toHaveTextContent(/^Watch started .+ Latest run done done$/);
     // The run badge and the done badge of a done watch whose latest run is done show different text.
     expect(badges(rows[2]!)).toEqual(["run done", "done"]);
+    // The done badge of the watch has the done role, apart from the success role of the done run.
+    expect([...rows[2]!.querySelectorAll(".badge")].at(-1)).toHaveClass("badge-watch-done");
     expect(badges(rows[0]!)).toEqual(["run running"]);
     // The badges are outside the link, so the underline of the link ends at the date. They describe the link.
     // The test library trims the text of each element, so it drops the space at the end of the hidden label.

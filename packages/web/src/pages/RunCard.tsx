@@ -3,6 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Run } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { CopySha, CopyValue } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate, formatDuration, formatRelative } from "../time.ts";
 import { Time } from "../components/Time.tsx";
@@ -44,6 +45,7 @@ export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
         <span className={`badge badge-${run.status}`}>{run.status}</span>
         <RunHeartbeat run={run} />
       </p>
+      <RunIds run={run} />
       <RunTime run={run} id={timeLine} />
       <HeldBy run={run} />
       <WaitsForCheck run={run} />
@@ -56,6 +58,28 @@ export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
       <StopRun run={run} onStopped={onStopped} errorLine={errorLine} timeLine={timeLine} />
       <ResumeCommand run={run} />
     </article>
+  );
+}
+
+// The values of the run that the user copies: the run ID (a UUID, shown as its first 8 characters), the branch, and the
+// base SHA of a merge run.
+function RunIds({ run }: { run: Run }) {
+  return (
+    <p className="card-meta">
+      <span>
+        Run <CopyValue value={run.id} short={run.id.slice(0, 8)} label="Copy run ID" />
+      </span>
+      {run.branch && (
+        <span>
+          Branch <CopyValue value={run.branch} label="Copy branch" />
+        </span>
+      )}
+      {run.baseSha && (
+        <span>
+          Base <CopySha sha={run.baseSha} label="Copy base SHA" />
+        </span>
+      )}
+    </p>
   );
 }
 
@@ -261,13 +285,14 @@ function CopyCommand({ command }: { command: string }) {
 export function WaitsForCheck({ run }: { run: Run }) {
   if (!run.waitsForCheck) return null;
   return (
-    <p className="run-held">
+    <p className="run-held copy-row">
       <WaitsForCheckText wait={run.waitsForCheck} />
     </p>
   );
 }
 
-// The release shows as its short SHA, as on the ops page, or as its id before the release has a SHA.
+// The release shows as its short SHA with a copy button, as on the ops page, or as its id before the release has a SHA.
+// The line around it is a .copy-row, so the button shows on hover and on focus of the line.
 function WaitsForCheckText({ wait }: { wait: NonNullable<Run["waitsForCheck"]> }) {
   const { release } = wait;
   return (
@@ -275,7 +300,7 @@ function WaitsForCheckText({ wait }: { wait: NonNullable<Run["waitsForCheck"]> }
       Waiting for the check run of{" "}
       {release ? (
         <>
-          release <code title={release.sha ?? release.id}>{release.sha ? release.sha.slice(0, 7) : release.id}</code>
+          release {release.sha ? <CopySha sha={release.sha} /> : <code title={release.id}>{release.id}</code>}
         </>
       ) : (
         "another release"
@@ -372,7 +397,7 @@ export function AgentWorking({ run }: { run: Run | undefined }) {
           </span>
         )}
       </p>
-      <p className="message-text">
+      <p className={run.status === "queued" && run.waitsForCheck ? "message-text copy-row" : "message-text"}>
         {run.status === "queued" && run.waitsForCheck ? (
           <>
             Queued. <WaitsForCheckText wait={run.waitsForCheck} />

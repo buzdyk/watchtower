@@ -29,7 +29,7 @@ import { IssueHeader } from "../components/IssueHeader.tsx";
 import { MergeVerdict } from "../components/MergeVerdict.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { Markdown } from "../components/Markdown.tsx";
-import { CopyButton } from "../components/CopyButton.tsx";
+import { CopyButton, CopyValue } from "../components/CopyButton.tsx";
 import { PrIconLink } from "../components/IconLinks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { Time } from "../components/Time.tsx";
@@ -362,7 +362,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   const doneAt = state.data?.watch.doneAt ?? null;
   const doneLine = doneAt && (
     <p id={`${id}-done`} className="card-meta" tabIndex={-1}>
-      Watch <span className="badge badge-done">done</span>{" "}
+      Watch <span className="badge badge-watch-done">done</span>{" "}
       <Time at={doneAt} />
     </p>
   );
@@ -372,6 +372,15 @@ function WatchChat({ watchId }: { watchId: string }) {
     flushSync(() => changeWatch(watch));
   };
   const chat = state.data ? isChat(state.data.watch) : false;
+  // The branch of the watch is the branch of its latest run that has one.
+  const branch = state.data?.watch.runs.findLast((r) => r.branch)?.branch ?? null;
+  const branchLine = branch && (
+    <p className="card-meta">
+      <span>
+        Branch <CopyValue value={branch} label="Copy branch" />
+      </span>
+    </p>
+  );
   return (
     <section className="page" aria-labelledby="page-title">
       {/* A new header for each key, so the data of an old key does not show. */}
@@ -382,6 +391,7 @@ function WatchChat({ watchId }: { watchId: string }) {
               <span>Chat</span>
             </p>
           )}
+          {branchLine}
         </IssueHeader>
       ) : (
         <header className="watch-header">
@@ -398,6 +408,7 @@ function WatchChat({ watchId }: { watchId: string }) {
               </span>
             </p>
           )}
+          {branchLine}
         </header>
       )}
       {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
