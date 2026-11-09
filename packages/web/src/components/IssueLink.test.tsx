@@ -219,7 +219,7 @@ describe("issue title next to the key", () => {
 
     it("shows the title one time on a watch in progress", async ({ signal }) => {
       const v = await openAfterTitles(signal, client(), "Scoping");
-      const card = await v.findByRole("article", { name: "WT-13 watch" });
+      const card = await v.findByRole("article", { name: "WT-13: Sync the issues" });
       expect(within(card).getAllByText("Sync the issues")).toHaveLength(1);
     });
 

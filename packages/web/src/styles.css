@@ -2116,3 +2116,12 @@ button.secondary:disabled {
 .stack-up.card-meta {
   margin: 0;
 }
+
+/* A done ops or check watch: one line, with no title line under it. */
+.card-line .card-meta {
+  margin: 0;
+}
+
+.card-line-title {
+  font-weight: 600;
+}

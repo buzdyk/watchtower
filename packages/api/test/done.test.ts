@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
-import { runs, watches } from "../src/db/schema.ts";
+import { eq } from "drizzle-orm";
+import { messages, runs, watches } from "../src/db/schema.ts";
 import { agentRun, answerInput, findingInput, issueInput, questionInput, reviewInput, setup } from "./helpers.ts";
 
 // No route starts a review run yet, so the test writes it to the store, in the watch of the author run.
@@ -12,6 +13,10 @@ async function reviewRun(db: Awaited<ReturnType<typeof setup>>["db"], author: { 
     .returning({ id: runs.id });
   return reviewer!.id;
 }
+
+// A node of the plan of EXPLAIN (FORMAT JSON).
+type Plan = { "Relation Name"?: string; "Actual Loops": number; Plans?: Plan[] };
+const scansOf = (plan: Plan): Plan[] => [plan, ...(plan.Plans ?? []).flatMap(scansOf)];
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -72,6 +77,83 @@ describe("done", () => {
     expect(byId.get(chat.watch.id)).toMatchObject({ issue: null, issueTitle: null, prompt: "Look at the logs" });
   });
 
+  it("gives a done watch row the kind of its first run, its run count and its message count", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1", status: "In Progress", title: "Store the runs" })]);
+    const withIssue = await client.watches.create({ issue: "WT-1" });
+    await client.runs.update(withIssue.run.id, { status: "done" });
+    const dev = await client.runs.create({ watchId: withIssue.watch.id, kind: "implementation" });
+    await client.runs.update(dev.id, { status: "done" });
+    await client.watches.done(withIssue.watch.id);
+    const chat = await client.watches.create({ prompt: "Look at the logs" });
+    await client.runs.addMessage(chat.run.id, { text: "The runner stops." });
+    // A subagent message does not count.
+    await client.runs.addMessage(chat.run.id, { text: "Read the log.", subagent: { id: "toolu_1", label: "Explore" } });
+    await client.runs.update(chat.run.id, { status: "done" });
+    await client.watches.done(chat.watch.id);
+
+    const rows = await client.done.list();
+    const byId = new Map(rows.flatMap((r) => (r.kind === "watch" ? [[r.watch.id, r.watch] as const] : [])));
+    expect(byId.get(withIssue.watch.id)).toMatchObject({ issueStatus: "In Progress", firstRunKind: "scoping", ops: null, runCount: 2 });
+    // The prompt of the run and the message of the main agent, as the watch page shows them.
+    expect(byId.get(chat.watch.id)).toMatchObject({ issueStatus: null, firstRunKind: "chat", ops: null, runCount: 1, messageCount: 2 });
+  });
+
+  it("counts the prompt of each run in the message count of a done chat, and not an empty prompt", async () => {
+    const { client, db } = await setup();
+    const chat = await client.watches.create({ prompt: "Look at the logs" });
+    await client.runs.update(chat.run.id, { status: "done" });
+    // A run with a prompt of only white space: the watch page does not show it. The api takes no such run for a
+    // watch without an issue, so the test writes it to the store.
+    const at = new Date().toISOString();
+    await db
+      .insert(runs)
+      .values({ id: randomUUID(), watchId: chat.watch.id, issue: null, kind: "chat", status: "done", prompt: " \n\t ", createdAt: at, updatedAt: at });
+    await client.watches.done(chat.watch.id);
+
+    const [row] = await client.done.list();
+    expect(row).toMatchObject({ kind: "watch", watch: { id: chat.watch.id, runCount: 2, messageCount: 1 } });
+  });
+
+  it("does not count a withdrawn message in the message count of a done chat", async () => {
+    const { client, db } = await setup();
+    const chat = await client.watches.create({ prompt: "Look at the logs" });
+    await client.runs.addMessage(chat.run.id, { text: "The runner stops." });
+    await client.runs.update(chat.run.id, { status: "done" });
+    const withdrawn = await client.watches.addMessage(chat.watch.id, { text: "Fix it here." });
+    await db.update(messages).set({ withdrawnAt: new Date().toISOString() }).where(eq(messages.id, withdrawn.id));
+    await client.watches.done(chat.watch.id);
+
+    const [row] = await client.done.list();
+    expect(row).toMatchObject({ kind: "watch", watch: { id: chat.watch.id, messageCount: 2 } });
+  });
+
+  it("gives an ops watch row its action, its status and the tag of its release", async () => {
+    const { client } = await setup();
+    const { run: restart } = await client.ops.start({ action: "runner" });
+    await client.runs.claim({ kind: "ops" });
+    await client.runs.update(restart.id, { status: "failed", error: "exit 1" });
+    const { run } = await client.ops.start({ action: "release" });
+    await client.runs.claim({ kind: "ops" });
+    const release = await client.releases.finish(run.id, { status: "done", sha: "a".repeat(40), failedStep: null, prs: [] });
+    await client.runs.update(run.id, { status: "done" });
+    const byIdOf = async () =>
+      new Map((await client.done.list()).flatMap((r) => (r.kind === "watch" ? [[r.watch.id, r.watch] as const] : [])));
+
+    // The publish check of the runner gives the tag after the watch is done.
+    const before = await byIdOf();
+    expect(before.get(restart.watchId)).toMatchObject({ firstRunKind: "ops", ops: { action: "runner", status: "failed", tag: null } });
+    expect(before.get(run.watchId)).toMatchObject({ firstRunKind: "ops", ops: { action: "release", status: "done", tag: null } });
+    await client.releases.publish(release.id, {
+      tag: "release-1",
+      githubUrl: "https://github.com/buzdyk/watchtower/releases/tag/release-1",
+      commentedIssues: [],
+      done: true,
+      error: null,
+    });
+    expect((await byIdOf()).get(run.watchId)).toMatchObject({ ops: { action: "release", status: "done", tag: "release-1" } });
+  });
+
   it("gives an issue row only the fields that the list shows", async () => {
     const { call, client } = await setup();
     await client.issues.upsert([
@@ -102,6 +184,34 @@ describe("done", () => {
     await db.insert(watches).values([watch("00000000-0000-4000-8000-000000000001", null, "2026-10-02T12:00:00.000Z")]);
     const rows = await client.done.list({ limit: 2 });
     expect(rows.map((r) => (r.kind === "watch" ? "watch" : r.issue.key))).toEqual(["WT-3", "watch"]);
+  });
+
+  it("reads the facts of only limit done watches, and gives the newest with their facts", async () => {
+    const sent: { query: string; params: unknown[] }[] = [];
+    const { client, db } = await setup({ logger: { logQuery: (query, params) => sent.push({ query, params }) } });
+    const ids: string[] = [];
+    for (const n of [1, 2, 3, 4, 5]) {
+      const chat = await client.watches.create({ prompt: `Look at log ${n}` });
+      await client.runs.addMessage(chat.run.id, { text: "The runner stops." });
+      await client.runs.update(chat.run.id, { status: "done" });
+      await client.watches.done(chat.watch.id);
+      ids.push(chat.watch.id);
+    }
+
+    sent.length = 0;
+    const rows = await client.done.list({ limit: 2 });
+    expect(rows).toMatchObject([
+      { kind: "watch", watch: { id: ids[4], prompt: "Look at log 5", firstRunKind: "chat", runCount: 1, messageCount: 2 } },
+      { kind: "watch", watch: { id: ids[3], prompt: "Look at log 4", firstRunKind: "chat", runCount: 1, messageCount: 2 } },
+    ]);
+    // Each scan of runs and of messages in the plan of the read of the watches runs once for each of the limit
+    // watches at most, not once for each done watch or for each pair of a watch and a run.
+    const read = sent.find(({ query }) => query.includes('"first_run"'));
+    expect(read).toBeDefined();
+    const [explained] = (await db.$client.query<{ "QUERY PLAN": [{ Plan: Plan }] }>(`explain (analyze, format json) ${read!.query}`, read!.params)).rows;
+    const scans = scansOf(explained!["QUERY PLAN"][0].Plan).filter((p) => p["Relation Name"] === "runs" || p["Relation Name"] === "messages");
+    expect(scans.length).toBeGreaterThan(0);
+    for (const scan of scans) expect(scan["Actual Loops"]).toBeLessThanOrEqual(2);
   });
 
   it("returns 400 on a limit that is not a number from 1 to 1000", async () => {
