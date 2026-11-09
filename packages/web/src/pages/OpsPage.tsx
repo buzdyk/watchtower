@@ -310,8 +310,8 @@ const compact = (release: Release) =>
   (release.status === "failed" ||
     (release.status === "done" && release.sha !== null && release.prevSha !== null));
 
-// The name of a release line is its status, its SHA and its date. The rest of the line, with the link, is not in the
-// name.
+// A release line is named without its links, so that a screen reader does not read "Open the watch" in the name of
+// each line.
 function ReleaseLine({ release }: { release: Release }) {
   const id = useId();
   return (
