@@ -493,7 +493,38 @@ describe("pageChanges", () => {
     dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
     expect(FakeEventSource.all).toHaveLength(2);
     FakeEventSource.all[1]!.send("ready");
-    expect(topics()).toEqual(["ready", "ready"]);
+    expect(topics()).toEqual(["ready", "lost", "ready"]);
+  });
+
+  it("gives a tab that shows again from the cache on a new stream the sign Reconnecting until ready", () => {
+    stubSharedWorker();
+    const tab = watchStates(pageChanges());
+    FakeEventSource.all[0]!.send("ready");
+    dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    expect(FakeEventSource.all).toHaveLength(2);
+    expect(tab.states()).toEqual(["reconnecting", "live", "reconnecting"]);
+    // The new stream hangs: the sign goes offline after the wait.
+    vi.advanceTimersByTime(30_000);
+    expect(tab.last().state).toBe("offline");
+    FakeEventSource.all[1]!.send("ready");
+    expect(tab.last().state).toBe("live");
+  });
+
+  it("closes the stream of the tab on pagehide, and opens a new one when the tab shows from the cache", () => {
+    vi.stubGlobal("SharedWorker", undefined);
+    const { topics } = listen(pageChanges());
+    const tab = watchStates(pageChanges());
+    FakeEventSource.all[0]!.send("ready");
+    FakeEventSource.all[1]!.send("ready");
+    dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    expect(FakeEventSource.all.map((s) => s.readyState)).toEqual([FakeEventSource.CLOSED, FakeEventSource.CLOSED]);
+    dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    expect(FakeEventSource.all).toHaveLength(4);
+    expect(topics()).toEqual(["ready", "lost"]);
+    expect(tab.states()).toEqual(["reconnecting", "live", "reconnecting"]);
+    FakeEventSource.all[2]!.send("ready");
+    expect(topics()).toEqual(["ready", "lost", "ready"]);
   });
 
   it("opens the stream in the tab when the worker fails, and closes it after the last view goes", () => {

@@ -63,9 +63,9 @@ export function eventSourceChanges(url: string, { batchMs = CHANGE_BATCH_MS, ret
   return batchChanges(eventSourceStream(url, { retryMs }), batchMs);
 }
 
-// The stream of the shared worker, through the port of the tab. The tab sends stop when it hides, and
-// start when it shows again from the cache of the browser: the worker then sends ready. When the worker
-// fails, for example when its script does not load, the tab opens the stream itself.
+// The stream of the shared worker, through the port of the tab. The tab sends start when a view listens, and
+// stop when no view listens. When the worker fails, for example when its script does not load, the tab opens
+// the stream itself.
 function workerStream(worker: SharedWorker, url: string): Stream {
   const listeners = new Set<(event: StreamEvent) => void>();
   let inTab: { stream: Stream; unsubscribe?: () => void } | undefined;
@@ -79,8 +79,6 @@ function workerStream(worker: SharedWorker, url: string): Stream {
     inTab = { stream: eventSourceStream(url) };
     if (listeners.size) inTab.unsubscribe = inTab.stream.subscribe(emit);
   });
-  addEventListener("pagehide", () => listeners.size && post("stop"));
-  addEventListener("pageshow", (event) => event.persisted && listeners.size && post("start"));
   return {
     subscribe(listener) {
       listeners.add(listener);
@@ -98,14 +96,46 @@ function workerStream(worker: SharedWorker, url: string): Stream {
   };
 }
 
+// The stream of a page. The page closes the stream when it hides. When the page shows again from the cache of
+// the browser, it sends lost and opens a new stream: the views load again, and the sign shows reconnecting
+// until the new stream sends ready. The new stream can also send lost, and a second lost does not change
+// the sign.
+function pageStream(stream: Stream): Stream {
+  const listeners = new Set<(event: StreamEvent) => void>();
+  let unsubscribe: (() => void) | undefined;
+  const emit = (event: StreamEvent) => {
+    for (const listener of [...listeners]) listener(event);
+  };
+  addEventListener("pagehide", () => {
+    unsubscribe?.();
+    unsubscribe = undefined;
+  });
+  addEventListener("pageshow", (event) => {
+    if (!event.persisted || !listeners.size || unsubscribe) return;
+    emit({ kind: "lost" });
+    unsubscribe = stream.subscribe(emit);
+  });
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      unsubscribe ??= stream.subscribe(emit);
+      return () => {
+        if (!listeners.delete(listener) || listeners.size) return;
+        unsubscribe?.();
+        unsubscribe = undefined;
+      };
+    },
+  };
+}
+
 // The source of the app. A browser opens a maximum of 6 connections to a host over HTTP/1.1, for all its
 // tabs, and each stream holds one. Thus one shared worker holds the stream for all the tabs, and each tab
 // batches the changes. A browser with no SharedWorker, for example Chrome on Android, opens the stream in
 // the tab.
 export function pageChanges(): ChangeSource {
-  if (typeof SharedWorker === "undefined") return eventSourceChanges(EVENTS_URL);
+  if (typeof SharedWorker === "undefined") return batchChanges(pageStream(eventSourceStream(EVENTS_URL)));
   const worker = new SharedWorker(new URL("./changesWorker.ts", import.meta.url), { type: "module", name: "watchtower-changes" });
-  return batchChanges(workerStream(worker, EVENTS_URL));
+  return batchChanges(pageStream(workerStream(worker, EVENTS_URL)));
 }
 
 // The sign of the stream. live: ready came, and no error since. reconnecting: an error, or the wait before a
