@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeTopic } from "@watchtower/contract";
 import { useChanges } from "./changes.tsx";
 
-// The interval of the clocks of the relative times on the page.
+// The interval of the clock of the page.
 export const CLOCK_MS = 5000;
 
 // With topics, a view loads again when it had no load for this long. The stream can lose a change.
