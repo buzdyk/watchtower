@@ -9,6 +9,7 @@ import {
   type OpsAction,
   type RunKind,
   Timestamp,
+  type WakeupReason,
 } from "@watchtower/contract";
 import type { Api, Reader } from "../db/index.ts";
 import { issues, runs, watches } from "../db/schema.ts";
@@ -41,13 +42,25 @@ type FeedRow = {
 const answer = (q: string) =>
   `NULLIF(concat_ws(': ', (SELECT o->>'label' FROM jsonb_array_elements(${q}.options) o WHERE o->>'key' = ${q}.answer_option_key LIMIT 1), NULLIF(${q}.answer_text, '')), '')`;
 
+// The wakeups that start a turn of their run.
+const TURN_REASONS = (
+  ["question-answered", "review-answered", "review-disputed", "chat-reply", "runner-restarted", "usage-limit"] satisfies WakeupReason[]
+)
+  .map((reason) => `'${reason}'`)
+  .join(", ");
+
 // One branch for each event. The columns: id (the source, the row ID and the event), r, at, actor, kind, watch_id,
 // then subject, detail and extra: the data of the source that textOf reads. The SQL comments give the rules of a branch.
 const UNION = `
--- A run ended: the kind, the summary or the error, and the duration in ms from claimed_at.
+-- A run ended: the kind, the summary or the error, and the duration in ms from claimed_at. claimed_at is the time of
+-- the first turn, so a run that resumed has no duration. A run resumed when the runner gave a wakeup of a turn to
+-- the agent, and that wakeup came after the claim and before the end.
 SELECT 'run:' || r.id || '-' || r.status AS id, 1 AS r, r.updated_at AS at, 'agent' AS actor, 'run-' || r.status AS kind,
   r.watch_id, r.kind AS subject, CASE WHEN r.status = 'done' THEN r.summary ELSE r.error END AS detail,
-  CASE WHEN r.claimed_at IS NOT NULL THEN round(extract(epoch FROM r.updated_at - r.claimed_at) * 1000)::bigint::text END AS extra,
+  CASE WHEN r.claimed_at IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM wakeups k WHERE k.run_id = r.id AND k.reason IN (${TURN_REASONS}) AND k.acked_at IS NOT NULL
+      AND k.delivered AND k.created_at > r.claimed_at AND k.created_at <= r.updated_at
+  ) THEN round(extract(epoch FROM r.updated_at - r.claimed_at) * 1000)::bigint::text END AS extra,
   NULL::text AS pr_url
 FROM runs r WHERE r.status IN ('done', 'failed')
 UNION ALL
@@ -205,7 +218,7 @@ async function watchFacts(store: Reader, ids: string[]): Promise<Map<string, Wat
   );
 }
 
-// The duration of a run, from its claimedAt to its end.
+// The duration of a run, from its claimedAt to its end. A run that resumed has none (see the union).
 function duration(ms: number): string {
   const s = Math.round(ms / 1000);
   if (s < 60) return `${s} s`;

@@ -6,6 +6,7 @@ import { extractions, questions, releases, runs, watches } from "../src/db/schem
 import { agentRun, decisionInput, issueInput, questionInput, setup } from "./helpers.ts";
 
 const SHA = "a".repeat(40);
+const RUNNER = randomUUID();
 const PR = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
 const extraction = { title: "Retry the Linear sync", body: "It stops after one error.", team: "WT" } as const;
 
@@ -149,6 +150,32 @@ describe("GET /feed", () => {
     expect(events).toEqual([
       expect.objectContaining({ kind: "run-failed", actor: "agent", text: "Scoping run failed in 20 s.", detail: "The agent crashed." }),
     ]);
+  });
+
+  it("run done after a resume (a chat reply): no duration, as claimedAt is the time of the first turn. A run with no resume keeps it", async () => {
+    const { client, db } = await setup();
+    const { watch } = await client.watches.create({ prompt: "Look into the logs" });
+    const run = (await client.runs.claim({ runner: RUNNER }))!;
+    await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1", runner: RUNNER });
+    // The user writes in the chat, and the runner resumes the run as poll does: the change to running with the
+    // wakeup, the ack, then the end of the turn.
+    await client.watches.addMessage(watch.id, { text: "One more thing." });
+    const [wakeup] = await client.wakeups.pending();
+    expect(wakeup).toMatchObject({ reason: "chat-reply", runId: run.id });
+    await client.runs.update(run.id, { status: "running", error: null, wakeupId: wakeup!.id, runner: RUNNER });
+    await client.wakeups.ack(wakeup!.id);
+    await client.runs.update(run.id, { status: "done", runner: RUNNER });
+    // The resume comes days after the claim: a duration from claimedAt would count the days between the turns.
+    await db.update(runs).set({ claimedAt: "2026-11-01T10:00:00.000Z" }).where(eq(runs.id, run.id));
+    expect(byId(await all(client), `run:${run.id}-done`)).toMatchObject({ kind: "run-done", text: "Chat run done." });
+
+    const other = await claimedRun(client, "WT-1");
+    await client.runs.update(other.id, { status: "done" });
+    await db
+      .update(runs)
+      .set({ claimedAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:03:00.000Z" })
+      .where(eq(runs.id, other.id));
+    expect(byId(await all(client), `run:${other.id}-done`)).toMatchObject({ text: "Scoping run done in 3 min." });
   });
 
   it("run started: only while the run is running, with the run kind", async () => {
