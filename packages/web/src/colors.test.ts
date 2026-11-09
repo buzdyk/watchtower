@@ -1,0 +1,145 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+// Vitest gives an empty string for a CSS import, so the tests read the file. jsdom computes no colors, so the
+// tests check the tokens and the rules, not the colors on the page.
+const css = readFileSync(resolve(import.meta.dirname, "styles.css"), "utf8");
+// Each rule as its selectors and its declarations. The comments go first, so that a comment is not part of a
+// selector. The selector of a rule in a media block is the text after the last "{".
+const rules = css
+  .replace(/\/\*[\s\S]*?\*\//g, "")
+  .split("}")
+  .filter((chunk) => chunk.includes("{"))
+  .map((chunk) => {
+    const parts = chunk.split("{");
+    return { selectors: parts.at(-2)!.split(",").map((s) => s.trim()), body: parts.at(-1)! };
+  });
+
+const light = /^:root \{\n([\s\S]*?)\n\}\n/m.exec(css)?.[1] ?? "";
+const dark = /@media \(prefers-color-scheme: dark\) \{\n {2}:root \{\n([\s\S]*?)\n {2}\}\n\}\n/.exec(css)?.[1] ?? "";
+
+const defined = (block: string) => new Set([...block.matchAll(/^\s*--([a-z0-9-]+):/gm)].map((m) => m[1]));
+
+const grays = Array.from({ length: 12 }, (_, i) => `gray-${i + 1}`);
+const roles = ["accent", "success", "attention", "danger", "done", "severe", "neutral"];
+const roleTokens = roles.flatMap((role) => [`${role}-fg`, `${role}-muted`, `${role}-emphasis`]);
+
+const oldNames = [
+  "bg",
+  "surface",
+  "border",
+  "muted",
+  "text",
+  "accent",
+  "accent-text",
+  "accent-soft",
+  "warn-soft",
+  "warn-text",
+  "danger",
+  "danger-soft",
+  "ok-soft",
+  "ok-text",
+];
+
+// The declarations of the rules whose selector list has this selector.
+const rulesFor = (selector: string) =>
+  rules
+    .filter((r) => r.selectors.includes(selector))
+    .map((r) => r.body)
+    .join("");
+
+// The role of a badge class: the role of its text color and its background.
+const roleOf = (selector: string) => {
+  const body = rulesFor(selector);
+  const fg = /(?:^|[^-])color:\s*var\(--([a-z]+)-fg\)/.exec(body)?.[1];
+  const bg = /background:\s*var\(--([a-z]+)-muted\)/.exec(body)?.[1];
+  expect(fg, `${selector} color`).toBeDefined();
+  expect(bg, `${selector} background`).toBe(fg);
+  return fg;
+};
+
+const sources = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? sources(join(dir, e.name)) : /\.(tsx?|css)$/.test(e.name) ? [join(dir, e.name)] : [],
+  );
+
+describe("color tokens", () => {
+  it("has the 12 gray steps and each role in light and in dark", () => {
+    for (const block of [light, dark]) {
+      const names = defined(block);
+      for (const name of [...grays, ...roleTokens, "fg-on-emphasis"]) expect(names, name).toContain(name);
+    }
+  });
+
+  it("still follows the theme of the system", () => {
+    expect(rulesFor(":root")).toMatch(/color-scheme:\s*light dark;/);
+    expect(dark).not.toBe("");
+  });
+
+  it("has no old token name, in a definition or in a use", () => {
+    for (const file of sources(import.meta.dirname)) {
+      if (file.endsWith("colors.test.ts")) continue;
+      const text = readFileSync(file, "utf8");
+      for (const name of oldNames) {
+        expect(text, `${file}: --${name}`).not.toMatch(new RegExp(`--${name}(?![a-z0-9-])\\s*[:)]`));
+      }
+    }
+  });
+
+  it("uses only tokens that :root defines", () => {
+    const names = defined(light);
+    const used = new Set([...css.matchAll(/var\(--([a-z0-9-]+)/g)].map((m) => m[1]));
+    for (const name of used) expect(names, name).toContain(name);
+  });
+
+  it("maps the old neutral tokens to their gray steps", () => {
+    expect(rulesFor("body")).toMatch(/background:\s*var\(--gray-1\);/);
+    expect(rulesFor("body")).toMatch(/(^|[^-])color:\s*var\(--gray-12\);/);
+    expect(rulesFor(".card")).toMatch(/background:\s*var\(--gray-2\);/);
+    expect(rulesFor(".card")).toMatch(/border:[^;]*var\(--gray-6\);/);
+  });
+});
+
+describe("status roles", () => {
+  it.each([
+    // CI passed, run done
+    [".badge-passed", "success"],
+    [".badge-done", "success"],
+    // CI failed, run failed, merge verdict hold (the "no" of the verdict)
+    [".badge-failed", "danger"],
+    // waiting, queued, needs answer
+    [".badge-waiting", "attention"],
+    [".badge-queued", "attention"],
+    [".badge-needs-user", "attention"],
+    // PR merged, watch done
+    [".badge-merged", "done"],
+    [".badge-watch-done", "done"],
+    // interrupted
+    [".badge-interrupted", "severe"],
+    // not started, unknown: a badge with no class of its own
+    [".badge", "neutral"],
+    [".badge-running", "accent"],
+  ])("%s uses the %s role", (selector, role) => {
+    expect(roleOf(selector)).toBe(role);
+  });
+
+  it("shows a denied tool call in the severe role", () => {
+    const body = rulesFor(".activity-table tr.activity-denied td");
+    expect(body).toMatch(/(^|[^-])color:\s*var\(--severe-fg\);/);
+    expect(body).toMatch(/background:\s*var\(--severe-muted\);/);
+  });
+
+  it("points each badge class to a role", () => {
+    const selectors = new Set(
+      rules
+        .flatMap((r) => r.selectors)
+        .filter((s) => /^(button)?\.badge-[a-z-]+$/.test(s)),
+    );
+    expect(selectors.size).toBeGreaterThan(10);
+    for (const selector of selectors) {
+      const body = rulesFor(selector);
+      expect(body, selector).toMatch(new RegExp(`(^|[^-])color:\\s*var\\(--(${roles.join("|")})-fg\\)`));
+    }
+  });
+});

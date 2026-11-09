@@ -17,7 +17,7 @@ describe("layout", () => {
     // Vitest gives an empty string for a CSS import, so the test reads the file. jsdom has no layout, so it
     // cannot check the contrast.
     const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
-    expect(/\.nav-links > li > a\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/(^|[^-])color:\s*var\(--muted\)/);
+    expect(/\.nav-links > li > a\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/(^|[^-])color:\s*var\(--gray-11\)/);
     // No rule of the minor links changes the color of the nav links, or adds an opacity.
     const minor = [...css.matchAll(/([^{}]*\.nav-minor[^{}]*)\{([^}]*)\}/g)].map((m) => m[2]);
     expect(minor.join("")).not.toMatch(/opacity|(^|[^-])color:/m);
