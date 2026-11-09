@@ -13,11 +13,11 @@ const menuButton = (v: View) => v.getByRole("button", { name: "Menu" });
 const popup = (v: View) => v.queryByRole("navigation", { name: "Menu" });
 
 describe("layout", () => {
-  it("shows the minor nav links in the muted color, with no opacity that takes the contrast below what axe asks for", () => {
+  it("shows the minor nav links in gray 11, with no opacity that takes the contrast below what axe asks for", () => {
     // Vitest gives an empty string for a CSS import, so the test reads the file. jsdom has no layout, so it
     // cannot check the contrast.
     const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
-    expect(/\.nav-links > li > a\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/(^|[^-])color:\s*var\(--muted\)/);
+    expect(/\.nav-links > li > a\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/(^|[^-])color:\s*var\(--gray-11\)/);
     // No rule of the minor links changes the color of the nav links, or adds an opacity.
     const minor = [...css.matchAll(/([^{}]*\.nav-minor[^{}]*)\{([^}]*)\}/g)].map((m) => m[2]);
     expect(minor.join("")).not.toMatch(/opacity|(^|[^-])color:/m);

@@ -717,6 +717,7 @@ describe("watches in progress", () => {
       const header = card.querySelector("p.card-meta") as HTMLElement;
       const badge = within(header).getByText("PR merged");
       expect(within(header).getByRole("link", { name: "Pull request #7" }).nextElementSibling).toBe(badge);
+      expect(badge).toHaveClass("badge-merged");
     }
     expect(open).not.toHaveTextContent("PR merged");
   });
@@ -854,10 +855,11 @@ describe("done list", () => {
     const [onMerge, reopened, marked, plain] = (await v.findAllByRole("article")) as HTMLElement[];
     const header = onMerge!.querySelector("p.card-meta") as HTMLElement;
     expect(header).toHaveTextContent(/^WT-1Linear status DoneDone .+Closed on merge/);
+    expect(within(header).getByText("Closed on merge")).toHaveClass("badge-merged");
     expect(onMerge).not.toHaveTextContent("Marked done");
     for (const card of [reopened, marked, plain]) {
       expect(card).not.toHaveTextContent("Closed on merge");
-      expect(within(card!).getByText("Marked done")).toBeInTheDocument();
+      expect(within(card!).getByText("Marked done")).toHaveClass("badge-watch-done");
     }
     // A done watch shows no PR merged badge.
     for (const card of [onMerge, reopened, marked]) expect(card).not.toHaveTextContent("PR merged");
