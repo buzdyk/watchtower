@@ -346,8 +346,9 @@ describe("streamHub", () => {
     stream.send("ready");
     stream.send("change", change("watches"));
     stream.fail();
+    // The stream was not ready when port two started.
     expect(one.events).toEqual(["ready", "watches", "lost"]);
-    expect(two.events).toEqual(["ready", "watches", "lost"]);
+    expect(two.events).toEqual(["lost", "ready", "watches", "lost"]);
   });
 
   it("sends ready at once to a port that starts while the stream is open", () => {
@@ -356,24 +357,33 @@ describe("streamHub", () => {
     one.start();
     const stream = FakeEventSource.all[0]!;
 
-    // Before ready, the port waits for the ready of the stream.
+    // Before ready, the port gets lost, then the ready of the stream.
     const early = tabPort(hub);
     early.start();
-    expect(early.events).toEqual([]);
+    expect(early.events).toEqual(["lost"]);
     stream.send("ready");
-    expect(early.events).toEqual(["ready"]);
+    expect(early.events).toEqual(["lost", "ready"]);
 
     const late = tabPort(hub);
     late.start();
     expect(late.events).toEqual(["ready"]);
+    expect(FakeEventSource.all).toHaveLength(1);
+  });
 
-    // After an error, the port waits for the next ready.
-    stream.fail();
-    const lost = tabPort(hub);
-    lost.start();
-    expect(lost.events).toEqual([]);
+  it("sends lost at once to a port that starts after an error", () => {
+    const hub = streamHub(eventSourceStream("/api/events"));
+    const one = tabPort(hub);
+    one.start();
+    const stream = FakeEventSource.all[0]!;
     stream.send("ready");
-    expect(lost.events).toEqual(["ready"]);
+    stream.fail();
+
+    // For example, a tab that shows again from the cache of the browser: its views load, and its sign is not live.
+    const back = tabPort(hub);
+    back.start();
+    expect(back.events).toEqual(["lost"]);
+    stream.send("ready");
+    expect(back.events).toEqual(["lost", "ready"]);
     expect(FakeEventSource.all).toHaveLength(1);
   });
 
@@ -428,7 +438,7 @@ describe("pageChanges", () => {
         }
       },
     );
-    return Object.assign(made, { fail: () => errors.forEach((listener) => listener()) });
+    return Object.assign(made, { hub, fail: () => errors.forEach((listener) => listener()) });
   }
 
   it("shares one stream of the worker between two tabs, and each tab batches the changes", () => {
@@ -446,12 +456,13 @@ describe("pageChanges", () => {
     stream.send("change", change("runs"));
     vi.advanceTimersByTime(50);
     stream.fail();
+    // The stream was not ready when tab two started.
     expect(one.topics()).toEqual(["ready", ["runs", "watches"], "lost"]);
-    expect(two.topics()).toEqual(["ready", ["runs", "watches"], "lost"]);
+    expect(two.topics()).toEqual(["lost", "ready", ["runs", "watches"], "lost"]);
 
-    // A view that mounts later in a tab loads on the ready of the worker.
+    // A view that mounts later in a tab loads on the lost or the ready of the worker.
     const three = listen(pageChanges());
-    expect(three.topics()).toEqual([]);
+    expect(three.topics()).toEqual(["lost"]);
     stream.send("ready");
     const four = listen(pageChanges());
     expect(four.topics()).toEqual(["ready"]);
@@ -500,6 +511,20 @@ describe("pageChanges", () => {
     drive();
     expect(worker.states()).toEqual(["reconnecting", "live", "reconnecting", "live", "reconnecting", "offline"]);
     expect(tab.states()).toEqual(worker.states());
+  });
+
+  it("gives a tab that shows again from the cache the sign of a stream that failed while the tab was hidden", () => {
+    const { hub } = stubSharedWorker();
+    // Tab A holds the stream open while tab B is in the cache of the browser.
+    tabPort(hub).start();
+    const b = watchStates(pageChanges());
+    const stream = FakeEventSource.all[0]!;
+    stream.send("ready");
+    expect(b.last().state).toBe("live");
+    dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    stream.fail();
+    dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    expect(b.last().state).toBe("reconnecting");
   });
 
   it("opens the stream in each tab when the browser has no SharedWorker", () => {
