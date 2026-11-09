@@ -20,7 +20,7 @@ A view loads once when it shows, then again on `ready`, on an error of the strea
 
 The web app shows the state of the stream as a dot and a word in a status region, so a screen reader reads a change. The sign is in the top bar on a phone, and in the head of the side menu on a wider screen. The stream of the worker and the stream of the tab give the same sign.
 
-"Live": `ready` came, and no error since. An open stream stays Live with no new `ready`. "Reconnecting": an error, or the wait of 5 s before a new stream, and also before the first `ready`. "Offline": the browser is offline, or no `ready` came in the 30 s after the page opened or after the first error. When the sign is Live, a hover shows the time of the last `ready` or `change`. Otherwise, a hover shows the time the sign left Live.
+"Live": `ready` came, and no error since. An open stream stays Live with no new `ready`. "Reconnecting": an error, or the wait of 5 s before a new stream, and also before the first `ready`. "Offline": the browser is offline, or no `ready` came in the 30 s after the page opened or after the first error. When the sign is Live, a hover shows the time of the last `ready` or `change`. Otherwise, a hover shows the time the sign left Live, or the time the page opened before the first `ready`.
 
 `READS` in `packages/web/src/topics.ts` gives the tables of each read of the api. A new read, or a route that reads a new table, changes it.
 
