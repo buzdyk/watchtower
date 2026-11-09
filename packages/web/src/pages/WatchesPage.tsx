@@ -329,7 +329,7 @@ function StackUpCard({ run }: { run: Run }) {
       <span>{run.kind ?? "from status"}</span>
       {stackIsOld(stack, now) ? (
         <span>
-          Stack unknown since <Time at={at} />
+          Stack unknown, last report <Time at={at} />
         </span>
       ) : (
         <>

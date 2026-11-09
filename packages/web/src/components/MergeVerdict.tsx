@@ -28,7 +28,7 @@ export function MergeVerdict({ watch, running }: { watch: Pick<Watch, "prUrl" | 
             Merge verdict <span className={`badge ${BADGE[verdict.decision]}`}>{verdict.decision}</span> at{" "}
             <code>{verdict.headSha.slice(0, 7)}</code>
           </span>
-          , since <Time at={verdict.at} />
+          , set <Time at={verdict.at} />
         </span>
       </p>
       <p className="card-meta">{running ? RUNNING : MEANING[verdict.decision]}</p>

@@ -676,10 +676,10 @@ describe("run card stack", () => {
     expect(c).not.toHaveTextContent("Stack down");
   });
 
-  it("shows Stack unknown since the time of an old report, not its state", () => {
+  it("shows Stack unknown with the time of the last report when the report is old, not its state", () => {
     const at = secondsAgo(91);
     const c = card(run({ stack: stack({ reportedAt: at, worktreeRunnerPid: 42 }) }));
-    expect(line(c)).toHaveTextContent(`Stack unknown since ${formatRelative(at)}`);
+    expect(line(c)).toHaveTextContent("Stack unknown, last report 2 minutes ago");
     expect(c).not.toHaveTextContent("Stack up");
     expect(c).not.toHaveTextContent("A runner runs in this worktree");
   });
@@ -689,7 +689,7 @@ describe("run card stack", () => {
     const c = card(run({ stack: stack({ reportedAt: secondsAgo(85) }) }));
     expect(line(c)).toHaveTextContent(/^Stack up/);
     act(() => vi.advanceTimersByTime(10_000));
-    expect(line(c)).toHaveTextContent(/^Stack unknown since /);
+    expect(line(c)).toHaveTextContent(/^Stack unknown, last report /);
   });
 
   it("shows that a runner runs in the worktree when the report has its pid", () => {

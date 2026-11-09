@@ -4798,7 +4798,7 @@ describe("the merge verdict on the watch page", () => {
     );
     const section = await v.findByRole("region", { name: "Merge verdict" });
     expect(within(section).getByText("hold")).toBeInTheDocument();
-    expect(section).toHaveTextContent(`Merge verdict hold at ccccccc, since ${formatRelative(at)}`);
+    expect(section).toHaveTextContent(`Merge verdict hold at ccccccc, set ${formatRelative(at)}`);
     // The decision is a live region: the verdict changes over the change stream. The time is outside it, so the
     // region does not change on each tick of the clock.
     expect(within(section).getByRole("status")).toHaveTextContent(/^Merge verdict hold at ccccccc$/);

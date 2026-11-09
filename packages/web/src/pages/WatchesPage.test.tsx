@@ -1192,7 +1192,7 @@ describe("done list", () => {
       expect(client.runs.stacks).toHaveBeenCalled();
     });
 
-    it("shows Stack unknown since the time of an old report, not its running services", async () => {
+    it("shows Stack unknown with the time of the last report when the report is old, not its running services", async () => {
       const old = secondsAgo(91);
       const v = view(
         fakeClient({
@@ -1205,7 +1205,7 @@ describe("done list", () => {
       );
       await v.findByRole("region", { name: "Stacks still up" });
       const [oldItem, freshItem] = list(v).getAllByRole("listitem");
-      expect(oldItem).toHaveTextContent(`Stack unknown since ${formatRelative(old)}`);
+      expect(oldItem).toHaveTextContent(`Stack unknown, last report ${formatRelative(old)}`);
       expect(oldItem).not.toHaveTextContent("Running: api");
       expect(freshItem).toHaveTextContent("Running: api");
       expect(freshItem).not.toHaveTextContent("Stack unknown");

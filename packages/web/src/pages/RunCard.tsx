@@ -303,7 +303,7 @@ export function RunStackLine({ run }: { run: Run }) {
   if (stackIsOld(stack, now)) {
     return (
       <p className="run-held">
-        Stack unknown since <Time at={at} />
+        Stack unknown, last report <Time at={at} />
       </p>
     );
   }
