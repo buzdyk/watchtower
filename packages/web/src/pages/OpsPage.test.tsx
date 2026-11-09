@@ -506,6 +506,19 @@ describe("ops page", () => {
     expect(within(page(v)).queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
   });
 
+  it("keeps the releases that Load more shows when the tab changes and comes back", async ({ signal }) => {
+    const user = setupUser(signal);
+    const count = 2 * RELEASES_PAGE + 2;
+    const releases = Array.from({ length: count }, (_, i) => release({ id: `r${i}`, runId: `op${i}`, number: count - i }));
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    await releaseList(v);
+    await user.click(within(page(v)).getByRole("button", { name: "Load more" }));
+    await user.click(tab(v, "Commands"));
+    await buttons(v);
+    await user.click(tab(v, "Releases"));
+    expect(within(await releaseList(v)).getAllByRole("link", { name: "Open the watch" })).toHaveLength(2 * RELEASES_PAGE);
+  });
+
   it(`shows no Load more when the list has ${RELEASES_PAGE} releases or fewer`, async () => {
     const releases = Array.from({ length: RELEASES_PAGE }, (_, i) => release({ id: `r${i}`, runId: `op${i}` }));
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");

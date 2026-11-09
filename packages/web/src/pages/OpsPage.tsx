@@ -83,6 +83,8 @@ export function OpsPage() {
   // showed at the press (server time), or null when the card showed no op.
   const [failure, setFailure] = useState<{ action: OpsAction; base: string | null; message: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  // The number of releases that the list shows. It is here, not in Releases, so that it stays when the tab changes.
+  const [shown, setShown] = useState(RELEASES_PAGE);
   const { data } = state;
 
   const start = async (action: OpsAction) => {
@@ -200,7 +202,13 @@ export function OpsPage() {
                   onStart={start}
                 />
               )}
-              <Releases releases={releases.data} loading={releases.loading} error={releases.error} />
+              <Releases
+                releases={releases.data}
+                loading={releases.loading}
+                error={releases.error}
+                shown={shown}
+                onMore={() => setShown((n) => n + RELEASES_PAGE)}
+              />
             </>
           )}
           {tab === t.key && t.key === "commands" && data && (
@@ -224,11 +232,21 @@ export function OpsPage() {
   );
 }
 
-// The releases, newest first (ADR 0023), with the SHA and the PRs of each. The api gives all the releases: the list
-// shows RELEASES_PAGE of them, and Load more shows RELEASES_PAGE more.
-function Releases({ releases, loading, error }: { releases?: Release[]; loading: boolean; error?: Error }) {
+// The releases, newest first (ADR 0023), with the SHA and the PRs of each. The api gives all the releases.
+function Releases({
+  releases,
+  loading,
+  error,
+  shown,
+  onMore,
+}: {
+  releases?: Release[];
+  loading: boolean;
+  error?: Error;
+  shown: number;
+  onMore: () => void;
+}) {
   const id = useId();
-  const [shown, setShown] = useState(RELEASES_PAGE);
   return (
     <section className="ops-releases" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="section-title">
@@ -256,7 +274,7 @@ function Releases({ releases, loading, error }: { releases?: Release[]; loading:
       )}
       {releases && releases.length > shown && (
         <p className="ops-more">
-          <button type="button" className="secondary" onClick={() => setShown((n) => n + RELEASES_PAGE)}>
+          <button type="button" className="secondary" onClick={onMore}>
             Load more
           </button>
         </p>
