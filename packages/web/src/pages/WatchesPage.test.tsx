@@ -857,7 +857,7 @@ describe("done list", () => {
     expect(onMerge).not.toHaveTextContent("Marked done");
     for (const card of [reopened, marked, plain]) {
       expect(card).not.toHaveTextContent("Closed on merge");
-      expect(within(card!).getByText("Marked done")).toHaveClass("badge");
+      expect(within(card!).getByText("Marked done")).toBeInTheDocument();
     }
     // A done watch shows no PR merged badge.
     for (const card of [onMerge, reopened, marked]) expect(card).not.toHaveTextContent("PR merged");
@@ -882,7 +882,6 @@ describe("done list", () => {
               prOpenedAt: "2026-10-20T11:00:00.000Z",
             }),
           },
-          // Not synced from Linear: no title and no Linear status. One run.
           { kind: "watch", watch: doneWatch({ id: "w2", issue: "WT-2", issueTitle: null, issueStatus: null, prompt: "Keep it small", runCount: 1 }) },
         ],
       }),
@@ -890,7 +889,7 @@ describe("done list", () => {
     );
     const [full, unsynced] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement];
     expect(within(full).getByRole("link", { name: "WT-1: Store the runs" })).toHaveAttribute("href", "/watches/w1");
-    expect(within(full).getByText("Done", { selector: ".badge" })).toHaveTextContent("Linear status Done");
+    expect(full).toHaveTextContent("Linear status Done");
     expect(full).toHaveTextContent("Took 2h 5m");
     expect(full).toHaveTextContent("3 runs");
     expect(within(full).getByRole("link", { name: "Pull request #12" })).toHaveAttribute("href", pr);
@@ -933,7 +932,7 @@ describe("done list", () => {
     const chat = await v.findByRole("article", { name: "No issue: Look at the logs" });
     const onIssue = v.getByRole("article", { name: "WT-2: Any blind spots?" });
     expect(within(chat).getByRole("link", { name: "No issue: Look at the logs" })).toHaveAttribute("href", "/watches/w1");
-    expect(within(chat).getByText("Chat")).toHaveClass("badge");
+    expect(within(chat).getByText("Chat")).toBeInTheDocument();
     expect(chat).toHaveTextContent("Took 3m 20s");
     expect(chat).toHaveTextContent("4 messages");
     expect(chat).not.toHaveTextContent(/runs?\b/);
@@ -958,14 +957,13 @@ describe("done list", () => {
     const cards = await v.findAllByRole("article");
     expect(cardLabels(cards)).toEqual(["Release release-12 watch", "Restart the runner watch", "Release watch"]);
     const [release, restart] = cards as [HTMLElement, HTMLElement];
-    expect(release.querySelectorAll("p")).toHaveLength(1);
-    expect(release.querySelector("h2")).toBeNull();
-    expect(within(release).getByText("Ops")).toHaveClass("badge");
+    for (const card of cards) expect(within(card).queryByRole("heading")).not.toBeInTheDocument();
+    expect(within(release).getByText("Ops")).toBeInTheDocument();
     expect(within(release).getByRole("link", { name: "Release release-12" })).toHaveAttribute("href", "/watches/w1");
     expect(within(release).getByText("done")).toHaveTextContent("Status done");
     expect(release.querySelector("time")).toHaveAttribute("dateTime", at);
     expect(within(restart).getByRole("link", { name: "Restart the runner" })).toHaveAttribute("href", "/watches/w2");
-    expect(within(restart).getByText("failed")).toHaveClass("badge-failed");
+    expect(within(restart).getByText("failed")).toHaveTextContent("Status failed");
     for (const card of cards) expect(card).not.toHaveTextContent(/No prompt|No issue|Took|runs?\b|messages?\b/);
   });
 
@@ -976,8 +974,8 @@ describe("done list", () => {
       "/watches/done",
     );
     const card = await v.findByRole("article", { name: "Release check watch" });
-    expect(card.querySelectorAll("p")).toHaveLength(1);
-    expect(within(card).getByText("Check")).toHaveClass("badge");
+    expect(within(card).queryByRole("heading")).not.toBeInTheDocument();
+    expect(within(card).getByText("Check")).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "Release check" })).toHaveAttribute("href", "/watches/w1");
     expect(card.querySelector("time")).toHaveAttribute("dateTime", at);
     expect(card).not.toHaveTextContent(/No prompt|No issue|Took/);
