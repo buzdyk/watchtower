@@ -5,7 +5,7 @@ const WORDS: Record<StreamState, string> = { live: "Live", reconnecting: "Reconn
 
 // The state of the stream of GET /events: a dot and a word. The status holds only the word, so a screen
 // reader reads a change of the state, not a new time. A hover gives the time of the last ready or change
-// when live, and otherwise the time the sign left live.
+// when live. Otherwise it gives the time the sign left live, or the time the page opened before the first ready.
 export function LiveSign() {
   const { state, at } = useStreamStatus();
   const time = formatTime(new Date(at).toISOString());
