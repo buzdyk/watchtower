@@ -1033,10 +1033,17 @@ button.box-toggle:focus-visible {
   color: var(--text);
 }
 
-button.copy-button {
+/* The button and its status. The wrapper takes the margins, so at the end of a flex row it goes to the right. */
+.copy-wrap {
+  position: relative;
+  display: inline-flex;
   flex-shrink: 0;
-  padding: var(--space-1);
+  align-items: center;
   margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) auto;
+}
+
+button.copy-button {
+  padding: var(--space-1);
   color: var(--muted);
   cursor: pointer;
   background: none;
@@ -1056,7 +1063,7 @@ button.copy-button:focus-visible {
   gap: var(--space-1);
 }
 
-.copy-value button.copy-button {
+.copy-value .copy-wrap {
   margin: calc(-1 * var(--space-1)) 0;
 }
 
@@ -1067,14 +1074,17 @@ button.copy-button:focus-visible {
 }
 
 /* In a title line, the button sits after the heading. In a line of text, after the status. */
-.title-line button.copy-button {
+.title-line .copy-wrap {
   margin: 0;
 }
 
-.checkout-state button.copy-button {
+.checkout-state .copy-wrap {
   margin: 0 0 0 var(--space-1);
-  padding: 0;
   vertical-align: middle;
+}
+
+.checkout-state button.copy-button {
+  padding: 0;
 }
 
 /* A quiet button shows only on hover and on focus of its row. Opacity keeps it a tab stop. A screen with no hover
@@ -1099,8 +1109,18 @@ button.copy-quiet.copy-failed {
   }
 }
 
-/* The status after a click: Copied, or Could not copy. */
+/* The status after a click: Copied, or Could not copy. It shows below the button, over the content, so it does not
+   move the row. It aligns with the right edge of the button, so a card does not clip it. */
 .copy-status {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 10;
+  padding: 2px var(--space-1);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: var(--shadow);
   font-size: 0.75rem;
   font-weight: 400;
   color: var(--muted);
@@ -2159,7 +2179,7 @@ button.secondary:disabled {
   font-size: inherit;
 }
 
-.replies-title button.copy-button {
+.replies-title .copy-wrap {
   margin: calc(-1 * var(--space-1)) 0;
 }
 
@@ -2171,7 +2191,7 @@ button.secondary:disabled {
   align-items: center;
 }
 
-.release-title + button.copy-button {
+.release-title + .copy-wrap {
   margin: calc(-1 * var(--space-1)) 0;
 }
 

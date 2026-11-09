@@ -182,6 +182,23 @@ describe("CopyValue", () => {
     expect(css).not.toMatch(/copy-quiet[^{]*\{[^}]*(display: none|visibility: hidden)/);
   });
 
+  // jsdom does not apply the style sheet, so the test reads the rules: the status is out of the flow of the row, so
+  // Copied does not move the button or the text after it.
+  it("shows the status over the content, so it does not move the row", async () => {
+    withClipboard(async () => {});
+    render(<CopyButton text="Hello" />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Copy message" })));
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Copied");
+    expect(status.parentElement).toHaveClass("copy-wrap");
+    expect(status.parentElement).toContainElement(screen.getByRole("button", { name: "Copy message" }));
+    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
+    expect(css).toMatch(/\.copy-wrap \{[^}]*position: relative;/);
+    expect(css).toMatch(/\.copy-status \{[^}]*position: absolute;/);
+    expect(css).toMatch(/\.copy-status \{[^}]*right: 0;/);
+    expect(css).not.toMatch(/button\.copy-button \{[^}]*margin/);
+  });
+
   it("keeps a plain button visible, as on the messages of the watch page", () => {
     render(<CopyButton text="Hello" />);
     expect(screen.getByRole("button", { name: "Copy message" })).not.toHaveClass("copy-quiet");

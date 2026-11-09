@@ -30,7 +30,7 @@ async function writeText(text: string): Promise<void> {
 // quiet: the button shows only on hover and on focus of its row (a .card-meta, a .copy-row or a .title-line), so the row
 // stays quiet.
 // It stays a tab stop: the focus of the button is a focus in the row, so it shows.
-// After a click, the status shows next to the button for SHOWN_MS: Copied, or Could not copy with an X icon. While the
+// After a click, the status shows below the button for SHOWN_MS: Copied, or Could not copy with an X icon. While the
 // status shows, a quiet button shows too.
 export function CopyButton({ text, label = "Copy message", quiet = false }: { text: string; label?: string; quiet?: boolean }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
@@ -51,16 +51,17 @@ export function CopyButton({ text, label = "Copy message", quiet = false }: { te
   const Icon = state === "copied" ? Check : state === "failed" ? X : Copy;
   const classes = ["copy-button", quiet && "copy-quiet", state !== "idle" && `copy-${state}`].filter(Boolean).join(" ");
   // The status is not in the button: the children of a button are presentational, so a screen reader can skip them.
-  // An empty status is visually hidden, so it takes no space in the row.
+  // The status shows over the content below the button, so it does not move the row. An empty status is visually
+  // hidden.
   return (
-    <>
+    <span className="copy-wrap">
       <button type="button" className={classes} aria-label={label} title={label} onClick={copy}>
         <Icon className="icon" size={16} aria-hidden="true" focusable="false" />
       </button>
       <span className={state === "idle" ? "visually-hidden" : `copy-status copy-status-${state}`} role="status">
         {state === "copied" ? "Copied" : state === "failed" ? "Could not copy" : ""}
       </span>
-    </>
+    </span>
   );
 }
 
