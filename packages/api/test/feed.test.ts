@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { type Client, EXTRACTION_QUESTION, type FeedEvent, FEED_PAGE_MAX } from "@watchtower/contract";
+import { type Client, EXTRACTION_QUESTION, type FeedEvent, FEED_PAGE_MAX, STOPPED_BY_USER } from "@watchtower/contract";
 import { extractions, questions, releases, runs, watches } from "../src/db/schema.ts";
 import { agentRun, decisionInput, issueInput, questionInput, setup } from "./helpers.ts";
 
@@ -176,6 +176,17 @@ describe("GET /feed", () => {
       .set({ claimedAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:03:00.000Z" })
       .where(eq(runs.id, other.id));
     expect(byId(await all(client), `run:${other.id}-done`)).toMatchObject({ text: "Scoping run done in 3 min." });
+  });
+
+  it("run stopped by the user: actor user, so the user filter gives it and the agent filter does not", async () => {
+    const { client } = await setup();
+    const run = await claimedRun(client, "WT-1");
+    // As the run card does.
+    await client.runs.stop(run.id);
+    const id = `run:${run.id}-failed`;
+    expect(byId(await all(client), id)).toMatchObject({ actor: "user", kind: "run-failed", detail: STOPPED_BY_USER });
+    expect(byId(await all(client, "user"), id)).toBeDefined();
+    expect(byId(await all(client, "agent"), id)).toBeUndefined();
   });
 
   it("run started: only while the run is running, with the run kind", async () => {

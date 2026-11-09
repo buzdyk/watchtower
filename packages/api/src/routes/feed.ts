@@ -54,8 +54,10 @@ const TURN_REASONS = (
 const UNION = `
 -- A run ended: the kind, the summary or the error, and the duration in ms from claimed_at. claimed_at is the time of
 -- the first turn, so a run that resumed has no duration. A run resumed when the runner gave a wakeup of a turn to
--- the agent, and that wakeup came after the claim and before the end.
-SELECT 'run:' || r.id || '-' || r.status AS id, 1 AS r, r.updated_at AS at, 'agent' AS actor, 'run-' || r.status AS kind,
+-- the agent, and that wakeup came after the claim and before the end. The user stopped a run that has stopped_at
+-- (POST /runs/:id/stop), so its actor is user.
+SELECT 'run:' || r.id || '-' || r.status AS id, 1 AS r, r.updated_at AS at,
+  CASE WHEN r.stopped_at IS NOT NULL THEN 'user' ELSE 'agent' END AS actor, 'run-' || r.status AS kind,
   r.watch_id, r.kind AS subject, CASE WHEN r.status = 'done' THEN r.summary ELSE r.error END AS detail,
   CASE WHEN r.claimed_at IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM wakeups k WHERE k.run_id = r.id AND k.reason IN (${TURN_REASONS}) AND k.acked_at IS NOT NULL
