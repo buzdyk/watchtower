@@ -138,9 +138,9 @@ export function pageChanges(): ChangeSource {
   return batchChanges(pageStream(workerStream(worker, EVENTS_URL)));
 }
 
-// The sign of the stream. live: ready came, and no error since. reconnecting: an error, or the wait before a
-// new stream. offline: the browser is offline, or no ready came in the OFFLINE_MS after the start or after the
-// first error.
+// The sign of the stream. live: ready came, and no error since. reconnecting: an error, no event for
+// STREAM_IDLE_MS, or the wait before a new stream. offline: the browser is offline, or no ready came in the
+// OFFLINE_MS after the start or after the first error.
 export type StreamState = "live" | "reconnecting" | "offline";
 
 // at: when live, the time of the last ready or change signal. Otherwise, the time the sign left live, or the
