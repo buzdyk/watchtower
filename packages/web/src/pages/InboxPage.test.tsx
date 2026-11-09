@@ -4,7 +4,7 @@ import { headingFaults, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { ApiRequestError, type FeedPage } from "@watchtower/contract";
+import { ApiRequestError, type FeedPage, questionAskedEventId } from "@watchtower/contract";
 import type { WebClient } from "../client.tsx";
 import { feedEvent, question, run, sighting, sightingHint, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
@@ -32,7 +32,7 @@ describe("events", () => {
 
   it("loads the first page of the feed in the order of the api, with the open question on top", async () => {
     const events = [
-      feedEvent({ id: "question:q1-asked", kind: "question-asked", text: "Asked: Which store?", at: "2026-10-20T09:00:00.000Z" }),
+      feedEvent({ id: questionAskedEventId("q1"), kind: "question-asked", text: "Asked: Which store?", at: "2026-10-20T09:00:00.000Z" }),
       feedEvent({ id: "run:r2-done", text: "Dev run done in 4 min." }),
       feedEvent({ id: "run:r1-started", kind: "run-started", text: "Scoping run started.", at: "2026-10-20T08:00:00.000Z" }),
     ];
@@ -92,7 +92,7 @@ describe("events", () => {
 
   it("shows an event of an earlier page one time: a later page and a page itself do not show it again", async ({ signal }) => {
     const user = setupUser(signal);
-    const asked = feedEvent({ id: "question:q1-asked", kind: "question-asked", text: "Asked: Which store?" });
+    const asked = feedEvent({ id: questionAskedEventId("q1"), kind: "question-asked", text: "Asked: Which store?" });
     const feed = pagedFeed({
       "": { events: [asked, feedEvent({ id: "a", text: "First." })], next: "c2" },
       // The question got an answer between the two loads: it is on page 2 too.
@@ -202,7 +202,7 @@ describe("events", () => {
   });
 
   it("links an open question in a watch without an issue to its chat", async () => {
-    const events = [feedEvent({ id: "question:q1-asked", kind: "question-asked", issue: null, watchTitle: "Look at the logs", text: "Asked: Which store?" })];
+    const events = [feedEvent({ id: questionAskedEventId("q1"), kind: "question-asked", issue: null, watchTitle: "Look at the logs", text: "Asked: Which store?" })];
     const v = view(fakeClient({ open: async () => [question({ id: "q1", issue: null })], feed: async () => ({ events, next: null }) }), "/events");
     const card = await v.findByRole("article", { name: "Look at the logs: Asked: Which store?" });
     expect(await within(card).findByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
@@ -239,7 +239,7 @@ describe("events", () => {
   });
 
   it("says that the open questions did not load, as no event can show that its question waits", async () => {
-    const events = [feedEvent({ id: "question:q1-asked", kind: "question-asked", text: "Asked: Which store?" })];
+    const events = [feedEvent({ id: questionAskedEventId("q1"), kind: "question-asked", text: "Asked: Which store?" })];
     const v = view(
       fakeClient({ open: () => Promise.reject(new Error("HTTP 500")), feed: async () => ({ events, next: null }) }),
       "/events",

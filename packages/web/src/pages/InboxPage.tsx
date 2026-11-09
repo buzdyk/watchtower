@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link, useSearchParams } from "react-router";
-import { Actor, type FeedEvent, type Question, type Sighting } from "@watchtower/contract";
+import { Actor, type FeedEvent, type Question, questionAskedEventId, type Sighting } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { NewCount } from "../components/Announce.tsx";
@@ -308,7 +308,7 @@ function EventPage({ actor, cursor, earlier, empty, onSeen, onOlder, onNewer }: 
     if (events) onSeen(new Set(events.map((e) => e.id)));
     // The events change only with a load.
   }, [page]);
-  const waiting = new Set(open.data?.map((q) => `question:${q.id}-asked`));
+  const waiting = new Set(open.data?.map((q) => questionAskedEventId(q.id)));
   const next = page?.next ?? null;
   return (
     <>

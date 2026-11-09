@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { type Client, EXTRACTION_QUESTION, type FeedEvent, FEED_PAGE_MAX, STOPPED_BY_USER } from "@watchtower/contract";
+import { type Client, EXTRACTION_QUESTION, type FeedEvent, FEED_PAGE_MAX, questionAskedEventId, STOPPED_BY_USER } from "@watchtower/contract";
 import { extractions, questions, releases, runs, watches } from "../src/db/schema.ts";
 import { agentRun, decisionInput, issueInput, questionInput, setup } from "./helpers.ts";
 
@@ -283,9 +283,9 @@ describe("GET /feed", () => {
     const other = await agentRun(client, "WT-2");
     const decided = await client.questions.record(decisionInput(other.id));
     const events = await all(client);
-    expect(events[0]).toMatchObject({ id: `question:${open.id}-asked`, actor: "agent", kind: "question-asked", text: "Asked: Which store?", detail: null });
+    expect(events[0]).toMatchObject({ id: questionAskedEventId(open.id), actor: "agent", kind: "question-asked", text: "Asked: Which store?", detail: null });
     expect(byId(events, `question:${decided.id}-decided`)).toMatchObject({ actor: "agent", kind: "question-decided", text: "Decided: Which store?", detail: "SQLite: The store is small." });
-    expect(byId(events, `question:${decided.id}-asked`)).toBeUndefined();
+    expect(byId(events, questionAskedEventId(decided.id))).toBeUndefined();
     expect(byId(events, `question:${decided.id}-answered`)).toBeUndefined();
   });
 
@@ -294,15 +294,15 @@ describe("GET /feed", () => {
     const run = await agentRun(client, "WT-1");
     const q = await client.questions.create(questionInput(run.id));
     await db.update(questions).set({ createdAt: "2020-01-01T00:00:00.000Z" }).where(eq(questions.id, q.id));
-    expect((await all(client))[0]!.id).toBe(`question:${q.id}-asked`);
+    expect((await all(client))[0]!.id).toBe(questionAskedEventId(q.id));
     await client.runs.stop(run.id);
-    expect((await all(client))[0]!.id).not.toBe(`question:${q.id}-asked`);
+    expect((await all(client))[0]!.id).not.toBe(questionAskedEventId(q.id));
     await client.watches.done(run.watchId);
     expect((await client.questions.get(q.id)).status).toBe("open");
     await client.watches.create({ prompt: "A newer event" });
     const events = await all(client);
-    expect(events[0]!.id).not.toBe(`question:${q.id}-asked`);
-    expect(events.at(-1)).toMatchObject({ id: `question:${q.id}-asked`, at: "2020-01-01T00:00:00.000Z" });
+    expect(events[0]!.id).not.toBe(questionAskedEventId(q.id));
+    expect(events.at(-1)).toMatchObject({ id: questionAskedEventId(q.id), at: "2020-01-01T00:00:00.000Z" });
   });
 
   it("an open question of a live run on a done watch (old data) does not come first: it goes by its time", async () => {
@@ -310,12 +310,12 @@ describe("GET /feed", () => {
     const run = await agentRun(client, "WT-1");
     const q = await client.questions.create(questionInput(run.id));
     await db.update(questions).set({ createdAt: "2020-01-01T00:00:00.000Z" }).where(eq(questions.id, q.id));
-    expect((await all(client))[0]!.id).toBe(`question:${q.id}-asked`);
+    expect((await all(client))[0]!.id).toBe(questionAskedEventId(q.id));
     await db.update(watches).set({ doneAt: new Date().toISOString() }).where(eq(watches.id, run.watchId));
     expect((await client.runs.get(run.id)).stoppedAt).toBeNull();
     const events = await all(client);
-    expect(events[0]!.id).not.toBe(`question:${q.id}-asked`);
-    expect(events.at(-1)).toMatchObject({ id: `question:${q.id}-asked`, at: "2020-01-01T00:00:00.000Z" });
+    expect(events[0]!.id).not.toBe(questionAskedEventId(q.id));
+    expect(events.at(-1)).toMatchObject({ id: questionAskedEventId(q.id), at: "2020-01-01T00:00:00.000Z" });
   });
 
   it("question answered: the actor of answered_by, with the answer", async () => {
@@ -332,7 +332,7 @@ describe("GET /feed", () => {
       detail: "Postgres: It is in the stack.",
     });
     // The question is not open now, so it does not come first.
-    expect(events[0]!.id).not.toBe(`question:${q.id}-asked`);
+    expect(events[0]!.id).not.toBe(questionAskedEventId(q.id));
   });
 
   it("extraction filed, dropped and fixed: the actor of decided_by, with the title and the issue key", async () => {
@@ -519,7 +519,7 @@ describe("GET /feed", () => {
     expect(paged.map((e) => e.id)).toEqual(whole.map((e) => e.id));
     expect(new Set(paged.map((e) => e.id)).size).toBe(paged.length);
     // The open questions first, then the newest first.
-    const open = paged.filter((e) => e.kind === "question-asked" && e.id !== `question:${first!.id}-asked`);
+    const open = paged.filter((e) => e.kind === "question-asked" && e.id !== questionAskedEventId(first!.id));
     expect(paged.slice(0, 2)).toEqual(open);
     const rest = paged.slice(2).map((e) => e.at);
     expect(rest).toEqual(rest.toSorted().reverse());

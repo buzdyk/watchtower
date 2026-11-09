@@ -88,6 +88,8 @@ FROM (
 ) d
 UNION ALL
 -- A question comes first while it waits: it is open, its run is not stopped and its watch is not done (doneBlocker).
+-- The id of a question that the agent did not decide is questionAskedEventId of the contract: the web finds the
+-- event of an open question by it.
 SELECT 'question:' || q.id || CASE WHEN q.answered_by = 'agent' THEN '-decided' ELSE '-asked' END,
   CASE WHEN q.status = 'open' AND r.stopped_at IS NULL AND w.done_at IS NULL THEN 0 ELSE 1 END,
   CASE WHEN q.answered_by = 'agent' THEN coalesce(q.answered_at, q.created_at) ELSE q.created_at END, 'agent',

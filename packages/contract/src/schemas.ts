@@ -2016,6 +2016,11 @@ export const FeedEvent = z.object({
   prUrl: z.string().url().nullable(),
 });
 
+// The ID of the event of GET /feed that asks the question. The client finds the event of an open question by this ID.
+export function questionAskedEventId(questionId: string): string {
+  return `question:${questionId}-asked`;
+}
+
 // The most events in one page of GET /feed, and the size of a page without limit.
 export const FEED_PAGE_MAX = 200;
 export const FEED_PAGE_DEFAULT = 50;
