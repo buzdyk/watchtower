@@ -779,6 +779,68 @@ a {
   line-height: var(--leading-row);
 }
 
+/* The events of the feed. A long title or detail wraps, and the detail shows at most three lines. */
+.event-title {
+  overflow-wrap: anywhere;
+}
+
+.event-detail {
+  display: -webkit-box;
+  margin: 0 0 var(--space-4);
+  overflow: hidden;
+  color: var(--gray-11);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+/* The actor of an event, as a status role: the user is accent, an agent is neutral and Watch Tower is done. */
+.badge-actor-user {
+  color: var(--accent-fg);
+  background: var(--accent-muted);
+}
+
+.badge-actor-agent {
+  color: var(--neutral-fg);
+  background: var(--neutral-muted);
+}
+
+.badge-actor-watchtower {
+  color: var(--done-fg);
+  background: var(--done-muted);
+}
+
+/* The actor filter of the Events page: one pressed button. */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.filter {
+  padding: var(--space-1) var(--space-3);
+  font: inherit;
+  color: var(--gray-11);
+  cursor: pointer;
+  background: none;
+  border: 1px solid var(--gray-6);
+  border-radius: 999px;
+}
+
+.filter:hover {
+  color: var(--gray-12);
+}
+
+.filter[aria-pressed="true"] {
+  font-weight: 600;
+  color: var(--accent-fg);
+  background: var(--accent-muted);
+  border-color: var(--accent-fg);
+}
+
 .issue {
   font-weight: 600;
   font-variant-numeric: tabular-nums;

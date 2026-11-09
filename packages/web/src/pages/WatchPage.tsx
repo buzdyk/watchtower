@@ -9,6 +9,7 @@ import {
   LinkWatch,
   SetWatchPr,
   StartKind,
+  type Actor,
   type Ask,
   type Extraction,
   type Message,
@@ -372,6 +373,8 @@ function WatchChat({ watchId }: { watchId: string }) {
     flushSync(() => changeWatch(watch));
   };
   const chat = state.data ? isChat(state.data.watch) : false;
+  // Null: the header shows no start actor.
+  const startedBy = state.data?.watch.startedBy ?? null;
   // The branch of the watch is the branch of its latest run that has one.
   const branch = state.data?.watch.runs.findLast((r) => r.branch)?.branch ?? null;
   const branchLine = branch && (
@@ -391,6 +394,11 @@ function WatchChat({ watchId }: { watchId: string }) {
               <span>Chat</span>
             </p>
           )}
+          {startedBy && (
+            <p className="card-meta">
+              <span>Started {STARTED_BY[startedBy]}</span>
+            </p>
+          )}
           {branchLine}
         </IssueHeader>
       ) : (
@@ -404,7 +412,8 @@ function WatchChat({ watchId }: { watchId: string }) {
           {state.data && (
             <p className="card-meta">
               <span>
-                Started <Time at={state.data.watch.createdAt} />
+                Started {startedBy && <>{STARTED_BY[startedBy]} </>}
+                <Time at={state.data.watch.createdAt} />
               </span>
             </p>
           )}
@@ -960,6 +969,9 @@ type MarkDoneProps = {
 // The flag of the watch that shows the wait of a 409 of Mark done. Null for another error.
 const waitOf = (error: string) =>
   (Object.keys(DONE_WAITS) as (keyof typeof DONE_WAITS)[]).find((wait) => DONE_WAITS[wait] === error) ?? null;
+
+// The words of the start actor of a watch in the header, after "Started".
+const STARTED_BY: Record<Actor, string> = { user: "by the user", agent: "by an agent", watchtower: "by Watchtower" };
 
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
 

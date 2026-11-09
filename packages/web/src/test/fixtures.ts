@@ -6,6 +6,7 @@ import {
   DraftDoc,
   Extraction,
   ExtractionHint,
+  FeedEvent,
   InProgressWatch,
   Issue,
   Message,
@@ -389,6 +390,23 @@ export function replyRound(overrides: Partial<ReplyRound> = {}): ReplyRound {
     error: null,
     replies: [reply()],
     createdAt: "2026-10-20T10:10:00.000Z",
+    ...overrides,
+  });
+}
+
+export function feedEvent(overrides: Partial<FeedEvent> = {}): FeedEvent {
+  return FeedEvent.parse({
+    id: "run:r1-done",
+    at: "2026-10-20T12:00:00.000Z",
+    actor: "agent",
+    kind: "run-done",
+    watchId: "w1",
+    watchTitle: "Store the runs",
+    issue: "WT-12",
+    text: "Scoping run done in 5 min.",
+    detail: null,
+    prUrl: null,
+    waiting: false,
     ...overrides,
   });
 }

@@ -307,6 +307,8 @@ export async function feedPage(store: Reader, query: { before?: string; limit: n
       text: textOf(row, watch?.first),
       detail: row.detail,
       prUrl: row.prUrl,
+      // r is 0 only for a question that waits: see the union.
+      waiting: Number(row.r) === 0,
     };
   });
   const last = page.at(-1);
