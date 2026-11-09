@@ -603,7 +603,7 @@ describe("watches in progress", () => {
     const waits = run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release } });
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ issue: null, latestRun: waits })] }), "/watches/chats");
     const card = await v.findByRole("article");
-    expect(card).toHaveTextContent("Waiting for the check run of release 1a2b3c4. Open the watch of the check run.");
+    expect(card).toHaveTextContent("Waiting for the check run of release 1a2b3c4.");
     expect(within(card).getByRole("link", { name: "Open the watch of the check run" })).toHaveAttribute("href", "/watches/w0");
   });
 

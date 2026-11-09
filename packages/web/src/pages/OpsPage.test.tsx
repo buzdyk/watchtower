@@ -10,6 +10,7 @@ import { OpsPage, RELEASES_PAGE, SUPERVISOR_STALE_MS } from "./OpsPage.tsx";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
 import { FALLBACK_LOAD_MS } from "../useLive.ts";
+import { expectWatchIcon } from "../test/iconLinks.ts";
 
 const page = (v: View) => v.getByRole("region", { name: "Ops" });
 const side = (v: View) => v.getByRole("navigation", { name: "Main" });
@@ -163,7 +164,7 @@ describe("ops page", () => {
     const runner = card(v, "Restart the runner");
     expect(within(runner).getByText("done")).toHaveClass("badge-done");
     expect(within(runner).getByText("The runner restarted.")).toBeInTheDocument();
-    expect(within(runner).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w9");
+    expectWatchIcon(runner, "Open the watch", "/watches/w9");
     expect(within(card(v, "Pull main")).getByText("No op yet.")).toBeInTheDocument();
   });
 
@@ -263,7 +264,7 @@ describe("ops page", () => {
     const [, , up] = await buttons(v);
     await user.click(up!);
     expect(await within(card(v, "Pull main")).findByText("waiting")).toHaveClass("badge-waiting");
-    expect(within(card(v, "Pull main")).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w9");
+    expectWatchIcon(card(v, "Pull main"), "Open the watch", "/watches/w9");
     expect(within(page(v)).getByRole("status")).toHaveTextContent("Pull main is active. Wait until it ends.");
     for (const button of await buttons(v)) expect(button).toBeDisabled();
   });
@@ -432,12 +433,12 @@ describe("ops page", () => {
     expect(within(running).getByText("running")).toHaveClass("badge-running");
     expect(within(running).getByText("No SHA yet")).toBeInTheDocument();
     expect(within(running).queryByText(/^Ended/)).not.toBeInTheDocument();
-    expect(within(running).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/runs/op3");
+    expectWatchIcon(running, "Open the watch", "/runs/op3");
 
     expect(within(failed).getByText("failed")).toHaveClass("badge-failed");
     expect(within(failed).getByText("ffeeddc")).toHaveAttribute("title", "ffeeddccbbaa99887766554433221100ffeeddcc");
     expect(within(failed).getByText("Failed step: make up")).toHaveClass("run-error");
-    expect(within(failed).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/runs/op2");
+    expectWatchIcon(failed, "Open the watch", "/runs/op2");
 
     expect(within(done).getByText("done")).toHaveClass("badge-done");
     expect(within(done).getByText("a1b2c3d")).toBeInTheDocument();
@@ -447,7 +448,7 @@ describe("ops page", () => {
     expect(prs.map((pr) => pr.textContent)).toEqual(["#281 Add the release WT-639", "#280 A PR with no watch No issue"]);
     expect(within(prs[0]!).getByRole("link", { name: "#281" })).toHaveAttribute("href", "https://github.com/o/r/pull/281");
     expect(within(prs[0]!).getByRole("link", { name: "WT-639" })).toHaveAttribute("href", "/issues/WT-639");
-    expect(within(done).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/runs/op1");
+    expectWatchIcon(done, "Open the watch", "/runs/op1");
   });
 
   it("shows the tag, the link to the GitHub release and the publish state of each done release", async () => {
@@ -683,7 +684,7 @@ describe("ops page", () => {
       // One date: the start of the release, as in the order of the list.
       expect([...row.querySelectorAll("time")].map((t) => t.getAttribute("dateTime"))).toEqual(["2026-11-01T10:00:00.000Z"]);
       expect(within(row).getByText("No PRs")).toBeInTheDocument();
-      expect(within(row).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/runs/op7");
+      expectWatchIcon(row, "Open the watch", "/runs/op7");
       expect(within(row).queryByText(/^Started|^Ended/)).not.toBeInTheDocument();
       expect(within(row).queryByText("No PRs.")).not.toBeInTheDocument();
     });
@@ -698,7 +699,7 @@ describe("ops page", () => {
       expect(within(row).getByText(sha)).toBeInTheDocument();
       expect([...row.querySelectorAll("time")].map((t) => t.getAttribute("dateTime"))).toEqual(["2026-11-01T10:00:00.000Z"]);
       expect(within(row).getByText(step)).toHaveClass("run-error");
-      expect(within(row).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/runs/op4");
+      expectWatchIcon(row, "Open the watch", "/runs/op4");
       expect(within(row).queryByText(/^(published|publishing|release-)/)).not.toBeInTheDocument();
     });
 

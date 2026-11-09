@@ -27,6 +27,7 @@ import { useClient } from "../client.tsx";
 import { NewCount } from "../components/Announce.tsx";
 import { CopySha } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
+import { WatchIconLink } from "../components/IconLinks.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { formatDate } from "../time.ts";
@@ -299,7 +300,7 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
                   onEdit={onEdit}
                   draft={drafts.get(extraction.id)}
                   onDraft={onDraft}
-                  links={<Link to={`/watches/${encodeURIComponent(extraction.watchId)}`}>Open the watch</Link>}
+                  links={<WatchIconLink to={`/watches/${encodeURIComponent(extraction.watchId)}`} label="Open the watch" />}
                 />
               </li>
             ))}
@@ -372,7 +373,7 @@ type CardProps = {
   fixable: boolean;
   open: boolean;
   onChange: (extraction: Extraction) => void;
-  // Links under the card, for example to the watch of the extraction.
+  // Icon links at the end of the header line, for example to the watch of the extraction.
   links?: ReactNode;
   // Called with true when a form of the card opens, and with false when it closes.
   onEdit?: (extraction: string, open: boolean) => void;
@@ -575,10 +576,11 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
         {e.decidedBy === "watchtower" && <DecidedByWatchTower />}
         {e.issue && <IssueLink issue={e.issue} withTitle cardTitle={e.title} />}
         {e.status === "filed" && e.startedWatchId && (
-          <Link to={`/watches/${encodeURIComponent(e.startedWatchId)}`}>Open the watch of {e.issue}</Link>
+          <WatchIconLink to={`/watches/${encodeURIComponent(e.startedWatchId)}`} label={`Open the watch of ${e.issue}`} />
         )}
         {e.status === "fixed" && e.sha && <CopySha sha={e.sha} />}
         <time dateTime={at}>{formatDate(at)}</time>
+        {links}
       </p>
       <h2 id={`${id}-title`} ref={heading} className="card-title" tabIndex={-1}>
         {e.title}
@@ -680,7 +682,6 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
           Could not change the extraction: {shownError}
         </p>
       )}
-      {links && <p className="run-links">{links}</p>}
     </article>
   );
 }

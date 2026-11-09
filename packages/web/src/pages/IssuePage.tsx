@@ -4,6 +4,7 @@ import { ApiRequestError, IssueKey, type Question, type Run, type Watch } from "
 import { useClient } from "../client.tsx";
 import { Count } from "../components/Count.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
+import { WatchIconLink } from "../components/IconLinks.tsx";
 import { issueUrl } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
 import { useLive } from "../useLive.ts";
@@ -150,7 +151,7 @@ export function IssuePage({ issue }: { issue: string }) {
                   // The new ADR shows now, before the next load.
                   state.update((d) => ({ ...d, answered: d.answered.map((a) => (a.id === updated.id ? updated : a)) }))
                 }
-                links={<WatchLink watchId={watchOf(data, q)}>Open the watch</WatchLink>}
+                links={<WatchIconLink to={`/watches/${encodeURIComponent(watchOf(data, q))}`} label="Open the watch" />}
               />
             )}
           </Panel>

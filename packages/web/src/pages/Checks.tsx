@@ -1,6 +1,6 @@
 import { useId } from "react";
-import { Link } from "react-router";
 import type { Check } from "@watchtower/contract";
+import { WatchIconLink } from "../components/IconLinks.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { formatDate } from "../time.ts";
 
@@ -44,6 +44,7 @@ function CheckCard({ check, other }: { check: Check; other: boolean }) {
             ended <time dateTime={check.doneAt}>{formatDate(check.doneAt)}</time>
           </span>
         )}
+        {other && <WatchIconLink to={`/watches/${encodeURIComponent(check.watchId)}`} label="Open the watch of the check" />}
       </p>
       <h2 id={`${id}-title`} className="card-title">
         {check.title}
@@ -60,11 +61,6 @@ function CheckCard({ check, other }: { check: Check; other: boolean }) {
           <h3>What the check run saw</h3>
           <Markdown text={check.resultBody} top={4} />
         </section>
-      )}
-      {other && (
-        <p className="run-links">
-          <Link to={`/watches/${encodeURIComponent(check.watchId)}`}>Open the watch of the check</Link>
-        </p>
       )}
     </article>
   );

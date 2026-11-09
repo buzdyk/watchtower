@@ -8,6 +8,7 @@ import { DiskHold } from "../components/DiskHold.tsx";
 import { NotifyButton } from "../questionAlerts.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
+import { PrIconLink, WatchIconLink } from "../components/IconLinks.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { formatDate, formatRelative } from "../time.ts";
 import { CLOCK_MS, useNow, useLive } from "../useLive.ts";
@@ -210,7 +211,11 @@ export function QuestionsPage() {
                 focus={focus?.target === question.id ? focus : null}
                 links={
                   watchId && (
-                    <Link to={`/watches/${encodeURIComponent(watchId)}`}>{question.issue ? "Open the watch" : "Open chat"}</Link>
+                    <WatchIconLink
+                      to={`/watches/${encodeURIComponent(watchId)}`}
+                      label={question.issue ? "Open the watch" : "Open chat"}
+                      chat={!question.issue}
+                    />
                   )
                 }
               />
@@ -249,34 +254,26 @@ function EventList({ events }: { events: Event[] }) {
 }
 
 function EventCard({ event }: { event: Event }) {
+  const watchPath = event.watchId ? `/watches/${encodeURIComponent(event.watchId)}` : null;
   return (
     <article className="card event" aria-label={`${event.issue ?? "No issue"} ${event.text}`}>
       <p className="card-meta">
         <IssueLink issue={event.issue} withTitle />
         <time dateTime={event.at}>{formatDate(event.at)}</time>
         {event.open && <span className="badge badge-waiting">needs answer</span>}
+        {/* A question gets a link only when the list of runs has its run. The link says "chat" only for a
+            watch without an issue. An open question asks for an answer, so its link is text below. */}
+        {watchPath && !event.open && (
+          <WatchIconLink to={watchPath} label={event.issue ? "Open the watch" : "Open chat"} chat={!event.issue} />
+        )}
+        {event.prUrl && <PrIconLink url={event.prUrl} />}
       </p>
       <p className="summary">{event.text}</p>
-      <p className="run-links">
-        {/* A question gets a link only when the list of runs has its run. The link says "chat" only for a
-            watch without an issue. */}
-        {event.watchId && (
-          <Link to={`/watches/${encodeURIComponent(event.watchId)}`}>
-            {event.issue
-              ? event.open
-                ? "Answer in the watch"
-                : "Open the watch"
-              : event.open
-                ? "Answer in the chat"
-                : "Open chat"}
-          </Link>
-        )}
-        {event.prUrl && (
-          <a href={event.prUrl} target="_blank" rel="noreferrer">
-            Pull request
-          </a>
-        )}
-      </p>
+      {watchPath && event.open && (
+        <p className="run-links">
+          <Link to={watchPath}>{event.issue ? "Answer in the watch" : "Answer in the chat"}</Link>
+        </p>
+      )}
     </article>
   );
 }

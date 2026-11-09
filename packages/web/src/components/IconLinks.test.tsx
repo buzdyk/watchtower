@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
-import { IssueIconLink, PrIconLink } from "./IconLinks.tsx";
+import { IssueIconLink, PrIconLink, WatchIconLink } from "./IconLinks.tsx";
 
 // The icon is decoration: the link holds one hidden svg and no text, so the label is the only name.
 function expectOneHiddenIcon(link: HTMLElement) {
@@ -36,5 +36,28 @@ describe("icon links", () => {
     expect(link).toHaveAttribute("rel", "noreferrer");
     expectOneHiddenIcon(link);
     expect(screen.getByRole("link", { name: "Pull request https://example.com/review" })).toBeInTheDocument();
+  });
+
+  it("shows a tower for a watch and a speech bubble for a chat, with the label as name and tooltip, in the same tab", () => {
+    render(
+      <MemoryRouter>
+        <WatchIconLink to="/watches/w1" label="Open the watch" />
+        <WatchIconLink to="/watches/w2" label="Open chat" chat />
+      </MemoryRouter>,
+    );
+    const watch = screen.getByRole("link", { name: "Open the watch" });
+    expect(watch).toHaveAttribute("href", "/watches/w1");
+    expect(watch).toHaveAttribute("aria-label", "Open the watch");
+    expect(watch).toHaveAttribute("title", "Open the watch");
+    expect(watch).toHaveClass("icon-link");
+    expect(watch).not.toHaveAttribute("target");
+    expectOneHiddenIcon(watch);
+    expect(watch.querySelector("svg")).toHaveClass("lucide-tower-control");
+    const chat = screen.getByRole("link", { name: "Open chat" });
+    expect(chat).toHaveAttribute("href", "/watches/w2");
+    expect(chat).toHaveAttribute("aria-label", "Open chat");
+    expect(chat).toHaveAttribute("title", "Open chat");
+    expectOneHiddenIcon(chat);
+    expect(chat.querySelector("svg")).toHaveClass("lucide-message-square");
   });
 });

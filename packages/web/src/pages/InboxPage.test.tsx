@@ -6,6 +6,7 @@ import { ApiRequestError } from "@watchtower/contract";
 import { question, run, sighting, sightingHint, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
+import { expectWatchIcon } from "../test/iconLinks.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -53,12 +54,12 @@ describe("events", () => {
     ]);
     expect(within(cards[0]!).getByText("needs answer")).toBeInTheDocument();
     expect(within(cards[0]!).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
-    expect(within(cards[1]!).queryByRole("link", { name: "Pull request" })).not.toBeInTheDocument();
-    expect(within(cards[2]!).getByRole("link", { name: "Pull request" })).toHaveAttribute(
+    expect(within(cards[1]!).queryByRole("link", { name: /^Pull request/ })).not.toBeInTheDocument();
+    expect(within(cards[2]!).getByRole("link", { name: "Pull request #9" })).toHaveAttribute(
       "href",
       "https://github.com/buzdyk/watchtower/pull/9",
     );
-    expect(within(cards[2]!).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w7");
+    expectWatchIcon(cards[2]!, "Open the watch", "/watches/w7");
   });
 
   it("shows a failed run with its error and an agent decision", async () => {
@@ -68,7 +69,7 @@ describe("events", () => {
     expect(await v.findByRole("article", { name: "WT-12 Run failed: boom" })).toBeInTheDocument();
     const decided = v.getByRole("article", { name: "WT-12 Agent decided: Which store holds agent messages?" });
     expect(within(decided).queryByText("needs answer")).not.toBeInTheDocument();
-    expect(within(decided).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w1");
+    expectWatchIcon(decided, "Open the watch", "/watches/w1");
   });
 
   it("shows the pull request of a watch at the time the watch got it", async () => {
@@ -76,7 +77,7 @@ describe("events", () => {
     const at = "2026-10-20T09:30:00.000Z";
     const v = view(fakeClient({ watches: async () => [watch({ prUrl: pr, prOpenedAt: at }), watch({ id: "w2" })] }), "/events");
     const opened = await v.findByRole("article", { name: "WT-12 Pull request opened." });
-    expect(within(opened).getByRole("link", { name: "Pull request" })).toHaveAttribute("href", pr);
+    expect(within(opened).getByRole("link", { name: "Pull request #9" })).toHaveAttribute("href", pr);
     expect(within(opened).getByRole("time")).toHaveAttribute("dateTime", at);
     expect(v.getAllByRole("article")).toHaveLength(1);
   });
@@ -92,12 +93,27 @@ describe("events", () => {
     expect(v.queryByRole("link", { name: /issue page/ })).not.toBeInTheDocument();
   });
 
-  it("puts the links at the bottom of each card", async () => {
+  it("puts the watch and PR icon links at the end of the header line, with no links line", async () => {
     const pr = "https://github.com/buzdyk/watchtower/pull/9";
     const v = view(fakeClient({ watches: async () => [watch({ prUrl: pr, prOpenedAt: "2026-10-20T09:30:00.000Z" })] }), "/events");
     const done = await v.findByRole("article", { name: "WT-12 Pull request opened." });
-    const last = done.lastElementChild!;
-    expect(within(last as HTMLElement).getAllByRole("link").map((l) => l.textContent)).toEqual(["Open the watch", "Pull request"]);
+    const meta = done.querySelector<HTMLElement>(".card-meta")!;
+    const links = within(meta).getAllByRole("link");
+    expect(links.map((l) => l.getAttribute("aria-label") ?? l.textContent)).toEqual(["WT-12", "Open the watch", "Pull request #9"]);
+    expect(links[1]).toHaveAttribute("href", "/watches/w1");
+    expect(links[1]).toHaveAttribute("title", "Open the watch");
+    expect(links[2]).toHaveAttribute("href", pr);
+    expect(meta.lastElementChild).toBe(links[2]);
+    expect(done.querySelector(".run-links")).toBeNull();
+  });
+
+  it("keeps the link of an open question as text, below the summary", async () => {
+    const v = view(fakeClient({ runs: async () => [run({ status: "waiting" })], all: async () => [question()] }), "/events");
+    const asked = await v.findByRole("article", { name: "WT-12 Agent asks: Which store holds agent messages?" });
+    const link = within(asked).getByRole("link", { name: "Answer in the watch" });
+    expect(link).toHaveTextContent("Answer in the watch");
+    expect(link.closest(".run-links")).not.toBeNull();
+    expect(asked.querySelector(".card-meta .icon-link")).toBeNull();
   });
 
   it("opens the watch from an event", async ({ signal }) => {
@@ -121,7 +137,7 @@ describe("events", () => {
     const v = view(fakeClient({ runs: async () => runs }), "/events");
     const card = await v.findByRole("article", { name: "No issue Run done." });
     expect(within(card).getByText("No issue")).toBeInTheDocument();
-    expect(within(card).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w1");
+    expectWatchIcon(card, "Open chat", "/watches/w1");
   });
 
   it("links an open question in a watch without an issue to its chat", async () => {
@@ -189,7 +205,7 @@ describe("questions", () => {
     // The eye button of the chat boxes is not on the cards of the inbox.
     expect(within(open).queryByRole("button", { name: /^(Minimize|Show)$/ })).not.toBeInTheDocument();
     expect(within(open).getByRole("button", { name: "Confirm answer" })).toBeDisabled();
-    expect(within(open).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w1");
+    expectWatchIcon(open, "Open the watch", "/watches/w1");
   });
 
   it("shows a card without an issue with a link to its watch in place of the issue key", async () => {
@@ -203,7 +219,7 @@ describe("questions", () => {
     expect(within(open).queryByText("No issue")).not.toBeInTheDocument();
     expect(within(open).queryByRole("link", { name: /^WT-/ })).not.toBeInTheDocument();
     expect(within(open).getByRole("radio", { name: "SQLite file Recommended" })).toBeInTheDocument();
-    expect(within(open).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w2");
+    expectWatchIcon(open, "Open chat", "/watches/w2");
   });
 
   it("shows a question with a run that is not loaded with the answer form and no link to the watch page", async () => {

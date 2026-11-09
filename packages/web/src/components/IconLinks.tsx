@@ -1,4 +1,4 @@
-import { CircleDot, GitPullRequest } from "lucide-react";
+import { CircleDot, GitPullRequest, MessageSquare, TowerControl } from "lucide-react";
 import { Link } from "react-router";
 import { prText } from "./PrLink.tsx";
 
@@ -17,5 +17,16 @@ export function PrIconLink({ url }: { url: string }) {
     <a className="icon-link" href={url} target="_blank" rel="noreferrer" aria-label={`Pull request ${prText(url)}`}>
       <GitPullRequest className="icon" size={16} aria-hidden="true" focusable="false" />
     </a>
+  );
+}
+
+// A watch page, or a run page, in the same tab: a tower for a watch, a speech bubble for a chat. The icon has no text,
+// so the label is the name of the link and its tooltip.
+export function WatchIconLink({ to, label, chat = false }: { to: string; label: string; chat?: boolean }) {
+  const Icon = chat ? MessageSquare : TowerControl;
+  return (
+    <Link className="icon-link" to={to} aria-label={label} title={label}>
+      <Icon className="icon" size={16} aria-hidden="true" focusable="false" />
+    </Link>
   );
 }

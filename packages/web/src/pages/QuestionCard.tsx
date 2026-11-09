@@ -20,7 +20,7 @@ type Props = {
   withTime?: boolean;
   // A request to move the focus to the card. With this prop, the card can get the focus.
   focus?: Focus | null;
-  // Links at the bottom of the card.
+  // Icon links at the end of the header line.
   links?: ReactNode;
   // With a box, the card has the eye button and the user can minimize it to one line. The card starts open.
   box?: Box;
@@ -85,6 +85,7 @@ function Card({
     <p className="card-meta">
       <QuestionLink question={question} withTitle />
       {withTime && <time dateTime={question.createdAt}>{formatDate(question.createdAt)}</time>}
+      {links}
     </p>
   );
 
@@ -173,7 +174,6 @@ function Card({
             </button>
           </div>
         </form>
-        {links && <p className="run-links">{links}</p>}
       </div>
     </article>
   );

@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import type { Run } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { CopySha, CopyValue } from "../components/CopyButton.tsx";
+import { WatchIconLink } from "../components/IconLinks.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate, formatDuration, formatRelative } from "../time.ts";
 import { CLOCK_MS, useNow } from "../useLive.ts";
@@ -306,7 +307,8 @@ function WaitsForCheckText({ wait }: { wait: NonNullable<Run["waitsForCheck"]> }
       ) : (
         "another release"
       )}
-      . <Link to={`/watches/${encodeURIComponent(wait.watchId)}`}>Open the watch of the check run</Link>.
+      .{" "}
+      <WatchIconLink to={`/watches/${encodeURIComponent(wait.watchId)}`} label="Open the watch of the check run" />
     </>
   );
 }
