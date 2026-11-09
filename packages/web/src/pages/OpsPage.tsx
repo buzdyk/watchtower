@@ -1,4 +1,4 @@
-import { useId, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import type { OpsAction, OpsState, Release, Run } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
@@ -247,6 +247,15 @@ function Releases({
   onMore: () => void;
 }) {
   const id = useId();
+  const list = useRef<HTMLOListElement>(null);
+  // The index of the first release that Load more shows. The last Load more removes its button, so the focus goes to
+  // that release and not to the body.
+  const focusAt = useRef<number | null>(null);
+  useEffect(() => {
+    const at = focusAt.current;
+    focusAt.current = null;
+    if (at !== null) (list.current?.children[at] as HTMLElement | undefined)?.focus();
+  }, [shown]);
   return (
     <section className="ops-releases" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="section-title">
@@ -264,9 +273,9 @@ function Releases({
       )}
       {releases && releases.length === 0 && <p className="state">No release yet.</p>}
       {releases && releases.length > 0 && (
-        <ol className="stack" aria-label="Releases">
+        <ol ref={list} className="stack" aria-label="Releases">
           {releases.slice(0, shown).map((release) => (
-            <li key={release.id}>
+            <li key={release.id} tabIndex={-1}>
               {compact(release) ? <ReleaseLine release={release} /> : <ReleaseRow release={release} />}
             </li>
           ))}
@@ -274,7 +283,14 @@ function Releases({
       )}
       {releases && releases.length > shown && (
         <p className="ops-more">
-          <button type="button" className="secondary" onClick={onMore}>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              focusAt.current = shown;
+              onMore();
+            }}
+          >
             Load more
           </button>
         </p>

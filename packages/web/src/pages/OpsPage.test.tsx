@@ -499,11 +499,16 @@ describe("ops page", () => {
     const links = () => within(page(v)).getAllByRole("link", { name: "Open the watch" }).map((l) => l.getAttribute("href"));
     await releaseList(v);
     expect(links()).toEqual(releases.slice(0, RELEASES_PAGE).map((r) => `/runs/${r.runId}`));
+    const rows = () => within(page(v)).getAllByRole("listitem").filter((li) => li.parentElement?.getAttribute("aria-label") === "Releases");
     await user.click(within(page(v)).getByRole("button", { name: "Load more" }));
     expect(links()).toEqual(releases.slice(0, 2 * RELEASES_PAGE).map((r) => `/runs/${r.runId}`));
+    expect(document.activeElement).toBe(rows()[RELEASES_PAGE]);
     await user.click(within(page(v)).getByRole("button", { name: "Load more" }));
     expect(links()).toEqual(releases.map((r) => `/runs/${r.runId}`));
     expect(within(page(v)).queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+    // The last Load more removes its button. The focus goes to the first release that it shows, not to the body.
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(rows()[2 * RELEASES_PAGE]);
   });
 
   it("keeps the releases that Load more shows when the tab changes and comes back", async ({ signal }) => {
