@@ -170,8 +170,8 @@ describe("issue title next to the key", () => {
     const card = v.getByRole("article", { name: "No issue scoping" });
     await waitFor(() => expect(client.issues.titles).toHaveBeenCalled());
     await act(async () => {});
-    expect(within(card).getByText("No issue")).toBeInTheDocument();
-    expect(card.querySelector(".issue-title")).toBeNull();
+    // No title: the kind of the run comes right after "No issue". expectNoTitle does not fit: a run card has no time there.
+    expect(within(card).getByText("No issue").nextElementSibling).toBe(within(card).getByText("scoping"));
   });
 
   it("gives the title the rule that wraps a long word", async () => {

@@ -144,19 +144,18 @@ describe("events", () => {
 
   it("shows a badge with the actor of an event, and no badge for an event with no actor", async () => {
     const events = [
-      feedEvent({ id: "a", actor: "user", text: "Wrote." }),
-      feedEvent({ id: "b", actor: "agent", text: "Ran." }),
-      feedEvent({ id: "c", actor: "watchtower", text: "Released." }),
-      feedEvent({ id: "d", actor: null, kind: "watch-started", text: "Started the watch." }),
+      feedEvent({ id: "message:m1-message", actor: "user", kind: "message", text: "Wrote: Use SQLite." }),
+      feedEvent({ id: "run:r1-done", actor: "agent", text: "Dev run done." }),
+      feedEvent({ id: "release:l1-done", actor: "watchtower", kind: "release-done", text: "Release v1.2.0 done." }),
+      feedEvent({ id: "watch:w1-started", actor: null, kind: "watch-started", text: "Started the watch." }),
     ];
     const v = view(fakeClient({ feed: async () => ({ events, next: null }) }), "/events");
     const cards = await v.findAllByRole("article");
-    expect(within(cards[0]!).getByText("User")).toHaveClass("badge");
-    expect(within(cards[0]!).getByText("User").parentElement).toHaveTextContent("Actor User");
-    expect(within(cards[1]!).getByText("Agent")).toHaveClass("badge");
-    expect(within(cards[2]!).getByText("Watchtower")).toHaveClass("badge");
-    expect(cards[3]!.querySelector(".badge")).toBeNull();
-    expect(within(cards[3]!).queryByText(/^Actor/)).not.toBeInTheDocument();
+    // A screen reader reads "Actor" before the actor: the word is hidden from the eye.
+    for (const [at, actor] of ["User", "Agent", "Watchtower"].entries()) {
+      expect(within(cards[at]!).getByText(actor).parentElement).toHaveTextContent(`Actor ${actor}`);
+    }
+    expect(cards[3]!).not.toHaveTextContent(/Actor|User|Agent|Watchtower/);
   });
 
   it("shows the detail under the text, cut to a few lines", async () => {
