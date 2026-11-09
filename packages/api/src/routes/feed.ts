@@ -43,8 +43,9 @@ const answer = (q: string) =>
 
 // One branch for each event of the sources. The columns: id, r, at, actor, kind, watch_id, then
 // subject: the run kind, the question, the extraction title, the message text or the release tag.
-// detail: the summary or error of a run, the answer of a question, or the failed step of a release.
+// detail: the summary or error of a run, the answer of a question, the failed step of a release, or else its prsError.
 // extra: the duration of a run in ms, how a watch became done, the issue of an extraction, or the PR count of a release.
+// A release with a prsError, or with no sha (it ended with no PUT), has an empty prs that is not its PR list: no count.
 // A watch became done by a merge (mergeDoneAt = doneAt), by the end of its ops or check run (the run ended at doneAt),
 // or else by Mark done of the user.
 const UNION = `
@@ -92,7 +93,8 @@ SELECT m.id || '-message', 1, m.created_at, 'user', 'message', m.watch_id, m.tex
 FROM messages m WHERE m.author = 'user'
 UNION ALL
 SELECT l.id || '-' || l.status, 1, l.finished_at, 'watchtower', 'release-' || l.status, r.watch_id, l.tag,
-  CASE WHEN l.status = 'failed' THEN l.failed_step END, jsonb_array_length(l.prs)::text, NULL
+  CASE WHEN l.status = 'failed' AND l.failed_step IS NOT NULL THEN l.failed_step ELSE l.prs_error END,
+  CASE WHEN l.prs_error IS NULL AND l.sha IS NOT NULL THEN jsonb_array_length(l.prs)::text END, NULL
 FROM releases l JOIN runs r ON r.id = l.run_id WHERE l.status IN ('done', 'failed') AND l.finished_at IS NOT NULL
 `;
 
@@ -211,6 +213,7 @@ const plural = (n: number, one: string, more: string) => `${n} ${n === 1 ? one :
 function textOf(row: FeedRow, first: { kind: RunKind | null; opsAction: OpsAction | null } | undefined): string {
   const kind = KIND_WORDS[row.subject as RunKind] ?? row.subject ?? "unknown";
   const took = row.extra === null ? "" : ` in ${duration(Number(row.extra))}`;
+  const prCount = row.extra === null ? "" : ` with ${plural(Number(row.extra), "PR", "PRs")}`;
   switch (row.kind) {
     case "run-started":
       return `${capital(kind)} run started.`;
@@ -240,9 +243,9 @@ function textOf(row: FeedRow, first: { kind: RunKind | null; opsAction: OpsActio
     case "message":
       return `Wrote: ${firstLine(row.subject ?? "")}`;
     case "release-done":
-      return `Release ${row.subject ? `${row.subject} ` : ""}done with ${plural(Number(row.extra), "PR", "PRs")}.`;
+      return `Release ${row.subject ? `${row.subject} ` : ""}done${prCount}.`;
     case "release-failed":
-      return `Release failed with ${plural(Number(row.extra), "PR", "PRs")}.`;
+      return `Release failed${prCount}.`;
   }
 }
 

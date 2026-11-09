@@ -293,6 +293,23 @@ describe("GET /feed", () => {
     expect(byId(events, `${failed.id}-failed`)).toMatchObject({ actor: "watchtower", text: "Release failed with 1 PR.", detail: "make up" });
   });
 
+  it("release with no PR list (a prsError, or no PUT before the end of its run): no count of PRs, and the prsError", async () => {
+    const { client } = await setup();
+    const one = await client.ops.start({ action: "release" });
+    await client.runs.claim({ kind: "ops" });
+    const unread = await client.releases.finish(one.run.id, { status: "done", sha: SHA, failedStep: null, prs: [], prsError: "gh failed." });
+    await client.runs.update(one.run.id, { status: "done" });
+    const two = await client.ops.start({ action: "release" });
+    await client.runs.claim({ kind: "ops" });
+    await client.runs.update(two.run.id, { status: "failed", error: "The supervisor stopped." });
+    const ended = (await client.releases.list()).find((l) => l.runId === two.run.id)!;
+    expect(ended).toMatchObject({ status: "failed", sha: null, prs: [] });
+    const events = await all(client);
+    expect(byId(events, `${unread.id}-done`)).toMatchObject({ text: "Release done.", detail: "gh failed." });
+    expect(byId(events, `${ended.id}-failed`)).toMatchObject({ text: "Release failed.", detail: null });
+    expect(events.filter((e) => e.text.includes("0 PRs"))).toEqual([]);
+  });
+
   it("the actor filter gives only the events of the actor", async () => {
     const { client } = await setup();
     const run = await claimedRun(client, "WT-1");
