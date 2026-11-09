@@ -127,7 +127,7 @@ const states: Record<State, Overrides> = {
     done: async () => doneRows(),
     ops: async () => opsState(),
     releases: async () => [release()],
-    feed: async () => ({ events: [feedEvent({ detail: "The summary of the run." }), feedEvent({ id: "a", actor: null })], next: "c2" }),
+    feed: async () => ({ events: [feedEvent({ detail: "The summary of the run." }), feedEvent({ id: "watch:w1-started", actor: null, kind: "watch-started", text: "Started the watch." })], next: "c2" }),
   },
   error: {
     sightings: down,

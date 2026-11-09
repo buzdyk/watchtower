@@ -351,7 +351,7 @@ function EventPage({ actor, cursor, earlier, empty, onSeen, onOlder, onNewer }: 
 function EventCard({ event, open }: { event: FeedEvent; open: boolean }) {
   const watchLink = event.watchId && `/watches/${encodeURIComponent(event.watchId)}`;
   return (
-    <article className="card event" aria-label={`${event.watchTitle}: ${event.text}`}>
+    <article className="card event" aria-label={event.watchTitle ? `${event.watchTitle}: ${event.text}` : event.text}>
       <p className="card-meta">
         {event.actor && (
           <span className={`badge badge-actor-${event.actor}`}>
@@ -363,7 +363,10 @@ function EventCard({ event, open }: { event: FeedEvent; open: boolean }) {
         <time dateTime={event.at}>{formatDate(event.at)}</time>
         {open && <span className="badge badge-waiting">needs answer</span>}
       </p>
-      <h2 className="card-title event-title">{watchLink ? <Link to={watchLink}>{event.watchTitle}</Link> : event.watchTitle}</h2>
+      {/* An event with no watch has an empty watchTitle. */}
+      {event.watchTitle && (
+        <h2 className="card-title event-title">{watchLink ? <Link to={watchLink}>{event.watchTitle}</Link> : event.watchTitle}</h2>
+      )}
       <p className="summary">{event.text}</p>
       {event.detail && <p className="event-detail">{event.detail}</p>}
       {((open && watchLink) || event.prUrl) && (

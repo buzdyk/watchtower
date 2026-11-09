@@ -32,7 +32,7 @@ describe("events", () => {
 
   it("loads the first page of the feed in the order of the api, with the open question on top", async () => {
     const events = [
-      feedEvent({ id: "question:q1-asked", kind: "question-asked", text: "Agent asks: Which store?", at: "2026-10-20T09:00:00.000Z" }),
+      feedEvent({ id: "question:q1-asked", kind: "question-asked", text: "Asked: Which store?", at: "2026-10-20T09:00:00.000Z" }),
       feedEvent({ id: "run:r2-done", text: "Dev run done in 4 min." }),
       feedEvent({ id: "run:r1-started", kind: "run-started", text: "Scoping run started.", at: "2026-10-20T08:00:00.000Z" }),
     ];
@@ -40,7 +40,7 @@ describe("events", () => {
     const v = view(client, "/events");
     const cards = await v.findAllByRole("article");
     expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual([
-      "Store the runs: Agent asks: Which store?",
+      "Store the runs: Asked: Which store?",
       "Store the runs: Dev run done in 4 min.",
       "Store the runs: Scoping run started.",
     ]);
@@ -92,7 +92,7 @@ describe("events", () => {
 
   it("shows an event of an earlier page one time: a later page and a page itself do not show it again", async ({ signal }) => {
     const user = setupUser(signal);
-    const asked = feedEvent({ id: "question:q1-asked", kind: "question-asked", text: "Agent asks: Which store?" });
+    const asked = feedEvent({ id: "question:q1-asked", kind: "question-asked", text: "Asked: Which store?" });
     const feed = pagedFeed({
       "": { events: [asked, feedEvent({ id: "a", text: "First." })], next: "c2" },
       // The question got an answer between the two loads: it is on page 2 too.
@@ -174,12 +174,9 @@ describe("events", () => {
     expect(other.querySelector(".event-detail")).toBeNull();
   });
 
-  it("links to the watch with the watch title, and shows the title with no link for an event with no watch", async ({ signal }) => {
+  it("links to the watch with the watch title", async ({ signal }) => {
     const user = setupUser(signal);
-    const events = [
-      feedEvent({ id: "a", watchId: "w7", watchTitle: "Fix the sync", text: "Done." }),
-      feedEvent({ id: "b", watchId: null, watchTitle: "No prompt", issue: null, text: "Orphan." }),
-    ];
+    const events = [feedEvent({ id: "a", watchId: "w7", watchTitle: "Fix the sync", text: "Done." })];
     const client = fakeClient({
       feed: async () => ({ events, next: null }),
       getWatch: async () => ({ ...watch({ id: "w7" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [] }),
@@ -189,18 +186,26 @@ describe("events", () => {
     const link = within(card).getByRole("link", { name: "Fix the sync" });
     expect(link).toHaveAttribute("href", "/watches/w7");
     expect(within(card).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/issues/WT-12");
-    const orphan = v.getByRole("article", { name: "No prompt: Orphan." });
-    expect(within(orphan).getByText("No prompt")).toBeInTheDocument();
-    expect(within(orphan).queryByRole("link")).not.toBeInTheDocument();
     await user.click(link);
     expect(await v.findByRole("heading", { level: 1, name: "WT-12" })).toBeInTheDocument();
     expect(client.watches.get).toHaveBeenCalledWith("w7");
   });
 
+  it("shows no empty heading for an event with no watch", async () => {
+    // The api gives an empty watchTitle for an event with no watch: here an extraction of no watch.
+    const events = [
+      feedEvent({ id: "extraction:e1-dropped", actor: "user", kind: "extraction-dropped", watchId: null, watchTitle: "", issue: null, text: "Dropped: Clean the logs" }),
+    ];
+    const v = view(fakeClient({ feed: async () => ({ events, next: null }) }), "/events");
+    const card = await v.findByRole("article", { name: "Dropped: Clean the logs" });
+    expect(within(card).queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
+    expect(within(card).queryByRole("link")).not.toBeInTheDocument();
+  });
+
   it("links an open question in a watch without an issue to its chat", async () => {
-    const events = [feedEvent({ id: "question:q1-asked", kind: "question-asked", issue: null, watchTitle: "Look at the logs", text: "Agent asks: Which store?" })];
+    const events = [feedEvent({ id: "question:q1-asked", kind: "question-asked", issue: null, watchTitle: "Look at the logs", text: "Asked: Which store?" })];
     const v = view(fakeClient({ open: async () => [question({ id: "q1", issue: null })], feed: async () => ({ events, next: null }) }), "/events");
-    const card = await v.findByRole("article", { name: "Look at the logs: Agent asks: Which store?" });
+    const card = await v.findByRole("article", { name: "Look at the logs: Asked: Which store?" });
     expect(await within(card).findByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
   });
 
