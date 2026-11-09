@@ -61,9 +61,9 @@ export function eventSourceStream(url: string, { retryMs = CHANGE_RETRY_MS } = {
 export type PortMessage = "start" | "stop";
 
 // The shared worker gives one stream to the ports of all the tabs, open while a port listens. A port that
-// starts while the stream is open gets ready at once after ready, and lost at once before ready or after an
-// error: its views then load, also when a change came before the start. A tab that shows again from the cache
-// of the browser thus gets the sign of a stream that failed while the tab was hidden.
+// starts while the stream is open gets ready at once after ready, and lost at once after an error: its views
+// then load, also when a change came before the start. While the first connection opens, the port gets
+// nothing until the ready or the lost of the stream.
 export function streamHub(stream: Stream) {
   const ports = new Set<MessagePort>();
   let unsubscribe: (() => void) | undefined;
