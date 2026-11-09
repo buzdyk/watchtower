@@ -97,7 +97,6 @@ describe("fonts", () => {
 
   it("gives code, kbd, pre and samp the mono font, and no rule names a mono font of its own", () => {
     expect(rule("code, kbd, pre, samp")).toMatch(/font-family:\s*var\(--font-mono\);/);
-    // Outside the token, no rule names a mono font of its own.
     const families = [...css.matchAll(/font-family:\s*([^;]+);/g)].map((m) => m[1]!);
     expect(families.filter((f) => /monospace/.test(f))).toEqual([]);
   });
@@ -106,6 +105,7 @@ describe("fonts", () => {
     expect(rule("time, table, .count, .run-time, .dashboard-count")).toMatch(/font-variant-numeric:\s*tabular-nums;/);
     expect(rule(".run-count")).toMatch(/font-variant-numeric:\s*tabular-nums;/);
     expect(rule(".issue")).toMatch(/font-variant-numeric:\s*tabular-nums;/);
+    expect(rule(".process-node-count")).toMatch(/font-variant-numeric:\s*tabular-nums;/);
   });
 
   it("gives prose the prose leading: the spec, the chat and the findings", () => {

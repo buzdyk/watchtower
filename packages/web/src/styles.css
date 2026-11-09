@@ -1928,6 +1928,7 @@ button.secondary:disabled {
   color: var(--muted);
   font-size: 14px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .process-edge path {
