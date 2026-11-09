@@ -3865,7 +3865,9 @@ describe("mark a watch done", () => {
     const user = setupUser(signal);
     const { v } = page({ getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [run({ status: "done" })] }) });
     await openActions(user, v);
-    expect(await findDoneLine(v)).toHaveTextContent(`Watch done ${formatRelative(doneAt)}`);
+    const doneLine = await findDoneLine(v);
+    expect(doneLine).toHaveTextContent(`Watch done ${formatRelative(doneAt)}`);
+    expect(within(doneLine).getByText(formatRelative(doneAt))).toHaveAttribute("dateTime", doneAt);
     expect(actions(v).queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
     await user.click(v.getByRole("tab", { name: "Messages" }));
     expect(v.queryByRole("textbox")).not.toBeInTheDocument();
@@ -4955,8 +4957,10 @@ describe("watch documents", () => {
     const [spec, plan] = block(v).getAllByRole("listitem");
     expect(within(spec!).getByRole("link", { name: "Spec" })).toHaveAttribute("href", "https://linear.app/wt/document/spec-d2");
     expect(spec).toHaveTextContent(`Specupdated${formatRelative("2026-10-20T11:00:00.000Z")}`);
+    expect(within(spec!).getByText(formatRelative("2026-10-20T11:00:00.000Z"))).toHaveAttribute("dateTime", "2026-10-20T11:00:00.000Z");
     expect(within(plan!).getByRole("link", { name: "Plan" })).toHaveAttribute("href", "https://linear.app/wt/document/plan-d1");
     expect(plan).toHaveTextContent(`Plancreated${formatRelative("2026-10-20T10:05:00.000Z")}`);
+    expect(within(plan!).getByText(formatRelative("2026-10-20T10:05:00.000Z"))).toHaveAttribute("dateTime", "2026-10-20T10:05:00.000Z");
   });
 
   it("shows the block on each tab", async ({ signal }) => {
@@ -4977,6 +4981,7 @@ describe("watch documents", () => {
     expect(items).toHaveLength(1);
     expect(within(items[0]!).getByRole("link", { name: "Plan b" })).toHaveAttribute("href", "https://linear.app/wt/document/plan-b");
     expect(items[0]).toHaveTextContent(`Plan bcreated${formatRelative("2026-10-20T12:00:00.000Z")}`);
+    expect(within(items[0]!).getByText(formatRelative("2026-10-20T12:00:00.000Z"))).toHaveAttribute("dateTime", "2026-10-20T12:00:00.000Z");
   });
 
   it("has no Documents block when the watch has no run documents", async () => {
@@ -5035,6 +5040,7 @@ describe("watch documents", () => {
     const items = block(v).getAllByRole("listitem");
     expect(items).toHaveLength(1);
     expect(items[0]).toHaveTextContent(`Planupdated${formatRelative("2026-10-20T12:00:00.000Z")}`);
+    expect(within(items[0]!).getByText(formatRelative("2026-10-20T12:00:00.000Z"))).toHaveAttribute("dateTime", "2026-10-20T12:00:00.000Z");
   });
 });
 
