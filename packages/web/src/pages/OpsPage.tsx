@@ -403,9 +403,7 @@ function ReleaseRow({ release }: { release: Release }) {
   );
 }
 
-// A release that the migration numbered has a publishedAt but no tag: it was not published (ADR 0026). A publishing
-// or failed row shows the tag that the publish will give. The publish check tries a failed publish again by itself,
-// so the row has no button to publish again.
+// The publish check tries a failed publish again by itself, so the row has no button to publish again.
 function ReleasePublish({ release }: { release: Release }) {
   return (
     <>
@@ -418,7 +416,8 @@ function ReleasePublish({ release }: { release: Release }) {
 }
 
 // The tag, its link and the publish state of a done release, as items of a card-meta line. With date false, the
-// line has no publish date: a release line shows one date.
+// line has no publish date: a release line shows one date. A release that the migration numbered has a publishedAt but
+// no tag: it was not published (ADR 0026). A publishing or failed row shows the tag that the publish will give.
 function PublishMeta({ release, date = true }: { release: Release; date?: boolean }) {
   if (release.publishedAt && !release.tag) return <span className="badge badge-not-published">not published</span>;
   const tag = release.tag ?? (release.number !== null ? `release-${release.number}` : null);

@@ -481,7 +481,7 @@ a {
   overflow-wrap: anywhere;
 }
 
-/* The supervisor line of the Ops page has space under it, before the cards. */
+/* The supervisor line of the Ops page has space under it, before the tabs. */
 .ops-supervisor {
   margin-bottom: var(--space-4);
 }
