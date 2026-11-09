@@ -95,6 +95,20 @@ describe("run card", () => {
     expect(within(running).getByText(/^Running for 3m/)).toBeInTheDocument();
   });
 
+  // No load ends while the card is on the page: the time grows on the clock of the page.
+  it("grows the time of a running run on the clock of the page", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-25T12:00:00Z"));
+    try {
+      const running = card(run({ status: "running", claimedAt: minutesAgo(3) }));
+      expect(within(running).getByText("Running for 3m 0s")).toBeInTheDocument();
+      await act(async () => vi.advanceTimersByTime(60_000 + CLOCK_MS));
+      expect(within(running).getByText("Running for 4m 5s")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows a done run with only the issue link", () => {
     const done = card(
       run({

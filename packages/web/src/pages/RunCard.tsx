@@ -44,9 +44,7 @@ export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
         <span className={`badge badge-${run.status}`}>{run.status}</span>
         <RunHeartbeat run={run} />
       </p>
-      <p id={timeLine} className="run-time" tabIndex={-1}>
-        {elapsed(run)}
-      </p>
+      <RunTime run={run} id={timeLine} />
       <HeldBy run={run} />
       <WaitsForCheck run={run} />
       {showStack && <RunStackLine run={run} />}
@@ -394,16 +392,27 @@ function workingText(run: Run, now: number): string {
   return healthy(run.lastHeartbeatAt, now) ? "The agent is at work." : "No heartbeat for more than 2 minutes.";
 }
 
+// The time line of the card. It reads the clock of the page, so the time of a queued or running run grows also when
+// no load ends.
+function RunTime({ run, id }: { run: Run; id: string }) {
+  const now = useNow();
+  return (
+    <p id={id} className="run-time" tabIndex={-1}>
+      {elapsed(run, now)}
+    </p>
+  );
+}
+
 // Runs from the claim (or the creation while queued) to now, or to the end once finished: the stop of a stopped run,
 // else the last update.
 // A waiting run shows no time: no field of the run tells when it started to wait.
-function elapsed(run: Run): string {
+function elapsed(run: Run, now: number): string {
   const from = run.claimedAt ?? run.createdAt;
   switch (run.status) {
     case "queued":
-      return `Queued for ${formatDuration(from)}`;
+      return `Queued for ${formatDuration(from, now)}`;
     case "running":
-      return `Running for ${formatDuration(from)}`;
+      return `Running for ${formatDuration(from, now)}`;
     case "waiting":
       return "Waiting for an answer";
     case "interrupted":
