@@ -113,6 +113,21 @@ describe("color tokens", () => {
     expect(rulesFor(".card")).toMatch(/background:\s*var\(--gray-2\);/);
     expect(rulesFor(".card")).toMatch(/border:[^;]*var\(--gray-6\);/);
   });
+
+  it("puts a component on a card on gray 3, 4 or 5", () => {
+    // Gray 1 is the page. In light mode it is lighter than the card on gray 2, so a component on gray 1 does not
+    // stand out from its card.
+    const components = [
+      ".nav-links > li > a:hover",
+      ".message-markdown code",
+      ".message-markdown pre",
+      ".spec",
+      ".process-node rect",
+    ];
+    for (const selector of components) {
+      expect(valueOf(selector, "background") ?? valueOf(selector, "fill"), selector).toMatch(/^var\(--gray-[345]\)$/);
+    }
+  });
 });
 
 describe("status roles", () => {

@@ -346,7 +346,7 @@ a {
 
 .nav-links > li > a:hover {
   color: var(--gray-12);
-  background: var(--gray-1);
+  background: var(--gray-4);
 }
 
 .nav-title {
@@ -1369,7 +1369,7 @@ button.link-button:disabled {
   padding: 0 var(--space-1);
   font-family: var(--font-mono);
   font-size: 0.875em;
-  background: var(--gray-1);
+  background: var(--gray-3);
   border-radius: 4px;
 }
 
@@ -1403,7 +1403,7 @@ button.link-button:disabled {
   overflow-x: auto;
   white-space: pre;
   overflow-wrap: normal;
-  background: var(--gray-1);
+  background: var(--gray-3);
   border: 1px solid var(--gray-6);
   border-radius: 8px;
 }
@@ -1794,7 +1794,7 @@ button.secondary:disabled {
   overflow-x: auto;
   font-size: var(--text-sm);
   white-space: pre-wrap;
-  background: var(--gray-1);
+  background: var(--gray-3);
   border-radius: 8px;
 }
 
@@ -1945,7 +1945,7 @@ button.secondary:disabled {
 }
 
 .process-node rect {
-  fill: var(--gray-1);
+  fill: var(--gray-3);
   stroke: var(--gray-6);
   stroke-width: 1.5;
 }
