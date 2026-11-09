@@ -5,6 +5,9 @@ import { createClient } from "@watchtower/contract";
 import { App } from "./App.tsx";
 import { ChangesProvider, pageChanges } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
+// The fonts come from npm: Vite bundles their woff2 files, so no request goes to a third party.
+import "@fontsource-variable/inter";
+import "@fontsource-variable/jetbrains-mono";
 import "./styles.css";
 
 const client = createClient({ baseUrl: "/api" });
