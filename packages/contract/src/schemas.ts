@@ -2015,6 +2015,10 @@ export const FeedQuery = z.object({
 
 // The open questions first, then the other events, newest first. next: the cursor of the last event of the page
 // when more events come after it. Else null.
+// The feed is live, so a walk over its pages can give an event two times. For example, an open question gets an
+// answer between two pages: it is on the first page and again on a later page. The client removes the duplicates
+// by id. A question that opens after the client read the first page does not show on a later page. It shows when
+// the client reads the first page again.
 export const FeedPage = z.object({ events: z.array(FeedEvent), next: z.string().nullable() });
 
 // --- Errors ------------------------------------------------------------------
