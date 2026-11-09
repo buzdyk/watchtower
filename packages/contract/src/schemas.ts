@@ -834,8 +834,7 @@ export const CreateWatch = z
     prompt: z.string().default(""),
     issue: IssueKey.nullable().default(null),
     kind: StartKind.optional(),
-    // Who starts the watch. The web app and the CLI send none: the user. The runner sends watchtower, and an
-    // agent tool agent.
+    // Who starts the watch. Without it: the user.
     startedBy: Actor.default("user"),
   })
   .refine((w) => w.issue !== null || w.prompt.trim() !== "", {
@@ -1993,11 +1992,12 @@ export const FeedEvent = z.object({
   actor: Actor.nullable(),
   kind: FeedEventKind,
   watchId: Id.nullable(),
-  // The title of the issue, the first line of the prompt of the first run, or the ops action.
+  // The title of the issue, the ops action, "Release check", the first line of the prompt of the first run, the
+  // issue key, or "No prompt".
   watchTitle: z.string(),
   issue: IssueKey.nullable(),
   text: z.string(),
-  // The summary or the error of a run, the answer of a question, or the failed step of a release.
+  // The summary or the error of a run, the answer of a question, or the failed step or else the prsError of a release.
   detail: z.string().nullable(),
   prUrl: z.string().url().nullable(),
 });
