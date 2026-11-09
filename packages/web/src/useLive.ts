@@ -100,7 +100,7 @@ let stopClock: (() => void) | null = null;
 function subscribeClock(listener: (now: number) => void): () => void {
   clockListeners.add(listener);
   if (!stopClock) {
-    // The timer stops with the clear function of the time it started, also when a test changes the timers between.
+    // Keep the clearInterval of the start: a test can change the timers while the clock runs.
     const clear = clearInterval;
     const timer = setInterval(() => {
       const now = Date.now();
