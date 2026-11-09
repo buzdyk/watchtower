@@ -134,7 +134,7 @@ describe("events", () => {
 
   it("shows a loading state, then the empty state", async () => {
     const v = view(fakeClient(), "/events");
-    expect(v.getByRole("status")).toHaveTextContent("Loading");
+    expect(v.getByRole("status", { name: "" })).toHaveTextContent("Loading");
     expect(await v.findByText("Nothing happened yet.")).toBeInTheDocument();
   });
 

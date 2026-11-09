@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type ChangeSignal, type ChangeSource, eventSourceChanges, pageChanges } from "./changes.tsx";
+import {
+  type ChangeSignal,
+  type ChangeSource,
+  eventSourceChanges,
+  pageChanges,
+  type StreamState,
+  watchStreamStatus,
+} from "./changes.tsx";
 import { eventSourceStream, type StreamEvent, streamHub } from "./stream.ts";
 
 // An EventSource that the test drives.
@@ -118,6 +125,100 @@ describe("eventSourceChanges", () => {
     unsubscribe();
     vi.advanceTimersByTime(60_000);
     expect(FakeEventSource.all).toHaveLength(2);
+  });
+});
+
+// The states of the sign of a source, and the time of each.
+function watchStates(source: ChangeSource) {
+  const statuses: { state: StreamState; at: number }[] = [];
+  subscriptions.push(watchStreamStatus(source, (status) => statuses.push(status)));
+  return { statuses, states: () => statuses.map((s) => s.state), last: () => statuses.at(-1)! };
+}
+
+describe("watchStreamStatus", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date("2026-11-09T09:00:00Z") });
+    FakeEventSource.all = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+  });
+  afterEach(() => {
+    for (const unsubscribe of subscriptions.splice(0)) unsubscribe();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("is live when ready came and the stream is open, with the time of the last ready", () => {
+    const { states, last } = watchStates(eventSourceChanges("/api/events"));
+    expect(states()).toEqual(["reconnecting"]);
+    vi.advanceTimersByTime(1000);
+    FakeEventSource.all[0]!.send("ready");
+    expect(last()).toEqual({ state: "live", at: Date.parse("2026-11-09T09:00:01Z") });
+    // A change keeps the sign; a new ready gives its time.
+    FakeEventSource.all[0]!.send("change", change("runs"));
+    vi.advanceTimersByTime(60_000);
+    expect(states()).toEqual(["reconnecting", "live"]);
+    FakeEventSource.all[0]!.send("ready");
+    expect(last()).toEqual({ state: "live", at: Date.parse("2026-11-09T09:01:01Z") });
+  });
+
+  it("is reconnecting on an error, and while it waits 5 s to open a closed stream", () => {
+    const { states } = watchStates(eventSourceChanges("/api/events"));
+    FakeEventSource.all[0]!.send("ready");
+    FakeEventSource.all[0]!.fail();
+    expect(states()).toEqual(["reconnecting", "live", "reconnecting"]);
+    FakeEventSource.all[0]!.send("ready");
+    FakeEventSource.all[0]!.fail(true);
+    vi.advanceTimersByTime(4999);
+    expect(FakeEventSource.all).toHaveLength(1);
+    expect(states().at(-1)).toBe("reconnecting");
+    vi.advanceTimersByTime(1);
+    FakeEventSource.all[1]!.send("ready");
+    expect(states()).toEqual(["reconnecting", "live", "reconnecting", "live", "reconnecting", "live"]);
+  });
+
+  it("is offline when the browser is offline, and gets the state of the stream back when it is online", () => {
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const { states } = watchStates(eventSourceChanges("/api/events"));
+    expect(states()).toEqual(["offline"]);
+    FakeEventSource.all[0]!.send("ready");
+    expect(states()).toEqual(["offline", "offline"]);
+    onLine.mockReturnValue(true);
+    dispatchEvent(new Event("online"));
+    expect(states().at(-1)).toBe("live");
+    onLine.mockReturnValue(false);
+    dispatchEvent(new Event("offline"));
+    expect(states().at(-1)).toBe("offline");
+  });
+
+  it("is offline when no ready came for 30 s, also while the stream fails again and again", () => {
+    const { states } = watchStates(eventSourceChanges("/api/events"));
+    vi.advanceTimersByTime(29_999);
+    expect(states()).toEqual(["reconnecting"]);
+    vi.advanceTimersByTime(1);
+    expect(states()).toEqual(["reconnecting", "offline"]);
+    FakeEventSource.all[0]!.send("ready");
+    expect(states().at(-1)).toBe("live");
+
+    // The browser closes the stream each time, and the app opens a new one after 5 s: the 30 s count from
+    // the first error.
+    for (let i = 0; i < 6; i++) {
+      FakeEventSource.all.at(-1)!.fail(true);
+      expect(states().at(-1)).toBe("reconnecting");
+      vi.advanceTimersByTime(5000);
+    }
+    expect(states().at(-1)).toBe("offline");
+    FakeEventSource.all.at(-1)!.send("ready");
+    expect(states().at(-1)).toBe("live");
+  });
+
+  it("stops its timer and its listeners when it ends", () => {
+    const { states } = watchStates(eventSourceChanges("/api/events"));
+    subscriptions.pop()!();
+    expect(FakeEventSource.all[0]!.readyState).toBe(FakeEventSource.CLOSED);
+    vi.advanceTimersByTime(60_000);
+    dispatchEvent(new Event("offline"));
+    expect(states()).toEqual(["reconnecting"]);
   });
 });
 
@@ -308,6 +409,25 @@ describe("pageChanges", () => {
     expect(topics()).toEqual(["ready"]);
     unsubscribe();
     expect(FakeEventSource.all[1]!.readyState).toBe(FakeEventSource.CLOSED);
+  });
+
+  it("gives the same sign from the stream of the worker as from the stream of the tab", () => {
+    const drive = () => {
+      const stream = FakeEventSource.all.at(-1)!;
+      stream.send("ready");
+      stream.fail();
+      stream.send("ready");
+      stream.fail(true);
+      vi.advanceTimersByTime(30_000);
+    };
+    stubSharedWorker();
+    const worker = watchStates(pageChanges());
+    drive();
+    vi.stubGlobal("SharedWorker", undefined);
+    const tab = watchStates(pageChanges());
+    drive();
+    expect(worker.states()).toEqual(["reconnecting", "live", "reconnecting", "live", "reconnecting", "offline"]);
+    expect(tab.states()).toEqual(worker.states());
   });
 
   it("opens the stream in each tab when the browser has no SharedWorker", () => {

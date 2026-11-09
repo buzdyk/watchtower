@@ -49,8 +49,10 @@ function loaded(initial: Question[]) {
 
 const NOTIFY = { name: "Notify me of new questions" };
 // The status of the notifications. The questions page also has the status of the disk hold, after this one.
-const findNotice = async (v: View) => (await v.findAllByRole("status"))[0]!;
-const getNotice = (v: View) => v.getAllByRole("status")[0]!;
+// The live sign has a name, so the unnamed ones are the statuses of the page.
+const unnamed = { name: "" };
+const findNotice = async (v: View) => (await v.findAllByRole("status", unnamed))[0]!;
+const getNotice = (v: View) => v.getAllByRole("status", unnamed)[0]!;
 
 const tick = () => reload();
 

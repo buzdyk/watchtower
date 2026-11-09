@@ -1151,6 +1151,6 @@ describe("bulk actions", () => {
     expect(v.queryByRole("button", { name: "Start dev" })).not.toBeInTheDocument();
     await user.click(v.getByRole("button", { name: "Mark done" }));
     expect(client.watches.done).toHaveBeenCalledWith("w5");
-    expect(await v.findByRole("status")).toHaveTextContent("Marked done 1 watch.");
+    expect(await v.findByRole("status", { name: "" })).toHaveTextContent("Marked done 1 watch.");
   });
 });

@@ -383,6 +383,41 @@ describe("layout", () => {
   });
 });
 
+describe("live sign", () => {
+  // The top bar shows on a phone, the side menu on a wider screen: each has the sign, and the CSS hides one.
+  const signs = (v: View) =>
+    [v.getByRole("banner"), v.getByRole("complementary")].map((bar) =>
+      within(bar).getByRole("status", { name: "Live updates" }),
+    );
+
+  it("shows the state of the stream as a word in a status, with the time of the last ready or change on hover", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-09T09:00:00"), shouldAdvanceTime: true });
+    const v = view(fakeClient());
+    for (const sign of signs(v)) {
+      expect(sign).toHaveTextContent(/^Reconnecting$/);
+      expect(sign.parentElement).toHaveClass("live-reconnecting");
+      expect(sign.parentElement).toHaveAttribute("title", "Since 9:00:00 AM");
+    }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+      changes.ready();
+    });
+    for (const sign of signs(v)) {
+      expect(sign).toHaveTextContent(/^Live$/);
+      expect(sign.parentElement).toHaveClass("live-live");
+      expect(sign.parentElement).toHaveAttribute("title", expect.stringMatching(/^Last ready at 9:00:0\d AM$/));
+      expect(sign.previousElementSibling).toHaveAttribute("aria-hidden", "true");
+    }
+    await act(async () => changes.lost());
+    expect(signs(v).map((s) => s.textContent)).toEqual(["Reconnecting", "Reconnecting"]);
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    for (const sign of signs(v)) {
+      expect(sign).toHaveTextContent(/^Offline$/);
+      expect(sign.parentElement).toHaveClass("live-offline");
+    }
+  });
+});
+
 describe("old pages", () => {
   for (const path of ["/runs", "/decisions", "/agents"]) {
     it(`sends ${path} to the watches in scoping`, async () => {

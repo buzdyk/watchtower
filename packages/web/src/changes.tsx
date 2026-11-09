@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { ChangeTopic } from "@watchtower/contract";
 import { CHANGE_RETRY_MS, EVENTS_URL, eventSourceStream, type PortMessage, type Stream, type StreamEvent } from "./stream.ts";
 
@@ -108,6 +108,73 @@ export function pageChanges(): ChangeSource {
   return batchChanges(workerStream(worker, EVENTS_URL));
 }
 
+// The sign of the stream in the top bar. live: ready came, and no error since. reconnecting: an error, or the
+// wait before a new stream. offline: the browser is offline, or no ready came for OFFLINE_MS.
+export type StreamState = "live" | "reconnecting" | "offline";
+
+// at: the time of the last ready, or of the last change of the state.
+export type StreamStatus = { state: StreamState; at: number };
+
+// With no ready for this long, the api or the network is down, not only one connection.
+export const OFFLINE_MS = 30_000;
+
+// The state of the stream of a source, from its ready and lost signals and from the online state of the
+// browser. The source of the worker and the source of the tab send the same signals, so they give the same
+// sign. Until the first ready, the stream is reconnecting. The listener gets each new state and each ready.
+export function watchStreamStatus(
+  source: ChangeSource,
+  listener: (status: StreamStatus) => void,
+  { offlineMs = OFFLINE_MS } = {},
+): () => void {
+  let connected = false;
+  let stale = false;
+  let online = navigator.onLine;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let last: StreamState | undefined;
+  const state = (): StreamState => (!online || stale ? "offline" : connected ? "live" : "reconnecting");
+  const send = (ready = false) => {
+    const next = state();
+    if (next === last && !ready) return;
+    last = next;
+    listener({ state: next, at: Date.now() });
+  };
+  const wait = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      stale = true;
+      send();
+    }, offlineMs);
+  };
+  const unsubscribe = source.subscribe((signal) => {
+    if (signal.kind === "ready") {
+      connected = true;
+      stale = false;
+      clearTimeout(timer);
+      return send(true);
+    }
+    if (signal.kind !== "lost") return;
+    // The wait for ready starts at the first error: more errors while the browser connects again do not
+    // start it again.
+    if (connected) wait();
+    connected = false;
+    send();
+  });
+  const update = () => {
+    online = navigator.onLine;
+    send();
+  };
+  addEventListener("online", update);
+  addEventListener("offline", update);
+  wait();
+  send();
+  return () => {
+    unsubscribe();
+    clearTimeout(timer);
+    removeEventListener("online", update);
+    removeEventListener("offline", update);
+  };
+}
+
 // No signal: a view with topics loads on mount, then after each FALLBACK_LOAD_MS with no load. The app
 // gives the source of /events.
 const silent: ChangeSource = { subscribe: () => () => {} };
@@ -120,4 +187,12 @@ export function ChangesProvider({ source, children }: { source: ChangeSource; ch
 
 export function useChanges(): ChangeSource {
   return useContext(ChangesContext);
+}
+
+// The state of the stream of the app.
+export function useStreamStatus(): StreamStatus {
+  const source = useChanges();
+  const [status, setStatus] = useState<StreamStatus>(() => ({ state: "reconnecting", at: Date.now() }));
+  useEffect(() => watchStreamStatus(source, setStatus), [source]);
+  return status;
 }
