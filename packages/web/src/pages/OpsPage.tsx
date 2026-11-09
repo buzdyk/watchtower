@@ -311,8 +311,8 @@ const compact = (release: Release) =>
   (release.status === "failed" ||
     (release.status === "done" && release.sha !== null && release.prevSha !== null));
 
-// A release line is named without its links, so that a screen reader does not read "Open the watch" in the name of
-// each line.
+// A release line is named without its links and its copy button, so that a screen reader does not read "Open the
+// watch", "Copy SHA" or "Copied" in the name of each line.
 function ReleaseLine({ release }: { release: Release }) {
   const id = useId();
   return (
@@ -322,9 +322,12 @@ function ReleaseLine({ release }: { release: Release }) {
           {release.status}
         </span>
         {release.sha ? (
-          <code id={`${id}-sha`} title={release.sha}>
-            {release.sha.slice(0, 7)}
-          </code>
+          <span className="copy-value">
+            <code id={`${id}-sha`} title={release.sha}>
+              {release.sha.slice(0, 7)}
+            </code>
+            <CopyButton text={release.sha} label="Copy SHA" quiet />
+          </span>
         ) : (
           <span id={`${id}-sha`}>No SHA</span>
         )}

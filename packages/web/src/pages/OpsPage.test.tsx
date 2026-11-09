@@ -565,6 +565,24 @@ describe("ops page", () => {
     expect(row).not.toHaveAccessibleName(/Cop(y|ied)/);
   });
 
+  // A release line has the name of its status, SHA and date. Its copy button is outside them.
+  it("copies the full SHA of a release line, and keeps the copy button out of the name of the line", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeText = mockClipboard();
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({ prevSha: "f".repeat(40) })] }), "/ops");
+    const line = within(await releaseList(v)).getByRole("article");
+    expect(line).toHaveClass("release-line");
+    expectQuietButtonsInRows();
+    await user.click(within(line).getByRole("button", { name: "Copy SHA" }));
+    expect(writeText).toHaveBeenCalledWith(SHA);
+    expect(within(line).getByRole("status")).toHaveTextContent("Copied");
+    for (const part of line.getAttribute("aria-labelledby")!.split(" ")) {
+      expect(within(document.getElementById(part)!).queryByRole("button")).not.toBeInTheDocument();
+    }
+    expect(line).toHaveAccessibleName(/^done a1b2c3d /);
+    expect(line).not.toHaveAccessibleName(/Cop(y|ied)/);
+  });
+
   it("says that there is no release yet", async () => {
     const v = view(fakeClient({ ops: async () => ops() }), "/ops");
     expect(await within(page(v)).findByText("No release yet.")).toBeInTheDocument();
