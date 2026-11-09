@@ -135,6 +135,28 @@ describe("eventSourceChanges", () => {
     expect(topics()).toEqual(["ready", "lost", "ready"]);
   });
 
+  it("starts the wait again on ready, so a slow connect is not dead", () => {
+    const { topics } = listen();
+    const stream = FakeEventSource.all[0]!;
+    vi.advanceTimersByTime(20_000);
+    stream.send("ready");
+    vi.advanceTimersByTime(15_000);
+    stream.send("ping");
+    vi.advanceTimersByTime(15_000);
+    expect(topics()).toEqual(["ready"]);
+    expect(stream.readyState).toBe(FakeEventSource.OPEN);
+  });
+
+  it("stops the wait when the browser closes the stream, so only one new stream opens", () => {
+    const { topics } = listen();
+    FakeEventSource.all[0]!.send("ready");
+    vi.advanceTimersByTime(27_000);
+    FakeEventSource.all[0]!.fail(true);
+    vi.advanceTimersByTime(10_000);
+    expect(FakeEventSource.all).toHaveLength(2);
+    expect(topics()).toEqual(["ready", "lost"]);
+  });
+
   it("keeps a stream that sends a ping each 15 s, and sends no signal for a ping", () => {
     const { topics } = listen();
     const stream = FakeEventSource.all[0]!;
