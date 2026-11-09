@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { RunStatus } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 
 // Vitest gives an empty string for a CSS import, so the tests read the file. jsdom computes no colors, so the
@@ -133,6 +134,17 @@ describe("status roles", () => {
     [".badge-running", "accent"],
   ])("%s uses the %s role", (selector, role) => {
     expect(roleOf(selector)).toBe(role);
+  });
+
+  // The run count of a watch row has the role of the run badge. A status whose badge has no class of its own keeps
+  // the neutral role of .badge, so its run count has no color of its own.
+  it.each(RunStatus.options)("colors the run count of the %s status as its badge", (status) => {
+    const count = valueOf(`.run-count-${status}`, "color");
+    if (rulesFor(`.badge-${status}`) === "") {
+      expect(count, status).toBeUndefined();
+      return;
+    }
+    expect(roleIn(count, "fg"), status).toBe(roleOf(`.badge-${status}`));
   });
 
   it("shows a denied tool call in the severe role", () => {

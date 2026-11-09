@@ -836,6 +836,14 @@ a {
   color: var(--success-fg);
 }
 
+.run-count-interrupted {
+  color: var(--severe-fg);
+}
+
+.run-count-queued {
+  color: var(--attention-fg);
+}
+
 .badge-accent,
 .badge-running {
   color: var(--accent-fg);
