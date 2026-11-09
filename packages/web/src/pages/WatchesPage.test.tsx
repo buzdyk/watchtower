@@ -794,7 +794,8 @@ describe("done list", () => {
       done: async () => [
         issueRow({ key: "WT-50", status: "Done", closedAt: "2026-10-20T14:00:00.000Z" }),
         watchRow({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z" }),
-        watchRow({ id: "w1", issue: null, doneAt: "2026-10-20T10:00:00.000Z" }),
+        // A watch without an issue from before the kind of a run was stored, with no prompt.
+        watchRow({ id: "w1", issue: null, doneAt: "2026-10-20T10:00:00.000Z", firstRunKind: null }, { prompt: "" }),
         issueRow({ key: "WT-51", status: "Canceled", closedAt: "2026-10-20T09:00:00.000Z" }),
       ],
     });
@@ -809,6 +810,8 @@ describe("done list", () => {
     expect(within(doneWatch!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
     expect(within(doneWatch!).getByRole("link", { name: "WT-2: Not synced from Linear yet" })).toHaveAttribute("href", "/watches/w2");
     expect(noIssueText(noIssue!).closest("a")).toBeNull();
+    expect(within(noIssue!).getByRole("link", { name: "No issue: Chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(noIssue!).getByText("Chat", { ignore: "a, a *" })).toBeInTheDocument();
     expect(v.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
   });
 
@@ -978,6 +981,37 @@ describe("done list", () => {
     expect(within(card).getByRole("link", { name: "Release check" })).toHaveAttribute("href", "/watches/w1");
     expect(card.querySelector("time")).toHaveAttribute("dateTime", at);
     expect(card).not.toHaveTextContent(/No prompt|No issue|Took/);
+  });
+
+  it("titles a done watch with no run kind from its issue, and a chat with an empty prompt as Chat", async () => {
+    const v = view(
+      fakeClient({
+        done: async () => [
+          // Watches from before the kind of a run was stored.
+          { kind: "watch", watch: doneWatch({ id: "w1", issue: null, firstRunKind: null, prompt: "" }) },
+          { kind: "watch", watch: doneWatch({ id: "w2", issue: "WT-2", issueTitle: "Store the runs", firstRunKind: null, runCount: 2 }) },
+          // An ops watch whose run has no action.
+          { kind: "watch", watch: doneWatch({ id: "w3", issue: null, firstRunKind: "ops", ops: null }) },
+        ],
+      }),
+      "/watches/done",
+    );
+    const chat = await v.findByRole("article", { name: "No issue: Chat" });
+    expect(within(chat).getByRole("link", { name: "No issue: Chat" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(chat).getByText("Chat", { ignore: "a, a *" })).toBeInTheDocument();
+    expect(chat).toHaveTextContent("5 messages");
+
+    const withIssue = v.getByRole("article", { name: "WT-2: Store the runs" });
+    expect(within(withIssue).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/issues/WT-2");
+    expect(withIssue).toHaveTextContent("Linear status Done");
+    expect(withIssue).toHaveTextContent("Marked done");
+    expect(withIssue).toHaveTextContent("2 runs");
+    for (const badge of ["Chat", "Ops", "Check"]) expect(within(withIssue).queryByText(badge)).not.toBeInTheDocument();
+
+    const op = v.getByRole("article", { name: "Op watch" });
+    expect(within(op).getByText("Ops")).toBeInTheDocument();
+    expect(within(op).getByRole("link", { name: "Op" })).toHaveAttribute("href", "/watches/w3");
+    expect(within(op).queryByRole("heading")).not.toBeInTheDocument();
   });
 
   it("shows the PR of a done watch as its number", async () => {

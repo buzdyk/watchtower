@@ -310,16 +310,18 @@ export function inProgressWatch(overrides: Partial<InProgressWatch> = {}): InPro
   });
 }
 
-// A done issue watch, closed on the merge of its PR.
+// A done issue watch, marked done. With issue: null, a done chat. The api gives no issue title and no Linear status
+// to a watch without an issue.
 export function doneWatch(overrides: Partial<DoneWatch> = {}): DoneWatch {
+  const chat = overrides.issue === null;
   return DoneWatch.parse({
     ...watch({ doneAt: "2026-10-20T12:05:00.000Z" }),
-    issueTitle: "Sync the issues",
-    issueStatus: "Done",
-    prompt: "",
-    firstRunKind: "scoping",
+    issueTitle: chat ? null : "Sync the issues",
+    issueStatus: chat ? null : "Done",
+    prompt: chat ? "Look at the logs" : "",
+    firstRunKind: chat ? "chat" : "scoping",
     ops: null,
-    runCount: 3,
+    runCount: chat ? 1 : 3,
     messageCount: 5,
     ...overrides,
   });
