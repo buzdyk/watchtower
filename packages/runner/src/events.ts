@@ -15,7 +15,8 @@ export type SseChangesOptions = {
   // The wait before the next connect after a failure. Each failure in a row doubles it, up to maxRetryMs.
   retryMs?: number;
   maxRetryMs?: number;
-  // The api sends a ping every 15 s. A connection with no bytes for this long is dead: the runner connects again.
+  // The api sends a ping event every 15 s. A connection with no bytes for this long is dead: the runner connects
+  // again.
   idleMs?: number;
   log?: (message: string) => void;
 };
@@ -101,7 +102,7 @@ export function sseChanges({
   }
 }
 
-// An event of a block of the stream, or null for a comment, another event or a change that does not parse.
+// An event of a block of the stream, or null for a comment, a ping, another event or a change that does not parse.
 function parse(block: string): StreamEvent | null {
   let type = "message";
   const data: string[] = [];
