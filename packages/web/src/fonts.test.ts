@@ -18,7 +18,9 @@ const rule = (selector: string) => {
 
 const token = (name: string) => new RegExp(`--${name}:\\s*([^;]+);`).exec(rule(":root"))?.[1];
 
-// The rules of the process diagram: SVG text in boxes of a fixed size in px, which a larger font would overflow.
+// The rules of the process diagram: text in SVG boxes of a fixed size in px, which a larger font would overflow.
+// The chips are HTML, but in a foreignObject of a fixed size in px. The phone list also uses .process-node-count on
+// HTML, and a rule of its own gives that use a token.
 const diagram = /^\.process-(node-name|node-api|node-count|edge-label|chips|notes-head|notes-name)\b/;
 
 describe("fonts", () => {
@@ -68,6 +70,10 @@ describe("fonts", () => {
       ({ selector, size }) => !/^var\(--text-(xs|sm|md|lg|xl)\)$/.test(size) && !/em$/.test(size) && !diagram.test(selector),
     );
     expect(off).toEqual([]);
+  });
+
+  it("sizes the count in the heading of the phone list through a token, not with the px size of the diagram", () => {
+    expect(rule(".process-group .process-node-count")).toMatch(/font-size:\s*var\(--text-(xs|sm|md|lg|xl)\);/);
   });
 
   it("sets SHAs, IDs, branches, paths and code in the mono font", () => {

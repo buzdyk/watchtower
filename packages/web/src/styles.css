@@ -2098,6 +2098,10 @@ button.secondary:disabled {
   font-size: var(--text-md);
 }
 
+.process-group .process-node-count {
+  font-size: var(--text-md);
+}
+
 .process-group h4 {
   margin: var(--space-3) 0 0;
   font-size: var(--text-sm);
