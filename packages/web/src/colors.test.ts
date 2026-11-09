@@ -253,12 +253,16 @@ const themes = [
   ["light", light],
   ["dark", dark],
 ] as const;
-// A badge or a status icon is on the page (gray 1) or on a card (gray 2).
+// A badge or a status icon is on the page (gray 1) or on a card (gray 2). The accent badge "Recommended" is also
+// on a checked option of a question card: the accent muted color over gray 2.
 const surfaces = ["gray-1", "gray-2"];
 const color = (block: string, name: string) => parseHex(tokenIn(block, name)!);
+// The contrast check reads these colors as opaque: luminance and contrast ignore the alpha of a color, and over
+// ignores the alpha of the color below. A muted color can have alpha, because over blends it first.
+const opaque = [...roles.map((role) => `${role}-fg`), "gray-11", ...surfaces];
 
 // Each case: the theme, the mark, its color, the color next to it, and the ratio, in the name of the test.
-const markCases = themes.flatMap(([theme, block]) =>
+const surfaceCases = themes.flatMap(([theme, block]) =>
   surfaces.flatMap((surface) => {
     const page = color(block, surface);
     const badges = roles.map((role) => {
@@ -273,6 +277,18 @@ const markCases = themes.flatMap(([theme, block]) =>
     return [...badges, ...icons];
   }),
 );
+// The accent badge on a checked option (.option:has(input:checked)). Its ring is against the badge background
+// inside it and against the option background outside it.
+const optionCases = themes.flatMap(([theme, block]) => {
+  const ring = color(block, "accent-fg");
+  const option = over(color(block, "accent-muted"), color(block, "gray-2"));
+  const badge = over(color(block, "accent-muted"), option);
+  return [
+    [theme, "accent badge ring on a checked option", "--accent-fg", "--accent-muted on the option", contrast(ring, badge)],
+    [theme, "accent badge ring on a checked option", "--accent-fg", "--accent-muted on --gray-2", contrast(ring, option)],
+  ] as const;
+});
+const markCases = [...surfaceCases, ...optionCases];
 
 describe("status contrast (WCAG 1.4.11)", () => {
   it.each(markCases.map(([theme, mark, fg, bg, ratio]) => [theme, mark, fg, bg, ratio.toFixed(2), ratio]))(
@@ -281,6 +297,10 @@ describe("status contrast (WCAG 1.4.11)", () => {
       expect(ratio).toBeGreaterThanOrEqual(3);
     },
   );
+
+  it.each(themes)("%s: the colors of the contrast check are opaque", (_theme, block) => {
+    for (const name of opaque) expect(color(block, name)[3], name).toBe(1);
+  });
 
   it("rings each badge in the color of its text, so the ring has the contrast of the text role", () => {
     expect(valueOf(".badge", "box-shadow")).toBe("inset 0 0 0 1px currentColor");
