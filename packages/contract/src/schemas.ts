@@ -1386,7 +1386,9 @@ export const DoneWatch = Watch.extend({
   // other than release, and for a release with no tag. Null for a watch that is not an ops watch.
   ops: z.object({ action: OpsAction, status: RunStatus, tag: ReleaseTag.nullable() }).nullable(),
   runCount: z.number().int().nonnegative(),
-  // The messages of the user and of the main agent. A withdrawn message and a message of a subagent do not count.
+  // The messages of the user and of the main agent, and the prompt of each run that has a character that is not
+  // white space: the watch page shows such a prompt as a user message. A withdrawn message and a message of a
+  // subagent do not count.
   messageCount: z.number().int().nonnegative(),
 });
 

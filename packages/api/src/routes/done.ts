@@ -22,7 +22,10 @@ export function doneRoutes(db: Api) {
     const firstRun = alias(runs, "first_run");
     const firstRunId = sql`(select ${runs.id} from ${runs} where ${runs.watchId} = ${watches.id} order by ${runs.createdAt}, ${runs.seq} limit 1)`;
     const runCount = sql<number>`(select count(*) from ${runs} where ${runs.watchId} = ${watches.id})`.mapWith(Number);
-    const messageCount = sql<number>`(select count(*) from ${messages} where ${messages.watchId} = ${watches.id} and ${messages.withdrawnAt} is null and ${messages.subagentId} is null)`.mapWith(Number);
+    // The watch page shows the prompt of a run as a user message when the prompt has a character that is not white
+    // space (runEntries in WatchPage.tsx). The count takes each such prompt too.
+    const messageCount = sql<number>`((select count(*) from ${messages} where ${messages.watchId} = ${watches.id} and ${messages.withdrawnAt} is null and ${messages.subagentId} is null)
+      + (select count(*) from ${runs} where ${runs.watchId} = ${watches.id} and ${runs.prompt} ~ '[^[:space:]]'))`.mapWith(Number);
     const done = await db
       .select({
         watch: fields(watches),

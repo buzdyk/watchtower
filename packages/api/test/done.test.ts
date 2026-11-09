@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
-import { runs, watches } from "../src/db/schema.ts";
+import { eq } from "drizzle-orm";
+import { messages, runs, watches } from "../src/db/schema.ts";
 import { agentRun, answerInput, findingInput, issueInput, questionInput, reviewInput, setup } from "./helpers.ts";
 
 // No route starts a review run yet, so the test writes it to the store, in the watch of the author run.
@@ -90,9 +91,37 @@ describe("done", () => {
     const rows = await client.done.list();
     const byId = new Map(rows.flatMap((r) => (r.kind === "watch" ? [[r.watch.id, r.watch] as const] : [])));
     expect(byId.get(withIssue.watch.id)).toMatchObject({ issueStatus: "In Progress", firstRunKind: "scoping", ops: null, runCount: 2 });
-    const messages = (await client.watches.messages(chat.watch.id)).filter((m) => m.subagent === null).length;
-    expect(byId.get(chat.watch.id)).toMatchObject({ issueStatus: null, firstRunKind: "chat", ops: null, runCount: 1, messageCount: messages });
-    expect(messages).toBeGreaterThan(0);
+    // The prompt of the run and the message of the main agent, as the watch page shows them.
+    expect(byId.get(chat.watch.id)).toMatchObject({ issueStatus: null, firstRunKind: "chat", ops: null, runCount: 1, messageCount: 2 });
+  });
+
+  it("counts the prompt of each run in the message count of a done chat, and not an empty prompt", async () => {
+    const { client, db } = await setup();
+    const chat = await client.watches.create({ prompt: "Look at the logs" });
+    await client.runs.update(chat.run.id, { status: "done" });
+    // A run with a prompt of only white space: the watch page does not show it. The api takes no such run for a
+    // watch without an issue, so the test writes it to the store.
+    const at = new Date().toISOString();
+    await db
+      .insert(runs)
+      .values({ id: randomUUID(), watchId: chat.watch.id, issue: null, kind: "chat", status: "done", prompt: " \n\t ", createdAt: at, updatedAt: at });
+    await client.watches.done(chat.watch.id);
+
+    const [row] = await client.done.list();
+    expect(row).toMatchObject({ kind: "watch", watch: { id: chat.watch.id, runCount: 2, messageCount: 1 } });
+  });
+
+  it("does not count a withdrawn message in the message count of a done chat", async () => {
+    const { client, db } = await setup();
+    const chat = await client.watches.create({ prompt: "Look at the logs" });
+    await client.runs.addMessage(chat.run.id, { text: "The runner stops." });
+    await client.runs.update(chat.run.id, { status: "done" });
+    const withdrawn = await client.watches.addMessage(chat.watch.id, { text: "Fix it here." });
+    await db.update(messages).set({ withdrawnAt: new Date().toISOString() }).where(eq(messages.id, withdrawn.id));
+    await client.watches.done(chat.watch.id);
+
+    const [row] = await client.done.list();
+    expect(row).toMatchObject({ kind: "watch", watch: { id: chat.watch.id, messageCount: 2 } });
   });
 
   it("gives an ops watch row its action, its status and the tag of its release", async () => {
