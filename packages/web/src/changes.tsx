@@ -112,7 +112,8 @@ export function pageChanges(): ChangeSource {
 // wait before a new stream. offline: the browser is offline, or no ready came for OFFLINE_MS.
 export type StreamState = "live" | "reconnecting" | "offline";
 
-// at: the time of the last ready, or of the last change of the state.
+// at: when live, the time of the last ready or change signal. Otherwise, the time the sign left live, or the
+// start time before the first ready.
 export type StreamStatus = { state: StreamState; at: number };
 
 // With no ready for this long, the api or the network is down, not only one connection.
@@ -120,7 +121,8 @@ export const OFFLINE_MS = 30_000;
 
 // The state of the stream of a source, from its ready and lost signals and from the online state of the
 // browser. The source of the worker and the source of the tab send the same signals, so they give the same
-// sign. Until the first ready, the stream is reconnecting. The listener gets each new state and each ready.
+// sign. Until the first ready, the stream is reconnecting. The listener gets each new state, and each ready
+// or change while live.
 export function watchStreamStatus(
   source: ChangeSource,
   listener: (status: StreamStatus) => void,
@@ -131,12 +133,15 @@ export function watchStreamStatus(
   let online = navigator.onLine;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let last: StreamState | undefined;
+  let signalAt = 0;
+  let leftAt = Date.now();
   const state = (): StreamState => (!online || stale ? "offline" : connected ? "live" : "reconnecting");
-  const send = (ready = false) => {
+  const send = (signal = false) => {
     const next = state();
-    if (next === last && !ready) return;
+    if (next === last && !(signal && next === "live")) return;
+    if (last === "live" && next !== "live") leftAt = Date.now();
     last = next;
-    listener({ state: next, at: Date.now() });
+    listener({ state: next, at: next === "live" ? signalAt : leftAt });
   };
   const wait = () => {
     clearTimeout(timer);
@@ -146,13 +151,15 @@ export function watchStreamStatus(
     }, offlineMs);
   };
   const unsubscribe = source.subscribe((signal) => {
-    if (signal.kind === "ready") {
-      connected = true;
-      stale = false;
-      clearTimeout(timer);
+    if (signal.kind !== "lost") {
+      signalAt = Date.now();
+      if (signal.kind === "ready") {
+        connected = true;
+        stale = false;
+        clearTimeout(timer);
+      }
       return send(true);
     }
-    if (signal.kind !== "lost") return;
     // The wait for ready starts at the first error: more errors while the browser connects again do not
     // start it again.
     if (connected) wait();

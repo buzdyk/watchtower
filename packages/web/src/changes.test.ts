@@ -136,6 +136,20 @@ function watchStates(source: ChangeSource) {
 }
 
 describe("watchStreamStatus", () => {
+  const start = Date.parse("2026-11-09T09:00:00Z");
+
+  // A source that the test drives with signals.
+  function signals() {
+    const listeners = new Set<(signal: ChangeSignal) => void>();
+    return {
+      subscribe(listener: (signal: ChangeSignal) => void) {
+        listeners.add(listener);
+        return () => void listeners.delete(listener);
+      },
+      send: (signal: ChangeSignal) => listeners.forEach((listener) => listener(signal)),
+    };
+  }
+
   beforeEach(() => {
     vi.useFakeTimers({ now: new Date("2026-11-09T09:00:00Z") });
     FakeEventSource.all = [];
@@ -154,12 +168,70 @@ describe("watchStreamStatus", () => {
     vi.advanceTimersByTime(1000);
     FakeEventSource.all[0]!.send("ready");
     expect(last()).toEqual({ state: "live", at: Date.parse("2026-11-09T09:00:01Z") });
-    // A change keeps the sign; a new ready gives its time.
+    // A change keeps the sign, and gives the time of the batch; a new ready gives its time.
     FakeEventSource.all[0]!.send("change", change("runs"));
+    vi.advanceTimersByTime(50);
+    expect(states()).toEqual(["reconnecting", "live", "live"]);
+    expect(last()).toEqual({ state: "live", at: Date.parse("2026-11-09T09:00:01.050Z") });
     vi.advanceTimersByTime(60_000);
-    expect(states()).toEqual(["reconnecting", "live"]);
     FakeEventSource.all[0]!.send("ready");
-    expect(last()).toEqual({ state: "live", at: Date.parse("2026-11-09T09:01:01Z") });
+    expect(last()).toEqual({ state: "live", at: Date.parse("2026-11-09T09:01:01.050Z") });
+  });
+
+  it("gives the time of the last change while live", () => {
+    const source = signals();
+    const { last } = watchStates(source);
+    source.send({ kind: "ready" });
+    vi.advanceTimersByTime(60_000);
+    source.send({ kind: "change", topics: new Set(["runs"]) });
+    expect(last()).toEqual({ state: "live", at: start + 60_000 });
+  });
+
+  it("keeps the time of the last ready when the browser goes offline and online again with no error", () => {
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const source = signals();
+    const { statuses } = watchStates(source);
+    source.send({ kind: "ready" });
+    vi.advanceTimersByTime(10_000);
+    onLine.mockReturnValue(false);
+    dispatchEvent(new Event("offline"));
+    vi.advanceTimersByTime(10_000);
+    onLine.mockReturnValue(true);
+    dispatchEvent(new Event("online"));
+    expect(statuses).toEqual([
+      { state: "reconnecting", at: start },
+      { state: "live", at: start },
+      { state: "offline", at: start + 10_000 },
+      { state: "live", at: start },
+    ]);
+  });
+
+  it("keeps the time of offline when a ready comes while the browser is offline", () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const source = signals();
+    const { statuses } = watchStates(source);
+    vi.advanceTimersByTime(10_000);
+    source.send({ kind: "ready" });
+    vi.advanceTimersByTime(10_000);
+    source.send({ kind: "change", topics: new Set(["runs"]) });
+    expect(statuses).toEqual([{ state: "offline", at: start }]);
+  });
+
+  it("gives the time of the error when it is offline after 30 s with no ready", () => {
+    const source = signals();
+    const { statuses } = watchStates(source);
+    source.send({ kind: "ready" });
+    vi.advanceTimersByTime(60_000);
+    source.send({ kind: "lost" });
+    vi.advanceTimersByTime(10_000);
+    source.send({ kind: "lost" });
+    vi.advanceTimersByTime(20_000);
+    expect(statuses).toEqual([
+      { state: "reconnecting", at: start },
+      { state: "live", at: start },
+      { state: "reconnecting", at: start + 60_000 },
+      { state: "offline", at: start + 60_000 },
+    ]);
   });
 
   it("is reconnecting on an error, and while it waits 5 s to open a closed stream", () => {
@@ -182,7 +254,7 @@ describe("watchStreamStatus", () => {
     const { states } = watchStates(eventSourceChanges("/api/events"));
     expect(states()).toEqual(["offline"]);
     FakeEventSource.all[0]!.send("ready");
-    expect(states()).toEqual(["offline", "offline"]);
+    expect(states()).toEqual(["offline"]);
     onLine.mockReturnValue(true);
     dispatchEvent(new Event("online"));
     expect(states().at(-1)).toBe("live");

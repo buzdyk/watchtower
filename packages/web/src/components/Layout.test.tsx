@@ -405,7 +405,7 @@ describe("live sign", () => {
     for (const sign of signs(v)) {
       expect(sign).toHaveTextContent(/^Live$/);
       expect(sign.parentElement).toHaveClass("live-live");
-      expect(sign.parentElement).toHaveAttribute("title", expect.stringMatching(/^Last ready at 9:00:0\d AM$/));
+      expect(sign.parentElement).toHaveAttribute("title", expect.stringMatching(/^Last update at 9:00:0\d AM$/));
       expect(sign.previousElementSibling).toHaveAttribute("aria-hidden", "true");
     }
     await act(async () => changes.lost());
