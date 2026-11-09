@@ -373,7 +373,7 @@ function WatchChat({ watchId }: { watchId: string }) {
     flushSync(() => changeWatch(watch));
   };
   const chat = state.data ? isChat(state.data.watch) : false;
-  // Who started the watch. A watch from before startedBy has none, and the header shows no start actor.
+  // Null for a watch from before startedBy: the header shows no start actor.
   const startedBy = state.data?.watch.startedBy ?? null;
   return (
     <section className="page" aria-labelledby="page-title">

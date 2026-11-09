@@ -371,7 +371,6 @@ function EventCard({ event, open }: { event: FeedEvent; open: boolean }) {
       {event.detail && <p className="event-detail">{event.detail}</p>}
       {((open && watchLink) || event.prUrl) && (
         <p className="run-links">
-          {/* The link says "chat" only for a watch without an issue. */}
           {open && watchLink && <Link to={watchLink}>{event.issue ? "Answer in the watch" : "Answer in the chat"}</Link>}
           {event.prUrl && (
             <a href={event.prUrl} target="_blank" rel="noreferrer">

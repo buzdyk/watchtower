@@ -25,7 +25,7 @@ const answer = (answeredBy: string) => ({
 });
 
 describe("events", () => {
-  // Three pages of the feed, by the cursor of the page: page 1, then "c2", then "c3".
+  // The pages of the feed, by the cursor of the page. "" is page 1.
   function pagedFeed(pages: Record<string, FeedPage>) {
     return vi.fn<WebClient["feed"]>(async ({ before } = {}) => pages[before ?? ""] ?? { events: [], next: null });
   }
