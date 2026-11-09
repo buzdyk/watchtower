@@ -337,14 +337,17 @@ export function RunHeartbeat({ run }: { run: Run }) {
   return <Heartbeat at={run.lastHeartbeatAt} waiting={run.status === "waiting"} />;
 }
 
-function healthy(at: string, now = Date.now()): boolean {
+function healthy(at: string, now: number): boolean {
   return now - new Date(at).getTime() <= HEARTBEAT_LIMIT_MS;
 }
 
+// The icon renders again on each tick of the clock of the page, so the health and the age change also when no
+// heartbeat comes.
 function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
-  const isHealthy = healthy(at);
+  const now = useNow();
+  const isHealthy = healthy(at, now);
   const state = waiting ? "waiting" : isHealthy ? "healthy" : "unhealthy";
-  const label = `${waiting ? "Waiting for an answer" : isHealthy ? "Healthy" : "Unhealthy"}, last heartbeat ${formatRelative(at)}`;
+  const label = `${waiting ? "Waiting for an answer" : isHealthy ? "Healthy" : "Unhealthy"}, last heartbeat ${formatRelative(at, now)}`;
   const Icon = waiting ? Heart : isHealthy ? HeartPulse : HeartCrack;
   return (
     <span role="img" aria-label={label} title={`${label} (${formatDate(at)})`} className={`heartbeat heartbeat-${state}`}>

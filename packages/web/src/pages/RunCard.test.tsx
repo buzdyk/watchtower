@@ -13,7 +13,8 @@ import { run } from "../test/fixtures.ts";
 import { fakeClient, setupUser } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
 import type { WebClient } from "../client.tsx";
-import { AgentWorking, RunCard, resumeCommand } from "./RunCard.tsx";
+import { CLOCK_MS } from "../useLive.ts";
+import { AgentWorking, RunCard, RunHeartbeat, resumeCommand } from "./RunCard.tsx";
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
@@ -426,6 +427,17 @@ describe("run card heartbeat", () => {
   it("shows no icon for a running run whose agent has not started", () => {
     card(run({ status: "running", lastHeartbeatAt: null }));
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  });
+
+  // On the watches page, no parent of the icon renders again on a tick of the clock: the icon reads the clock itself.
+  it("turns the icon unhealthy on the clock of the page when no heartbeat comes", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-25T12:00:00Z"));
+    render(<RunHeartbeat run={run({ status: "running", lastHeartbeatAt: secondsAgo(0) })} />);
+    expect(screen.getByRole("img")).toHaveAttribute("aria-label", "Healthy, last heartbeat just now");
+    await act(async () => vi.advanceTimersByTime(2 * 60_000 + CLOCK_MS));
+    expect(screen.getByRole("img").getAttribute("aria-label")).toMatch(/^Unhealthy, last heartbeat/);
   });
 
   it.each(["queued", "done", "failed"] as const)("shows no icon for a %s run", (status) => {
