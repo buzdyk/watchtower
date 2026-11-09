@@ -58,7 +58,11 @@
   --space-5: 24px;
   --space-6: 32px;
   --sidebar: 220px;
-  --shadow: 0 1px 2px rgb(16 24 40 / 6%);
+  /* Shadows and the backdrop of a popup. Black with alpha (Radix black A), so that they follow no tint. In dark,
+     a card has no shadow, and a popup needs a darker shadow to show on a dark page. */
+  --shadow: 0 1px 2px rgb(0 0 0 / 6%);
+  --shadow-popup: 0 8px 24px rgb(0 0 0 / 16%);
+  --backdrop: rgb(0 0 0 / 40%);
 
   color-scheme: light dark;
 }
@@ -101,6 +105,8 @@
     --neutral-muted: #656c7633;
     --neutral-emphasis: #656c76;
     --shadow: none;
+    --shadow-popup: 0 8px 24px rgb(0 0 0 / 60%);
+    --backdrop: rgb(0 0 0 / 60%);
   }
 }
 
@@ -281,7 +287,7 @@ a {
   background: var(--gray-2);
   border: 1px solid var(--gray-6);
   border-radius: var(--radius);
-  box-shadow: 0 8px 24px rgb(16 24 40 / 16%);
+  box-shadow: var(--shadow-popup);
 }
 
 @media (min-width: 768px) {
@@ -400,7 +406,7 @@ a {
   justify-content: center;
   padding: 10vh var(--space-4) var(--space-4);
   overflow-y: auto;
-  background: rgb(16 24 40 / 40%);
+  background: var(--backdrop);
 }
 
 .modal {
@@ -410,7 +416,7 @@ a {
   background: var(--gray-2);
   border: 1px solid var(--gray-6);
   border-radius: var(--radius);
-  box-shadow: 0 8px 24px rgb(16 24 40 / 16%);
+  box-shadow: var(--shadow-popup);
 }
 
 /* The form is a card on a page. In the popup, the popup is the card. */

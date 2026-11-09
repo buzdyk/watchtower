@@ -112,6 +112,27 @@ describe("color tokens", () => {
     for (const name of used) expect(names, name).toContain(name);
   });
 
+  it("has no color outside :root, so each color follows the theme", () => {
+    // A mask uses only the alpha of a color, so the theme does not change it.
+    const outside = rules
+      .filter((r) => !r.selectors.includes(":root"))
+      .flatMap((r) => r.body.split(";").map((d) => d.trim()))
+      .filter((d) => !d.startsWith("mask-image:"));
+    for (const declaration of outside) {
+      expect(declaration).not.toMatch(/(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|#[0-9a-f]{3,8}\b/i);
+    }
+  });
+
+  it("has the shadows and the backdrop in light and in dark", () => {
+    for (const name of ["shadow", "shadow-popup", "backdrop"]) {
+      expect(defined(light), name).toContain(name);
+      expect(defined(dark), name).toContain(name);
+    }
+    expect(valueOf(".nav-popup", "box-shadow")).toBe("var(--shadow-popup)");
+    expect(valueOf(".modal", "box-shadow")).toBe("var(--shadow-popup)");
+    expect(valueOf(".modal-backdrop", "background")).toBe("var(--backdrop)");
+  });
+
   it("puts the page on gray 1 and 12, and a card on gray 2 and 6", () => {
     expect(rulesFor("body")).toMatch(/background:\s*var\(--gray-1\);/);
     expect(rulesFor("body")).toMatch(/(^|[^-])color:\s*var\(--gray-12\);/);
