@@ -658,10 +658,11 @@ describe("watches in progress", () => {
     ["done", "run-count-done"],
     ["queued", "run-count-queued"],
     ["interrupted", "run-count-interrupted"],
-  ] as const)("colors the run count by the status of the newest run: %s", async (status, className) => {
+  ] as const)("colors the run count and gives it the icon of the status of the newest run: %s", async (status, className) => {
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ status }) })] }), "/watches");
     const card = await v.findByRole("article");
     expect(card.querySelector(".run-count")).toHaveClass(className);
+    expect(card.querySelector(`.run-count svg.run-status-icon-${status}`)).toHaveAttribute("aria-hidden", "true");
   });
 
   it("shows no run count for a watch with no run", async () => {

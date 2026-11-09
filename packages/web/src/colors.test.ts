@@ -213,3 +213,93 @@ describe("status roles", () => {
     }
   });
 });
+
+// The value of a token in a :root block. The tokens of the colors are hex, with an optional alpha.
+const tokenIn = (block: string, name: string) => new RegExp(`^\\s*--${name}:\\s*([^;]+);`, "m").exec(block)?.[1]?.trim();
+
+type Rgba = [number, number, number, number];
+
+const parseHex = (hex: string): Rgba => {
+  const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(hex);
+  if (!m) throw new Error(`not a hex color: ${hex}`);
+  const [, rgb = "", alpha] = m;
+  const n = (i: number) => parseInt(rgb.slice(i, i + 2), 16);
+  return [n(0), n(2), n(4), alpha ? parseInt(alpha, 16) / 255 : 1];
+};
+
+// A color with alpha over an opaque color, as the browser paints it.
+const over = ([r, g, b, a]: Rgba, [br, bg, bb]: Rgba): Rgba => [
+  r * a + br * (1 - a),
+  g * a + bg * (1 - a),
+  b * a + bb * (1 - a),
+  1,
+];
+
+// The relative luminance and the contrast ratio of WCAG 2.2.
+const luminance = ([r, g, b]: Rgba) => {
+  const channel = (c: number) => {
+    const s = c / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+};
+
+const contrast = (a: Rgba, b: Rgba) => {
+  const [la, lb] = [luminance(a), luminance(b)];
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+};
+
+const themes = [
+  ["light", light],
+  ["dark", dark],
+] as const;
+// A badge or a status icon is on the page (gray 1) or on a card (gray 2).
+const surfaces = ["gray-1", "gray-2"];
+const color = (block: string, name: string) => parseHex(tokenIn(block, name)!);
+
+// Each case: the theme, the mark, its color, the color next to it, and the ratio, in the name of the test.
+const markCases = themes.flatMap(([theme, block]) =>
+  surfaces.flatMap((surface) => {
+    const page = color(block, surface);
+    const badges = roles.map((role) => {
+      const ring = color(block, `${role}-fg`);
+      const background = over(color(block, `${role}-muted`), page);
+      return [theme, `${role} badge ring`, `--${role}-fg`, `--${role}-muted on --${surface}`, contrast(ring, background)] as const;
+    });
+    // The icons of the run count and the heartbeat, and the ring of a badge with no background.
+    const icons = [...roles.map((role) => `${role}-fg`), "gray-11"].map(
+      (fg) => [theme, `${fg} icon or ring`, `--${fg}`, `--${surface}`, contrast(color(block, fg), page)] as const,
+    );
+    return [...badges, ...icons];
+  }),
+);
+
+describe("status contrast (WCAG 1.4.11)", () => {
+  it.each(markCases.map(([theme, mark, fg, bg, ratio]) => [theme, mark, fg, bg, ratio.toFixed(2), ratio]))(
+    "%s: %s, %s against %s: %s:1",
+    (_theme, _mark, _fg, _bg, _shown, ratio) => {
+      expect(ratio).toBeGreaterThanOrEqual(3);
+    },
+  );
+
+  it("rings each badge in the color of its text, so the ring has the contrast of the text role", () => {
+    expect(valueOf(".badge", "box-shadow")).toBe("inset 0 0 0 1px currentColor");
+    // No badge class sets a ring of another color.
+    const badgeRules = rules.filter((r) => r.selectors.some((s) => /\.badge(-[a-z-]+)?$/.test(s)));
+    for (const rule of badgeRules) {
+      const ring = /box-shadow:\s*([^;]+)/.exec(rule.body)?.[1]?.trim();
+      if (ring !== undefined) expect(ring, rule.selectors.join(", ")).toBe("inset 0 0 0 1px currentColor");
+      expect(rule.body, rule.selectors.join(", ")).not.toMatch(/(^|[^-])border(-color)?:\s*[^;]*var\(--gray/);
+    }
+  });
+
+  it("colors the heartbeat and the run count icons with tokens of the contrast check", () => {
+    expect(valueOf(".heartbeat-healthy", "color")).toBe("var(--success-fg)");
+    expect(valueOf(".heartbeat-unhealthy", "color")).toBe("var(--danger-fg)");
+    expect(valueOf(".heartbeat-waiting", "color")).toBe("var(--gray-11)");
+    for (const status of RunStatus.options) {
+      const value = valueOf(`.run-count-${status}`, "color");
+      if (value !== undefined) expect(roles, status).toContain(roleIn(value, "fg"));
+    }
+  });
+});

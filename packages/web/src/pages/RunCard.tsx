@@ -369,6 +369,7 @@ function healthy(at: string, now = Date.now()): boolean {
   return now - new Date(at).getTime() <= HEARTBEAT_LIMIT_MS;
 }
 
+// The icon is 14 px, because it goes next to --text-xs.
 function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
   const isHealthy = healthy(at);
   const state = waiting ? "waiting" : isHealthy ? "healthy" : "unhealthy";
@@ -376,7 +377,7 @@ function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
   const Icon = waiting ? Heart : isHealthy ? HeartPulse : HeartCrack;
   return (
     <span role="img" aria-label={label} title={`${label} (${formatDate(at)})`} className={`heartbeat heartbeat-${state}`}>
-      <Icon size={16} aria-hidden="true" />
+      <Icon size={14} aria-hidden="true" focusable="false" />
     </span>
   );
 }

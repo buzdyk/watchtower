@@ -1,0 +1,118 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { render, screen } from "@testing-library/react";
+import { RunStatus } from "@watchtower/contract";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BoxToggle } from "./components/ChatBox.tsx";
+import { CopyButton } from "./components/CopyButton.tsx";
+import { IssueIconLink, PrIconLink } from "./components/IconLinks.tsx";
+import { RUN_STATUS_ICONS, RunStatusIcon } from "./components/RunStatusIcon.tsx";
+import { RunHeartbeat } from "./pages/RunCard.tsx";
+import { run } from "./test/fixtures.ts";
+
+const sources = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? sources(join(dir, e.name)) : /(?<!\.test)\.tsx$/.test(e.name) ? [join(dir, e.name)] : [],
+  );
+
+// Each lucide icon in the JSX of a file: the names that the file imports from lucide-react, and the local Icon of a
+// component that picks one of them.
+const iconTags = (text: string) => {
+  const names = /import \{([^}]*)\} from "lucide-react"/.exec(text)?.[1];
+  if (!names) return [];
+  const icons = names
+    .split(",")
+    .map((n) => n.trim())
+    .filter((n) => n && !n.startsWith("type "));
+  return [...text.matchAll(/<([A-Z][A-Za-z]*)\b([^>]*)>/g)]
+    .filter(([, tag = ""]) => tag === "Icon" || icons.includes(tag))
+    .map(([, tag, props]) => ({ tag, props }));
+};
+
+// The files whose icons go next to --text-xs: the run count and the heartbeat of a row header.
+const SMALL = ["components/RunStatusIcon.tsx", "pages/RunCard.tsx"];
+
+describe("icon size and stroke", () => {
+  const files = sources(import.meta.dirname).map((file) => ({
+    file: relative(import.meta.dirname, file),
+    text: readFileSync(file, "utf8"),
+  }));
+  const withIcons = files.filter(({ text }) => text.includes('from "lucide-react"'));
+
+  it("finds the icons of the components that use lucide-react", () => {
+    expect(withIcons.map(({ file }) => file).sort()).toEqual(
+      [
+        "components/ChatBox.tsx",
+        "components/CopyButton.tsx",
+        "components/IconLinks.tsx",
+        "components/NavLinks.tsx",
+        "components/RunStatusIcon.tsx",
+        "pages/RunCard.tsx",
+      ].sort(),
+    );
+    for (const { file, text } of withIcons) expect(iconTags(text).length, file).toBeGreaterThan(0);
+  });
+
+  it("gives each icon 14 px next to --text-xs and 16 px in the other rows", () => {
+    for (const { file, text } of withIcons) {
+      const size = SMALL.includes(file) ? 14 : 16;
+      for (const { tag, props } of iconTags(text)) expect(props, `${file}: <${tag}>`).toContain(`size={${size}}`);
+    }
+  });
+
+  it("keeps the default stroke width of lucide for all icons", () => {
+    for (const { file, text } of files) expect(text, file).not.toMatch(/strokeWidth|absoluteStrokeWidth|stroke-width/);
+    // The process diagram sets the stroke of its shapes, not of an icon.
+    const css = readFileSync(join(import.meta.dirname, "styles.css"), "utf8");
+    expect(css).not.toMatch(/(\.icon|lucide|svg)[^{}]*\{[^}]*stroke-width/);
+  });
+
+  it("hides each icon from a screen reader, so the name comes from a label or a text", () => {
+    for (const { file, text } of withIcons) {
+      for (const { tag, props } of iconTags(text)) expect(props, `${file}: <${tag}>`).toContain('aria-hidden="true"');
+    }
+  });
+});
+
+describe("run status icon", () => {
+  it("has a different icon for each run status", () => {
+    const icons = RunStatus.options.map((status) => RUN_STATUS_ICONS[status]);
+    expect(new Set(icons).size).toBe(RunStatus.options.length);
+  });
+
+  it.each(RunStatus.options)("shows the %s icon at 14 px, hidden from a screen reader", (status) => {
+    const { container } = render(<RunStatusIcon status={status} />);
+    const svg = container.querySelector("svg")!;
+    expect(svg).toHaveClass(`run-status-icon-${status}`);
+    expect(svg).toHaveAttribute("width", "14");
+    expect(svg).toHaveAttribute("aria-hidden", "true");
+  });
+});
+
+// An icon with no text next to it has a name from aria-label.
+describe("icon with no text", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-25T12:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("names the heartbeat icon by its state, at 14 px", () => {
+    render(<RunHeartbeat run={run({ status: "running", lastHeartbeatAt: "2026-10-25T11:59:20Z" })} />);
+    const icon = screen.getByRole("img", { name: "Healthy, last heartbeat 40 seconds ago" });
+    expect(icon.querySelector("svg")).toHaveAttribute("width", "14");
+  });
+
+  it.each([
+    ["box toggle", <BoxToggle open controls="c" describedBy="d" onToggle={() => {}} />, "button", "Minimize"],
+    ["copy button", <CopyButton text="x" label="Copy SHA" />, "button", "Copy SHA"],
+    ["issue icon link", <IssueIconLink issue="WT-1" />, "link", "Issue WT-1"],
+    ["PR icon link", <PrIconLink url="https://github.com/o/r/pull/3" />, "link", "Pull request #3"],
+  ] as const)("names the %s by its aria-label, with a 16 px icon", (_name, element, role, label) => {
+    render(<MemoryRouter>{element}</MemoryRouter>);
+    const control = screen.getByRole(role, { name: label });
+    expect(control).toHaveAttribute("aria-label", label);
+    expect(control.querySelector("svg")).toHaveAttribute("width", "16");
+  });
+});
