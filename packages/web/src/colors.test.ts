@@ -284,12 +284,31 @@ describe("status contrast (WCAG 1.4.11)", () => {
 
   it("rings each badge in the color of its text, so the ring has the contrast of the text role", () => {
     expect(valueOf(".badge", "box-shadow")).toBe("inset 0 0 0 1px currentColor");
-    // No badge class sets a ring of another color.
-    const badgeRules = rules.filter((r) => r.selectors.some((s) => /\.badge(-[a-z-]+)?$/.test(s)));
+    // The classes that a className in the sources puts next to "badge", such as "sighting-hint".
+    const classNames = sources(import.meta.dirname)
+      .filter((file) => file.endsWith(".tsx") && !file.endsWith(".test.tsx"))
+      .flatMap((file) => [...readFileSync(file, "utf8").matchAll(/className=\{?[`"]([^`"]*)/g)].map((m) => m[1]!.split(/\s+/)))
+      .filter((tokens) => tokens.includes("badge"))
+      .flatMap((tokens) => tokens.filter((t) => /^[a-z][a-z0-9-]*$/.test(t)));
+    expect(classNames).toContain("sighting-hint");
+    const isBadge = (name: string) => name === "badge" || name.startsWith("badge-") || classNames.includes(name);
+    // A rule styles the badge when the last compound of a selector has a badge class. The compound can have a
+    // tag and a state, as in "button.badge-blocked:hover".
+    const badgeRules = rules.filter((r) =>
+      r.selectors.some((s) => [...(s.split(/[\s>+~]+/).at(-1) ?? "").matchAll(/\.([a-z0-9-]+)/g)].some((m) => isBadge(m[1]!))),
+    );
+    const selectors = badgeRules.flatMap((r) => r.selectors);
+    expect(selectors).toContain(".sighting-hint");
+    expect(selectors).toContain("button.badge-blocked:hover");
+    // No badge rule sets a ring of another color, or a border that adds a second edge.
     for (const rule of badgeRules) {
+      const name = rule.selectors.join(", ");
       const ring = /box-shadow:\s*([^;]+)/.exec(rule.body)?.[1]?.trim();
-      if (ring !== undefined) expect(ring, rule.selectors.join(", ")).toBe("inset 0 0 0 1px currentColor");
-      expect(rule.body, rule.selectors.join(", ")).not.toMatch(/(^|[^-])border(-color)?:\s*[^;]*var\(--gray/);
+      if (ring !== undefined) expect(ring, name).toBe("inset 0 0 0 1px currentColor");
+      const borders = rule.body.matchAll(
+        /(?:^|[^-])(border(?:-(?:top|right|bottom|left|block|inline)(?:-start|-end)?)?(?:-color|-width|-style)?):\s*([^;]+?)\s*(?:;|$)/g,
+      );
+      for (const [, property, value] of borders) expect(value, `${name} ${property}`).toMatch(/^(0|none)$/);
     }
   });
 
