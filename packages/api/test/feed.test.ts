@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { type Client, EXTRACTION_QUESTION, type FeedEvent, FEED_PAGE_MAX, questionAskedEventId, STOPPED_BY_USER } from "@watchtower/contract";
+import { type Client, EXTRACTION_QUESTION, type FeedEvent, FEED_PAGE_MAX, STOPPED_BY_USER } from "@watchtower/contract";
 import { extractions, questions, releases, runs, watches } from "../src/db/schema.ts";
 import { agentRun, decisionInput, issueInput, questionInput, setup } from "./helpers.ts";
+
+// The ID of the event of GET /feed that asks a question that the agent did not decide.
+const questionAskedEventId = (questionId: string) => `question:${questionId}-asked`;
 
 const SHA = "a".repeat(40);
 const RUNNER = randomUUID();
