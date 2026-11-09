@@ -90,7 +90,6 @@ describe("run status icon", () => {
   });
 });
 
-// An icon with no text next to it has a name from aria-label.
 describe("icon with no text", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
