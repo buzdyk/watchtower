@@ -213,7 +213,7 @@ describe("issue page tabs", () => {
       "/watches/w3",
     ]);
     expect(rows[0]).toHaveTextContent(/^Watch started .+ Latest run running$/);
-    expect(rows[1]).toHaveTextContent(/^Watch started [^]*\d (AM|PM)$/);
+    expect(rows[1]).toHaveTextContent(/^Watch started [A-Z][a-z]{2} \d{1,2}, \d{4}$/);
     expect(rows[2]).toHaveTextContent(/^Watch started .+ Latest run done done$/);
     // The run badge and the done badge of a done watch whose latest run is done show different text.
     expect(badges(rows[2]!)).toEqual(["run done", "done"]);

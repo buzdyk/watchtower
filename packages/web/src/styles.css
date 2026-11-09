@@ -237,6 +237,35 @@ a {
   display: none;
 }
 
+/* The sign of the stream of GET /events. The word gives the state, so the dot is not the only sign. */
+.live-sign {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+  margin-right: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--gray-11);
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.live-live .live-dot {
+  background: var(--success-fg);
+}
+
+.live-reconnecting .live-dot {
+  background: var(--attention-fg);
+}
+
+.live-offline .live-dot {
+  background: var(--danger-fg);
+}
+
 .menu-button {
   display: inline-flex;
   align-items: center;
@@ -315,8 +344,20 @@ a {
     border-right: 1px solid var(--gray-6);
   }
 
-  .sidebar .brand {
+  /* The sign is under the name: the side menu is too narrow for the name and "Reconnecting" on one line. */
+  .sidebar-head {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
     padding: 0 var(--space-3);
+  }
+
+  .sidebar-head .live-sign {
+    margin: 0;
+  }
+
+  .sidebar .brand {
     font-size: var(--text-lg);
   }
 

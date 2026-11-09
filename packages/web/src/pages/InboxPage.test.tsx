@@ -8,7 +8,7 @@ import { ApiRequestError, type FeedPage } from "@watchtower/contract";
 import type { WebClient } from "../client.tsx";
 import { feedEvent, question, run, sighting, sightingHint, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
-import { formatDate } from "../time.ts";
+import { formatDate, formatRelative } from "../time.ts";
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
 const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
@@ -240,7 +240,7 @@ describe("events", () => {
 
   it("shows a loading state, then the empty state", async () => {
     const v = view(fakeClient(), "/events");
-    expect(v.getByRole("status")).toHaveTextContent("Loading");
+    expect(v.getByRole("status", { name: "" })).toHaveTextContent("Loading");
     expect(await v.findByText("Nothing happened yet.")).toBeInTheDocument();
   });
 
@@ -289,7 +289,7 @@ describe("questions", () => {
     const open = await card(v);
     expect(within(open).getByRole("link", { name: "WT-12" })).toBeInTheDocument();
     const at = "2026-10-20T10:00:00.000Z";
-    expect(within(open).getByText(formatDate(at))).toHaveAttribute("dateTime", at);
+    expect(within(open).getByText(formatRelative(at))).toHaveAttribute("dateTime", at);
     expect(within(open).getByRole("heading", { name: "Which store holds agent messages?" })).toBeInTheDocument();
     expect(within(open).getByText("The runner needs to resume sessions after a restart.")).toBeInTheDocument();
     expect(within(open).getByRole("radio", { name: "SQLite file Recommended" })).toHaveAccessibleDescription(
@@ -540,7 +540,7 @@ describe("routing", () => {
     expect(within(card).getByRole("link", { name: "WT-30" })).toHaveAttribute("href", "/issues/WT-30");
     expect(within(card).getByRole("heading", { name: "Show the new issues in the inbox" })).toBeInTheDocument();
     expect(within(card).getByText("Todo")).toBeInTheDocument();
-    expect(within(card).getByText(formatDate(sighting().createdAt))).toHaveAttribute("dateTime", sighting().createdAt);
+    expect(within(card).getByText(formatRelative(sighting().createdAt))).toHaveAttribute("dateTime", sighting().createdAt);
     const region = within(card).getByRole("region", { name: "Description of WT-30" });
     expect(within(region).getByText("List the open sightings.")).toBeInTheDocument();
     expect(within(card).getByRole("textbox", { name: "Message" })).toHaveValue("");

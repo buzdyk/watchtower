@@ -2,6 +2,7 @@ import { type MouseEvent, useRef } from "react";
 import { Outlet } from "react-router";
 import { APP_NAME, useQuestionAlerts } from "../questionAlerts.tsx";
 import { StartDraftProvider } from "../startDraft.tsx";
+import { LiveSign } from "./LiveSign.tsx";
 import { MobileMenu } from "./MobileMenu.tsx";
 import { NavLinks } from "./NavLinks.tsx";
 
@@ -34,10 +35,14 @@ export function Layout() {
       <div className="shell">
         <header className="topbar">
           <span className="brand">{APP_NAME}</span>
+          <LiveSign />
           <MobileMenu />
         </header>
         <aside className="sidebar">
-          <span className="brand">{APP_NAME}</span>
+          <div className="sidebar-head">
+            <span className="brand">{APP_NAME}</span>
+            <LiveSign />
+          </div>
           <nav aria-label="Main">
             <NavLinks />
           </nav>

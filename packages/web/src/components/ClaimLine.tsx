@@ -1,6 +1,6 @@
 import { useClient } from "../client.tsx";
-import { formatDate, formatRelative } from "../time.ts";
-import { CLOCK_MS, useNow, useLive } from "../useLive.ts";
+import { useNow, useLive } from "../useLive.ts";
+import { Time } from "./Time.tsx";
 import { topicsOf } from "../topics.ts";
 
 // The line shows while the claim of the runner is stopped, and a line shows the Claude usage limit of the last
@@ -10,7 +10,7 @@ import { topicsOf } from "../topics.ts";
 export function ClaimLine() {
   const client = useClient();
   const { data, error } = useLive(() => client.runner.get(), topicsOf("runner"));
-  const clock = useNow(CLOCK_MS);
+  const now = useNow();
   if (!data) {
     return error ? (
       <p className="checkout-state checkout-warn" role="alert">
@@ -27,9 +27,6 @@ export function ClaimLine() {
       </p>
     ) : null;
   }
-  // The timers of the clock can stop (a hidden tab, a sleep), so the time uses the later of the clock
-  // and the time now.
-  const now = Math.max(clock, Date.now());
   // The status is on the page before the refresh fails, so that a screen reader reads the change. The last
   // line has it.
   const refresh = (
@@ -38,43 +35,29 @@ export function ClaimLine() {
       <span role="status">{error && "Could not refresh."}</span>
     </>
   );
+  const paused = !!limit && Date.parse(limit.resetsAt) > now;
   return (
     <>
       {limit && (
         <p className="checkout-state checkout-warn">
-          {/* The runner can stop before the reset, and then no report clears the pause. The time is not relative,
-              so the status does not change on each tick of the clock. */}
+          {/* The runner can stop before the reset, and then no report clears the pause. The time is outside the
+              status, so the status does not change on each tick of the clock. */}
           <span role="status">
-            {Date.parse(limit.resetsAt) > now ? (
-              <>
-                The runner is paused at a Claude usage limit until{" "}
-                <time dateTime={limit.resetsAt}>{formatDate(limit.resetsAt)}</time>. Queued runs and answers wait.
-              </>
-            ) : (
-              <>
-                The Claude usage limit was due to reset{" "}
-                <time dateTime={limit.resetsAt}>{formatDate(limit.resetsAt)}</time>.
-              </>
-            )}
-          </span>
+            {paused
+              ? "The runner is paused at a Claude usage limit. Queued runs and answers wait."
+              : "The Claude usage limit was due to reset."}
+          </span>{" "}
+          {paused ? "Resets" : "Reset"} <Time at={limit.resetsAt} />.
           {!stop && refresh}
         </p>
       )}
       {stop && (
         <p className="checkout-state checkout-warn">
           <span role="status">The runner stopped claiming runs: {stop.reason}. Queued runs wait.</span> Stopped{" "}
-          <Time iso={stop.since} now={now} />. {Date.parse(stop.retryAt) > now ? "Next try" : "Next try was due"}{" "}
-          <Time iso={stop.retryAt} now={now} />.{refresh}
+          <Time at={stop.since} />. {Date.parse(stop.retryAt) > now ? "Next try" : "Next try was due"}{" "}
+          <Time at={stop.retryAt} />.{refresh}
         </p>
       )}
     </>
-  );
-}
-
-function Time({ iso, now }: { iso: string; now: number }) {
-  return (
-    <time dateTime={iso} title={formatDate(iso)}>
-      {formatRelative(iso, now)}
-    </time>
   );
 }

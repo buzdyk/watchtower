@@ -40,3 +40,7 @@ export type ChangeTopic = (typeof CHANGE_TOPICS)[number];
 export type ChangeEvent = { topic: ChangeTopic };
 
 export const isChangeTopic = (value: string): value is ChangeTopic => (CHANGE_TOPICS as readonly string[]).includes(value);
+
+// The interval of the ping event of GET /events. The ping keeps an idle stream open through a proxy. A client
+// that gets no event for two intervals knows that the stream is dead: an EventSource does not see a comment.
+export const EVENT_PING_MS = 15_000;

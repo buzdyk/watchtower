@@ -18,10 +18,11 @@ import { PageBody } from "../components/PageBody.tsx";
 import { PrLink } from "../components/PrLink.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { formatDate, formatDuration } from "../time.ts";
-import { type Live, useLive } from "../useLive.ts";
+import { Time } from "../components/Time.tsx";
+import { type Live, useLive, useNow } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { OPS_ACTIONS } from "./OpsPage.tsx";
-import { HeldBy, RunHeartbeat, stackIsOld, useStackNow, WaitsForCheck } from "./RunCard.tsx";
+import { HeldBy, RunHeartbeat, stackIsOld, WaitsForCheck } from "./RunCard.tsx";
 import { isChatWatch } from "./StartWatchForm.tsx";
 
 
@@ -317,7 +318,7 @@ function StacksStillUp({ state }: { state: Live<Run[]> }) {
 }
 
 function StackUpCard({ run }: { run: Run }) {
-  const now = useStackNow();
+  const now = useNow();
   const stack = run.stack;
   if (!stack) return null;
   const at = stack.reportedAt;
@@ -328,13 +329,13 @@ function StackUpCard({ run }: { run: Run }) {
       <span>{run.kind ?? "from status"}</span>
       {stackIsOld(stack, now) ? (
         <span>
-          Stack unknown since <time dateTime={at}>{formatDate(at)}</time>
+          Stack unknown, last report <Time at={at} />
         </span>
       ) : (
         <>
           <span>Running: {running.join(", ")}</span>
           <span>
-            Reported <time dateTime={at}>{formatDate(at)}</time>
+            Reported <Time at={at} />
           </span>
         </>
       )}
@@ -438,7 +439,7 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
         {run && <RunHeartbeat run={run} />}
         <span>
           <span className="visually-hidden">Started </span>
-          <time dateTime={watch.createdAt}>{formatDate(watch.createdAt)}</time>
+          <Time at={watch.createdAt} />
         </span>
         {watch.prUrl && <PrLink url={watch.prUrl} />}
         {watch.prUrl && watch.prMergedAt && <PrMergedBadge />}
@@ -529,7 +530,7 @@ function DoneLine({ watch, facts, kind }: { watch: DoneWatch; facts: TitleFacts;
 function DoneAt({ at }: { at: string }) {
   return (
     <span>
-      Done <time dateTime={at}>{formatDate(at)}</time>
+      Done <Time at={at} />
     </span>
   );
 }

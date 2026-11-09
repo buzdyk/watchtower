@@ -7,15 +7,17 @@ import { agentRun, setup, TOKEN } from "./helpers.ts";
 
 type Frame = { event: string; data: string } | { comment: string };
 
-// An open GET /events stream. next(n) reads the next n frames: an event or a comment.
+// An open GET /events stream. next(n) reads the next n frames: an event or a comment. Without pings, it skips
+// the ping events.
 async function connect(app: Awaited<ReturnType<typeof setup>>["app"], token: string | null = TOKEN) {
   const res = await app.request("/events", { headers: token === null ? {} : { authorization: `Bearer ${token}` } });
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
   streams.push(reader);
   let buffer = "";
   const frames: Frame[] = [];
+  const shown = (f: Frame, pings: boolean) => pings || !("event" in f) || f.event !== "ping";
   async function next(n = 1, { pings = false } = {}): Promise<Frame[]> {
-    const wanted = () => frames.filter((f) => pings || !("comment" in f)).length >= n;
+    const wanted = () => frames.filter((f) => shown(f, pings)).length >= n;
     while (!wanted()) {
       const { value, done } = await reader.read();
       if (done) throw new Error("the stream ended");
@@ -37,9 +39,9 @@ async function connect(app: Awaited<ReturnType<typeof setup>>["app"], token: str
       }
     }
     const taken: Frame[] = [];
-    while (taken.filter((f) => pings || !("comment" in f)).length < n) {
+    while (taken.length < n) {
       const frame = frames.shift()!;
-      if (pings || !("comment" in frame)) taken.push(frame);
+      if (shown(frame, pings)) taken.push(frame);
     }
     return taken;
   }
@@ -52,6 +54,7 @@ afterEach(async () => {
 });
 
 const ready = { event: "ready", data: "{}" };
+const ping = { event: "ping", data: "{}" };
 const change = (topic: string) => ({ event: "change", data: JSON.stringify({ topic }) });
 
 const at = "2026-01-01T00:00:00.000Z";
@@ -208,13 +211,14 @@ describe("GET /events", () => {
     expect(await again.next(2)).toEqual([ready, change("issue_sync")]);
   });
 
-  it("sends a ping comment when no change comes", async () => {
+  // An EventSource does not see a comment, so the ping is an event with data: the web knows a dead stream by it.
+  it("sends a ping event when no change comes", async () => {
     const { app } = await setup({ eventPingMs: 20 });
     const stream = await connect(app);
-    expect(await stream.next(3, { pings: true })).toEqual([ready, { comment: "ping" }, { comment: "ping" }]);
+    expect(await stream.next(3, { pings: true })).toEqual([ready, ping, ping]);
   });
 
-  it("sends ping comments every 15 s by default", async () => {
+  it("sends ping events every 15 s by default", async () => {
     const { app, db } = await setup();
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
@@ -225,7 +229,7 @@ describe("GET /events", () => {
       await mark(db);
       expect(await stream.next(1, { pings: true })).toEqual([change("issue_sync")]);
       vi.advanceTimersByTime(1);
-      expect(await stream.next(1, { pings: true })).toEqual([{ comment: "ping" }]);
+      expect(await stream.next(1, { pings: true })).toEqual([ping]);
     } finally {
       vi.useRealTimers();
     }
