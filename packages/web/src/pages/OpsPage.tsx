@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { Link } from "react-router";
 import type { OpsAction, OpsState, Release, Run } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
-import { CopySha } from "../components/CopyButton.tsx";
+import { CopyButton } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { topicsOf } from "../topics.ts";
 import { formatDate, formatRelative } from "../time.ts";
@@ -188,21 +188,25 @@ function ReleaseRow({ release }: { release: Release }) {
   const id = useId();
   return (
     <article className="card" aria-labelledby={`${id}-title`}>
-      <p id={`${id}-title`} className="card-meta">
-        <span className={`badge badge-${release.status}`}>{release.status}</span>
-        {release.sha ? (
-          <CopySha sha={release.sha} />
-        ) : (
-          <span>{release.status === "running" ? "No SHA yet" : "No SHA"}</span>
-        )}
-        <span>
-          Started <time dateTime={release.startedAt}>{formatDate(release.startedAt)}</time>
-        </span>
-        {release.finishedAt && (
+      {/* The copy button is outside the title, so the name of the card does not hold its label or its status. */}
+      <p className="card-meta">
+        <span id={`${id}-title`} className="release-title">
+          <span className={`badge badge-${release.status}`}>{release.status}</span>
+          {release.sha ? (
+            <code title={release.sha}>{release.sha.slice(0, 7)}</code>
+          ) : (
+            <span>{release.status === "running" ? "No SHA yet" : "No SHA"}</span>
+          )}
           <span>
-            Ended <time dateTime={release.finishedAt}>{formatDate(release.finishedAt)}</time>
+            Started <time dateTime={release.startedAt}>{formatDate(release.startedAt)}</time>
           </span>
-        )}
+          {release.finishedAt && (
+            <span>
+              Ended <time dateTime={release.finishedAt}>{formatDate(release.finishedAt)}</time>
+            </span>
+          )}
+        </span>
+        {release.sha && <CopyButton text={release.sha} label="Copy SHA" quiet />}
       </p>
       {release.status === "done" && <ReleasePublish release={release} />}
       {release.failedStep && <p className="run-error">Failed step: {release.failedStep}</p>}

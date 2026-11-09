@@ -499,6 +499,22 @@ describe("ops page", () => {
     expect(writeText).toHaveBeenCalledWith(SHA);
   });
 
+  // The card has the name of its title line. The copy button and its status are outside the title, so a copy does not
+  // change the name of the card.
+  it("keeps the copy button and its status out of the name of a release card", async ({ signal }) => {
+    const user = setupUser(signal);
+    mockClipboard();
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({})] }), "/ops");
+    const row = within(await releaseList(v)).getByRole("article");
+    const title = document.getElementById(row.getAttribute("aria-labelledby")!)!;
+    expect(title).toHaveTextContent(SHA.slice(0, 7));
+    expect(within(title).queryByRole("button")).not.toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Copy SHA" }));
+    expect(within(row).getByRole("status")).toHaveTextContent("Copied");
+    expect(row).toHaveAccessibleName(/^done.*a1b2c3d.*Started/);
+    expect(row).not.toHaveAccessibleName(/Cop(y|ied)/);
+  });
+
   it("says that there is no release yet", async () => {
     const v = view(fakeClient({ ops: async () => ops() }), "/ops");
     expect(await within(page(v)).findByText("No release yet.")).toBeInTheDocument();

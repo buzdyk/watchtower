@@ -2163,6 +2163,18 @@ button.secondary:disabled {
   margin: calc(-1 * var(--space-1)) 0;
 }
 
+/* The title of a release card: the items of its line, with the copy button after them. */
+.release-title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: inherit;
+  align-items: center;
+}
+
+.release-title + button.copy-button {
+  margin: calc(-1 * var(--space-1)) 0;
+}
+
 .badge-draft {
   color: var(--accent);
   background: var(--accent-soft);
