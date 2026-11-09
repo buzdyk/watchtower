@@ -49,9 +49,10 @@ describe("IssueHeader underTitle", () => {
     const heading = await screen.findByRole("heading", { level: 1, name: /Store the agent messages$/ });
     const status = await screen.findByText((_, el) => el?.tagName === "P" && /^Linear status /.test(el.textContent ?? ""));
     const under = screen.getByText("Under the title");
-    // With titleLine, the heading is the first element of the title line.
-    const line = titleLine ? heading.parentElement! : heading;
-    if (titleLine) expect(line.firstElementChild).toBe(heading);
+    // The heading is the first element of the title line, which also holds the copy button.
+    const line = heading.parentElement!;
+    expect(line).toHaveClass("title-line");
+    expect(line.firstElementChild).toBe(heading);
     expect(line.nextElementSibling).toBe(under);
     expect(under.nextElementSibling).toBe(status);
     expect(under.compareDocumentPosition(screen.getByText("The children")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

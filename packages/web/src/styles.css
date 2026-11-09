@@ -1159,10 +1159,17 @@ button.box-toggle:focus-visible {
   color: var(--text);
 }
 
-button.copy-button {
+/* The button and its status. The wrapper takes the margins, so at the end of a flex row it goes to the right. */
+.copy-wrap {
+  position: relative;
+  display: inline-flex;
   flex-shrink: 0;
-  padding: var(--space-1);
+  align-items: center;
   margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) auto;
+}
+
+button.copy-button {
+  padding: var(--space-1);
   color: var(--muted);
   cursor: pointer;
   background: none;
@@ -1173,6 +1180,89 @@ button.copy-button {
 button.copy-button:hover,
 button.copy-button:focus-visible {
   color: var(--text);
+}
+
+/* A value with its copy button, inside a line of text. The button sits next to the value, not at the end of the line. */
+.copy-value {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.copy-value .copy-wrap {
+  margin: calc(-1 * var(--space-1)) 0;
+}
+
+/* A long branch name breaks, so it does not widen the card. */
+.copy-value code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* In a title line, the button sits after the heading. In a line of text, after the status. */
+.title-line .copy-wrap {
+  margin: 0;
+}
+
+.checkout-state .copy-wrap {
+  margin: 0 0 0 var(--space-1);
+  vertical-align: middle;
+}
+
+.checkout-state button.copy-button {
+  padding: 0;
+}
+
+/* In the checkout line, the button follows the text and can start a line at the left edge. */
+.checkout-state .copy-status {
+  right: auto;
+  left: 0;
+}
+
+/* A quiet button shows only on hover and on focus of its row. Opacity keeps it a tab stop. A screen with no hover
+   shows it always. */
+button.copy-quiet {
+  opacity: 0;
+}
+
+:is(.card-meta, .copy-row, .title-line):is(:hover, :focus-within) button.copy-quiet {
+  opacity: 1;
+}
+
+/* After a click, a quiet button shows until the status goes. */
+button.copy-quiet.copy-copied,
+button.copy-quiet.copy-failed {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  button.copy-quiet {
+    opacity: 1;
+  }
+}
+
+/* The status after a click: Copied, or Could not copy. It shows below the button, over the content, so it does not
+   move the row. It aligns with the right edge of the button, so it stays on the screen at the end of a row. It is under
+   the top bar. */
+.copy-status {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 1;
+  padding: 2px var(--space-1);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.copy-status-failed,
+button.copy-button.copy-failed {
+  color: var(--danger);
 }
 
 /* The Actions tab: the PR control, the link form and the run row, one under the other. */
@@ -2212,6 +2302,31 @@ button.secondary:disabled {
 
 .replies-title {
   margin: 0 0 var(--space-2);
+}
+
+.replies-heading {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: inherit;
+  align-items: center;
+  margin: 0;
+  font-size: 1em;
+}
+
+.replies-title .copy-wrap {
+  margin: calc(-1 * var(--space-1)) 0;
+}
+
+/* The title of a release card: the items of its line, with the copy button after them. */
+.release-title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: inherit;
+  align-items: center;
+}
+
+.release-title + .copy-wrap {
+  margin: calc(-1 * var(--space-1)) 0;
 }
 
 .badge-draft {

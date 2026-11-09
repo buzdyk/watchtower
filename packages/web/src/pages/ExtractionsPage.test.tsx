@@ -5,6 +5,7 @@ import { extraction, extractionHint, run, watch } from "../test/fixtures.ts";
 import { percentText } from "./Extractions.tsx";
 import { formatDate } from "../time.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
+import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 
 const page = (v: View) => v.getByRole("region", { name: "Extractions" });
 
@@ -67,6 +68,10 @@ describe("extractions page", () => {
     expect(within(cards[0]!).getByRole("link", { name: "WT-40" })).toHaveAttribute("href", "/issues/WT-40");
     expect(within(cards[0]!).getByRole("link", { name: "Open the watch of WT-40" })).toHaveAttribute("href", "/watches/w9");
     expect(within(cards[1]!).getByText("0123456")).toHaveAttribute("title", sha);
+    const writeText = mockClipboard();
+    expectQuietButtonsInRows(cards[1]!);
+    await user.click(within(cards[1]!).getByRole("button", { name: "Copy SHA" }));
+    expect(writeText).toHaveBeenCalledWith(sha);
     expect(within(page(v)).queryByRole("heading", { name: "Unfiled" })).toBeNull();
   });
 
