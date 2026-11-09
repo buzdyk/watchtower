@@ -232,9 +232,24 @@ describe("the primary checkout", () => {
     expect(writeText).toHaveBeenCalledWith("abc1234def5678");
   });
 
-  it("shows no copy button when the checkout is behind, or the report is old", async () => {
-    renderApp(fakeClient({ checkout: async () => ({ report: report({ status: "skipped", behind: 2, reason: "dirty" }) }) }));
-    expect(within(await line()).queryByRole("button", { name: "Copy SHA" })).not.toBeInTheDocument();
+  it.each([
+    ["the checkout is behind", { status: "skipped", behind: 2, reason: "dirty" }, "Checkout behind origin/main by 2 commits"],
+    ["the report is old", { reportedAt: ago(6 * 60_000) }, "No report from the runner."],
+  ] as const)("shows no copy button when %s", async (_, over, text) => {
+    renderApp(fakeClient({ checkout: async () => ({ report: report(over) }) }));
+    const p = await line();
+    expect(p).toHaveTextContent(text);
+    expect(within(p).queryByRole("button", { name: "Copy SHA" })).not.toBeInTheDocument();
+  });
+
+  // A skip with no count shows the commit, so the line has a copy button.
+  it("copies the commit of a skip with no count", async () => {
+    const writeText = mockClipboard();
+    renderApp(fakeClient({ checkout: async () => ({ report: report({ status: "skipped", behind: null, reason: "the fetch failed" }) }) }));
+    const p = await line();
+    expect(p).toHaveTextContent("Checkout at abc1234, count behind origin/main unknown");
+    await act(async () => within(p).getByRole("button", { name: "Copy SHA" }).click());
+    expect(writeText).toHaveBeenCalledWith("abc1234def5678");
   });
 
   it("shows an update as current, at the commit it moved to", async () => {
