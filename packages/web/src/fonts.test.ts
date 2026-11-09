@@ -16,6 +16,23 @@ const rule = (selector: string) => {
   return found.join("");
 };
 
+// The block for touch devices. It is the one place that can size a field with max() and 1rem.
+const coarse = /@media \(pointer: coarse\) \{\n([\s\S]*?)\n\}\n/.exec(css);
+const outsideCoarse = coarse ? css.replace(coarse[0], "") : css;
+
+// The items of a selector list, split on the commas outside parentheses.
+const items = (selector: string) => {
+  const out = [""];
+  let depth = 0;
+  for (const c of selector) {
+    if (c === "(") depth++;
+    if (c === ")") depth--;
+    if (c === "," && depth === 0) out.push("");
+    else out[out.length - 1] += c;
+  }
+  return out.map((s) => s.trim()).filter(Boolean);
+};
+
 const token = (name: string) => new RegExp(`--${name}:\\s*([^;]+);`).exec(rule(":root"))?.[1];
 
 describe("fonts", () => {
@@ -72,13 +89,13 @@ describe("fonts", () => {
   });
 
   it("sizes all text in rem through the tokens, so it scales with the font size of the browser", () => {
-    const sizes = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].flatMap(([, selector, body]) =>
+    const sizes = [...outsideCoarse.matchAll(/([^{}]+)\{([^}]*)\}/g)].flatMap(([, selector, body]) =>
       [...body!.matchAll(/font-size:\s*([^;]+);/g)].map((m) => ({ selector: selector!.trim(), size: m[1]! })),
     );
     const off = sizes.filter(({ size }) => !/^var\(--text-(xs|sm|md|lg|xl)\)$/.test(size) && !/^[\d.]+em$/.test(size));
     expect(off).toEqual([]);
     // The font shorthand also sets a size: it must not give one in px or rem.
-    const shorthands = [...css.matchAll(/(?<![\w-])font:\s*([^;]+);/g)].map((m) => m[1]!);
+    const shorthands = [...outsideCoarse.matchAll(/(?<![\w-])font:\s*([^;]+);/g)].map((m) => m[1]!);
     expect(shorthands.length).toBeGreaterThan(0);
     expect(shorthands.filter((value) => /(^|[\s/])[\d.]+(px|rem)\b/.test(value))).toEqual([]);
   });
@@ -108,5 +125,30 @@ describe("fonts", () => {
 
   it("gives buttons and fields the font of the page", () => {
     expect(rule("button, input, select, textarea")).toMatch(/font:\s*inherit;/);
+  });
+
+  it("gives each text field at least 1rem on a touch device, so iOS does not zoom the page on focus", () => {
+    expect(coarse, "@media (pointer: coarse)").not.toBeNull();
+    const rules = [...coarse![1]!.matchAll(/([^{}]+)\{([^}]*)\}/g)].map(([, selector, body]) => ({
+      selectors: items(selector!),
+      body: body!,
+    }));
+    expect(rules).toHaveLength(1);
+    const [{ selectors, body }] = rules as [(typeof rules)[number]];
+    expect([...body.matchAll(/font-size:\s*([^;]+);/g)].map((m) => m[1])).toEqual(["max(var(--text-md), 1rem)"]);
+    expect(selectors).toEqual(
+      expect.arrayContaining(['input:not([type="checkbox"], [type="radio"])', "select", "textarea"]),
+    );
+    // Each rule outside the block that sets the font of a field must be in the block, with the same selector, so
+    // that the block wins over it.
+    const fields = [...outsideCoarse.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^}]*)\}/g)]
+      .filter(([, , ruleBody]) => /(?<![\w-])font(-size)?:/.test(ruleBody!))
+      .flatMap(([, selector]) => items(selector!))
+      .filter((item) => /(^|[\s>])(input|select|textarea)$|\.sighting-message$/.test(item));
+    expect(fields).toEqual(expect.arrayContaining([".field textarea", ".sighting-decide > .sighting-message"]));
+    const missing = fields.filter(
+      (item) => !selectors.includes(item === "input" ? 'input:not([type="checkbox"], [type="radio"])' : item),
+    );
+    expect(missing).toEqual([]);
   });
 });

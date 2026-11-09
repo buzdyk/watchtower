@@ -2163,3 +2163,18 @@ button.secondary:disabled {
 .stack-up.card-meta {
   margin: 0;
 }
+
+/* iOS Safari zooms the page when a field with text under 16 px gets the focus. On a touch device, fields are at
+   least 1rem. The class rules are here again, because their selectors win over the bare element selectors. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"]),
+  select,
+  textarea,
+  .field input,
+  .field select,
+  .field textarea,
+  .free-text textarea,
+  .sighting-decide > .sighting-message {
+    font-size: max(var(--text-md), 1rem);
+  }
+}
