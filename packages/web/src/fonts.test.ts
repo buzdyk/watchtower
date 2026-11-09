@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // Vitest gives an empty string for a CSS import, so the tests read the files. jsdom has no layout and loads no
-// font, so the screenshots of the proof show the fonts on the live app.
+// font, so the tests check the rules and the imports, not the text on the page.
 const css = readFileSync(resolve(import.meta.dirname, "styles.css"), "utf8");
 const main = readFileSync(resolve(import.meta.dirname, "main.tsx"), "utf8");
 
