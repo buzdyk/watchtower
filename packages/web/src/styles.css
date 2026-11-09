@@ -713,6 +713,11 @@ a {
   color: var(--text);
 }
 
+/* An event with no links line ends with its summary: no space below it. */
+.event > .summary:last-child {
+  margin-bottom: 0;
+}
+
 .run-time {
   margin: 0;
   font-size: var(--text-xs);
