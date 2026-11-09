@@ -391,30 +391,34 @@ describe("live sign", () => {
     );
 
   it("shows the state of the stream as a word in a status, with the time of the last ready or change on hover", async () => {
-    vi.useFakeTimers({ now: new Date("2026-11-09T09:00:00"), shouldAdvanceTime: true });
+    vi.useFakeTimers({ now: new Date("2026-11-09T09:00:00") });
     const v = view(fakeClient());
-    for (const sign of signs(v)) {
-      expect(sign).toHaveTextContent(/^Reconnecting$/);
-      expect(sign.parentElement).toHaveClass("live-reconnecting");
-      expect(sign.parentElement).toHaveAttribute("title", "Since 9:00:00 AM");
-    }
+    const expectSign = (word: string, state: string, title: string) => {
+      for (const sign of signs(v)) {
+        expect(sign).toHaveTextContent(new RegExp(`^${word}$`));
+        expect(sign.parentElement).toHaveClass(`live-${state}`);
+        expect(sign.parentElement).toHaveAttribute("title", title);
+        expect(sign.previousElementSibling).toHaveAttribute("aria-hidden", "true");
+      }
+    };
+    expectSign("Reconnecting", "reconnecting", "Since 9:00:00 AM");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000);
       changes.ready();
     });
-    for (const sign of signs(v)) {
-      expect(sign).toHaveTextContent(/^Live$/);
-      expect(sign.parentElement).toHaveClass("live-live");
-      expect(sign.parentElement).toHaveAttribute("title", expect.stringMatching(/^Last update at 9:00:0\d AM$/));
-      expect(sign.previousElementSibling).toHaveAttribute("aria-hidden", "true");
-    }
-    await act(async () => changes.lost());
-    expect(signs(v).map((s) => s.textContent)).toEqual(["Reconnecting", "Reconnecting"]);
+    expectSign("Live", "live", "Last update at 9:00:05 AM");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+      changes.change("runs");
+    });
+    expectSign("Live", "live", "Last update at 9:00:15 AM");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+      changes.lost();
+    });
+    expectSign("Reconnecting", "reconnecting", "Since 9:00:20 AM");
     await act(async () => vi.advanceTimersByTimeAsync(30_000));
-    for (const sign of signs(v)) {
-      expect(sign).toHaveTextContent(/^Offline$/);
-      expect(sign.parentElement).toHaveClass("live-offline");
-    }
+    expectSign("Offline", "offline", "Since 9:00:20 AM");
   });
 });
 
