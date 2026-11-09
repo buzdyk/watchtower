@@ -1585,7 +1585,7 @@ describe("watch extractions", () => {
       expect(within(card).getByRole("button", { name: "Back to unfiled" })).toBeEnabled();
     });
 
-    it("shows a fixed extraction with its badge, the short sha and no action", async ({ signal }) => {
+    it("shows a fixed extraction with its badge, the short sha with its copy button, and no action", async ({ signal }) => {
       const user = setupUser(signal);
       const { v } = fixable(async () => [extraction({ status: "fixed", sha })]);
       await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
@@ -1594,7 +1594,12 @@ describe("watch extractions", () => {
       await v.findByRole("log", { name: "Messages", hidden: true });
       expect(within(card).getByText("fixed")).toHaveClass("badge-fixed");
       expect(within(card).getByText("0123456")).toHaveAttribute("title", sha);
-      expect(buttons(card)).toEqual([]);
+      // The only button copies the full sha.
+      expect(within(card).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Copy SHA"]);
+      const writeText = mockClipboard();
+      expectQuietButtonsInRows(card);
+      await user.click(within(card).getByRole("button", { name: "Copy SHA" }));
+      expect(writeText).toHaveBeenCalledWith(sha);
     });
   });
 
@@ -4841,7 +4846,7 @@ describe("the merge verdict on the watch page", () => {
     expect(within(section).getByText("hold")).toBeInTheDocument();
     expect(section).toHaveTextContent(`Merge verdict hold at ccccccc, since ${formatDate(at)}`);
     // The decision line is a live region: the verdict changes over the change stream.
-    expect(within(section).getByRole("status")).toHaveTextContent(`Merge verdict hold at ccccccc, since ${formatDate(at)}`);
+    expect(within(section).getAllByRole("status")[0]).toHaveTextContent(`Merge verdict hold at ccccccc, since ${formatDate(at)}`);
     expect(section).toHaveTextContent("The runner does not merge the PR. A person merges it, or a change to the PR removes the reasons.");
     expect(within(section).getAllByRole("listitem").map((li) => li.textContent)).toEqual(reasons);
     await openRuns(user, v);
@@ -4857,8 +4862,27 @@ describe("the merge verdict on the watch page", () => {
     expect(within(section).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["checks pending: test"]);
     current = { ...current, mergeVerdict: verdictOf("merge", []) };
     await act(async () => changes.ready());
-    await waitFor(() => expect(within(v.getByRole("region", { name: "Merge verdict" })).getByRole("status")).toHaveTextContent("Merge verdict merge at ccccccc"));
+    await waitFor(() => expect(within(v.getByRole("region", { name: "Merge verdict" })).getAllByRole("status")[0]).toHaveTextContent("Merge verdict merge at ccccccc"));
     expect(within(v.getByRole("region", { name: "Merge verdict" })).queryByRole("list")).not.toBeInTheDocument();
+  });
+
+  // The copy button is outside the live region, so a copy does not change the text of the verdict.
+  it("copies the full head SHA of the verdict", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeText = mockClipboard();
+    const v = view(
+      fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done" })), prUrl: pr, mergeVerdict: verdictOf("hold", reasons) }) }),
+      "/watches/w1",
+    );
+    const section = await v.findByRole("region", { name: "Merge verdict" });
+    expect(within(section).getByText("ccccccc")).toHaveAttribute("title", "c".repeat(40));
+    expectQuietButtonsInRows(section);
+    await user.click(within(section).getByRole("button", { name: "Copy SHA" }));
+    expect(writeText).toHaveBeenCalledWith("c".repeat(40));
+    const [verdict, copied] = within(section).getAllByRole("status");
+    expect(copied).toHaveTextContent("Copied");
+    expect(verdict).toHaveTextContent(`Merge verdict hold at ccccccc, since ${formatDate(at)}`);
+    expect(verdict).not.toHaveTextContent("Copied");
   });
 
   it("says that the check waits for the end of an active run", async () => {

@@ -286,13 +286,14 @@ function CopyCommand({ command }: { command: string }) {
 export function WaitsForCheck({ run }: { run: Run }) {
   if (!run.waitsForCheck) return null;
   return (
-    <p className="run-held">
+    <p className="run-held copy-row">
       <WaitsForCheckText wait={run.waitsForCheck} />
     </p>
   );
 }
 
-// The release shows as its short SHA, as on the ops page, or as its id before the release has a SHA.
+// The release shows as its short SHA with a copy button, as on the ops page, or as its id before the release has a SHA.
+// The line around it is a .copy-row, so the button shows on hover and on focus of the line.
 function WaitsForCheckText({ wait }: { wait: NonNullable<Run["waitsForCheck"]> }) {
   const { release } = wait;
   return (
@@ -300,7 +301,7 @@ function WaitsForCheckText({ wait }: { wait: NonNullable<Run["waitsForCheck"]> }
       Waiting for the check run of{" "}
       {release ? (
         <>
-          release <code title={release.sha ?? release.id}>{release.sha ? release.sha.slice(0, 7) : release.id}</code>
+          release {release.sha ? <CopySha sha={release.sha} /> : <code title={release.id}>{release.id}</code>}
         </>
       ) : (
         "another release"
@@ -407,7 +408,7 @@ export function AgentWorking({ run }: { run: Run | undefined }) {
           </span>
         )}
       </p>
-      <p className="message-text">
+      <p className={run.status === "queued" && run.waitsForCheck ? "message-text copy-row" : "message-text"}>
         {run.status === "queued" && run.waitsForCheck ? (
           <>
             Queued. <WaitsForCheckText wait={run.waitsForCheck} />

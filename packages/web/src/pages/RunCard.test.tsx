@@ -57,6 +57,16 @@ describe("run card", () => {
     expect(within(queued).getByRole("link", { name: "Open the watch of the check run" })).toHaveAttribute("href", "/watches/w0");
   });
 
+  it("copies the full SHA of the release that a queued check run waits for", async () => {
+    const writeText = mockClipboard();
+    const release = { id: "rel1", sha: "1a2b3c4".padEnd(40, "0") };
+    const queued = card(run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release } }));
+    const held = queued.querySelector(".run-held")!;
+    expectQuietButtonsInRows(held);
+    await act(async () => fireEvent.click(within(queued).getByRole("button", { name: "Copy SHA" })));
+    expect(writeText).toHaveBeenCalledWith(release.sha);
+  });
+
   it("shows the release id when the release has no SHA, and another release when the check run has no release", () => {
     const noSha = card(run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release: { id: "rel1", sha: null } } }));
     expect(noSha).toHaveTextContent("Waiting for the check run of release rel1. Open the watch of the check run.");
@@ -499,6 +509,7 @@ describe("agent status card", () => {
       </MemoryRouter>,
     );
     expect(card()).toHaveTextContent(/Queued\. Waiting for the check run of release 1a2b3c4\. Open the watch of the check run\.$/);
+    expectQuietButtonsInRows(card());
     expect(within(card()).getByRole("link", { name: "Open the watch of the check run" })).toHaveAttribute("href", "/watches/w0");
   });
 
