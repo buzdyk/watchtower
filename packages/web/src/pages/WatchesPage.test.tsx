@@ -1078,18 +1078,19 @@ describe("done list", () => {
     expect(v.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("loads again on a change of the watches or the issues, and not on a message", async () => {
+  // A release gets its tag after its watch is done, and the message count of a row reads the messages.
+  it("loads again on a change of the watches, the issues, the releases or the messages, and not on a stack", async () => {
     const client = fakeClient({ done: async () => [issueRow()] });
     const v = view(client, "/watches/done");
     await v.findByRole("article");
     expect(client.done.list).toHaveBeenCalledTimes(1);
 
-    await act(async () => changes.change("messages"));
+    await act(async () => changes.change("run_stacks"));
     expect(client.done.list).toHaveBeenCalledTimes(1);
-    await act(async () => changes.change("watches"));
-    expect(client.done.list).toHaveBeenCalledTimes(2);
-    await act(async () => changes.change("issues"));
-    expect(client.done.list).toHaveBeenCalledTimes(3);
+    for (const [n, topic] of (["watches", "issues", "releases", "messages"] as const).entries()) {
+      await act(async () => changes.change(topic));
+      expect(client.done.list).toHaveBeenCalledTimes(n + 2);
+    }
   });
 
   describe("stacks still up", () => {

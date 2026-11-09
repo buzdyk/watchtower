@@ -103,6 +103,14 @@ describe("done", () => {
     const { run } = await client.ops.start({ action: "release" });
     await client.runs.claim({ kind: "ops" });
     const release = await client.releases.finish(run.id, { status: "done", sha: "a".repeat(40), failedStep: null, prs: [] });
+    await client.runs.update(run.id, { status: "done" });
+    const byIdOf = async () =>
+      new Map((await client.done.list()).flatMap((r) => (r.kind === "watch" ? [[r.watch.id, r.watch] as const] : [])));
+
+    // The publish check of the runner gives the tag after the watch is done.
+    const before = await byIdOf();
+    expect(before.get(restart.watchId)).toMatchObject({ firstRunKind: "ops", ops: { action: "runner", status: "failed", tag: null } });
+    expect(before.get(run.watchId)).toMatchObject({ firstRunKind: "ops", ops: { action: "release", status: "done", tag: null } });
     await client.releases.publish(release.id, {
       tag: "release-1",
       githubUrl: "https://github.com/buzdyk/watchtower/releases/tag/release-1",
@@ -110,12 +118,7 @@ describe("done", () => {
       done: true,
       error: null,
     });
-    await client.runs.update(run.id, { status: "done" });
-
-    const rows = await client.done.list();
-    const byId = new Map(rows.flatMap((r) => (r.kind === "watch" ? [[r.watch.id, r.watch] as const] : [])));
-    expect(byId.get(restart.watchId)).toMatchObject({ firstRunKind: "ops", ops: { action: "runner", status: "failed", tag: null } });
-    expect(byId.get(run.watchId)).toMatchObject({ firstRunKind: "ops", ops: { action: "release", status: "done", tag: "release-1" } });
+    expect((await byIdOf()).get(run.watchId)).toMatchObject({ ops: { action: "release", status: "done", tag: "release-1" } });
   });
 
   it("gives an issue row only the fields that the list shows", async () => {
