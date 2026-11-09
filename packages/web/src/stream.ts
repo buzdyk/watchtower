@@ -1,4 +1,6 @@
-import { type ChangeEvent, type ChangeTopic, EVENT_PING_MS } from "@watchtower/contract";
+import type { ChangeEvent, ChangeTopic } from "@watchtower/contract";
+// The file of the events only: the shared worker does not load the schemas of the contract.
+import { EVENT_PING_MS } from "@watchtower/contract/events";
 
 // The stream of the store changes, through the proxy of the web app. The proxy adds the token: EventSource
 // cannot send a header.
