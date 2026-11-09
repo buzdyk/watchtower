@@ -38,22 +38,36 @@ describe("fonts", () => {
     expect(token("leading-prose")).toBe("1.5");
   });
 
-  it("imports the two Fontsource packages once in main.tsx, before the styles", () => {
+  it("imports the upright and the italic faces of the two Fontsource packages once in main.tsx, before the styles", () => {
     const imports = [...main.matchAll(/^import "([^"]+)";/gm)].map((m) => m[1]);
-    expect(imports).toEqual(["@fontsource-variable/inter", "@fontsource-variable/jetbrains-mono", "./styles.css"]);
+    expect(imports).toEqual([
+      "@fontsource-variable/inter",
+      "@fontsource-variable/inter/wght-italic.css",
+      "@fontsource-variable/jetbrains-mono",
+      "@fontsource-variable/jetbrains-mono/wght-italic.css",
+      "./styles.css",
+    ]);
   });
 
-  it.each(["@fontsource-variable/inter", "@fontsource-variable/jetbrains-mono"])(
-    "loads the woff2 files of %s from the package, not from a third party",
-    (pkg) => {
-      const require = createRequire(import.meta.url);
-      const dir = dirname(require.resolve(`${pkg}/package.json`));
-      const fontCss = readFileSync(resolve(dir, "index.css"), "utf8");
-      const urls = [...fontCss.matchAll(/url\(([^)]+)\)/g)].map((m) => m[1]);
-      expect(urls.length).toBeGreaterThan(0);
-      for (const url of urls) expect(url).toMatch(/^\.\/files\/[\w-]+\.woff2$/);
-    },
-  );
+  it.each([
+    ["@fontsource-variable/inter", "index.css", "Inter Variable", "normal"],
+    ["@fontsource-variable/inter", "wght-italic.css", "Inter Variable", "italic"],
+    ["@fontsource-variable/jetbrains-mono", "index.css", "JetBrains Mono Variable", "normal"],
+    ["@fontsource-variable/jetbrains-mono", "wght-italic.css", "JetBrains Mono Variable", "italic"],
+  ])("loads the woff2 files of %s/%s from the package, not from a third party", (pkg, file, family, style) => {
+    const require = createRequire(import.meta.url);
+    const dir = dirname(require.resolve(`${pkg}/package.json`));
+    const fontCss = readFileSync(resolve(dir, file), "utf8");
+    const faces = [...fontCss.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((m) => m[1]!);
+    expect(faces.length).toBeGreaterThan(0);
+    for (const face of faces) {
+      expect(face).toContain(`font-family: '${family}';`);
+      expect(face).toContain(`font-style: ${style};`);
+    }
+    const urls = [...fontCss.matchAll(/url\(([^)]+)\)/g)].map((m) => m[1]);
+    expect(urls.length).toBeGreaterThan(0);
+    for (const url of urls) expect(url).toMatch(/^\.\/files\/[\w-]+\.woff2$/);
+  });
 
   it("gives the body Inter at the body size, with the row leading", () => {
     const body = rule("body");

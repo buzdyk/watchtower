@@ -6,8 +6,11 @@ import { App } from "./App.tsx";
 import { ChangesProvider, pageChanges } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
 // The fonts come from npm: Vite bundles their woff2 files, so no request goes to a third party.
+// The italic faces are separate files: without them, the browser slants the upright face for <em>.
 import "@fontsource-variable/inter";
+import "@fontsource-variable/inter/wght-italic.css";
 import "@fontsource-variable/jetbrains-mono";
+import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 import "./styles.css";
 
 const client = createClient({ baseUrl: "/api" });
