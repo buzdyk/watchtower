@@ -1379,8 +1379,7 @@ export const DoneWatch = Watch.extend({
   issueTitle: z.string().nullable(),
   issueStatus: z.string().nullable(),
   prompt: z.string(),
-  // The kind of the first run. It gives the kind of the watch: chat, ops, check, or an issue watch for the
-  // other kinds. Null for a watch with no run, or a first run from before the kind was stored.
+  // The kind of the first run. Null for a watch with no run, or a first run from before the kind was stored.
   firstRunKind: RunKind.nullable(),
   // The ops run of an ops watch: its action, its status, and the tag of its release. tag: null for an action
   // other than release, and for a release with no tag. Null for a watch that is not an ops watch.
