@@ -2774,10 +2774,10 @@ describe("watch header", () => {
     await waitFor(() => expect(startLine(v)).toHaveTextContent(new RegExp(`^${text}$`)));
   });
 
-  it("says in the header of a watch without an issue who started it, with the date", async () => {
+  it("says in the header of a watch without an issue who started it, with the time", async () => {
     const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null })), issue: null, startedBy: "watchtower" }) }), "/watches/w1");
     await v.findByRole("heading", { level: 1, name: "Watch" });
-    await waitFor(() => expect(startLine(v)).toHaveTextContent(`Started by Watchtower ${formatDate("2026-10-20T10:00:00.000Z")}`));
+    await waitFor(() => expect(startLine(v)).toHaveTextContent(`Started by Watchtower ${formatRelative("2026-10-20T10:00:00.000Z")}`));
   });
 
   it("shows no start actor in the header of a watch with startedBy null", async () => {
