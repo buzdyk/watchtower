@@ -8,6 +8,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, STOPPED_BY_USER, type Run } from "@watchtower/contract";
 import { ClientProvider } from "../client.tsx";
+import { Time } from "../components/Time.tsx";
 import { IssueTitlesProvider } from "../issueTitles.tsx";
 import { run } from "../test/fixtures.ts";
 import { fakeClient, setupUser } from "../test/render.tsx";
@@ -444,11 +445,18 @@ describe("run card heartbeat", () => {
   });
 
   // On the watches page, no parent of the icon renders again on a tick of the clock: the icon reads the clock itself.
+  // A Time next to the icon also reads the clock of the page: one timer serves the two.
   it("turns the icon unhealthy on the clock of the page when no heartbeat comes", async () => {
     vi.useRealTimers();
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-10-25T12:00:00Z"));
-    render(<RunHeartbeat run={run({ status: "running", lastHeartbeatAt: secondsAgo(0) })} />);
+    render(
+      <>
+        <RunHeartbeat run={run({ status: "running", lastHeartbeatAt: secondsAgo(0) })} />
+        <Time at={secondsAgo(0)} />
+      </>,
+    );
+    expect(vi.getTimerCount()).toBe(1);
     expect(screen.getByRole("img")).toHaveAttribute("aria-label", "Healthy, last heartbeat just now");
     await act(async () => vi.advanceTimersByTime(2 * 60_000 + CLOCK_MS));
     expect(screen.getByRole("img").getAttribute("aria-label")).toMatch(/^Unhealthy, last heartbeat/);
