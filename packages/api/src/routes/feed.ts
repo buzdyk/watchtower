@@ -18,7 +18,7 @@ import { HttpError, validate } from "../http.ts";
 // rows of the source tables, so it has no retention limit. Agent messages and the tool calls of the activity table
 // are not in it.
 
-// The sort key of the feed. r: 0 for an open question, 1 for each other event. t: the time of the event, cut to
+// The sort key of the feed. r: 0 for a question that waits (see the union), 1 for each other event. t: the time of the event, cut to
 // milliseconds. id: the stable key of the event. The order is r, then the newest t, then the highest id.
 type SortKey = { r: number; t: string; id: string };
 
@@ -46,6 +46,7 @@ const answer = (q: string) =>
 // detail: the summary or error of a run, the answer of a question, the failed step of a release, or else its prsError.
 // extra: the duration of a run in ms, how a watch became done, the issue of an extraction, or the PR count of a release.
 // A release with a prsError, or with no sha (it ended with no PUT), has an empty prs that is not its PR list: no count.
+// A question comes first while it waits: it is open, its run is not stopped and its watch is not done, as in doneBlocker.
 // A user message is the Fix here message of Jev when its extraction has decided_by jev. A withdrawn message is not in it.
 // A watch became done by a merge (mergeDoneAt = doneAt), by the end of its ops or check run (the run ended at doneAt),
 // or else by Mark done of the user.
@@ -75,11 +76,12 @@ FROM (
   FROM watches w WHERE w.done_at IS NOT NULL
 ) d
 UNION ALL
-SELECT q.id || CASE WHEN q.answered_by = 'agent' THEN '-decided' ELSE '-asked' END, CASE WHEN q.status = 'open' THEN 0 ELSE 1 END,
+SELECT q.id || CASE WHEN q.answered_by = 'agent' THEN '-decided' ELSE '-asked' END,
+  CASE WHEN q.status = 'open' AND r.stopped_at IS NULL AND w.done_at IS NULL THEN 0 ELSE 1 END,
   CASE WHEN q.answered_by = 'agent' THEN coalesce(q.answered_at, q.created_at) ELSE q.created_at END, 'agent',
   CASE WHEN q.answered_by = 'agent' THEN 'question-decided' ELSE 'question-asked' END, r.watch_id, q.question,
   CASE WHEN q.answered_by = 'agent' THEN ${answer("q")} END, NULL, NULL
-FROM questions q JOIN runs r ON r.id = q.run_id
+FROM questions q JOIN runs r ON r.id = q.run_id JOIN watches w ON w.id = r.watch_id
 UNION ALL
 SELECT q.id || '-answered', 1, q.answered_at, CASE WHEN q.answered_by = 'watchtower' THEN 'watchtower' ELSE 'user' END,
   'question-answered', r.watch_id, q.question, ${answer("q")}, NULL, NULL

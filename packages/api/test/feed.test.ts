@@ -218,6 +218,22 @@ describe("GET /feed", () => {
     expect(byId(events, `${decided.id}-answered`)).toBeUndefined();
   });
 
+  it("an open question of a stopped run on a done watch does not come first: it goes by its time", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client, "WT-1");
+    const q = await client.questions.create(questionInput(run.id));
+    await db.update(questions).set({ createdAt: "2020-01-01T00:00:00.000Z" }).where(eq(questions.id, q.id));
+    expect((await all(client))[0]!.id).toBe(`${q.id}-asked`);
+    await client.runs.stop(run.id);
+    expect((await all(client))[0]!.id).not.toBe(`${q.id}-asked`);
+    await client.watches.done(run.watchId);
+    expect((await client.questions.get(q.id)).status).toBe("open");
+    await client.watches.create({ prompt: "A newer event" });
+    const events = await all(client);
+    expect(events[0]!.id).not.toBe(`${q.id}-asked`);
+    expect(events.at(-1)).toMatchObject({ id: `${q.id}-asked`, at: "2020-01-01T00:00:00.000Z" });
+  });
+
   it("question answered: the actor of answered_by, with the answer", async () => {
     const { client } = await setup();
     const run = await agentRun(client, "WT-1");
