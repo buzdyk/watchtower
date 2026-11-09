@@ -15,6 +15,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type {
+  Actor,
   ActivityKind,
   ChatBefore,
   ActivityStatus,
@@ -334,6 +335,8 @@ export const watches = pgTable(
     mergeDoneAt: timestamptz("merge_done_at"),
     // The last verdict of the merge check of the runner on the PR (ADR 0021). A new PR clears it.
     mergeVerdict: jsonb("merge_verdict").$type<NonNullable<Watch["mergeVerdict"]>>(),
+    // Who started the watch. Null for a watch from before the column: the migration does not fill it in.
+    startedBy: text("started_by").$type<Actor>(),
   },
   (t) => [
     index("watches_issue_idx").on(t.issue),

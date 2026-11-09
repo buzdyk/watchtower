@@ -1,9 +1,8 @@
 import { Link } from "react-router";
 import { useClient } from "../client.tsx";
-import { lowDisks } from "../disk.ts";
 import { CLOCK_MS, useNow, useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
-import { DISK_REPORT_MAX_AGE_MS } from "./DiskLine.tsx";
+import { DISK_REPORT_MAX_AGE_MS, LowDisks } from "./DiskLine.tsx";
 
 // While a disk is below the limit, the runner claims no run and resumes no run, so a sent message or an
 // answer waits. A failed first load, no report or an old report shows no line: the Dashboard tells these
@@ -21,7 +20,7 @@ export function DiskHold() {
   if (!held) return null;
   return (
     <p className="checkout-state checkout-warn disk-hold">
-      Disk space is low: {lowDisks(held)}. No run starts or resumes, so a sent message or an answer waits until
+      Disk space is low: <LowDisks report={held} />. No run starts or resumes, so a sent message or an answer waits until
       there is space again. See the <Link to="/">Dashboard</Link>.
     </p>
   );

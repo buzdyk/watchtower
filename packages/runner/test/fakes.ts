@@ -197,6 +197,7 @@ export function watchWithRuns(over: Partial<WatchWithRuns> = {}): WatchWithRuns 
     prMergedAt: null,
     mergeDoneAt: null,
     mergeVerdict: null,
+    startedBy: null,
     runs: [],
     suggestions: [],
     searches: [],
@@ -624,8 +625,8 @@ export function fakeClient() {
       get: vi.fn(async (id: string): Promise<WatchWithRuns> => watchWithRuns({ id })),
       list: vi.fn(async (_params?: { issue?: string; issues?: string[] }): Promise<Watch[]> => []),
       // A new watch on the issue, with its first run queued.
-      create: vi.fn(async (input: { issue?: string | null; kind?: string }) => ({
-        watch: { id: `w-${input.issue}`, issue: input.issue ?? null, createdAt: now, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null },
+      create: vi.fn(async (input: { issue?: string | null; kind?: string; startedBy?: string }) => ({
+        watch: { id: `w-${input.issue}`, issue: input.issue ?? null, createdAt: now, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null },
         run: run({ id: `run-${input.issue}`, watchId: `w-${input.issue}`, issue: input.issue ?? null, kind: "implementation", status: "queued" }),
       })),
       // The rule of the API: a URL that is not a GitHub pull request URL fails, as the 400 of the route does.
@@ -640,6 +641,7 @@ export function fakeClient() {
         prMergedAt: null,
         mergeDoneAt: null,
         mergeVerdict: null,
+        startedBy: null,
       })),
       // A merge that passes the checks of Mark done.
       merged: vi.fn(
@@ -654,6 +656,7 @@ export function fakeClient() {
             prMergedAt: input.mergedAt,
             mergeDoneAt: now,
             mergeVerdict: null,
+            startedBy: null,
           },
           blocked: null,
         }),
@@ -669,9 +672,10 @@ export function fakeClient() {
         prMergedAt: null,
         mergeDoneAt: null,
         mergeVerdict: { ...verdict, at: now },
+        startedBy: null,
       })),
       // The user ends the watch.
-      done: vi.fn(async (id: string) => ({ id, issue: "WT-12", createdAt: now, doneAt: now, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null })),
+      done: vi.fn(async (id: string) => ({ id, issue: "WT-12", createdAt: now, doneAt: now, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null })),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
       extractions: vi.fn(async (_watchId: string): Promise<Extraction[]> => []),
       // Oldest first.

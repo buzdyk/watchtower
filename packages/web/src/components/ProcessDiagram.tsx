@@ -33,6 +33,9 @@ const FLIP: Record<MachineId, readonly string[]> = { run: [], issue: ["NoIssue>I
 // The cell of the live entities whose state is not in the spec: a cell with no state.
 const UNMAPPED_CELL: Record<MachineId, [number, number]> = { run: [0, 2], issue: [2, 0], sighting: [0, 2], pr: [0, 2] };
 
+// The lengths of the layout are in px at a root font size of 16px. The diagram multiplies them by the root font size
+// divided by 16, so the boxes grow with the text in rem when the font size of the browser is larger.
+const BASE_FONT = 16;
 const ROW = 200;
 // The width of a column and of a node. The chips of a PR also give the kind and the status of a run, so its nodes
 // are wider.
@@ -52,6 +55,12 @@ const PAD = 8;
 const MAX_CHIPS = 6;
 // The lines of a box of notes: the head, then one line for each step.
 const NOTE_LINE = 18;
+
+// The root font size in px. jsdom gives an empty string: then the default of the browser.
+function rootFontSize(): number {
+  const size = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  return Number.isFinite(size) && size > 0 ? size : BASE_FONT;
+}
 
 type Box = { x: number; y: number; w: number; h: number };
 type Point = { x: number; y: number };
@@ -86,7 +95,17 @@ export function ProcessDiagram({
 }) {
   const markerId = `${useId()}-arrow`;
   const layout = LAYOUT[machine.id];
-  const { col: COL, node: NODE_W } = WIDTH[machine.id];
+  // The scale of the lengths of the layout. The viewBox stays in px, so the text in rem does not scale two times.
+  const k = rootFontSize() / BASE_FONT;
+  const row = ROW * k;
+  const col = WIDTH[machine.id].col * k;
+  const nodeW = WIDTH[machine.id].node * k;
+  const nodeH = NODE_H * k;
+  const initialW = INITIAL_W * k;
+  const initialH = INITIAL_H * k;
+  const head = HEAD * k;
+  const pad = PAD * k;
+  const noteLine = NOTE_LINE * k;
   const noteLayout = NOTE_LAYOUT[machine.id];
   const cells = Object.values(layout);
   const rows = Math.max(...cells.map(([, r]) => r), ...Object.values(noteLayout).map(([, r]) => r), UNMAPPED_CELL[machine.id][1]) + 1;
@@ -99,23 +118,23 @@ export function ProcessDiagram({
   // The box of the notes of a state: it fits its lines, in the middle of its cell.
   const noteBoxOf = (state: string): Box => {
     const [c, r] = noteCellOf(state);
-    const h = PAD * 2 + NOTE_LINE * (notesOf(machine, state).length + 1);
-    return { x: c * COL, y: r * ROW + Math.max(0, (NODE_H - h) / 2), w: NODE_W, h };
+    const h = pad * 2 + noteLine * (notesOf(machine, state).length + 1);
+    return { x: c * col, y: r * row + Math.max(0, (nodeH - h) / 2), w: nodeW, h };
   };
   const boxOf = (state: string): Box => {
     const [c, r] = cellOf(state);
     const initial = state === machine.initial;
-    const w = initial ? INITIAL_W : NODE_W;
-    const h = initial ? INITIAL_H : NODE_H;
-    return { x: c * COL + (NODE_W - w) / 2, y: r * ROW + (NODE_H - h) / 2, w, h };
+    const w = initial ? initialW : nodeW;
+    const h = initial ? initialH : nodeH;
+    return { x: c * col + (nodeW - w) / 2, y: r * row + (nodeH - h) / 2, w, h };
   };
   const unmapped = items.filter((i) => i.state === null);
   const noteCells = noted.map(noteCellOf);
   const cols = Math.max(...cells.map(([c]) => c), ...noteCells.map(([c]) => c), extra.length - 1, extraNotes.length - 1) + 1;
-  const width = (cols - 1) * COL + NODE_W;
+  const width = (cols - 1) * col + nodeW;
   // A box of notes with more lines than a node is taller than its cell.
   const notesBottom = Math.max(0, ...noted.map((s) => noteBoxOf(s)).map((b) => b.y + b.h));
-  const height = Math.max((noteRow + (extraNotes.length > 0 ? 1 : 0) - 1) * ROW + NODE_H, notesBottom);
+  const height = Math.max((noteRow + (extraNotes.length > 0 ? 1 : 0) - 1) * row + nodeH, notesBottom);
 
   // The moves with the same from and to are one arrow, with each name on it.
   const edges = new Map<string, { from: string; to: string; names: string[] }>();
@@ -155,23 +174,23 @@ export function ProcessDiagram({
           onClick={() => onSelect({ machine: machine.id, state })}
           onKeyDown={keyDown(state)}
         >
-          <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={initial ? box.h / 2 : 10} />
+          <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={initial ? box.h / 2 : 10 * k} />
           {initial ? (
             <text x={box.x + box.w / 2} y={box.y + box.h / 2} className="process-node-name" textAnchor="middle" dominantBaseline="central">
               {name}
             </text>
           ) : (
             <>
-              <text x={box.x + 12} y={box.y + 16} className="process-node-name" dominantBaseline="central">
+              <text x={box.x + 12 * k} y={box.y + 16 * k} className="process-node-name" dominantBaseline="central">
                 {name}
               </text>
               {/* SVG does not draw the spaces. They keep the words of the texts apart for a tool that joins the texts. */}
               {" "}
-              <text x={box.x + 12} y={box.y + 34} className="process-node-api" dominantBaseline="central">
+              <text x={box.x + 12 * k} y={box.y + 34 * k} className="process-node-api" dominantBaseline="central">
                 {sub}
               </text>
               {" "}
-              <text x={box.x + box.w - 12} y={box.y + 34} className="process-node-count" textAnchor="end" dominantBaseline="central">
+              <text x={box.x + box.w - 12 * k} y={box.y + 34 * k} className="process-node-count" textAnchor="end" dominantBaseline="central">
                 {list.length}
               </text>
             </>
@@ -180,10 +199,10 @@ export function ProcessDiagram({
         {!initial && (
           <foreignObject
             className="process-node-chips"
-            x={box.x + PAD}
-            y={box.y + HEAD}
-            width={box.w - 2 * PAD}
-            height={box.h - HEAD - PAD}
+            x={box.x + pad}
+            y={box.y + head}
+            width={box.w - 2 * pad}
+            height={box.h - head - pad}
           >
             <ul className="process-chips" aria-label={`${machine.title} ${name} entities`}>
               {shown.map((item) => (
@@ -208,18 +227,18 @@ export function ProcessDiagram({
     return (
       <g key={`notes-${state}`} className="process-notes">
         <path d={`M${p0.x},${p0.y} L${p2.x},${p2.y}`} className="process-notes-link" />
-        <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={6} />
+        <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={6 * k} />
         {/* The head is not in the list: a list has only items. The name of the list says what the head says. */}
-        <text x={box.x + 12} y={box.y + PAD + NOTE_LINE / 2} className="process-notes-head" dominantBaseline="central" aria-hidden="true">
+        <text x={box.x + 12 * k} y={box.y + pad + noteLine / 2} className="process-notes-head" dominantBaseline="central" aria-hidden="true">
           Keeps {state}
         </text>
         <g role="list" aria-label={`${machine.title} ${state}: steps that keep the state`}>
-          {notes.map((n, k) => (
+          {notes.map((n, i) => (
             <text
               key={n.name}
               role="listitem"
-              x={box.x + 12}
-              y={box.y + PAD + NOTE_LINE * (k + 1.5)}
+              x={box.x + 12 * k}
+              y={box.y + pad + noteLine * (i + 1.5)}
               className="process-notes-name"
               dominantBaseline="central"
             >
@@ -235,8 +254,8 @@ export function ProcessDiagram({
     // The natural width in px, so that each machine has the same scale. A narrow page scales it down.
     <svg
       className="process-svg"
-      viewBox={`-10 -10 ${width + 20} ${height + 20}`}
-      width={width + 20}
+      viewBox={`${-10 * k} ${-10 * k} ${width + 20 * k} ${height + 20 * k}`}
+      width={width + 20 * k}
       role="group"
       aria-label={`${machine.title} states`}
     >
@@ -254,12 +273,12 @@ export function ProcessDiagram({
         const dx = p2.x - p0.x;
         const dy = p2.y - p0.y;
         const len = Math.hypot(dx, dy) || 1;
-        const bend = FLIP[machine.id].includes(`${from}>${to}`) ? -22 : 22;
+        const bend = FLIP[machine.id].includes(`${from}>${to}`) ? -22 * k : 22 * k;
         const c = { x: (p0.x + p2.x) / 2 + (dy / len) * bend, y: (p0.y + p2.y) / 2 - (dx / len) * bend };
         // The label goes on the outer side of the curve, so the labels of a pair of arrows do not overlap.
         const nx = (Math.sign(bend) * dy) / len;
         const ny = (Math.sign(bend) * -dx) / len;
-        const mid = { x: 0.25 * p0.x + 0.5 * c.x + 0.25 * p2.x + nx * 4, y: 0.25 * p0.y + 0.5 * c.y + 0.25 * p2.y + ny * 4 };
+        const mid = { x: 0.25 * p0.x + 0.5 * c.x + 0.25 * p2.x + nx * 4 * k, y: 0.25 * p0.y + 0.5 * c.y + 0.25 * p2.y + ny * 4 * k };
         const anchor = nx > 0.5 ? "start" : nx < -0.5 ? "end" : "middle";
         const baseline = anchor !== "middle" ? "central" : ny > 0 ? "hanging" : "text-after-edge";
         return (
@@ -280,7 +299,7 @@ export function ProcessDiagram({
         ),
       )}
       {unmapped.length > 0 &&
-        node(null, { x: UNMAPPED_CELL[machine.id][0] * COL, y: UNMAPPED_CELL[machine.id][1] * ROW, w: NODE_W, h: NODE_H }, unmapped)}
+        node(null, { x: UNMAPPED_CELL[machine.id][0] * col, y: UNMAPPED_CELL[machine.id][1] * row, w: nodeW, h: nodeH }, unmapped)}
     </svg>
   );
 }

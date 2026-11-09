@@ -209,6 +209,8 @@ describe("the primary checkout", () => {
   // button comes after it.
   const status = async () => (await screen.findAllByRole("status", unnamed))[0]!;
   const line = async () => (await status()).closest("p")!;
+  // The text of each code element in the status: the commit and the branch.
+  const code = async () => [...(await status()).querySelectorAll("code")].map((c) => c.textContent);
 
   it("shows the short commit and the time of the check when the checkout is current", async () => {
     const r = report();
@@ -216,6 +218,7 @@ describe("the primary checkout", () => {
     const p = await line();
     expect(p).toHaveTextContent("Checkout at abc1234, current with origin/main. Checked 2 minutes ago.");
     expect(within(p).getAllByRole("status", unnamed)[0]).toHaveTextContent(/^Checkout at abc1234, current with origin\/main\.$/);
+    expect(await code()).toEqual(["abc1234", "origin/main"]);
     expect(within(p).getByText("2 minutes ago")).toHaveAttribute("dateTime", r.reportedAt);
     expect(within(p).getByText("2 minutes ago")).toHaveAttribute("title", formatDate(r.reportedAt));
   });
@@ -267,6 +270,7 @@ describe("the primary checkout", () => {
     expect(within(p).getAllByRole("status", unnamed)[0]).toHaveTextContent(
       /^Checkout behind origin\/main by 3 commits: not updated: the checkout has uncommitted changes\.$/,
     );
+    expect(await code()).toEqual(["origin/main"]);
   });
 
   it("says one commit, and uses the base of the report", async () => {
@@ -281,6 +285,7 @@ describe("the primary checkout", () => {
     expect(await status()).toHaveTextContent(
       /^Checkout at abc1234, count behind origin\/main unknown: not updated: git fetch failed: fatal: unable to access\.$/,
     );
+    expect(await code()).toEqual(["abc1234", "origin/main"]);
   });
 
   it("warns with the commit and no count when the checkout is not behind", async () => {
@@ -300,7 +305,7 @@ describe("the primary checkout", () => {
     expect(await status()).toHaveTextContent(
       /^Checkout at an unknown commit, count behind origin\/main unknown: not updated: fatal: not a git repository\.$/,
     );
-    expect((await status()).querySelector("code")).toBeNull();
+    expect(await code()).toEqual(["origin/main"]);
   });
 
   it("says that no report came when the last one is exactly 5 minutes old, with its time", async () => {

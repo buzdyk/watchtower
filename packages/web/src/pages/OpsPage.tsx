@@ -1,5 +1,5 @@
-import { useId, useState } from "react";
-import { Link } from "react-router";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { Link, useSearchParams } from "react-router";
 import type { OpsAction, OpsState, Release, Run } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
@@ -19,10 +19,20 @@ export const OPS_ACTIONS: Record<OpsAction, string> = {
   release: "Release",
 };
 
-const CARDS: OpsAction[] = ["runner", "pull", "up", "release"];
+// The cards of the Commands tab. The card of release is in the Releases tab.
+const COMMANDS: OpsAction[] = ["runner", "pull", "up"];
 
-// The list shows the newest releases, up to this number.
-export const RELEASES_SHOWN = 20;
+// The list shows this number of the newest releases, and Load more shows this number more.
+export const RELEASES_PAGE = 5;
+
+type Tab = "releases" | "commands";
+const TABS: { key: Tab; label: string }[] = [
+  { key: "releases", label: "Releases" },
+  { key: "commands", label: "Commands" },
+];
+// The tab is in the URL (?tab=commands), so that a link can open it. With no tab, or an unknown tab, the page opens
+// the Releases tab.
+const tabOf = (params: URLSearchParams): Tab => (params.get("tab") === "commands" ? "commands" : "releases");
 
 // The statuses of an op that is not over. While one op has one, no other op starts.
 const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
@@ -38,11 +48,33 @@ const pendingFollowUp = (state: OpsState, run: Run | null): OpsAction | null => 
   return later && Date.parse(later.createdAt) > Date.parse(run.createdAt) ? null : followUp;
 };
 
-// The four fixed ops actions (ADR 0017, ADR 0023), and the list of the releases. Each button starts an ops run,
-// which the supervisor runs. The buttons are disabled when the supervisor has no current report, and while an op
-// is active.
+// The four fixed ops actions (ADR 0017, ADR 0023), and the list of the releases, in two tabs. Releases: the Release
+// card and the releases. Commands: the cards of the other actions. Each button starts an ops run, which the
+// supervisor runs. The buttons are disabled when the supervisor has no current report, and while an op is active.
 export function OpsPage() {
+  const id = useId();
   const client = useClient();
+  const [params, setParams] = useSearchParams();
+  const tab = tabOf(params);
+  const selectTab = (next: Tab) => {
+    setParams(
+      (was) => {
+        const to = new URLSearchParams(was);
+        if (next === "releases") to.delete("tab");
+        else to.set("tab", next);
+        return to;
+      },
+      { replace: true },
+    );
+    document.getElementById(`${id}-${next}-tab`)?.focus();
+  };
+  // Left and right arrows move between the tabs, and wrap at the ends.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const at = TABS.findIndex((t) => t.key === tab);
+    const step = event.key === "ArrowRight" ? 1 : -1;
+    selectTab(TABS[(at + step + TABS.length) % TABS.length]!.key);
+  };
   const state = useLive(() => client.ops.get(), topicsOf("ops"));
   const releases = useLive(() => client.releases.list(), topicsOf("releases"));
   // The timers of the clock can stop (a hidden tab, a sleep), so the time uses the later of the clock and the time now.
@@ -52,6 +84,8 @@ export function OpsPage() {
   // showed at the press (server time), or null when the card showed no op.
   const [failure, setFailure] = useState<{ action: OpsAction; base: string | null; message: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  // The number of releases that the list shows. It is here, not in Releases, so that it stays when the tab changes.
+  const [shown, setShown] = useState(RELEASES_PAGE);
   const { data } = state;
 
   const start = async (action: OpsAction) => {
@@ -132,29 +166,97 @@ export function OpsPage() {
           Could not start the op: {error}
         </p>
       )}
-      {data && (
-        <ol className="stack" aria-label="Ops actions">
-          {CARDS.map((action) => (
-            <li key={action}>
-              <OpsCard
-                action={action}
-                run={data.last[action] ?? null}
-                followUp={pendingFollowUp(data, data.last[action] ?? null)}
-                disabled={disabled}
-                onStart={start}
+      {/* The supervisor line and the error of a start are above the tabs: they apply to the buttons of both tabs. */}
+      <div className="tabs" role="tablist" aria-label="Ops" onKeyDown={onKeyDown}>
+        {TABS.map((t) => (
+          <button
+            key={t.key}
+            id={`${id}-${t.key}-tab`}
+            type="button"
+            role="tab"
+            className="tab"
+            aria-selected={tab === t.key}
+            aria-controls={`${id}-${t.key}`}
+            tabIndex={tab === t.key ? 0 : -1}
+            onClick={() => tab !== t.key && selectTab(t.key)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {TABS.map((t) => (
+        <div
+          key={t.key}
+          id={`${id}-${t.key}`}
+          role="tabpanel"
+          aria-labelledby={`${id}-${t.key}-tab`}
+          hidden={tab !== t.key}
+        >
+          {tab === t.key && t.key === "releases" && (
+            <>
+              {data && (
+                <OpsCard
+                  action="release"
+                  run={data.last.release ?? null}
+                  followUp={pendingFollowUp(data, data.last.release ?? null)}
+                  disabled={disabled}
+                  onStart={start}
+                />
+              )}
+              <Releases
+                releases={releases.data}
+                loading={releases.loading}
+                error={releases.error}
+                shown={shown}
+                onMore={() => setShown((n) => n + RELEASES_PAGE)}
               />
-            </li>
-          ))}
-        </ol>
-      )}
-      <Releases releases={releases.data} loading={releases.loading} error={releases.error} />
+            </>
+          )}
+          {tab === t.key && t.key === "commands" && data && (
+            <ol className="stack" aria-label="Ops actions">
+              {COMMANDS.map((action) => (
+                <li key={action}>
+                  <OpsCard
+                    action={action}
+                    run={data.last[action] ?? null}
+                    followUp={pendingFollowUp(data, data.last[action] ?? null)}
+                    disabled={disabled}
+                    onStart={start}
+                  />
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+      ))}
     </section>
   );
 }
 
-// The releases, newest first (ADR 0023), with the SHA and the PRs of each.
-function Releases({ releases, loading, error }: { releases?: Release[]; loading: boolean; error?: Error }) {
+// The releases, newest first (ADR 0023), with the SHA and the PRs of each. The api gives all the releases.
+function Releases({
+  releases,
+  loading,
+  error,
+  shown,
+  onMore,
+}: {
+  releases?: Release[];
+  loading: boolean;
+  error?: Error;
+  shown: number;
+  onMore: () => void;
+}) {
   const id = useId();
+  const list = useRef<HTMLOListElement>(null);
+  // The index of the first release that Load more shows. The last Load more removes its button, so the focus goes to
+  // that release and not to the body.
+  const focusAt = useRef<number | null>(null);
+  useEffect(() => {
+    const at = focusAt.current;
+    focusAt.current = null;
+    if (at !== null) (list.current?.children[at] as HTMLElement | undefined)?.focus();
+  }, [shown]);
   return (
     <section className="ops-releases" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="section-title">
@@ -172,15 +274,74 @@ function Releases({ releases, loading, error }: { releases?: Release[]; loading:
       )}
       {releases && releases.length === 0 && <p className="state">No release yet.</p>}
       {releases && releases.length > 0 && (
-        <ol className="stack" aria-label="Releases">
-          {releases.slice(0, RELEASES_SHOWN).map((release) => (
-            <li key={release.id}>
-              <ReleaseRow release={release} />
+        <ol ref={list} className="stack" aria-label="Releases">
+          {releases.slice(0, shown).map((release) => (
+            <li key={release.id} tabIndex={-1}>
+              {compact(release) ? <ReleaseLine release={release} /> : <ReleaseRow release={release} />}
             </li>
           ))}
         </ol>
       )}
+      {releases && releases.length > shown && (
+        <p className="ops-more">
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              focusAt.current = shown;
+              onMore();
+            }}
+          >
+            Load more
+          </button>
+        </p>
+      )}
     </section>
+  );
+}
+
+// A release with no data is one line: a done release with no PRs that has a PR list, and a failed release with no
+// PRs. A failed release with PRs keeps its card, so that its PRs show. A release with an error of the PR list or of
+// the publish keeps its card, so that the error shows. A done release with no SHA or no previous SHA keeps its card,
+// which says why it has no PR list.
+const compact = (release: Release) =>
+  release.prsError === null &&
+  release.publishError === null &&
+  release.prs.length === 0 &&
+  (release.status === "failed" ||
+    (release.status === "done" && release.sha !== null && release.prevSha !== null));
+
+// A release line is named without its links, so that a screen reader does not read "Open the watch" in the name of
+// each line.
+function ReleaseLine({ release }: { release: Release }) {
+  const id = useId();
+  return (
+    <article className="card release-line" aria-labelledby={`${id}-status ${id}-sha ${id}-date`}>
+      <p className="card-meta">
+        <span id={`${id}-status`} className={`badge badge-${release.status}`}>
+          {release.status}
+        </span>
+        {release.sha ? (
+          <code id={`${id}-sha`} title={release.sha}>
+            {release.sha.slice(0, 7)}
+          </code>
+        ) : (
+          <span id={`${id}-sha`}>No SHA</span>
+        )}
+        {release.status === "done" && <PublishMeta release={release} date={false} />}
+        <time id={`${id}-date`} dateTime={release.startedAt}>
+          {formatDate(release.startedAt)}
+        </time>
+        {release.status === "done" ? (
+          <span>No PRs</span>
+        ) : (
+          <span className="run-error">
+            {release.failedStep ? `Failed step: ${release.failedStep}` : "No step recorded"}
+          </span>
+        )}
+        <Link to={`/runs/${encodeURIComponent(release.runId)}`}>Open the watch</Link>
+      </p>
+    </article>
   );
 }
 
@@ -249,38 +410,41 @@ function ReleaseRow({ release }: { release: Release }) {
   );
 }
 
-// A release that the migration numbered has a publishedAt but no tag: it was not published (ADR 0026). A publishing
-// or failed row shows the tag that the publish will give. The publish check tries a failed publish again by itself,
-// so the row has no button to publish again.
+// The publish check tries a failed publish again by itself, so the row has no button to publish again.
 function ReleasePublish({ release }: { release: Release }) {
-  if (release.publishedAt && !release.tag) {
-    return (
+  return (
+    <>
       <p className="card-meta">
-        <span className="badge badge-not-published">not published</span>
+        <PublishMeta release={release} />
       </p>
-    );
-  }
+      {!release.publishedAt && release.publishError && <p className="run-error">{release.publishError}</p>}
+    </>
+  );
+}
+
+// The tag, its link and the publish state of a done release, as items of a card-meta line. With date false, the
+// line has no publish date: a release line shows one date. A release that the migration numbered has a publishedAt but
+// no tag: it was not published (ADR 0026). A publishing or failed row shows the tag that the publish will give.
+function PublishMeta({ release, date = true }: { release: Release; date?: boolean }) {
+  if (release.publishedAt && !release.tag) return <span className="badge badge-not-published">not published</span>;
   const tag = release.tag ?? (release.number !== null ? `release-${release.number}` : null);
   const state = release.publishedAt ? "published" : release.publishError ? "publish failed" : "publishing";
   return (
     <>
-      <p className="card-meta">
-        {tag &&
-          (release.githubUrl ? (
-            <a href={release.githubUrl} target="_blank" rel="noreferrer">
-              {tag}
-            </a>
-          ) : (
-            <span>{tag}</span>
-          ))}
-        <span className={`badge badge-${state.replace(" ", "-")}`}>{state}</span>
-        {release.publishedAt && (
-          <span>
-            Published <time dateTime={release.publishedAt}>{formatDate(release.publishedAt)}</time>
-          </span>
-        )}
-      </p>
-      {!release.publishedAt && release.publishError && <p className="run-error">{release.publishError}</p>}
+      {tag &&
+        (release.githubUrl ? (
+          <a href={release.githubUrl} target="_blank" rel="noreferrer">
+            {tag}
+          </a>
+        ) : (
+          <span>{tag}</span>
+        ))}
+      <span className={`badge badge-${state.replace(" ", "-")}`}>{state}</span>
+      {date && release.publishedAt && (
+        <span>
+          Published <time dateTime={release.publishedAt}>{formatDate(release.publishedAt)}</time>
+        </span>
+      )}
     </>
   );
 }

@@ -43,7 +43,7 @@ export function opsRoutes(db: Api) {
         const busy = await activeOpsRun(tx);
         if (busy) return { run: busy, started: false };
         const at = now();
-        const [watch] = await tx.insert(watches).values({ id: randomUUID(), issue: null, createdAt: at }).returning(fields(watches));
+        const [watch] = await tx.insert(watches).values({ id: randomUUID(), issue: null, createdAt: at, startedBy: "user" }).returning(fields(watches));
         const [row] = await tx
           .insert(runs)
           .values({

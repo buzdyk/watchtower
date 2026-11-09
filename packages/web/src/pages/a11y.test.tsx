@@ -8,6 +8,7 @@ import {
   activity,
   ask,
   check,
+  doneWatch,
   draft,
   draftDoc,
   extraction,
@@ -49,7 +50,10 @@ const doneRows = (): DoneRow[] => {
   const { key, title, status, prs, closedAt, updatedAt } = issue({ key: "WT-50", status: "Done", closedAt: "2026-10-20T14:00:00.000Z" });
   return [
     { kind: "issue", issue: { key, title, status, prs, closedAt, updatedAt } },
-    { kind: "watch", watch: { ...watch({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z" }), issueTitle: null, prompt: "" } },
+    { kind: "watch", watch: doneWatch({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z", issueTitle: null }) },
+    { kind: "watch", watch: doneWatch({ id: "w3", issue: null, firstRunKind: "chat", prompt: "Look at the logs" }) },
+    { kind: "watch", watch: doneWatch({ id: "w4", issue: null, firstRunKind: "ops", ops: { action: "release", status: "done", tag: "release-12" } }) },
+    { kind: "watch", watch: doneWatch({ id: "w5", issue: null, firstRunKind: "check" }) },
   ];
 };
 // One watch in progress for each stage: the kind of its newest run picks the stage.
@@ -171,7 +175,8 @@ const pages: Record<string, Shows> = {
   "/inbox/asks": { empty: text("No open asks."), data: article(/./), error: alert },
   "/events": { empty: text("Nothing happened yet."), data: article(/./), error: alert },
   "/process": { empty: () => within(main()).findByRole("region", { name: /^Run base/ }), data: () => within(main()).findAllByRole("link", { name: /WT-12/ }), error: alert },
-  "/ops": { empty: () => within(main()).findByRole("list", { name: "Ops actions" }), data: () => within(main()).findByRole("list", { name: "Releases" }), error: alert },
+  "/ops": { empty: text("No release yet."), data: () => within(main()).findByRole("list", { name: "Releases" }), error: alert },
+  "/ops?tab=commands": { empty: () => within(main()).findByRole("list", { name: "Ops actions" }), data: () => within(main()).findByRole("list", { name: "Ops actions" }), error: alert },
   "/watches/scoping": { empty: text("No watches in scoping."), data: article(/./), error: alert },
   "/watches/dev": { empty: text("No watches in dev."), data: article(/./), error: alert },
   "/watches/handoff": { empty: text("No watches in handoff."), data: article(/./), error: alert },

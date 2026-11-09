@@ -18,6 +18,7 @@ const watchRow = (over: Partial<InProgressWatch> = {}): InProgressWatch => ({
   prMergedAt: null,
   mergeDoneAt: null,
   mergeVerdict: null,
+  startedBy: null,
   issueTitle: "Store the runs",
   issueStatus: "In Review",
   prompt: "",
@@ -125,6 +126,7 @@ describe("the merge check", () => {
       prMergedAt: null,
       mergeDoneAt: null,
       mergeVerdict: null,
+      startedBy: null,
     }));
     await runner.checkMergeVerdicts();
     expect(github.mergePr).not.toHaveBeenCalled();

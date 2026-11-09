@@ -20,7 +20,7 @@ export const READS = {
   replyRounds: ["reply_rounds", "replies"],
   activity: ["activity", "runs"],
   inProgress: ["watches", "issues", "runs", "run_stacks", "questions", "extractions", "messages", "wakeups"],
-  done: ["watches", "issues", "runs"],
+  done: ["watches", "issues", "runs", "releases", "messages"],
   stacks: ["runs", "run_stacks", "watches"],
   draft: ["drafts", "draft_docs", "issues", "runs", "wakeups", "questions"],
   checkout: ["checkout_report"],
@@ -28,6 +28,7 @@ export const READS = {
   runner: ["runner_report"],
   ops: ["runs", "supervisor_report"],
   releases: ["releases"],
+  feed: ["runs", "watches", "issues", "questions", "extractions", "messages", "releases"],
 } as const satisfies Record<string, readonly ChangeTopic[]>;
 
 // The topics of a view with these reads.

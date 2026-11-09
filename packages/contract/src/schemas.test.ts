@@ -205,12 +205,13 @@ describe("CreateWatch", () => {
       prompt: "Look into the runner logs",
       issue: null,
       kind: "chat",
+      startedBy: "user",
     });
-    expect(CreateWatch.parse({ issue: "WT-12" })).toEqual({ prompt: "", issue: "WT-12", kind: "scoping" });
+    expect(CreateWatch.parse({ issue: "WT-12" })).toEqual({ prompt: "", issue: "WT-12", kind: "scoping", startedBy: "user" });
   });
 
   it("starts a chat without an issue when the kind is chat", () => {
-    expect(CreateWatch.parse({ prompt: "Write an ADR", kind: "chat" })).toEqual({ prompt: "Write an ADR", issue: null, kind: "chat" });
+    expect(CreateWatch.parse({ prompt: "Write an ADR", kind: "chat" })).toEqual({ prompt: "Write an ADR", issue: null, kind: "chat", startedBy: "user" });
   });
 
   it("refuses another kind without an issue, on kind", () => {
@@ -222,7 +223,7 @@ describe("CreateWatch", () => {
   });
 
   it("refuses a chat with an issue, on kind", () => {
-    const result = CreateWatch.safeParse({ issue: "WT-12", kind: "chat" });
+    const result = CreateWatch.safeParse({ issue: "WT-12", kind: "chat", startedBy: "user" });
     expect(result.success).toBe(false);
     expect(result.error?.issues.map((i) => i.path)).toEqual([["kind"]]);
   });
@@ -238,12 +239,19 @@ describe("CreateWatch", () => {
   });
 
   it("starts a handoff run", () => {
-    expect(CreateWatch.parse({ issue: "WT-12", kind: "handoff" })).toEqual({ prompt: "", issue: "WT-12", kind: "handoff" });
+    expect(CreateWatch.parse({ issue: "WT-12", kind: "handoff" })).toEqual({ prompt: "", issue: "WT-12", kind: "handoff", startedBy: "user" });
   });
 
   it("starts an answer run", () => {
-    expect(CreateWatch.parse({ issue: "WT-12", kind: "answer" })).toEqual({ prompt: "", issue: "WT-12", kind: "answer" });
+    expect(CreateWatch.parse({ issue: "WT-12", kind: "answer" })).toEqual({ prompt: "", issue: "WT-12", kind: "answer", startedBy: "user" });
     expect(StartWatchRun.parse({ kind: "answer" })).toEqual({ kind: "answer", prompt: "" });
+  });
+
+  it("gives the start to the user without startedBy, and takes another actor", () => {
+    expect(CreateWatch.parse({ issue: "WT-12" }).startedBy).toBe("user");
+    expect(CreateWatch.parse({ issue: "WT-12", startedBy: "watchtower" }).startedBy).toBe("watchtower");
+    expect(CreateWatch.parse({ issue: "WT-12", startedBy: "agent" }).startedBy).toBe("agent");
+    expect(CreateWatch.safeParse({ issue: "WT-12", startedBy: "jev" }).success).toBe(false);
   });
 });
 
@@ -453,6 +461,7 @@ describe("the watch rows", () => {
     prMergedAt: null,
     mergeDoneAt: null,
     mergeVerdict: null,
+    startedBy: null,
   };
   const inProgress = {
     ...watch,
@@ -475,10 +484,13 @@ describe("the watch rows", () => {
     expect(InProgressWatch.safeParse(without).success).toBe(false);
   });
 
-  it("give a done watch row the title of the issue and the prompt", () => {
-    const row = { kind: "watch", watch: { ...watch, issueTitle: null, prompt: "Look at the logs" } };
+  it("give a done watch row the title facts, the kind of the first run, the op and the counts", () => {
+    const facts = { issueTitle: null, issueStatus: null, prompt: "", firstRunKind: "ops", runCount: 1, messageCount: 0 };
+    const row = { kind: "watch", watch: { ...watch, ...facts, ops: { action: "release", status: "done", tag: "release-12" } } };
     expect(DoneRow.parse(row)).toEqual(row);
     expect(DoneRow.safeParse({ kind: "watch", watch }).success).toBe(false);
+    // The tag of a release has the form release-<number>.
+    expect(DoneRow.safeParse({ kind: "watch", watch: { ...watch, ...facts, ops: { action: "release", status: "done", tag: "v1" } } }).success).toBe(false);
   });
 });
 
