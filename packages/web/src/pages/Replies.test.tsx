@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { headingFaults } from "../test/a11y.ts";
 import { reply, replyRound, run, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, setupUser, view } from "../test/render.tsx";
-import { mockClipboard } from "../test/clipboard.ts";
+import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 
 const answerRun = (over: Partial<Run> = {}) => run({ kind: "answer", status: "done", ...over });
 const withRuns = (...runs: Run[]) => ({
@@ -36,6 +36,7 @@ describe("replies panel", () => {
     const heading = panel.getByRole("heading", { level: 2, name: /^Replies/ });
     expect(heading).toHaveTextContent("0123456");
     expect(within(heading).queryByRole("button")).not.toBeInTheDocument();
+    expectQuietButtonsInRows();
     await user.click(panel.getByRole("button", { name: "Copy SHA" }));
     expect(writeText).toHaveBeenCalledWith(headSha);
   });

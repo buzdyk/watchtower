@@ -2,7 +2,7 @@ import { act, within } from "@testing-library/react";
 import type { OpsState, Release, Run } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { run } from "../test/fixtures.ts";
-import { mockClipboard } from "../test/clipboard.ts";
+import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 import { RELEASES_SHOWN, SUPERVISOR_STALE_MS } from "./OpsPage.tsx";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { FALLBACK_LOAD_MS } from "../useLive.ts";
@@ -495,6 +495,7 @@ describe("ops page", () => {
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({})] }), "/ops");
     const row = within(await releaseList(v)).getByRole("article");
     expect(within(row).getByText(SHA.slice(0, 7))).toHaveAttribute("title", SHA);
+    expectQuietButtonsInRows();
     await user.click(within(row).getByRole("button", { name: "Copy SHA" }));
     expect(writeText).toHaveBeenCalledWith(SHA);
   });

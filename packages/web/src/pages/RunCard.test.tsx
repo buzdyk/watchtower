@@ -11,7 +11,7 @@ import { ClientProvider } from "../client.tsx";
 import { IssueTitlesProvider } from "../issueTitles.tsx";
 import { run } from "../test/fixtures.ts";
 import { fakeClient, setupUser } from "../test/render.tsx";
-import { mockClipboard } from "../test/clipboard.ts";
+import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 import { formatDate } from "../time.ts";
 import type { WebClient } from "../client.tsx";
 import { AgentWorking, RunCard, resumeCommand } from "./RunCard.tsx";
@@ -178,6 +178,7 @@ describe("run card copy", () => {
     const c = card(run({ id, kind: "merge", status: "done", branch: "buzdykgregory/wt-743-copy", baseSha }));
     expect(within(c).getByText("3f2c9a10")).toHaveAttribute("title", id);
     expect(within(c).getByText("0123456")).toHaveAttribute("title", baseSha);
+    expectQuietButtonsInRows();
     await user.click(within(c).getByRole("button", { name: "Copy run ID" }));
     expect(writeText).toHaveBeenLastCalledWith(id);
     await user.click(within(c).getByRole("button", { name: "Copy branch" }));

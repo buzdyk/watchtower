@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
 import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, search, watch } from "../test/fixtures.ts";
-import { mockClipboard } from "../test/clipboard.ts";
+import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 import { headingFaults, mockOverflow, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
 import { formatDate } from "../time.ts";
@@ -2539,6 +2539,7 @@ describe("watch header", () => {
     expect(writeText).toHaveBeenLastCalledWith("WT-12");
     // The branch of the latest run that has one.
     expect(await within(header).findByText("buzdykgregory/wt-12-store")).toBeInTheDocument();
+    expectQuietButtonsInRows();
     await user.click(within(header).getByRole("button", { name: "Copy branch" }));
     expect(writeText).toHaveBeenLastCalledWith("buzdykgregory/wt-12-store");
   });
@@ -2550,6 +2551,7 @@ describe("watch header", () => {
     const header = (await v.findByRole("heading", { level: 1, name: "Watch" })).closest("header")!;
     await user.click(await within(header).findByRole("button", { name: "Copy branch" }));
     expect(writeText).toHaveBeenLastCalledWith("wt-chat");
+    expectQuietButtonsInRows();
     cleanup();
     const w = view(fakeClient({ getWatch: async () => ({ ...withRuns(started), issue: null }) }), "/watches/w1");
     const none = (await w.findByRole("heading", { level: 1, name: "Watch" })).closest("header")!;
