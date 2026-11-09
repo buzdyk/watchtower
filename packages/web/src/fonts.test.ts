@@ -18,11 +18,6 @@ const rule = (selector: string) => {
 
 const token = (name: string) => new RegExp(`--${name}:\\s*([^;]+);`).exec(rule(":root"))?.[1];
 
-// The rules of the process diagram: text in SVG boxes of a fixed size in px, which a larger font would overflow.
-// The chips are HTML, but in a foreignObject of a fixed size in px. The phone list also uses .process-node-count on
-// HTML, and a rule of its own gives that use a token.
-const diagram = /^\.process-(node-name|node-api|node-count|edge-label|chips|notes-head|notes-name)\b/;
-
 describe("fonts", () => {
   it("has the font and size tokens of the contract", () => {
     expect(token("font")).toMatch(/^"Inter Variable", system-ui,/);
@@ -80,10 +75,7 @@ describe("fonts", () => {
     const sizes = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].flatMap(([, selector, body]) =>
       [...body!.matchAll(/font-size:\s*([^;]+);/g)].map((m) => ({ selector: selector!.trim(), size: m[1]! })),
     );
-    const off = sizes.filter(
-      ({ selector, size }) =>
-        !/^var\(--text-(xs|sm|md|lg|xl)\)$/.test(size) && !/^[\d.]+em$/.test(size) && !diagram.test(selector),
-    );
+    const off = sizes.filter(({ size }) => !/^var\(--text-(xs|sm|md|lg|xl)\)$/.test(size) && !/^[\d.]+em$/.test(size));
     expect(off).toEqual([]);
     // The font shorthand also sets a size: it must not give one in px or rem.
     const shorthands = [...css.matchAll(/(?<![\w-])font:\s*([^;]+);/g)].map((m) => m[1]!);
@@ -91,8 +83,8 @@ describe("fonts", () => {
     expect(shorthands.filter((value) => /(^|[\s/])[\d.]+(px|rem)\b/.test(value))).toEqual([]);
   });
 
-  it("sizes the count in the heading of the phone list through a token, not with the px size of the diagram", () => {
-    expect(rule(".process-group .process-node-count")).toMatch(/font-size:\s*var\(--text-(xs|sm|md|lg|xl)\);/);
+  it("sizes the count of a state through a token, in the diagram and in the heading of the phone list", () => {
+    expect(rule(".process-node-count")).toMatch(/font-size:\s*var\(--text-(xs|sm|md|lg|xl)\);/);
   });
 
   it("gives code, kbd, pre and samp the mono font, and no rule names a mono font of its own", () => {
