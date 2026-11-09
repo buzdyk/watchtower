@@ -641,6 +641,69 @@ a {
   line-height: 1.4;
 }
 
+/* The events of the feed. A long title or detail wraps, and the detail shows at most three lines. */
+.event-title {
+  overflow-wrap: anywhere;
+}
+
+.event-detail {
+  display: -webkit-box;
+  margin: 0 0 var(--space-4);
+  overflow: hidden;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+/* The actor of an event. */
+.badge-actor-user {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.badge-actor-agent {
+  color: var(--text);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.badge-actor-watchtower {
+  color: var(--ok-text);
+  background: var(--ok-soft);
+}
+
+/* The actor filter of the Events page: one pressed button. */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.filter {
+  padding: var(--space-1) var(--space-3);
+  font: inherit;
+  color: var(--muted);
+  cursor: pointer;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+.filter:hover {
+  color: var(--text);
+}
+
+.filter[aria-pressed="true"] {
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
 .issue {
   font-weight: 600;
   font-variant-numeric: tabular-nums;

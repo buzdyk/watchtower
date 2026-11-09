@@ -363,8 +363,8 @@ describe("issue page tabs", () => {
 
   it("opens from the issue key of an inbox card", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ all: async () => [question({ issue: "WT-86" })] }), "/events");
-    const card = await v.findByRole("article", { name: "WT-86 Agent asks: Which store holds agent messages?" });
+    const v = view(fakeClient({ open: async () => [question({ issue: "WT-86" })] }), "/inbox/questions");
+    const card = await v.findByRole("article", { name: "Which store holds agent messages?" });
     const link = within(card).getByRole("link", { name: "WT-86" });
     expect(link).not.toHaveAttribute("aria-current");
     await user.click(link);

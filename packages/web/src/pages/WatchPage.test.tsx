@@ -2708,6 +2708,42 @@ describe("watch header", () => {
     expect(client.issues.get).not.toHaveBeenCalled();
   });
 
+  // The start line in the header, by its visible text.
+  const startLine = (v: View) =>
+    within(v.getByRole("heading", { level: 1 }).closest("header")!).queryByText(
+      (_, el) => el?.tagName === "P" && /^Started /.test(el.textContent ?? ""),
+    );
+
+  it.each([
+    ["user", "Started by the user"],
+    ["agent", "Started by an agent"],
+    ["watchtower", "Started by Watchtower"],
+  ] as const)("says in the header of a watch with an issue who started it: %s", async (startedBy, text) => {
+    const v = view(
+      fakeClient({ getWatch: async () => ({ ...withRuns(started), startedBy }), getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages" }) }),
+      "/watches/w1",
+    );
+    await v.findByRole("heading", { level: 1, name: "Store the agent messages" });
+    await waitFor(() => expect(startLine(v)).toHaveTextContent(new RegExp(`^${text}$`)));
+  });
+
+  it("says in the header of a watch without an issue who started it, with the date", async () => {
+    const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null })), issue: null, startedBy: "watchtower" }) }), "/watches/w1");
+    await v.findByRole("heading", { level: 1, name: "Watch" });
+    await waitFor(() => expect(startLine(v)).toHaveTextContent(`Started by Watchtower ${formatDate("2026-10-20T10:00:00.000Z")}`));
+  });
+
+  it("shows no start actor in the header of a watch with startedBy null", async () => {
+    const v = view(
+      fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12", title: "Store the agent messages" }) }),
+      "/watches/w1",
+    );
+    await v.findByRole("heading", { level: 1, name: "Store the agent messages" });
+    await v.findByText((_, el) => el?.tagName === "P" && /^Linear status /.test(el.textContent ?? ""));
+    expect(startLine(v)).toBeNull();
+    expect(v.queryByText(/Started by/)).not.toBeInTheDocument();
+  });
+
   // The done line in the header, by its visible text. The badge splits the text into more than one element.
   const headerDone = (v: View) =>
     within(v.getByRole("heading", { level: 1 }).closest("header")!).queryByText(

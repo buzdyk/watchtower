@@ -12,6 +12,7 @@ import {
   draft,
   draftDoc,
   extraction,
+  feedEvent,
   inProgressWatch,
   issue,
   message,
@@ -126,6 +127,7 @@ const states: Record<State, Overrides> = {
     done: async () => doneRows(),
     ops: async () => opsState(),
     releases: async () => [release()],
+    feed: async () => ({ events: [feedEvent({ detail: "The summary of the run." }), feedEvent({ id: "a", actor: null })], next: "c2" }),
   },
   error: {
     sightings: down,
@@ -156,6 +158,7 @@ const states: Record<State, Overrides> = {
     runner: down,
     ops: down,
     releases: down,
+    feed: down,
   },
 };
 

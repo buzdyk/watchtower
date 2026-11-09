@@ -120,6 +120,8 @@ export function fakeClient(overrides: {
   startOps?: WebClient["ops"]["start"];
   // The releases, newest first.
   releases?: WebClient["releases"]["list"];
+  // The pages of GET /feed. Defaults to an empty feed.
+  feed?: WebClient["feed"];
 } = {}) {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
@@ -281,6 +283,7 @@ export function fakeClient(overrides: {
     releases: {
       list: vi.fn<WebClient["releases"]["list"]>(overrides.releases ?? (() => Promise.resolve([]))),
     },
+    feed: vi.fn<WebClient["feed"]>(overrides.feed ?? (() => Promise.resolve({ events: [], next: null }))),
   } satisfies WebClient;
 }
 
