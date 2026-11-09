@@ -49,15 +49,26 @@ const rulesFor = (selector: string) =>
     .map((r) => r.body)
     .join("");
 
-// The role of a badge class: the role of its text color and its background.
+// The value of a property for this selector. A later declaration overrides an earlier one, as in the browser, so
+// the last one wins.
+const valueOf = (selector: string, property: string) =>
+  [...rulesFor(selector).matchAll(new RegExp(`(?:^|[^-])${property}:\\s*([^;]+);`, "g"))].at(-1)?.[1]?.trim();
+
+// The role of a color value: "var(--danger-fg)" with the suffix "fg" gives "danger".
+const roleIn = (value: string | undefined, suffix: string) =>
+  new RegExp(`^var\\(--([a-z]+)-${suffix}\\)$`).exec(value ?? "")?.[1];
+
+// The role of a badge class: the role of its text color, and its background has the same role.
 const roleOf = (selector: string) => {
-  const body = rulesFor(selector);
-  const fg = /(?:^|[^-])color:\s*var\(--([a-z]+)-fg\)/.exec(body)?.[1];
-  const bg = /background:\s*var\(--([a-z]+)-muted\)/.exec(body)?.[1];
+  const fg = roleIn(valueOf(selector, "color"), "fg");
+  const bg = roleIn(valueOf(selector, "background"), "muted");
   expect(fg, `${selector} color`).toBeDefined();
   expect(bg, `${selector} background`).toBe(fg);
   return fg;
 };
+
+// The badges with neutral text on no background. A ring shows their edge.
+const ringBadges = [".badge-auto-resolved", ".badge-not-published"];
 
 const sources = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
@@ -138,8 +149,12 @@ describe("status roles", () => {
     );
     expect(selectors.size).toBeGreaterThan(10);
     for (const selector of selectors) {
-      const body = rulesFor(selector);
-      expect(body, selector).toMatch(new RegExp(`(^|[^-])color:\\s*var\\(--(${roles.join("|")})-fg\\)`));
+      if (ringBadges.includes(selector)) {
+        expect(roleIn(valueOf(selector, "color"), "fg"), selector).toBe("neutral");
+        expect(valueOf(selector, "background"), selector).toBe("transparent");
+        continue;
+      }
+      expect(roles, selector).toContain(roleOf(selector));
     }
   });
 });
