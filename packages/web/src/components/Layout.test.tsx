@@ -415,9 +415,9 @@ describe("live sign", () => {
         .map(([, b]) => b)
         .join("\n");
     const top = blocks(css);
-    expect(body(top, ".live-live .live-dot")).toMatch(/background:\s*var\(--ok-text\);/);
-    expect(body(top, ".live-reconnecting .live-dot")).toMatch(/background:\s*var\(--warn-text\);/);
-    expect(body(top, ".live-offline .live-dot")).toMatch(/background:\s*var\(--danger\);/);
+    expect(body(top, ".live-live .live-dot")).toMatch(/background:\s*var\(--success-fg\);/);
+    expect(body(top, ".live-reconnecting .live-dot")).toMatch(/background:\s*var\(--attention-fg\);/);
+    expect(body(top, ".live-offline .live-dot")).toMatch(/background:\s*var\(--danger-fg\);/);
 
     // Below 768px the side menu does not show; from 768px the top bar does not show, and the side menu does.
     expect(body(top, ".sidebar")).toMatch(/(^|[;\s])display:\s*none;/);
