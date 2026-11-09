@@ -1087,10 +1087,29 @@ button.copy-quiet {
   opacity: 1;
 }
 
+/* After a click, a quiet button shows until the status goes. */
+button.copy-quiet.copy-copied,
+button.copy-quiet.copy-failed {
+  opacity: 1;
+}
+
 @media (hover: none) {
   button.copy-quiet {
     opacity: 1;
   }
+}
+
+/* The status after a click: Copied, or Could not copy. */
+.copy-status {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.copy-status-failed,
+button.copy-button.copy-failed {
+  color: var(--danger);
 }
 
 /* The Actions tab: the PR control, the link form and the run row, one under the other. */

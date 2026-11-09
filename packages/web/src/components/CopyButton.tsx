@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
 
 // How long the button says Copied, or Could not copy.
 export const SHOWN_MS = 2000;
@@ -30,6 +30,8 @@ async function writeText(text: string): Promise<void> {
 // quiet: the button shows only on hover and on focus of its row (a .card-meta, a .copy-row or a .title-line), so the row
 // stays quiet.
 // It stays a tab stop: the focus of the button is a focus in the row, so it shows.
+// After a click, the status shows next to the button for SHOWN_MS: Copied, or Could not copy with an X icon. While the
+// status shows, a quiet button shows too.
 export function CopyButton({ text, label = "Copy message", quiet = false }: { text: string; label?: string; quiet?: boolean }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -46,14 +48,16 @@ export function CopyButton({ text, label = "Copy message", quiet = false }: { te
     timer.current = setTimeout(() => setState("idle"), SHOWN_MS);
   };
 
-  const Icon = state === "copied" ? Check : Copy;
+  const Icon = state === "copied" ? Check : state === "failed" ? X : Copy;
+  const classes = ["copy-button", quiet && "copy-quiet", state !== "idle" && `copy-${state}`].filter(Boolean).join(" ");
   // The status is not in the button: the children of a button are presentational, so a screen reader can skip them.
+  // An empty status is visually hidden, so it takes no space in the row.
   return (
     <>
-      <button type="button" className={quiet ? "copy-button copy-quiet" : "copy-button"} aria-label={label} title={label} onClick={copy}>
+      <button type="button" className={classes} aria-label={label} title={label} onClick={copy}>
         <Icon className="icon" size={16} aria-hidden="true" focusable="false" />
       </button>
-      <span className="visually-hidden" role="status">
+      <span className={state === "idle" ? "visually-hidden" : `copy-status copy-status-${state}`} role="status">
         {state === "copied" ? "Copied" : state === "failed" ? "Could not copy" : ""}
       </span>
     </>
