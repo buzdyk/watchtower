@@ -747,7 +747,7 @@ a {
   display: -webkit-box;
   margin: 0 0 var(--space-4);
   overflow: hidden;
-  color: var(--muted);
+  color: var(--gray-11);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
@@ -755,21 +755,20 @@ a {
   line-clamp: 3;
 }
 
-/* The actor of an event. */
+/* The actor of an event, as a status role: the user is accent, an agent is neutral and Watch Tower is done. */
 .badge-actor-user {
-  color: var(--accent);
-  background: var(--accent-soft);
+  color: var(--accent-fg);
+  background: var(--accent-muted);
 }
 
 .badge-actor-agent {
-  color: var(--text);
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--neutral-fg);
+  background: var(--neutral-muted);
 }
 
 .badge-actor-watchtower {
-  color: var(--ok-text);
-  background: var(--ok-soft);
+  color: var(--done-fg);
+  background: var(--done-muted);
 }
 
 /* The actor filter of the Events page: one pressed button. */
@@ -783,22 +782,22 @@ a {
 .filter {
   padding: var(--space-1) var(--space-3);
   font: inherit;
-  color: var(--muted);
+  color: var(--gray-11);
   cursor: pointer;
   background: none;
-  border: 1px solid var(--border);
+  border: 1px solid var(--gray-6);
   border-radius: 999px;
 }
 
 .filter:hover {
-  color: var(--text);
+  color: var(--gray-12);
 }
 
 .filter[aria-pressed="true"] {
   font-weight: 600;
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: var(--accent);
+  color: var(--accent-fg);
+  background: var(--accent-muted);
+  border-color: var(--accent-fg);
 }
 
 .issue {
