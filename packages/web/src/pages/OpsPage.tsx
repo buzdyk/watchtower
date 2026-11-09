@@ -299,14 +299,16 @@ function Releases({
   );
 }
 
-// A release with nothing to show but its status is one line: a done release with no PRs that has a PR list, and a
-// failed release. A release with an error of the PR list or of the publish keeps its card, so that the error shows.
-// A done release with no SHA or no previous SHA keeps its card, which says why it has no PR list.
+// A release with no data is one line: a done release with no PRs that has a PR list, and a failed release with no
+// PRs. A failed release with PRs keeps its card, so that its PRs show. A release with an error of the PR list or of
+// the publish keeps its card, so that the error shows. A done release with no SHA or no previous SHA keeps its card,
+// which says why it has no PR list.
 const compact = (release: Release) =>
   release.prsError === null &&
   release.publishError === null &&
+  release.prs.length === 0 &&
   (release.status === "failed" ||
-    (release.status === "done" && release.prs.length === 0 && release.sha !== null && release.prevSha !== null));
+    (release.status === "done" && release.sha !== null && release.prevSha !== null));
 
 // The name of a release line is its status, its SHA and its date. The rest of the line, with the link, is not in the
 // name.

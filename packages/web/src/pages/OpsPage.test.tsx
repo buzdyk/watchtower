@@ -665,6 +665,24 @@ describe("ops page", () => {
       expect(row).toHaveAccessibleName(new RegExp(`^${name} \\S`));
     });
 
+    it("a failed release with PRs is a full card that lists its PRs", async () => {
+      const pr = { number: 281, title: "Add the release", url: "https://github.com/o/r/pull/281", issue: null };
+      const row = await one(release({ status: "failed", failedStep: "make up", prevSha: SHA, prs: [pr] }));
+      expect(isLine(row)).toBe(false);
+      const prs = within(row).getByRole("list", { name: "PRs" });
+      expect(within(prs).getByRole("link", { name: "#281" })).toHaveAttribute("href", pr.url);
+      expect(within(row).getByText("Failed step: make up")).toHaveClass("run-error");
+    });
+
+    it.each([
+      ["a previous SHA", { prevSha: SHA }],
+      ["no previous SHA", { prevSha: null }],
+    ] as const)("a failed release with no PRs and %s is one line", async (_, overrides) => {
+      const row = await one(release({ status: "failed", failedStep: "make up", prs: [], ...overrides }));
+      expect(isLine(row)).toBe(true);
+      expect(within(row).queryByRole("list", { name: "PRs" })).not.toBeInTheDocument();
+    });
+
     it("a running release is a full card", async () => {
       const row = await one(release({ status: "running", sha: null, finishedAt: null, prevSha: SHA }));
       expect(isLine(row)).toBe(false);
