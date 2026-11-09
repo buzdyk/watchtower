@@ -1,8 +1,11 @@
-import { act, within } from "@testing-library/react";
+import { act, render, within } from "@testing-library/react";
 import type { OpsState, Release, Run } from "@watchtower/contract";
+import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChangesProvider } from "../changes.tsx";
+import { ClientProvider } from "../client.tsx";
 import { run } from "../test/fixtures.ts";
-import { RELEASES_PAGE, SUPERVISOR_STALE_MS } from "./OpsPage.tsx";
+import { OpsPage, RELEASES_PAGE, SUPERVISOR_STALE_MS } from "./OpsPage.tsx";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { FALLBACK_LOAD_MS } from "../useLive.ts";
 
@@ -55,8 +58,9 @@ const releaseList = (v: View) => within(page(v)).findByRole("list", { name: "Rel
 const releaseButton = async (v: View) =>
   within(await within(page(v)).findByRole("article", { name: "Release" })).getByRole("button", { name: "Release" });
 const tab = (v: View, name: string) => within(page(v)).getByRole("tab", { name });
-// A release with nothing to show is one line, not a card.
-const isLine = (row: HTMLElement) => row.classList.contains("release-line");
+// A release with nothing to show is one line, not a card. A card says when the release started, and a line shows only
+// the date.
+const isLine = (row: HTMLElement) => within(row).queryByText(/^Started/) === null;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -672,6 +676,12 @@ describe("ops page", () => {
       expect(isLine(row)).toBe(false);
       expect(within(row).getByText(error)).toHaveClass("run-error");
     });
+
+    it("a failed release card with no failed step says that no failed step is recorded", async () => {
+      const row = await one(release({ status: "failed", failedStep: null, prsError: "git cannot read the PRs." }));
+      expect(isLine(row)).toBe(false);
+      expect(within(row).getByText("No failed step recorded. Open the watch for the cause.")).toHaveClass("run-error");
+    });
   });
 
   describe("tabs", () => {
@@ -715,6 +725,34 @@ describe("ops page", () => {
       expect(await releaseButton(v)).toBeInTheDocument();
       await user.keyboard("{ArrowLeft}");
       expect(tab(v, "Commands")).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("writes the tab in the URL on a click", async ({ signal }) => {
+      const user = setupUser(signal);
+      let at = "";
+      const Probe = () => {
+        const location = useLocation();
+        at = location.pathname + location.search;
+        return null;
+      };
+      const v = within(
+        render(
+          <ClientProvider client={fakeClient({ ops: async () => ops() })}>
+            <ChangesProvider source={changes}>
+              <MemoryRouter initialEntries={["/ops"]}>
+                <OpsPage />
+                <Probe />
+              </MemoryRouter>
+            </ChangesProvider>
+          </ClientProvider>,
+        ).container,
+      );
+      await releaseButton(v);
+      expect(at).toBe("/ops");
+      await user.click(tab(v, "Commands"));
+      expect(at).toBe(COMMANDS);
+      await user.click(tab(v, "Releases"));
+      expect(at).toBe("/ops");
     });
 
     it.each([
