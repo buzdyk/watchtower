@@ -2007,7 +2007,7 @@ export const FeedEvent = z.object({
   kind: FeedEventKind,
   watchId: Id.nullable(),
   // The title of the issue, the ops action, "Release check", the first line of the prompt of the first run, the
-  // issue key, or "No prompt".
+  // issue key, or "No prompt". An event with no watch gets "".
   watchTitle: z.string(),
   issue: IssueKey.nullable(),
   text: z.string(),
@@ -2019,7 +2019,7 @@ export const FeedEvent = z.object({
   waiting: z.boolean(),
 });
 
-// The ID of the event of GET /feed that asks the question. The client finds the event of an open question by this ID.
+// The ID of the event of GET /feed that asks the question.
 export function questionAskedEventId(questionId: string): string {
   return `question:${questionId}-asked`;
 }
