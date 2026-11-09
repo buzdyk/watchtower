@@ -504,11 +504,11 @@ function DoneWatchCard({ watch }: { watch: DoneWatch }) {
 }
 
 // One line for an ops or a check watch: its kind, its title with a link to the watch, the status of an op, and the
-// done date.
+// done date. Many rows have the same title, so the name of the row has the done date too.
 function DoneLine({ watch, facts, kind }: { watch: DoneWatch; facts: TitleFacts; kind: "ops" | "check" }) {
   const title = titleOf(facts);
   return (
-    <article className="card card-line" aria-label={`${title} watch`}>
+    <article className="card card-line" aria-label={watch.doneAt ? `${title}, done ${formatDate(watch.doneAt)}` : title}>
       <p className="card-meta">
         <span className="badge">{DONE_BADGES[kind]}</span>
         <Link className="card-line-title" to={`/watches/${encodeURIComponent(watch.id)}`}>

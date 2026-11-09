@@ -955,7 +955,7 @@ describe("done list", () => {
       "/watches/done",
     );
     const cards = await v.findAllByRole("article");
-    expect(cardLabels(cards)).toEqual(["Release release-12 watch", "Restart the runner watch", "Release watch"]);
+    expect(cardLabels(cards)).toEqual(["Release release-12", "Restart the runner", "Release"].map((title) => `${title}, done ${formatDate(at)}`));
     const [release, restart] = cards as [HTMLElement, HTMLElement];
     for (const card of cards) expect(within(card).queryByRole("heading")).not.toBeInTheDocument();
     expect(within(release).getByText("Ops")).toBeInTheDocument();
@@ -967,13 +967,27 @@ describe("done list", () => {
     for (const card of cards) expect(card).not.toHaveTextContent(/No prompt|No issue|Took|runs?\b|messages?\b/);
   });
 
+  it("names each done ops row with its done date, so two rows with the same title have different names", async () => {
+    const restart = (id: string, doneAt: string): DoneRow => ({
+      kind: "watch",
+      watch: doneWatch({ id, issue: null, issueTitle: null, issueStatus: null, firstRunKind: "ops", ops: { action: "runner", status: "done", tag: null }, doneAt }),
+    });
+    const first = "2026-10-20T12:00:00.000Z";
+    const second = "2026-10-21T09:30:00.000Z";
+    const v = view(fakeClient({ done: async () => [restart("w1", second), restart("w2", first)] }), "/watches/done");
+    const newer = await v.findByRole("article", { name: `Restart the runner, done ${formatDate(second)}` });
+    const older = v.getByRole("article", { name: `Restart the runner, done ${formatDate(first)}` });
+    expect(within(newer).getByRole("link", { name: "Restart the runner" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(older).getByRole("link", { name: "Restart the runner" })).toHaveAttribute("href", "/watches/w2");
+  });
+
   it("shows a check row as one line: Release check, a Check badge, the done date and a link to the watch", async () => {
     const at = "2026-10-20T12:00:00.000Z";
     const v = view(
       fakeClient({ done: async () => [{ kind: "watch", watch: doneWatch({ id: "w1", issue: null, issueTitle: null, issueStatus: null, firstRunKind: "check", doneAt: at }) }] }),
       "/watches/done",
     );
-    const card = await v.findByRole("article", { name: "Release check watch" });
+    const card = await v.findByRole("article", { name: `Release check, done ${formatDate(at)}` });
     expect(within(card).queryByRole("heading")).not.toBeInTheDocument();
     expect(within(card).getByText("Check")).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "Release check" })).toHaveAttribute("href", "/watches/w1");
@@ -1006,7 +1020,7 @@ describe("done list", () => {
     expect(withIssue).toHaveTextContent("2 runs");
     for (const badge of ["Chat", "Ops", "Check"]) expect(within(withIssue).queryByText(badge)).not.toBeInTheDocument();
 
-    const op = v.getByRole("article", { name: "Op watch" });
+    const op = v.getByRole("article", { name: /^Op, done / });
     expect(within(op).getByText("Ops")).toBeInTheDocument();
     expect(within(op).getByRole("link", { name: "Op" })).toHaveAttribute("href", "/watches/w3");
     expect(within(op).queryByRole("heading")).not.toBeInTheDocument();
