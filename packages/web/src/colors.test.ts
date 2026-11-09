@@ -290,6 +290,22 @@ const optionCases = themes.flatMap(([theme, block]) => {
 });
 const markCases = [...surfaceCases, ...optionCases];
 
+// The text of each component, with no tests.
+const components = sources(import.meta.dirname)
+  .filter((file) => file.endsWith(".tsx") && !file.endsWith(".test.tsx"))
+  .map((file) => readFileSync(file, "utf8"));
+// The classes that a className in the components puts next to "badge", such as "sighting-hint".
+const badgeClassNames = components
+  .flatMap((text) => [...text.matchAll(/className=\{?[`"]([^`"]*)/g)].map((m) => m[1]!.split(/\s+/)))
+  .filter((tokens) => tokens.includes("badge"))
+  .flatMap((tokens) => tokens.filter((t) => /^[a-z][a-z0-9-]*$/.test(t)));
+const isBadge = (name: string) => name === "badge" || name.startsWith("badge-") || badgeClassNames.includes(name);
+// The compounds of a selector: "a > b.c" has "a" and "b.c".
+const compoundsOf = (selector: string) => selector.split(/[\s>+~]+/).filter(Boolean);
+// The classes of a compound. A class in ":not()" does not select the element.
+const classesOf = (compound: string) =>
+  [...compound.replace(/:not\([^)]*\)/g, "").matchAll(/\.([a-z0-9-]+)/g)].map((m) => m[1]!);
+
 describe("status contrast (WCAG 1.4.11)", () => {
   it.each(markCases.map(([theme, mark, fg, bg, ratio]) => [theme, mark, fg, bg, ratio.toFixed(2), ratio]))(
     "%s: %s, %s against %s: %s:1",
@@ -304,18 +320,11 @@ describe("status contrast (WCAG 1.4.11)", () => {
 
   it("rings each badge in the color of its text, so the ring has the contrast of the text role", () => {
     expect(valueOf(".badge", "box-shadow")).toBe("inset 0 0 0 1px currentColor");
-    // The classes that a className in the sources puts next to "badge", such as "sighting-hint".
-    const classNames = sources(import.meta.dirname)
-      .filter((file) => file.endsWith(".tsx") && !file.endsWith(".test.tsx"))
-      .flatMap((file) => [...readFileSync(file, "utf8").matchAll(/className=\{?[`"]([^`"]*)/g)].map((m) => m[1]!.split(/\s+/)))
-      .filter((tokens) => tokens.includes("badge"))
-      .flatMap((tokens) => tokens.filter((t) => /^[a-z][a-z0-9-]*$/.test(t)));
-    expect(classNames).toContain("sighting-hint");
-    const isBadge = (name: string) => name === "badge" || name.startsWith("badge-") || classNames.includes(name);
+    expect(badgeClassNames).toContain("sighting-hint");
     // A rule styles the badge when the last compound of a selector has a badge class. The compound can have a
     // tag and a state, as in "button.badge-blocked:hover".
     const badgeRules = rules.filter((r) =>
-      r.selectors.some((s) => [...(s.split(/[\s>+~]+/).at(-1) ?? "").matchAll(/\.([a-z0-9-]+)/g)].some((m) => isBadge(m[1]!))),
+      r.selectors.some((s) => [...(compoundsOf(s).at(-1) ?? "").matchAll(/\.([a-z0-9-]+)/g)].some((m) => isBadge(m[1]!))),
     );
     const selectors = badgeRules.flatMap((r) => r.selectors);
     expect(selectors).toContain(".sighting-hint");
@@ -332,23 +341,28 @@ describe("status contrast (WCAG 1.4.11)", () => {
     }
   });
 
-  it("dims no element that holds a badge, so the ring of the badge keeps its contrast", () => {
-    const tsx = sources(import.meta.dirname)
-      .filter((file) => file.endsWith(".tsx") && !file.endsWith(".test.tsx"))
-      .map((file) => readFileSync(file, "utf8"));
-    // The classes of the last compound of each selector of a rule that sets an opacity below 1. A class in
-    // ":not()" does not select the element.
-    const dimmed = rules
-      .filter((r) => [...r.body.matchAll(/(?:^|[^-])opacity:\s*([0-9.]+)/g)].some((m) => Number(m[1]) < 1))
-      .flatMap((r) => r.selectors)
-      .flatMap((s) => [...(s.split(/[\s>+~]+/).at(-1) ?? "").replace(/:not\([^)]*\)/g, "").matchAll(/\.([a-z0-9-]+)/g)])
-      .map((m) => m[1]!);
-    expect(dimmed).toContain("select-box");
+  it("dims no badge and no element that holds a badge, so the ring of the badge keeps its contrast", () => {
+    // An opacity is a number or a percent.
+    const opacities = (body: string) =>
+      [...body.matchAll(/(?:^|[^-])opacity:\s*([0-9.]+)(%?)/g)].map((m) => Number(m[1]) / (m[2] ? 100 : 1));
+    const selectors = rules.filter((r) => opacities(r.body).some((o) => o < 1)).flatMap((r) => r.selectors);
+    // The classes of the dimmed elements that can hold a badge. A last compound with no class, such as "*", also
+    // dims a badge child of the compound before it, unless it leaves out the badge with ":not(.badge)".
+    const holders: string[] = [];
+    for (const selector of selectors) {
+      const compounds = compoundsOf(selector);
+      const last = compounds.at(-1) ?? "";
+      const classes = classesOf(last);
+      expect(classes.filter(isBadge), selector).toEqual([]);
+      if (classes.length > 0) holders.push(...classes);
+      else if (!last.includes(":not(.badge)")) holders.push(...classesOf(compounds.at(-2) ?? ""));
+    }
+    expect(holders).toContain("select-box");
     // The element of each such class must not hold an element with the class "badge". A void element, such as
     // the input of ".select-box", holds no element.
     const voids = ["input", "img", "br", "hr"];
-    for (const name of dimmed) {
-      for (const text of tsx) {
+    for (const name of holders) {
+      for (const text of components) {
         for (const open of text.matchAll(new RegExp(`<([a-z]+)\\b[^>]*["'\`\\s]${name}["'\`\\s][^>]*>`, "g"))) {
           if (voids.includes(open[1]!) || open[0].endsWith("/>")) continue;
           const start = open.index + open[0].length;
