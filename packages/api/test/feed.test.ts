@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { type Client, type FeedEvent, FEED_PAGE_MAX } from "@watchtower/contract";
+import { type Client, EXTRACTION_QUESTION, type FeedEvent, FEED_PAGE_MAX } from "@watchtower/contract";
 import { extractions, questions, releases, runs, watches } from "../src/db/schema.ts";
 import { agentRun, decisionInput, issueInput, questionInput, setup } from "./helpers.ts";
 
@@ -267,6 +267,27 @@ describe("GET /feed", () => {
     const events = await all(client);
     expect(byId(events, `${mine.id}-message`)).toMatchObject({ actor: "user", kind: "message", text: "Wrote: Use the cache.", at: mine.createdAt });
     expect(events.filter((e) => e.id.startsWith(agent.id))).toEqual([]);
+  });
+
+  it("messages: the Fix here message of Jev is watchtower, and a withdrawn Fix here message is not in the feed", async () => {
+    const { client } = await setup({ extractionAuto: true });
+    const run = await agentRun(client, "WT-1");
+    await client.runs.update(run.id, { worktree: "/wt/WT-1" });
+    const byJev = await client.extractions.record({ runId: run.id, ...extraction, title: "Fixed by Jev" });
+    const probabilities = { file: 0.02, drop: 0.02, fix: 0.92, scope: 0.02, dev: 0.02 };
+    await client.extractions.addHint(byJev.id, { question: EXTRACTION_QUESTION, model: "jev-latest@1.14.0", probabilities });
+    expect(await client.extractions.get(byJev.id)).toMatchObject({ status: "fixing", decidedBy: "jev" });
+    const withdrawn = await client.extractions.record({ runId: run.id, ...extraction, title: "Withdrawn" });
+    await client.extractions.fixHere(withdrawn.id);
+    await client.extractions.unfix(withdrawn.id);
+    const messages = (await client.watches.messages(run.watchId)).filter((m) => m.author === "user");
+    expect(messages).toHaveLength(2);
+    const [jev, mine] = messages;
+    expect(mine!.withdrawnAt).not.toBeNull();
+    const events = await all(client);
+    expect(byId(events, `${jev!.id}-message`)).toMatchObject({ actor: "watchtower", kind: "message" });
+    expect(byId(events, `${mine!.id}-message`)).toBeUndefined();
+    expect(events.filter((e) => e.kind === "message" && e.actor === "user")).toEqual([]);
   });
 
   it("release done and failed: watchtower, with the tag and the number of PRs", async () => {

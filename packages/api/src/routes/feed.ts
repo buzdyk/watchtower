@@ -46,6 +46,7 @@ const answer = (q: string) =>
 // detail: the summary or error of a run, the answer of a question, the failed step of a release, or else its prsError.
 // extra: the duration of a run in ms, how a watch became done, the issue of an extraction, or the PR count of a release.
 // A release with a prsError, or with no sha (it ended with no PUT), has an empty prs that is not its PR list: no count.
+// A user message is the Fix here message of Jev when its extraction has decided_by jev. A withdrawn message is not in it.
 // A watch became done by a merge (mergeDoneAt = doneAt), by the end of its ops or check run (the run ended at doneAt),
 // or else by Mark done of the user.
 const UNION = `
@@ -89,8 +90,10 @@ SELECT e.id || '-' || e.status, 1, coalesce(e.decided_at, e.created_at), CASE WH
   'extraction-' || e.status, e.watch_id, e.title, NULL, e.issue, NULL
 FROM extractions e WHERE e.status IN ('filed', 'dropped', 'fixed')
 UNION ALL
-SELECT m.id || '-message', 1, m.created_at, 'user', 'message', m.watch_id, m.text, NULL, NULL, NULL
-FROM messages m WHERE m.author = 'user'
+SELECT m.id || '-message', 1, m.created_at,
+  CASE WHEN EXISTS (SELECT 1 FROM extractions x WHERE x.fix_message_id = m.id AND x.decided_by = 'jev') THEN 'watchtower' ELSE 'user' END,
+  'message', m.watch_id, m.text, NULL, NULL, NULL
+FROM messages m WHERE m.author = 'user' AND m.withdrawn_at IS NULL
 UNION ALL
 SELECT l.id || '-' || l.status, 1, l.finished_at, 'watchtower', 'release-' || l.status, r.watch_id, l.tag,
   CASE WHEN l.status = 'failed' AND l.failed_step IS NOT NULL THEN l.failed_step ELSE l.prs_error END,
