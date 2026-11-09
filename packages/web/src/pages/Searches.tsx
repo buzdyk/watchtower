@@ -1,6 +1,6 @@
 import { useId } from "react";
 import type { Search } from "@watchtower/contract";
-import { formatDate } from "../time.ts";
+import { Time } from "../components/Time.tsx";
 
 // The searches of the web of a watch, oldest first. The search agent wrote each summary and overview, and nobody
 // checked them, so each card says so. The text is plain: it does not go through Markdown.
@@ -27,7 +27,7 @@ function SearchCard({ search }: { search: Search }) {
       <p className="card-meta">
         <span className={`badge badge-${search.status}`}>{search.status}</span>
         <span className="badge badge-unchecked">From the web: not checked</span>
-        <time dateTime={search.createdAt}>{formatDate(search.createdAt)}</time>
+        <Time at={search.createdAt} />
       </p>
       <h2 id={`${id}-title`} className="card-title">
         {search.question}

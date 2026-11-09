@@ -1,5 +1,9 @@
 const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 const absolute = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
+const day = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
+
+// From this age on, a relative time gives the date: "Oct 20, 2026", not "12 days ago".
+const WEEK_S = 7 * 86_400;
 
 const units: [Intl.RelativeTimeFormatUnit, number][] = [
   ["day", 86_400],
@@ -7,8 +11,11 @@ const units: [Intl.RelativeTimeFormatUnit, number][] = [
   ["minute", 60],
 ];
 
+// A time relative to now, for example "just now", "5 minutes ago" or "in 2 hours". A time a week or more from now
+// gives the date.
 export function formatRelative(iso: string, now = Date.now()): string {
   const seconds = Math.round((new Date(iso).getTime() - now) / 1000);
+  if (Math.abs(seconds) >= WEEK_S) return day.format(new Date(iso));
   for (const [unit, size] of units) {
     if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit);
   }
@@ -33,7 +40,6 @@ export function formatDuration(fromIso: string, toIso: string | number = Date.no
 }
 
 const clock = new Intl.DateTimeFormat("en", { timeStyle: "medium" });
-const day = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
 
 // The time of day with seconds, for example "9:00:05 AM". When the day is not today, the date comes
 // first, for example "Oct 20, 2026, 9:00:05 AM".

@@ -2,7 +2,7 @@ import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, type DoneIssue, type DoneRow } from "@watchtower/contract";
 import { doneWatch, inProgressWatch, issue, run, watch } from "../test/fixtures.ts";
-import { formatDate } from "../time.ts";
+import { formatDate, formatRelative } from "../time.ts";
 import { changes, fakeClient, renderApp, setupUser, type View, view } from "../test/render.tsx";
 
 afterEach(() => {
@@ -891,6 +891,9 @@ describe("done list", () => {
     expect(within(full).getByRole("link", { name: "WT-1: Store the runs" })).toHaveAttribute("href", "/watches/w1");
     expect(full).toHaveTextContent("Linear status Done");
     expect(full).toHaveTextContent("Took 2h 5m");
+    // A duration is not a time: it is not a <time>, and the done date is the only time on the card.
+    expect(within(full).getByText("Took 2h 5m").tagName).toBe("SPAN");
+    expect(full.querySelectorAll("time")).toHaveLength(1);
     expect(full).toHaveTextContent("3 runs");
     expect(within(full).getByRole("link", { name: "Pull request #12" })).toHaveAttribute("href", pr);
     for (const badge of ["Chat", "Ops", "Check"]) expect(within(full).queryByText(badge)).not.toBeInTheDocument();
@@ -1177,7 +1180,7 @@ describe("done list", () => {
       const items = within(region).getAllByRole("listitem");
       expect(items).toHaveLength(2);
       expect(within(items[0]!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/watches/w2");
-      expect(items[0]).toHaveTextContent(`WT-2implementationRunning: api, dbReported ${formatDate(reported)}`);
+      expect(items[0]).toHaveTextContent(`WT-2implementationRunning: api, dbReported ${formatRelative(reported)}`);
       expect(items[0]!.querySelector("time")).toHaveAttribute("dateTime", reported);
       expect(within(items[1]!).getByRole("link", { name: "No issue" })).toHaveAttribute("href", "/watches/w3");
       expect(items[1]).toHaveTextContent("chat");
@@ -1202,7 +1205,7 @@ describe("done list", () => {
       );
       await v.findByRole("region", { name: "Stacks still up" });
       const [oldItem, freshItem] = list(v).getAllByRole("listitem");
-      expect(oldItem).toHaveTextContent(`Stack unknown since ${formatDate(old)}`);
+      expect(oldItem).toHaveTextContent(`Stack unknown since ${formatRelative(old)}`);
       expect(oldItem).not.toHaveTextContent("Running: api");
       expect(freshItem).toHaveTextContent("Running: api");
       expect(freshItem).not.toHaveTextContent("Stack unknown");

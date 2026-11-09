@@ -11,6 +11,11 @@ describe("formatRelative", () => {
     [120, "2 minutes ago"],
     [3 * 3600, "3 hours ago"],
     [86_400, "yesterday"],
+    [6 * 86_400, "6 days ago"],
+    [7 * 86_400, "Oct 16, 2026"],
+    [12 * 86_400, "Oct 11, 2026"],
+    [-2 * 3600, "in 2 hours"],
+    [-8 * 86_400, "Oct 31, 2026"],
   ])("formats %i seconds ago as %s", (seconds, text) => {
     expect(formatRelative(ago(seconds), now)).toBe(text);
   });

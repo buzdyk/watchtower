@@ -5,7 +5,8 @@ import type { Run } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate, formatDuration, formatRelative } from "../time.ts";
-import { CLOCK_MS, useNow } from "../useLive.ts";
+import { Time } from "../components/Time.tsx";
+import { useNow } from "../useLive.ts";
 
 // The runner sends a heartbeat each 30 s while the agent of a run works. After four missed heartbeats,
 // a running run is unhealthy. A waiting run has no agent at work, so it gets no heartbeats: its icon
@@ -286,10 +287,9 @@ function WaitsForCheckText({ wait }: { wait: NonNullable<Run["waitsForCheck"]> }
   );
 }
 
-// The time for the age of a stack report. The clock can stop in a hidden tab or a sleep, so it uses the later time.
+// The time for the age of a stack report.
 export function useStackNow(): number {
-  const clock = useNow(CLOCK_MS);
-  return Math.max(clock, Date.now());
+  return useNow();
 }
 
 // True when the report is too old to show its state: the state of the stack is unknown (ADR 0010). Each view of a
@@ -308,17 +308,14 @@ export function RunStackLine({ run }: { run: Run }) {
   if (stackIsOld(stack, now)) {
     return (
       <p className="run-held">
-        Stack unknown since <time dateTime={at}>{formatDate(at)}</time>
+        Stack unknown since <Time at={at} />
       </p>
     );
   }
   return (
     <>
       <p className="run-held">
-        {stackState(stack)}, reported{" "}
-        <time dateTime={at} title={formatDate(at)}>
-          {formatRelative(at, now)}
-        </time>
+        {stackState(stack)}, reported <Time at={at} />
       </p>
       {stack.worktreeRunnerPid !== null && <p className="run-held">A runner runs in this worktree</p>}
     </>
@@ -358,10 +355,8 @@ function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
 
 // The card is outside the message log, so a screen reader does not announce each new heartbeat age.
 export function AgentWorking({ run }: { run: Run | undefined }) {
-  const clock = useNow(CLOCK_MS);
+  const now = useNow();
   if (!run || (run.status !== "queued" && run.status !== "running" && run.status !== "interrupted")) return null;
-  // The clock can stop in a hidden tab or a sleep, so the age uses the later time.
-  const now = Math.max(clock, Date.now());
   const agent = run.sdkSessionId ? (
     <span title={run.sdkSessionId}>
       Agent <code>{run.sdkSessionId.slice(0, 8)}</code>
@@ -377,9 +372,7 @@ export function AgentWorking({ run }: { run: Run | undefined }) {
         {run.status === "running" && run.lastHeartbeatAt !== null && (
           <span className="working-heartbeat">
             <RunHeartbeat run={run} />
-            <time dateTime={run.lastHeartbeatAt} title={formatDate(run.lastHeartbeatAt)}>
-              {formatRelative(run.lastHeartbeatAt, now)}
-            </time>
+            <Time at={run.lastHeartbeatAt} />
           </span>
         )}
       </p>

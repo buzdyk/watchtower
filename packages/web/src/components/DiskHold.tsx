@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import { useClient } from "../client.tsx";
 import { lowDisks } from "../disk.ts";
-import { CLOCK_MS, useNow, useLive } from "../useLive.ts";
+import { useNow, useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { DISK_REPORT_MAX_AGE_MS } from "./DiskLine.tsx";
 
@@ -12,10 +12,7 @@ import { DISK_REPORT_MAX_AGE_MS } from "./DiskLine.tsx";
 export function DiskHold() {
   const client = useClient();
   const { data } = useLive(() => client.disk.get(), topicsOf("disk"));
-  const clock = useNow(CLOCK_MS);
-  // The timers of the clock can stop (a hidden tab, a sleep), so the age uses the later of the clock
-  // and the time now.
-  const now = Math.max(clock, Date.now());
+  const now = useNow();
   const report = data?.report;
   const held = report?.held && now - Date.parse(report.reportedAt) < DISK_REPORT_MAX_AGE_MS ? report : null;
   if (!held) return null;

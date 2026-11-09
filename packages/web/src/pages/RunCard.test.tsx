@@ -11,7 +11,7 @@ import { ClientProvider } from "../client.tsx";
 import { IssueTitlesProvider } from "../issueTitles.tsx";
 import { run } from "../test/fixtures.ts";
 import { fakeClient, setupUser } from "../test/render.tsx";
-import { formatDate } from "../time.ts";
+import { formatRelative } from "../time.ts";
 import type { WebClient } from "../client.tsx";
 import { AgentWorking, RunCard, resumeCommand } from "./RunCard.tsx";
 
@@ -667,7 +667,7 @@ describe("run card stack", () => {
   it("shows Stack unknown since the time of an old report, not its state", () => {
     const at = secondsAgo(91);
     const c = card(run({ stack: stack({ reportedAt: at, worktreeRunnerPid: 42 }) }));
-    expect(line(c)).toHaveTextContent(`Stack unknown since ${formatDate(at)}`);
+    expect(line(c)).toHaveTextContent(`Stack unknown since ${formatRelative(at)}`);
     expect(c).not.toHaveTextContent("Stack up");
     expect(c).not.toHaveTextContent("A runner runs in this worktree");
   });

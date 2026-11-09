@@ -32,7 +32,7 @@ import { Markdown } from "../components/Markdown.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { PrIconLink } from "../components/IconLinks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
-import { formatDate } from "../time.ts";
+import { Time } from "../components/Time.tsx";
 import { useLive, type Live } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { openCount, useOpenAsks, withAskChange } from "../openAsks.tsx";
@@ -363,7 +363,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   const doneLine = doneAt && (
     <p id={`${id}-done`} className="card-meta" tabIndex={-1}>
       Watch <span className="badge badge-done">done</span>{" "}
-      <time dateTime={doneAt}>{formatDate(doneAt)}</time>
+      <Time at={doneAt} />
     </p>
   );
   // The new PR shows in the header at once.
@@ -394,7 +394,7 @@ function WatchChat({ watchId }: { watchId: string }) {
           {state.data && (
             <p className="card-meta">
               <span>
-                Started <time dateTime={state.data.watch.createdAt}>{formatDate(state.data.watch.createdAt)}</time>
+                Started <Time at={state.data.watch.createdAt} />
               </span>
             </p>
           )}
@@ -1468,7 +1468,7 @@ function UserMessage({ text, createdAt, withdrawn = false }: { text: string; cre
     <article className={withdrawn ? "card message message-user message-withdrawn" : "card message message-user"} aria-label="Your message">
       <p className="card-meta">
         <span>You</span>
-        <time dateTime={createdAt}>{formatDate(createdAt)}</time>
+        <Time at={createdAt} />
         {withdrawn && <span className="badge">withdrawn</span>}
         <CopyButton text={text.trim()} />
       </p>
@@ -1613,7 +1613,7 @@ function AgentMessage({ message, box }: { message: Message; box: Box }) {
         {open ? (
           <p className="card-meta">
             <span>{label}</span>
-            <time dateTime={message.createdAt}>{formatDate(message.createdAt)}</time>
+            <Time at={message.createdAt} />
             <CopyButton text={message.text} />
           </p>
         ) : (
@@ -1669,7 +1669,7 @@ function AnsweredQuestion({ question, focus, box }: { question: Question; focus:
         {open ? (
           <p className="card-meta">
             {badge}
-            {answer && <time dateTime={answer.answeredAt}>{formatDate(answer.answeredAt)}</time>}
+            {answer && <Time at={answer.answeredAt} />}
           </p>
         ) : (
           <p className="card-meta box-line">

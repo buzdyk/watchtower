@@ -9,8 +9,8 @@ import { NotifyButton } from "../questionAlerts.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
-import { formatDate, formatRelative } from "../time.ts";
-import { CLOCK_MS, useNow, useLive } from "../useLive.ts";
+import { useLive } from "../useLive.ts";
+import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { type Focus, SightingCard } from "./SightingCard.tsx";
@@ -131,11 +131,10 @@ export function RoutingPage() {
 
 // The sightings come from the copy of the Linear issues. When every sync fails, this line stays old,
 // so the user can see that the copy is stale. A failed load keeps the last time on the line. The age
-// uses its own clock, so it grows also when a load does not end.
+// grows with the clock of the page, also when a load does not end.
 function LastSync() {
   const client = useClient();
   const { data, error } = useLive(() => client.issues.syncStatus(), topicsOf("syncStatus"));
-  const now = useNow(CLOCK_MS);
   if (!data) {
     return error ? (
       <p className="last-sync" role="alert">
@@ -144,14 +143,11 @@ function LastSync() {
     ) : null;
   }
   const at = data.lastSyncAt;
-  // The timers of the clock can stop (a hidden tab, a sleep), so the age uses the later of the clock
-  // and the time now.
-  const age = at ? formatRelative(at, Math.max(now, Date.now())) : null;
   return (
     <p className="last-sync">
       {at ? (
         <>
-          Last issue sync: <time dateTime={at} title={formatDate(at)}>{age}</time>.
+          Last issue sync: <Time at={at} />.
         </>
       ) : (
         "No successful issue sync recorded yet."
@@ -253,7 +249,7 @@ function EventCard({ event }: { event: Event }) {
     <article className="card event" aria-label={`${event.issue ?? "No issue"} ${event.text}`}>
       <p className="card-meta">
         <IssueLink issue={event.issue} withTitle />
-        <time dateTime={event.at}>{formatDate(event.at)}</time>
+        <Time at={event.at} />
         {event.open && <span className="badge badge-waiting">needs answer</span>}
       </p>
       <p className="summary">{event.text}</p>

@@ -1,9 +1,9 @@
 import type { DiskSpace } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { amount, gib, lowDisks } from "../disk.ts";
-import { CLOCK_MS, useNow, useLive } from "../useLive.ts";
+import { useNow, useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
-import { ReportTime } from "./CheckoutLine.tsx";
+import { Time } from "./Time.tsx";
 
 // The runner reports its disks at least once a minute, and at once on a change. A report this old says that
 // the runner does not check the disks.
@@ -16,7 +16,7 @@ export const DISK_REPORT_MAX_AGE_MS = 5 * 60_000;
 export function DiskLine() {
   const client = useClient();
   const { data, error } = useLive(() => client.disk.get(), topicsOf("disk"));
-  const clock = useNow(CLOCK_MS);
+  const now = useNow();
   if (!data) {
     return error ? (
       <p className="checkout-state checkout-warn" role="alert">
@@ -24,9 +24,6 @@ export function DiskLine() {
       </p>
     ) : null;
   }
-  // The timers of the clock can stop (a hidden tab, a sleep), so the age uses the later of the clock
-  // and the time now.
-  const now = Math.max(clock, Date.now());
   const { report } = data;
   if (!report || now - Date.parse(report.reportedAt) >= DISK_REPORT_MAX_AGE_MS) {
     // A report can be old because the api does not answer. Then the line does not blame the runner.
@@ -37,7 +34,7 @@ export function DiskLine() {
         </span>
         {report && (
           <>
-            {" "}Last report: <ReportTime report={report} now={now} />.
+            {" "}Last report: <Time at={report.reportedAt} />.
           </>
         )}
       </p>
@@ -55,7 +52,7 @@ export function DiskLine() {
   return (
     <p className={warn ? "checkout-state checkout-warn" : "checkout-state"}>
       {read.length > 0 && <>Disk space: {read.map(describe).join(", ")}. </>}
-      <span role="status">{state}</span> Checked <ReportTime report={report} now={now} />.
+      <span role="status">{state}</span> Checked <Time at={report.reportedAt} />.
     </p>
   );
 }

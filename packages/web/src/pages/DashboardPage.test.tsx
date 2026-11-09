@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ask, extraction, question, sighting } from "../test/fixtures.ts";
 import { watchAdditions, watchChanges } from "../test/a11y.ts";
 import { fakeClient, renderApp, reload } from "../test/render.tsx";
-import { formatDate } from "../time.ts";
+import { formatDate, formatRelative } from "../time.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -390,10 +390,12 @@ describe("the claim of the runner", () => {
     const usageLimit = { since: at(-60 * 60_000), resetsAt: at(4 * 60 * 60_000), limit: "five_hour" };
     renderApp(fakeClient({ runner: async () => ({ lease: null, report: { claimStop: null, usageLimit, reportedAt: at(0) } }) }));
     const status = await screen.findByText(/paused at a Claude usage limit/);
-    expect(status).toHaveTextContent(
-      `The runner is paused at a Claude usage limit until ${formatDate(usageLimit.resetsAt)}. Queued runs and answers wait.`,
-    );
-    expect(within(status).getByText(formatDate(usageLimit.resetsAt))).toHaveAttribute("dateTime", usageLimit.resetsAt);
+    expect(status).toHaveTextContent(/^The runner is paused at a Claude usage limit\. Queued runs and answers wait\.$/);
+    // The time is outside the status, so the status does not change on each tick of the clock.
+    const line = status.parentElement!;
+    expect(line).toHaveTextContent(`Resets ${formatRelative(usageLimit.resetsAt)}.`);
+    expect(within(line).getByText("in 4 hours")).toHaveAttribute("dateTime", usageLimit.resetsAt);
+    expect(within(line).getByText("in 4 hours")).toHaveAttribute("title", formatDate(usageLimit.resetsAt));
     expect(screen.queryByText(/stopped claiming runs/)).toBeNull();
   });
 
@@ -401,8 +403,10 @@ describe("the claim of the runner", () => {
     const usageLimit = { since: at(-60 * 60_000), resetsAt: at(-2 * 60_000), limit: "five_hour" };
     renderApp(fakeClient({ runner: async () => ({ lease: null, report: { claimStop: null, usageLimit, reportedAt: at(-60 * 60_000) } }) }));
     const status = await screen.findByText(/usage limit/);
-    expect(status).toHaveTextContent(/^The Claude usage limit was due to reset .+\.$/);
-    expect(within(status).getByText(formatDate(usageLimit.resetsAt))).toHaveAttribute("dateTime", usageLimit.resetsAt);
+    expect(status).toHaveTextContent(/^The Claude usage limit was due to reset\.$/);
+    const line = status.parentElement!;
+    expect(line).toHaveTextContent("Reset 2 minutes ago.");
+    expect(within(line).getByText("2 minutes ago")).toHaveAttribute("dateTime", usageLimit.resetsAt);
     expect(screen.queryByText(/paused|wait/)).toBeNull();
   });
 

@@ -5,6 +5,7 @@ import { useClient, type WebClient } from "../client.tsx";
 import { BoxToggle, useBoxOpen, type Box } from "../components/ChatBox.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
+import { Time } from "../components/Time.tsx";
 
 // What the cards need besides the list: the synced issues, the watch that is not done of each issue, and the issues
 // with a watch in any state. keys: the keys of the load. loadId: each load gives a new id. A copy of the facts, for
@@ -73,16 +74,14 @@ export function SuggestionList({ suggestion, watchId, facts, onStarted, onLink, 
         {open ? (
           <p className="card-meta">
             <span>Agent</span>
-            <time dateTime={suggestion.createdAt}>{formatDate(suggestion.createdAt)}</time>
+            <Time at={suggestion.createdAt} />
             <span id={`${bodyId}-title`}>Suggested issues</span>
           </p>
         ) : (
           <p className="card-meta box-line">
             <span id={`${bodyId}-title`}>Suggested issues</span>
             {/* On a narrow screen the time shrinks, so the title and the count stay whole. */}
-            <time dateTime={suggestion.createdAt} className="box-line-time">
-              {formatDate(suggestion.createdAt)}
-            </time>
+            <Time at={suggestion.createdAt} className="box-line-time" />
             <span>{count === 1 ? "1 issue" : `${count} issues`}</span>
           </p>
         )}

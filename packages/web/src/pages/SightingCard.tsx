@@ -11,7 +11,7 @@ import { useClient } from "../client.tsx";
 import { BlockedBadge } from "../components/Blockers.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
-import { formatDate } from "../time.ts";
+import { Time } from "../components/Time.tsx";
 
 // A request to move the focus to a card, or to the page title.
 export type Focus = { target: string };
@@ -115,7 +115,7 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
       <p className="card-meta">
         <IssueLink issue={sighting.issue} />
         {sighting.issueStatus && <span>{sighting.issueStatus}</span>}
-        <time dateTime={sighting.createdAt}>{formatDate(sighting.createdAt)}</time>
+        <Time at={sighting.createdAt} />
         {sighting.hint && (
           <span className="badge sighting-hint">
             <span className="visually-hidden">Jev hint: </span>
