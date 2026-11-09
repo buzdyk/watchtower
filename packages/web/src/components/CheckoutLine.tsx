@@ -1,4 +1,3 @@
-import type { CheckoutReport } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { useNow, useLive } from "../useLive.ts";
 import { Time } from "./Time.tsx";
