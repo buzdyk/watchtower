@@ -1191,7 +1191,7 @@ button.copy-quiet.copy-failed {
   border: 1px solid var(--border);
   border-radius: 6px;
   box-shadow: var(--shadow);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 400;
   color: var(--muted);
   white-space: nowrap;
@@ -2247,7 +2247,7 @@ button.secondary:disabled {
   gap: inherit;
   align-items: center;
   margin: 0;
-  font-size: inherit;
+  font-size: 1em;
 }
 
 .replies-title .copy-wrap {
