@@ -41,16 +41,10 @@ type FeedRow = {
 const answer = (q: string) =>
   `NULLIF(concat_ws(': ', (SELECT o->>'label' FROM jsonb_array_elements(${q}.options) o WHERE o->>'key' = ${q}.answer_option_key LIMIT 1), NULLIF(${q}.answer_text, '')), '')`;
 
-// One branch for each event of the sources. The columns: id, r, at, actor, kind, watch_id, then
-// subject: the run kind, the question, the extraction title, the message text or the release tag.
-// detail: the summary or error of a run, the answer of a question, the failed step of a release, or else its prsError.
-// extra: the duration of a run in ms, how a watch became done, the issue of an extraction, or the PR count of a release.
-// A release with a prsError, or with no sha (it ended with no PUT), has an empty prs that is not its PR list: no count.
-// A question comes first while it waits: it is open, its run is not stopped and its watch is not done, as in doneBlocker.
-// A user message is the Fix here message of Jev when its extraction has decided_by jev. A withdrawn message is not in it.
-// A watch became done by a merge (mergeDoneAt = doneAt), by the end of its ops or check run (the run ended at doneAt),
-// or else by Mark done of the user.
+// One branch for each event. The columns: id (the source, the row ID and the event), r, at, actor, kind, watch_id,
+// then subject, detail and extra: the data of the source that textOf reads. The SQL comments give the rules of a branch.
 const UNION = `
+-- A run ended: the kind, the summary or the error, and the duration in ms from claimed_at.
 SELECT 'run:' || r.id || '-' || r.status AS id, 1 AS r, r.updated_at AS at, 'agent' AS actor, 'run-' || r.status AS kind,
   r.watch_id, r.kind AS subject, CASE WHEN r.status = 'done' THEN r.summary ELSE r.error END AS detail,
   CASE WHEN r.claimed_at IS NOT NULL THEN round(extract(epoch FROM r.updated_at - r.claimed_at) * 1000)::bigint::text END AS extra,
@@ -66,6 +60,8 @@ UNION ALL
 SELECT 'watch:' || w.id || '-pr', 1, w.pr_opened_at, 'agent', 'pr-opened', w.id, NULL, NULL, NULL, w.pr_url
 FROM watches w WHERE w.pr_url IS NOT NULL AND w.pr_opened_at IS NOT NULL
 UNION ALL
+-- How a watch became done: by a merge (merge_done_at = done_at), by the end of its ops or check run (the run ended
+-- at done_at), or else by Mark done of the user.
 SELECT 'watch:' || d.id || '-done', 1, d.done_at, CASE WHEN d.how = 'user' THEN 'user' ELSE 'watchtower' END, 'watch-done', d.id, NULL,
   NULL, d.how, CASE WHEN d.how = 'merge' THEN d.pr_url END
 FROM (
@@ -76,6 +72,7 @@ FROM (
   FROM watches w WHERE w.done_at IS NOT NULL
 ) d
 UNION ALL
+-- A question comes first while it waits: it is open, its run is not stopped and its watch is not done (doneBlocker).
 SELECT 'question:' || q.id || CASE WHEN q.answered_by = 'agent' THEN '-decided' ELSE '-asked' END,
   CASE WHEN q.status = 'open' AND r.stopped_at IS NULL AND w.done_at IS NULL THEN 0 ELSE 1 END,
   CASE WHEN q.answered_by = 'agent' THEN coalesce(q.answered_at, q.created_at) ELSE q.created_at END, 'agent',
@@ -88,15 +85,19 @@ SELECT 'question:' || q.id || '-answered', 1, q.answered_at, CASE WHEN q.answere
 FROM questions q JOIN runs r ON r.id = q.run_id
 WHERE q.answered_by IS NOT NULL AND q.answered_by <> 'agent' AND q.answered_at IS NOT NULL
 UNION ALL
+-- An extraction: the title and the issue.
 SELECT 'extraction:' || e.id || '-' || e.status, 1, coalesce(e.decided_at, e.created_at), CASE WHEN e.decided_by = 'jev' THEN 'watchtower' ELSE e.decided_by END,
   'extraction-' || e.status, e.watch_id, e.title, NULL, e.issue, NULL
 FROM extractions e WHERE e.status IN ('filed', 'dropped', 'fixed')
 UNION ALL
+-- The Fix here message of Jev has decided_by jev on its extraction. A withdrawn message is not in the feed.
 SELECT 'message:' || m.id || '-message', 1, m.created_at,
   CASE WHEN EXISTS (SELECT 1 FROM extractions x WHERE x.fix_message_id = m.id AND x.decided_by = 'jev') THEN 'watchtower' ELSE 'user' END,
   'message', m.watch_id, m.text, NULL, NULL, NULL
 FROM messages m WHERE m.author = 'user' AND m.withdrawn_at IS NULL
 UNION ALL
+-- A release: the tag, the failed step or else the prsError, and the PR count. A release with a prsError, or with no
+-- sha (no PUT before the end of its run), has an empty prs that is not its PR list, so no count.
 SELECT 'release:' || l.id || '-' || l.status, 1, l.finished_at, 'watchtower', 'release-' || l.status, r.watch_id, l.tag,
   CASE WHEN l.status = 'failed' AND l.failed_step IS NOT NULL THEN l.failed_step ELSE l.prs_error END,
   CASE WHEN l.prs_error IS NULL AND l.sha IS NOT NULL THEN jsonb_array_length(l.prs)::text END, NULL
