@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { formatDuration, formatMs, formatRelative } from "./time.ts";
 
-const now = Date.parse("2026-10-23T12:00:00.000Z");
+// Noon of the local day, so that the dates of the test are the same in each time zone.
+const now = new Date(2026, 9, 23, 12).getTime();
 const ago = (seconds: number) => new Date(now - seconds * 1000).toISOString();
 
 describe("formatRelative", () => {
