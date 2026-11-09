@@ -332,6 +332,34 @@ describe("status contrast (WCAG 1.4.11)", () => {
     }
   });
 
+  it("dims no element that holds a badge, so the ring of the badge keeps its contrast", () => {
+    const tsx = sources(import.meta.dirname)
+      .filter((file) => file.endsWith(".tsx") && !file.endsWith(".test.tsx"))
+      .map((file) => readFileSync(file, "utf8"));
+    // The classes of the last compound of each selector of a rule that sets an opacity below 1. A class in
+    // ":not()" does not select the element.
+    const dimmed = rules
+      .filter((r) => [...r.body.matchAll(/(?:^|[^-])opacity:\s*([0-9.]+)/g)].some((m) => Number(m[1]) < 1))
+      .flatMap((r) => r.selectors)
+      .flatMap((s) => [...(s.split(/[\s>+~]+/).at(-1) ?? "").replace(/:not\([^)]*\)/g, "").matchAll(/\.([a-z0-9-]+)/g)])
+      .map((m) => m[1]!);
+    expect(dimmed).toContain("select-box");
+    // The element of each such class must not hold an element with the class "badge". A void element, such as
+    // the input of ".select-box", holds no element.
+    const voids = ["input", "img", "br", "hr"];
+    for (const name of dimmed) {
+      for (const text of tsx) {
+        for (const open of text.matchAll(new RegExp(`<([a-z]+)\\b[^>]*["'\`\\s]${name}["'\`\\s][^>]*>`, "g"))) {
+          if (voids.includes(open[1]!) || open[0].endsWith("/>")) continue;
+          const start = open.index + open[0].length;
+          const end = text.indexOf(`</${open[1]}>`, start);
+          const inner = text.slice(start, end === -1 ? undefined : end);
+          expect(inner, name).not.toMatch(/className=[^>]*\bbadge\b/);
+        }
+      }
+    }
+  });
+
   it("colors the heartbeat and the run count icons with tokens of the contrast check", () => {
     expect(valueOf(".heartbeat-healthy", "color")).toBe("var(--success-fg)");
     expect(valueOf(".heartbeat-unhealthy", "color")).toBe("var(--danger-fg)");

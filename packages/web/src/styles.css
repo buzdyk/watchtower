@@ -1748,7 +1748,8 @@ button.badge-blocked:hover {
   align-items: baseline;
 }
 
-.blocker-list .blocker-closed {
+/* A closed blocker dims its key and its title. The badge does not dim: its ring keeps a contrast of 3:1. */
+.blocker-list .blocker-closed > :not(.badge) {
   opacity: 0.6;
 }
 
