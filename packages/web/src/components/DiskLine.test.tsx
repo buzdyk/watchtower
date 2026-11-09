@@ -22,6 +22,8 @@ const report = (over: Partial<DiskReport> = {}): DiskReport => ({
 // The checkout line has no report and its own status, so the disk line is the paragraph with "disk" in it.
 const line = async () => (await screen.findAllByText(/disk/i))[0]!.closest("p")!;
 const status = async () => (await line()).querySelector("[role=status]")!;
+// The text of each code element in an element: the paths of the disks.
+const code = (el: Element) => [...el.querySelectorAll("code")].map((c) => c.textContent);
 const render = (disk: () => Promise<DiskState>) => renderApp(fakeClient({ disk }));
 const down = async (): Promise<never> => {
   throw new Error("down");
@@ -59,6 +61,8 @@ describe("the disks of the runner on the Dashboard", () => {
     render(async () => ({ report: report({ disks, held: true }) }));
     expect(await line()).toHaveTextContent("Disk space: 1.5 of 100.0 GiB free on /var/lib/docker, 30.0 of 100.0 GiB free on /.");
     expect(await status()).toHaveTextContent(/^No run starts: \/var\/lib\/docker has less than 5\.0 GiB free\.$/);
+    expect(code(await line())).toEqual(["/var/lib/docker", "/", "/var/lib/docker"]);
+    expect(code(await status())).toEqual(["/var/lib/docker"]);
   });
 
   it("names each disk below the limit", async () => {
@@ -80,6 +84,7 @@ describe("the disks of the runner on the Dashboard", () => {
     expect(await status()).toHaveTextContent(
       /^No disk is below the limit\. The runner could not read \/var\/lib\/docker \(EACCES: permission denied\)\.$/,
     );
+    expect(code(await line())).toEqual(["/", "/var/lib/docker"]);
   });
 
   it("says that no report came before the first report", async () => {

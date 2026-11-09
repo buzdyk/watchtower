@@ -41,7 +41,7 @@ export function CheckoutLine() {
   }
   // An unknown commit is words, not a commit, so it is not code.
   const commit = report.commit ? <code>{report.commit.slice(0, 7)}</code> : "an unknown commit";
-  const origin = `origin/${report.base}`;
+  const origin = <code>origin/{report.base}</code>;
   if (report.status !== "skipped") {
     return (
       <p className="checkout-state">
@@ -58,11 +58,13 @@ export function CheckoutLine() {
     <p className="checkout-state checkout-warn">
       <span role="status">
         {behind ? (
-          `Checkout behind ${origin} by ${behind} commit${behind === 1 ? "" : "s"}`
+          <>
+            Checkout behind {origin} by {behind} commit{behind === 1 ? "" : "s"}
+          </>
         ) : (
           <>
             Checkout at {commit}
-            {behind === null && `, count behind ${origin} unknown`}
+            {behind === null && <>, count behind {origin} unknown</>}
           </>
         )}
         : not updated: {report.reason}.

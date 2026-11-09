@@ -1,6 +1,7 @@
-import type { DiskSpace } from "@watchtower/contract";
+import type { DiskReport } from "@watchtower/contract";
+import { Fragment } from "react";
 import { useClient } from "../client.tsx";
-import { amount, gib, lowDisks } from "../disk.ts";
+import { amount, gib } from "../disk.ts";
 import { CLOCK_MS, useNow, useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { ReportTime } from "./CheckoutLine.tsx";
@@ -46,20 +47,52 @@ export function DiskLine() {
   const read = report.disks.filter((d) => d.free !== null);
   const unread = report.disks.filter((d) => d.free === null);
   const warn = report.held || unread.length > 0;
-  const state = [
-    report.held
-      ? `No run starts: ${lowDisks(report)}.`
-      : "No disk is below the limit.",
-    ...unread.map((d) => `The runner could not read ${d.path} (${d.error ?? "unknown error"}).`),
-  ].join(" ");
   return (
     <p className={warn ? "checkout-state checkout-warn" : "checkout-state"}>
-      {read.length > 0 && <>Disk space: {read.map(describe).join(", ")}. </>}
-      <span role="status">{state}</span> Checked <ReportTime report={report} now={now} />.
+      {read.length > 0 && (
+        <>
+          Disk space:{" "}
+          {read.map((d, i) => (
+            <Fragment key={d.path}>
+              {i > 0 && ", "}
+              {d.size === null ? gib(d.free!) : `${amount(d.free!)} of ${gib(d.size)}`} free on <code>{d.path}</code>
+            </Fragment>
+          ))}
+          .{" "}
+        </>
+      )}
+      <span role="status">
+        {report.held ? (
+          <>
+            No run starts: <LowDisks report={report} />.
+          </>
+        ) : (
+          "No disk is below the limit."
+        )}
+        {unread.map((d) => (
+          <Fragment key={d.path}>
+            {" "}The runner could not read <code>{d.path}</code> ({d.error ?? "unknown error"}).
+          </Fragment>
+        ))}
+      </span>{" "}
+      Checked <ReportTime report={report} now={now} />.
     </p>
   );
 }
 
-function describe(d: DiskSpace): string {
-  return d.size === null ? `${gib(d.free!)} free on ${d.path}` : `${amount(d.free!)} of ${gib(d.size)} free on ${d.path}`;
+// The disks below the limit, as one sentence part: "/var/lib/docker and / have less than 5.0 GiB free", with each
+// path in code. One component, so each line that names the low disks says the same.
+export function LowDisks({ report }: { report: DiskReport }) {
+  const low = report.disks.filter((d) => d.free !== null && d.free < report.minFree);
+  return (
+    <>
+      {low.map((d, i) => (
+        <Fragment key={d.path}>
+          {i > 0 && " and "}
+          <code>{d.path}</code>
+        </Fragment>
+      ))}{" "}
+      {low.length === 1 ? "has" : "have"} less than {gib(report.minFree)} free
+    </>
+  );
 }
