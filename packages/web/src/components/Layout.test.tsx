@@ -13,7 +13,7 @@ const menuButton = (v: View) => v.getByRole("button", { name: "Menu" });
 const popup = (v: View) => v.queryByRole("navigation", { name: "Menu" });
 
 describe("layout", () => {
-  it("shows the minor nav links in the muted color, with no opacity that takes the contrast below what axe asks for", () => {
+  it("shows the minor nav links in gray 11, with no opacity that takes the contrast below what axe asks for", () => {
     // Vitest gives an empty string for a CSS import, so the test reads the file. jsdom has no layout, so it
     // cannot check the contrast.
     const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
