@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link, useSearchParams } from "react-router";
-import { Actor, type FeedEvent, type Question, questionAskedEventId, type Sighting } from "@watchtower/contract";
+import { Actor, type FeedEvent, type Question, type Sighting } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { NewCount } from "../components/Announce.tsx";
@@ -222,7 +222,7 @@ const ACTOR_LABELS: Record<Actor, string> = { user: "User", agent: "Agent", watc
 // The key of a page of the feed: its actor filter and the cursors of the pages that the user went through to it.
 const pageKey = (actor: Actor | null, cursors: string[]) => JSON.stringify([actor, cursors]);
 
-// The feed of GET /feed, one page at a time: the open questions first, then the other events, newest first. The
+// The feed of GET /feed, one page at a time: the questions that wait first, then the other events, newest first. The
 // actor filter and the cursors of the page are in the URL: actor, and one before for each page after page 1 that
 // the user went to, oldest last. Older loads the page after the shown one, Newer the page before it. A change of
 // filter goes to page 1.
@@ -299,8 +299,6 @@ type EventPageProps = {
 // event that is two times in the page, or on a page before it, shows one time.
 function EventPage({ actor, cursor, earlier, empty, onSeen, onOlder, onNewer }: EventPageProps) {
   const client = useClient();
-  // The open questions give the "needs answer" badge, as the feed has no status of a question.
-  const open = useOpenQuestions();
   const state = useLive(() => client.feed({ before: cursor, actor: actor ?? undefined }), topicsOf("feed"));
   const page = state.data;
   const events = page?.events.filter((e, at, all) => !earlier.has(e.id) && all.findIndex((o) => o.id === e.id) === at);
@@ -308,22 +306,15 @@ function EventPage({ actor, cursor, earlier, empty, onSeen, onOlder, onNewer }: 
     if (events) onSeen(new Set(events.map((e) => e.id)));
     // The events change only with a load.
   }, [page]);
-  const waiting = new Set(open.data?.map((q) => questionAskedEventId(q.id)));
   const next = page?.next ?? null;
   return (
     <>
-      {/* Without the open questions, no event shows that its question waits. */}
-      {open.error && !open.data && (
-        <p className="state state-error" role="status">
-          Could not load the open questions. The events do not show which questions wait.
-        </p>
-      )}
       <PageState state={{ ...state, data: events }} empty={empty}>
         {(list) => (
           <ul className="stack">
             {list.map((event) => (
               <li key={event.id}>
-                <EventCard event={event} open={waiting.has(event.id)} />
+                <EventCard event={event} />
               </li>
             ))}
           </ul>
@@ -347,8 +338,7 @@ function EventPage({ actor, cursor, earlier, empty, onSeen, onOlder, onNewer }: 
   );
 }
 
-// open: the event asks a question that waits for the user.
-function EventCard({ event, open }: { event: FeedEvent; open: boolean }) {
+function EventCard({ event }: { event: FeedEvent }) {
   const watchLink = event.watchId && `/watches/${encodeURIComponent(event.watchId)}`;
   return (
     <article className="card event" aria-label={event.watchTitle ? `${event.watchTitle}: ${event.text}` : event.text}>
@@ -361,7 +351,7 @@ function EventCard({ event, open }: { event: FeedEvent; open: boolean }) {
         )}
         {event.issue && <IssueLink issue={event.issue} />}
         <time dateTime={event.at}>{formatDate(event.at)}</time>
-        {open && <span className="badge badge-waiting">needs answer</span>}
+        {event.waiting && <span className="badge badge-waiting">needs answer</span>}
       </p>
       {/* An event with no watch has an empty watchTitle. */}
       {event.watchTitle && (
@@ -369,9 +359,9 @@ function EventCard({ event, open }: { event: FeedEvent; open: boolean }) {
       )}
       <p className="summary">{event.text}</p>
       {event.detail && <p className="event-detail">{event.detail}</p>}
-      {((open && watchLink) || event.prUrl) && (
+      {((event.waiting && watchLink) || event.prUrl) && (
         <p className="run-links">
-          {open && watchLink && <Link to={watchLink}>{event.issue ? "Answer in the watch" : "Answer in the chat"}</Link>}
+          {event.waiting && watchLink && <Link to={watchLink}>{event.issue ? "Answer in the watch" : "Answer in the chat"}</Link>}
           {event.prUrl && (
             <a href={event.prUrl} target="_blank" rel="noreferrer">
               Pull request

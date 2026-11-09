@@ -2014,6 +2014,9 @@ export const FeedEvent = z.object({
   // The summary or the error of a run, the answer of a question, or the failed step or else the prsError of a release.
   detail: z.string().nullable(),
   prUrl: z.string().url().nullable(),
+  // True only for an event that asks a question that waits for the user: the question is open, its run is not
+  // stopped and its watch is not done. The feed puts these events first.
+  waiting: z.boolean(),
 });
 
 // The ID of the event of GET /feed that asks the question. The client finds the event of an open question by this ID.

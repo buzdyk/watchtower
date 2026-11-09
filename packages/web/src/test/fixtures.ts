@@ -406,6 +406,7 @@ export function feedEvent(overrides: Partial<FeedEvent> = {}): FeedEvent {
     text: "Scoping run done in 5 min.",
     detail: null,
     prUrl: null,
+    waiting: false,
     ...overrides,
   });
 }

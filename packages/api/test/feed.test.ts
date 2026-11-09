@@ -135,6 +135,7 @@ describe("GET /feed", () => {
         text: "Scoping run done in 3 min.",
         detail: "All good.",
         prUrl: null,
+        waiting: false,
       },
     ]);
   });
@@ -316,6 +317,30 @@ describe("GET /feed", () => {
     const events = await all(client);
     expect(events[0]!.id).not.toBe(questionAskedEventId(q.id));
     expect(events.at(-1)).toMatchObject({ id: questionAskedEventId(q.id), at: "2020-01-01T00:00:00.000Z" });
+  });
+
+  it("waiting is true only for an open question of a run that is not stopped, on a watch that is not done", async () => {
+    const { client, db } = await setup();
+    const live = await agentRun(client, "WT-1");
+    const waits = await client.questions.create(questionInput(live.id));
+    const stoppedRun = await agentRun(client, "WT-2");
+    const ofStopped = await client.questions.create(questionInput(stoppedRun.id));
+    await client.runs.stop(stoppedRun.id);
+    const doneRun = await agentRun(client, "WT-3");
+    const ofDone = await client.questions.create(questionInput(doneRun.id));
+    await db.update(watches).set({ doneAt: new Date().toISOString() }).where(eq(watches.id, doneRun.watchId));
+    const answeredRun = await agentRun(client, "WT-4");
+    const answered = await client.questions.create(questionInput(answeredRun.id));
+    await client.questions.answer(answered.id, { optionKey: "b", text: "It is in the stack." });
+    const decided = await client.questions.record(decisionInput((await agentRun(client, "WT-5")).id));
+    const events = await all(client);
+    expect((await client.questions.get(ofStopped.id)).status).toBe("open");
+    expect((await client.questions.get(ofDone.id)).status).toBe("open");
+    expect(events.filter((e) => e.waiting).map((e) => e.id)).toEqual([questionAskedEventId(waits.id)]);
+    for (const id of [ofStopped.id, ofDone.id, answered.id]) expect(byId(events, questionAskedEventId(id))).toMatchObject({ waiting: false });
+    expect(byId(events, `question:${answered.id}-answered`)).toMatchObject({ waiting: false });
+    expect(byId(events, `question:${decided.id}-decided`)).toMatchObject({ waiting: false });
+    expect(events.filter((e) => !e.kind.startsWith("question-")).length).toBeGreaterThan(0);
   });
 
   it("question answered: the actor of answered_by, with the answer", async () => {

@@ -417,6 +417,7 @@ describe("feed", () => {
     text: "Dev run done in 3 min.",
     detail: null,
     prUrl: null,
+    waiting: false,
   };
 
   it("sends the cursor, the limit and the actor, and parses the page", async () => {
