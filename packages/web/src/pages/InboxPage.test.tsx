@@ -233,6 +233,17 @@ describe("events", () => {
     const v = view(fakeClient({ feed: () => Promise.reject(new Error("HTTP 500")) }), "/events");
     expect(await v.findByRole("alert")).toHaveTextContent("Could not load: HTTP 500");
   });
+
+  it("says that the open questions did not load, as no event can show that its question waits", async () => {
+    const events = [feedEvent({ id: "question:q1-asked", kind: "question-asked", text: "Asked: Which store?" })];
+    const v = view(
+      fakeClient({ open: () => Promise.reject(new Error("HTTP 500")), feed: async () => ({ events, next: null }) }),
+      "/events",
+    );
+    const card = await v.findByRole("article", { name: "Store the runs: Asked: Which store?" });
+    expect(await v.findByText(/Could not load the open questions/)).toHaveAttribute("role", "status");
+    expect(within(card).queryByText("needs answer")).not.toBeInTheDocument();
+  });
 });
 
 describe("questions", () => {

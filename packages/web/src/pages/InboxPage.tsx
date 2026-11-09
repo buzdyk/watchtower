@@ -312,6 +312,12 @@ function EventPage({ actor, cursor, earlier, empty, onSeen, onOlder, onNewer }: 
   const next = page?.next ?? null;
   return (
     <>
+      {/* Without the open questions, no event shows that its question waits. */}
+      {open.error && !open.data && (
+        <p className="state state-error" role="status">
+          Could not load the open questions. The events do not show which questions wait.
+        </p>
+      )}
       <PageState state={{ ...state, data: events }} empty={empty}>
         {(list) => (
           <ul className="stack">
