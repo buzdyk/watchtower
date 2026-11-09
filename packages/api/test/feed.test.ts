@@ -18,6 +18,20 @@ async function all(client: Client, actor?: "user" | "agent" | "watchtower"): Pro
 
 const byId = (events: FeedEvent[], id: string) => events.find((e) => e.id === id);
 
+// All the events of the feed, page by page with the cursor, at most limit in a page.
+async function paged(client: Client, limit: number, actor?: "user" | "agent" | "watchtower"): Promise<FeedEvent[]> {
+  const events: FeedEvent[] = [];
+  let before: string | undefined;
+  for (let i = 0; i < 100; i++) {
+    const page = await client.feed({ limit, before, actor });
+    expect(page.events.length).toBeLessThanOrEqual(limit);
+    events.push(...page.events);
+    if (page.next === null) return events;
+    before = page.next;
+  }
+  throw new Error("the feed has more than 100 pages");
+}
+
 // A run on the issue that the runner claimed: running, with its claimedAt.
 async function claimedRun(client: Client, issue: string) {
   await client.watches.create({ issue });
@@ -204,6 +218,25 @@ describe("GET /feed", () => {
     expect(byId(await all(client), `watch:${run.watchId}-done`)).toMatchObject({ actor: "watchtower", text: "Closed at the end of the run." });
   });
 
+  it("watch done: watchtower when the end of its check run closed it, and the title Release check", async () => {
+    const { client } = await setup();
+    const source = await agentRun(client, "WT-1");
+    await client.watches.setPr(source.watchId, { prUrl: PR(7) });
+    await client.checks.record({ runId: source.id, title: "The page loads", body: "GET / gives 200." });
+    const { run } = await client.ops.start({ action: "release" });
+    await client.runs.claim({ kind: "ops" });
+    await client.releases.finish(run.id, { status: "done", sha: SHA, failedStep: null, prs: [{ number: 7, title: "PR 7", url: PR(7) }] });
+    await client.runs.update(run.id, { status: "done" });
+    const check = (await client.runs.claim())!;
+    expect(check.kind).toBe("check");
+    await client.runs.update(check.id, { status: "done" });
+    expect(byId(await all(client), `watch:${check.watchId}-done`)).toMatchObject({
+      actor: "watchtower",
+      text: "Closed at the end of the run.",
+      watchTitle: "Release check",
+    });
+  });
+
   it("question asked and agent decided: the agent, with the question. An open question comes first", async () => {
     const { client, db } = await setup();
     const run = await agentRun(client, "WT-1");
@@ -273,6 +306,30 @@ describe("GET /feed", () => {
     expect(byId(events, `extraction:${fixed.id}-fixed`)).toMatchObject({ actor: "user", kind: "extraction-fixed", text: "Fixed here: Fixed one" });
     expect(byId(events, `extraction:${byJev.id}-dropped`)).toMatchObject({ actor: "watchtower" });
     expect(events.filter((e) => e.id.startsWith(`extraction:${unfiled.id}`))).toEqual([]);
+  });
+
+  it("extraction: decided_by null has no actor, and decided_by watchtower is watchtower", async () => {
+    const { client, db } = await setup();
+    const run = await agentRun(client, "WT-1");
+    const old = await client.extractions.record({ runId: run.id, ...extraction, title: "From before decidedBy" });
+    await client.extractions.drop(old.id);
+    await db.update(extractions).set({ decidedBy: null }).where(eq(extractions.id, old.id));
+    const runner = await client.extractions.record({ runId: run.id, ...extraction, title: "Dropped by the runner" });
+    await client.extractions.drop(runner.id);
+    await db.update(extractions).set({ decidedBy: "watchtower" }).where(eq(extractions.id, runner.id));
+    const events = await all(client);
+    expect(byId(events, `extraction:${old.id}-dropped`)).toMatchObject({ actor: null });
+    expect(byId(events, `extraction:${runner.id}-dropped`)).toMatchObject({ actor: "watchtower" });
+  });
+
+  it("the title of a watch with no issue title and no prompt: the issue key, else No prompt", async () => {
+    const { client, db } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-9" });
+    const id = randomUUID();
+    await db.insert(watches).values({ id, issue: null, createdAt: new Date().toISOString() });
+    const events = await all(client);
+    expect(byId(events, `watch:${watch.id}-started`)).toMatchObject({ watchTitle: "WT-9", issue: "WT-9" });
+    expect(byId(events, `watch:${id}-started`)).toMatchObject({ watchTitle: "No prompt", issue: null });
   });
 
   it("messages: the user wrote, with the first line of the text. Agent messages are not in the feed", async () => {
@@ -404,6 +461,48 @@ describe("GET /feed", () => {
     expect(paged.slice(0, 2)).toEqual(open);
     const rest = paged.slice(2).map((e) => e.at);
     expect(rest).toEqual(rest.toSorted().reverse());
+  });
+
+  it("a page boundary in the open questions: pages of 1 give the events of one page", async () => {
+    const { client } = await setup();
+    for (const issue of ["WT-1", "WT-2", "WT-3"]) {
+      const run = await agentRun(client, issue);
+      await client.questions.create(questionInput(run.id));
+    }
+    await client.watches.create({ prompt: "Chat" });
+    const whole = await all(client);
+    expect(whole.slice(0, 3).map((e) => e.kind)).toEqual(["question-asked", "question-asked", "question-asked"]);
+    expect(whole.length).toBeGreaterThan(3);
+    expect((await paged(client, 1)).map((e) => e.id)).toEqual(whole.map((e) => e.id));
+  });
+
+  it("two events in the same millisecond with other microseconds: pages of 1 give the events of one page", async () => {
+    const { client, db } = await setup();
+    const one = await client.watches.create({ prompt: "One" });
+    const two = await client.watches.create({ prompt: "Two" });
+    await db.update(watches).set({ createdAt: "2026-11-01T10:00:00.123400Z" }).where(eq(watches.id, one.watch.id));
+    await db.update(watches).set({ createdAt: "2026-11-01T10:00:00.123700Z" }).where(eq(watches.id, two.watch.id));
+    const whole = await all(client);
+    const same = whole.filter((e) => e.at === "2026-11-01T10:00:00.123Z");
+    expect(same).toHaveLength(2);
+    expect((await paged(client, 1)).map((e) => e.id)).toEqual(whole.map((e) => e.id));
+  });
+
+  it("pages of one actor, with events of other actors between, give the events of one page of the actor", async () => {
+    const { client } = await setup();
+    for (const issue of ["WT-1", "WT-2", "WT-3"]) {
+      const run = await claimedRun(client, issue);
+      await client.watches.addMessage(run.watchId, { text: `About ${issue}` });
+      await client.watches.create({ prompt: `Runner ${issue}`, startedBy: "watchtower" });
+    }
+    const every = await all(client);
+    for (const actor of ["user", "agent", "watchtower"] as const) {
+      const whole = await all(client, actor);
+      expect(whole).toEqual(every.filter((e) => e.actor === actor));
+      expect(await paged(client, 2, actor)).toEqual(whole);
+    }
+    expect((await client.feed({ limit: every.length })).next).toBeNull();
+    expect((await client.feed({ limit: every.length - 1 })).next).not.toBeNull();
   });
 
   it("a page has at most limit events, 50 without a limit, and refuses a bad limit or cursor", async () => {
