@@ -1,5 +1,4 @@
 import { and, desc, eq, inArray, isNotNull, notInArray, or, sql } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import { CLOSED_STATUSES, DoneQuery, type DoneRow } from "@watchtower/contract";
 import type { Api } from "../db/index.ts";
@@ -17,10 +16,23 @@ export function doneRoutes(db: Api) {
   // for the first limit rows.
   return new Hono().get("/", async (c) => {
     const { limit } = validate(DoneQuery, c.req.query());
+    // The limit newest done watches. The joins and the counts below read the facts of only these watches.
+    const picked = db
+      .select({ id: watches.id })
+      .from(watches)
+      .where(isNotNull(watches.doneAt))
+      .orderBy(desc(watches.doneAt), desc(watches.seq))
+      .limit(limit)
+      .as("picked");
     // The first run of a watch gives its title facts, as on the In progress rows, and its kind. The release of an
     // ops release run gives its tag.
-    const firstRun = alias(runs, "first_run");
-    const firstRunId = sql`(select ${runs.id} from ${runs} where ${runs.watchId} = ${watches.id} order by ${runs.createdAt}, ${runs.seq} limit 1)`;
+    const firstRun = db
+      .select({ id: runs.id, prompt: runs.prompt, kind: runs.kind, opsAction: runs.opsAction, status: runs.status })
+      .from(runs)
+      .where(eq(runs.watchId, watches.id))
+      .orderBy(runs.createdAt, runs.seq)
+      .limit(1)
+      .as("first_run");
     const runCount = sql<number>`(select count(*) from ${runs} where ${runs.watchId} = ${watches.id})`.mapWith(Number);
     // The watch page shows the prompt of a run as a user message when the prompt has a character that is not white
     // space (runEntries in WatchPage.tsx). The count takes each such prompt too.
@@ -39,13 +51,12 @@ export function doneRoutes(db: Api) {
         runCount,
         messageCount,
       })
-      .from(watches)
+      .from(picked)
+      .innerJoin(watches, eq(watches.id, picked.id))
       .leftJoin(issues, eq(issues.key, watches.issue))
-      .leftJoin(firstRun, eq(firstRun.id, firstRunId))
+      .leftJoinLateral(firstRun, sql`true`)
       .leftJoin(releases, eq(releases.runId, firstRun.id))
-      .where(isNotNull(watches.doneAt))
-      .orderBy(desc(watches.doneAt), desc(watches.seq))
-      .limit(limit);
+      .orderBy(desc(watches.doneAt), desc(watches.seq));
     // NOT IN with a null in the list matches no row, so the watches without an issue stay out of it.
     const watched = db.select({ issue: watches.issue }).from(watches).where(isNotNull(watches.issue));
     const closed = await db

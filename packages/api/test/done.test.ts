@@ -14,6 +14,10 @@ async function reviewRun(db: Awaited<ReturnType<typeof setup>>["db"], author: { 
   return reviewer!.id;
 }
 
+// A node of the plan of EXPLAIN (FORMAT JSON).
+type Plan = { "Relation Name"?: string; "Actual Loops": number; Plans?: Plan[] };
+const scansOf = (plan: Plan): Plan[] => [plan, ...(plan.Plans ?? []).flatMap(scansOf)];
+
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
 const watch = (id: string, issue: string | null, doneAt: string | null) => ({
@@ -180,6 +184,34 @@ describe("done", () => {
     await db.insert(watches).values([watch("00000000-0000-4000-8000-000000000001", null, "2026-10-02T12:00:00.000Z")]);
     const rows = await client.done.list({ limit: 2 });
     expect(rows.map((r) => (r.kind === "watch" ? "watch" : r.issue.key))).toEqual(["WT-3", "watch"]);
+  });
+
+  it("reads the facts of only limit done watches, and gives the newest with their facts", async () => {
+    const sent: { query: string; params: unknown[] }[] = [];
+    const { client, db } = await setup({ logger: { logQuery: (query, params) => sent.push({ query, params }) } });
+    const ids: string[] = [];
+    for (const n of [1, 2, 3, 4, 5]) {
+      const chat = await client.watches.create({ prompt: `Look at log ${n}` });
+      await client.runs.addMessage(chat.run.id, { text: "The runner stops." });
+      await client.runs.update(chat.run.id, { status: "done" });
+      await client.watches.done(chat.watch.id);
+      ids.push(chat.watch.id);
+    }
+
+    sent.length = 0;
+    const rows = await client.done.list({ limit: 2 });
+    expect(rows).toMatchObject([
+      { kind: "watch", watch: { id: ids[4], prompt: "Look at log 5", firstRunKind: "chat", runCount: 1, messageCount: 2 } },
+      { kind: "watch", watch: { id: ids[3], prompt: "Look at log 4", firstRunKind: "chat", runCount: 1, messageCount: 2 } },
+    ]);
+    // Each scan of runs and of messages in the plan of the read of the watches runs once for each of the limit
+    // watches at most, not once for each done watch or for each pair of a watch and a run.
+    const read = sent.find(({ query }) => query.includes('"first_run"'));
+    expect(read).toBeDefined();
+    const [explained] = (await db.$client.query<{ "QUERY PLAN": [{ Plan: Plan }] }>(`explain (analyze, format json) ${read!.query}`, read!.params)).rows;
+    const scans = scansOf(explained!["QUERY PLAN"][0].Plan).filter((p) => p["Relation Name"] === "runs" || p["Relation Name"] === "messages");
+    expect(scans.length).toBeGreaterThan(0);
+    for (const scan of scans) expect(scan["Actual Loops"]).toBeLessThanOrEqual(2);
   });
 
   it("returns 400 on a limit that is not a number from 1 to 1000", async () => {
