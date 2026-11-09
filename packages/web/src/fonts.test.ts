@@ -81,7 +81,7 @@ describe("fonts", () => {
     expect(rule(".process-group .process-node-count")).toMatch(/font-size:\s*var\(--text-(xs|sm|md|lg|xl)\);/);
   });
 
-  it("sets SHAs, IDs, branches, paths and code in the mono font", () => {
+  it("gives code, kbd, pre and samp the mono font, and no rule names a mono font of its own", () => {
     expect(rule("code, kbd, pre, samp")).toMatch(/font-family:\s*var\(--font-mono\);/);
     // Outside the token, no rule names a mono font of its own.
     const families = [...css.matchAll(/font-family:\s*([^;]+);/g)].map((m) => m[1]!);
