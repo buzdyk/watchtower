@@ -1,4 +1,4 @@
-import { act, within } from "@testing-library/react";
+import { act, cleanup, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { inProgressWatch, issue, run, sighting } from "../test/fixtures.ts";
 import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
@@ -250,6 +250,25 @@ describe("process page", () => {
     expect(node(v, "Run", "NoRun")).toHaveAttribute("aria-pressed", "true");
     await user.keyboard(" ");
     expect(within(machine(v, "Run")).queryByRole("region", { name: "Run NoRun" })).not.toBeInTheDocument();
+  });
+
+  it("scales the boxes of the diagram with the font size of the browser, so the text in rem fits them", async () => {
+    const sizes = async () => {
+      const v = view(client(), "/process");
+      await within(page(v)).findByRole("region", { name: /^Run base/ });
+      const svg = diagram(v, "Run");
+      const rect = node(v, "Run", "Queued").querySelector("rect")!;
+      const out = [svg.getAttribute("width"), svg.getAttribute("viewBox"), rect.getAttribute("width")];
+      cleanup();
+      return out.map((value) => value!.split(" ").map(Number));
+    };
+    const normal = await sizes();
+    document.documentElement.style.fontSize = "24px";
+    try {
+      expect(await sizes()).toEqual(normal.map((values) => values.map((n) => n * 1.5)));
+    } finally {
+      document.documentElement.style.fontSize = "";
+    }
   });
 
   it("shows the error of a failed load", async () => {
