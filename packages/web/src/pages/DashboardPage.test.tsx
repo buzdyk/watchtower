@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ask, extraction, question, sighting } from "../test/fixtures.ts";
 import { watchAdditions, watchChanges } from "../test/a11y.ts";
 import { fakeClient, renderApp, reload } from "../test/render.tsx";
+import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 import { formatDate } from "../time.ts";
 
 afterEach(() => {
@@ -204,8 +205,9 @@ describe("the primary checkout", () => {
     reportedAt: ago(2 * 60_000),
     ...over,
   });
-  // The status holds the state of the checkout with no time. The line around it adds the time.
-  const status = () => screen.findByRole("status", unnamed);
+  // The status holds the state of the checkout with no time. The line around it adds the time. The status of the copy
+  // button comes after it.
+  const status = async () => (await screen.findAllByRole("status", unnamed))[0]!;
   const line = async () => (await status()).closest("p")!;
   // The text of each code element in the status: the commit and the branch.
   const code = async () => [...(await status()).querySelectorAll("code")].map((c) => c.textContent);
@@ -215,10 +217,42 @@ describe("the primary checkout", () => {
     renderApp(fakeClient({ checkout: async () => ({ report: r }) }));
     const p = await line();
     expect(p).toHaveTextContent("Checkout at abc1234, current with origin/main. Checked 2 minutes ago.");
-    expect(within(p).getByRole("status", unnamed)).toHaveTextContent(/^Checkout at abc1234, current with origin\/main\.$/);
+    expect(within(p).getAllByRole("status", unnamed)[0]).toHaveTextContent(/^Checkout at abc1234, current with origin\/main\.$/);
     expect(await code()).toEqual(["abc1234", "origin/main"]);
     expect(within(p).getByText("2 minutes ago")).toHaveAttribute("dateTime", r.reportedAt);
     expect(within(p).getByText("2 minutes ago")).toHaveAttribute("title", formatDate(r.reportedAt));
+  });
+
+  it("copies the full commit of the checkout, with the copy button outside the status", async () => {
+    const writeText = mockClipboard();
+    renderApp(fakeClient({ checkout: async () => ({ report: report() }) }));
+    const p = await line();
+    const button = within(p).getByRole("button", { name: "Copy SHA" });
+    expect(await status()).not.toContainElement(button);
+    expect(p).toHaveClass("copy-row");
+    expectQuietButtonsInRows();
+    await act(async () => button.click());
+    expect(writeText).toHaveBeenCalledWith("abc1234def5678");
+  });
+
+  it.each([
+    ["the checkout is behind", { status: "skipped", behind: 2, reason: "dirty" }, "Checkout behind origin/main by 2 commits"],
+    ["the report is old", { reportedAt: ago(6 * 60_000) }, "No report from the runner."],
+  ] as const)("shows no copy button when %s", async (_, over, text) => {
+    renderApp(fakeClient({ checkout: async () => ({ report: report(over) }) }));
+    const p = await line();
+    expect(p).toHaveTextContent(text);
+    expect(within(p).queryByRole("button", { name: "Copy SHA" })).not.toBeInTheDocument();
+  });
+
+  // A skip with no count shows the commit, so the line has a copy button.
+  it("copies the commit of a skip with no count", async () => {
+    const writeText = mockClipboard();
+    renderApp(fakeClient({ checkout: async () => ({ report: report({ status: "skipped", behind: null, reason: "the fetch failed" }) }) }));
+    const p = await line();
+    expect(p).toHaveTextContent("Checkout at abc1234, count behind origin/main unknown");
+    await act(async () => within(p).getByRole("button", { name: "Copy SHA" }).click());
+    expect(writeText).toHaveBeenCalledWith("abc1234def5678");
   });
 
   it("shows an update as current, at the commit it moved to", async () => {
@@ -233,7 +267,7 @@ describe("the primary checkout", () => {
     expect(p).toHaveTextContent(
       "Checkout behind origin/main by 3 commits: not updated: the checkout has uncommitted changes. Checked 2 minutes ago.",
     );
-    expect(within(p).getByRole("status", unnamed)).toHaveTextContent(
+    expect(within(p).getAllByRole("status", unnamed)[0]).toHaveTextContent(
       /^Checkout behind origin\/main by 3 commits: not updated: the checkout has uncommitted changes\.$/,
     );
     expect(await code()).toEqual(["origin/main"]);
@@ -302,11 +336,11 @@ describe("the primary checkout", () => {
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = () => new Promise((done) => (resolve = done));
     await reload();
-    expect(screen.getByRole("status", unnamed)).toHaveTextContent("Checkout at abc1234");
+    expect(screen.getAllByRole("status", unnamed)[0]).toHaveTextContent("Checkout at abc1234");
     // No timer runs, so the clock stays old. The load that ends renders the line again.
     vi.setSystemTime(Date.now() + 6 * 60_000);
     await act(async () => resolve({ report: r }));
-    expect(screen.getByRole("status", unnamed)).toHaveTextContent(/^No report from the runner\.$/);
+    expect(screen.getAllByRole("status", unnamed)[0]).toHaveTextContent(/^No report from the runner\.$/);
   });
 
   it("turns a report into no report when it grows old, also when no load ends", async () => {
@@ -317,8 +351,8 @@ describe("the primary checkout", () => {
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = () => new Promise(() => {});
     await act(() => vi.advanceTimersByTimeAsync(60_000));
-    expect(screen.getByRole("status", unnamed)).toHaveTextContent(/^No report from the runner\.$/);
-    expect(screen.getByRole("status", unnamed).closest("p")).toHaveTextContent("Last report: 5 minutes ago.");
+    expect(screen.getAllByRole("status", unnamed)[0]).toHaveTextContent(/^No report from the runner\.$/);
+    expect(screen.getAllByRole("status", unnamed)[0]!.closest("p")).toHaveTextContent("Last report: 5 minutes ago.");
   });
 
   it("says that it could not refresh, and does not blame the runner, when the api fails until the report is old", async () => {
@@ -328,8 +362,8 @@ describe("the primary checkout", () => {
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = down;
     await reload(5 * 60_000);
-    expect(screen.getByRole("status", unnamed)).toHaveTextContent(/^Could not refresh the state of the checkout\.$/);
-    expect(screen.getByRole("status", unnamed).closest("p")).toHaveTextContent("Last report: 7 minutes ago.");
+    expect(screen.getAllByRole("status", unnamed)[0]).toHaveTextContent(/^Could not refresh the state of the checkout\.$/);
+    expect(screen.getAllByRole("status", unnamed)[0]!.closest("p")).toHaveTextContent("Last report: 7 minutes ago.");
     expect(screen.queryByText(/No report from the runner/)).not.toBeInTheDocument();
   });
 
@@ -340,7 +374,7 @@ describe("the primary checkout", () => {
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = down;
     await reload();
-    expect(screen.getByRole("status", unnamed)).toHaveTextContent("Checkout at abc1234, current with origin/main.");
+    expect(screen.getAllByRole("status", unnamed)[0]).toHaveTextContent("Checkout at abc1234, current with origin/main.");
     unmount();
 
     renderApp(fakeClient({ checkout: down }));
@@ -435,7 +469,7 @@ describe("the claim of the runner", () => {
     };
     renderApp(fakeClient({ checkout: async () => ({ report }), runner: down }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/^Could not load the state of the claim of the runner\.$/);
-    expect(screen.getByRole("status", unnamed)).toHaveTextContent("Checkout at abc1234, current with origin/main.");
+    expect(screen.getAllByRole("status", unnamed)[0]).toHaveTextContent("Checkout at abc1234, current with origin/main.");
   });
 
   it("keeps the stop and says that it could not refresh when a refresh fails", async () => {

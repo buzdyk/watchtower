@@ -25,6 +25,7 @@ import {
 } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { NewCount } from "../components/Announce.tsx";
+import { CopySha } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { PageState } from "../components/PageBody.tsx";
@@ -576,7 +577,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
         {e.status === "filed" && e.startedWatchId && (
           <Link to={`/watches/${encodeURIComponent(e.startedWatchId)}`}>Open the watch of {e.issue}</Link>
         )}
-        {e.status === "fixed" && e.sha && <code title={e.sha}>{e.sha.slice(0, 7)}</code>}
+        {e.status === "fixed" && e.sha && <CopySha sha={e.sha} />}
         <time dateTime={at}>{formatDate(at)}</time>
       </p>
       <h2 id={`${id}-title`} ref={heading} className="card-title" tabIndex={-1}>

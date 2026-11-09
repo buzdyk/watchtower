@@ -4,6 +4,7 @@ import { useClient } from "../client.tsx";
 import { useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { Blockers } from "./Blockers.tsx";
+import { CopyButton } from "./CopyButton.tsx";
 import { FailedMark } from "./FailedMark.tsx";
 import { IssueIconLink, PrIconLink } from "./IconLinks.tsx";
 import { PrMergedBadge } from "./PrMergedBadge.tsx";
@@ -15,7 +16,8 @@ import { IssueLink } from "./IssueLink.tsx";
 // heading, or below the title line with titleLine. The blockers show below the status, and the children
 // below them. With titleLine, the heading shows the title, or the key with no title, then an issue icon
 // link and a PR icon link when prUrl is set. prMerged adds a PR merged badge after the PR link. The type
-// accepts prUrl and prMerged only with titleLine.
+// accepts prUrl and prMerged only with titleLine. A copy button for the key is next to the heading, outside it, so the
+// name of the heading does not hold its label.
 type IssueHeaderProps = { issue: string; underTitle?: ReactNode; children?: ReactNode } & (
   | { titleLine: true; prUrl: string | null; prMerged?: boolean }
   | { titleLine?: false; prUrl?: never; prMerged?: never }
@@ -48,15 +50,19 @@ export function IssueHeader({
             {data === undefined && error && <FailedMark />}
           </h1>
           <IssueIconLink issue={issue} />
+          <CopyButton text={issue} label="Copy issue ID" quiet />
           {prUrl && <PrIconLink url={prUrl} />}
           {prUrl && prMerged && <PrMergedBadge />}
         </div>
       ) : (
-        <h1 id="page-title" tabIndex={-1}>
-          <IssueLink issue={issue} />
-          {data && <> {data.title}</>}
-          {data === undefined && error && <FailedMark />}
-        </h1>
+        <div className="title-line">
+          <h1 id="page-title" tabIndex={-1}>
+            <IssueLink issue={issue} />
+            {data && <> {data.title}</>}
+            {data === undefined && error && <FailedMark />}
+          </h1>
+          <CopyButton text={issue} label="Copy issue ID" quiet />
+        </div>
       )}
       {underTitle}
       {data && (
