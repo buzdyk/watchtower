@@ -151,7 +151,7 @@ function decodeCursor(cursor: string): SortKey {
   return { r: json.r, t: json.t, id: json.id };
 }
 
-// The facts of a watch that its events show: its issue, its PR and its title.
+// The facts of a watch that its events show: its issue and its title.
 type WatchFacts = { issue: string | null; title: string };
 
 // The words of a run kind in a sentence.
