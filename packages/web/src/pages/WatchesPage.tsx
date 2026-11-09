@@ -391,6 +391,10 @@ function titleOf(watch: TitleFacts): string {
   }
 }
 
+// The name of a watch row with a title line: the issue key and the title, as the link of the title line reads.
+// Two chats without an issue get different names.
+const cardName = (watch: TitleFacts) => `${watch.issue ?? "No issue"}: ${titleOf(watch)}`;
+
 // The title line of a watch row. It links to the watch.
 function TitleLine({ watch }: { watch: TitleFacts }) {
   const name = watch.issue ?? "No issue";
@@ -420,9 +424,8 @@ function RunCount({ watch, run }: { watch: InProgressWatch; run: Run }) {
 // One header line and one title line: what the watch is, how its runs go, and what it waits for from the user.
 function InProgressCard({ watch }: { watch: InProgressWatch }) {
   const run = watch.latestRun;
-  const name = watch.issue ?? "No issue";
   return (
-    <article className="card" aria-label={`${name} watch`}>
+    <article className="card" aria-label={cardName(inProgressFacts(watch))}>
       <p className="card-meta">
         <IssueLink issue={watch.issue} />
         {watch.issueStatus && (
@@ -466,7 +469,7 @@ function DoneWatchCard({ watch }: { watch: DoneWatch }) {
   if (kind === "ops" || kind === "check") return <DoneLine watch={watch} facts={facts} kind={kind} />;
   const done = watch.doneAt && <DoneAt at={watch.doneAt} />;
   return (
-    <article className="card" aria-label={`${watch.issue ?? "No issue"} watch`}>
+    <article className="card" aria-label={cardName(facts)}>
       <p className="card-meta">
         <IssueLink issue={watch.issue} />
         {kind === "issue" ? (

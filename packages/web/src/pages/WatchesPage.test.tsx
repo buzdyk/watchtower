@@ -524,7 +524,7 @@ describe("watches in progress", () => {
     const v = view(client, "/watches");
     expect(await v.findByRole("heading", { level: 1, name: "Scoping" })).toBeInTheDocument();
     const cards = await v.findAllByRole("article");
-    expect(cardLabels(cards)).toEqual(["WT-1 watch", "WT-2 watch"]);
+    expect(cardLabels(cards)).toEqual(["WT-1: Sync the issues", "WT-2: Not synced from Linear yet"]);
     const [withIssue, unsynced] = cards as [HTMLElement, HTMLElement];
     expect(client.watches.list).not.toHaveBeenCalled();
     expect(within(unsynced).getByRole("heading", { level: 2 })).toHaveTextContent("Not synced from Linear yet");
@@ -540,10 +540,11 @@ describe("watches in progress", () => {
   // The kind of the newest run picks the section. A merge or an answer run is a handoff, and a run from before the kind
   // was stored is a dev run when it has a branch. A chat and a watch without an issue are in Chats.
   it.each([
-    ["scoping", "Scoping", ["WT-1 watch"]],
-    ["dev", "Dev", ["WT-2 watch", "WT-5 watch"]],
-    ["handoff", "Handoff", ["WT-3 watch", "WT-4 watch", "WT-9 watch"]],
-    ["chats", "Chats", ["No issue watch", "No issue watch", "WT-8 watch"]],
+    ["scoping", "Scoping", ["WT-1: Sync the issues"]],
+    ["dev", "Dev", ["WT-2: Sync the issues", "WT-5: Sync the issues"]],
+    ["handoff", "Handoff", ["WT-3: Sync the issues", "WT-4: Sync the issues", "WT-9: Sync the issues"]],
+    // Two chats without an issue get different names: the title names each.
+    ["chats", "Chats", ["No issue: Look at the logs", "No issue: Write an ADR", "WT-8: Chat"]],
   ] as const)("shows on /watches/%s only the watches of that section", async (stage, title, labels) => {
     const rows = [
       inProgressWatch({ id: "w1", issue: "WT-1", latestRun: run({ kind: "scoping" }) }),
@@ -800,7 +801,7 @@ describe("done list", () => {
     const v = view(client, "/watches/done");
     expect(v.getByRole("heading", { level: 1, name: "Done" })).toBeInTheDocument();
     const cards = await v.findAllByRole("article");
-    expect(cardLabels(cards)).toEqual(["WT-50", "WT-2 watch", "No issue watch", "WT-51"]);
+    expect(cardLabels(cards)).toEqual(["WT-50", "WT-2: Not synced from Linear yet", "No issue: Chat", "WT-51"]);
     expect(client.done.list).toHaveBeenCalledWith({ limit: DONE_LIMIT });
     expect(client.watches.list).not.toHaveBeenCalled();
 
@@ -926,7 +927,8 @@ describe("done list", () => {
       }),
       "/watches/done",
     );
-    const [chat, onIssue] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement];
+    const chat = await v.findByRole("article", { name: "No issue: Look at the logs" });
+    const onIssue = v.getByRole("article", { name: "WT-2: Any blind spots?" });
     expect(within(chat).getByRole("link", { name: "No issue: Look at the logs" })).toHaveAttribute("href", "/watches/w1");
     expect(within(chat).getByText("Chat")).toHaveClass("badge");
     expect(chat).toHaveTextContent("Took 3m 20s");
@@ -1136,7 +1138,7 @@ describe("done list", () => {
       // The list only reads: it has no button.
       expect(within(region).queryByRole("button")).not.toBeInTheDocument();
       // The list is above the done watches.
-      const card = await v.findByRole("article", { name: "WT-2 watch" });
+      const card = await v.findByRole("article", { name: "WT-2: Not synced from Linear yet" });
       expect(region.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(client.runs.stacks).toHaveBeenCalled();
     });
@@ -1163,7 +1165,7 @@ describe("done list", () => {
     it("shows no Stacks still up list when the API gives no run", async () => {
       const client = fakeClient({ done: async () => [watchRow({ id: "w2", issue: "WT-2", doneAt: at })] });
       const v = view(client, "/watches/done");
-      await v.findByRole("article", { name: "WT-2 watch" });
+      await v.findByRole("article", { name: "WT-2: Not synced from Linear yet" });
       expect(client.runs.stacks).toHaveBeenCalled();
       expect(v.queryByRole("region", { name: "Stacks still up" })).not.toBeInTheDocument();
       expect(v.queryByText("Stacks still up")).not.toBeInTheDocument();
@@ -1274,7 +1276,7 @@ describe("bulk actions", () => {
     const alert = await v.findByRole("alert");
     expect(alert).toHaveTextContent("Started dev on 2 watches.");
     expect(alert).toHaveTextContent("Failed: WT-2: issue WT-2 is Scoping: a dev run needs Todo or In Progress");
-    expect(cardLabels(v.getAllByRole("article"))).toEqual(["WT-2 watch"]);
+    expect(cardLabels(v.getAllByRole("article"))).toEqual(["WT-2: Sync the issues"]);
     expect(v.getByRole("checkbox", { name: "Select WT-2" })).toBeChecked();
     expect(v.getByText("1 selected")).toBeInTheDocument();
   });
