@@ -19,10 +19,10 @@ import { PrLink } from "../components/PrLink.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { formatDate, formatDuration } from "../time.ts";
 import { Time } from "../components/Time.tsx";
-import { type Live, useLive } from "../useLive.ts";
+import { type Live, useLive, useNow } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { OPS_ACTIONS } from "./OpsPage.tsx";
-import { HeldBy, RunHeartbeat, stackIsOld, useStackNow, WaitsForCheck } from "./RunCard.tsx";
+import { HeldBy, RunHeartbeat, stackIsOld, WaitsForCheck } from "./RunCard.tsx";
 import { isChatWatch } from "./StartWatchForm.tsx";
 
 
@@ -318,7 +318,7 @@ function StacksStillUp({ state }: { state: Live<Run[]> }) {
 }
 
 function StackUpCard({ run }: { run: Run }) {
-  const now = useStackNow();
+  const now = useNow();
   const stack = run.stack;
   if (!stack) return null;
   const at = stack.reportedAt;

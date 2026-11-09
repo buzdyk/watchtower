@@ -287,11 +287,6 @@ function WaitsForCheckText({ wait }: { wait: NonNullable<Run["waitsForCheck"]> }
   );
 }
 
-// The time for the age of a stack report.
-export function useStackNow(): number {
-  return useNow();
-}
-
 // True when the report is too old to show its state: the state of the stack is unknown (ADR 0010). Each view of a
 // report checks this before it shows the state.
 export function stackIsOld(stack: NonNullable<Run["stack"]>, now: number): boolean {
@@ -301,7 +296,7 @@ export function stackIsOld(stack: NonNullable<Run["stack"]>, now: number): boole
 // The last stack report of the run, read-only (ADR 0010). Null before the first report. The line is not a live
 // region: a screen reader does not announce a change of the stack that the user did not cause.
 export function RunStackLine({ run }: { run: Run }) {
-  const now = useStackNow();
+  const now = useNow();
   const stack = run.stack;
   if (!stack) return null;
   const at = stack.reportedAt;
