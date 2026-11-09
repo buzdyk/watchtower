@@ -62,8 +62,8 @@ export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
   );
 }
 
-// The values of the run that the user copies to a terminal or to GitHub: the run ID (a UUID, shown as its first 8
-// characters), the branch, and the base SHA of a merge run. Each has a copy button.
+// The values of the run that the user copies: the run ID (a UUID, shown as its first 8 characters), the branch, and the
+// base SHA of a merge run.
 function RunIds({ run }: { run: Run }) {
   return (
     <p className="card-meta">
