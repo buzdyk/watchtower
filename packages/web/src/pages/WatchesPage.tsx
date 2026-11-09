@@ -344,8 +344,8 @@ function StackUpCard({ run }: { run: Run }) {
 
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
 
-// The kinds of watches. An ops or a check watch has the kind of its run. A chat, and a watch without an issue,
-// is a chat. Each other watch is an issue watch.
+// The kinds of watches. An ops or a check watch has the kind of its run. A watch whose first run is a chat, or a watch
+// without an issue, is a chat. Each other watch is an issue watch.
 type WatchKind = "issue" | "chat" | "ops" | "check";
 
 // The facts that give a watch its title and its kind. A row of the In progress list and a done watch both have them.
