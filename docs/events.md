@@ -18,7 +18,7 @@ The web app opens one stream of `/events` for all its tabs, through the proxy of
 
 A view loads once when it shows, then again on `ready`, on an error of the stream, and on a change of a table that it reads. A view that had no load for 60 s loads again: this load is the fallback for a change that the stream loses. The changes of a transaction come as one signal, so a view loads once for them. When the browser closes the stream, for example after a 502 while the api is down, the web app opens a new one after 5 s.
 
-The web app shows the state of the stream as a dot and a word in a status region, so a screen reader reads a change. The sign is in the top bar on a phone, and in the head of the side menu on a wider screen. The stream of the worker and the stream of the tab give the same sign.
+The web app shows the state of the stream as a dot and a word in a status region, so a screen reader reads a change. The sign is in the top bar on a phone, and in the head of the side menu on a wider screen. The stream of the worker and the stream of the tab give the same sign. A tab that shows again from the cache of the browser opens a new stream, and shows Reconnecting until `ready`.
 
 "Live": `ready` came, and no error since. An open stream stays Live with no new `ready`. "Reconnecting": an error, or the wait of 5 s before a new stream, and also before the first `ready`. "Offline": the browser is offline, or no `ready` came in the 30 s after the page opened or after the first error. When the sign is Live, a hover shows the time of the last `ready` or `change`. Otherwise, a hover shows the time the sign left Live, or the time the page opened before the first `ready`.
 
