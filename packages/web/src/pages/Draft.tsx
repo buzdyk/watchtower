@@ -10,7 +10,7 @@ import {
 import { useClient, type WebClient } from "../client.tsx";
 import { useScrollBox } from "../components/scrollBox.ts";
 import { lineDiff } from "../diff.ts";
-import { formatDate } from "../time.ts";
+import { Time } from "../components/Time.tsx";
 
 // The draft of the epic of a watch, and the open questions of its issue from all runs. Null: the
 // issue has no draft yet.
@@ -45,17 +45,17 @@ export function DraftPanel({ view, onChange }: { view: DraftView; onChange?: (dr
         {draft.completedAt ? (
           <>
             <span className="badge badge-done">scoping done</span>
-            <time dateTime={draft.completedAt}>{formatDate(draft.completedAt)}</time>
+            <Time at={draft.completedAt} />
           </>
         ) : draft.outdated ? (
           <>
             <span className="badge">out of date</span>
-            <time dateTime={draft.updatedAt}>{formatDate(draft.updatedAt)}</time>
+            <Time at={draft.updatedAt} />
           </>
         ) : (
           <>
             <span className="badge badge-running">in progress</span>
-            <time dateTime={draft.updatedAt}>{formatDate(draft.updatedAt)}</time>
+            <Time at={draft.updatedAt} />
           </>
         )}
       </p>

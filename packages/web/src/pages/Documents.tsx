@@ -1,5 +1,5 @@
 import type { RunDocument, RunDocumentAction } from "@watchtower/contract";
-import { formatDate } from "../time.ts";
+import { Time } from "../components/Time.tsx";
 
 const BADGE: Record<RunDocumentAction, string> = { created: "badge-create", updated: "badge-update" };
 
@@ -42,7 +42,7 @@ export function DocumentList({ documents, error }: { documents: RunDocument[] | 
               {doc.title}
             </a>
             <span className={`badge ${BADGE[doc.watchAction]}`}>{doc.watchAction}</span>
-            <time dateTime={doc.updatedAt}>{formatDate(doc.updatedAt)}</time>
+            <Time at={doc.updatedAt} />
           </li>
         ))}
       </ul>

@@ -6,7 +6,8 @@ import { useClient } from "../client.tsx";
 import { CopySha, CopyValue } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate, formatDuration, formatRelative } from "../time.ts";
-import { CLOCK_MS, useNow } from "../useLive.ts";
+import { Time } from "../components/Time.tsx";
+import { useNow } from "../useLive.ts";
 
 // The runner sends a heartbeat each 30 s while the agent of a run works. After four missed heartbeats,
 // a running run is unhealthy. A waiting run has no agent at work, so it gets no heartbeats: its icon
@@ -45,9 +46,7 @@ export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
         <RunHeartbeat run={run} />
       </p>
       <RunIds run={run} />
-      <p id={timeLine} className="run-time" tabIndex={-1}>
-        {elapsed(run)}
-      </p>
+      <RunTime run={run} id={timeLine} />
       <HeldBy run={run} />
       <WaitsForCheck run={run} />
       {showStack && <RunStackLine run={run} />}
@@ -311,12 +310,6 @@ function WaitsForCheckText({ wait }: { wait: NonNullable<Run["waitsForCheck"]> }
   );
 }
 
-// The time for the age of a stack report. The clock can stop in a hidden tab or a sleep, so it uses the later time.
-export function useStackNow(): number {
-  const clock = useNow(CLOCK_MS);
-  return Math.max(clock, Date.now());
-}
-
 // True when the report is too old to show its state: the state of the stack is unknown (ADR 0010). Each view of a
 // report checks this before it shows the state.
 export function stackIsOld(stack: NonNullable<Run["stack"]>, now: number): boolean {
@@ -326,24 +319,21 @@ export function stackIsOld(stack: NonNullable<Run["stack"]>, now: number): boole
 // The last stack report of the run, read-only (ADR 0010). Null before the first report. The line is not a live
 // region: a screen reader does not announce a change of the stack that the user did not cause.
 export function RunStackLine({ run }: { run: Run }) {
-  const now = useStackNow();
+  const now = useNow();
   const stack = run.stack;
   if (!stack) return null;
   const at = stack.reportedAt;
   if (stackIsOld(stack, now)) {
     return (
       <p className="run-held">
-        Stack unknown since <time dateTime={at}>{formatDate(at)}</time>
+        Stack unknown, last report <Time at={at} />
       </p>
     );
   }
   return (
     <>
       <p className="run-held">
-        {stackState(stack)}, reported{" "}
-        <time dateTime={at} title={formatDate(at)}>
-          {formatRelative(at, now)}
-        </time>
+        {stackState(stack)}, reported <Time at={at} />
       </p>
       {stack.worktreeRunnerPid !== null && <p className="run-held">A runner runs in this worktree</p>}
     </>
@@ -365,14 +355,17 @@ export function RunHeartbeat({ run }: { run: Run }) {
   return <Heartbeat at={run.lastHeartbeatAt} waiting={run.status === "waiting"} />;
 }
 
-function healthy(at: string, now = Date.now()): boolean {
+function healthy(at: string, now: number): boolean {
   return now - new Date(at).getTime() <= HEARTBEAT_LIMIT_MS;
 }
 
+// The icon renders again on each tick of the clock of the page, so the health and the age change also when no
+// heartbeat comes.
 function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
-  const isHealthy = healthy(at);
+  const now = useNow();
+  const isHealthy = healthy(at, now);
   const state = waiting ? "waiting" : isHealthy ? "healthy" : "unhealthy";
-  const label = `${waiting ? "Waiting for an answer" : isHealthy ? "Healthy" : "Unhealthy"}, last heartbeat ${formatRelative(at)}`;
+  const label = `${waiting ? "Waiting for an answer" : isHealthy ? "Healthy" : "Unhealthy"}, last heartbeat ${formatRelative(at, now)}`;
   const Icon = waiting ? Heart : isHealthy ? HeartPulse : HeartCrack;
   return (
     <span role="img" aria-label={label} title={`${label} (${formatDate(at)})`} className={`heartbeat heartbeat-${state}`}>
@@ -383,10 +376,8 @@ function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
 
 // The card is outside the message log, so a screen reader does not announce each new heartbeat age.
 export function AgentWorking({ run }: { run: Run | undefined }) {
-  const clock = useNow(CLOCK_MS);
+  const now = useNow();
   if (!run || (run.status !== "queued" && run.status !== "running" && run.status !== "interrupted")) return null;
-  // The clock can stop in a hidden tab or a sleep, so the age uses the later time.
-  const now = Math.max(clock, Date.now());
   const agent = run.sdkSessionId ? (
     <span title={run.sdkSessionId}>
       Agent <code>{run.sdkSessionId.slice(0, 8)}</code>
@@ -402,9 +393,7 @@ export function AgentWorking({ run }: { run: Run | undefined }) {
         {run.status === "running" && run.lastHeartbeatAt !== null && (
           <span className="working-heartbeat">
             <RunHeartbeat run={run} />
-            <time dateTime={run.lastHeartbeatAt} title={formatDate(run.lastHeartbeatAt)}>
-              {formatRelative(run.lastHeartbeatAt, now)}
-            </time>
+            <Time at={run.lastHeartbeatAt} />
           </span>
         )}
       </p>
@@ -428,16 +417,27 @@ function workingText(run: Run, now: number): string {
   return healthy(run.lastHeartbeatAt, now) ? "The agent is at work." : "No heartbeat for more than 2 minutes.";
 }
 
+// The time line of the card. It reads the clock of the page, so the time of a queued or running run grows also when
+// no load ends.
+function RunTime({ run, id }: { run: Run; id: string }) {
+  const now = useNow();
+  return (
+    <p id={id} className="run-time" tabIndex={-1}>
+      {elapsed(run, now)}
+    </p>
+  );
+}
+
 // Runs from the claim (or the creation while queued) to now, or to the end once finished: the stop of a stopped run,
 // else the last update.
 // A waiting run shows no time: no field of the run tells when it started to wait.
-function elapsed(run: Run): string {
+function elapsed(run: Run, now: number): string {
   const from = run.claimedAt ?? run.createdAt;
   switch (run.status) {
     case "queued":
-      return `Queued for ${formatDuration(from)}`;
+      return `Queued for ${formatDuration(from, now)}`;
     case "running":
-      return `Running for ${formatDuration(from)}`;
+      return `Running for ${formatDuration(from, now)}`;
     case "waiting":
       return "Waiting for an answer";
     case "interrupted":

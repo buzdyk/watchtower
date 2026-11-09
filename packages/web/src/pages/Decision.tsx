@@ -2,7 +2,7 @@ import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiRequestError, type Question } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { QuestionLink } from "../components/IssueLink.tsx";
-import { formatDate } from "../time.ts";
+import { Time } from "../components/Time.tsx";
 
 type Props = {
   question: Question;
@@ -26,7 +26,7 @@ export function Decision({ question, headingLevel = 2, onUpdated, links }: Props
         {/* The issue page is the one page with decisions, and its heading shows the title. */}
         <QuestionLink question={question} />
         {answer && (
-          <time dateTime={answer.answeredAt}>{formatDate(answer.answeredAt)}</time>
+          <Time at={answer.answeredAt} />
         )}
         {auto && <span className="badge badge-auto-resolved">auto-resolved</span>}
       </p>

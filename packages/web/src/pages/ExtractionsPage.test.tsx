@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { watchAdditions, watchChanges } from "../test/a11y.ts";
 import { extraction, extractionHint, run, watch } from "../test/fixtures.ts";
 import { percentText } from "./Extractions.tsx";
-import { formatDate } from "../time.ts";
+import { formatRelative } from "../time.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 
@@ -416,11 +416,11 @@ describe("extractions page", () => {
       "/inbox/extractions",
     );
     const open = (await within(page(v)).findByRole("heading", { name: "Open" })).closest("article") as HTMLElement;
-    expect(within(open).getByText(formatDate(createdAt))).toHaveAttribute("dateTime", createdAt);
+    expect(within(open).getByText(formatRelative(createdAt))).toHaveAttribute("dateTime", createdAt);
     await user.click(within(page(v)).getByRole("tab", { name: "Processed" }));
     const filed = (await within(page(v)).findByRole("heading", { name: "Filed" })).closest("article") as HTMLElement;
-    expect(within(filed).getByText(formatDate(decidedAt))).toHaveAttribute("dateTime", decidedAt);
-    expect(within(filed).queryByText(formatDate(createdAt))).toBeNull();
+    expect(within(filed).getByText(formatRelative(decidedAt))).toHaveAttribute("dateTime", decidedAt);
+    expect(within(filed).queryByText(formatRelative(createdAt))).toBeNull();
   });
 
   it("does not move the focus to the page title when the user left the dropped card before the load took it out", async ({ signal }) => {

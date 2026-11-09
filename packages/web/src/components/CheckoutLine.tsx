@@ -1,8 +1,7 @@
-import type { CheckoutReport } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { useNow, useLive } from "../useLive.ts";
 import { CopyButton } from "./CopyButton.tsx";
-import { formatDate, formatRelative } from "../time.ts";
-import { CLOCK_MS, useNow, useLive } from "../useLive.ts";
+import { Time } from "./Time.tsx";
 import { topicsOf } from "../topics.ts";
 
 // The runner reports each update of its primary checkout once a minute at most (ADR 0013). A report this
@@ -15,7 +14,7 @@ export const CHECKOUT_REPORT_MAX_AGE_MS = 5 * 60_000;
 export function CheckoutLine() {
   const client = useClient();
   const { data, error } = useLive(() => client.checkout.get(), topicsOf("checkout"));
-  const clock = useNow(CLOCK_MS);
+  const now = useNow();
   if (!data) {
     return error ? (
       <p className="checkout-state checkout-warn" role="alert">
@@ -23,9 +22,6 @@ export function CheckoutLine() {
       </p>
     ) : null;
   }
-  // The timers of the clock can stop (a hidden tab, a sleep), so the age uses the later of the clock
-  // and the time now.
-  const now = Math.max(clock, Date.now());
   const { report } = data;
   if (!report || now - Date.parse(report.reportedAt) >= CHECKOUT_REPORT_MAX_AGE_MS) {
     // A report can be old because the api does not answer. Then the line does not blame the runner.
@@ -34,7 +30,7 @@ export function CheckoutLine() {
         <span role="status">{error ? "Could not refresh the state of the checkout." : "No report from the runner."}</span>
         {report && (
           <>
-            {" "}Last report: <ReportTime report={report} now={now} />.
+            {" "}Last report: <Time at={report.reportedAt} />.
           </>
         )}
       </p>
@@ -52,7 +48,7 @@ export function CheckoutLine() {
           Checkout at {commit}, current with {origin}.
         </span>
         {copy}{" "}
-        Checked <ReportTime report={report} now={now} />.
+        Checked <Time at={report.reportedAt} />.
       </p>
     );
   }
@@ -74,16 +70,7 @@ export function CheckoutLine() {
         : not updated: {report.reason}.
       </span>
       {!behind && copy}{" "}
-      Checked <ReportTime report={report} now={now} />.
+      Checked <Time at={report.reportedAt} />.
     </p>
-  );
-}
-
-// The time of a report of the runner, relative to now, with the date in the title.
-export function ReportTime({ report, now }: { report: Pick<CheckoutReport, "reportedAt">; now: number }) {
-  return (
-    <time dateTime={report.reportedAt} title={formatDate(report.reportedAt)}>
-      {formatRelative(report.reportedAt, now)}
-    </time>
   );
 }

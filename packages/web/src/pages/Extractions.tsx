@@ -29,7 +29,7 @@ import { CopySha } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { PageState } from "../components/PageBody.tsx";
-import { formatDate } from "../time.ts";
+import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { useLive } from "../useLive.ts";
@@ -578,7 +578,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
           <Link to={`/watches/${encodeURIComponent(e.startedWatchId)}`}>Open the watch of {e.issue}</Link>
         )}
         {e.status === "fixed" && e.sha && <CopySha sha={e.sha} />}
-        <time dateTime={at}>{formatDate(at)}</time>
+        <Time at={at} />
       </p>
       <h2 id={`${id}-title`} ref={heading} className="card-title" tabIndex={-1}>
         {e.title}

@@ -10,7 +10,7 @@ import { activity, ask, check, draft, draftDoc, extraction, issue, message, ques
 import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 import { headingFaults, mockOverflow, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
-import { formatDate } from "../time.ts";
+import { formatRelative } from "../time.ts";
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
 const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
@@ -1204,8 +1204,8 @@ describe("watch extractions", () => {
     const { v } = extractions(async () => [extraction({ id: "e1", title: "Filed one", status: "filed", issue: "WT-200", createdAt, decidedAt })]);
     await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
     const filed = await within(v.getByRole("tabpanel", { name: /^Extractions/ })).findByRole("article");
-    expect(within(filed).getByText(formatDate(decidedAt))).toHaveAttribute("dateTime", decidedAt);
-    expect(within(filed).queryByText(formatDate(createdAt))).toBeNull();
+    expect(within(filed).getByText(formatRelative(decidedAt))).toHaveAttribute("dateTime", decidedAt);
+    expect(within(filed).queryByText(formatRelative(createdAt))).toBeNull();
   });
 
   it("shows the body of an extraction as Markdown", async ({ signal }) => {
@@ -2747,11 +2747,11 @@ describe("watch header", () => {
     const client = fakeClient({ getWatch: async () => ({ ...withRuns(run({ issue: null })), issue: null }) });
     const v = view(client, "/watches/w1");
     expect(await v.findByRole("heading", { level: 1, name: "Watch" })).toBeInTheDocument();
-    const date = await v.findByText(formatDate("2026-10-20T10:00:00.000Z"));
+    const date = await v.findByText(formatRelative("2026-10-20T10:00:00.000Z"));
     expect(date).toHaveAttribute("dateTime", "2026-10-20T10:00:00.000Z");
     expect(
       v.getByText((_, el) => el?.tagName === "P" && /^Started /.test(el.textContent ?? "")),
-    ).toHaveTextContent(`Started ${formatDate("2026-10-20T10:00:00.000Z")}`);
+    ).toHaveTextContent(`Started ${formatRelative("2026-10-20T10:00:00.000Z")}`);
     expect(client.issues.get).not.toHaveBeenCalled();
   });
 
@@ -2769,8 +2769,8 @@ describe("watch header", () => {
     const doneAt = "2026-10-21T12:00:00.000Z";
     const v = view(fakeClient({ getWatch: async () => ({ ...withRuns(run({ status: "done" })), ...base, doneAt }) }), "/watches/w1");
     await v.findByRole("log", { name: "Messages" });
-    await waitFor(() => expect(headerDone(v)).toHaveTextContent(`Watch done ${formatDate(doneAt)}`));
-    expect(within(headerDone(v) as HTMLElement).getByText(formatDate(doneAt))).toHaveAttribute("dateTime", doneAt);
+    await waitFor(() => expect(headerDone(v)).toHaveTextContent(`Watch done ${formatRelative(doneAt)}`));
+    expect(within(headerDone(v) as HTMLElement).getByText(formatRelative(doneAt))).toHaveAttribute("dateTime", doneAt);
     expect(within(headerDone(v) as HTMLElement).getByText("done")).toHaveClass("badge-watch-done");
     for (const tab of v.getAllByRole("tab")) {
       await user.click(tab);
@@ -3142,8 +3142,8 @@ describe("mark a watch done", () => {
     const done = await findDoneLine(v);
     expect(done).toHaveFocus();
     expect(v.getAllByText(isDoneLine)).toEqual([done]);
-    expect(done).toHaveTextContent(`Watch done ${formatDate(doneAt)}`);
-    expect(within(done).getByText(formatDate(doneAt))).toHaveAttribute("dateTime", doneAt);
+    expect(done).toHaveTextContent(`Watch done ${formatRelative(doneAt)}`);
+    expect(within(done).getByText(formatRelative(doneAt))).toHaveAttribute("dateTime", doneAt);
     expect(actions(v).queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
     expect(actions(v).queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
     // The run status does not change.
@@ -3915,7 +3915,9 @@ describe("mark a watch done", () => {
     const user = setupUser(signal);
     const { v } = page({ getWatch: async () => ({ ...watch({ doneAt }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [run({ status: "done" })] }) });
     await openActions(user, v);
-    expect(await findDoneLine(v)).toHaveTextContent(`Watch done ${formatDate(doneAt)}`);
+    const doneLine = await findDoneLine(v);
+    expect(doneLine).toHaveTextContent(`Watch done ${formatRelative(doneAt)}`);
+    expect(within(doneLine).getByText(formatRelative(doneAt))).toHaveAttribute("dateTime", doneAt);
     expect(actions(v).queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
     await user.click(v.getByRole("tab", { name: "Messages" }));
     expect(v.queryByRole("textbox")).not.toBeInTheDocument();
@@ -4431,11 +4433,11 @@ describe("a load of the watch that ends after a write of the page", () => {
     await waitFor(() => expect(markDone).toBeEnabled());
     await user.click(markDone);
     await user.click(actions(v).getByRole("button", { name: "Confirm" }));
-    expect(await within(header(v)).findByText(`${formatDate(doneAt)}`)).toBeInTheDocument();
+    expect(await within(header(v)).findByText(`${formatRelative(doneAt)}`)).toBeInTheDocument();
 
     await act(async () => held.resolve());
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-    expect(within(header(v)).getByText(formatDate(doneAt))).toHaveAttribute("dateTime", doneAt);
+    expect(within(header(v)).getByText(formatRelative(doneAt))).toHaveAttribute("dateTime", doneAt);
     expect(actions(v).queryByRole("button", { name: /^Mark done/ })).not.toBeInTheDocument();
   });
 
@@ -4846,9 +4848,11 @@ describe("the merge verdict on the watch page", () => {
     );
     const section = await v.findByRole("region", { name: "Merge verdict" });
     expect(within(section).getByText("hold")).toBeInTheDocument();
-    expect(section).toHaveTextContent(`Merge verdict hold at ccccccc, since ${formatDate(at)}`);
-    // The decision line is a live region: the verdict changes over the change stream.
-    expect(within(section).getAllByRole("status")[0]).toHaveTextContent(`Merge verdict hold at ccccccc, since ${formatDate(at)}`);
+    expect(section).toHaveTextContent(`Merge verdict hold at ccccccc, set ${formatRelative(at)}`);
+    // The decision is a live region: the verdict changes over the change stream. The time is outside it, so the
+    // region does not change on each tick of the clock.
+    expect(within(section).getAllByRole("status")[0]).toHaveTextContent(/^Merge verdict hold at ccccccc$/);
+    expect(within(section).getByText(formatRelative(at))).toHaveAttribute("dateTime", at);
     expect(section).toHaveTextContent("The runner does not merge the PR. A person merges it, or a change to the PR removes the reasons.");
     expect(within(section).getAllByRole("listitem").map((li) => li.textContent)).toEqual(reasons);
     await openRuns(user, v);
@@ -4883,7 +4887,7 @@ describe("the merge verdict on the watch page", () => {
     expect(writeText).toHaveBeenCalledWith("c".repeat(40));
     const [verdict, copied] = within(section).getAllByRole("status");
     expect(copied).toHaveTextContent("Copied");
-    expect(verdict).toHaveTextContent(`Merge verdict hold at ccccccc, since ${formatDate(at)}`);
+    expect(verdict).toHaveTextContent(/^Merge verdict hold at ccccccc$/);
     expect(verdict).not.toHaveTextContent("Copied");
   });
 
@@ -5021,9 +5025,11 @@ describe("watch documents", () => {
     await v.findByRole("region", { name: "Documents" });
     const [spec, plan] = block(v).getAllByRole("listitem");
     expect(within(spec!).getByRole("link", { name: "Spec" })).toHaveAttribute("href", "https://linear.app/wt/document/spec-d2");
-    expect(spec).toHaveTextContent(`Specupdated${formatDate("2026-10-20T11:00:00.000Z")}`);
+    expect(spec).toHaveTextContent(`Specupdated${formatRelative("2026-10-20T11:00:00.000Z")}`);
+    expect(within(spec!).getByText(formatRelative("2026-10-20T11:00:00.000Z"))).toHaveAttribute("dateTime", "2026-10-20T11:00:00.000Z");
     expect(within(plan!).getByRole("link", { name: "Plan" })).toHaveAttribute("href", "https://linear.app/wt/document/plan-d1");
-    expect(plan).toHaveTextContent(`Plancreated${formatDate("2026-10-20T10:05:00.000Z")}`);
+    expect(plan).toHaveTextContent(`Plancreated${formatRelative("2026-10-20T10:05:00.000Z")}`);
+    expect(within(plan!).getByText(formatRelative("2026-10-20T10:05:00.000Z"))).toHaveAttribute("dateTime", "2026-10-20T10:05:00.000Z");
   });
 
   it("shows the block on each tab", async ({ signal }) => {
@@ -5043,7 +5049,8 @@ describe("watch documents", () => {
     const items = block(v).getAllByRole("listitem");
     expect(items).toHaveLength(1);
     expect(within(items[0]!).getByRole("link", { name: "Plan b" })).toHaveAttribute("href", "https://linear.app/wt/document/plan-b");
-    expect(items[0]).toHaveTextContent(`Plan bcreated${formatDate("2026-10-20T12:00:00.000Z")}`);
+    expect(items[0]).toHaveTextContent(`Plan bcreated${formatRelative("2026-10-20T12:00:00.000Z")}`);
+    expect(within(items[0]!).getByText(formatRelative("2026-10-20T12:00:00.000Z"))).toHaveAttribute("dateTime", "2026-10-20T12:00:00.000Z");
   });
 
   it("has no Documents block when the watch has no run documents", async () => {
@@ -5101,7 +5108,8 @@ describe("watch documents", () => {
     await v.findByRole("region", { name: "Documents" });
     const items = block(v).getAllByRole("listitem");
     expect(items).toHaveLength(1);
-    expect(items[0]).toHaveTextContent(`Planupdated${formatDate("2026-10-20T12:00:00.000Z")}`);
+    expect(items[0]).toHaveTextContent(`Planupdated${formatRelative("2026-10-20T12:00:00.000Z")}`);
+    expect(within(items[0]!).getByText(formatRelative("2026-10-20T12:00:00.000Z"))).toHaveAttribute("dateTime", "2026-10-20T12:00:00.000Z");
   });
 });
 

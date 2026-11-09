@@ -6,7 +6,7 @@ import { NewCount } from "../components/Announce.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { useOpenAsks, withAskChange } from "../openAsks.tsx";
-import { formatDate } from "../time.ts";
+import { Time } from "../components/Time.tsx";
 
 // The open asks of all the watches, newest first: the actions that only the user can do. Done and Dismiss take
 // a card out of the list. Then the page title gets the focus, and the status element tells the new state.
@@ -114,10 +114,10 @@ function AskCard({ ask, onChange, asker }: CardProps) {
     <article className="card" aria-labelledby={`${id}-title`}>
       <p className="card-meta">
         <span className={`badge badge-${ask.status}`}>{ask.status}</span>
-        <time dateTime={ask.createdAt}>{formatDate(ask.createdAt)}</time>
+        <Time at={ask.createdAt} />
         {ask.closedAt && (
           <span>
-            closed <time dateTime={ask.closedAt}>{formatDate(ask.closedAt)}</time>
+            closed <Time at={ask.closedAt} />
           </span>
         )}
       </p>
