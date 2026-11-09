@@ -392,7 +392,7 @@ function titleOf(watch: TitleFacts): string {
 }
 
 // The name of a watch row with a title line: the issue key and the title, as the link of the title line reads.
-// Two chats without an issue get different names.
+// The title tells apart two chats without an issue.
 const cardName = (watch: TitleFacts) => `${watch.issue ?? "No issue"}: ${titleOf(watch)}`;
 
 // The title line of a watch row. It links to the watch.
