@@ -3,7 +3,7 @@ import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChangesProvider } from "./changes.tsx";
 import { fakeChanges } from "./test/render.tsx";
-import { FALLBACK_LOAD_MS, useLive, useNow } from "./useLive.ts";
+import { CLOCK_MS, FALLBACK_LOAD_MS, useLive, useNow } from "./useLive.ts";
 
 let source = fakeChanges();
 const wrapper = ({ children }: { children: ReactNode }) => createElement(ChangesProvider, { source, children });
@@ -231,15 +231,31 @@ describe("useNow", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("gives the new time after each interval, and stops the clock on unmount", async () => {
+  it("gives the new time after each tick of the clock, and stops the clock on unmount", async () => {
     vi.setSystemTime(new Date("2026-10-20T12:00:00.000Z"));
-    const { result, unmount } = renderHook(() => useNow(5000));
+    const { result, unmount } = renderHook(() => useNow());
     expect(result.current).toBe(Date.parse("2026-10-20T12:00:00.000Z"));
 
-    await act(async () => vi.advanceTimersByTime(5000));
+    await act(async () => vi.advanceTimersByTime(CLOCK_MS));
     expect(result.current).toBe(Date.parse("2026-10-20T12:00:05.000Z"));
 
     unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("shares one timer between the clocks of the page", async () => {
+    vi.setSystemTime(new Date("2026-10-20T12:00:00.000Z"));
+    const first = renderHook(() => useNow());
+    const second = renderHook(() => useNow());
+    expect(vi.getTimerCount()).toBe(1);
+
+    await act(async () => vi.advanceTimersByTime(CLOCK_MS));
+    expect(first.result.current).toBe(Date.parse("2026-10-20T12:00:05.000Z"));
+    expect(second.result.current).toBe(Date.parse("2026-10-20T12:00:05.000Z"));
+
+    first.unmount();
+    expect(vi.getTimerCount()).toBe(1);
+    second.unmount();
     expect(vi.getTimerCount()).toBe(0);
   });
 });

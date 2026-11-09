@@ -9,6 +9,7 @@ import {
   LinkWatch,
   SetWatchPr,
   StartKind,
+  type Actor,
   type Ask,
   type Extraction,
   type Message,
@@ -32,7 +33,7 @@ import { Markdown } from "../components/Markdown.tsx";
 import { CopyButton, CopyValue } from "../components/CopyButton.tsx";
 import { PrIconLink } from "../components/IconLinks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
-import { formatDate } from "../time.ts";
+import { Time } from "../components/Time.tsx";
 import { useLive, type Live } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { openCount, useOpenAsks, withAskChange } from "../openAsks.tsx";
@@ -362,8 +363,8 @@ function WatchChat({ watchId }: { watchId: string }) {
   const doneAt = state.data?.watch.doneAt ?? null;
   const doneLine = doneAt && (
     <p id={`${id}-done`} className="card-meta" tabIndex={-1}>
-      Watch <span className="badge badge-done">done</span>{" "}
-      <time dateTime={doneAt}>{formatDate(doneAt)}</time>
+      Watch <span className="badge badge-watch-done">done</span>{" "}
+      <Time at={doneAt} />
     </p>
   );
   // The new PR shows in the header at once.
@@ -372,6 +373,8 @@ function WatchChat({ watchId }: { watchId: string }) {
     flushSync(() => changeWatch(watch));
   };
   const chat = state.data ? isChat(state.data.watch) : false;
+  // Null: the header shows no start actor.
+  const startedBy = state.data?.watch.startedBy ?? null;
   // The branch of the watch is the branch of its latest run that has one.
   const branch = state.data?.watch.runs.findLast((r) => r.branch)?.branch ?? null;
   const branchLine = branch && (
@@ -391,6 +394,11 @@ function WatchChat({ watchId }: { watchId: string }) {
               <span>Chat</span>
             </p>
           )}
+          {startedBy && (
+            <p className="card-meta">
+              <span>Started {STARTED_BY[startedBy]}</span>
+            </p>
+          )}
           {branchLine}
         </IssueHeader>
       ) : (
@@ -404,7 +412,8 @@ function WatchChat({ watchId }: { watchId: string }) {
           {state.data && (
             <p className="card-meta">
               <span>
-                Started <time dateTime={state.data.watch.createdAt}>{formatDate(state.data.watch.createdAt)}</time>
+                Started {startedBy && <>{STARTED_BY[startedBy]} </>}
+                <Time at={state.data.watch.createdAt} />
               </span>
             </p>
           )}
@@ -961,6 +970,9 @@ type MarkDoneProps = {
 const waitOf = (error: string) =>
   (Object.keys(DONE_WAITS) as (keyof typeof DONE_WAITS)[]).find((wait) => DONE_WAITS[wait] === error) ?? null;
 
+// The words of the start actor of a watch in the header, after "Started".
+const STARTED_BY: Record<Actor, string> = { user: "by the user", agent: "by an agent", watchtower: "by Watchtower" };
+
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
 
 // "a", "a and b", "a, b and c".
@@ -1479,7 +1491,7 @@ function UserMessage({ text, createdAt, withdrawn = false }: { text: string; cre
     <article className={withdrawn ? "card message message-user message-withdrawn" : "card message message-user"} aria-label="Your message">
       <p className="card-meta">
         <span>You</span>
-        <time dateTime={createdAt}>{formatDate(createdAt)}</time>
+        <Time at={createdAt} />
         {withdrawn && <span className="badge">withdrawn</span>}
         <CopyButton text={text.trim()} />
       </p>
@@ -1624,7 +1636,7 @@ function AgentMessage({ message, box }: { message: Message; box: Box }) {
         {open ? (
           <p className="card-meta">
             <span>{label}</span>
-            <time dateTime={message.createdAt}>{formatDate(message.createdAt)}</time>
+            <Time at={message.createdAt} />
             <CopyButton text={message.text} />
           </p>
         ) : (
@@ -1680,7 +1692,7 @@ function AnsweredQuestion({ question, focus, box }: { question: Question; focus:
         {open ? (
           <p className="card-meta">
             {badge}
-            {answer && <time dateTime={answer.answeredAt}>{formatDate(answer.answeredAt)}</time>}
+            {answer && <Time at={answer.answeredAt} />}
           </p>
         ) : (
           <p className="card-meta box-line">

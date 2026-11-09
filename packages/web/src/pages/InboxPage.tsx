@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Link } from "react-router";
-import type { Question, Run, Sighting, Watch } from "@watchtower/contract";
+import { flushSync } from "react-dom";
+import { Link, useSearchParams } from "react-router";
+import { Actor, type FeedEvent, type Question, type Sighting } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { NewCount } from "../components/Announce.tsx";
@@ -9,25 +10,12 @@ import { NotifyButton } from "../questionAlerts.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PrIconLink, WatchIconLink } from "../components/IconLinks.tsx";
-import { PageBody } from "../components/PageBody.tsx";
-import { formatDate, formatRelative } from "../time.ts";
-import { CLOCK_MS, useNow, useLive } from "../useLive.ts";
+import { PageBody, PageState } from "../components/PageBody.tsx";
+import { useLive } from "../useLive.ts";
+import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { type Focus, SightingCard } from "./SightingCard.tsx";
-
-// One thing that happened in a watch, built from the runs, the questions and the watches.
-type Event = {
-  key: string;
-  at: string;
-  issue: string | null;
-  text: string;
-  // Open questions need the user. They go first.
-  open: boolean;
-  // The watch of the run. Its messages are on the watch page.
-  watchId: string | null;
-  prUrl: string | null;
-};
 
 // Moves the focus when a card leaves a list page. The focus goes to the next card, or to the
 // previous card when the card was the last, or to the page title when no card is left. `focus`
@@ -132,11 +120,10 @@ export function RoutingPage() {
 
 // The sightings come from the copy of the Linear issues. When every sync fails, this line stays old,
 // so the user can see that the copy is stale. A failed load keeps the last time on the line. The age
-// uses its own clock, so it grows also when a load does not end.
+// grows with the clock of the page, also when a load does not end.
 function LastSync() {
   const client = useClient();
   const { data, error } = useLive(() => client.issues.syncStatus(), topicsOf("syncStatus"));
-  const now = useNow(CLOCK_MS);
   if (!data) {
     return error ? (
       <p className="last-sync" role="alert">
@@ -145,14 +132,11 @@ function LastSync() {
     ) : null;
   }
   const at = data.lastSyncAt;
-  // The timers of the clock can stop (a hidden tab, a sleep), so the age uses the later of the clock
-  // and the time now.
-  const age = at ? formatRelative(at, Math.max(now, Date.now())) : null;
   return (
     <p className="last-sync">
       {at ? (
         <>
-          Last issue sync: <time dateTime={at} title={formatDate(at)}>{age}</time>.
+          Last issue sync: <Time at={at} />.
         </>
       ) : (
         "No successful issue sync recorded yet."
@@ -227,87 +211,163 @@ export function QuestionsPage() {
   );
 }
 
-// The feed: the run lines and the question lines. Open questions go first.
+const ACTOR_FILTERS: { key: Actor | null; label: string }[] = [
+  { key: null, label: "All" },
+  { key: "user", label: "User" },
+  { key: "agent", label: "Agent" },
+  { key: "watchtower", label: "Watchtower" },
+];
+
+const ACTOR_LABELS: Record<Actor, string> = { user: "User", agent: "Agent", watchtower: "Watchtower" };
+
+// The key of a page of the feed: its actor filter and the cursors of the pages that the user went through to it.
+const pageKey = (actor: Actor | null, cursors: string[]) => JSON.stringify([actor, cursors]);
+
+// The feed of GET /feed, one page at a time: the questions that wait first, then the other events, newest first. The
+// actor filter and the cursors of the page are in the URL: actor, and one before for each page after page 1 that
+// the user went to, oldest last. Older loads the page after the shown one, Newer the page before it. A change of
+// filter goes to page 1.
 export function EventsPage() {
+  const [params, setParams] = useSearchParams();
+  const parsed = Actor.safeParse(params.get("actor"));
+  const actor = parsed.success ? parsed.data : null;
+  const cursors = params.getAll("before");
+  // The IDs of the events that each page showed, by pageKey. The feed is live, so a later page can give an event
+  // of an earlier page again: the later page does not show it.
+  const seen = useRef(new Map<string, ReadonlySet<string>>());
+  const earlier = new Set(cursors.flatMap((_, at) => [...(seen.current.get(pageKey(actor, cursors.slice(0, at))) ?? [])]));
+  const key = pageKey(actor, cursors);
+  const go = (nextActor: Actor | null, nextCursors: string[]) =>
+    setParams(() => {
+      const to = new URLSearchParams();
+      if (nextActor) to.set("actor", nextActor);
+      for (const cursor of nextCursors) to.append("before", cursor);
+      return to;
+    });
+  // The buttons of Older and Newer go with the old page, so the title gets the focus.
+  const page = (nextCursors: string[]) => {
+    flushSync(() => go(actor, nextCursors));
+    document.getElementById("page-title")?.focus();
+  };
+  const filter = ACTOR_FILTERS.find((f) => f.key === actor)!;
+  return (
+    <section className="page" aria-labelledby="page-title">
+      <h1 id="page-title" tabIndex={-1}>
+        Events
+      </h1>
+      <div className="filters" role="group" aria-label="Actor">
+        {ACTOR_FILTERS.map((f) => (
+          <button
+            key={f.label}
+            type="button"
+            className="filter"
+            aria-pressed={f.key === actor}
+            onClick={() => f.key !== actor && go(f.key, [])}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+      {/* A new list for each page, so the events of the old page do not show. */}
+      <EventPage
+        key={key}
+        actor={actor}
+        cursor={cursors.at(-1)}
+        earlier={earlier}
+        empty={cursors.length > 0 ? "No more events on this page." : actor ? `No events of the actor ${filter.label}.` : "Nothing happened yet."}
+        onSeen={(ids) => seen.current.set(key, ids)}
+        onOlder={(next) => page([...cursors, next])}
+        onNewer={cursors.length > 0 ? () => page(cursors.slice(0, -1)) : null}
+      />
+    </section>
+  );
+}
+
+type EventPageProps = {
+  actor: Actor | null;
+  // The cursor of the shown page. Undefined on page 1.
+  cursor: string | undefined;
+  // The IDs of the events of the pages before this one.
+  earlier: ReadonlySet<string>;
+  empty: string;
+  onSeen: (ids: ReadonlySet<string>) => void;
+  onOlder: (next: string) => void;
+  // Null on page 1.
+  onNewer: (() => void) | null;
+};
+
+// One page of the feed. A live load reads the page again at its cursor, so page 1 shows a new event at once. An
+// event that is two times in the page, or on a page before it, shows one time.
+function EventPage({ actor, cursor, earlier, empty, onSeen, onOlder, onNewer }: EventPageProps) {
   const client = useClient();
-  const state = useLive(async (): Promise<Event[]> => {
-    const [runs, questions, watches] = await Promise.all([client.runs.list(), client.questions.list(), client.watches.list()]);
-    return toEvents(runs, questions, watches);
-  }, topicsOf("runs", "questions", "watches"));
+  const state = useLive(() => client.feed({ before: cursor, actor: actor ?? undefined }), topicsOf("feed"));
+  const page = state.data;
+  const events = page?.events.filter((e, at, all) => !earlier.has(e.id) && all.findIndex((o) => o.id === e.id) === at);
+  useEffect(() => {
+    if (events) onSeen(new Set(events.map((e) => e.id)));
+    // The events change only with a load.
+  }, [page]);
+  const next = page?.next ?? null;
   return (
-    <PageBody title="Events" state={state} empty="Nothing happened yet.">
-      {(list) => <EventList events={list} />}
-    </PageBody>
-  );
-}
-
-function EventList({ events }: { events: Event[] }) {
-  return (
-    <ul className="stack">
-      {events.map((event) => (
-        <li key={event.key}>
-          <EventCard event={event} />
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function EventCard({ event }: { event: Event }) {
-  const watchPath = event.watchId ? `/watches/${encodeURIComponent(event.watchId)}` : null;
-  return (
-    <article className="card event" aria-label={`${event.issue ?? "No issue"} ${event.text}`}>
-      <p className="card-meta">
-        <IssueLink issue={event.issue} withTitle />
-        <time dateTime={event.at}>{formatDate(event.at)}</time>
-        {event.open && <span className="badge badge-waiting">needs answer</span>}
-        {/* A question gets a link only when the list of runs has its run. The link says "chat" only for a
-            watch without an issue. An open question asks for an answer, so its link is text below. */}
-        {watchPath && !event.open && (
-          <WatchIconLink to={watchPath} label={event.issue ? "Open the watch" : "Open chat"} chat={!event.issue} />
+    <>
+      <PageState state={{ ...state, data: events }} empty={empty}>
+        {(list) => (
+          <ul className="stack">
+            {list.map((event) => (
+              <li key={event.id}>
+                <EventCard event={event} />
+              </li>
+            ))}
+          </ul>
         )}
+      </PageState>
+      {(onNewer || next) && (
+        <nav className="actions" aria-label="Pages">
+          {onNewer && (
+            <button type="button" className="secondary" onClick={onNewer}>
+              Newer
+            </button>
+          )}
+          {next && (
+            <button type="button" className="secondary" onClick={() => onOlder(next)}>
+              Older
+            </button>
+          )}
+        </nav>
+      )}
+    </>
+  );
+}
+
+function EventCard({ event }: { event: FeedEvent }) {
+  const watchLink = event.watchId && `/watches/${encodeURIComponent(event.watchId)}`;
+  return (
+    <article className="card event" aria-label={event.watchTitle ? `${event.watchTitle}: ${event.text}` : event.text}>
+      <p className="card-meta">
+        {event.actor && (
+          <span className={`badge badge-actor-${event.actor}`}>
+            <span className="visually-hidden">Actor </span>
+            {ACTOR_LABELS[event.actor]}
+          </span>
+        )}
+        {event.issue && <IssueLink issue={event.issue} />}
+        <Time at={event.at} />
+        {event.waiting && <span className="badge badge-waiting">needs answer</span>}
+        {/* The title links the watch. The PR is an icon at the end of the line. */}
         {event.prUrl && <PrIconLink url={event.prUrl} />}
       </p>
+      {/* An event with no watch has an empty watchTitle. */}
+      {event.watchTitle && (
+        <h2 className="card-title event-title">{watchLink ? <Link to={watchLink}>{event.watchTitle}</Link> : event.watchTitle}</h2>
+      )}
       <p className="summary">{event.text}</p>
-      {watchPath && event.open && (
+      {event.detail && <p className="event-detail">{event.detail}</p>}
+      {/* An open question asks for an answer, so its link is text. */}
+      {event.waiting && watchLink && (
         <p className="run-links">
-          <Link to={watchPath}>{event.issue ? "Answer in the watch" : "Answer in the chat"}</Link>
+          <Link to={watchLink}>{event.issue ? "Answer in the watch" : "Answer in the chat"}</Link>
         </p>
       )}
     </article>
   );
-}
-
-export function toEvents(runs: Run[], questions: Question[], watches: Watch[]): Event[] {
-  const watchFor = new Map(runs.map((r) => [r.id, r.watchId] as const));
-  const events: Event[] = [];
-  for (const r of runs) {
-    const base = { issue: r.issue, open: false, watchId: r.watchId, prUrl: null };
-    if (r.claimedAt) events.push({ ...base, key: `${r.id}-started`, at: r.claimedAt, text: "Run started." });
-    if (r.status === "done") {
-      events.push({ ...base, key: `${r.id}-done`, at: r.updatedAt, text: "Run done." });
-    } else if (r.status === "failed") {
-      const text = r.error ? `Run failed: ${r.error}` : "Run failed.";
-      events.push({ ...base, key: `${r.id}-failed`, at: r.updatedAt, text });
-    }
-  }
-  // The PR belongs to the watch.
-  for (const w of watches) {
-    if (!w.prUrl || !w.prOpenedAt) continue;
-    const base = { issue: w.issue, open: false, watchId: w.id };
-    events.push({ ...base, key: `${w.id}-pr`, at: w.prOpenedAt, text: "Pull request opened.", prUrl: w.prUrl });
-  }
-  for (const q of questions) {
-    const base = { issue: q.issue, watchId: watchFor.get(q.runId) ?? null, prUrl: null };
-    if (q.answer?.answeredBy === "agent") {
-      events.push({ ...base, key: `${q.id}-decided`, at: q.answer.answeredAt, open: false, text: `Agent decided: ${q.question}` });
-      continue;
-    }
-    const open = q.status === "open";
-    events.push({ ...base, key: `${q.id}-asked`, at: q.createdAt, open, text: `Agent asks: ${q.question}` });
-    if (q.answer) {
-      events.push({ ...base, key: `${q.id}-answered`, at: q.answer.answeredAt, open: false, text: `Answered: ${q.question}` });
-    }
-  }
-  return events.toSorted((a, b) => Number(b.open) - Number(a.open) || b.at.localeCompare(a.at));
 }

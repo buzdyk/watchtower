@@ -1,13 +1,10 @@
-import type { ChangeEvent } from "@watchtower/contract";
+import { type ChangeEvent, EVENT_PING_MS } from "@watchtower/contract";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { ChangeFeed } from "../changes.ts";
 
-// A comment on the stream at this interval, so a proxy does not close an idle stream.
-export const EVENT_PING_MS = 15_000;
-
-// GET /events: `ready` first, then a `change` for each table that a transaction changed. The stream
-// subscribes before it sends ready, so a change after the load of the client is never lost.
+// GET /events: `ready` first, then a `change` for each table that a transaction changed, and a `ping` at each
+// interval. The stream subscribes before it sends ready, so a change after the load of the client is never lost.
 export function eventRoutes(changes: ChangeFeed, { pingMs = EVENT_PING_MS }: { pingMs?: number } = {}) {
   return new Hono().get("/", (c) => {
     // The feed closes when the api shuts down. A 503 is not a stream, so the socket can close after it.
@@ -32,7 +29,7 @@ export function eventRoutes(changes: ChangeFeed, { pingMs = EVENT_PING_MS }: { p
       stream.onAbort(end);
       if (stream.aborted) end();
       ready();
-      const ping = setInterval(() => send(() => stream.write(": ping\n\n")), pingMs);
+      const ping = setInterval(() => send(() => stream.writeSSE({ event: "ping", data: "{}" })), pingMs);
       await ended;
       clearInterval(ping);
       unsubscribe();

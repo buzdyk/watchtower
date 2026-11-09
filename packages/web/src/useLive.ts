@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeTopic } from "@watchtower/contract";
 import { useChanges } from "./changes.tsx";
 
-// The interval of the clocks of the relative times on the page.
+// The interval of the clock of the page.
 export const CLOCK_MS = 5000;
 
 // With topics, a view loads again when it had no load for this long. The stream can lose a change.
@@ -93,13 +93,35 @@ export function useLive<T>(load: () => Promise<T>, topics?: readonly ChangeTopic
   };
 }
 
-// The time now, in ms. It changes every intervalMs, so a relative time on the page grows also when no
-// load ends.
-export function useNow(intervalMs: number): number {
+// The listeners of the clock of the page. One timer serves each relative time on the page.
+const clockListeners = new Set<(now: number) => void>();
+let stopClock: (() => void) | null = null;
+
+function subscribeClock(listener: (now: number) => void): () => void {
+  clockListeners.add(listener);
+  if (!stopClock) {
+    // Keep the clearInterval of the start: a test can change the timers while the clock runs.
+    const clear = clearInterval;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      for (const l of clockListeners) l(now);
+    }, CLOCK_MS);
+    stopClock = () => clear(timer);
+  }
+  return () => {
+    clockListeners.delete(listener);
+    if (clockListeners.size === 0 && stopClock) {
+      stopClock();
+      stopClock = null;
+    }
+  };
+}
+
+// The time now, in ms. The component renders again on each tick of the clock of the page, so a relative time on
+// the page grows also when no load ends. The timers of the clock can stop (a hidden tab, a sleep), so the time is
+// the later of the last tick and the time now.
+export function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(timer);
-  }, [intervalMs]);
-  return now;
+  useEffect(() => subscribeClock(setNow), []);
+  return Math.max(now, Date.now());
 }

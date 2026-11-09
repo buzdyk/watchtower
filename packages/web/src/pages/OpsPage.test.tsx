@@ -8,7 +8,7 @@ import { run } from "../test/fixtures.ts";
 import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 import { OpsPage, RELEASES_PAGE, SUPERVISOR_STALE_MS } from "./OpsPage.tsx";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
-import { formatDate } from "../time.ts";
+import { formatRelative } from "../time.ts";
 import { FALLBACK_LOAD_MS } from "../useLive.ts";
 import { expectWatchIcon } from "../test/iconLinks.ts";
 
@@ -711,7 +711,7 @@ describe("ops page", () => {
       const row = await one(release(overrides));
       expect(isLine(row)).toBe(true);
       expect(row).not.toHaveAccessibleName(/Open the watch/);
-      expect(row).toHaveAccessibleName(`${name} ${formatDate("2026-11-01T10:00:00.000Z")}`);
+      expect(row).toHaveAccessibleName(`${name} ${formatRelative("2026-11-01T10:00:00.000Z")}`);
     });
 
     it("a failed release with PRs is a full card that lists its PRs", async () => {

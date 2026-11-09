@@ -6,7 +6,7 @@ import { Count } from "../components/Count.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
 import { WatchIconLink } from "../components/IconLinks.tsx";
 import { issueUrl } from "../components/IssueLink.tsx";
-import { formatDate } from "../time.ts";
+import { Time } from "../components/Time.tsx";
 import { useLive } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { Decision, newestFirst } from "./Decision.tsx";
@@ -252,7 +252,7 @@ function WatchItem({ watch, run }: { watch: Watch; run: Run | null }) {
   return (
     <>
       <Link to={`/watches/${encodeURIComponent(watch.id)}`} aria-describedby={describedBy}>
-        Watch started <time dateTime={watch.createdAt}>{formatDate(watch.createdAt)}</time>
+        Watch started <Time at={watch.createdAt} />
       </Link>
       {run && (
         <>
@@ -266,7 +266,7 @@ function WatchItem({ watch, run }: { watch: Watch; run: Run | null }) {
       {watch.doneAt && (
         <>
           {" "}
-          <span id={doneBadge} className="badge badge-done">
+          <span id={doneBadge} className="badge badge-watch-done">
             done
           </span>
         </>

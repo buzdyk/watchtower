@@ -2007,13 +2007,16 @@ export const FeedEvent = z.object({
   kind: FeedEventKind,
   watchId: Id.nullable(),
   // The title of the issue, the ops action, "Release check", the first line of the prompt of the first run, the
-  // issue key, or "No prompt".
+  // issue key, or "No prompt". An event with no watch gets "".
   watchTitle: z.string(),
   issue: IssueKey.nullable(),
   text: z.string(),
   // The summary or the error of a run, the answer of a question, or the failed step or else the prsError of a release.
   detail: z.string().nullable(),
   prUrl: z.string().url().nullable(),
+  // True only for an event that asks a question that waits for the user: the question is open, its run is not
+  // stopped and its watch is not done. The feed puts these events first.
+  waiting: z.boolean(),
 });
 
 // The most events in one page of GET /feed, and the size of a page without limit.

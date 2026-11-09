@@ -3,7 +3,7 @@ import { ApiRequestError, type AnswerQuestion, type Question } from "@watchtower
 import { useClient } from "../client.tsx";
 import { BoxToggle, useBoxOpen, type Box } from "../components/ChatBox.tsx";
 import { QuestionLink } from "../components/IssueLink.tsx";
-import { formatDate } from "../time.ts";
+import { Time } from "../components/Time.tsx";
 import type { Focus } from "./SightingCard.tsx";
 
 type Choice = { kind: "option"; key: string } | { kind: "text" } | null;
@@ -84,7 +84,7 @@ function Card({
   const meta = (
     <p className="card-meta">
       <QuestionLink question={question} withTitle />
-      {withTime && <time dateTime={question.createdAt}>{formatDate(question.createdAt)}</time>}
+      {withTime && <Time at={question.createdAt} />}
       {links}
     </p>
   );

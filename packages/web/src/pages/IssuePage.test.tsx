@@ -214,10 +214,12 @@ describe("issue page tabs", () => {
       "/watches/w3",
     ]);
     expect(rows[0]).toHaveTextContent(/^Watch started .+ Latest run running$/);
-    expect(rows[1]).toHaveTextContent(/^Watch started [^]*\d (AM|PM)$/);
+    expect(rows[1]).toHaveTextContent(/^Watch started [A-Z][a-z]{2} \d{1,2}, \d{4}$/);
     expect(rows[2]).toHaveTextContent(/^Watch started .+ Latest run done done$/);
     // The run badge and the done badge of a done watch whose latest run is done show different text.
     expect(badges(rows[2]!)).toEqual(["run done", "done"]);
+    // The done badge of the watch has the done role, apart from the success role of the done run.
+    expect([...rows[2]!.querySelectorAll(".badge")].at(-1)).toHaveClass("badge-watch-done");
     expect(badges(rows[0]!)).toEqual(["run running"]);
     // The badges are outside the link, so the underline of the link ends at the date. They describe the link.
     // The test library trims the text of each element, so it drops the space at the end of the hidden label.
@@ -376,8 +378,8 @@ describe("issue page tabs", () => {
 
   it("opens from the issue key of an inbox card", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ all: async () => [question({ issue: "WT-86" })] }), "/events");
-    const card = await v.findByRole("article", { name: "WT-86 Agent asks: Which store holds agent messages?" });
+    const v = view(fakeClient({ open: async () => [question({ issue: "WT-86" })] }), "/inbox/questions");
+    const card = await v.findByRole("article", { name: "Which store holds agent messages?" });
     const link = within(card).getByRole("link", { name: "WT-86" });
     expect(link).not.toHaveAttribute("aria-current");
     await user.click(link);

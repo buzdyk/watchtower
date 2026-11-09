@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { issue, message, run, suggestion, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { CLOCK_MS } from "../useLive.ts";
-import { formatDate } from "../time.ts";
+import { formatDate, formatRelative } from "../time.ts";
 
 const started = run({ issue: null, status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z" });
 
@@ -981,10 +981,10 @@ describe("suggestion list box", () => {
     expect(within(await list(v)).queryByRole("article")).not.toBeInTheDocument();
     const line = within(await list(v)).getByText("Suggested issues").closest("p")!;
     expect(line).toBeVisible();
-    expect(line).toHaveTextContent(`Suggested issues${formatDate("2026-10-20T10:01:00.000Z")}2 issues`);
+    expect(line).toHaveTextContent(`Suggested issues${formatRelative("2026-10-20T10:01:00.000Z")}2 issues`);
     // jsdom has no layout. The time is the part of the line that shrinks on a narrow screen, so the title and the
     // count stay whole.
-    expect(within(line).getByText(formatDate("2026-10-20T10:01:00.000Z"))).toHaveClass("box-line-time");
+    expect(within(line).getByText(formatRelative("2026-10-20T10:01:00.000Z"))).toHaveClass("box-line-time");
     expect(localStorage.getItem(key)).toBe("min");
 
     await user.click(await toggle(v));

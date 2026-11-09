@@ -30,7 +30,7 @@ import { IssueLink } from "../components/IssueLink.tsx";
 import { WatchIconLink } from "../components/IconLinks.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { PageState } from "../components/PageBody.tsx";
-import { formatDate } from "../time.ts";
+import { Time } from "../components/Time.tsx";
 import { topicsOf } from "../topics.ts";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { useLive } from "../useLive.ts";
@@ -579,7 +579,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
           <WatchIconLink to={`/watches/${encodeURIComponent(e.startedWatchId)}`} label={`Open the watch of ${e.issue}`} />
         )}
         {e.status === "fixed" && e.sha && <CopySha sha={e.sha} />}
-        <time dateTime={at}>{formatDate(at)}</time>
+        <Time at={at} />
         {links}
       </p>
       <h2 id={`${id}-title`} ref={heading} className="card-title" tabIndex={-1}>

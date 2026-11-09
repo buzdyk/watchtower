@@ -2,11 +2,17 @@ import { CLOCK_MS } from "../useLive.ts";
 import { act, waitFor, within } from "@testing-library/react";
 import { headingFaults, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError } from "@watchtower/contract";
-import { question, run, sighting, sightingHint, watch } from "../test/fixtures.ts";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { ApiRequestError, type FeedPage } from "@watchtower/contract";
+import type { WebClient } from "../client.tsx";
+import { feedEvent, question, run, sighting, sightingHint, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
-import { formatDate } from "../time.ts";
+import { formatDate, formatRelative } from "../time.ts";
 import { expectWatchIcon } from "../test/iconLinks.ts";
+
+// Vitest gives an empty string for a CSS import, so the test reads the file.
+const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
 
 afterEach(() => {
   vi.useRealTimers();
@@ -20,142 +26,249 @@ const answer = (answeredBy: string) => ({
 });
 
 describe("events", () => {
-  it("shows open questions first, then the other events newest first", async () => {
-    const runs = [
-      run({ id: "r1", status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:00:00.000Z" }),
-      run({
-        id: "r2",
-        issue: "WT-7",
-        status: "done",
-        lastHeartbeatAt: "2026-10-20T09:58:00.000Z",
-        claimedAt: "2026-10-20T08:00:00.000Z",
-        updatedAt: "2026-10-20T12:00:00.000Z",
-        prUrl: "https://github.com/buzdyk/watchtower/pull/9",
-      }),
-    ];
-    const questions = [
-      question({ id: "q1", createdAt: "2026-10-20T10:00:00.000Z" }),
-      question({ id: "q2", runId: "r2", issue: "WT-7", question: "Which port?", status: "answered", answer: answer("user") }),
-    ];
-    const watches = [
-      watch({ id: "w7", issue: "WT-7", prUrl: "https://github.com/buzdyk/watchtower/pull/9", prOpenedAt: "2026-10-20T11:30:00.000Z" }),
-    ];
-    const v = view(fakeClient({ runs: async () => runs, all: async () => questions, watches: async () => watches }), "/events");
+  // The pages of the feed, by the cursor of the page. "" is page 1.
+  function pagedFeed(pages: Record<string, FeedPage>) {
+    return vi.fn<WebClient["feed"]>(async ({ before } = {}) => pages[before ?? ""] ?? { events: [], next: null });
+  }
 
+  it("loads the first page of the feed in the order of the api, with the open question on top", async () => {
+    const events = [
+      feedEvent({ id: "question:q1-asked", kind: "question-asked", waiting: true, text: "Asked: Which store?", at: "2026-10-20T09:00:00.000Z" }),
+      feedEvent({ id: "run:r2-done", text: "Dev run done in 4 min." }),
+      feedEvent({ id: "run:r1-started", kind: "run-started", text: "Scoping run started.", at: "2026-10-20T08:00:00.000Z" }),
+    ];
+    const client = fakeClient({ feed: async () => ({ events, next: null }) });
+    const v = view(client, "/events");
     const cards = await v.findAllByRole("article");
     expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual([
-      "WT-12 Agent asks: Which store holds agent messages?",
-      "WT-7 Run done.",
-      "WT-7 Pull request opened.",
-      "WT-7 Answered: Which port?",
-      "WT-7 Agent asks: Which port?",
-      "WT-12 Run started.",
-      "WT-7 Run started.",
+      "Store the runs: Asked: Which store?",
+      "Store the runs: Dev run done in 4 min.",
+      "Store the runs: Scoping run started.",
     ]);
     expect(within(cards[0]!).getByText("needs answer")).toBeInTheDocument();
     expect(within(cards[0]!).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
-    expect(within(cards[1]!).queryByRole("link", { name: /^Pull request/ })).not.toBeInTheDocument();
-    expect(within(cards[2]!).getByRole("link", { name: "Pull request #9" })).toHaveAttribute(
-      "href",
-      "https://github.com/buzdyk/watchtower/pull/9",
-    );
-    expectWatchIcon(cards[2]!, "Open the watch", "/watches/w7");
+    expect(within(cards[1]!).queryByText("needs answer")).not.toBeInTheDocument();
+    expect(client.feed).toHaveBeenCalledWith({ before: undefined, actor: undefined });
+    expect(client.runs.list).not.toHaveBeenCalled();
+    expect(client.watches.list).not.toHaveBeenCalled();
   });
 
-  it("shows a failed run with its error and an agent decision", async () => {
-    const runs = [run({ status: "failed", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", error: "boom", updatedAt: "2026-10-20T12:00:00.000Z" })];
-    const questions = [question({ status: "answered", answer: answer("agent") })];
-    const v = view(fakeClient({ runs: async () => runs, all: async () => questions }), "/events");
-    expect(await v.findByRole("article", { name: "WT-12 Run failed: boom" })).toBeInTheDocument();
-    const decided = v.getByRole("article", { name: "WT-12 Agent decided: Which store holds agent messages?" });
-    expect(within(decided).queryByText("needs answer")).not.toBeInTheDocument();
-    expectWatchIcon(decided, "Open the watch", "/watches/w1");
+  it("does not show needs answer for an open question that does not wait", async () => {
+    // The run of the question stopped, or its watch is done: the api gives waiting false, and the question is open.
+    const events = [
+      feedEvent({ id: "run:r2-done", text: "Dev run done in 4 min." }),
+      feedEvent({ id: "question:q1-asked", kind: "question-asked", waiting: false, text: "Asked: Which store?" }),
+    ];
+    const v = view(fakeClient({ open: async () => [question({ id: "q1" })], feed: async () => ({ events, next: null }) }), "/events");
+    const card = await v.findByRole("article", { name: "Store the runs: Asked: Which store?" });
+    // The nav shows the open question, so the page had the open questions.
+    expect((await v.findAllByRole("link", { name: /^Questions\s*1\s*open$/ })).length).toBeGreaterThan(0);
+    expect(within(card).queryByText("needs answer")).not.toBeInTheDocument();
+    expect(within(card).queryByRole("link", { name: "Answer in the watch" })).not.toBeInTheDocument();
   });
 
-  it("shows the pull request of a watch at the time the watch got it", async () => {
-    const pr = "https://github.com/buzdyk/watchtower/pull/9";
-    const at = "2026-10-20T09:30:00.000Z";
-    const v = view(fakeClient({ watches: async () => [watch({ prUrl: pr, prOpenedAt: at }), watch({ id: "w2" })] }), "/events");
-    const opened = await v.findByRole("article", { name: "WT-12 Pull request opened." });
-    expect(within(opened).getByRole("link", { name: "Pull request #9" })).toHaveAttribute("href", pr);
-    expect(within(opened).getByRole("time")).toHaveAttribute("dateTime", at);
-    expect(v.getAllByRole("article")).toHaveLength(1);
-  });
-
-  it("gives an open question whose run is not loaded no link: it has no watch page and no issue page link", async () => {
-    const orphan = question({ runId: "r-orphan" });
-    const v = view(fakeClient({ open: async () => [orphan], all: async () => [orphan] }), "/events");
-    const asked = await v.findByRole("article", { name: "WT-12 Agent asks: Which store holds agent messages?" });
-    expect(within(asked).getByText("needs answer")).toBeInTheDocument();
-    expect(within(asked).queryByRole("button")).not.toBeInTheDocument();
-    expect(within(asked).queryByRole("radio")).not.toBeInTheDocument();
-    expect(within(asked).getAllByRole("link").map((l) => l.textContent)).toEqual(["WT-12"]);
-    expect(v.queryByRole("link", { name: /issue page/ })).not.toBeInTheDocument();
-  });
-
-  it("puts the watch and PR icon links at the end of the header line, with no links line", async () => {
-    const pr = "https://github.com/buzdyk/watchtower/pull/9";
-    const v = view(fakeClient({ watches: async () => [watch({ prUrl: pr, prOpenedAt: "2026-10-20T09:30:00.000Z" })] }), "/events");
-    const done = await v.findByRole("article", { name: "WT-12 Pull request opened." });
-    const meta = done.querySelector<HTMLElement>(".card-meta")!;
-    const links = within(meta).getAllByRole("link");
-    expect(links.map((l) => l.getAttribute("aria-label") ?? l.textContent)).toEqual(["WT-12", "Open the watch", "Pull request #9"]);
-    expect(links[1]).toHaveAttribute("href", "/watches/w1");
-    expect(links[1]).toHaveAttribute("title", "Open the watch");
-    expect(links[2]).toHaveAttribute("href", pr);
-    expect(meta.lastElementChild).toBe(links[2]);
-    expect(done.querySelector(".run-links")).toBeNull();
-  });
-
-  it("keeps the link of an open question as text, below the summary", async () => {
-    const v = view(fakeClient({ runs: async () => [run({ status: "waiting" })], all: async () => [question()] }), "/events");
-    const asked = await v.findByRole("article", { name: "WT-12 Agent asks: Which store holds agent messages?" });
-    const link = within(asked).getByRole("link", { name: "Answer in the watch" });
-    expect(link).toHaveTextContent("Answer in the watch");
-    expect(link.closest(".run-links")).not.toBeNull();
-    expect(asked.querySelector(".card-meta .icon-link")).toBeNull();
-  });
-
-  it("opens the watch from an event", async ({ signal }) => {
+  it("goes to the older page by the cursor of the feed, and back to the newer page", async ({ signal }) => {
     const user = setupUser(signal);
-    const r = run({ status: "running", lastHeartbeatAt: "2026-10-20T09:58:00.000Z", claimedAt: "2026-10-20T09:00:00.000Z" });
+    const feed = pagedFeed({
+      "": { events: [feedEvent({ id: "a", text: "First." })], next: "c2" },
+      c2: { events: [feedEvent({ id: "b", text: "Second." })], next: "c3" },
+      c3: { events: [feedEvent({ id: "c", text: "Third." })], next: null },
+    });
+    const v = view(fakeClient({ feed }), "/events");
+    expect(await v.findByRole("article", { name: "Store the runs: First." })).toBeInTheDocument();
+    expect(v.queryByRole("button", { name: "Newer" })).not.toBeInTheDocument();
+
+    await user.click(v.getByRole("button", { name: "Older" }));
+    expect(await v.findByRole("article", { name: "Store the runs: Second." })).toBeInTheDocument();
+    expect(v.queryByRole("article", { name: "Store the runs: First." })).not.toBeInTheDocument();
+    expect(feed).toHaveBeenLastCalledWith({ before: "c2", actor: undefined });
+    expect(v.getByRole("heading", { level: 1, name: "Events" })).toHaveFocus();
+
+    await user.click(v.getByRole("button", { name: "Older" }));
+    expect(await v.findByRole("article", { name: "Store the runs: Third." })).toBeInTheDocument();
+    expect(feed).toHaveBeenLastCalledWith({ before: "c3", actor: undefined });
+    expect(v.queryByRole("button", { name: "Older" })).not.toBeInTheDocument();
+
+    await user.click(v.getByRole("button", { name: "Newer" }));
+    expect(await v.findByRole("article", { name: "Store the runs: Second." })).toBeInTheDocument();
+    await user.click(v.getByRole("button", { name: "Newer" }));
+    expect(await v.findByRole("article", { name: "Store the runs: First." })).toBeInTheDocument();
+    expect(v.queryByRole("button", { name: "Newer" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the filter and the page in the URL, so a link opens that page", async () => {
+    const feed = pagedFeed({ c3: { events: [feedEvent({ id: "c", text: "Third." })], next: null } });
+    const v = view(fakeClient({ feed }), "/events?actor=user&before=c2&before=c3");
+    expect(await v.findByRole("article", { name: "Store the runs: Third." })).toBeInTheDocument();
+    expect(feed).toHaveBeenCalledWith({ before: "c3", actor: "user" });
+    expect(v.getByRole("button", { name: "User" })).toHaveAttribute("aria-pressed", "true");
+    expect(v.getByRole("button", { name: "Newer" })).toBeInTheDocument();
+  });
+
+  it("shows an event of an earlier page one time: a later page and a page itself do not show it again", async ({ signal }) => {
+    const user = setupUser(signal);
+    const asked = feedEvent({ id: "question:q1-asked", kind: "question-asked", text: "Asked: Which store?" });
+    const feed = pagedFeed({
+      "": { events: [asked, feedEvent({ id: "a", text: "First." })], next: "c2" },
+      // The question got an answer between the two loads: it is on page 2 too.
+      c2: { events: [feedEvent({ id: "b", text: "Second." }), asked, feedEvent({ id: "b", text: "Second." })], next: null },
+    });
+    const v = view(fakeClient({ feed }), "/events");
+    await v.findByRole("article", { name: "Store the runs: First." });
+    await user.click(v.getByRole("button", { name: "Older" }));
+    await v.findByRole("article", { name: "Store the runs: Second." });
+    expect(v.getAllByRole("article").map((c) => c.getAttribute("aria-label"))).toEqual(["Store the runs: Second."]);
+  });
+
+  it("loads the first page again on a change of the feed", async () => {
+    let text = "First.";
+    const client = fakeClient({ feed: async () => ({ events: [feedEvent({ id: "a", text })], next: null }) });
+    const v = view(client, "/events");
+    await v.findByRole("article", { name: "Store the runs: First." });
+    text = "Again.";
+    await act(async () => changes.change("questions"));
+    expect(await v.findByRole("article", { name: "Store the runs: Again." })).toBeInTheDocument();
+  });
+
+  it.for([
+    ["User", "user"],
+    ["Agent", "agent"],
+    ["Watchtower", "watchtower"],
+  ] as const)("filters the feed by the actor %s, from the first page", async ([label, actor], { signal }) => {
+    const user = setupUser(signal);
+    const feed = pagedFeed({
+      "": { events: [feedEvent({ id: "a", text: "First." })], next: "c2" },
+      c2: { events: [feedEvent({ id: "b", text: "Second." })], next: null },
+    });
+    const v = view(fakeClient({ feed }), "/events");
+    await v.findByRole("article", { name: "Store the runs: First." });
+    await user.click(v.getByRole("button", { name: "Older" }));
+    await v.findByRole("article", { name: "Store the runs: Second." });
+
+    await user.click(v.getByRole("button", { name: label }));
+    expect(await v.findByRole("article", { name: "Store the runs: First." })).toBeInTheDocument();
+    expect(feed).toHaveBeenLastCalledWith({ before: undefined, actor });
+    expect(v.getByRole("button", { name: label })).toHaveAttribute("aria-pressed", "true");
+    expect(v.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "false");
+    expect(v.queryByRole("button", { name: "Newer" })).not.toBeInTheDocument();
+
+    await user.click(v.getByRole("button", { name: "All" }));
+    await waitFor(() => expect(feed).toHaveBeenLastCalledWith({ before: undefined, actor: undefined }));
+    expect(v.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("shows a badge with the actor of an event, and no badge for an event with no actor", async () => {
+    const events = [
+      feedEvent({ id: "message:m1-message", actor: "user", kind: "message", text: "Wrote: Use SQLite." }),
+      feedEvent({ id: "run:r1-done", actor: "agent", text: "Dev run done." }),
+      feedEvent({ id: "release:l1-done", actor: "watchtower", kind: "release-done", text: "Release v1.2.0 done." }),
+      feedEvent({ id: "watch:w1-started", actor: null, kind: "watch-started", text: "Started the watch." }),
+    ];
+    const v = view(fakeClient({ feed: async () => ({ events, next: null }) }), "/events");
+    const cards = await v.findAllByRole("article");
+    // A screen reader reads "Actor" before the actor: the word is hidden from the eye.
+    for (const [at, actor] of ["User", "Agent", "Watchtower"].entries()) {
+      expect(within(cards[at]!).getByText(actor).parentElement).toHaveTextContent(`Actor ${actor}`);
+    }
+    expect(cards[3]!).not.toHaveTextContent(/Actor|User|Agent|Watchtower/);
+  });
+
+  it("shows the detail under the text, cut to a few lines", async () => {
+    const detail = "Line one.\nLine two.\nLine three.\nLine four.";
+    const events = [feedEvent({ id: "a", text: "Dev run done.", detail }), feedEvent({ id: "b", text: "Opened.", detail: null })];
+    const v = view(fakeClient({ feed: async () => ({ events, next: null }) }), "/events");
+    const card = await v.findByRole("article", { name: "Store the runs: Dev run done." });
+    const shown = within(card).getByText(/Line one\./);
+    expect(shown).toHaveClass("event-detail");
+    expect(shown.textContent).toBe(detail);
+    expect(within(card).getByText("Dev run done.").nextElementSibling).toBe(shown);
+    // jsdom does no layout: the rule of the class is what cuts the detail.
+    expect(/\.event-detail\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/-webkit-line-clamp:\s*3/);
+    const other = v.getByRole("article", { name: "Store the runs: Opened." });
+    expect(other.querySelector(".event-detail")).toBeNull();
+  });
+
+  it("links to the watch with the watch title", async ({ signal }) => {
+    const user = setupUser(signal);
+    const events = [feedEvent({ id: "a", watchId: "w7", watchTitle: "Fix the sync", text: "Done." })];
     const client = fakeClient({
-      runs: async () => [r],
-      getWatch: async () => ({ ...watch(), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [r] }),
-      all: async () => [question()],
+      feed: async () => ({ events, next: null }),
+      getWatch: async () => ({ ...watch({ id: "w7" }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [] }),
     });
     const v = view(client, "/events");
-    const link = await v.findByRole("link", { name: "Answer in the watch" });
-    expect(link).toHaveAttribute("href", "/watches/w1");
+    const card = await v.findByRole("article", { name: "Fix the sync: Done." });
+    const link = within(card).getByRole("link", { name: "Fix the sync" });
+    expect(link).toHaveAttribute("href", "/watches/w7");
+    expect(within(card).getByRole("link", { name: "WT-12" })).toHaveAttribute("href", "/issues/WT-12");
     await user.click(link);
     expect(await v.findByRole("heading", { level: 1, name: "WT-12" })).toBeInTheDocument();
-    expect(client.watches.get).toHaveBeenCalledWith("w1");
+    expect(client.watches.get).toHaveBeenCalledWith("w7");
   });
 
-  it("shows a run in a watch without an issue, with a link to its chat", async () => {
-    const runs = [run({ issue: null, status: "done", updatedAt: "2026-10-20T12:00:00.000Z" })];
-    const v = view(fakeClient({ runs: async () => runs }), "/events");
-    const card = await v.findByRole("article", { name: "No issue Run done." });
-    expect(within(card).getByText("No issue")).toBeInTheDocument();
-    expectWatchIcon(card, "Open chat", "/watches/w1");
+  it("shows no empty heading for an event with no watch", async () => {
+    // The api gives an empty watchTitle for an event with no watch: here an extraction of no watch.
+    const events = [
+      feedEvent({ id: "extraction:e1-dropped", actor: "user", kind: "extraction-dropped", watchId: null, watchTitle: "", issue: null, text: "Dropped: Clean the logs" }),
+    ];
+    const v = view(fakeClient({ feed: async () => ({ events, next: null }) }), "/events");
+    const card = await v.findByRole("article", { name: "Dropped: Clean the logs" });
+    expect(within(card).queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
+    expect(within(card).queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("links an open question in a watch without an issue to its chat", async () => {
-    const runs = [run({ issue: null, status: "waiting" })];
-    const asked = question({ issue: null });
-    const v = view(fakeClient({ runs: async () => runs, open: async () => [asked], all: async () => [asked] }), "/events");
-    const card = await v.findByRole("article", { name: "No issue Agent asks: Which store holds agent messages?" });
+    const events = [
+      feedEvent({ id: "question:q1-asked", kind: "question-asked", waiting: true, issue: null, watchTitle: "Look at the logs", text: "Asked: Which store?" }),
+    ];
+    const v = view(fakeClient({ feed: async () => ({ events, next: null }) }), "/events");
+    const card = await v.findByRole("article", { name: "Look at the logs: Asked: Which store?" });
     expect(within(card).getByRole("link", { name: "Answer in the chat" })).toHaveAttribute("href", "/watches/w1");
+  });
+
+  it("links to the PR of an event with a prUrl, and to no PR without one", async () => {
+    const pr = "https://github.com/buzdyk/watchtower/pull/9";
+    const events = [
+      feedEvent({ id: "watch:w1-pr", kind: "pr-opened", text: "Opened a pull request.", prUrl: pr }),
+      feedEvent({ id: "a", text: "Done." }),
+    ];
+    const v = view(fakeClient({ feed: async () => ({ events, next: null }) }), "/events");
+    const card = await v.findByRole("article", { name: "Store the runs: Opened a pull request." });
+    // The PR is an icon at the end of the header line, and the card has no links line.
+    const link = within(card).getByRole("link", { name: "Pull request #9" });
+    expect(link).toHaveAttribute("href", pr);
+    expect(link).toHaveClass("icon-link");
+    const meta = card.querySelector(".card-meta")!;
+    expect(meta.lastElementChild).toBe(link);
+    expect(card.querySelector(".run-links")).toBeNull();
+    const other = v.getByRole("article", { name: "Store the runs: Done." });
+    expect(within(other).queryByRole("link", { name: /^Pull request/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps the link of an open question as text in a links line, and shows no watch icon", async () => {
+    const pr = "https://github.com/buzdyk/watchtower/pull/9";
+    const events = [feedEvent({ id: "question:q1-asked", kind: "question-asked", waiting: true, text: "Asked: Which store?", prUrl: pr })];
+    const v = view(fakeClient({ feed: async () => ({ events, next: null }) }), "/events");
+    const card = await v.findByRole("article", { name: "Store the runs: Asked: Which store?" });
+    const answer = within(card).getByRole("link", { name: "Answer in the watch" });
+    expect(answer).toHaveTextContent("Answer in the watch");
+    expect(answer.closest(".run-links")).not.toBeNull();
+    expect(within(card.querySelector<HTMLElement>(".card-meta")!).getByRole("link", { name: "Pull request #9" })).toBeInTheDocument();
+    expect(within(card).queryByRole("link", { name: /^Open (the watch|chat)/ })).not.toBeInTheDocument();
   });
 
   it("shows a loading state, then the empty state", async () => {
     const v = view(fakeClient(), "/events");
-    expect(v.getByRole("status")).toHaveTextContent("Loading");
+    expect(v.getByRole("status", { name: "" })).toHaveTextContent("Loading");
     expect(await v.findByText("Nothing happened yet.")).toBeInTheDocument();
   });
 
+  it("says that the actor has no events when the filter gives none", async () => {
+    const v = view(fakeClient(), "/events?actor=agent");
+    expect(await v.findByText("No events of the actor Agent.")).toBeInTheDocument();
+  });
+
   it("shows the error state", async () => {
-    const v = view(fakeClient({ runs: () => Promise.reject(new Error("HTTP 500")) }), "/events");
+    const v = view(fakeClient({ feed: () => Promise.reject(new Error("HTTP 500")) }), "/events");
     expect(await v.findByRole("alert")).toHaveTextContent("Could not load: HTTP 500");
   });
 });
@@ -194,7 +307,7 @@ describe("questions", () => {
     const open = await card(v);
     expect(within(open).getByRole("link", { name: "WT-12" })).toBeInTheDocument();
     const at = "2026-10-20T10:00:00.000Z";
-    expect(within(open).getByText(formatDate(at))).toHaveAttribute("dateTime", at);
+    expect(within(open).getByText(formatRelative(at))).toHaveAttribute("dateTime", at);
     expect(within(open).getByRole("heading", { name: "Which store holds agent messages?" })).toBeInTheDocument();
     expect(within(open).getByText("The runner needs to resume sessions after a restart.")).toBeInTheDocument();
     expect(within(open).getByRole("radio", { name: "SQLite file Recommended" })).toHaveAccessibleDescription(
@@ -445,7 +558,7 @@ describe("routing", () => {
     expect(within(card).getByRole("link", { name: "WT-30" })).toHaveAttribute("href", "/issues/WT-30");
     expect(within(card).getByRole("heading", { name: "Show the new issues in the inbox" })).toBeInTheDocument();
     expect(within(card).getByText("Todo")).toBeInTheDocument();
-    expect(within(card).getByText(formatDate(sighting().createdAt))).toHaveAttribute("dateTime", sighting().createdAt);
+    expect(within(card).getByText(formatRelative(sighting().createdAt))).toHaveAttribute("dateTime", sighting().createdAt);
     const region = within(card).getByRole("region", { name: "Description of WT-30" });
     expect(within(region).getByText("List the open sightings.")).toBeInTheDocument();
     expect(within(card).getByRole("textbox", { name: "Message" })).toHaveValue("");

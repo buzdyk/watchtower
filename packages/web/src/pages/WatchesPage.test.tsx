@@ -2,7 +2,7 @@ import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, type DoneIssue, type DoneRow } from "@watchtower/contract";
 import { doneWatch, inProgressWatch, issue, run, watch } from "../test/fixtures.ts";
-import { formatDate } from "../time.ts";
+import { formatDate, formatRelative } from "../time.ts";
 import { changes, fakeClient, renderApp, setupUser, type View, view } from "../test/render.tsx";
 
 afterEach(() => {
@@ -717,6 +717,7 @@ describe("watches in progress", () => {
       const header = card.querySelector("p.card-meta") as HTMLElement;
       const badge = within(header).getByText("PR merged");
       expect(within(header).getByRole("link", { name: "Pull request #7" }).nextElementSibling).toBe(badge);
+      expect(badge).toHaveClass("badge-merged");
     }
     expect(open).not.toHaveTextContent("PR merged");
   });
@@ -854,10 +855,11 @@ describe("done list", () => {
     const [onMerge, reopened, marked, plain] = (await v.findAllByRole("article")) as HTMLElement[];
     const header = onMerge!.querySelector("p.card-meta") as HTMLElement;
     expect(header).toHaveTextContent(/^WT-1Linear status DoneDone .+Closed on merge/);
+    expect(within(header).getByText("Closed on merge")).toHaveClass("badge-merged");
     expect(onMerge).not.toHaveTextContent("Marked done");
     for (const card of [reopened, marked, plain]) {
       expect(card).not.toHaveTextContent("Closed on merge");
-      expect(within(card!).getByText("Marked done")).toBeInTheDocument();
+      expect(within(card!).getByText("Marked done")).toHaveClass("badge-watch-done");
     }
     // A done watch shows no PR merged badge.
     for (const card of [onMerge, reopened, marked]) expect(card).not.toHaveTextContent("PR merged");
@@ -891,6 +893,9 @@ describe("done list", () => {
     expect(within(full).getByRole("link", { name: "WT-1: Store the runs" })).toHaveAttribute("href", "/watches/w1");
     expect(full).toHaveTextContent("Linear status Done");
     expect(full).toHaveTextContent("Took 2h 5m");
+    // A duration is not a time: it is not a <time>, and the done date is the only time on the card.
+    expect(within(full).getByText("Took 2h 5m").tagName).toBe("SPAN");
+    expect(full.querySelectorAll("time")).toHaveLength(1);
     expect(full).toHaveTextContent("3 runs");
     expect(within(full).getByRole("link", { name: "Pull request #12" })).toHaveAttribute("href", pr);
     for (const badge of ["Chat", "Ops", "Check"]) expect(within(full).queryByText(badge)).not.toBeInTheDocument();
@@ -1177,7 +1182,7 @@ describe("done list", () => {
       const items = within(region).getAllByRole("listitem");
       expect(items).toHaveLength(2);
       expect(within(items[0]!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/watches/w2");
-      expect(items[0]).toHaveTextContent(`WT-2implementationRunning: api, dbReported ${formatDate(reported)}`);
+      expect(items[0]).toHaveTextContent(`WT-2implementationRunning: api, dbReported ${formatRelative(reported)}`);
       expect(items[0]!.querySelector("time")).toHaveAttribute("dateTime", reported);
       expect(within(items[1]!).getByRole("link", { name: "No issue" })).toHaveAttribute("href", "/watches/w3");
       expect(items[1]).toHaveTextContent("chat");
@@ -1189,7 +1194,7 @@ describe("done list", () => {
       expect(client.runs.stacks).toHaveBeenCalled();
     });
 
-    it("shows Stack unknown since the time of an old report, not its running services", async () => {
+    it("shows Stack unknown with the time of the last report when the report is old, not its running services", async () => {
       const old = secondsAgo(91);
       const v = view(
         fakeClient({
@@ -1202,7 +1207,7 @@ describe("done list", () => {
       );
       await v.findByRole("region", { name: "Stacks still up" });
       const [oldItem, freshItem] = list(v).getAllByRole("listitem");
-      expect(oldItem).toHaveTextContent(`Stack unknown since ${formatDate(old)}`);
+      expect(oldItem).toHaveTextContent(`Stack unknown, last report ${formatRelative(old)}`);
       expect(oldItem).not.toHaveTextContent("Running: api");
       expect(freshItem).toHaveTextContent("Running: api");
       expect(freshItem).not.toHaveTextContent("Stack unknown");
@@ -1338,6 +1343,6 @@ describe("bulk actions", () => {
     expect(v.queryByRole("button", { name: "Start dev" })).not.toBeInTheDocument();
     await user.click(v.getByRole("button", { name: "Mark done" }));
     expect(client.watches.done).toHaveBeenCalledWith("w5");
-    expect(await v.findByRole("status")).toHaveTextContent("Marked done 1 watch.");
+    expect(await v.findByRole("status", { name: "" })).toHaveTextContent("Marked done 1 watch.");
   });
 });

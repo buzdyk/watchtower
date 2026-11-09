@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { extraction, inProgressWatch, issue, question, run, sighting, watch } from "../test/fixtures.ts";
+import { extraction, feedEvent, inProgressWatch, issue, question, run, sighting, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
@@ -12,8 +12,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// A done run is an event of the Events page.
-const done = (issue: string | null = "WT-12") => run({ issue, status: "done", updatedAt: "2026-10-20T12:00:00.000Z" });
+// An open question is a card of the Questions page. Each issue gets its own question, so each card has its own name.
+const asked = (issue = "WT-12") =>
+  question({ id: `q-${issue}`, issue, question: issue === "WT-12" ? "Which store holds agent messages?" : `Which store for ${issue}?` });
 
 const synced = [issue({ key: "WT-12", title: "Store the runs" })];
 
@@ -29,17 +30,17 @@ function expectNoTitle(key: HTMLElement) {
   expect(key.nextElementSibling?.tagName).toBe("TIME");
 }
 
-// A card of the Events page shows "Store the runs" only through IssueLink. When it shows, the
+// A card of the Questions page shows "Store the runs" only through IssueLink. When it shows, the
 // titles are on the page.
-const anchor = (v: View) => v.findByRole("article", { name: "WT-12 Run done." });
+const anchor = (v: View) => v.findByRole("article", { name: "Which store holds agent messages?" });
 async function titlesLanded(v: View) {
   expect(await within(await anchor(v)).findByText("Store the runs")).toBeInTheDocument();
 }
 
-// Loads the titles on the Events page, then goes to the page through the main menu.
+// Loads the titles on the Questions page, then goes to the page through the main menu.
 async function openAfterTitles(signal: AbortSignal, client: ReturnType<typeof fakeClient>, link: string) {
   const user = setupUser(signal);
-  const v = view(client, "/events");
+  const v = view(client, "/inbox/questions");
   await titlesLanded(v);
   const menu = v.getAllByRole("navigation", { name: "Main" })[0]!;
   await user.click(within(menu).getByRole("link", { name: new RegExp(`^${link}`) }));
@@ -53,8 +54,8 @@ const answered = question({
 
 describe("issue title next to the key", () => {
   it("loads the titles from GET /issues/titles, not from GET /issues, on mount and on each change of the issues", async () => {
-    const client = fakeClient({ runs: async () => [done()], issues: async () => synced });
-    const v = view(client, "/events");
+    const client = fakeClient({ open: async () => [asked()], issues: async () => synced });
+    const v = view(client, "/inbox/questions");
     await titlesLanded(v);
     const calls = client.issues.titles.mock.calls.length;
     await act(async () => changes.change("issues"));
@@ -63,8 +64,8 @@ describe("issue title next to the key", () => {
   });
 
   it("does not load the titles again on a change of the blockers only", async () => {
-    const client = fakeClient({ runs: async () => [done()], issues: async () => synced });
-    const v = view(client, "/events");
+    const client = fakeClient({ open: async () => [asked()], issues: async () => synced });
+    const v = view(client, "/inbox/questions");
     await titlesLanded(v);
     const calls = client.issues.titles.mock.calls.length;
     await act(async () => changes.change("issue_blockers"));
@@ -73,15 +74,15 @@ describe("issue title next to the key", () => {
     expect(client.issues.titles).toHaveBeenCalledTimes(calls);
   });
 
-  it("shows the title on the run and the question events of the Events page", async () => {
-    const v = view(
-      fakeClient({ runs: async () => [done()], all: async () => [question()], issues: async () => synced }),
-      "/events",
-    );
-    const cards = await v.findAllByRole("article");
-    expect(cards).toHaveLength(2);
-    await v.findAllByText("Store the runs");
-    for (const card of cards) expectTitle(card, "WT-12", "Store the runs");
+  it("shows the key and no issue title on an event of the Events page: the event shows the title of its watch", async () => {
+    const client = fakeClient({ feed: async () => ({ events: [feedEvent({ watchTitle: "Store the runs" })], next: null }), issues: async () => synced });
+    const v = view(client, "/events");
+    const card = await v.findByRole("article");
+    await waitFor(() => expect(client.issues.titles).toHaveBeenCalled());
+    await act(async () => {});
+    expect(within(card).getAllByText("Store the runs")).toHaveLength(1);
+    expect(within(card).getByRole("link", { name: "Store the runs" })).toHaveAttribute("href", "/watches/w1");
+    expectNoTitle(within(card).getByRole("link", { name: "WT-12" }));
   });
 
   it("shows the title on the run card and the question card of the watch messages", async ({ signal }) => {
@@ -152,22 +153,30 @@ describe("issue title next to the key", () => {
   });
 
   it("shows only the key when the store has no row for the issue", async () => {
-    const v = view(fakeClient({ runs: async () => [done("WT-99"), done()], issues: async () => synced }), "/events");
+    const v = view(fakeClient({ open: async () => [asked("WT-99"), asked()], issues: async () => synced }), "/inbox/questions");
     await titlesLanded(v);
-    const card = v.getByRole("article", { name: "WT-99 Run done." });
+    const card = v.getByRole("article", { name: "Which store for WT-99?" });
     expectNoTitle(within(card).getByRole("link", { name: "WT-99" }));
   });
 
-  it("shows No issue and no title for a run of a watch without an issue", async () => {
-    const v = view(fakeClient({ runs: async () => [done(null), done()], issues: async () => synced }), "/events");
-    await titlesLanded(v);
-    const card = v.getByRole("article", { name: "No issue Run done." });
-    expectNoTitle(within(card).getByText("No issue"));
+  it("shows No issue and no title for a run of a watch without an issue", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      getWatch: async () => ({ ...watch({ issue: null }), messageWaits: false, answerWaits: false, latestRunUnstarted: false, draftWaitRunId: null, issueStatus: null, suggestions: [], searches: [], runs: [run({ issue: null })] }),
+      issues: async () => synced,
+    });
+    const v = view(client, "/watches/w1");
+    await user.click(await v.findByRole("tab", { name: "Runs" }));
+    const card = v.getByRole("article", { name: "No issue scoping" });
+    await waitFor(() => expect(client.issues.titles).toHaveBeenCalled());
+    await act(async () => {});
+    // No title: the kind of the run comes right after "No issue". expectNoTitle does not fit: a run card has no time there.
+    expect(within(card).getByText("No issue").nextElementSibling).toBe(within(card).getByText("scoping"));
   });
 
   it("gives the title the rule that wraps a long word", async () => {
     const long = "A".repeat(300);
-    const v = view(fakeClient({ runs: async () => [done()], issues: async () => [issue({ key: "WT-12", title: long })] }), "/events");
+    const v = view(fakeClient({ open: async () => [asked()], issues: async () => [issue({ key: "WT-12", title: long })] }), "/inbox/questions");
     const title = await v.findByText(long);
     expect(title).toHaveClass("issue-title");
     // jsdom does no layout: the rule of the class is what wraps a word longer than the card.
@@ -181,10 +190,10 @@ describe("issue title next to the key", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let title = "Store the runs";
     const v = view(
-      fakeClient({ runs: async () => [done()], issues: async () => [issue({ key: "WT-12", title })] }),
-      "/events",
+      fakeClient({ open: async () => [asked()], issues: async () => [issue({ key: "WT-12", title })] }),
+      "/inbox/questions",
     );
-    const card = await v.findByRole("article");
+    const card = await anchor(v);
     await within(card).findByText("Store the runs");
 
     title = "Store the runs in SQLite";
@@ -204,7 +213,7 @@ describe("issue title next to the key", () => {
     ];
     const client = () =>
       fakeClient({
-        runs: async () => [done()],
+        open: async () => [asked()],
         sightings: async () => [sighting()],
         inProgress: async () => [inProgressWatch({ issue: "WT-13" })],
         done: async () => [{ kind: "issue", issue: { ...issue(), prs: [] } }],

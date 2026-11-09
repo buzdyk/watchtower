@@ -1,0 +1,215 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { RunStatus } from "@watchtower/contract";
+import { describe, expect, it } from "vitest";
+
+// Vitest gives an empty string for a CSS import, so the tests read the file. jsdom computes no colors, so the
+// tests check the tokens and the rules, not the colors on the page.
+const css = readFileSync(resolve(import.meta.dirname, "styles.css"), "utf8");
+// Each rule as its selectors and its declarations. The comments go first, so that a comment is not part of a
+// selector. The selector of a rule in a media block is the text after the last "{".
+const rules = css
+  .replace(/\/\*[\s\S]*?\*\//g, "")
+  .split("}")
+  .filter((chunk) => chunk.includes("{"))
+  .map((chunk) => {
+    const parts = chunk.split("{");
+    return { selectors: parts.at(-2)!.split(",").map((s) => s.trim()), body: parts.at(-1)! };
+  });
+
+const light = /^:root \{\n([\s\S]*?)\n\}\n/m.exec(css)?.[1] ?? "";
+const dark = /@media \(prefers-color-scheme: dark\) \{\n {2}:root \{\n([\s\S]*?)\n {2}\}\n\}\n/.exec(css)?.[1] ?? "";
+
+const defined = (block: string) => new Set([...block.matchAll(/^\s*--([a-z0-9-]+):/gm)].map((m) => m[1]));
+
+const grays = Array.from({ length: 12 }, (_, i) => `gray-${i + 1}`);
+const roles = ["accent", "success", "attention", "danger", "done", "severe", "neutral"];
+const roleTokens = roles.flatMap((role) => [`${role}-fg`, `${role}-muted`, `${role}-emphasis`]);
+
+const oldNames = [
+  "bg",
+  "surface",
+  "border",
+  "muted",
+  "text",
+  "accent",
+  "accent-text",
+  "accent-soft",
+  "warn-soft",
+  "warn-text",
+  "danger",
+  "danger-soft",
+  "ok-soft",
+  "ok-text",
+];
+
+// The declarations of the rules whose selector list has this selector.
+const rulesFor = (selector: string) =>
+  rules
+    .filter((r) => r.selectors.includes(selector))
+    .map((r) => r.body)
+    .join("");
+
+// The value of a property for this selector. A later declaration overrides an earlier one, as in the browser, so
+// the last one wins. The tests read each rule on its own, because the last declaration of a rule can have no ";"
+// before the "}".
+const valueOf = (selector: string, property: string) =>
+  rules
+    .filter((r) => r.selectors.includes(selector))
+    .flatMap((r) => [...r.body.matchAll(new RegExp(`(?:^|[^-])${property}:\\s*([^;]+?)\\s*(?:;|$)`, "g"))])
+    .at(-1)?.[1];
+
+// The role of a color value: "var(--danger-fg)" with the suffix "fg" gives "danger".
+const roleIn = (value: string | undefined, suffix: string) =>
+  new RegExp(`^var\\(--([a-z]+)-${suffix}\\)$`).exec(value ?? "")?.[1];
+
+// The role of a badge class: the role of its text color, and its background has the same role.
+const roleOf = (selector: string) => {
+  const fg = roleIn(valueOf(selector, "color"), "fg");
+  const bg = roleIn(valueOf(selector, "background"), "muted");
+  expect(fg, `${selector} color`).toBeDefined();
+  expect(bg, `${selector} background`).toBe(fg);
+  return fg;
+};
+
+// The badges with neutral text on no background. A ring shows their edge.
+const ringBadges = [".badge-auto-resolved", ".badge-not-published"];
+
+const sources = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? sources(join(dir, e.name)) : /\.(tsx?|css)$/.test(e.name) ? [join(dir, e.name)] : [],
+  );
+
+describe("color tokens", () => {
+  it("has the 12 gray steps and each role in light and in dark", () => {
+    for (const block of [light, dark]) {
+      const names = defined(block);
+      for (const name of [...grays, ...roleTokens, "fg-on-emphasis"]) expect(names, name).toContain(name);
+    }
+  });
+
+  it("still follows the theme of the system", () => {
+    expect(rulesFor(":root")).toMatch(/color-scheme:\s*light dark;/);
+    expect(dark).not.toBe("");
+  });
+
+  it("has no old token name, in a definition or in a use", () => {
+    for (const file of sources(import.meta.dirname)) {
+      if (file.endsWith("colors.test.ts")) continue;
+      const text = readFileSync(file, "utf8");
+      // A use is the name after "var(", also with a space or a fallback after it. A definition is the name before
+      // ":", at any position in a line. A longer name, such as --text-sm or --accent-fg, is not an old name.
+      for (const name of oldNames) {
+        const end = "(?![a-z0-9-])";
+        expect(text, `${file}: --${name}`).not.toMatch(new RegExp(`var\\(\\s*--${name}${end}|--${name}${end}\\s*:`));
+      }
+    }
+  });
+
+  it("uses only tokens that :root defines", () => {
+    const names = defined(light);
+    const used = new Set([...css.matchAll(/var\(--([a-z0-9-]+)/g)].map((m) => m[1]));
+    for (const name of used) expect(names, name).toContain(name);
+  });
+
+  it("has no color outside :root, so each color follows the theme", () => {
+    // A mask uses only the alpha of a color, so the theme does not change it.
+    const outside = rules
+      .filter((r) => !r.selectors.includes(":root"))
+      .flatMap((r) => r.body.split(";").map((d) => d.trim()))
+      .filter((d) => !d.startsWith("mask-image:"));
+    for (const declaration of outside) {
+      expect(declaration).not.toMatch(/(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|#[0-9a-f]{3,8}\b/i);
+    }
+  });
+
+  it("has the shadows and the backdrop in light and in dark", () => {
+    for (const name of ["shadow", "shadow-popup", "backdrop"]) {
+      expect(defined(light), name).toContain(name);
+      expect(defined(dark), name).toContain(name);
+    }
+    expect(valueOf(".nav-popup", "box-shadow")).toBe("var(--shadow-popup)");
+    expect(valueOf(".modal", "box-shadow")).toBe("var(--shadow-popup)");
+    expect(valueOf(".modal-backdrop", "background")).toBe("var(--backdrop)");
+  });
+
+  it("puts the page on gray 1 and 12, and a card on gray 2 and 6", () => {
+    expect(rulesFor("body")).toMatch(/background:\s*var\(--gray-1\);/);
+    expect(rulesFor("body")).toMatch(/(^|[^-])color:\s*var\(--gray-12\);/);
+    expect(rulesFor(".card")).toMatch(/background:\s*var\(--gray-2\);/);
+    expect(rulesFor(".card")).toMatch(/border:[^;]*var\(--gray-6\);/);
+  });
+
+  it("puts a component on a card on gray 3, 4 or 5", () => {
+    // Gray 1 is the page. In light mode it is lighter than the card on gray 2, so a component on gray 1 does not
+    // stand out from its card.
+    const components = [
+      ".nav-links > li > a:hover",
+      ".message-markdown code",
+      ".message-markdown pre",
+      ".spec",
+      ".process-node rect",
+    ];
+    for (const selector of components) {
+      expect(valueOf(selector, "background") ?? valueOf(selector, "fill"), selector).toMatch(/^var\(--gray-[345]\)$/);
+    }
+  });
+});
+
+describe("status roles", () => {
+  it.each([
+    // CI passed, run done
+    [".badge-passed", "success"],
+    [".badge-done", "success"],
+    // CI failed, run failed, merge verdict hold (the "no" of the verdict)
+    [".badge-failed", "danger"],
+    // waiting, queued, needs answer
+    [".badge-waiting", "attention"],
+    [".badge-queued", "attention"],
+    [".badge-needs-user", "attention"],
+    // PR merged, watch done
+    [".badge-merged", "done"],
+    [".badge-watch-done", "done"],
+    // interrupted
+    [".badge-interrupted", "severe"],
+    // not started, unknown: a badge with no class of its own
+    [".badge", "neutral"],
+    [".badge-running", "accent"],
+  ])("%s uses the %s role", (selector, role) => {
+    expect(roleOf(selector)).toBe(role);
+  });
+
+  // The run count of a watch row has the role of the run badge. A status whose badge has no class of its own keeps
+  // the neutral role of .badge, so its run count has no color of its own.
+  it.each(RunStatus.options)("colors the run count of the %s status as its badge", (status) => {
+    const count = valueOf(`.run-count-${status}`, "color");
+    if (rulesFor(`.badge-${status}`) === "") {
+      expect(count, status).toBeUndefined();
+      return;
+    }
+    expect(roleIn(count, "fg"), status).toBe(roleOf(`.badge-${status}`));
+  });
+
+  it("shows a denied tool call in the severe role", () => {
+    const body = rulesFor(".activity-table tr.activity-denied td");
+    expect(body).toMatch(/(^|[^-])color:\s*var\(--severe-fg\);/);
+    expect(body).toMatch(/background:\s*var\(--severe-muted\);/);
+  });
+
+  it("points each badge class to a role", () => {
+    const selectors = new Set(
+      rules
+        .flatMap((r) => r.selectors)
+        .filter((s) => /^(button)?\.badge-[a-z-]+$/.test(s)),
+    );
+    expect(selectors.size).toBeGreaterThan(10);
+    for (const selector of selectors) {
+      if (ringBadges.includes(selector)) {
+        expect(roleIn(valueOf(selector, "color"), "fg"), selector).toBe("neutral");
+        expect(valueOf(selector, "background"), selector).toBe("transparent");
+        continue;
+      }
+      expect(roles, selector).toContain(roleOf(selector));
+    }
+  });
+});
