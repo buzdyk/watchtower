@@ -1087,6 +1087,12 @@ button.copy-button:focus-visible {
   padding: 0;
 }
 
+/* In the checkout line, the button follows the text and can start a line at the left edge. */
+.checkout-state .copy-status {
+  right: auto;
+  left: 0;
+}
+
 /* A quiet button shows only on hover and on focus of its row. Opacity keeps it a tab stop. A screen with no hover
    shows it always. */
 button.copy-quiet {
@@ -1110,12 +1116,13 @@ button.copy-quiet.copy-failed {
 }
 
 /* The status after a click: Copied, or Could not copy. It shows below the button, over the content, so it does not
-   move the row. It aligns with the right edge of the button, so a card does not clip it. */
+   move the row. It aligns with the right edge of the button, so it stays on the screen at the end of a row. It is under
+   the top bar. */
 .copy-status {
   position: absolute;
   top: 100%;
   right: 0;
-  z-index: 10;
+  z-index: 1;
   padding: 2px var(--space-1);
   background: var(--surface);
   border: 1px solid var(--border);

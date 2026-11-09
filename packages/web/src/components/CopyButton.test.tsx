@@ -196,7 +196,12 @@ describe("CopyValue", () => {
     expect(css).toMatch(/\.copy-wrap \{[^}]*position: relative;/);
     expect(css).toMatch(/\.copy-status \{[^}]*position: absolute;/);
     expect(css).toMatch(/\.copy-status \{[^}]*right: 0;/);
-    expect(css).not.toMatch(/button\.copy-button \{[^}]*margin/);
+    expect(css).not.toMatch(/button\.copy-button[^{]*\{[^}]*margin/);
+    // The status goes under the sticky top bar.
+    const zIndex = (rule: string) => Number(css.match(new RegExp(`${rule} \\{[^}]*z-index: (\\d+);`))?.[1]);
+    expect(zIndex("\\.copy-status")).toBeLessThan(zIndex("\\.topbar"));
+    // In the checkout line, the status aligns with the left edge of the button.
+    expect(css).toMatch(/\.checkout-state \.copy-status \{[^}]*left: 0;/);
   });
 
   it("keeps a plain button visible, as on the messages of the watch page", () => {
