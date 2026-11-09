@@ -29,4 +29,11 @@ describe("READS", () => {
     expect(READS.stacks).toContain("run_stacks");
     expect(READS.done).not.toContain("run_stacks");
   });
+
+  // GET /done reads the tag of a release and the message count of a watch. The publish of a release writes only
+  // releases, after the watch is done.
+  it("gives releases and messages for the done list", () => {
+    expect(READS.done).toContain("releases");
+    expect(READS.done).toContain("messages");
+  });
 });
