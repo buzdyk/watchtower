@@ -445,7 +445,7 @@ describe("watch messages", () => {
     expect(within(withdrawn).getByText("withdrawn")).toHaveClass("badge");
     expect(sent).not.toHaveClass("message-withdrawn");
     expect(within(sent).queryByText("withdrawn")).toBeNull();
-    expect(rulesOf("message-withdrawn").join()).toMatch(/color:\s*var\(--muted\)/);
+    expect(rulesOf("message-withdrawn").join()).toMatch(/color:\s*var\(--gray-11\)/);
   });
 
   it("shows the prompt of a run, a question and its answer as plain text", async () => {
@@ -2771,6 +2771,7 @@ describe("watch header", () => {
     await v.findByRole("log", { name: "Messages" });
     await waitFor(() => expect(headerDone(v)).toHaveTextContent(`Watch done ${formatDate(doneAt)}`));
     expect(within(headerDone(v) as HTMLElement).getByText(formatDate(doneAt))).toHaveAttribute("dateTime", doneAt);
+    expect(within(headerDone(v) as HTMLElement).getByText("done")).toHaveClass("badge-watch-done");
     for (const tab of v.getAllByRole("tab")) {
       await user.click(tab);
       expect(tab).toHaveAttribute("aria-selected", "true");
@@ -2824,6 +2825,7 @@ describe("watch header", () => {
     const link = await v.findByRole("link", { name: "Pull request #9" });
     const badge = await v.findByText("PR merged");
     expect(link.nextElementSibling).toBe(badge);
+    expect(badge).toHaveClass("badge-merged");
     expect(badge.parentElement).toBe(heading.parentElement);
     cleanup();
 
