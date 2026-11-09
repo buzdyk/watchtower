@@ -424,6 +424,8 @@ describe("live sign", () => {
     const wide = blocks(body(top, "@media (min-width: 768px)"));
     expect(body(wide, ".topbar")).toMatch(/(^|[;\s])display:\s*none;/);
     expect(body(wide, ".sidebar")).toMatch(/(^|[;\s])display:\s*flex;/);
+    // In the side menu the sign is under the name, so the name stays on one line.
+    expect(body(wide, ".sidebar-head")).toMatch(/flex-direction:\s*column;/);
     const v = view(fakeClient());
     expect(v.getByRole("banner")).toHaveClass("topbar");
     expect(v.getByRole("complementary")).toHaveClass("sidebar");
