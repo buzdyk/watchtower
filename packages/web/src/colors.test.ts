@@ -107,7 +107,7 @@ describe("color tokens", () => {
     for (const name of used) expect(names, name).toContain(name);
   });
 
-  it("maps the old neutral tokens to their gray steps", () => {
+  it("puts the page on gray 1 and 12, and a card on gray 2 and 6", () => {
     expect(rulesFor("body")).toMatch(/background:\s*var\(--gray-1\);/);
     expect(rulesFor("body")).toMatch(/(^|[^-])color:\s*var\(--gray-12\);/);
     expect(rulesFor(".card")).toMatch(/background:\s*var\(--gray-2\);/);

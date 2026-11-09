@@ -445,8 +445,8 @@ a {
   border-top: 1px solid var(--gray-6);
 }
 
-/* Smaller than the main links. The color stays the muted one: a lighter color does not have the contrast
-   that axe asks for. */
+/* Smaller than the main links. The color stays gray 11: a lighter gray does not have the contrast that axe asks
+   for. */
 .nav-minor > ul > li > a {
   font-size: var(--text-sm);
 }
@@ -811,9 +811,6 @@ a {
   border-radius: 999px;
 }
 
-/* Each .badge-* class points to a status role. A badge with no class of its own (not started, unknown, dropped)
-   keeps the neutral role of .badge. */
-
 /* The run count of a watch row. Its color follows the status of the newest run. */
 .run-count {
   font-weight: 600;
@@ -844,6 +841,8 @@ a {
   color: var(--attention-fg);
 }
 
+/* Each .badge-* class points to a status role. A badge with no class of its own (not started, unknown, dropped)
+   keeps the neutral role of .badge. */
 .badge-accent,
 .badge-running {
   color: var(--accent-fg);
@@ -903,7 +902,7 @@ a {
   margin: 0;
 }
 
-/* No score is not a finding: the warn colors, not the danger colors. */
+/* No score is not a finding: the attention role, not the danger role. */
 .search-unscored {
   color: var(--attention-fg);
   background: var(--attention-muted);
