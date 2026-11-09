@@ -108,8 +108,9 @@ export function pageChanges(): ChangeSource {
   return batchChanges(workerStream(worker, EVENTS_URL));
 }
 
-// The sign of the stream in the top bar. live: ready came, and no error since. reconnecting: an error, or the
-// wait before a new stream. offline: the browser is offline, or no ready came for OFFLINE_MS.
+// The sign of the stream. live: ready came, and no error since. reconnecting: an error, or the wait before a
+// new stream. offline: the browser is offline, or no ready came in the OFFLINE_MS after the start or after the
+// first error.
 export type StreamState = "live" | "reconnecting" | "offline";
 
 // at: when live, the time of the last ready or change signal. Otherwise, the time the sign left live, or the
@@ -196,7 +197,6 @@ export function useChanges(): ChangeSource {
   return useContext(ChangesContext);
 }
 
-// The state of the stream of the app.
 export function useStreamStatus(): StreamStatus {
   const source = useChanges();
   const [status, setStatus] = useState<StreamStatus>(() => ({ state: "reconnecting", at: Date.now() }));
