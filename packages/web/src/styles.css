@@ -490,6 +490,23 @@ a {
   margin-top: var(--space-5);
 }
 
+/* A release with nothing to show but its status is one line, with less padding than a card. */
+.release-line {
+  padding: var(--space-2) var(--space-4);
+}
+
+.release-line .card-meta {
+  margin: 0;
+}
+
+.release-line .run-error {
+  margin: 0;
+}
+
+.ops-more {
+  margin: var(--space-4) 0 0;
+}
+
 .release-prs {
   margin: var(--space-2) 0 0;
   padding-left: var(--space-5);

@@ -2,7 +2,7 @@ import { act, within } from "@testing-library/react";
 import type { OpsState, Release, Run } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { run } from "../test/fixtures.ts";
-import { RELEASES_SHOWN, SUPERVISOR_STALE_MS } from "./OpsPage.tsx";
+import { RELEASES_PAGE, SUPERVISOR_STALE_MS } from "./OpsPage.tsx";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { FALLBACK_LOAD_MS } from "../useLive.ts";
 
@@ -10,7 +10,9 @@ const page = (v: View) => v.getByRole("region", { name: "Ops" });
 const side = (v: View) => v.getByRole("navigation", { name: "Main" });
 const card = (v: View, name: string) => within(page(v)).getByRole("article", { name });
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
-const LABELS = ["Restart the runner", "Pull main", "Docker up", "Release"];
+const LABELS = ["Restart the runner", "Pull main", "Docker up"];
+// The cards of runner, pull and up are in the Commands tab. The Release card is in the Releases tab, the default.
+const COMMANDS = "/ops?tab=commands";
 
 const op = (overrides: Partial<Run>): Run =>
   run({ id: "op1", watchId: "w9", issue: null, kind: "ops", opsAction: "pull", status: "done", ...overrides });
@@ -50,6 +52,11 @@ const release = (overrides: Partial<Release>): Release => ({
 });
 
 const releaseList = (v: View) => within(page(v)).findByRole("list", { name: "Releases" });
+const releaseButton = async (v: View) =>
+  within(await within(page(v)).findByRole("article", { name: "Release" })).getByRole("button", { name: "Release" });
+const tab = (v: View, name: string) => within(page(v)).getByRole("tab", { name });
+// A release with nothing to show is one line, not a card.
+const isLine = (row: HTMLElement) => row.classList.contains("release-line");
 
 afterEach(() => {
   vi.useRealTimers();
@@ -64,7 +71,7 @@ describe("ops page", () => {
   });
 
   it("shows a card with a button for each action, enabled while the supervisor reports", async () => {
-    const v = view(fakeClient({ ops: async () => ops() }), "/ops");
+    const v = view(fakeClient({ ops: async () => ops() }), COMMANDS);
     for (const button of await buttons(v)) expect(button).toBeEnabled();
     expect(within(page(v)).queryByText(/Supervisor not running/)).not.toBeInTheDocument();
   });
@@ -73,7 +80,7 @@ describe("ops page", () => {
     ["no report", null],
     ["a report older than 2 minutes", { pid: 42, reportedAt: ago(2 * 60_000 + 5_000) }],
   ])("disables all buttons and says how to start the supervisor with %s", async (_, supervisor) => {
-    const v = view(fakeClient({ ops: async () => ops({ supervisor }) }), "/ops");
+    const v = view(fakeClient({ ops: async () => ops({ supervisor }) }), COMMANDS);
     for (const button of await buttons(v)) expect(button).toBeDisabled();
     expect(within(page(v)).getByText(/Supervisor not running/)).toHaveTextContent("Supervisor not running: run make supervisor.");
     expect(within(page(v)).getByText(/Supervisor not running/)).toHaveAttribute("role", "status");
@@ -81,7 +88,7 @@ describe("ops page", () => {
 
   it("gives the supervisor line the class that puts space under it, before the cards", async () => {
     // jsdom applies no CSS: the class is the part that a test can see.
-    const v = view(fakeClient({ ops: async () => ops({ supervisor: null }) }), "/ops");
+    const v = view(fakeClient({ ops: async () => ops({ supervisor: null }) }), COMMANDS);
     const line = (await within(page(v)).findByText(/Supervisor not running/)).closest("p");
     expect(line).toHaveClass("ops-supervisor");
   });
@@ -90,7 +97,7 @@ describe("ops page", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const state = ops();
     let load: () => Promise<OpsState> = async () => state;
-    const v = view(fakeClient({ ops: () => load() }), "/ops");
+    const v = view(fakeClient({ ops: () => load() }), COMMANDS);
     for (const button of await buttons(v)) expect(button).toBeEnabled();
     load = () => Promise.reject(new Error("down"));
     await reload(SUPERVISOR_STALE_MS + FALLBACK_LOAD_MS);
@@ -105,7 +112,7 @@ describe("ops page", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const state = ops({ supervisor: { pid: 42, reportedAt: ago(100_000) } });
     let load = async () => state;
-    const v = view(fakeClient({ ops: () => load() }), "/ops");
+    const v = view(fakeClient({ ops: () => load() }), COMMANDS);
     for (const button of await buttons(v)) expect(button).toBeEnabled();
     load = () => new Promise(() => {});
     await act(() => vi.advanceTimersByTimeAsync(60_000));
@@ -114,24 +121,24 @@ describe("ops page", () => {
   });
 
   it.each(["queued", "running", "waiting", "interrupted"] as const)("disables all buttons while an op is %s", async (status) => {
-    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status }), up: null, release: null } }) }), "/ops");
+    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status }), up: null, release: null } }) }), COMMANDS);
     for (const button of await buttons(v)) expect(button).toBeDisabled();
   });
 
   it.each(["done", "failed"] as const)("enables all buttons when the last op is %s", async (status) => {
-    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status }), up: null, release: null } }) }), "/ops");
+    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status }), up: null, release: null } }) }), COMMANDS);
     for (const button of await buttons(v)) expect(button).toBeEnabled();
   });
 
   it("disables the button of the follow-up when the supervisor has no report", async () => {
-    const v = view(fakeClient({ ops: async () => ops({ supervisor: null, last: { runner: null, pull: op({ opsFollowUp: "up" }), up: null, release: null } }) }), "/ops");
+    const v = view(fakeClient({ ops: async () => ops({ supervisor: null, last: { runner: null, pull: op({ opsFollowUp: "up" }), up: null, release: null } }) }), COMMANDS);
     await buttons(v);
     expect(within(card(v, "Pull main")).getByRole("button", { name: "Follow-up: Docker up" })).toBeDisabled();
   });
 
   it("loads again on a change of the runs, and enables the buttons when the op ends", async () => {
     let state = ops({ last: { runner: null, pull: op({ status: "running" }), up: null, release: null } });
-    const v = view(fakeClient({ ops: async () => state }), "/ops");
+    const v = view(fakeClient({ ops: async () => state }), COMMANDS);
     for (const button of await buttons(v)) expect(button).toBeDisabled();
     state = ops({ last: { runner: null, pull: op({ status: "done" }), up: null, release: null } });
     await act(async () => changes.change("runs"));
@@ -139,13 +146,13 @@ describe("ops page", () => {
   });
 
   it("disables all buttons while an op is active, and shows its status", async () => {
-    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "running" }), up: null, release: null } }) }), "/ops");
+    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "running" }), up: null, release: null } }) }), COMMANDS);
     for (const button of await buttons(v)) expect(button).toBeDisabled();
     expect(within(card(v, "Pull main")).getByText("running")).toHaveClass("badge-running");
   });
 
   it("shows the status, the summary and a link to the watch of the last op", async () => {
-    const v = view(fakeClient({ ops: async () => ops({ last: { runner: op({ opsAction: "runner", summary: "The runner restarted." }), pull: null, up: null, release: null } }) }), "/ops");
+    const v = view(fakeClient({ ops: async () => ops({ last: { runner: op({ opsAction: "runner", summary: "The runner restarted." }), pull: null, up: null, release: null } }) }), COMMANDS);
     await buttons(v);
     const runner = card(v, "Restart the runner");
     expect(within(runner).getByText("done")).toHaveClass("badge-done");
@@ -156,7 +163,7 @@ describe("ops page", () => {
 
   it("keeps the paragraphs of the summary", async () => {
     const summary = "The runner restarted.\n\nThe runner reports again.";
-    const v = view(fakeClient({ ops: async () => ops({ last: { runner: op({ opsAction: "runner", summary }), pull: null, up: null, release: null } }) }), "/ops");
+    const v = view(fakeClient({ ops: async () => ops({ last: { runner: op({ opsAction: "runner", summary }), pull: null, up: null, release: null } }) }), COMMANDS);
     await buttons(v);
     // jsdom applies no CSS: the class holds the white-space rule that keeps the paragraphs.
     const text = within(card(v, "Restart the runner")).getByText((_, el) => el?.textContent === summary && el.tagName === "P");
@@ -165,7 +172,7 @@ describe("ops page", () => {
 
   it("shows the error of a failed op once when the summary is the error", async () => {
     const error = "git pull failed: the branch diverged.";
-    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "failed", summary: error, error }), up: null, release: null } }) }), "/ops");
+    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "failed", summary: error, error }), up: null, release: null } }) }), COMMANDS);
     await buttons(v);
     expect(within(card(v, "Pull main")).getAllByText(error)).toHaveLength(1);
     expect(within(card(v, "Pull main")).getByText(error)).toHaveClass("run-error");
@@ -173,7 +180,7 @@ describe("ops page", () => {
 
   it("shows the reason of an interrupted op once, as the reason, when the summary is the reason", async () => {
     const error = "The supervisor stopped.";
-    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "interrupted", summary: error, error }), up: null, release: null } }) }), "/ops");
+    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "interrupted", summary: error, error }), up: null, release: null } }) }), COMMANDS);
     await buttons(v);
     expect(within(card(v, "Pull main")).getAllByText(error)).toHaveLength(1);
     expect(within(card(v, "Pull main")).getByText(error)).toHaveClass("run-reason");
@@ -185,7 +192,7 @@ describe("ops page", () => {
       ops: async () => ops({ last: { runner: null, pull: op({ summary: "Pulled 3 commits.", opsFollowUp: "up" }), up: null, release: null } }),
       startOps: async () => ({ started: true, run: op({ id: "op2", opsAction: "up", status: "queued" }) }),
     });
-    const v = view(client, "/ops");
+    const v = view(client, COMMANDS);
     await buttons(v);
     const pull = card(v, "Pull main");
     expect(within(pull).getByText("Follow-up: Docker up.")).toBeInTheDocument();
@@ -196,7 +203,7 @@ describe("ops page", () => {
   it("does not name the follow-up when an op of the follow-up started after the last op", async () => {
     const pull = op({ opsFollowUp: "up", createdAt: "2026-10-20T10:00:00.000Z" });
     const up = op({ id: "op2", opsAction: "up", createdAt: "2026-10-20T10:05:00.000Z" });
-    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull, up, release: null } }) }), "/ops");
+    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull, up, release: null } }) }), COMMANDS);
     await buttons(v);
     expect(within(card(v, "Pull main")).queryByText("Follow-up: Docker up.")).not.toBeInTheDocument();
     expect(within(card(v, "Pull main")).queryByRole("button", { name: "Follow-up: Docker up" })).not.toBeInTheDocument();
@@ -208,7 +215,7 @@ describe("ops page", () => {
       ops: async () => ops(),
       startOps: async () => ({ started: true, run: op({ opsAction: "runner", status: "queued" }) }),
     });
-    const v = view(client, "/ops");
+    const v = view(client, COMMANDS);
     const [runner] = await buttons(v);
     await user.click(runner!);
     expect(client.ops.start).toHaveBeenCalledTimes(1);
@@ -228,7 +235,7 @@ describe("ops page", () => {
       ops: async () => state,
       startOps: vi.fn().mockResolvedValueOnce(started).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve))),
     });
-    const v = view(client, "/ops");
+    const v = view(client, COMMANDS);
     await user.click((await buttons(v))[0]!);
     expect(await within(page(v)).findByText("Restart the runner started.")).toHaveAttribute("role", "status");
     state = ops({ last: { runner: op({ opsAction: "runner", status: "done" }), pull: null, up: null, release: null } });
@@ -246,7 +253,7 @@ describe("ops page", () => {
       ops: async () => ops(),
       startOps: async () => ({ started: false, run: op({ opsAction: "pull", status: "waiting" }) }),
     });
-    const v = view(client, "/ops");
+    const v = view(client, COMMANDS);
     const [, , up] = await buttons(v);
     await user.click(up!);
     expect(await within(card(v, "Pull main")).findByText("waiting")).toHaveClass("badge-waiting");
@@ -261,7 +268,7 @@ describe("ops page", () => {
       ops: async () => ops(),
       startOps: async () => ({ started: true, run: op({ opsAction: null, status: "queued" }) }),
     });
-    const v = view(client, "/ops");
+    const v = view(client, COMMANDS);
     const [runner] = await buttons(v);
     await user.click(runner!);
     expect(await within(page(v)).findByText("An op started.")).toHaveAttribute("role", "status");
@@ -269,7 +276,7 @@ describe("ops page", () => {
 
   it("shows the error of a failed start, and keeps the buttons", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ ops: async () => ops(), startOps: () => Promise.reject(new Error("api down")) }), "/ops");
+    const v = view(fakeClient({ ops: async () => ops(), startOps: () => Promise.reject(new Error("api down")) }), COMMANDS);
     const [runner] = await buttons(v);
     await user.click(runner!);
     expect(await within(page(v)).findByRole("alert")).toHaveTextContent("Could not start the op: api down");
@@ -279,7 +286,7 @@ describe("ops page", () => {
   it("removes the error of a failed start when a load shows an op of that action made after the press", async ({ signal }) => {
     const user = setupUser(signal);
     let state = ops({ last: { runner: op({ opsAction: "runner", createdAt: ago(60_000) }), pull: null, up: null, release: null } });
-    const v = view(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), "/ops");
+    const v = view(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), COMMANDS);
     const [runner] = await buttons(v);
     await user.click(runner!);
     expect(await within(page(v)).findByRole("alert")).toHaveTextContent("Could not start the op: network down");
@@ -293,7 +300,7 @@ describe("ops page", () => {
     const user = setupUser(signal);
     const createdAt = ago(60_000);
     let state = ops({ last: { runner: op({ opsAction: "runner", createdAt }), pull: null, up: null, release: null } });
-    const v = view(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), "/ops");
+    const v = view(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), COMMANDS);
     const [runner] = await buttons(v);
     await user.click(runner!);
     expect(await within(page(v)).findByRole("alert")).toHaveTextContent("Could not start the op: network down");
@@ -306,7 +313,7 @@ describe("ops page", () => {
   it("keeps the error of a failed start when the card showed no op and a load shows no op", async ({ signal }) => {
     const user = setupUser(signal);
     let state = ops();
-    const v = view(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), "/ops");
+    const v = view(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), COMMANDS);
     const [runner] = await buttons(v);
     await user.click(runner!);
     expect(await within(page(v)).findByRole("alert")).toHaveTextContent("Could not start the op: network down");
@@ -320,7 +327,7 @@ describe("ops page", () => {
   it("removes the error of a failed start when the card showed no op and a load shows an op of that action", async ({ signal }) => {
     const user = setupUser(signal);
     let state = ops();
-    const v = view(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), "/ops");
+    const v = view(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), COMMANDS);
     const [runner] = await buttons(v);
     await user.click(runner!);
     expect(await within(page(v)).findByRole("alert")).toHaveTextContent("Could not start the op: network down");
@@ -343,7 +350,7 @@ describe("ops page", () => {
     const supervisor = { pid: 42, reportedAt: ago(30_000) };
     const shown = op({ opsAction: "runner", createdAt: new Date(server - 60_000).toISOString() });
     let state = ops({ supervisor, last: { runner: shown, pull: null, up: null, release: null } });
-    const v = view(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), "/ops");
+    const v = view(fakeClient({ ops: async () => state, startOps: () => Promise.reject(new Error("network down")) }), COMMANDS);
     const [runner] = await buttons(v);
     await user.click(runner!);
     expect(await within(page(v)).findByRole("alert")).toHaveTextContent("Could not start the op: network down");
@@ -360,7 +367,7 @@ describe("ops page", () => {
 
   it("loads again on a change of the supervisor report", async () => {
     let state = ops({ supervisor: null });
-    const v = view(fakeClient({ ops: async () => state }), "/ops");
+    const v = view(fakeClient({ ops: async () => state }), COMMANDS);
     for (const button of await buttons(v)) expect(button).toBeDisabled();
     state = ops();
     await act(async () => changes.change("supervisor_report"));
@@ -374,16 +381,21 @@ describe("ops page", () => {
       startOps: async () => ({ started: true, run: op({ opsAction: "release", status: "queued" }) }),
     });
     const v = view(client, "/ops");
-    await buttons(v);
-    await user.click(within(card(v, "Release")).getByRole("button", { name: "Release" }));
+    await user.click(await releaseButton(v));
     expect(client.ops.start).toHaveBeenCalledWith({ action: "release" });
     expect(await within(page(v)).findByText("Release started.")).toHaveAttribute("role", "status");
     expect(within(card(v, "Release")).getByText("queued")).toHaveClass("badge-queued");
   });
 
-  it("disables the Release button while a release is running", async () => {
-    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: null, up: null, release: op({ opsAction: "release", status: "running" }) } }) }), "/ops");
-    for (const button of await buttons(v)) expect(button).toBeDisabled();
+  it("disables the Release button and the buttons of the Commands tab while a release is running", async () => {
+    const client = fakeClient({ ops: async () => ops({ last: { runner: null, pull: null, up: null, release: op({ opsAction: "release", status: "running" }) } }) });
+    expect(await releaseButton(view(client, "/ops"))).toBeDisabled();
+    for (const button of await buttons(view(client, COMMANDS))) expect(button).toBeDisabled();
+  });
+
+  it("disables the Release button while an op of the Commands tab is active", async () => {
+    const v = view(fakeClient({ ops: async () => ops({ last: { runner: null, pull: op({ status: "running" }), up: null, release: null } }) }), "/ops");
+    expect(await releaseButton(v)).toBeDisabled();
   });
 
   it("lists the done, failed and running releases, newest first, with the status, the short sha, the times, the PRs and a link to the watch", async () => {
@@ -419,7 +431,7 @@ describe("ops page", () => {
     expect(within(failed).getByText("failed")).toHaveClass("badge-failed");
     expect(within(failed).getByText("ffeeddc")).toHaveAttribute("title", "ffeeddccbbaa99887766554433221100ffeeddcc");
     expect(within(failed).getByText("Failed step: make up")).toHaveClass("run-error");
-    expect(within(failed).getByText(/^Ended/).querySelector("time")).toHaveAttribute("dateTime", "2026-11-01T11:02:00.000Z");
+    expect(within(failed).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/runs/op2");
 
     expect(within(done).getByText("done")).toHaveClass("badge-done");
     expect(within(done).getByText("a1b2c3d")).toBeInTheDocument();
@@ -479,12 +491,26 @@ describe("ops page", () => {
     expect(within(done).queryByRole("link", { name: /release-5/ })).not.toBeInTheDocument();
   });
 
-  it(`shows the newest ${RELEASES_SHOWN} releases`, async () => {
-    const releases = Array.from({ length: RELEASES_SHOWN + 5 }, (_, i) => release({ id: `r${i}`, runId: `op${i}`, number: RELEASES_SHOWN + 5 - i }));
+  it(`shows the newest ${RELEASES_PAGE} releases, and Load more shows ${RELEASES_PAGE} more until the list shows all`, async ({ signal }) => {
+    const user = setupUser(signal);
+    const count = 2 * RELEASES_PAGE + 2;
+    const releases = Array.from({ length: count }, (_, i) => release({ id: `r${i}`, runId: `op${i}`, number: count - i }));
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
-    const links = within(await releaseList(v)).getAllByRole("link", { name: "Open the watch" });
-    expect(links).toHaveLength(RELEASES_SHOWN);
-    expect(links[0]).toHaveAttribute("href", "/runs/op0");
+    const links = () => within(page(v)).getAllByRole("link", { name: "Open the watch" }).map((l) => l.getAttribute("href"));
+    await releaseList(v);
+    expect(links()).toEqual(releases.slice(0, RELEASES_PAGE).map((r) => `/runs/${r.runId}`));
+    await user.click(within(page(v)).getByRole("button", { name: "Load more" }));
+    expect(links()).toEqual(releases.slice(0, 2 * RELEASES_PAGE).map((r) => `/runs/${r.runId}`));
+    await user.click(within(page(v)).getByRole("button", { name: "Load more" }));
+    expect(links()).toEqual(releases.map((r) => `/runs/${r.runId}`));
+    expect(within(page(v)).queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+  });
+
+  it(`shows no Load more when the list has ${RELEASES_PAGE} releases or fewer`, async () => {
+    const releases = Array.from({ length: RELEASES_PAGE }, (_, i) => release({ id: `r${i}`, runId: `op${i}` }));
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    expect(within(await releaseList(v)).getAllByRole("article")).toHaveLength(RELEASES_PAGE);
+    expect(within(page(v)).queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
   });
 
   it("says that there is no release yet", async () => {
@@ -501,13 +527,20 @@ describe("ops page", () => {
     expect(await within(await releaseList(v)).findByText("done")).toBeInTheDocument();
   });
 
-  it("a failed release with no failed step says that no failed step is recorded", async () => {
+  it("a failed release with no failed step says that no step is recorded", async () => {
     const releases = [release({ status: "failed", failedStep: null })];
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
     const row = within(await releaseList(v)).getByRole("article");
-    expect(within(row).getByText("No failed step recorded. Open the watch for the cause.")).toHaveClass("run-error");
-    expect(within(row).queryByText("Failed before the steps ran.")).not.toBeInTheDocument();
+    expect(within(row).getByText("No step recorded")).toHaveClass("run-error");
     expect(within(row).queryByText(/Failed step/)).not.toBeInTheDocument();
+  });
+
+  it("says that a done release with no SHA has no report from the supervisor, in a card", async () => {
+    const releases = [release({ sha: null, prevSha: SHA })];
+    const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
+    const row = within(await releaseList(v)).getByRole("article");
+    expect(isLine(row)).toBe(false);
+    expect(within(row).getByText("No report from the supervisor: no PR list.")).toBeInTheDocument();
   });
 
   it("says No SHA, and not No SHA yet, for a release that ended with no SHA", async () => {
@@ -522,23 +555,21 @@ describe("ops page", () => {
     const error = "The release has no PR list: git cannot read the PRs since a1b2c3d4e5f6: fatal: bad revision.";
     const releases = [
       release({ id: "r6", runId: "op6", status: "running", sha: null, finishedAt: null, prevSha: SHA }),
-      release({ id: "r5", runId: "op5", status: "failed", sha: null, prevSha: SHA }),
       release({ id: "r4", runId: "op4", status: "failed", failedStep: "make up", prevSha: null, prsError: "The release has no PR list: the supervisor cannot read the release of the run: 500." }),
       release({ id: "r3", runId: "op3", prevSha: SHA, prsError: error, number: 3 }),
       release({ id: "r2", runId: "op2", prevSha: SHA, number: 2 }),
       release({ prevSha: null }),
     ];
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => releases }), "/ops");
-    const [running, noReport, apiError, gitError, none, first] = within(await releaseList(v)).getAllByRole("article") as HTMLElement[];
-    const texts = /^(No PRs\.|First release: no PR list\.|No report from the supervisor: no PR list\.|The release has no PR list: .*)$/;
+    const [running, apiError, gitError, none, first] = within(await releaseList(v)).getAllByRole("article") as HTMLElement[];
+    const texts = /^(No PRs\.?|First release: no PR list\.|No report from the supervisor: no PR list\.|The release has no PR list: .*)$/;
     const only = (row: HTMLElement, text: string) => {
       expect(within(row).getAllByText(texts).map((p) => p.textContent)).toEqual([text]);
     };
-    only(none!, "No PRs.");
+    only(none!, "No PRs");
     only(first!, "First release: no PR list.");
     only(gitError!, error);
     only(apiError!, "The release has no PR list: the supervisor cannot read the release of the run: 500.");
-    only(noReport!, "No report from the supervisor: no PR list.");
     expect(within(running!).queryByText(texts)).not.toBeInTheDocument();
   });
 
@@ -556,5 +587,137 @@ describe("ops page", () => {
     await act(async () => changes.change("releases"));
     expect(await within(page(v)).findByText("Could not refresh the releases. Showing the last data.")).toHaveAttribute("role", "alert");
     expect(within(await releaseList(v)).getByText("a1b2c3d")).toBeInTheDocument();
+  });
+
+  describe("the row of each release", () => {
+    const one = async (r: Release) => {
+      const v = view(fakeClient({ ops: async () => ops(), releases: async () => [r] }), "/ops");
+      return within(await releaseList(v)).getByRole("article");
+    };
+
+    it("a done release with PRs is a full card", async () => {
+      const row = await one(release({ prevSha: SHA, prs: [{ number: 281, title: "Add the release", url: "https://github.com/o/r/pull/281", issue: null }] }));
+      expect(isLine(row)).toBe(false);
+      expect(within(row).getByRole("list", { name: "PRs" })).toBeInTheDocument();
+      expect(within(row).getByText(/^Started/)).toBeInTheDocument();
+    });
+
+    it("a done release with no PRs, not a first release and no error, is one line: status, short SHA, tag, date, No PRs and the link to the watch", async () => {
+      const url = "https://github.com/o/r/releases/tag/release-7";
+      const row = await one(release({ runId: "op7", prevSha: SHA, number: 7, tag: "release-7", githubUrl: url, publishedAt: "2026-11-01T10:06:00.000Z" }));
+      expect(isLine(row)).toBe(true);
+      expect(within(row).getByText("done")).toHaveClass("badge-done");
+      expect(within(row).getByText("a1b2c3d")).toHaveAttribute("title", SHA);
+      expect(within(row).getByRole("link", { name: "release-7" })).toHaveAttribute("href", url);
+      expect(within(row).getByText("published")).toHaveClass("badge-published");
+      // One date: the start of the release, as in the order of the list.
+      expect([...row.querySelectorAll("time")].map((t) => t.getAttribute("dateTime"))).toEqual(["2026-11-01T10:00:00.000Z"]);
+      expect(within(row).getByText("No PRs")).toBeInTheDocument();
+      expect(within(row).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/runs/op7");
+      expect(within(row).queryByText(/^Started|^Ended/)).not.toBeInTheDocument();
+      expect(within(row).queryByText("No PRs.")).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["a failed step and a SHA", { failedStep: "make up" }, "a1b2c3d", "Failed step: make up"],
+      ["no failed step and no SHA", { failedStep: null, sha: null }, "No SHA", "No step recorded"],
+    ] as const)("a failed release with %s is one line: status, SHA, date, step and the link to the watch", async (_, overrides, sha, step) => {
+      const row = await one(release({ runId: "op4", status: "failed", ...overrides }));
+      expect(isLine(row)).toBe(true);
+      expect(within(row).getByText("failed")).toHaveClass("badge-failed");
+      expect(within(row).getByText(sha)).toBeInTheDocument();
+      expect([...row.querySelectorAll("time")].map((t) => t.getAttribute("dateTime"))).toEqual(["2026-11-01T10:00:00.000Z"]);
+      expect(within(row).getByText(step)).toHaveClass("run-error");
+      expect(within(row).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/runs/op4");
+      expect(within(row).queryByText(/^(published|publishing|release-)/)).not.toBeInTheDocument();
+    });
+
+    it("a running release is a full card", async () => {
+      const row = await one(release({ status: "running", sha: null, finishedAt: null, prevSha: SHA }));
+      expect(isLine(row)).toBe(false);
+      expect(within(row).getByText("No SHA yet")).toBeInTheDocument();
+      expect(within(row).getByText(/^Started/)).toBeInTheDocument();
+    });
+
+    it("a first release is a full card", async () => {
+      const row = await one(release({ prevSha: null }));
+      expect(isLine(row)).toBe(false);
+      expect(within(row).getByText("First release: no PR list.")).toBeInTheDocument();
+    });
+
+    it.each([
+      ["a done release with an error of the PR list", { prevSha: SHA, prsError: "git cannot read the PRs." }, "git cannot read the PRs."],
+      ["a failed release with an error of the PR list", { status: "failed", prsError: "git cannot read the PRs." }, "git cannot read the PRs."],
+      ["a done release with an error of the publish", { prevSha: SHA, publishError: "GitHub: 502 Bad Gateway" }, "GitHub: 502 Bad Gateway"],
+    ] as const)("%s is a full card, so that the error shows", async (_, overrides, error) => {
+      const row = await one(release(overrides));
+      expect(isLine(row)).toBe(false);
+      expect(within(row).getByText(error)).toHaveClass("run-error");
+    });
+  });
+
+  describe("tabs", () => {
+    it("opens the Releases tab by default, with the Release card and the releases, and no other command", async () => {
+      const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({})] }), "/ops");
+      expect(await releaseButton(v)).toBeEnabled();
+      expect(tab(v, "Releases")).toHaveAttribute("aria-selected", "true");
+      expect(tab(v, "Commands")).toHaveAttribute("aria-selected", "false");
+      const panel = within(page(v)).getByRole("tabpanel", { name: "Releases" });
+      expect(within(panel).getByRole("article", { name: "Release" })).toBeInTheDocument();
+      expect(await within(panel).findByRole("list", { name: "Releases" })).toBeInTheDocument();
+      for (const name of LABELS) expect(within(page(v)).queryByRole("button", { name })).not.toBeInTheDocument();
+    });
+
+    it("the Commands tab holds the cards of runner, pull and up, and not the Release card or the releases", async () => {
+      const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({})] }), COMMANDS);
+      const panel = await within(page(v)).findByRole("tabpanel", { name: "Commands" });
+      expect(tab(v, "Commands")).toHaveAttribute("aria-selected", "true");
+      const cards = within(await within(panel).findByRole("list", { name: "Ops actions" })).getAllByRole("article");
+      expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(LABELS);
+      expect(within(page(v)).queryByRole("article", { name: "Release" })).not.toBeInTheDocument();
+      expect(within(page(v)).queryByRole("list", { name: "Releases" })).not.toBeInTheDocument();
+    });
+
+    it("opens the Releases tab for an unknown tab in the URL", async () => {
+      const v = view(fakeClient({ ops: async () => ops() }), "/ops?tab=other");
+      expect(await releaseButton(v)).toBeInTheDocument();
+      expect(tab(v, "Releases")).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("changes the tab on a click and with the arrow keys", async ({ signal }) => {
+      const user = setupUser(signal);
+      const v = view(fakeClient({ ops: async () => ops() }), "/ops");
+      await releaseButton(v);
+      await user.click(tab(v, "Commands"));
+      expect(await buttons(v)).toHaveLength(3);
+      expect(tab(v, "Commands")).toHaveFocus();
+      await user.keyboard("{ArrowRight}");
+      expect(tab(v, "Releases")).toHaveAttribute("aria-selected", "true");
+      expect(tab(v, "Releases")).toHaveFocus();
+      expect(await releaseButton(v)).toBeInTheDocument();
+      await user.keyboard("{ArrowLeft}");
+      expect(tab(v, "Commands")).toHaveAttribute("aria-selected", "true");
+    });
+
+    it.each([
+      ["Releases", "/ops"],
+      ["Commands", COMMANDS],
+    ])("shows the supervisor warning above the tabs on the %s tab", async (_, path) => {
+      const v = view(fakeClient({ ops: async () => ops({ supervisor: null }) }), path);
+      const line = (await within(page(v)).findByText(/Supervisor not running/)).closest("p")!;
+      expect(line.compareDocumentPosition(within(page(v)).getByRole("tablist")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("keeps the error of a failed start above the tabs when the tab changes", async ({ signal }) => {
+      const user = setupUser(signal);
+      const v = view(fakeClient({ ops: async () => ops(), startOps: () => Promise.reject(new Error("api down")) }), "/ops");
+      await user.click(await releaseButton(v));
+      const alert = await within(page(v)).findByRole("alert");
+      expect(alert).toHaveTextContent("Could not start the op: api down");
+      expect(alert.compareDocumentPosition(within(page(v)).getByRole("tablist")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      await user.click(tab(v, "Commands"));
+      expect(await buttons(v)).toHaveLength(3);
+      expect(within(page(v)).getByRole("alert")).toHaveTextContent("Could not start the op: api down");
+    });
   });
 });
