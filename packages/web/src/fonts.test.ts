@@ -67,9 +67,14 @@ describe("fonts", () => {
       [...body!.matchAll(/font-size:\s*([^;]+);/g)].map((m) => ({ selector: selector!.trim(), size: m[1]! })),
     );
     const off = sizes.filter(
-      ({ selector, size }) => !/^var\(--text-(xs|sm|md|lg|xl)\)$/.test(size) && !/em$/.test(size) && !diagram.test(selector),
+      ({ selector, size }) =>
+        !/^var\(--text-(xs|sm|md|lg|xl)\)$/.test(size) && !/^[\d.]+em$/.test(size) && !diagram.test(selector),
     );
     expect(off).toEqual([]);
+    // The font shorthand also sets a size: it must not give one in px or rem.
+    const shorthands = [...css.matchAll(/(?<![\w-])font:\s*([^;]+);/g)].map((m) => m[1]!);
+    expect(shorthands.length).toBeGreaterThan(0);
+    expect(shorthands.filter((value) => /(^|[\s/])[\d.]+(px|rem)\b/.test(value))).toEqual([]);
   });
 
   it("sizes the count in the heading of the phone list through a token, not with the px size of the diagram", () => {
