@@ -93,8 +93,10 @@ describe("color tokens", () => {
     for (const file of sources(import.meta.dirname)) {
       if (file.endsWith("colors.test.ts")) continue;
       const text = readFileSync(file, "utf8");
+      // A use is the name after "var(", also with a space or a fallback after it. A definition is the name at the
+      // start of a line. A longer name, such as --text-sm or --accent-fg, is not an old name.
       for (const name of oldNames) {
-        expect(text, `${file}: --${name}`).not.toMatch(new RegExp(`--${name}(?![a-z0-9-])\\s*[:)]`));
+        expect(text, `${file}: --${name}`).not.toMatch(new RegExp(`(var\\(\\s*|^\\s*)--${name}(?![a-z0-9-])`, "m"));
       }
     }
   });
