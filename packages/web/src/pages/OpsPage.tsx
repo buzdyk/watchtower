@@ -308,15 +308,27 @@ const compact = (release: Release) =>
   (release.status === "failed" ||
     (release.status === "done" && release.prs.length === 0 && release.sha !== null && release.prevSha !== null));
 
+// The name of a release line is its status, its SHA and its date. The rest of the line, with the link, is not in the
+// name.
 function ReleaseLine({ release }: { release: Release }) {
   const id = useId();
   return (
-    <article className="card release-line" aria-labelledby={`${id}-title`}>
-      <p id={`${id}-title`} className="card-meta">
-        <span className={`badge badge-${release.status}`}>{release.status}</span>
-        {release.sha ? <code title={release.sha}>{release.sha.slice(0, 7)}</code> : <span>No SHA</span>}
+    <article className="card release-line" aria-labelledby={`${id}-status ${id}-sha ${id}-date`}>
+      <p className="card-meta">
+        <span id={`${id}-status`} className={`badge badge-${release.status}`}>
+          {release.status}
+        </span>
+        {release.sha ? (
+          <code id={`${id}-sha`} title={release.sha}>
+            {release.sha.slice(0, 7)}
+          </code>
+        ) : (
+          <span id={`${id}-sha`}>No SHA</span>
+        )}
         {release.status === "done" && <PublishMeta release={release} date={false} />}
-        <time dateTime={release.startedAt}>{formatDate(release.startedAt)}</time>
+        <time id={`${id}-date`} dateTime={release.startedAt}>
+          {formatDate(release.startedAt)}
+        </time>
         {release.status === "done" ? (
           <span>No PRs</span>
         ) : (

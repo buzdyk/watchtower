@@ -654,6 +654,17 @@ describe("ops page", () => {
       expect(within(row).queryByText(/^(published|publishing|release-)/)).not.toBeInTheDocument();
     });
 
+    it.each([
+      ["a done release with no PRs", { runId: "op7", prevSha: SHA, number: 7, tag: "release-7", publishedAt: "2026-11-01T10:06:00.000Z" }, "done a1b2c3d"],
+      ["a failed release with a SHA", { status: "failed", failedStep: "make up" }, "failed a1b2c3d"],
+      ["a failed release with no SHA", { status: "failed", failedStep: null, sha: null }, "failed No SHA"],
+    ] as const)("the line of %s is named by its status, its SHA and its date, not by the link to the watch", async (_, overrides, name) => {
+      const row = await one(release(overrides));
+      expect(isLine(row)).toBe(true);
+      expect(row).not.toHaveAccessibleName(/Open the watch/);
+      expect(row).toHaveAccessibleName(new RegExp(`^${name} \\S`));
+    });
+
     it("a running release is a full card", async () => {
       const row = await one(release({ status: "running", sha: null, finishedAt: null, prevSha: SHA }));
       expect(isLine(row)).toBe(false);
