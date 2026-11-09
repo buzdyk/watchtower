@@ -96,11 +96,12 @@ SELECT 'message:' || m.id || '-message', 1, m.created_at,
   'message', m.watch_id, m.text, NULL, NULL, NULL
 FROM messages m WHERE m.author = 'user' AND m.withdrawn_at IS NULL
 UNION ALL
--- A release: the tag, the failed step or else the prsError, and the PR count. A release with a prsError, or with no
--- sha (no PUT before the end of its run), has an empty prs that is not its PR list, so no count.
+-- A release: the tag, the failed step or else the prsError, and the PR count. A release with a prsError, with no sha
+-- (no PUT before the end of its run), or with no prev_sha (the first release: the supervisor reads no PR list) has an
+-- empty prs that is not its PR list, so no count.
 SELECT 'release:' || l.id || '-' || l.status, 1, l.finished_at, 'watchtower', 'release-' || l.status, r.watch_id, l.tag,
   CASE WHEN l.status = 'failed' AND l.failed_step IS NOT NULL THEN l.failed_step ELSE l.prs_error END,
-  CASE WHEN l.prs_error IS NULL AND l.sha IS NOT NULL THEN jsonb_array_length(l.prs)::text END, NULL
+  CASE WHEN l.prs_error IS NULL AND l.sha IS NOT NULL AND l.prev_sha IS NOT NULL THEN jsonb_array_length(l.prs)::text END, NULL
 FROM releases l JOIN runs r ON r.id = l.run_id WHERE l.status IN ('done', 'failed') AND l.finished_at IS NOT NULL
 `;
 

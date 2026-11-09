@@ -369,7 +369,7 @@ describe("GET /feed", () => {
     await client.runs.claim({ kind: "ops" });
     const pr = (n: number) => ({ number: n, title: `PR ${n}`, url: PR(n) });
     const done = await client.releases.finish(one.run.id, { status: "done", sha: SHA, failedStep: null, prs: [pr(7), pr(8)] });
-    await db.update(releases).set({ tag: "release-4" }).where(eq(releases.id, done.id));
+    await db.update(releases).set({ tag: "release-4", prevSha: "b".repeat(40) }).where(eq(releases.id, done.id));
     await client.runs.update(one.run.id, { status: "done" });
     const two = await client.ops.start({ action: "release" });
     await client.runs.claim({ kind: "ops" });
@@ -401,6 +401,17 @@ describe("GET /feed", () => {
     const events = await all(client);
     expect(byId(events, `release:${unread.id}-done`)).toMatchObject({ text: "Release done.", detail: "gh failed." });
     expect(byId(events, `release:${ended.id}-failed`)).toMatchObject({ text: "Release failed.", detail: null });
+    expect(events.filter((e) => e.text.includes("0 PRs"))).toEqual([]);
+  });
+
+  it("a first release (no prevSha): no count of PRs", async () => {
+    const { client } = await setup();
+    const { run } = await client.ops.start({ action: "release" });
+    await client.runs.claim({ kind: "ops" });
+    const first = await client.releases.finish(run.id, { status: "done", sha: SHA, failedStep: null, prs: [] });
+    expect(first.prevSha).toBeNull();
+    const events = await all(client);
+    expect(byId(events, `release:${first.id}-done`)).toMatchObject({ text: "Release done.", detail: null });
     expect(events.filter((e) => e.text.includes("0 PRs"))).toEqual([]);
   });
 
