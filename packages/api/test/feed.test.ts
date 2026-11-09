@@ -87,8 +87,8 @@ describe("watches.started_by", () => {
     const id = randomUUID();
     await db.insert(watches).values({ id, issue: null, createdAt: new Date().toISOString() });
     expect(await startedBy(client, id)).toBeNull();
-    expect(byId(await all(client), `${id}-started`)).toMatchObject({ actor: null, kind: "watch-started" });
-    expect(byId(await all(client, "user"), `${id}-started`)).toBeUndefined();
+    expect(byId(await all(client), `watch:${id}-started`)).toMatchObject({ actor: null, kind: "watch-started" });
+    expect(byId(await all(client, "user"), `watch:${id}-started`)).toBeUndefined();
   });
 
   it("refuses an actor that is not user, agent or watchtower", async () => {
@@ -107,10 +107,10 @@ describe("GET /feed", () => {
       .update(runs)
       .set({ summary: "All good.", claimedAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:03:00.000Z" })
       .where(eq(runs.id, run.id));
-    const events = (await all(client)).filter((e) => e.id.startsWith(run.id));
+    const events = (await all(client)).filter((e) => e.id.startsWith(`run:${run.id}`));
     expect(events).toEqual([
       {
-        id: `${run.id}-done`,
+        id: `run:${run.id}-done`,
         at: "2026-11-01T10:03:00.000Z",
         actor: "agent",
         kind: "run-done",
@@ -131,7 +131,7 @@ describe("GET /feed", () => {
       .update(runs)
       .set({ status: "failed", error: "The agent crashed.", claimedAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:00:20.000Z" })
       .where(eq(runs.id, run.id));
-    const events = (await all(client)).filter((e) => e.id.startsWith(run.id));
+    const events = (await all(client)).filter((e) => e.id.startsWith(`run:${run.id}`));
     expect(events).toEqual([
       expect.objectContaining({ kind: "run-failed", actor: "agent", text: "Scoping run failed in 20 s.", detail: "The agent crashed." }),
     ]);
@@ -143,10 +143,10 @@ describe("GET /feed", () => {
     const run = await claimedRun(client, "WT-1");
     const { run: queued } = await client.watches.create({ issue: "WT-2", kind: "implementation" });
     const events = await all(client);
-    expect(byId(events, `${run.id}-started`)).toMatchObject({ actor: "agent", kind: "run-started", text: "Scoping run started.", at: run.claimedAt });
-    expect(byId(events, `${queued.id}-started`)).toBeUndefined();
+    expect(byId(events, `run:${run.id}-started`)).toMatchObject({ actor: "agent", kind: "run-started", text: "Scoping run started.", at: run.claimedAt });
+    expect(byId(events, `run:${queued.id}-started`)).toBeUndefined();
     await client.runs.update(run.id, { status: "waiting" });
-    expect(byId(await all(client), `${run.id}-started`)).toBeUndefined();
+    expect(byId(await all(client), `run:${run.id}-started`)).toBeUndefined();
   });
 
   it("watch started: the actor of startedBy, the run kind or the ops action, and the title of the watch", async () => {
@@ -156,7 +156,7 @@ describe("GET /feed", () => {
     const chat = await client.watches.create({ prompt: "\nLook into the logs\nThey are big." });
     const ops = await client.ops.start({ action: "release" });
     const events = await all(client);
-    expect(byId(events, `${dev.watch.id}-started`)).toMatchObject({
+    expect(byId(events, `watch:${dev.watch.id}-started`)).toMatchObject({
       actor: "watchtower",
       kind: "watch-started",
       text: "Started a dev run.",
@@ -164,15 +164,15 @@ describe("GET /feed", () => {
       watchTitle: "Add the feed",
       at: dev.watch.createdAt,
     });
-    expect(byId(events, `${chat.watch.id}-started`)).toMatchObject({ actor: "user", text: "Started a chat run.", watchTitle: "Look into the logs" });
-    expect(byId(events, `${ops.run.watchId}-started`)).toMatchObject({ actor: "user", text: "Started the ops action release.", watchTitle: "Ops: release" });
+    expect(byId(events, `watch:${chat.watch.id}-started`)).toMatchObject({ actor: "user", text: "Started a chat run.", watchTitle: "Look into the logs" });
+    expect(byId(events, `watch:${ops.run.watchId}-started`)).toMatchObject({ actor: "user", text: "Started the ops action release.", watchTitle: "Ops: release" });
   });
 
   it("PR opened: the agent, with the PR link", async () => {
     const { client } = await setup();
     const run = await agentRun(client, "WT-1");
     const watch = await client.watches.setPr(run.watchId, { prUrl: PR(7), openedAt: "2026-11-01T10:00:00.000Z" });
-    expect(byId(await all(client), `${watch.id}-pr`)).toMatchObject({
+    expect(byId(await all(client), `watch:${watch.id}-pr`)).toMatchObject({
       actor: "agent",
       kind: "pr-opened",
       at: "2026-11-01T10:00:00.000Z",
@@ -192,8 +192,8 @@ describe("GET /feed", () => {
     const result = await client.watches.merged(merged.watchId, { prUrl: PR(8), mergedAt: new Date().toISOString() });
     expect(result.watch.mergeDoneAt).toBe(result.watch.doneAt);
     const events = await all(client);
-    expect(byId(events, `${marked.watchId}-done`)).toMatchObject({ actor: "user", kind: "watch-done", text: "Mark done.", at: done.doneAt });
-    expect(byId(events, `${merged.watchId}-done`)).toMatchObject({ actor: "watchtower", text: "Closed on merge.", prUrl: PR(8) });
+    expect(byId(events, `watch:${marked.watchId}-done`)).toMatchObject({ actor: "user", kind: "watch-done", text: "Mark done.", at: done.doneAt });
+    expect(byId(events, `watch:${merged.watchId}-done`)).toMatchObject({ actor: "watchtower", text: "Closed on merge.", prUrl: PR(8) });
   });
 
   it("watch done: watchtower when the end of its ops run closed it", async () => {
@@ -201,7 +201,7 @@ describe("GET /feed", () => {
     const { run } = await client.ops.start({ action: "pull" });
     await client.runs.claim({ kind: "ops" });
     await client.runs.update(run.id, { status: "done" });
-    expect(byId(await all(client), `${run.watchId}-done`)).toMatchObject({ actor: "watchtower", text: "Closed at the end of the run." });
+    expect(byId(await all(client), `watch:${run.watchId}-done`)).toMatchObject({ actor: "watchtower", text: "Closed at the end of the run." });
   });
 
   it("question asked and agent decided: the agent, with the question. An open question comes first", async () => {
@@ -212,10 +212,10 @@ describe("GET /feed", () => {
     const other = await agentRun(client, "WT-2");
     const decided = await client.questions.record(decisionInput(other.id));
     const events = await all(client);
-    expect(events[0]).toMatchObject({ id: `${open.id}-asked`, actor: "agent", kind: "question-asked", text: "Asked: Which store?", detail: null });
-    expect(byId(events, `${decided.id}-decided`)).toMatchObject({ actor: "agent", kind: "question-decided", text: "Decided: Which store?", detail: "SQLite: The store is small." });
-    expect(byId(events, `${decided.id}-asked`)).toBeUndefined();
-    expect(byId(events, `${decided.id}-answered`)).toBeUndefined();
+    expect(events[0]).toMatchObject({ id: `question:${open.id}-asked`, actor: "agent", kind: "question-asked", text: "Asked: Which store?", detail: null });
+    expect(byId(events, `question:${decided.id}-decided`)).toMatchObject({ actor: "agent", kind: "question-decided", text: "Decided: Which store?", detail: "SQLite: The store is small." });
+    expect(byId(events, `question:${decided.id}-asked`)).toBeUndefined();
+    expect(byId(events, `question:${decided.id}-answered`)).toBeUndefined();
   });
 
   it("an open question of a stopped run on a done watch does not come first: it goes by its time", async () => {
@@ -223,15 +223,15 @@ describe("GET /feed", () => {
     const run = await agentRun(client, "WT-1");
     const q = await client.questions.create(questionInput(run.id));
     await db.update(questions).set({ createdAt: "2020-01-01T00:00:00.000Z" }).where(eq(questions.id, q.id));
-    expect((await all(client))[0]!.id).toBe(`${q.id}-asked`);
+    expect((await all(client))[0]!.id).toBe(`question:${q.id}-asked`);
     await client.runs.stop(run.id);
-    expect((await all(client))[0]!.id).not.toBe(`${q.id}-asked`);
+    expect((await all(client))[0]!.id).not.toBe(`question:${q.id}-asked`);
     await client.watches.done(run.watchId);
     expect((await client.questions.get(q.id)).status).toBe("open");
     await client.watches.create({ prompt: "A newer event" });
     const events = await all(client);
-    expect(events[0]!.id).not.toBe(`${q.id}-asked`);
-    expect(events.at(-1)).toMatchObject({ id: `${q.id}-asked`, at: "2020-01-01T00:00:00.000Z" });
+    expect(events[0]!.id).not.toBe(`question:${q.id}-asked`);
+    expect(events.at(-1)).toMatchObject({ id: `question:${q.id}-asked`, at: "2020-01-01T00:00:00.000Z" });
   });
 
   it("question answered: the actor of answered_by, with the answer", async () => {
@@ -240,7 +240,7 @@ describe("GET /feed", () => {
     const q = await client.questions.create(questionInput(run.id));
     const answered = await client.questions.answer(q.id, { optionKey: "b", text: "It is in the stack." });
     const events = await all(client);
-    expect(byId(events, `${q.id}-answered`)).toMatchObject({
+    expect(byId(events, `question:${q.id}-answered`)).toMatchObject({
       actor: "user",
       kind: "question-answered",
       at: answered.answer!.answeredAt,
@@ -248,7 +248,7 @@ describe("GET /feed", () => {
       detail: "Postgres: It is in the stack.",
     });
     // The question is not open now, so it does not come first.
-    expect(events[0]!.id).not.toBe(`${q.id}-asked`);
+    expect(events[0]!.id).not.toBe(`question:${q.id}-asked`);
   });
 
   it("extraction filed, dropped and fixed: the actor of decided_by, with the title and the issue key", async () => {
@@ -268,11 +268,11 @@ describe("GET /feed", () => {
     await db.update(extractions).set({ decidedBy: "jev" }).where(eq(extractions.id, byJev.id));
     const unfiled = await client.extractions.record({ runId: run.id, ...extraction, title: "Unfiled" });
     const events = await all(client);
-    expect(byId(events, `${filed.id}-filed`)).toMatchObject({ actor: "user", kind: "extraction-filed", text: "Filed WT-200: Filed one", issue: "WT-1" });
-    expect(byId(events, `${dropped.id}-dropped`)).toMatchObject({ actor: "user", kind: "extraction-dropped", text: "Dropped: Dropped one" });
-    expect(byId(events, `${fixed.id}-fixed`)).toMatchObject({ actor: "user", kind: "extraction-fixed", text: "Fixed here: Fixed one" });
-    expect(byId(events, `${byJev.id}-dropped`)).toMatchObject({ actor: "watchtower" });
-    expect(events.filter((e) => e.id.startsWith(unfiled.id))).toEqual([]);
+    expect(byId(events, `extraction:${filed.id}-filed`)).toMatchObject({ actor: "user", kind: "extraction-filed", text: "Filed WT-200: Filed one", issue: "WT-1" });
+    expect(byId(events, `extraction:${dropped.id}-dropped`)).toMatchObject({ actor: "user", kind: "extraction-dropped", text: "Dropped: Dropped one" });
+    expect(byId(events, `extraction:${fixed.id}-fixed`)).toMatchObject({ actor: "user", kind: "extraction-fixed", text: "Fixed here: Fixed one" });
+    expect(byId(events, `extraction:${byJev.id}-dropped`)).toMatchObject({ actor: "watchtower" });
+    expect(events.filter((e) => e.id.startsWith(`extraction:${unfiled.id}`))).toEqual([]);
   });
 
   it("messages: the user wrote, with the first line of the text. Agent messages are not in the feed", async () => {
@@ -281,8 +281,8 @@ describe("GET /feed", () => {
     const mine = await client.watches.addMessage(run.watchId, { text: "\nUse the cache.\nIt is faster." });
     const agent = await client.runs.addMessage(run.id, { text: "I will." });
     const events = await all(client);
-    expect(byId(events, `${mine.id}-message`)).toMatchObject({ actor: "user", kind: "message", text: "Wrote: Use the cache.", at: mine.createdAt });
-    expect(events.filter((e) => e.id.startsWith(agent.id))).toEqual([]);
+    expect(byId(events, `message:${mine.id}-message`)).toMatchObject({ actor: "user", kind: "message", text: "Wrote: Use the cache.", at: mine.createdAt });
+    expect(events.filter((e) => e.id.startsWith(`message:${agent.id}`))).toEqual([]);
   });
 
   it("messages: the Fix here message of Jev is watchtower, and a withdrawn Fix here message is not in the feed", async () => {
@@ -301,8 +301,8 @@ describe("GET /feed", () => {
     const [jev, mine] = messages;
     expect(mine!.withdrawnAt).not.toBeNull();
     const events = await all(client);
-    expect(byId(events, `${jev!.id}-message`)).toMatchObject({ actor: "watchtower", kind: "message" });
-    expect(byId(events, `${mine!.id}-message`)).toBeUndefined();
+    expect(byId(events, `message:${jev!.id}-message`)).toMatchObject({ actor: "watchtower", kind: "message" });
+    expect(byId(events, `message:${mine!.id}-message`)).toBeUndefined();
     expect(events.filter((e) => e.kind === "message" && e.actor === "user")).toEqual([]);
   });
 
@@ -318,7 +318,7 @@ describe("GET /feed", () => {
     await client.runs.claim({ kind: "ops" });
     const failed = await client.releases.finish(two.run.id, { status: "failed", sha: SHA, failedStep: "make up", prs: [pr(9)] });
     const events = await all(client);
-    expect(byId(events, `${done.id}-done`)).toMatchObject({
+    expect(byId(events, `release:${done.id}-done`)).toMatchObject({
       actor: "watchtower",
       kind: "release-done",
       at: done.finishedAt,
@@ -327,7 +327,7 @@ describe("GET /feed", () => {
       text: "Release release-4 done with 2 PRs.",
       detail: null,
     });
-    expect(byId(events, `${failed.id}-failed`)).toMatchObject({ actor: "watchtower", text: "Release failed with 1 PR.", detail: "make up" });
+    expect(byId(events, `release:${failed.id}-failed`)).toMatchObject({ actor: "watchtower", text: "Release failed with 1 PR.", detail: "make up" });
   });
 
   it("release with no PR list (a prsError, or no PUT before the end of its run): no count of PRs, and the prsError", async () => {
@@ -342,9 +342,22 @@ describe("GET /feed", () => {
     const ended = (await client.releases.list()).find((l) => l.runId === two.run.id)!;
     expect(ended).toMatchObject({ status: "failed", sha: null, prs: [] });
     const events = await all(client);
-    expect(byId(events, `${unread.id}-done`)).toMatchObject({ text: "Release done.", detail: "gh failed." });
-    expect(byId(events, `${ended.id}-failed`)).toMatchObject({ text: "Release failed.", detail: null });
+    expect(byId(events, `release:${unread.id}-done`)).toMatchObject({ text: "Release done.", detail: "gh failed." });
+    expect(byId(events, `release:${ended.id}-failed`)).toMatchObject({ text: "Release failed.", detail: null });
     expect(events.filter((e) => e.text.includes("0 PRs"))).toEqual([]);
+  });
+
+  it("each id has its source: a watch and a run with the same id (old data) give different ids", async () => {
+    const { client, db } = await setup();
+    const run = await claimedRun(client, "WT-1");
+    await db.insert(watches).values({ id: run.id, issue: null, createdAt: new Date().toISOString() });
+    await client.runs.update(run.id, { status: "done" });
+    await client.watches.done(run.id);
+    const events = await all(client);
+    expect(byId(events, `run:${run.id}-done`)).toMatchObject({ kind: "run-done" });
+    expect(byId(events, `watch:${run.id}-done`)).toMatchObject({ kind: "watch-done" });
+    expect(byId(events, `watch:${run.id}-started`)).toMatchObject({ kind: "watch-started" });
+    expect(new Set(events.map((e) => e.id)).size).toBe(events.length);
   });
 
   it("the actor filter gives only the events of the actor", async () => {
@@ -387,7 +400,7 @@ describe("GET /feed", () => {
     expect(paged.map((e) => e.id)).toEqual(whole.map((e) => e.id));
     expect(new Set(paged.map((e) => e.id)).size).toBe(paged.length);
     // The open questions first, then the newest first.
-    const open = paged.filter((e) => e.kind === "question-asked" && e.id !== `${first!.id}-asked`);
+    const open = paged.filter((e) => e.kind === "question-asked" && e.id !== `question:${first!.id}-asked`);
     expect(paged.slice(0, 2)).toEqual(open);
     const rest = paged.slice(2).map((e) => e.at);
     expect(rest).toEqual(rest.toSorted().reverse());

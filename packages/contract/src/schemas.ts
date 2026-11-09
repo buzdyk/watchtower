@@ -1985,7 +1985,8 @@ export const FeedEventKind = z.enum([
 
 // One event of the feed. The api makes it from the rows of the source tables: the feed has no table of its own.
 export const FeedEvent = z.object({
-  // A stable key, for example `${runId}-done`.
+  // A stable key: the source, the ID of its row and the event, for example `run:${runId}-done`. The source keeps the
+  // keys unique when a watch and a run have the same ID.
   id: z.string().min(1),
   at: Timestamp,
   // Null only for the start of a watch from before Watch.startedBy, and for an extraction from before its decidedBy.

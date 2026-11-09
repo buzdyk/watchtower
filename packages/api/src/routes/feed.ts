@@ -51,22 +51,22 @@ const answer = (q: string) =>
 // A watch became done by a merge (mergeDoneAt = doneAt), by the end of its ops or check run (the run ended at doneAt),
 // or else by Mark done of the user.
 const UNION = `
-SELECT r.id || '-' || r.status AS id, 1 AS r, r.updated_at AS at, 'agent' AS actor, 'run-' || r.status AS kind,
+SELECT 'run:' || r.id || '-' || r.status AS id, 1 AS r, r.updated_at AS at, 'agent' AS actor, 'run-' || r.status AS kind,
   r.watch_id, r.kind AS subject, CASE WHEN r.status = 'done' THEN r.summary ELSE r.error END AS detail,
   CASE WHEN r.claimed_at IS NOT NULL THEN round(extract(epoch FROM r.updated_at - r.claimed_at) * 1000)::bigint::text END AS extra,
   NULL::text AS pr_url
 FROM runs r WHERE r.status IN ('done', 'failed')
 UNION ALL
-SELECT r.id || '-started', 1, r.claimed_at, 'agent', 'run-started', r.watch_id, r.kind, NULL, NULL, NULL
+SELECT 'run:' || r.id || '-started', 1, r.claimed_at, 'agent', 'run-started', r.watch_id, r.kind, NULL, NULL, NULL
 FROM runs r WHERE r.status = 'running' AND r.claimed_at IS NOT NULL
 UNION ALL
-SELECT w.id || '-started', 1, w.created_at, w.started_by, 'watch-started', w.id, NULL, NULL, NULL, NULL
+SELECT 'watch:' || w.id || '-started', 1, w.created_at, w.started_by, 'watch-started', w.id, NULL, NULL, NULL, NULL
 FROM watches w
 UNION ALL
-SELECT w.id || '-pr', 1, w.pr_opened_at, 'agent', 'pr-opened', w.id, NULL, NULL, NULL, w.pr_url
+SELECT 'watch:' || w.id || '-pr', 1, w.pr_opened_at, 'agent', 'pr-opened', w.id, NULL, NULL, NULL, w.pr_url
 FROM watches w WHERE w.pr_url IS NOT NULL AND w.pr_opened_at IS NOT NULL
 UNION ALL
-SELECT d.id || '-done', 1, d.done_at, CASE WHEN d.how = 'user' THEN 'user' ELSE 'watchtower' END, 'watch-done', d.id, NULL,
+SELECT 'watch:' || d.id || '-done', 1, d.done_at, CASE WHEN d.how = 'user' THEN 'user' ELSE 'watchtower' END, 'watch-done', d.id, NULL,
   NULL, d.how, CASE WHEN d.how = 'merge' THEN d.pr_url END
 FROM (
   SELECT w.id, w.done_at, w.pr_url, CASE
@@ -76,28 +76,28 @@ FROM (
   FROM watches w WHERE w.done_at IS NOT NULL
 ) d
 UNION ALL
-SELECT q.id || CASE WHEN q.answered_by = 'agent' THEN '-decided' ELSE '-asked' END,
+SELECT 'question:' || q.id || CASE WHEN q.answered_by = 'agent' THEN '-decided' ELSE '-asked' END,
   CASE WHEN q.status = 'open' AND r.stopped_at IS NULL AND w.done_at IS NULL THEN 0 ELSE 1 END,
   CASE WHEN q.answered_by = 'agent' THEN coalesce(q.answered_at, q.created_at) ELSE q.created_at END, 'agent',
   CASE WHEN q.answered_by = 'agent' THEN 'question-decided' ELSE 'question-asked' END, r.watch_id, q.question,
   CASE WHEN q.answered_by = 'agent' THEN ${answer("q")} END, NULL, NULL
 FROM questions q JOIN runs r ON r.id = q.run_id JOIN watches w ON w.id = r.watch_id
 UNION ALL
-SELECT q.id || '-answered', 1, q.answered_at, CASE WHEN q.answered_by = 'watchtower' THEN 'watchtower' ELSE 'user' END,
+SELECT 'question:' || q.id || '-answered', 1, q.answered_at, CASE WHEN q.answered_by = 'watchtower' THEN 'watchtower' ELSE 'user' END,
   'question-answered', r.watch_id, q.question, ${answer("q")}, NULL, NULL
 FROM questions q JOIN runs r ON r.id = q.run_id
 WHERE q.answered_by IS NOT NULL AND q.answered_by <> 'agent' AND q.answered_at IS NOT NULL
 UNION ALL
-SELECT e.id || '-' || e.status, 1, coalesce(e.decided_at, e.created_at), CASE WHEN e.decided_by = 'jev' THEN 'watchtower' ELSE e.decided_by END,
+SELECT 'extraction:' || e.id || '-' || e.status, 1, coalesce(e.decided_at, e.created_at), CASE WHEN e.decided_by = 'jev' THEN 'watchtower' ELSE e.decided_by END,
   'extraction-' || e.status, e.watch_id, e.title, NULL, e.issue, NULL
 FROM extractions e WHERE e.status IN ('filed', 'dropped', 'fixed')
 UNION ALL
-SELECT m.id || '-message', 1, m.created_at,
+SELECT 'message:' || m.id || '-message', 1, m.created_at,
   CASE WHEN EXISTS (SELECT 1 FROM extractions x WHERE x.fix_message_id = m.id AND x.decided_by = 'jev') THEN 'watchtower' ELSE 'user' END,
   'message', m.watch_id, m.text, NULL, NULL, NULL
 FROM messages m WHERE m.author = 'user' AND m.withdrawn_at IS NULL
 UNION ALL
-SELECT l.id || '-' || l.status, 1, l.finished_at, 'watchtower', 'release-' || l.status, r.watch_id, l.tag,
+SELECT 'release:' || l.id || '-' || l.status, 1, l.finished_at, 'watchtower', 'release-' || l.status, r.watch_id, l.tag,
   CASE WHEN l.status = 'failed' AND l.failed_step IS NOT NULL THEN l.failed_step ELSE l.prs_error END,
   CASE WHEN l.prs_error IS NULL AND l.sha IS NOT NULL THEN jsonb_array_length(l.prs)::text END, NULL
 FROM releases l JOIN runs r ON r.id = l.run_id WHERE l.status IN ('done', 'failed') AND l.finished_at IS NOT NULL
