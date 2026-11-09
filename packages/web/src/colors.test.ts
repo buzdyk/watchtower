@@ -51,9 +51,13 @@ const rulesFor = (selector: string) =>
     .join("");
 
 // The value of a property for this selector. A later declaration overrides an earlier one, as in the browser, so
-// the last one wins.
+// the last one wins. The tests read each rule on its own, because the last declaration of a rule can have no ";"
+// before the "}".
 const valueOf = (selector: string, property: string) =>
-  [...rulesFor(selector).matchAll(new RegExp(`(?:^|[^-])${property}:\\s*([^;]+);`, "g"))].at(-1)?.[1]?.trim();
+  rules
+    .filter((r) => r.selectors.includes(selector))
+    .flatMap((r) => [...r.body.matchAll(new RegExp(`(?:^|[^-])${property}:\\s*([^;]+?)\\s*(?:;|$)`, "g"))])
+    .at(-1)?.[1];
 
 // The role of a color value: "var(--danger-fg)" with the suffix "fg" gives "danger".
 const roleIn = (value: string | undefined, suffix: string) =>
