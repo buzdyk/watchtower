@@ -8,6 +8,7 @@ import {
   activity,
   ask,
   check,
+  doneWatch,
   draft,
   draftDoc,
   extraction,
@@ -49,7 +50,10 @@ const doneRows = (): DoneRow[] => {
   const { key, title, status, prs, closedAt, updatedAt } = issue({ key: "WT-50", status: "Done", closedAt: "2026-10-20T14:00:00.000Z" });
   return [
     { kind: "issue", issue: { key, title, status, prs, closedAt, updatedAt } },
-    { kind: "watch", watch: { ...watch({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z" }), issueTitle: null, prompt: "" } },
+    { kind: "watch", watch: doneWatch({ id: "w2", issue: "WT-2", doneAt: "2026-10-20T12:00:00.000Z", issueTitle: null }) },
+    { kind: "watch", watch: doneWatch({ id: "w3", issue: null, firstRunKind: "chat", prompt: "Look at the logs" }) },
+    { kind: "watch", watch: doneWatch({ id: "w4", issue: null, firstRunKind: "ops", ops: { action: "release", status: "done", tag: "release-12" } }) },
+    { kind: "watch", watch: doneWatch({ id: "w5", issue: null, firstRunKind: "check" }) },
   ];
 };
 // One watch in progress for each stage: the kind of its newest run picks the stage.

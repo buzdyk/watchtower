@@ -1,7 +1,7 @@
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, type DoneIssue, type DoneRow } from "@watchtower/contract";
-import { inProgressWatch, issue, run, watch } from "../test/fixtures.ts";
+import { doneWatch, inProgressWatch, issue, run, watch } from "../test/fixtures.ts";
 import { formatDate } from "../time.ts";
 import { changes, fakeClient, renderApp, setupUser, type View, view } from "../test/render.tsx";
 
@@ -574,6 +574,21 @@ describe("watches in progress", () => {
     expect(within(card).getByRole("link", { name: "No issue: Look at the logs" })).toHaveAttribute("href", "/watches/w3");
   });
 
+  it("titles an ops watch with the label of its action and a check watch with Release check", async () => {
+    const v = view(
+      fakeClient({
+        inProgress: async () => [
+          inProgressWatch({ id: "w4", issue: null, issueTitle: null, issueStatus: null, latestRun: run({ watchId: "w4", issue: null, kind: "ops", opsAction: "runner", status: "running" }) }),
+          inProgressWatch({ id: "w5", issue: null, issueTitle: null, issueStatus: null, latestRun: run({ watchId: "w5", issue: null, kind: "check", status: "running" }) }),
+        ],
+      }),
+      "/watches/chats",
+    );
+    const [ops, check] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement];
+    expect(within(ops).getByRole("link", { name: "No issue: Restart the runner" })).toHaveAttribute("href", "/watches/w4");
+    expect(within(check).getByRole("link", { name: "No issue: Release check" })).toHaveAttribute("href", "/watches/w5");
+  });
+
   it("shows the blockers that hold the queued dev run of a watch", async () => {
     const latestRun = run({ kind: "implementation", heldBy: ["WT-7", "WT-8"] });
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun })] }), "/watches/dev");
@@ -768,9 +783,9 @@ describe("done list", () => {
     const { key, title, status, prs, closedAt, updatedAt } = issue(over);
     return { kind: "issue", issue: { key, title, status, prs, closedAt, updatedAt } };
   };
-  const watchRow = (over: Parameters<typeof watch>[0], title: { issueTitle?: string | null; prompt?: string } = {}): DoneRow => ({
+  const watchRow = (over: Parameters<typeof doneWatch>[0], title: { issueTitle?: string | null; prompt?: string } = {}): DoneRow => ({
     kind: "watch",
-    watch: { ...watch(over), issueTitle: null, prompt: "", ...title },
+    watch: doneWatch({ issueTitle: null, ...over, ...title }),
   });
 
   it("shows the rows of the API in its order: done watches and closed issues", async () => {
@@ -809,7 +824,7 @@ describe("done list", () => {
     );
     const [withIssue, chat] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement];
     const header = withIssue.querySelector("p.card-meta") as HTMLElement;
-    expect(header).toHaveTextContent(/^WT-2Done /);
+    expect(header).toHaveTextContent(/^WT-2Linear status DoneDone /);
     expect(header.querySelector("time")).toHaveAttribute("dateTime", "2026-10-20T12:00:00.000Z");
     expect(within(withIssue).getByRole("link", { name: "WT-2: Store the runs" })).toHaveAttribute("href", "/watches/w2");
     expect(within(withIssue).getAllByText("Store the runs")).toHaveLength(1);
@@ -834,10 +849,133 @@ describe("done list", () => {
     );
     const [onMerge, reopened, marked, plain] = (await v.findAllByRole("article")) as HTMLElement[];
     const header = onMerge!.querySelector("p.card-meta") as HTMLElement;
-    expect(header).toHaveTextContent(/^WT-1Done .+Closed on merge$/);
-    for (const card of [reopened, marked, plain]) expect(card).not.toHaveTextContent("Closed on merge");
+    expect(header).toHaveTextContent(/^WT-1Linear status DoneDone .+Closed on merge/);
+    expect(onMerge).not.toHaveTextContent("Marked done");
+    for (const card of [reopened, marked, plain]) {
+      expect(card).not.toHaveTextContent("Closed on merge");
+      expect(within(card!).getByText("Marked done")).toHaveClass("badge");
+    }
     // A done watch shows no PR merged badge.
     for (const card of [onMerge, reopened, marked]) expect(card).not.toHaveTextContent("PR merged");
+  });
+
+  it("shows an issue watch row: the issue title, the Linear status, the duration, the run count and the PR", async () => {
+    const pr = "https://github.com/buzdyk/watchtower/pull/12";
+    const v = view(
+      fakeClient({
+        done: async () => [
+          {
+            kind: "watch",
+            watch: doneWatch({
+              id: "w1",
+              issue: "WT-1",
+              issueTitle: "Store the runs",
+              issueStatus: "Done",
+              createdAt: "2026-10-20T10:00:00.000Z",
+              doneAt: "2026-10-20T12:05:00.000Z",
+              runCount: 3,
+              prUrl: pr,
+              prOpenedAt: "2026-10-20T11:00:00.000Z",
+            }),
+          },
+          // Not synced from Linear: no title and no Linear status. One run.
+          { kind: "watch", watch: doneWatch({ id: "w2", issue: "WT-2", issueTitle: null, issueStatus: null, prompt: "Keep it small", runCount: 1 }) },
+        ],
+      }),
+      "/watches/done",
+    );
+    const [full, unsynced] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement];
+    expect(within(full).getByRole("link", { name: "WT-1: Store the runs" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(full).getByText("Done", { selector: ".badge" })).toHaveTextContent("Linear status Done");
+    expect(full).toHaveTextContent("Took 2h 5m");
+    expect(full).toHaveTextContent("3 runs");
+    expect(within(full).getByRole("link", { name: "Pull request #12" })).toHaveAttribute("href", pr);
+    for (const badge of ["Chat", "Ops", "Check"]) expect(within(full).queryByText(badge)).not.toBeInTheDocument();
+
+    expect(within(unsynced).getByRole("link", { name: "WT-2: Not synced from Linear yet" })).toBeInTheDocument();
+    expect(unsynced).not.toHaveTextContent("Linear status");
+    expect(unsynced).toHaveTextContent("1 run");
+    expect(unsynced).not.toHaveTextContent("Keep it small");
+  });
+
+  it("shows a chat row: the first line of the prompt, a Chat badge, the duration and the message count, and a PR only when it has one", async () => {
+    const pr = "https://github.com/buzdyk/watchtower/pull/13";
+    const v = view(
+      fakeClient({
+        done: async () => [
+          {
+            kind: "watch",
+            watch: doneWatch({
+              id: "w1",
+              issue: null,
+              issueTitle: null,
+              issueStatus: null,
+              firstRunKind: "chat",
+              prompt: "Look at the logs\nThe runner stops.",
+              createdAt: "2026-10-20T12:00:00.000Z",
+              doneAt: "2026-10-20T12:03:20.000Z",
+              messageCount: 4,
+            }),
+          },
+          // A chat on an issue that opened a PR.
+          {
+            kind: "watch",
+            watch: doneWatch({ id: "w2", issue: "WT-2", issueTitle: "Store the runs", firstRunKind: "chat", prompt: "Any blind spots?", messageCount: 1, prUrl: pr, prOpenedAt: "2026-10-20T11:00:00.000Z" }),
+          },
+        ],
+      }),
+      "/watches/done",
+    );
+    const [chat, onIssue] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement];
+    expect(within(chat).getByRole("link", { name: "No issue: Look at the logs" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(chat).getByText("Chat")).toHaveClass("badge");
+    expect(chat).toHaveTextContent("Took 3m 20s");
+    expect(chat).toHaveTextContent("4 messages");
+    expect(chat).not.toHaveTextContent(/runs?\b/);
+    expect(within(chat).queryByRole("link", { name: /Pull request/ })).not.toBeInTheDocument();
+    for (const text of ["Closed on merge", "Marked done"]) expect(chat).not.toHaveTextContent(text);
+
+    expect(within(onIssue).getByRole("link", { name: "WT-2: Any blind spots?" })).toBeInTheDocument();
+    expect(onIssue).toHaveTextContent("1 message");
+    expect(within(onIssue).getByRole("link", { name: "Pull request #13" })).toHaveAttribute("href", pr);
+  });
+
+  it("shows an ops row as one line: the action label, the status of the op, the done date and a link to the watch", async () => {
+    const at = "2026-10-20T12:00:00.000Z";
+    const ops = (id: string, action: "release" | "runner", status: "done" | "failed", tag: string | null): DoneRow => ({
+      kind: "watch",
+      watch: doneWatch({ id, issue: null, issueTitle: null, issueStatus: null, firstRunKind: "ops", ops: { action, status, tag }, doneAt: at }),
+    });
+    const v = view(
+      fakeClient({ done: async () => [ops("w1", "release", "done", "release-12"), ops("w2", "runner", "failed", null), ops("w3", "release", "failed", null)] }),
+      "/watches/done",
+    );
+    const cards = await v.findAllByRole("article");
+    expect(cardLabels(cards)).toEqual(["Release release-12 watch", "Restart the runner watch", "Release watch"]);
+    const [release, restart] = cards as [HTMLElement, HTMLElement];
+    expect(release.querySelectorAll("p")).toHaveLength(1);
+    expect(release.querySelector("h2")).toBeNull();
+    expect(within(release).getByText("Ops")).toHaveClass("badge");
+    expect(within(release).getByRole("link", { name: "Release release-12" })).toHaveAttribute("href", "/watches/w1");
+    expect(within(release).getByText("done")).toHaveTextContent("Status done");
+    expect(release.querySelector("time")).toHaveAttribute("dateTime", at);
+    expect(within(restart).getByRole("link", { name: "Restart the runner" })).toHaveAttribute("href", "/watches/w2");
+    expect(within(restart).getByText("failed")).toHaveClass("badge-failed");
+    for (const card of cards) expect(card).not.toHaveTextContent(/No prompt|No issue|Took|runs?\b|messages?\b/);
+  });
+
+  it("shows a check row as one line: Release check, a Check badge, the done date and a link to the watch", async () => {
+    const at = "2026-10-20T12:00:00.000Z";
+    const v = view(
+      fakeClient({ done: async () => [{ kind: "watch", watch: doneWatch({ id: "w1", issue: null, issueTitle: null, issueStatus: null, firstRunKind: "check", doneAt: at }) }] }),
+      "/watches/done",
+    );
+    const card = await v.findByRole("article", { name: "Release check watch" });
+    expect(card.querySelectorAll("p")).toHaveLength(1);
+    expect(within(card).getByText("Check")).toHaveClass("badge");
+    expect(within(card).getByRole("link", { name: "Release check" })).toHaveAttribute("href", "/watches/w1");
+    expect(card.querySelector("time")).toHaveAttribute("dateTime", at);
+    expect(card).not.toHaveTextContent(/No prompt|No issue|Took/);
   });
 
   it("shows the PR of a done watch as its number", async () => {

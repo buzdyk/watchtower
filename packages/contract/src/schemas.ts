@@ -1374,8 +1374,21 @@ export const InProgressWatch = Watch.extend({
 // the fields that the list shows, not the description.
 export const DoneIssue = Issue.pick({ key: true, title: true, status: true, prs: true, closedAt: true, updatedAt: true });
 
-// A done watch, with the same title facts as InProgressWatch.
-export const DoneWatch = Watch.extend({ issueTitle: z.string().nullable(), prompt: z.string() });
+// A done watch, with the same title facts as InProgressWatch, and the facts that its row shows.
+export const DoneWatch = Watch.extend({
+  issueTitle: z.string().nullable(),
+  issueStatus: z.string().nullable(),
+  prompt: z.string(),
+  // The kind of the first run. It gives the kind of the watch: chat, ops, check, or an issue watch for the
+  // other kinds. Null for a watch with no run, or a first run from before the kind was stored.
+  firstRunKind: RunKind.nullable(),
+  // The ops run of an ops watch: its action, its status, and the tag of its release. tag: null for an action
+  // other than release, and for a release with no tag. Null for a watch that is not an ops watch.
+  ops: z.object({ action: OpsAction, status: RunStatus, tag: ReleaseTag.nullable() }).nullable(),
+  runCount: z.number().int().nonnegative(),
+  // The messages of the user and of the main agent. A withdrawn message and a message of a subagent do not count.
+  messageCount: z.number().int().nonnegative(),
+});
 
 export const DoneRow = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("watch"), watch: DoneWatch }),

@@ -2,6 +2,7 @@ import {
   Activity,
   Ask,
   Check,
+  DoneWatch,
   DraftDoc,
   Extraction,
   ExtractionHint,
@@ -305,6 +306,21 @@ export function inProgressWatch(overrides: Partial<InProgressWatch> = {}): InPro
     openQuestions: 0,
     unfiledExtractions: 0,
     messageWaits: false,
+    ...overrides,
+  });
+}
+
+// A done issue watch, closed on the merge of its PR.
+export function doneWatch(overrides: Partial<DoneWatch> = {}): DoneWatch {
+  return DoneWatch.parse({
+    ...watch({ doneAt: "2026-10-20T12:05:00.000Z" }),
+    issueTitle: "Sync the issues",
+    issueStatus: "Done",
+    prompt: "",
+    firstRunKind: "scoping",
+    ops: null,
+    runCount: 3,
+    messageCount: 5,
     ...overrides,
   });
 }

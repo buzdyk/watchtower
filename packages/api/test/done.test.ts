@@ -72,6 +72,52 @@ describe("done", () => {
     expect(byId.get(chat.watch.id)).toMatchObject({ issue: null, issueTitle: null, prompt: "Look at the logs" });
   });
 
+  it("gives a done watch row the kind of its first run, its run count and its message count", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1", status: "In Progress", title: "Store the runs" })]);
+    const withIssue = await client.watches.create({ issue: "WT-1" });
+    await client.runs.update(withIssue.run.id, { status: "done" });
+    const dev = await client.runs.create({ watchId: withIssue.watch.id, kind: "implementation" });
+    await client.runs.update(dev.id, { status: "done" });
+    await client.watches.done(withIssue.watch.id);
+    const chat = await client.watches.create({ prompt: "Look at the logs" });
+    await client.runs.addMessage(chat.run.id, { text: "The runner stops." });
+    // A subagent message does not count.
+    await client.runs.addMessage(chat.run.id, { text: "Read the log.", subagent: { id: "toolu_1", label: "Explore" } });
+    await client.runs.update(chat.run.id, { status: "done" });
+    await client.watches.done(chat.watch.id);
+
+    const rows = await client.done.list();
+    const byId = new Map(rows.flatMap((r) => (r.kind === "watch" ? [[r.watch.id, r.watch] as const] : [])));
+    expect(byId.get(withIssue.watch.id)).toMatchObject({ issueStatus: "In Progress", firstRunKind: "scoping", ops: null, runCount: 2 });
+    const messages = (await client.watches.messages(chat.watch.id)).filter((m) => m.subagent === null).length;
+    expect(byId.get(chat.watch.id)).toMatchObject({ issueStatus: null, firstRunKind: "chat", ops: null, runCount: 1, messageCount: messages });
+    expect(messages).toBeGreaterThan(0);
+  });
+
+  it("gives an ops watch row its action, its status and the tag of its release", async () => {
+    const { client } = await setup();
+    const { run: restart } = await client.ops.start({ action: "runner" });
+    await client.runs.claim({ kind: "ops" });
+    await client.runs.update(restart.id, { status: "failed", error: "exit 1" });
+    const { run } = await client.ops.start({ action: "release" });
+    await client.runs.claim({ kind: "ops" });
+    const release = await client.releases.finish(run.id, { status: "done", sha: "a".repeat(40), failedStep: null, prs: [] });
+    await client.releases.publish(release.id, {
+      tag: "release-1",
+      githubUrl: "https://github.com/buzdyk/watchtower/releases/tag/release-1",
+      commentedIssues: [],
+      done: true,
+      error: null,
+    });
+    await client.runs.update(run.id, { status: "done" });
+
+    const rows = await client.done.list();
+    const byId = new Map(rows.flatMap((r) => (r.kind === "watch" ? [[r.watch.id, r.watch] as const] : [])));
+    expect(byId.get(restart.watchId)).toMatchObject({ firstRunKind: "ops", ops: { action: "runner", status: "failed", tag: null } });
+    expect(byId.get(run.watchId)).toMatchObject({ firstRunKind: "ops", ops: { action: "release", status: "done", tag: "release-1" } });
+  });
+
   it("gives an issue row only the fields that the list shows", async () => {
     const { call, client } = await setup();
     await client.issues.upsert([
