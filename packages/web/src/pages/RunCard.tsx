@@ -123,11 +123,13 @@ function ShapeAxis({
   p: number | null;
   cheap: string;
 }) {
-  // A value just under SURE_AT can round to it, so a jev-unsure axis never shows SURE_AT or more. A value at
-  // SURE_AT or more never shows less, so a jev axis needs no limit.
+  // A value just under SURE_AT can round to it, so a value under SURE_AT on a jev-unsure axis never shows SURE_AT or
+  // more. A value at SURE_AT or more shows its own percent, on each axis.
   const shown = p === null ? null : floorPercent(p);
   const percent =
-    shown !== null && reason === "jev-unsure" ? Math.min(shown, Math.round(SURE_AT * 100) - 1) : shown;
+    shown !== null && reason === "jev-unsure" && p !== null && p < SURE_AT
+      ? Math.min(shown, Math.round(SURE_AT * 100) - 1)
+      : shown;
   return (
     <span>
       {name} <strong>{value}</strong>, {SHAPE_REASONS[reason]}

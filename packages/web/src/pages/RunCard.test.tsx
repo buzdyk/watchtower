@@ -118,6 +118,11 @@ describe("handoff shape", () => {
     expect(sure).toHaveTextContent("Review full, Jev was not sure, 57% that light review is enough");
   });
 
+  it("shows the percent of a jev-unsure axis at the threshold or more, and does not limit it to 79%", () => {
+    const row = handoff(shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.85, reviewReason: "jev-unsure" }));
+    expect(row).toHaveTextContent("Proof shots, Jev was not sure, 85% that output proof is enough");
+  });
+
   it("shows no shape for a run with handoffShape null", () => {
     const row = handoff(null);
     expect(row).not.toHaveTextContent("Proof");
