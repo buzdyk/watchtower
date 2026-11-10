@@ -250,28 +250,30 @@ function WatchItem({ watch, run }: { watch: Watch; run: Run | null }) {
   const doneBadge = `${id}-done`;
   const describedBy = [run && runBadge, watch.doneAt && doneBadge].filter(Boolean).join(" ") || undefined;
   return (
-    <>
-      <Link to={`/watches/${encodeURIComponent(watch.id)}`} aria-describedby={describedBy}>
-        Watch started <Time at={watch.createdAt} />
-      </Link>
-      {run && (
-        <>
-          {" "}
-          <span id={runBadge} className={`badge badge-${run.status}`}>
-            <span className="visually-hidden">Latest </span>
-            run {run.status}
-          </span>
-        </>
-      )}
-      {watch.doneAt && (
-        <>
-          {" "}
-          <span id={doneBadge} className="badge badge-watch-done">
-            done
-          </span>
-        </>
-      )}
-    </>
+    <div className="row">
+      <p>
+        <Link to={`/watches/${encodeURIComponent(watch.id)}`} aria-describedby={describedBy}>
+          Watch started <Time at={watch.createdAt} />
+        </Link>
+        {run && (
+          <>
+            {" "}
+            <span id={runBadge} className={`badge badge-${run.status}`}>
+              <span className="visually-hidden">Latest </span>
+              run {run.status}
+            </span>
+          </>
+        )}
+        {watch.doneAt && (
+          <>
+            {" "}
+            <span id={doneBadge} className="badge badge-watch-done">
+              done
+            </span>
+          </>
+        )}
+      </p>
+    </div>
   );
 }
 

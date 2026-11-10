@@ -230,6 +230,20 @@ describe("issue page tabs", () => {
     expect(within(rows[1]!).getByRole("link")).not.toHaveAccessibleDescription();
   });
 
+  // The list has no gap and no rule of its own: each watch is a row, with its padding and the rule under it.
+  it("shows each watch as a row", async () => {
+    const v = view(
+      fakeClient({
+        runs: async () => [],
+        watches: async () => [watch({ id: "w2", issue: "WT-86" }), watch({ id: "w1", issue: "WT-86" })],
+      }),
+      "/issues/WT-86",
+    );
+    const rows = within(await v.findByRole("tabpanel", { name: "Watches" })).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row.firstElementChild).toHaveClass("row");
+  });
+
   it("shows the open questions as links to the watch, with no answer form", async () => {
     const client = issueClient();
     const v = view(client, "/issues/WT-86");
