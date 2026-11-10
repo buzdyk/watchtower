@@ -3,6 +3,7 @@ import type { AutoMerge } from "./config.ts";
 import { type GitHubPort, HeadMovedError, type PrMergeInput } from "./github.ts";
 import { ACTIVE } from "./order.ts";
 import { isTestPrUrl } from "./pr-url.ts";
+import { prRepo } from "./repos.ts";
 
 // The merge check (ADR 0021): for each open watch with a PR that is not merged and no active run, the runner gathers
 // the input of the merge rule, stores the verdict on the watch and merges on merge. A closed PR gets a hold. Agents
@@ -15,6 +16,8 @@ export function createMergeCheck({
   autoMerge,
   holdPaths,
   testPr = null,
+  targetRepo = null,
+  fetchOrigin,
   stopped,
   log,
 }: {
@@ -27,6 +30,13 @@ export function createMergeCheck({
   // The test PR of release_test_pr (ADR 0027), with its owner/repo in lower case, or null for the number only. The
   // check holds it: a check run starts handoff runs on it, and a merge changes the base.
   testPr?: { pr: number; repo: string | null } | null;
+  // The owner/repo of root (repos.target), in lower case, or null when the runner cannot read it. git reads the commits
+  // after the round in root, so the check reads them only for a PR of this repo. With null, each PR is of root, as in
+  // baseOf of pr-flow.ts.
+  targetRepo?: string | null;
+  // Fetches origin in root, in the queue of the fetches. The check fetches when git does not find the commits after
+  // the round, or finds commits with changes of their own: root can have an old PR head or an old origin/<base>.
+  fetchOrigin: (cwd: string) => Promise<void>;
   stopped: () => boolean;
   log: (message: string) => void;
 }) {
@@ -37,12 +47,15 @@ export function createMergeCheck({
   // replace the hold. A failed write of the hold is written on the next check. A new head, a PR that is not open or
   // a restart clears it.
   const failedMerges = new Map<string, { headSha: string; reason: string }>();
+  // The round head and the PR head of each watch at the last fetch for its commits after the round that did not fail.
+  // The check fetches again only when one of the two moves.
+  const fetchedHeads = new Map<string, string>();
 
   // One pass over the open watches. A failure for one watch logs, and the next pass tries again.
   async function check(): Promise<void> {
     const watches = await client.inProgress.list();
     const ids = new Set(watches.map((w) => w.id));
-    for (const map of [lines, failedMerges]) for (const id of map.keys()) if (!ids.has(id)) map.delete(id);
+    for (const map of [lines, failedMerges, fetchedHeads]) for (const id of map.keys()) if (!ids.has(id)) map.delete(id);
     for (const w of watches) {
       if (stopped()) return;
       // A merged PR goes to the merged-PR check. A watch with an active run gets no check: the run can push.
@@ -76,7 +89,7 @@ export function createMergeCheck({
         ? { decision: "hold" as const, reasons: [testHold(testPr)] }
       : failed
         ? { decision: "hold" as const, reasons: [failed.reason] }
-        : await ruleVerdict(w, prUrl, pr);
+        : await ruleVerdict(w, prUrl, name, pr);
     // The verdict is stored before the merge: a merge always has its verdict on the watch.
     if (!sameVerdict(w.mergeVerdict, verdict, pr.headSha)) {
       const stored = await client.watches.mergeVerdict(w.id, { prUrl, ...verdict, headSha: pr.headSha });
@@ -109,10 +122,45 @@ export function createMergeCheck({
   }
 
   // The verdict of the merge rule on the PR.
-  async function ruleVerdict(w: InProgressWatch, prUrl: string, pr: PrMergeInput): Promise<MergeVerdict> {
+  async function ruleVerdict(w: InProgressWatch, prUrl: string, name: string, pr: PrMergeInput): Promise<MergeVerdict> {
     const round = await newestRound(prUrl);
     const { checks, files, ...facts } = pr;
-    return mergeVerdict({ pr: facts, checks, round, files, openQuestions: w.openQuestions, config: { autoMerge, holdPaths } });
+    const covers = round?.coversSha ?? null;
+    const ownCommits = covers === null || covers === pr.headSha ? [] : await commitsAfter(w.id, name, prUrl, covers, pr);
+    return mergeVerdict({ pr: facts, checks, round, ownCommits, files, openQuestions: w.openQuestions, config: { autoMerge, holdPaths } });
+  }
+
+  // The commits after the round with changes of their own: a merge run merges the base after the review. root can
+  // miss the PR head, or have an old origin/<base> that makes a clean merge of the base look like a change of its own.
+  // So a result that is not empty gets one fetch and a second read, one time for each pair of heads. A PR of another
+  // repo than root is not known with no read of git: root does not have its commits, and the rule holds it. A failed
+  // read of git or a failed fetch logs, and the rule holds on the result that the check has: a moved head always
+  // gets a verdict. A failed fetch is not counted, so the next check fetches again.
+  async function commitsAfter(watchId: string, name: string, prUrl: string, from: string, pr: PrMergeInput): Promise<string[] | null> {
+    const repo = prRepo(prUrl);
+    if (targetRepo !== null && repo !== null && repo !== targetRepo) return null;
+    const input = { cwd: root, from, to: pr.headSha, base: pr.base };
+    const own = await readOwnCommits(name, input);
+    const key = `${from} ${pr.headSha}`;
+    if ((own !== null && own.length === 0) || fetchedHeads.get(watchId) === key) return own;
+    try {
+      await fetchOrigin(root);
+    } catch (err) {
+      log(`merge verdict ${name}: the fetch for the commits after the round failed: ${err instanceof Error ? err.message : String(err)}`);
+      return own;
+    }
+    fetchedHeads.set(watchId, key);
+    return readOwnCommits(name, input);
+  }
+
+  // The commits after the round with changes of their own, or null when git fails: the rule holds.
+  async function readOwnCommits(name: string, input: { cwd: string; from: string; to: string; base: string }): Promise<string[] | null> {
+    try {
+      return await github.ownCommits(input);
+    } catch (err) {
+      log(`merge verdict ${name}: git cannot read the commits after the round: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
   }
 
   // The newest review round of the PR. The rounds name the repo as owner/name and the PR by its number.
