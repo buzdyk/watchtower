@@ -24,6 +24,11 @@ export type GitHubPort = {
   behind: (input: { cwd: string; branch: string; base: string }) => Promise<number>;
   // True when a merge of origin/<base> into origin/<branch> has conflicts. Git makes no commit and changes no file.
   conflicts: (input: { cwd: string; branch: string; base: string }) => Promise<boolean>;
+  // The commits after from, up to to, with changes of their own (ownCommits of MergeInput), the newest first. git walks
+  // the first parents from to back to from. A merge passes when its second parent is on origin/<base> and its tree is
+  // the tree of a clean merge of its two parents. Each other commit has changes of its own. null when cwd does not
+  // have from, to or origin/<base>, or when from is not on the first-parent chain of to, for example after a force push.
+  ownCommits: (input: { cwd: string; from: string; to: string; base: string }) => Promise<string[] | null>;
   // Returns the URL of the PR. Returns the open PR of the branch when there is one, with the time that it opened
   // (createdAt). createdAt is null for a new PR.
   openDraftPr: (input: {
@@ -400,6 +405,57 @@ export function createGitHub({
         const stderr = (err as { stderr?: string }).stderr?.trim();
         if ((err as { code?: unknown }).code === 1 && !stderr) return true;
         throw new Error(`git merge-tree failed: ${stderr || String(err)}`);
+      }
+    },
+
+    async ownCommits({ cwd, from, to, base }) {
+      // Exit code 1 of git: no. Another failure throws.
+      async function yes(args: string[]): Promise<boolean> {
+        try {
+          await exec("git", args, { cwd, env });
+          return true;
+        } catch (err) {
+          if ((err as { code?: unknown }).code === 1) return false;
+          const stderr = (err as { stderr?: string }).stderr?.trim();
+          throw new Error(`git ${args[0]} failed: ${stderr || String(err)}`);
+        }
+      }
+      // --quiet: exit code 1 when the repo does not have the commit.
+      for (const sha of [from, to]) if (!(await yes(["rev-parse", "--verify", "--quiet", `${sha}^{commit}`]))) return null;
+      if (!(await yes(["merge-base", "--is-ancestor", from, to]))) return null;
+      const out = await run("git", ["rev-list", "--first-parent", "--parents", `${from}..${to}`], cwd);
+      const commits = out
+        .split("\n")
+        .filter((line) => line.trim())
+        .map((line) => line.trim().split(/\s+/));
+      // from is an ancestor of to, but a merge into it can put it off the first-parent chain.
+      if (commits.at(-1)?.[1] !== from) return null;
+      // A merge needs origin/<base>. A repo with no origin/<base> cannot read the merges: not known. --quiet: exit code 1
+      // when the repo does not have the ref, so a git failure of another kind still throws.
+      const merges = commits.some(([, ...parents]) => parents.length === 2);
+      if (merges && !(await yes(["rev-parse", "--verify", "--quiet", `origin/${base}^{commit}`]))) return null;
+      const own: string[] = [];
+      for (const [commit, ...parents] of commits) {
+        if (!(await baseMerge(commit!, parents))) own.push(commit!);
+      }
+      return own;
+
+      // True when the commit is a clean merge of the base: two parents, the second on origin/<base>, and the tree of
+      // a merge of the two with no conflicts.
+      async function baseMerge(commit: string, parents: string[]): Promise<boolean> {
+        if (parents.length !== 2) return false;
+        const [first, second] = parents as [string, string];
+        if (!(await yes(["merge-base", "--is-ancestor", second, `origin/${base}`]))) return false;
+        let tree: string;
+        try {
+          // The first line is the tree of the merge. Exit code 1: the merge has conflicts.
+          tree = (await exec("git", ["merge-tree", "--write-tree", first, second], { cwd, env })).stdout.split("\n")[0]!.trim();
+        } catch (err) {
+          if ((err as { code?: unknown }).code === 1) return false;
+          const stderr = (err as { stderr?: string }).stderr?.trim();
+          throw new Error(`git merge-tree failed: ${stderr || String(err)}`);
+        }
+        return tree === (await run("git", ["rev-parse", `${commit}^{tree}`], cwd)).trim();
       }
     },
 

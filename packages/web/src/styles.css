@@ -555,6 +555,192 @@ a {
   white-space: nowrap;
 }
 
+/* The scene of the live work on the Dashboard: inline SVG of simple shapes in the theme colors. It scales to the
+   width of the page, so it fits a phone with no side scroll. */
+.scene {
+  margin: 0 0 var(--space-5);
+  max-width: 640px;
+}
+
+.scene-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--gray-6);
+  border-radius: var(--radius);
+}
+
+.scene-sky {
+  fill: var(--gray-2);
+}
+
+.scene-field {
+  fill: var(--success-muted);
+}
+
+.scene-horizon {
+  stroke: var(--gray-8);
+  stroke-width: 1;
+}
+
+.scene-tower rect {
+  fill: var(--gray-5);
+  stroke: var(--gray-8);
+  stroke-width: 1;
+}
+
+.scene-tower .scene-window,
+.scene-tower .scene-door {
+  fill: var(--gray-9);
+}
+
+.scene-figure {
+  cursor: pointer;
+}
+
+.scene-figure:focus {
+  outline: none;
+}
+
+/* A fill that takes the clicks. The ring shows on hover and on focus. */
+.scene-ring {
+  fill: transparent;
+  stroke: none;
+}
+
+.scene-figure:hover .scene-ring {
+  stroke: var(--accent-fg);
+  stroke-width: 1;
+}
+
+/* The focus ring, in the text color, as on the Process page. */
+.scene-figure:focus-visible .scene-ring {
+  stroke: var(--gray-12);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 2;
+}
+
+.scene-person circle {
+  fill: var(--gray-11);
+}
+
+.scene-person path,
+.scene-tool,
+.scene-map-line,
+.scene-report-line,
+.scene-mark-pole {
+  fill: none;
+  stroke: var(--gray-11);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.scene-map {
+  fill: var(--accent-muted);
+  stroke: var(--accent-fg);
+  stroke-width: 1;
+}
+
+.scene-map-line {
+  stroke: var(--accent-fg);
+  stroke-width: 0.8;
+}
+
+.scene-report {
+  fill: var(--gray-1);
+  stroke: var(--gray-11);
+  stroke-width: 1;
+}
+
+.scene-report-line {
+  stroke-width: 0.8;
+}
+
+.scene-cart {
+  fill: var(--severe-muted);
+  stroke: var(--severe-fg);
+  stroke-width: 1;
+}
+
+.scene-wheel {
+  fill: var(--gray-11);
+}
+
+.scene-mark-flag {
+  fill: var(--attention-fg);
+}
+
+.scene-flare {
+  fill: var(--attention-emphasis);
+  stroke: var(--attention-fg);
+  stroke-width: 1;
+}
+
+.scene-flare-trail {
+  fill: none;
+  stroke: var(--attention-fg);
+  stroke-width: 1;
+  stroke-dasharray: 1.5 1.5;
+}
+
+.scene-pigeon {
+  fill: var(--gray-11);
+}
+
+.scene-cloud {
+  fill: var(--gray-9);
+}
+
+.scene-bolt {
+  fill: none;
+  stroke: var(--attention-emphasis);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
+.scene-fallen {
+  fill: var(--danger-fg);
+}
+
+.scene-seal {
+  fill: var(--danger-emphasis);
+  stroke: var(--gray-1);
+  stroke-width: 0.8;
+}
+
+.scene-label,
+.scene-more {
+  fill: var(--gray-12);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.scene-empty {
+  fill: var(--gray-11);
+  font-size: var(--text-md);
+}
+
+.scene-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin-top: var(--space-2);
+  color: var(--gray-11);
+  font-size: var(--text-xs);
+}
+
+.scene-legend-item {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.scene-legend-icon {
+  width: auto;
+  height: 16px;
+  flex: none;
+}
+
 .page h1 {
   margin: 0 0 var(--space-5);
   font-size: var(--text-xl);
