@@ -952,6 +952,27 @@ describe("ops page", () => {
       expect(row).not.toHaveClass("stack-down");
     });
 
+    it("lists each container of a service that repeats, with no duplicate key", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const v = open(async () =>
+        stacks({
+          stacks: [
+            stackRow({
+              services: [
+                { name: "api", state: "running", health: null },
+                { name: "api", state: "exited", health: null },
+              ],
+            }),
+          ],
+        }),
+      );
+      const [row] = await rows(v);
+      const keyErrors = error.mock.calls.filter((args) => /same key/.test(String(args[0])));
+      error.mockRestore();
+      expect(services(row!).map((s) => s.textContent)).toEqual(["api running", "api exited"]);
+      expect(keyErrors).toEqual([]);
+    });
+
     it("makes a service stand out when it is not running, or its health is not null and not healthy", async () => {
       const v = open(async () =>
         stacks({
