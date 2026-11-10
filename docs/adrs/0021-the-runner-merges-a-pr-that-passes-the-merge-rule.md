@@ -25,8 +25,8 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
 ## Decision
 
 - The merge rule is one pure function, `mergeVerdict` in `packages/contract/src/merge.ts`. It
-  takes the PR, its checks, its newest review round, the paths that it touches, the open
-  questions of the watch and the config. It gives `merge`, `wait` or `hold`, and each reason
+  takes the PR, its checks, its newest review round, the commits after the round with changes
+  of their own, the paths that it touches, the open questions of the watch and the config. It gives `merge`, `wait` or `hold`, and each reason
   that applies. It does no I/O and calls no model.
 - A hold reason wins over a wait reason. The rule gives `merge` only when no reason applies.
 - The rule holds a PR that is not open, a draft, a PR with a base other than the default branch
@@ -37,8 +37,8 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
   own when it is not a merge of the base, or when it is a merge whose tree is not the tree of
   a clean merge of its two parents. A merge of the base changes nothing that the review
   checked, so a head that differs from the round only by merges of the base does not hold.
-  When the runner cannot read the commits after the round, for example after a force push,
-  the rule holds. The rule holds on a blocking finding that is not accepted, and on an open
+  When the runner cannot read the commits after the round, the rule holds, with a reason that
+  says so. Examples are a force push, and a PR of another repo than the checkout of the runner. The rule holds on a blocking finding that is not accepted, and on an open
   non-blocking finding.
 - The rule waits on a pending check, on GitHub when it computes `mergeable`, on a PR with no
   review round, on a round that is not closed, and on an open question of the watch.
@@ -46,8 +46,10 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
   count of open questions that is not known.
 - The merge check of the runner process (`packages/runner/src/merge-check.ts`) gathers the input
   of the rule for each open watch with a PR that is not merged and no active run, and stores the
-  verdict on the watch. It reads the commits after the round with git in its checkout. A
-  closed PR gets a hold. It merges a PR when the rule gives `merge`,
+  verdict on the watch. It reads the commits after the round with git in its checkout. When git
+  does not find them, or finds a commit with changes of its own, it fetches origin one time for
+  each pair of heads and reads them again. It does not read them for a PR of another repo than
+  its checkout: that PR holds after a push after the review. A closed PR gets a hold. It merges a PR when the rule gives `merge`,
   only at the head that it read. It uses its own GitHub token. A failed merge stores a hold
   with the error.
 - Agents never merge. No runner tool merges, and no run gets a merge tool.
