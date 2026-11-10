@@ -220,6 +220,7 @@ describe("the Jev handoff call", () => {
   // A stacked branch: feature starts on stack, stack is amended after that, so the merge base of feature and
   // stack is the commit of main. The stack PR adds a migration, a hold path. With content, the amend also changes
   // the migration. With reset, a force-push takes the commit of the stack PR out of stack, and stack is main again.
+  // The stack PR also adds src/big.ts, a file that is not a hold path.
   function stackedRepo({ content = false, reset = false }: { content?: boolean; reset?: boolean } = {}): string {
     const dir = mkdtempSync(join(tmpdir(), "handoff-shape-"));
     dirs.push(dir);
@@ -233,6 +234,8 @@ describe("the Jev handoff call", () => {
     git("checkout", "-q", "-b", "stack");
     mkdirSync(join(dir, "packages/api/migrations"), { recursive: true });
     writeFileSync(join(dir, "packages/api/migrations/0001_x.sql"), "create table x;\n");
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "src/big.ts"), "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n");
     git("add", ".");
     git("commit", "-q", "-m", "stack");
     git("checkout", "-q", "-b", "feature");
@@ -276,6 +279,18 @@ describe("the Jev handoff call", () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: () => {} });
     expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "full", reviewReason: "hold-path" });
+  });
+
+  // The reset takes src/big.ts out of stack, so the PR brings it after step 0 merges the base, and Jev gets it.
+  it("a stacked base reset to drop a commit that the branch has: Jev gets the files of that commit with their counts", async () => {
+    expect(await branchLineCounts(stackedRepo({ reset: true }), "stack")).toEqual({
+      files: [
+        { path: "feat.ts", added: 1, removed: 0 },
+        { path: "packages/api/migrations/0001_x.sql", added: 1, removed: 0 },
+        { path: "src/big.ts", added: 3, removed: 0 },
+      ],
+      paths: ["feat.ts", "packages/api/migrations/0001_x.sql", "src/big.ts"],
+    });
   });
 
   it("a non-ASCII path under a hold path holds the review: full with the reason hold-path", async () => {

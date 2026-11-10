@@ -15,8 +15,9 @@ export const LIGHT_THRESHOLD = 0.8;
 // The branch of a worktree against at (for example origin/main). files go to Jev: the changes since the fork point
 // of HEAD from at (the old head of an amended base), or since the merge base when the reflog has no fork point.
 // paths go to rule 4: the paths changed since the merge base, so a commit that a force-push dropped from the base
-// still counts. Both keep only the paths that differ between at and HEAD. A rename is a delete and an add, and -z
-// keeps a non-ASCII path as it is, so a hold path matches it.
+// still counts. files also get each change since the merge base on a path that at did not change since then. Both
+// keep only the paths that differ between at and HEAD. A rename is a delete and an add, and -z keeps a non-ASCII
+// path as it is, so a hold path matches it.
 export type BranchRead = { files: BranchFile[]; paths: string[] };
 export async function branchLineCounts(worktree: string, at: string, exec: ExecFn = execFileAsync): Promise<BranchRead> {
   const git = async (args: string[]) => (await exec("git", args, { cwd: worktree, env: process.env, timeout: 10_000 })).stdout;
@@ -26,10 +27,19 @@ export async function branchLineCounts(worktree: string, at: string, exec: ExecF
     git(["merge-base", "--fork-point", at, "HEAD"]).then((out) => out.trim(), () => ""),
     git(["merge-base", "HEAD", at]).then((out) => out.trim()),
   ]);
-  const [fromFork, fromBase, differ] = await Promise.all([numstat(forkPoint || mergeBase), numstat(mergeBase), numstat(at)]);
+  const [fromFork, fromBase, differ, baseOut] = await Promise.all([
+    numstat(forkPoint || mergeBase),
+    numstat(mergeBase),
+    numstat(at),
+    git(["diff", "-z", "--name-only", "--no-renames", mergeBase, at]),
+  ]);
   const differs = new Set(differ.map((f) => f.path));
+  const inFork = new Set(fromFork.map((f) => f.path));
+  const baseChanged = new Set(baseOut.split("\0").filter((path) => path !== ""));
+  // A path that at did not change since the merge base: its change since the merge base is what the branch brings.
+  const dropped = fromBase.filter((f) => !inFork.has(f.path) && !baseChanged.has(f.path));
   return {
-    files: fromFork.filter((f) => differs.has(f.path)),
+    files: [...fromFork, ...dropped].filter((f) => differs.has(f.path)).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
     paths: fromBase.map((f) => f.path).filter((path) => differs.has(path)),
   };
 }
