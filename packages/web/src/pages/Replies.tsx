@@ -65,7 +65,7 @@ export function RepliesPanel({ round, running, onChange }: Props) {
   };
   return (
     <section className="replies" aria-labelledby={`${id}-title`}>
-      {/* The run cards have no heading, so the title of the panel is an h2 below the page title, as the cards of
+      {/* The run rows have no heading, so the title of the panel is an h2 below the page title, as the rows of
           the other tabs. */}
       {/* The copy button is outside the heading, so the name of the heading does not hold its label. */}
       <div className="card-meta replies-title">
@@ -164,7 +164,7 @@ function ReplyCard({ reply, pr, editable, editing, disabled, onEditing, onChange
   const busy = disabled || saving;
   const name = [reply.label, reply.path].filter(Boolean).join(" ") || reply.threadId;
   return (
-    <article className={`card reply${reply.dropped ? " reply-dropped" : ""}`} aria-label={`Reply ${name}`}>
+    <article className={`row reply${reply.dropped ? " reply-dropped" : ""}`} aria-label={`Reply ${name}`}>
       <p className="card-meta">
         {reply.label && <span>{reply.label}</span>}
         <span className="badge">{reply.triage}</span>

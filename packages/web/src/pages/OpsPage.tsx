@@ -20,7 +20,7 @@ export const OPS_ACTIONS: Record<OpsAction, string> = {
   release: "Release",
 };
 
-// The cards of the Commands tab. The card of release is in the Releases tab.
+// The rows of the Commands tab. The row of release is in the Releases tab.
 const COMMANDS: OpsAction[] = ["runner", "pull", "up"];
 
 // The list shows this number of the newest releases, and Load more shows this number more.
@@ -50,7 +50,7 @@ const pendingFollowUp = (state: OpsState, run: Run | null): OpsAction | null => 
 };
 
 // The four fixed ops actions (ADR 0017, ADR 0023), and the list of the releases, in two tabs. Releases: the Release
-// card and the releases. Commands: the cards of the other actions. Each button starts an ops run, which the
+// row and the releases. Commands: the rows of the other actions. Each button starts an ops run, which the
 // supervisor runs. The buttons are disabled when the supervisor has no current report, and while an op is active.
 export function OpsPage() {
   const id = useId();
@@ -80,8 +80,8 @@ export function OpsPage() {
   const releases = useLive(() => client.releases.list(), topicsOf("releases"));
   const now = useNow();
   const [sending, setSending] = useState(false);
-  // The error of the last start that failed, with its action and the createdAt of the op that the card of the action
-  // showed at the press (server time), or null when the card showed no op.
+  // The error of the last start that failed, with its action and the createdAt of the op that the row of the action
+  // showed at the press (server time), or null when the row showed no op.
   const [failure, setFailure] = useState<{ action: OpsAction; base: string | null; message: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
   // The number of releases that the list shows. It is here, not in Releases, so that it stays when the tab changes.
@@ -112,7 +112,7 @@ export function OpsPage() {
   const active = data ? Object.values(data.last).some((run) => run !== null && ACTIVE.includes(run.status)) : false;
   const disabled = !supervisorUp || active || sending;
   // A start can fail after the api made the op, for example when the response does not arrive. The error goes when a
-  // load shows an op of that action that the api made after the op that the card showed at the press. The check
+  // load shows an op of that action that the api made after the op that the row showed at the press. The check
   // compares two server times: the browser clock can run behind or ahead of the server clock.
   const later = failure && data?.last[failure.action];
   const newer = later && (failure.base === null || Date.parse(later.createdAt) > Date.parse(failure.base));
@@ -298,9 +298,9 @@ function Releases({
 }
 
 // A release with no data is one line: a done release with no PRs that has a PR list, and a failed release with no
-// PRs. A failed release with PRs keeps its card, so that its PRs show. A release with an error of the PR list or of
-// the publish keeps its card, so that the error shows. A done release with no SHA or no previous SHA keeps its card,
-// which says why it has no PR list.
+// PRs. A failed release with PRs keeps its full row, so that its PRs show. A release with an error of the PR list or
+// of the publish keeps its full row, so that the error shows. A done release with no SHA or no previous SHA keeps its
+// full row, which says why it has no PR list.
 const compact = (release: Release) =>
   release.prsError === null &&
   release.publishError === null &&
@@ -313,7 +313,7 @@ const compact = (release: Release) =>
 function ReleaseLine({ release }: { release: Release }) {
   const id = useId();
   return (
-    <article className="card release-line" aria-labelledby={`${id}-status ${id}-sha ${id}-date`}>
+    <article className="row" aria-labelledby={`${id}-status ${id}-sha ${id}-date`}>
       <p className="card-meta">
         <span id={`${id}-status`} className={`badge badge-${release.status}`}>
           {release.status}
@@ -346,8 +346,8 @@ function ReleaseLine({ release }: { release: Release }) {
 function ReleaseRow({ release }: { release: Release }) {
   const id = useId();
   return (
-    <article className="card" aria-labelledby={`${id}-title`}>
-      {/* The copy button is outside the title, so the name of the card does not hold its label or its status. */}
+    <article className="row" aria-labelledby={`${id}-title`}>
+      {/* The copy button is outside the title, so the name of the row does not hold its label or its status. */}
       <p className="card-meta">
         <span id={`${id}-title`} className="release-title">
           <span className={`badge badge-${release.status}`}>{release.status}</span>
@@ -449,7 +449,7 @@ type CardProps = {
   action: OpsAction;
   // The last op of the action, or null when the action has no op.
   run: Run | null;
-  // The follow-up that the card names, or null when it has none or an op of the follow-up started after the run.
+  // The follow-up that the row names, or null when it has none or an op of the follow-up started after the run.
   followUp: OpsAction | null;
   disabled: boolean;
   onStart: (action: OpsAction) => void;
@@ -458,7 +458,7 @@ type CardProps = {
 function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
   const id = useId();
   return (
-    <article className="card" aria-labelledby={`${id}-title`}>
+    <article className="row" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="card-title">
         {OPS_ACTIONS[action]}
       </h2>
@@ -470,7 +470,7 @@ function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
             <Time at={run.createdAt} />
             <WatchIconLink to={`/watches/${encodeURIComponent(run.watchId)}`} label="Open the watch" size={14} />
           </p>
-          {/* The supervisor gives a failed op the error as its summary too: the card shows that text once, as the error. */}
+          {/* The supervisor gives a failed op the error as its summary too: the row shows that text once, as the error. */}
           {run.summary && run.summary !== run.error && <p className="run-summary">{run.summary}</p>}
           {run.error && <p className={run.status === "interrupted" ? "run-reason" : "run-error"}>{run.error}</p>}
         </>

@@ -57,8 +57,8 @@ type Entry =
   | { kind: "question"; question: Question }
   | { kind: "suggestion"; suggestion: Suggestion };
 
-// facts: for the cards of the suggestions. Null when the watch has no suggestion, or no load gave facts for each
-// key of the cards. A failed load keeps the last facts when they have each key. factsFailed: the last load of the
+// facts: for the rows of the suggestions. Null when the watch has no suggestion, or no load gave facts for each
+// key of the rows. A failed load keeps the last facts when they have each key. factsFailed: the last load of the
 // facts failed. Only a watch with a suggestion loads them. watchLoad: the number of the load that gave the watch.
 type Chat = { watch: WatchWithRuns; entries: Entry[]; facts: PickFacts | null; factsFailed: boolean; watchLoad: number };
 
@@ -148,7 +148,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   const [tab, setTab] = useState<Tab>("messages");
   // True when the draft could not load and no earlier load gave a draft.
   const [draftFailed, setDraftFailed] = useState(false);
-  // The question that the user answered last. Its card gets the focus.
+  // The question that the user answered last. Its row gets the focus.
   const [focusId, setFocusId] = useState<string | null>(null);
   // The minimized or open state of each action box of the messages.
   const boxes = useChatBoxes();
@@ -162,8 +162,8 @@ function WatchChat({ watchId }: { watchId: string }) {
     setFocusId(q.id);
     reloadWatch();
   };
-  // A 409: the question has an answer from another place. The card shows it as answered. When the
-  // get fails, the card stays disabled until the next load.
+  // A 409: the question has an answer from another place. The row shows it as answered. When the
+  // get fails, the row stays disabled until the next load.
   const gone = (q: Question) => {
     client.questions.get(q.id).then(answered, () => {});
   };
@@ -296,7 +296,7 @@ function WatchChat({ watchId }: { watchId: string }) {
     const step = event.key === "ArrowRight" ? 1 : -1;
     selectTab(tabs[(at + step + tabs.length) % tabs.length]!.key);
   };
-  // A watch started from a card shows on each card of its issue at once, and a load that started before it is dropped.
+  // A watch started from a row shows on each row of its issue at once, and a load that started before it is dropped.
   const started = (watch: Watch) =>
     state.update((chat) => {
       if (!chat.facts || !watch.issue) return chat;
@@ -314,7 +314,7 @@ function WatchChat({ watchId }: { watchId: string }) {
     watchWrites.current += 1;
     state.update((chat) => ({ ...chat, watch: { ...chat.watch, ...watch } }));
   };
-  // The linked issue shows at once: the header, the Draft tab and the cards of the issue. The watch then
+  // The linked issue shows at once: the header, the Draft tab and the suggestion rows of the issue. The watch then
   // gives its runs with the issue. The form or the button of the link goes from the page, so the heading of
   // the issue gets the focus. The header shows before the focus moves, because the heading is new.
   const linkIssue = async (key: string) => {
@@ -354,7 +354,7 @@ function WatchChat({ watchId }: { watchId: string }) {
     state.update((chat) => ({ ...chat, entries: [{ kind: "message", message }, ...chat.entries] }));
     reloadWatch();
   };
-  // The PR of the watch shows in the header as an icon link, not on its run cards.
+  // The PR of the watch shows in the header as an icon link, not on its run rows.
   const prUrl = state.data?.watch.prUrl ?? null;
   // A watch can stay open after the merge of its PR. A done watch shows the done line instead.
   const prMerged = Boolean(state.data?.watch.prMergedAt && !state.data.watch.doneAt);
@@ -785,7 +785,7 @@ function RunList({ runs, rounds, onRound, onStopped }: RunListProps) {
         // The rounds are newest first.
         const round = rounds.find((x) => x.runId === r.id);
         return (
-          <li key={r.id}>
+          <li key={r.id} className="run-item">
             <RunCard
               run={r}
               onStopped={onStopped}
@@ -823,7 +823,7 @@ const isActive = (r: Run) =>
 
 // The runs that work on the issue of the watch. A handoff, a merge or an answer run works on the PR of the watch.
 // A branch with no open PR, or with an open PR that is not the PR of the watch, fails the run, and the run
-// card shows why.
+// row shows why.
 const ISSUE_RUNS = [
   // handoff: /handoff-pr on the PR (ADR 0009).
   { kind: "handoff", label: "Hand off", noun: "the handoff" },
@@ -1418,22 +1418,22 @@ function groupSubagents(entries: Entry[]): (Entry | SubagentGroup)[] {
 }
 
 // One note above the messages for all the lists, when the last load of the facts failed. Only a watch with a suggestion
-// loads them. With old facts, the cards may be out of date. Without facts, they show the key and the summary only.
+// loads them. With old facts, the rows may be out of date. Without facts, they show the key and the summary only.
 // A load that succeeds removes the note.
 function FactsNote({ chat }: { chat: Chat }) {
   if (!chat.factsFailed) return null;
   return chat.facts ? (
     <p className="state" role="status">
-      Could not load the issues. The cards may be out of date.
+      Could not load the issues. The suggestions may be out of date.
     </p>
   ) : (
     <p className="state state-error" role="alert">
-      Could not load the issues. The cards show the key and the summary only.
+      Could not load the issues. The suggestions show the key and the summary only.
     </p>
   );
 }
 
-// last: the facts of the page. A failed load of the facts keeps them only when they have each key of the cards. The
+// last: the facts of the page. A failed load of the facts keeps them only when they have each key of the rows. The
 // facts of a load have only the issues of its keys, so they do not tell about a key of a new list.
 async function loadChat(
   client: WebClient,
@@ -1461,7 +1461,7 @@ function kept(last: PickFacts | null, keys: string[]): PickFacts | null {
   return last && keys.every((key) => last.keys.has(key)) ? last : null;
 }
 
-// The keys of the cards of all the lists, each key once.
+// The keys of the rows of all the lists, each key once.
 function suggestedKeys(suggestions: Suggestion[]): string[] {
   return [...new Set(suggestions.flatMap((s) => s.items.map((item) => item.issue)))];
 }
@@ -1488,7 +1488,7 @@ function entryKey(e: Entry): string {
 // A withdrawn message went to no agent: Back to unfiled withdrew it.
 function UserMessage({ text, createdAt, withdrawn = false }: { text: string; createdAt: string; withdrawn?: boolean }) {
   return (
-    <article className={withdrawn ? "card message message-user message-withdrawn" : "card message message-user"} aria-label="Your message">
+    <article className={withdrawn ? "row message message-user message-withdrawn" : "row message message-user"} aria-label="Your message">
       <p className="card-meta">
         <span>You</span>
         <Time at={createdAt} />
@@ -1607,7 +1607,7 @@ function MessageBox({ watchId, done, unstarted, onSent }: MessageBoxProps) {
 // Collapsed at first. The key of its list item keeps the element, so a load keeps it open or closed.
 function SubagentMessages({ group: { subagent, messages }, box }: { group: SubagentGroup; box: (key: string) => Box }) {
   return (
-    <details className="card subagent">
+    <details className="row subagent">
       <summary>
         {subagent.label} · {plural(messages.length, "message", "messages")}
       </summary>
@@ -1631,7 +1631,7 @@ function AgentMessage({ message, box }: { message: Message; box: Box }) {
   const label = message.subagent?.label ?? "Agent";
   const line = firstLine(message.text);
   return (
-    <article className="card message" aria-label={message.subagent ? "Subagent message" : "Agent message"}>
+    <article className="row message" aria-label={message.subagent ? "Subagent message" : "Agent message"}>
       <div className="box-head">
         {open ? (
           <p className="card-meta">
@@ -1665,7 +1665,7 @@ function firstLine(text: string): string {
 }
 
 // An answered question starts minimized to one line. A question that the user answers on this page opens, so the
-// focus lands on the full card. A load can show the answer before the answer of the user returns, so the box opens
+// focus lands on the full row. A load can show the answer before the answer of the user returns, so the box opens
 // also when the focus comes after the start.
 function AnsweredQuestion({ question, focus, box }: { question: Question; focus: boolean; box: Box }) {
   const { answer } = question;
@@ -1682,12 +1682,12 @@ function AnsweredQuestion({ question, focus, box }: { question: Question; focus:
   const bodyId = useId();
   const { open, toggle } = useBoxOpen(box, focus, { opensLater: true });
   const titleId = `${bodyId}-q`;
-  // The form goes away with the answer. The focus goes to the answered card, not to the body.
+  // The form goes away with the answer. The focus goes to the answered row, not to the body.
   useEffect(() => {
     if (focus) ref.current?.focus();
   }, [focus]);
   return (
-    <article ref={ref} className="card" aria-label={question.question} tabIndex={-1}>
+    <article ref={ref} className="row" aria-label={question.question} tabIndex={-1}>
       <div className="box-head">
         {open ? (
           <p className="card-meta">

@@ -25,7 +25,7 @@ export function DashboardPage() {
       <NewCount list={questions.data} one="question" many="questions" />
       <NewCount list={extractions.data} one="extraction" many="extractions" status="unfiled" />
       <NewCount list={asks.data} one="ask" many="asks" />
-      <ul className="stack dashboard">
+      <ul className="stack stack-loose dashboard">
         <li>
           <Link to="/inbox/routing">Routing</Link>
           <OpenCount state={sightings} />

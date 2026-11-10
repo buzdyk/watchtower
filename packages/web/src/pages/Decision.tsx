@@ -21,7 +21,7 @@ export function Decision({ question, headingLevel = 2, onUpdated, links }: Props
   // reason show it apart.
   const auto = answer?.answeredBy === "agent";
   return (
-    <article className="card" aria-label={question.question}>
+    <article className="row" aria-label={question.question}>
       <p className="card-meta">
         {/* The issue page is the one page with decisions, and its heading shows the title. */}
         <QuestionLink question={question} />
@@ -119,7 +119,7 @@ function AdrLink({ question, onUpdated }: { question: Question; onUpdated: (upda
     </span>
   );
 
-  // noValidate: the API checks the URL, and the card shows its error.
+  // noValidate: the API checks the URL, and the row shows its error.
   const form = (
     <form className="adr-form" onSubmit={submit} noValidate>
       <div className="field">

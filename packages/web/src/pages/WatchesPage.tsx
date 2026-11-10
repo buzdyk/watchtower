@@ -325,7 +325,7 @@ function StackUpCard({ run }: { run: Run }) {
   const at = stack.reportedAt;
   const running = (stack.services ?? []).filter((s) => s.state === "running").map((s) => s.name);
   return (
-    <p className="card card-meta stack-up">
+    <p className="row card-meta stack-up">
       <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>{run.issue ?? "No issue"}</Link>
       <span>{run.kind ?? "from status"}</span>
       {stackIsOld(stack, now) ? (
@@ -397,11 +397,11 @@ function titleOf(watch: TitleFacts): string {
 // The title tells apart two chats without an issue.
 const cardName = (watch: TitleFacts) => `${watch.issue ?? "No issue"}: ${titleOf(watch)}`;
 
-// The title line of a watch row. It links to the watch.
-function TitleLine({ watch }: { watch: TitleFacts }) {
+// The title of a watch row, on its header line after the issue key. It links to the watch.
+function RowTitle({ watch }: { watch: TitleFacts }) {
   const name = watch.issue ?? "No issue";
   return (
-    <h2 className="card-title">
+    <h2 className="row-title">
       <Link to={`/watches/${encodeURIComponent(watch.id)}`}>
         <span className="visually-hidden">{name}:</span> {titleOf(watch)}
       </Link>
@@ -425,13 +425,15 @@ function RunCount({ watch, run }: { watch: InProgressWatch; run: Run }) {
   );
 }
 
-// One header line and one title line: what the watch is, how its runs go, and what it waits for from the user.
+// One header line: what the watch is, how its runs go, and what it waits for from the user.
 function InProgressCard({ watch }: { watch: InProgressWatch }) {
   const run = watch.latestRun;
+  const facts = inProgressFacts(watch);
   return (
-    <article className="card" aria-label={cardName(inProgressFacts(watch))}>
-      <p className="card-meta">
+    <article className="row" aria-label={cardName(facts)}>
+      <div className="card-meta">
         <IssueLink issue={watch.issue} />
+        <RowTitle watch={facts} />
         {watch.issueStatus && (
           <span>
             <span className="visually-hidden">Linear status </span>
@@ -455,8 +457,7 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
           </span>
         )}
         {watch.messageWaits && <span className="badge">message waits for the agent</span>}
-      </p>
-      <TitleLine watch={inProgressFacts(watch)} />
+      </div>
       {run?.status === "failed" && run.error && <p className="run-error">{run.error}</p>}
       {run && <HeldBy run={run} />}
       {run && <WaitsForCheck run={run} />}
@@ -471,38 +472,32 @@ function DoneWatchCard({ watch }: { watch: DoneWatch }) {
   const facts = doneFacts(watch);
   const kind = kindOf(facts);
   if (kind === "ops" || kind === "check") return <DoneLine watch={watch} facts={facts} kind={kind} />;
-  const done = watch.doneAt && <DoneAt at={watch.doneAt} />;
   return (
-    <article className="card" aria-label={cardName(facts)}>
-      <p className="card-meta">
+    <article className="row" aria-label={cardName(facts)}>
+      <div className="card-meta">
         <IssueLink issue={watch.issue} />
-        {kind === "issue" ? (
-          <>
-            {watch.issueStatus && (
-              <span className="badge">
-                <span className="visually-hidden">Linear status </span>
-                {watch.issueStatus}
-              </span>
-            )}
-            {done}
-            {/* A reopen and a later Mark done give a new doneAt, so the merge did not close the watch. */}
-            {watch.doneAt && watch.mergeDoneAt === watch.doneAt ? (
-              <span className="badge badge-merged">Closed on merge</span>
-            ) : (
-              <span className="badge badge-watch-done">Marked done</span>
-            )}
-          </>
-        ) : (
-          <>
-            <span className="badge">{DONE_BADGES.chat}</span>
-            {done}
-          </>
+        <RowTitle watch={facts} />
+        {kind === "issue" && watch.issueStatus && (
+          <span className="badge">
+            <span className="visually-hidden">Linear status </span>
+            {watch.issueStatus}
+          </span>
         )}
-        {watch.doneAt && <span>Took {formatDuration(watch.createdAt, watch.doneAt)}</span>}
         <span>{kind === "issue" ? plural(watch.runCount, "run", "runs") : plural(watch.messageCount, "message", "messages")}</span>
+        {watch.doneAt && <DoneAt at={watch.doneAt} />}
+        {watch.doneAt && <span>Took {formatDuration(watch.createdAt, watch.doneAt)}</span>}
         {watch.prUrl && <PrLink url={watch.prUrl} />}
-      </p>
-      <TitleLine watch={facts} />
+        {kind === "issue" ? (
+          // A reopen and a later Mark done give a new doneAt, so the merge did not close the watch.
+          watch.doneAt && watch.mergeDoneAt === watch.doneAt ? (
+            <span className="badge badge-merged">Closed on merge</span>
+          ) : (
+            <span className="badge badge-watch-done">Marked done</span>
+          )
+        ) : (
+          <span className="badge">{DONE_BADGES.chat}</span>
+        )}
+      </div>
     </article>
   );
 }
@@ -512,7 +507,7 @@ function DoneWatchCard({ watch }: { watch: DoneWatch }) {
 function DoneLine({ watch, facts, kind }: { watch: DoneWatch; facts: TitleFacts; kind: "ops" | "check" }) {
   const title = titleOf(facts);
   return (
-    <article className="card card-line" aria-label={watch.doneAt ? `${title}, done ${formatDate(watch.doneAt)}` : title}>
+    <article className="row card-line" aria-label={watch.doneAt ? `${title}, done ${formatDate(watch.doneAt)}` : title}>
       <p className="card-meta">
         <span className="badge">{DONE_BADGES[kind]}</span>
         <Link className="card-line-title" to={`/watches/${encodeURIComponent(watch.id)}`}>
@@ -540,7 +535,7 @@ function DoneAt({ at }: { at: string }) {
 
 function IssueCard({ issue }: { issue: DoneIssue }) {
   return (
-    <article className="card" aria-label={issue.key}>
+    <article className="row" aria-label={issue.key}>
       <p className="card-meta">
         <IssueLink issue={issue.key} />
         <span className="badge">

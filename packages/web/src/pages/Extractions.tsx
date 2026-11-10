@@ -42,7 +42,7 @@ export const unfiledCount = (list: Extraction[]) => list.filter((e) => e.status 
 export const fixesHere = (latest: Pick<Run, "kind" | "worktree" | "stoppedAt"> | undefined) =>
   Boolean(latest?.worktree) && latest?.kind !== "answer" && !latest?.stoppedAt;
 
-// An extraction with the facts of its watch that the card needs.
+// An extraction with the facts of its watch that the row needs.
 type WatchedExtraction = { extraction: Extraction; fixable: boolean; open: boolean };
 
 type Tab = "open" | "processed";
@@ -58,7 +58,7 @@ export function ExtractionsPage() {
   const id = useId();
   // The shared list of the unfiled extractions, for the new count. It does not change with the tab or the page.
   const unfiled = useUnfiledExtractions();
-  // The drafts of the open forms, by extraction ID. They stay above the key of the cursor, so a card that
+  // The drafts of the open forms, by extraction ID. They stay above the key of the cursor, so a row that
   // mounts again after a change of tab or page opens its form with its draft. They go when the page closes.
   const [drafts, setDrafts] = useState<Drafts>(() => new Map());
   const setDraft = useCallback((extraction: string, draft: FileDraft | null) => {
@@ -150,7 +150,7 @@ type PageProps = {
 // The empty text of a page after page 1. The rows of the page went to another tab, and page 1 can have rows.
 const EMPTY_LATER_PAGE = "No more extractions on this page.";
 
-// One page of a tab. Each card links to its watch. The runs give the latest run of each watch, for "Fix here".
+// One page of a tab. Each row links to its watch. The runs give the latest run of each watch, for "Fix here".
 // A live load reads the page again at its cursor, so page 1 shows a new row at once.
 function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNewer }: PageProps) {
   const client = useClient();
@@ -166,15 +166,15 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
     // The runs are newest first, so the first run of a watch is its latest run.
     const latest = new Map<string, boolean>();
     for (const r of runs) if (!latest.has(r.watchId)) latest.set(r.watchId, fixesHere(r));
-    // load: a new object for each load. A change of one card keeps it.
+    // load: a new object for each load. A change of one row keeps it.
     return { list: toWatched(page.items, done, latest, merged), next: page.next, load: {} };
   }, topicsOf("allExtractions", "watches", "runs"));
-  // The cards with an open form, each with its last known row. A load can push such a card off the page, for
-  // example when a new row comes on page 1. The page then keeps the card at the end of the list until the
-  // form closes, so the form keeps its text. The key of the card does not change, so React keeps its state.
+  // The rows with an open form, each with its last known extraction. A load can push such a row off the page,
+  // for example when a new extraction comes on page 1. The page then keeps the row at the end of the list until
+  // the form closes, so the form keeps its text. The key of the row does not change, so React keeps its state.
   const held = useRef(new Map<string, WatchedExtraction>());
-  // The held cards that another tab filed, dropped or fixed. The form of such a card closes, and the card stays
-  // until the next load, with the announcement of its new state. Each row has the load that it stays in.
+  // The held rows that another tab filed, dropped or fixed. The form of such a row closes, and the row stays
+  // until the next load, with the announcement of its new state. Each entry has the load that it stays in.
   const changedElsewhere = useRef(new Set<string>());
   const released = useRef(new Map<string, { row: WatchedExtraction; load: object | undefined }>());
   const loaded = state.data?.list;
@@ -189,7 +189,7 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
   shownList.current = list ?? [];
   const loadRef = useRef(load);
   loadRef.current = load;
-  // The number of changes of the held cards. A change renders the page: a held card that left the page goes at
+  // The number of changes of the held rows. A change renders the page: a held row that left the page goes at
   // once, and the focus effect runs.
   const [heldChanges, setHeldChanges] = useState(0);
   const onEdit = useCallback((extraction: string, open: boolean) => {
@@ -204,9 +204,9 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
     if (changedElsewhere.current.delete(extraction)) released.current.set(extraction, { row: was, load: loadRef.current });
     setHeldChanges((n) => n + 1);
   }, []);
-  // The shared unfiled list covers all the pages. A held card that is unfiled here, and filing or not in that
-  // list, changed in another tab. The page gives the card its new row, so the card closes its form. When the
-  // read of the row fails, the page stops holding the card.
+  // The shared unfiled list covers all the pages. A held row that is unfiled here, and filing or not in that
+  // list, changed in another tab. The page gives the row its new extraction, so the row closes its form. When
+  // the read of the extraction fails, the page stops holding the row.
   useEffect(() => {
     const unfiled = shared.data;
     if (!unfiled) return;
@@ -240,8 +240,8 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
     shared.update((list) => withChange(list, extraction));
   };
   const next = state.data?.next ?? null;
-  // The focused element and the ID of its card. When a render removes it, the focus goes to the heading of the
-  // next card, else of the card before it, else to the page title. A blur with no new target comes from a
+  // The focused element and the ID of its row. When a render removes it, the focus goes to the heading of the
+  // next row, else of the row before it, else to the page title. A blur with no new target comes from a
   // removed element or from a click on empty space. Only after the click is the element still in the page,
   // so only then the page forgets it.
   const focused = useRef<{ element: Element; card: string | null } | null>(null);
@@ -260,7 +260,7 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
     });
   };
   const container = useRef<HTMLDivElement>(null);
-  // The IDs of the shown cards after the last run of the effect, in their order.
+  // The IDs of the shown rows after the last run of the effect, in their order.
   const shownIds = useRef<string[]>([]);
   useLayoutEffect(() => {
     const before = shownIds.current;
@@ -326,7 +326,7 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
 
 // done: true for a done watch. latest: true when Fix here can go to the latest run of the watch (fixesHere).
 // merged: the watches whose PR merged, with no Fix here (ADR 0016). The list keeps the order of the api, also on a
-// change: a filed card stays where it is until the next load.
+// change: a filed row stays where it is until the next load.
 export function toWatched(
   extractions: Extraction[],
   done: Map<string, boolean>,
@@ -374,19 +374,19 @@ type CardProps = {
   onChange: (extraction: Extraction) => void;
   // Icon links at the end of the header line, for example to the watch of the extraction.
   links?: ReactNode;
-  // Called with true when a form of the card opens, and with false when it closes.
+  // Called with true when a form of the row opens, and with false when it closes.
   onEdit?: (extraction: string, open: boolean) => void;
-  // The draft of the open form, and its setter. With no setter, the card keeps its form only while it mounts.
+  // The draft of the open form, and its setter. With no setter, the row keeps its form only while it mounts.
   draft?: FileDraft;
   onDraft?: (extraction: string, draft: FileDraft | null) => void;
 };
 
 // The button that opens the file form, and so the start after the filing.
 type FileAction = "file" | FileThen;
-// The open form of a card: its action and the fields as the user edited them.
+// The open form of a row: its action and the fields as the user edited them.
 type DraftFields = { action: FileAction; title: string; body: string; team: Team };
-// openedOn: the status of the card when the form opened. sending: the send of the form while the api has not
-// answered. error: the error of the last send. A card that mounts again during the send shows the send, and its
+// openedOn: the status of the row when the form opened. sending: the send of the form while the api has not
+// answered. error: the error of the last send. A row that mounts again during the send shows the send, and its
 // result.
 type FileDraft = DraftFields & { openedOn: string; sending: Promise<Extraction> | null; error: string | null };
 type Drafts = Map<string, FileDraft>;
@@ -443,7 +443,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
   // File on a dropped extraction undoes the drop. The api files only in a watch that is not done.
   const refileable = e.status === "dropped" && open;
   const canFile = fileable || refileable;
-  // The action whose form is open. Null when no form is open. A card that mounts with a draft opens its form
+  // The action whose form is open. Null when no form is open. A row that mounts with a draft opens its form
   // when it can still file and its status is the one that the form opened on. Else no form opens, the draft
   // goes away, and the focus stays where it is, as for a form of a draft.
   const [editing, setEditing] = useState<FileAction | null>(() =>
@@ -463,7 +463,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
   const card = useRef<HTMLElement>(null);
   // After Cancel, the form goes away. The button that opened it gets the focus again.
   const focusFile = useRef<FileAction | null>(null);
-  // The status of the card when the form opened: unfiled, or dropped for File that undoes the drop.
+  // The status of the row when the form opened: unfiled, or dropped for File that undoes the drop.
   const openedOn = useRef<string | null>(editing && draft ? draft.openedOn : null);
 
   const mounted = useRef(false);
@@ -474,7 +474,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
     };
   }, []);
   // The api can answer, or a load can come, when the user is on another control, for example after a change of
-  // tab or page, or in the form of another card. Only a focus in the card, or on no control, goes to the heading.
+  // tab or page, or in the form of another row. Only a focus in the row, or on no control, goes to the heading.
   const focusHeading = () => {
     const active = document.activeElement;
     if (active === null || active === document.body || card.current?.contains(active)) heading.current?.focus();
@@ -497,7 +497,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
     }
   };
   // The send of a form with a draft. The draft keeps the send until the api answers: a success removes the
-  // draft, a failure keeps it with the error. This runs also when a change of tab or page unmounted the card.
+  // draft, a failure keeps it with the error. This runs also when a change of tab or page unmounted the row.
   const sendDraft = (request: Promise<Extraction>, was: FileDraft, set: NonNullable<CardProps["onDraft"]>) => {
     setError(null);
     set(e.id, { ...was, sending: request, error: null });
@@ -506,7 +506,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
       (err) => set(e.id, { ...was, sending: null, error: errorText(err) }),
     );
   };
-  // The card that started the send, or a card that mounted during it, shows the result while it mounts.
+  // The row that started the send, or a row that mounted during it, shows the result while it mounts.
   const pending = draft?.sending ?? null;
   const watched = useRef<Promise<Extraction> | null>(null);
   useEffect(() => {
@@ -518,11 +518,11 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
     );
   }, [pending]);
 
-  // A decided card shows the time of the decision, the order of the Processed tab. Another card shows the
+  // A decided row shows the time of the decision, the order of the Processed tab. Another row shows the
   // time of its creation.
   const at = e.decidedAt ?? e.createdAt;
   // The action that the Jev hint names is the primary one. Without an answer, File is. Fix here is an answer
-  // only when the card has it.
+  // only when the row has it.
   const answer = e.hint?.answer === "fix" && !fixable ? null : (e.hint?.answer ?? null);
   const primary: ExtractionAction = answer ?? "file";
   const kind = (action: ExtractionAction) => (action === primary ? "primary" : "secondary");
@@ -532,14 +532,14 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
     setFromDraft(false);
     onDraft?.(e.id, { action, title: e.title, body: e.body, team: e.team, openedOn: status, sending: null, error: null });
   };
-  // A card with no open form has no draft: after Cancel, the close below, or a mount where it cannot file or has
+  // A row with no open form has no draft: after Cancel, the close below, or a mount where it cannot file or has
   // a new status. The draft of a send stays until the api answers.
   useEffect(() => {
     if (draft && !draft.sending && !editing) onDraft?.(e.id, null);
   }, [draft, editing, e.id, onDraft]);
   // A load can show that Jev, the merge filing or another tab changed the status of the extraction, or that the
   // watch is done. Then the form closes, and the status element announces the new state. The heading gets the
-  // focus only from the card or from no control. While this tab sends, the effect waits: sent closes the form
+  // focus only from the row or from no control. While this tab sends, the effect waits: sent closes the form
   // when the api answers.
   const decidedBy = e.decidedBy;
   useEffect(() => {
@@ -567,7 +567,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
     wasFiling.current = e.filing;
   }, [e.filing, e.error, fileable]);
   return (
-    <article ref={card} className="card" aria-labelledby={`${id}-title`}>
+    <article ref={card} className="row" aria-labelledby={`${id}-title`}>
       <p className="card-meta">
         <span className={`badge badge-${status}`}>{status}</span>
         <span>{e.team}</span>

@@ -52,7 +52,7 @@
   --text-xl: 1.25rem; /* 20 px: page titles */
   --leading-row: 1.4;
   --leading-prose: 1.5;
-  --radius: 10px;
+  --radius: 6px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -60,9 +60,8 @@
   --space-5: 24px;
   --space-6: 32px;
   --sidebar: 220px;
-  /* Shadows and the backdrop of a popup. Black with alpha (Radix black A), so that they follow no tint. In dark,
-     a card has no shadow, and a popup needs a darker shadow to show on a dark page. */
-  --shadow: 0 1px 2px rgb(0 0 0 / 6%);
+  /* The shadow and the backdrop of a popup. Black with alpha (Radix black A), so that they follow no tint. In dark,
+     a popup needs a darker shadow to show on a dark page. */
   --shadow-popup: 0 8px 24px rgb(0 0 0 / 16%);
   --backdrop: rgb(0 0 0 / 40%);
 
@@ -106,7 +105,6 @@
     --neutral-fg: #b7bdc8;
     --neutral-muted: #656c7633;
     --neutral-emphasis: #656c76;
-    --shadow: none;
     --shadow-popup: 0 8px 24px rgb(0 0 0 / 60%);
     --backdrop: rgb(0 0 0 / 60%);
   }
@@ -152,13 +150,18 @@ table,
   font-variant-numeric: tabular-nums;
 }
 
-/* Prose: the spec, the chat and the findings. */
+/* Prose: the spec, the chat, the findings, the descriptions, and the summary, error and reason of a run. A line holds
+   at most about 75 characters. */
 .message-markdown,
 .message-text,
 .spec,
 .sighting-description,
 .context,
-.summary {
+.summary,
+.run-summary,
+.run-error,
+.run-reason {
+  max-width: 75ch;
   line-height: var(--leading-prose);
 }
 
@@ -217,10 +220,9 @@ a {
   letter-spacing: 0.01em;
 }
 
+/* The lists use the full width of the content area. Prose has its own maximum width. */
 .content {
-  max-width: 820px;
   padding: var(--space-5) var(--space-4);
-  margin: 0 auto;
 }
 
 .topbar {
@@ -630,19 +632,6 @@ a {
   margin-top: var(--space-5);
 }
 
-/* A release with nothing to show but its status is one line, with less padding than a card. */
-.release-line {
-  padding: var(--space-2) var(--space-4);
-}
-
-.release-line .card-meta {
-  margin: 0;
-}
-
-.release-line .run-error {
-  margin: 0;
-}
-
 .ops-more {
   margin: var(--space-4) 0 0;
 }
@@ -673,12 +662,22 @@ a {
   border-color: transparent;
 }
 
+/* A list of rows: a rule under each row, and no gap between the rows. */
 .stack {
   display: grid;
-  gap: var(--space-4);
   padding: 0;
   margin: 0;
   list-style: none;
+}
+
+/* A card in a list of rows, for example the suggestions of the chat, has space above and below it. */
+.stack > li > .card {
+  margin-block: var(--space-2);
+}
+
+/* A stack of items that are not rows: sections, or lines of text. */
+.stack-loose {
+  gap: var(--space-4);
 }
 
 /* An item of a grid is as wide as its content by default. A wide code block then makes the page wider
@@ -687,17 +686,37 @@ a {
   min-width: 0;
 }
 
-/* A row of a watches page: a checkbox in a narrow column, then the card. The box is faint until the
-   row has the pointer or the focus, or the page has a selection. */
+/* A row of a watches page: a checkbox in a narrow column, then the row of the watch. The item has the padding, the
+   rule and the backgrounds of a row, so that they cover the checkbox. The box is faint until the row has the pointer
+   or the focus, or the page has a selection. */
 .selectable {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: var(--space-2);
   align-items: start;
+  padding-left: var(--space-3);
+  border-bottom: 1px solid var(--gray-6);
 }
 
+.selectable:hover {
+  background: var(--gray-4);
+}
+
+.selectable:is(:focus-within, :has(.select-box:checked)) {
+  background: var(--gray-5);
+}
+
+.selectable > .row,
+.selectable > .row:is(:hover, :focus-within) {
+  padding-left: 0;
+  background: none;
+  border-bottom: 0;
+}
+
+/* On the first line of the row: the padding of the row, and half of the space that the line has more than the box.
+   The header line of a watch row has the title in --text-md. */
 .select-box {
-  margin: var(--space-4) 0 0;
+  margin: calc(var(--space-2) + (var(--text-md) * var(--leading-row) - 13px) / 2) 0 0;
   cursor: pointer;
   accent-color: var(--accent-fg);
   opacity: 0.3;
@@ -746,13 +765,55 @@ a {
   margin: 0;
 }
 
+/* A box for a form, a notice or a group. An item of a list is a .row. */
 .card {
   padding: var(--space-4) var(--space-5);
   overflow-wrap: anywhere;
   background: var(--gray-2);
   border: 1px solid var(--gray-6);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
+}
+
+/* An item of a list: dense, with a rule under it. The hover and the focus show the row with a background. A row
+   with the focus keeps the focus ring. */
+.row {
+  padding: var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--gray-6);
+}
+
+.row:hover {
+  background: var(--gray-4);
+}
+
+.row:focus-within,
+li:focus > .row {
+  background: var(--gray-5);
+}
+
+/* The parts of a row have 8 px between them and no space at the edges of the row. Each selector has the weight of
+   two classes, so that it wins over the margins of a part, for example .card-meta and .summary. */
+.row > :nth-child(n) {
+  margin-top: var(--space-2);
+  margin-bottom: 0;
+}
+
+.row > :first-child {
+  margin-top: 0;
+}
+
+/* A row in a row, in the suggestions card or in the replies of a run, for example a message of a subagent. Its text
+   starts at the left edge of the header line of the container, and the edge of the container ends the list. */
+.row .row,
+.suggestions .row,
+.replies .row {
+  padding-inline: 0;
+}
+
+.row .stack > li:last-child > .row,
+.suggestions .stack > li:last-child > .row,
+.replies .stack > li:last-child > .row {
+  border-bottom: 0;
 }
 
 .card-meta {
@@ -779,6 +840,16 @@ a {
   font-size: var(--text-lg);
   font-weight: 600;
   line-height: var(--leading-row);
+}
+
+/* The title of a watch row, on its header line after the issue key. A long title wraps on a narrow screen. */
+.row-title {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: var(--leading-row);
+  color: var(--gray-12);
 }
 
 /* The events of the feed. A long title or detail wraps, and the detail shows at most three lines. */
@@ -837,7 +908,7 @@ a {
   text-decoration: underline;
 }
 
-/* A long title wraps, so a card at phone width does not scroll to the side. */
+/* A long title wraps, so a row at phone width does not scroll to the side. */
 .issue-title {
   min-width: 0;
   color: var(--gray-12);
@@ -888,11 +959,9 @@ a {
   align-items: center;
 }
 
-/* A dashed border, so the card does not read as a message. */
+/* Gray text, so the status does not read as a message. */
 .message-working {
   margin-bottom: var(--space-4);
-  border-style: dashed;
-  box-shadow: none;
 }
 
 .message-working .message-text {
@@ -1223,13 +1292,11 @@ button.primary:disabled {
   gap: var(--space-2);
 }
 
+/* The row gives the space under the head line. */
 .box-head .card-meta {
   flex: 1;
   min-width: 0;
-}
-
-.box-head:has(+ [hidden]) .card-meta {
-  margin-bottom: 0;
+  margin: 0;
 }
 
 .box-line {
@@ -1319,7 +1386,7 @@ button.copy-button:focus-visible {
   margin: calc(-1 * var(--space-1)) 0;
 }
 
-/* A long branch name breaks, so it does not widen the card. */
+/* A long branch name breaks, so it does not widen the row. */
 .copy-value code {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -1543,17 +1610,18 @@ button.link-button:disabled {
   white-space: pre-wrap;
 }
 
+/* A mark on the left edge tells a message of the user apart from a message of an agent. */
 .message-user {
-  border-color: var(--accent-fg);
+  border-left: 2px solid var(--accent-fg);
 }
 
 /* A withdrawn message: no agent gets it. */
 .message-withdrawn {
   color: var(--gray-11);
-  border-color: var(--gray-6);
+  border-left-color: var(--gray-6);
 }
 
-/* An agent message is Markdown. Its blocks have a gap between them and none at the edges of the card. */
+/* An agent message is Markdown. Its blocks have a gap between them and none at the edges of the row. */
 .message-markdown :is(p, ul, ol, pre, blockquote, .markdown-table) {
   margin: 0 0 var(--space-3);
 }
@@ -1584,7 +1652,7 @@ button.link-button:disabled {
   border-radius: 4px;
 }
 
-/* The first and the last block of a message have no gap at the edge of the card. These rules come
+/* The first and the last block of a message have no gap at the edge of the row. These rules come
    after the rule for the gap, which has the same specificity. The footnotes are in a section, so the
    last block of the last block also has no gap. The last block of a quote has no gap at its border. */
 .message-markdown > :first-child {
@@ -1655,10 +1723,6 @@ button.link-button:disabled {
 
 .subagent-messages {
   margin-top: var(--space-4);
-}
-
-.subagent-messages .card {
-  box-shadow: none;
 }
 
 /* The current watch and Start dev run on one line. An error goes on a line of its own. */
@@ -1893,7 +1957,7 @@ button.badge-blocked:hover {
   font-size: var(--text-sm);
 }
 
-/* The description reads as part of the card: no box, tight margins. */
+/* The description reads as part of the row: no box, tight margins. */
 .sighting-description {
   margin: var(--space-1) 0 0;
   font-size: var(--text-md);
@@ -2035,15 +2099,7 @@ button.secondary:disabled {
   background: var(--danger-muted);
 }
 
-/* Suggested issues: the cards of one list sit inside the card of the list. */
-
-.suggestions .stack {
-  gap: var(--space-3);
-}
-
-.suggestion {
-  box-shadow: none;
-}
+/* Suggested issues: the rows of one list sit inside the card of the list. */
 
 .suggestion .actions {
   margin: var(--space-2) 0 0;
@@ -2418,12 +2474,27 @@ button.secondary:disabled {
   }
 }
 
-/* Replies of an answer run, under its run card */
+/* Replies of an answer run, under its run row */
 
 .replies {
   margin-top: var(--space-3);
   padding-left: var(--space-4);
   border-left: 2px solid var(--gray-6);
+}
+
+/* A run and its reply round are one item of the runs list, with one rule under the two. The replies start at the
+   left edge of the text of the run. */
+.run-item {
+  border-bottom: 1px solid var(--gray-6);
+}
+
+.run-item > .row {
+  border-bottom: 0;
+}
+
+.run-item > .replies {
+  margin-inline: var(--space-3);
+  margin-bottom: var(--space-2);
 }
 
 .replies-title {
@@ -2443,7 +2514,7 @@ button.secondary:disabled {
   margin: calc(-1 * var(--space-1)) 0;
 }
 
-/* The title of a release card: the items of its line, with the copy button after them. */
+/* The title of a release row: the items of its line, with the copy button after them. */
 .release-title {
   display: inline-flex;
   flex-wrap: wrap;

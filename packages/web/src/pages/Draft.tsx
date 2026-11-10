@@ -40,7 +40,7 @@ export function DraftPanel({ view, onChange }: { view: DraftView; onChange?: (dr
   const parent = draft.docs.find((d) => d.ref === draft.root);
   const children = draft.docs.filter((d) => d.ref !== draft.root);
   return (
-    <div className="stack">
+    <div className="stack stack-loose">
       <p className="card-meta">
         {draft.completedAt ? (
           <>
@@ -74,7 +74,7 @@ export function DraftPanel({ view, onChange }: { view: DraftView; onChange?: (dr
         {questions.length === 0 ? (
           <p className="state">No open questions.</p>
         ) : (
-          <ul className="stack">
+          <ul className="stack stack-loose">
             {questions.map((q) => (
               <li key={q.id}>{q.question}</li>
             ))}
@@ -222,7 +222,7 @@ function Publish({
 function DocCard({ doc }: { doc: DraftDoc }) {
   const id = useId();
   return (
-    <article className="card" aria-labelledby={`${id}-title`}>
+    <article className="row" aria-labelledby={`${id}-title`}>
       <p className="card-meta">
         <span className={`badge badge-${doc.action}`}>{doc.action}</span>
         <span>{doc.ref}</span>

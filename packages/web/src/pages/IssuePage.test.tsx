@@ -130,6 +130,15 @@ describe("issue page header", () => {
     expect(within(header(v)).getByRole("button", { name: "Start dev run" })).toBeInTheDocument();
   });
 
+  // The Watches tab shows each watch in a row, but the action line of the header shows the open watch as text.
+  it("shows the open watch in the action line as text in its paragraph, with no row and no block in the paragraph", async () => {
+    const v = view(fakeClient({ watches: async () => [watch({ id: "w2", issue: "WT-86" })] }), "/issues/WT-86");
+    const link = await within(header(v)).findByRole("link", { name: /^Watch started / });
+    expect(link.parentElement).toHaveClass("card-meta");
+    expect(header(v).querySelector(".issue-actions .row")).toBeNull();
+    expect(header(v).querySelectorAll("p p, p div")).toHaveLength(0);
+  });
+
   it("has Start dev run and no watch link when the issue has no open watch", async () => {
     const client = fakeClient({
       watches: async () => [watch({ id: "w2", issue: "WT-86", doneAt: "2026-10-22T10:00:00.000Z" })],
@@ -228,6 +237,20 @@ describe("issue page tabs", () => {
     expect(link).toHaveAccessibleDescription(/^Latest ?run done done$/);
     expect(within(rows[0]!).getByRole("link")).toHaveAccessibleDescription(/^Latest ?run running$/);
     expect(within(rows[1]!).getByRole("link")).not.toHaveAccessibleDescription();
+  });
+
+  // The list has no gap and no rule of its own: each watch is a row, with its padding and the rule under it.
+  it("shows each watch as a row", async () => {
+    const v = view(
+      fakeClient({
+        runs: async () => [],
+        watches: async () => [watch({ id: "w2", issue: "WT-86" }), watch({ id: "w1", issue: "WT-86" })],
+      }),
+      "/issues/WT-86",
+    );
+    const rows = within(await v.findByRole("tabpanel", { name: "Watches" })).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row.firstElementChild).toHaveClass("row");
   });
 
   it("shows the open questions as links to the watch, with no answer form", async () => {

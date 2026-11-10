@@ -132,7 +132,13 @@ export function IssuePage({ issue }: { issue: string }) {
             ))}
           </div>
           <Panel id={id} tab="watches" selected={tab} items={openFirst(data.watches)} empty="No watches on this issue.">
-            {(w) => <WatchItem watch={w} run={latestRun(data.runs, w)} />}
+            {(w) => (
+              <div className="row">
+                <p>
+                  <WatchItem watch={w} run={latestRun(data.runs, w)} />
+                </p>
+              </div>
+            )}
           </Panel>
           <Panel id={id} tab="questions" selected={tab} items={data.open} empty="No open questions on this issue.">
             {(q) => <OpenQuestion question={q} watchId={watchOf(data, q)} />}
@@ -183,7 +189,7 @@ function WatchLink({ watchId, children }: { watchId: string; children: ReactNode
 // The user answers the question on the page of its watch. The page shows no answer form.
 function OpenQuestion({ question, watchId }: { question: Question; watchId: string }) {
   return (
-    <article className="card" aria-label={question.question}>
+    <article className="row" aria-label={question.question}>
       <h2 className="card-title">{question.question}</h2>
       <p className="run-links">
         <WatchLink watchId={watchId}>Answer in the watch</WatchLink>
@@ -244,6 +250,7 @@ function StartDevRun({ issue }: { issue: string }) {
 // run: the latest run of the watch. Every watch has a run, but the page reads the runs and the watches
 // at the same time, so the runs can be from before a new watch. Then run is null, and the next load
 // shows the run.
+// The caller gives the paragraph: the action line of the header, or a row in the Watches tab.
 function WatchItem({ watch, run }: { watch: Watch; run: Run | null }) {
   const id = useId();
   const runBadge = `${id}-run`;
