@@ -28,7 +28,10 @@ describe("extractions page", () => {
     const list = await within(panel).findByRole("list", { name: "Extractions" });
     const cards = within(list).getAllByRole("article");
     expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Newer unfiled", "Older unfiled", "Fixing"]);
-    for (const [i, href] of ["/watches/w2", "/watches/w1", "/watches/w1"].entries()) expectWatchIcon(cards[i]!, "Open the watch", href);
+    for (const [i, href] of ["/watches/w2", "/watches/w1", "/watches/w1"].entries()) {
+      expectWatchIcon(cards[i]!, "Open the watch", href);
+      expect(within(cards[i]!).getByRole("link", { name: "Open the watch" }).querySelector("svg")).toHaveClass("lucide-tower-control");
+    }
     expect(client.extractions.list).toHaveBeenCalledWith({ status: ["unfiled", "fixing"], limit: 50, cursor: undefined });
   });
 
@@ -64,6 +67,8 @@ describe("extractions page", () => {
     ["filed", "fixed", "dropped"].forEach((badge, at) => expect(within(cards[at]!).getByText(badge)).toBeInTheDocument());
     expect(within(cards[0]!).getByRole("link", { name: "WT-40" })).toHaveAttribute("href", "/issues/WT-40");
     expectWatchIcon(cards[0]!, "Open the watch of WT-40", "/watches/w9");
+    // The started watch has a play button, so it does not look like the tower of the source watch.
+    expect(within(cards[0]!).getByRole("link", { name: "Open the watch of WT-40" }).querySelector("svg")).toHaveClass("lucide-circle-play");
     expect(within(cards[0]!).getByRole("link", { name: "WT-40" }).nextElementSibling).toBe(
       within(cards[0]!).getByRole("link", { name: "Open the watch of WT-40" }),
     );
