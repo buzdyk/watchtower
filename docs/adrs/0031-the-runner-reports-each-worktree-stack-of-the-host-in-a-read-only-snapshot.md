@@ -23,7 +23,7 @@ The runner reports each worktree stack of the host in one read-only snapshot.
 | Worktree stack | A project whose working directory is in `<repo>/.worktrees/`, or in `.worktrees/` of the checkout that runs the runner. A directory whose name starts with a dot is not a worktree, for example `.worktrees/.trash/`. The snapshot also holds the project when its working directory is gone, for example an orphan stack of ADR 0022. |
 | Never | The project of `<repo>` and the stack that the runner uses. The snapshot does not hold them. |
 | Route | The runner sends one snapshot of all worktree stacks to `PUT /stacks`. The snapshot carries the project names. |
-| Use | The snapshot is only shown. No route or button acts on a stack. |
+| Use | The snapshot is only shown. No route or button acts on a stack of the snapshot. |
 | Age | The api stores the time of the snapshot. The web app shows its age. When the snapshot is too old, the web app shows each stack as unknown, not as down, as ADR 0010 says for the report of a run. |
 | Per-run report | `PUT /runs/:id/stack` and the run card stay as ADR 0010 says. |
 
@@ -54,7 +54,7 @@ Rejected:
 - The sweep of [ADR 0022](0022-the-runner-stops-the-stack-and-removes-the-worktree-of-a-done-watch.md)
   does not change. It does not act in `.worktrees/` of the checkout that runs the runner, but
   the snapshot shows the stacks there.
-- A change that lets Watch Tower act on a stack still needs a new ADR.
+- A route or a button that acts on a stack of the snapshot needs a new ADR.
 
 ## Related
 
