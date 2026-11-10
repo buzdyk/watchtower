@@ -1,10 +1,11 @@
 import { Heart, HeartCrack, HeartPulse } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { Run } from "@watchtower/contract";
+import type { HandoffShape, Run, ShapeReason } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { CopySha, CopyValue } from "../components/CopyButton.tsx";
 import { WatchIconLink } from "../components/IconLinks.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
+import { floorPercent } from "../percent.ts";
 import { formatDate, formatDuration, formatRelative } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { useNow } from "../useLive.ts";
@@ -47,6 +48,7 @@ export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
       </p>
       <RunIds run={run} />
       <RunTime run={run} id={timeLine} />
+      <HandoffShapeLine run={run} />
       <HeldBy run={run} />
       <WaitsForCheck run={run} />
       {showStack && <RunStackLine run={run} />}
@@ -80,6 +82,59 @@ function RunIds({ run }: { run: Run }) {
         </span>
       )}
     </p>
+  );
+}
+
+// Jev is sure of a cheap value at this probability or more (ADR 0031, rule 3).
+const SURE_AT = 0.8;
+
+// Why an axis of the shape took its value (ADR 0031).
+const SHAPE_REASONS: Record<ShapeReason, string> = {
+  jev: "Jev was sure",
+  "jev-unsure": "Jev was not sure",
+  "no-jev": "no Jev answer",
+  "hold-path": "merge hold path",
+  user: "Full handoff on the watch",
+};
+
+// The shape of a handoff run (ADR 0031). Nothing for a run with no shape.
+export function HandoffShapeLine({ run }: { run: Run }) {
+  const shape = run.handoffShape;
+  if (!shape) return null;
+  return (
+    <p className="card-meta">
+      <ShapeAxis name="Proof" value={shape.proof} reason={shape.proofReason} p={shape.pOutput} cheap="output proof" />
+      <ShapeAxis name="Review" value={shape.review} reason={shape.reviewReason} p={shape.pLight} cheap="light review" />
+      {shape.model && <span>Jev model {shape.model}</span>}
+    </p>
+  );
+}
+
+function ShapeAxis({
+  name,
+  value,
+  reason,
+  p,
+  cheap,
+}: {
+  name: string;
+  value: HandoffShape["proof"] | HandoffShape["review"];
+  reason: ShapeReason;
+  p: number | null;
+  cheap: string;
+}) {
+  // A value just under SURE_AT can round to it, so a value under SURE_AT on a jev-unsure axis never shows SURE_AT or
+  // more. A value at SURE_AT or more shows its own percent, on each axis.
+  const shown = p === null ? null : floorPercent(p);
+  const percent =
+    shown !== null && reason === "jev-unsure" && p !== null && p < SURE_AT
+      ? Math.min(shown, Math.round(SURE_AT * 100) - 1)
+      : shown;
+  return (
+    <span>
+      {name} <strong>{value}</strong>, {SHAPE_REASONS[reason]}
+      {percent !== null && `, ${percent}% that ${cheap} is enough`}
+    </span>
   );
 }
 

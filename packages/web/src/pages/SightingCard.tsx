@@ -12,6 +12,7 @@ import { BlockedBadge } from "../components/Blockers.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { Time } from "../components/Time.tsx";
+import { floorPercent } from "../percent.ts";
 
 // A request to move the focus to a row, or to the page title.
 export type Focus = { target: string };
@@ -44,10 +45,9 @@ const isLong = (text: string) => text.length > LONG_CHARS || text.split("\n").le
 // Each spec starts with its What section, so the row drops that first heading: the text under it is the summary.
 export const withoutWhat = (text: string) => text.replace(/^\s*(?:#{1,6}\s*)?What\s*:?\s*\n+/i, "");
 
-// For example "dev 0.94". The probability rounds down to two decimals. Rounding to six decimals first
-// removes the float error, so 0.29 shows 0.29 and not 0.28. A scoping answer never shows the cutoff.
+// For example "dev 0.94". The probability rounds down to two decimals. A scoping answer never shows the cutoff.
 export const hintText = ({ answer, pDev }: SightingHint) => {
-  const shown = Math.floor(Math.round(pDev * 1e6) / 1e4) / 100;
+  const shown = floorPercent(pDev) / 100;
   return `${answer} ${(answer === "scoping" ? Math.min(shown, DEV_CUTOFF - 0.01) : shown).toFixed(2)}`;
 };
 
