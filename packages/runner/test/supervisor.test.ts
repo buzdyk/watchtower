@@ -837,7 +837,44 @@ describe("the supervisor", () => {
     await s.supervisor.tick();
     await settled();
     await s.supervisor.stop();
-    expect(s.fake.runs.addActivity).toHaveBeenCalledWith("ops1", expect.objectContaining({ kind: "stop", agent: null }), expect.anything());
+    expect(s.fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["ops1", "stop", null]]);
+  });
+
+  // stopAfter ends the turn with continue: false, and the SDK then fires no Stop hook (WT-782).
+  it("records a stop activity for a turn that ends after ask_question", async () => {
+    const s = await setup([askOnly]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await tickAndWait(s.supervisor);
+    expect(s.fake.questions.create).toHaveBeenCalledTimes(1);
+    expect(s.fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["ops1", "stop", null]]);
+  });
+
+  it("records a stop activity for a turn that ends after op_finish", async () => {
+    const s = await setup([
+      async function* ({ call }) {
+        yield init("sdk-ops");
+        await call(OP_FINISH, { status: "failed", summary: "Test end." });
+        yield result();
+      },
+    ]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", summary: "Test end." }));
+    expect(s.fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["ops1", "stop", null]]);
+  });
+
+  it("records no second stop activity for a turn whose Stop hook fired", async () => {
+    const s = await setup([
+      async function* ({ options }) {
+        yield init("sdk-ops");
+        const stop = options.hooks!.Stop![0]!.hooks[0]! as HookCallback;
+        await stop({ hook_event_name: "Stop", stop_hook_active: false, session_id: "s", transcript_path: "", cwd: "" } as never, undefined, { signal: new AbortController().signal });
+        yield result();
+      },
+    ]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["ops1", "stop", null]]);
   });
 
   it("records a stop activity for a turn whose query throws with no abort", async () => {
