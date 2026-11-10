@@ -742,6 +742,38 @@ describe("the scene of the live work", () => {
     }
   });
 
+  it("says that the open sightings did not load, and does not say No live work", async () => {
+    const v = view(fakeClient({ sightings: down }));
+    const live = v.getByRole("figure", { name: "Live work" });
+    expect(await within(live).findByText("Could not load the open sightings.")).toHaveAttribute("role", "status");
+    expect(within(scene(v)).queryByText("No live work.")).not.toBeInTheDocument();
+  });
+
+  it("says that the open asks did not load, and that their number is not known", async () => {
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch()], allAsks: down }));
+    const live = v.getByRole("figure", { name: "Live work" });
+    expect(await within(live).findByText("Could not load the open asks. The number of open asks is not known.")).toHaveAttribute("role", "status");
+    expect(await figure(v, "WT-12 · scoping run · queued")).toBeInTheDocument();
+  });
+
+  it("keeps the marks and the seals, and says so, when a refresh of the open sightings or the open asks fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let sightings = async () => [sighting()];
+    let asks = async () => [ask({ watchId: "w1" })];
+    const v = view(fakeClient({ sightings: () => sightings(), allAsks: () => asks(), inProgress: async () => [inProgressWatch()] }));
+    await figure(v, "WT-30 · open sighting");
+    await figure(v, "WT-12 · open ask · Merge PR #12");
+
+    sightings = down;
+    asks = down;
+    await reload();
+    const live = v.getByRole("figure", { name: "Live work" });
+    expect(await within(live).findByText("Could not refresh the open sightings. Showing the last data.")).toHaveAttribute("role", "status");
+    expect(await within(live).findByText("Could not refresh the open asks. Showing the last data.")).toHaveAttribute("role", "status");
+    expect(within(scene(v)).getByRole("link", { name: "WT-30 · open sighting" })).toBeInTheDocument();
+    expect(within(scene(v)).getByRole("link", { name: "WT-12 · open ask · Merge PR #12" })).toBeInTheDocument();
+  });
+
   it("alerts when the watches do not load, and keeps the lines", async () => {
     const v = view(fakeClient({ inProgress: down }));
     expect(await v.findByRole("alert")).toHaveTextContent("Could not load the live work.");

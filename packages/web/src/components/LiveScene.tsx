@@ -6,7 +6,7 @@ import { useOpenAsks } from "../openAsks.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { latestKindOf, STAGES, stageOf } from "../stages.ts";
 import { topicsOf } from "../topics.ts";
-import { useLive } from "../useLive.ts";
+import { type Live, useLive } from "../useLive.ts";
 
 // The live work as a watchtower scene, at the top of the Dashboard. The theme is a skin over the real names: each
 // picture comes from the story, and each tooltip and accessible name uses the Glossary terms. The open sightings are
@@ -86,6 +86,8 @@ export function LiveScene() {
           Could not refresh the live work. Showing the last data.
         </p>
       )}
+      <LoadStatus live={sightings} what="open sightings" />
+      <LoadStatus live={asks} what="open asks" unknown="The number of open asks is not known." />
       <svg className="scene-svg" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="group" aria-label="Scene">
         <rect className="scene-sky" x={0} y={0} width={WIDTH} height={HORIZON} />
         <rect className="scene-field" x={0} y={HORIZON} width={WIDTH} height={HEIGHT - HORIZON} />
@@ -158,6 +160,18 @@ export function LiveScene() {
       </svg>
       <Legend />
     </figure>
+  );
+}
+
+// The state of a list that the scene shows, when it did not load. Without data, the scene shows none of its figures:
+// the marks read sightings.data, and the seals and the names of the parties read asks.data. "No live work." needs
+// sightings.data.
+function LoadStatus({ live, what, unknown }: { live: Pick<Live<unknown>, "data" | "error">; what: string; unknown?: string }) {
+  if (!live.error) return null;
+  return (
+    <p className="state state-error" role="status">
+      {live.data ? `Could not refresh the ${what}. Showing the last data.` : [`Could not load the ${what}.`, unknown].filter(Boolean).join(" ")}
+    </p>
   );
 }
 
