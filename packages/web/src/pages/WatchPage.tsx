@@ -847,7 +847,7 @@ type Sending = StartKind | "full-handoff" | null;
 
 // IssueRuns keeps one sending state for the run starts and the Full handoff box. While one write is in flight,
 // the run buttons, the dev run form and the box are disabled. So a run does not start before the flag that
-// it reads is set.
+// it reads is set. The box keeps its focus during its own write: it is aria-disabled then, not disabled.
 function IssueRuns({
   watch,
   onStarted,
@@ -952,9 +952,12 @@ function FullHandoff({
         <input
           type="checkbox"
           checked={watch.fullHandoff}
-          disabled={sending !== null}
+          disabled={sending !== null && sending !== "full-handoff"}
+          aria-disabled={sending !== null || undefined}
           aria-describedby={`${id}-hint`}
-          onChange={(e) => set(e.target.checked)}
+          onChange={(e) => {
+            if (sending === null) void set(e.target.checked);
+          }}
         />
         Full handoff
       </label>

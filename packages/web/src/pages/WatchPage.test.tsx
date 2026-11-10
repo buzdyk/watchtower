@@ -4217,7 +4217,7 @@ describe("full handoff", () => {
     await waitFor(() => expect(box(v)).toBeEnabled());
     await user.click(box(v));
     expect(client.watches.setFullHandoff).toHaveBeenCalledWith("w1", { fullHandoff: true });
-    await waitFor(() => expect(box(v)).toBeEnabled());
+    await waitFor(() => expect(box(v)).not.toHaveAttribute("aria-disabled"));
     expect(box(v)).not.toBeChecked();
   });
 
@@ -4231,9 +4231,28 @@ describe("full handoff", () => {
     await openActions(user, v);
     await waitFor(() => expect(box(v)).toBeEnabled());
     await user.click(box(v));
-    expect(box(v)).toBeDisabled();
+    expect(box(v)).toHaveAttribute("aria-disabled", "true");
     for (const name of [/^Hand off/, /^Merge main/, /^Answer review/])
       expect(actions(v).getByRole("button", { name })).toBeDisabled();
+  });
+
+  it("keeps the focus on the box during its own write, and sends no second write on a second click or Space", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      getWatch: async () => withRuns(ended),
+      setFullHandoff: () => new Promise<never>(() => {}),
+    });
+    const v = view(client, "/watches/w1");
+    await openActions(user, v);
+    await waitFor(() => expect(box(v)).toBeEnabled());
+    await user.click(box(v));
+    expect(box(v)).toBeEnabled();
+    expect(box(v)).toHaveFocus();
+    expect(box(v)).toHaveAttribute("aria-disabled", "true");
+    await user.click(box(v));
+    await user.keyboard(" ");
+    expect(client.watches.setFullHandoff).toHaveBeenCalledTimes(1);
+    expect(box(v)).not.toBeChecked();
   });
 
   it("disables the box while the start of a run is in flight", async ({ signal }) => {
