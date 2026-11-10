@@ -102,6 +102,25 @@ describe("sseChanges", () => {
     await running;
   });
 
+  // The api sends a ping event every 15 s. It is not a change, but it is data: the connection stays.
+  it("skips a ping event, and keeps a connection that sends only pings for more than idleMs", async () => {
+    const stream = streamResponse();
+    const fetch = vi.fn(async () => stream.res);
+    const { events, logs, stop, running } = start(fetch, { idleMs: 50 });
+    stream.write("event: ready\ndata: {}\n\n");
+    const ping = setInterval(() => stream.write("event: ping\ndata: {}\n\n"), 20);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    } finally {
+      clearInterval(ping);
+    }
+    expect(events).toEqual([{ kind: "ready" }]);
+    expect(logs).toEqual([]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    stop.abort();
+    await running;
+  });
+
   it("connects again when the stream sends nothing, not even a ping, for idleMs", async () => {
     const first = streamResponse();
     const second = streamResponse();

@@ -36,4 +36,10 @@ describe("READS", () => {
     expect(READS.done).toContain("releases");
     expect(READS.done).toContain("messages");
   });
+
+  // The feed sets waiting from the status of a question, the stop of its run and the done of its watch, so an
+  // answer, a stop or a done loads the Events page again and its badge follows.
+  it("gives questions, runs and watches for the feed", () => {
+    expect(READS.feed).toEqual(expect.arrayContaining(["questions", "runs", "watches"]));
+  });
 });

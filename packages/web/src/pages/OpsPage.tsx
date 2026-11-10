@@ -5,8 +5,8 @@ import { useClient } from "../client.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { topicsOf } from "../topics.ts";
-import { formatDate, formatRelative } from "../time.ts";
-import { CLOCK_MS, useLive, useNow } from "../useLive.ts";
+import { Time } from "../components/Time.tsx";
+import { useLive, useNow } from "../useLive.ts";
 
 // The supervisor reports each minute (ADR 0017). A report older than this is not current: the supervisor stopped.
 export const SUPERVISOR_STALE_MS = 2 * 60_000;
@@ -77,8 +77,7 @@ export function OpsPage() {
   };
   const state = useLive(() => client.ops.get(), topicsOf("ops"));
   const releases = useLive(() => client.releases.list(), topicsOf("releases"));
-  // The timers of the clock can stop (a hidden tab, a sleep), so the time uses the later of the clock and the time now.
-  const clock = useNow(CLOCK_MS);
+  const now = useNow();
   const [sending, setSending] = useState(false);
   // The error of the last start that failed, with its action and the createdAt of the op that the card of the action
   // showed at the press (server time), or null when the card showed no op.
@@ -107,7 +106,6 @@ export function OpsPage() {
     }
   };
 
-  const now = Math.max(clock, Date.now());
   const report = data?.supervisor;
   const supervisorUp = report != null && now - Date.parse(report.reportedAt) <= SUPERVISOR_STALE_MS;
   const active = data ? Object.values(data.last).some((run) => run !== null && ACTIVE.includes(run.status)) : false;
@@ -153,9 +151,7 @@ export function OpsPage() {
             <>
               {" "}
               Last report{" "}
-              <time dateTime={report.reportedAt} title={formatDate(report.reportedAt)}>
-                {formatRelative(report.reportedAt, now)}
-              </time>
+              <Time at={report.reportedAt} />
               .
             </>
           )}
@@ -332,9 +328,7 @@ function ReleaseLine({ release }: { release: Release }) {
           <span id={`${id}-sha`}>No SHA</span>
         )}
         {release.status === "done" && <PublishMeta release={release} date={false} />}
-        <time id={`${id}-date`} dateTime={release.startedAt}>
-          {formatDate(release.startedAt)}
-        </time>
+        <Time id={`${id}-date`} at={release.startedAt} />
         {release.status === "done" ? (
           <span>No PRs</span>
         ) : (
@@ -362,11 +356,11 @@ function ReleaseRow({ release }: { release: Release }) {
             <span>{release.status === "running" ? "No SHA yet" : "No SHA"}</span>
           )}
           <span>
-            Started <time dateTime={release.startedAt}>{formatDate(release.startedAt)}</time>
+            Started <Time at={release.startedAt} />
           </span>
           {release.finishedAt && (
             <span>
-              Ended <time dateTime={release.finishedAt}>{formatDate(release.finishedAt)}</time>
+              Ended <Time at={release.finishedAt} />
             </span>
           )}
         </span>
@@ -445,7 +439,7 @@ function PublishMeta({ release, date = true }: { release: Release; date?: boolea
       <span className={`badge badge-${state.replace(" ", "-")}`}>{state}</span>
       {date && release.publishedAt && (
         <span>
-          Published <time dateTime={release.publishedAt}>{formatDate(release.publishedAt)}</time>
+          Published <Time at={release.publishedAt} />
         </span>
       )}
     </>
@@ -474,7 +468,7 @@ function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
           <p className="card-meta">
             <span>Last op</span>
             <span className={`badge badge-${run.status}`}>{run.status}</span>
-            <time dateTime={run.createdAt}>{formatDate(run.createdAt)}</time>
+            <Time at={run.createdAt} />
           </p>
           {/* The supervisor gives a failed op the error as its summary too: the card shows that text once, as the error. */}
           {run.summary && run.summary !== run.error && <p className="run-summary">{run.summary}</p>}

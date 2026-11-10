@@ -2,7 +2,7 @@ import { useId } from "react";
 import { Link } from "react-router";
 import type { Check } from "@watchtower/contract";
 import { Markdown } from "../components/Markdown.tsx";
-import { formatDate } from "../time.ts";
+import { Time } from "../components/Time.tsx";
 
 // The release checks of a watch, oldest first (ADR 0024): the checks that its runs recorded, and on the watch of a
 // check run, the checks of that run. A check of another watch links to it.
@@ -38,10 +38,10 @@ function CheckCard({ check, other }: { check: Check; other: boolean }) {
     <article className="card" aria-labelledby={`${id}-title`}>
       <p className="card-meta">
         <span className={`badge badge-${check.status}`}>{check.status}</span>
-        <time dateTime={check.createdAt}>{formatDate(check.createdAt)}</time>
+        <Time at={check.createdAt} />
         {check.doneAt && (
           <span>
-            ended <time dateTime={check.doneAt}>{formatDate(check.doneAt)}</time>
+            ended <Time at={check.doneAt} />
           </span>
         )}
       </p>

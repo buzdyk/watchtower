@@ -237,6 +237,35 @@ a {
   display: none;
 }
 
+/* The sign of the stream of GET /events. The word gives the state, so the dot is not the only sign. */
+.live-sign {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+  margin-right: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--gray-11);
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.live-live .live-dot {
+  background: var(--success-fg);
+}
+
+.live-reconnecting .live-dot {
+  background: var(--attention-fg);
+}
+
+.live-offline .live-dot {
+  background: var(--danger-fg);
+}
+
 .menu-button {
   display: inline-flex;
   align-items: center;
@@ -315,8 +344,20 @@ a {
     border-right: 1px solid var(--gray-6);
   }
 
-  .sidebar .brand {
+  /* The sign is under the name: the side menu is too narrow for the name and "Reconnecting" on one line. */
+  .sidebar-head {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
     padding: 0 var(--space-3);
+  }
+
+  .sidebar-head .live-sign {
+    margin: 0;
+  }
+
+  .sidebar .brand {
     font-size: var(--text-lg);
   }
 
@@ -736,6 +777,68 @@ a {
   font-size: var(--text-lg);
   font-weight: 600;
   line-height: var(--leading-row);
+}
+
+/* The events of the feed. A long title or detail wraps, and the detail shows at most three lines. */
+.event-title {
+  overflow-wrap: anywhere;
+}
+
+.event-detail {
+  display: -webkit-box;
+  margin: 0 0 var(--space-4);
+  overflow: hidden;
+  color: var(--gray-11);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+/* The actor of an event, as a status role: the user is accent, an agent is neutral and Watch Tower is done. */
+.badge-actor-user {
+  color: var(--accent-fg);
+  background: var(--accent-muted);
+}
+
+.badge-actor-agent {
+  color: var(--neutral-fg);
+  background: var(--neutral-muted);
+}
+
+.badge-actor-watchtower {
+  color: var(--done-fg);
+  background: var(--done-muted);
+}
+
+/* The actor filter of the Events page: one pressed button. */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.filter {
+  padding: var(--space-1) var(--space-3);
+  font: inherit;
+  color: var(--gray-11);
+  cursor: pointer;
+  background: none;
+  border: 1px solid var(--gray-6);
+  border-radius: 999px;
+}
+
+.filter:hover {
+  color: var(--gray-12);
+}
+
+.filter[aria-pressed="true"] {
+  font-weight: 600;
+  color: var(--accent-fg);
+  background: var(--accent-muted);
+  border-color: var(--accent-fg);
 }
 
 .issue {

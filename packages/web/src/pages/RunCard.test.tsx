@@ -8,13 +8,15 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, STOPPED_BY_USER, type Run } from "@watchtower/contract";
 import { ClientProvider } from "../client.tsx";
+import { Time } from "../components/Time.tsx";
 import { IssueTitlesProvider } from "../issueTitles.tsx";
 import { run } from "../test/fixtures.ts";
 import { fakeClient, setupUser } from "../test/render.tsx";
 import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
-import { formatDate } from "../time.ts";
+import { formatRelative } from "../time.ts";
 import type { WebClient } from "../client.tsx";
-import { AgentWorking, RunCard, resumeCommand } from "./RunCard.tsx";
+import { CLOCK_MS } from "../useLive.ts";
+import { AgentWorking, RunCard, RunHeartbeat, resumeCommand } from "./RunCard.tsx";
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
@@ -103,6 +105,20 @@ describe("run card", () => {
     expect(running).toHaveAttribute("aria-label", "WT-12 implementation");
     expect(within(running).getByText("running")).toBeInTheDocument();
     expect(within(running).getByText(/^Running for 3m/)).toBeInTheDocument();
+  });
+
+  // No load ends while the card is on the page: the time grows on the clock of the page.
+  it("grows the time of a running run on the clock of the page", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-25T12:00:00Z"));
+    try {
+      const running = card(run({ status: "running", claimedAt: minutesAgo(3) }));
+      expect(within(running).getByText("Running for 3m 0s")).toBeInTheDocument();
+      await act(async () => vi.advanceTimersByTime(60_000 + CLOCK_MS));
+      expect(within(running).getByText("Running for 4m 5s")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows a done run with only the issue link", () => {
@@ -466,6 +482,24 @@ describe("run card heartbeat", () => {
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
   });
 
+  // On the watches page, no parent of the icon renders again on a tick of the clock: the icon reads the clock itself.
+  // A Time next to the icon also reads the clock of the page: one timer serves the two.
+  it("turns the icon unhealthy on the clock of the page when no heartbeat comes", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-25T12:00:00Z"));
+    render(
+      <>
+        <RunHeartbeat run={run({ status: "running", lastHeartbeatAt: secondsAgo(0) })} />
+        <Time at={secondsAgo(0)} />
+      </>,
+    );
+    expect(vi.getTimerCount()).toBe(1);
+    expect(screen.getByRole("img")).toHaveAttribute("aria-label", "Healthy, last heartbeat just now");
+    await act(async () => vi.advanceTimersByTime(2 * 60_000 + CLOCK_MS));
+    expect(screen.getByRole("img").getAttribute("aria-label")).toMatch(/^Unhealthy, last heartbeat/);
+  });
+
   it.each(["queued", "done", "failed"] as const)("shows no icon for a %s run", (status) => {
     const c = card(run({ status, lastHeartbeatAt: secondsAgo(3 * 60) }));
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
@@ -703,10 +737,10 @@ describe("run card stack", () => {
     expect(c).not.toHaveTextContent("Stack down");
   });
 
-  it("shows Stack unknown since the time of an old report, not its state", () => {
+  it("shows Stack unknown with the time of the last report when the report is old, not its state", () => {
     const at = secondsAgo(91);
     const c = card(run({ stack: stack({ reportedAt: at, worktreeRunnerPid: 42 }) }));
-    expect(line(c)).toHaveTextContent(`Stack unknown since ${formatDate(at)}`);
+    expect(line(c)).toHaveTextContent("Stack unknown, last report 2 minutes ago");
     expect(c).not.toHaveTextContent("Stack up");
     expect(c).not.toHaveTextContent("A runner runs in this worktree");
   });
@@ -716,7 +750,7 @@ describe("run card stack", () => {
     const c = card(run({ stack: stack({ reportedAt: secondsAgo(85) }) }));
     expect(line(c)).toHaveTextContent(/^Stack up/);
     act(() => vi.advanceTimersByTime(10_000));
-    expect(line(c)).toHaveTextContent(/^Stack unknown since /);
+    expect(line(c)).toHaveTextContent(/^Stack unknown, last report /);
   });
 
   it("shows that a runner runs in the worktree when the report has its pid", () => {

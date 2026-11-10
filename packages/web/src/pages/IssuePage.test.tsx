@@ -213,7 +213,7 @@ describe("issue page tabs", () => {
       "/watches/w3",
     ]);
     expect(rows[0]).toHaveTextContent(/^Watch started .+ Latest run running$/);
-    expect(rows[1]).toHaveTextContent(/^Watch started [^]*\d (AM|PM)$/);
+    expect(rows[1]).toHaveTextContent(/^Watch started [A-Z][a-z]{2} \d{1,2}, \d{4}$/);
     expect(rows[2]).toHaveTextContent(/^Watch started .+ Latest run done done$/);
     // The run badge and the done badge of a done watch whose latest run is done show different text.
     expect(badges(rows[2]!)).toEqual(["run done", "done"]);
@@ -377,8 +377,8 @@ describe("issue page tabs", () => {
 
   it("opens from the issue key of an inbox card", async ({ signal }) => {
     const user = setupUser(signal);
-    const v = view(fakeClient({ all: async () => [question({ issue: "WT-86" })] }), "/events");
-    const card = await v.findByRole("article", { name: "WT-86 Agent asks: Which store holds agent messages?" });
+    const v = view(fakeClient({ open: async () => [question({ issue: "WT-86" })] }), "/inbox/questions");
+    const card = await v.findByRole("article", { name: "Which store holds agent messages?" });
     const link = within(card).getByRole("link", { name: "WT-86" });
     expect(link).not.toHaveAttribute("aria-current");
     await user.click(link);

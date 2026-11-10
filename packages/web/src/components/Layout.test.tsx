@@ -383,6 +383,86 @@ describe("layout", () => {
   });
 });
 
+describe("live sign", () => {
+  // The top bar shows on a phone, the side menu on a wider screen: each has the sign, and the CSS hides one.
+  const signs = (v: View) =>
+    [v.getByRole("banner"), v.getByRole("complementary")].map((bar) =>
+      within(bar).getByRole("status", { name: "Live updates" }),
+    );
+
+  it("gives each state a dot of its color, and hides one of the two signs at each width, so a screen reader reads one status", () => {
+    // Vitest gives an empty string for a CSS import, so the test reads the file. jsdom has no layout and no
+    // media queries, so the test checks the rules.
+    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    // The rules of a block, with the blocks in it: [prelude, body].
+    const blocks = (text: string) => {
+      const found: [string, string][] = [];
+      let depth = 0;
+      let from = 0;
+      let open = 0;
+      for (let i = 0; i < text.length; i++) {
+        if (text[i] === "{" && depth++ === 0) open = i;
+        if (text[i] === "}" && --depth === 0) {
+          found.push([text.slice(from, open).trim(), text.slice(open + 1, i)]);
+          from = i + 1;
+        }
+      }
+      return found;
+    };
+    const body = (rules: [string, string][], prelude: string) =>
+      rules
+        .filter(([p]) => p === prelude)
+        .map(([, b]) => b)
+        .join("\n");
+    const top = blocks(css);
+    expect(body(top, ".live-live .live-dot")).toMatch(/background:\s*var\(--success-fg\);/);
+    expect(body(top, ".live-reconnecting .live-dot")).toMatch(/background:\s*var\(--attention-fg\);/);
+    expect(body(top, ".live-offline .live-dot")).toMatch(/background:\s*var\(--danger-fg\);/);
+
+    // Below 768px the side menu does not show; from 768px the top bar does not show, and the side menu does.
+    expect(body(top, ".sidebar")).toMatch(/(^|[;\s])display:\s*none;/);
+    const wide = blocks(body(top, "@media (min-width: 768px)"));
+    expect(body(wide, ".topbar")).toMatch(/(^|[;\s])display:\s*none;/);
+    expect(body(wide, ".sidebar")).toMatch(/(^|[;\s])display:\s*flex;/);
+    // In the side menu the sign is under the name, so the name stays on one line.
+    expect(body(wide, ".sidebar-head")).toMatch(/flex-direction:\s*column;/);
+    const v = view(fakeClient());
+    expect(v.getByRole("banner")).toHaveClass("topbar");
+    expect(v.getByRole("complementary")).toHaveClass("sidebar");
+  });
+
+  it("shows the state of the stream as a word in a status, with the time of the last ready or change on hover", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-09T09:00:00") });
+    const v = view(fakeClient());
+    const expectSign = (word: string, state: string, title: string) => {
+      for (const sign of signs(v)) {
+        expect(sign).toHaveTextContent(new RegExp(`^${word}$`));
+        expect(sign.parentElement).toHaveClass(`live-${state}`);
+        expect(sign.parentElement).toHaveAttribute("title", title);
+        expect(sign.previousElementSibling).toHaveAttribute("aria-hidden", "true");
+      }
+    };
+    expectSign("Reconnecting", "reconnecting", "Since 9:00:00 AM");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+      changes.ready();
+    });
+    expectSign("Live", "live", "Last update at 9:00:05 AM");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+      changes.change("runs");
+    });
+    expectSign("Live", "live", "Last update at 9:00:15 AM");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+      changes.lost();
+    });
+    expectSign("Reconnecting", "reconnecting", "Since 9:00:20 AM");
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expectSign("Offline", "offline", "Since 9:00:20 AM");
+  });
+});
+
 describe("old pages", () => {
   for (const path of ["/runs", "/decisions", "/agents"]) {
     it(`sends ${path} to the watches in scoping`, async () => {
