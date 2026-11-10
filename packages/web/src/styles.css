@@ -796,13 +796,17 @@ li:focus > .row {
   margin-top: 0;
 }
 
-/* A row in a row, for example a message of a subagent: its text starts at the left edge of the outer row, and the
-   rule of the outer row ends the list. */
-.row .row {
+/* A row in a row, in the suggestions card or in the replies of a run, for example a message of a subagent. Its text
+   starts at the left edge of the header line of the container, and the edge of the container ends the list. */
+.row .row,
+.suggestions .row,
+.replies .row {
   padding-inline: 0;
 }
 
-.row .stack > li:last-child > .row {
+.row .stack > li:last-child > .row,
+.suggestions .stack > li:last-child > .row,
+.replies .stack > li:last-child > .row {
   border-bottom: 0;
 }
 

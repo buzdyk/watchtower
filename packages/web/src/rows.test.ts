@@ -119,6 +119,13 @@ describe("list rows", () => {
     // A row in a row, for example a message of a subagent, starts at the left edge of the outer row.
     expect(valueOf(".row .row", "padding-inline")).toBe("0");
   });
+
+  it("starts a row of the suggestions card or of the replies of a run at the header line, with no rule under the last row", () => {
+    for (const container of [".row", ".suggestions", ".replies"]) {
+      expect(valueOf(`${container} .row`, "padding-inline"), container).toBe("0");
+      expect(valueOf(`${container} .stack > li:last-child > .row`, "border-bottom"), container).toBe("0");
+    }
+  });
 });
 
 describe("cards and the page", () => {
