@@ -189,7 +189,11 @@ export function createClaim({
         if (!r.handoffShape) {
           const input = { fullHandoff: watch.fullHandoff, worktree: cwd, base: `origin/${base}`, title: issue.title, description: issue.description };
           const shape = await step(handoffShape(r.id, input, signal));
-          await step(client.runs.update(r.id, { handoffShape: shape }));
+          // The error names the failed write (ADR 0031). A stop stays as it is, so that the catch below sees it.
+          await step(client.runs.update(r.id, { handoffShape: shape })).catch((err: unknown) => {
+            if (signal.aborted || isStopped(err)) throw err;
+            throw new Error(`the write of the handoff shape failed: ${message(err)}`);
+          });
           log(`run ${r.id}: the handoff shape is ${shape.proof} (${shape.proofReason}) and ${shape.review} (${shape.reviewReason})`);
         }
         const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);

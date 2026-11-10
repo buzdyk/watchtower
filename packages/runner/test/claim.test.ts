@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { type Client, type HandoffShape, type Run, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
+import { ApiRequestError, type Client, type HandoffShape, RUN_IS_STOPPED, type Run, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { createClaim } from "../src/claim.ts";
 import type { GitHubPort } from "../src/github.ts";
@@ -172,6 +172,37 @@ describe("createClaim", () => {
       expect(handoffShape).not.toHaveBeenCalled();
       expect(client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ handoffShape: expect.anything() }));
       expect(startRun).toHaveBeenCalledWith(claimed, expect.objectContaining({ kind: "handoff" }), expect.any(Function));
+    });
+
+    it("fails the run with an error that names the write when the write of the shape fails, and starts no turn", async () => {
+      const claimed = run({ kind: "handoff" });
+      const out = claimOf({ claims: [claimed] });
+      out.client.runs.update.mockImplementation(async (_id: string, patch: Record<string, unknown>) => {
+        if ("handoffShape" in patch) throw new Error("HTTP 500");
+      });
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      expect(out.startRun).not.toHaveBeenCalled();
+      expect(out.client.runs.update).toHaveBeenCalledWith(claimed.id, {
+        status: "failed",
+        error: "the write of the handoff shape failed: HTTP 500",
+        runner: "runner-1",
+      });
+    });
+
+    it("keeps a stop at the write of the shape as a stop: no fail write", async () => {
+      const claimed = run({ kind: "handoff" });
+      const out = claimOf({ claims: [claimed] });
+      out.client.runs.update.mockImplementation(async (_id: string, patch: Record<string, unknown>) => {
+        if ("handoffShape" in patch) throw new ApiRequestError(409, { error: RUN_IS_STOPPED });
+      });
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      expect(out.startRun).not.toHaveBeenCalled();
+      expect(out.client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ status: "failed" }));
+      expect(out.lines).toContain(`run ${claimed.id}: the user stopped the run before its turn. The runner starts no turn.`);
     });
 
     it("picks no shape for an answer or a merge run", async () => {
