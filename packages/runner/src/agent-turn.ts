@@ -495,7 +495,7 @@ export function createAgentTurn({
     }
     // The SDK fires no Stop hook for a turn that a PostToolUse hook ends with continue: false (stopAfterQuestion,
     // stopAfterHandBack), for an aborted query, or for a query that throws, so the runner posts the stop of a turn
-    // in which the agent ran. stop() posts nothing when the last activity of the agent is a stop.
+    // whose query started. stop() posts nothing when the last activity of the agent is a stop.
     if (started && !notStarted) activity.stop();
     // The last activity of the turn is in the store before the run gets its status, or the wait ends after
     // ACTIVITY_FLUSH_MS.
