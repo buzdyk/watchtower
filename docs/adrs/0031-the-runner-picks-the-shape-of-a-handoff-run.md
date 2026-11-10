@@ -54,15 +54,15 @@ rules apply in this order:
    takes its safe value with the reason `jev-unsure`. The threshold of each axis is 0.8.
 4. Hold paths: this rule applies only after rule 3. When a path of a file that the branch
    changes matches a merge hold path
-   ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)), the review is `full`
-   with the reason `hold-path`. This rule reads each path of the branch, also the paths that do
-   not go to Jev. This rule wins over the answer of Jev. The proof axis stays as rule 3 gives
-   it. Rule 4 reads the paths at the pick. A hold path that a fix of the run adds does not
+   ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)), the review is
+   `full` with the reason `hold-path`. This rule reads each path of the branch, also the paths
+   that do not go to Jev. This rule wins over the answer of Jev. The proof axis stays as rule 3
+   gives it. Rule 4 reads the paths at the pick. A hold path that a fix of the run adds does not
    change the shape. The merge rule of ADR 0021 still holds that PR for a person.
 
 When the runner cannot store `handoffShape`, the run does not start. It fails with an error that
-names the failed write, and a retry picks again. So the stored shape is always the shape that
-ran.
+names the failed write, and a new start of the run picks again. So the stored shape is always
+the shape that ran.
 
 A resume of the same handoff run keeps the shape that it stored. The runner does not pick again.
 
