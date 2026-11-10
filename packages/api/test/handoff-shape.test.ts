@@ -1,8 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { ApiRequestError, HANDOFF_SHAPE_IS_SET, type HandoffShape, NOT_A_HANDOFF_RUN } from "@watchtower/contract";
+import {
+  ApiRequestError,
+  HANDOFF_SHAPE_IS_SET,
+  type HandoffShape,
+  NOT_A_HANDOFF_RUN,
+  RUN_IS_NOT_RUNNING,
+  RUN_IS_STOPPED,
+} from "@watchtower/contract";
 import { setup } from "./helpers.ts";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
+
+// A new handoff run that the runner claimed: it is running.
+async function runningHandoff(client: Awaited<ReturnType<typeof setup>>["client"]) {
+  const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
+  expect(await client.runs.claim()).toMatchObject({ id: run.id, status: "running" });
+  return run;
+}
 
 const jevShape: HandoffShape = {
   proof: "output",
@@ -25,9 +39,9 @@ const safeShape: HandoffShape = {
 };
 
 describe("Run.handoffShape", () => {
-  it("is null on a new handoff run, and the runner sets it once", async () => {
+  it("is null on a new handoff run, and a PATCH sets it, and the run and watch reads give it", async () => {
     const { client } = await setup();
-    const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
+    const run = await runningHandoff(client);
     expect(run.handoffShape).toBeNull();
     const set = await client.runs.update(run.id, { handoffShape: jevShape });
     expect(set.handoffShape).toEqual(jevShape);
@@ -35,16 +49,49 @@ describe("Run.handoffShape", () => {
     expect((await client.watches.get(run.watchId)).runs.map((r) => r.handoffShape)).toEqual([jevShape]);
   });
 
-  it("goes with a change of status in the same PATCH", async () => {
+  it("goes with other keys in the same PATCH", async () => {
+    const { client } = await setup();
+    const run = await runningHandoff(client);
+    const set = await client.runs.update(run.id, { cwd: "/w", handoffShape: safeShape });
+    expect(set).toMatchObject({ status: "running", cwd: "/w", handoffShape: safeShape });
+  });
+
+  it("refuses a shape on a stopped run with 409 RUN_IS_STOPPED, and keeps it null", async () => {
+    const { client } = await setup();
+    const run = await runningHandoff(client);
+    await client.runs.stop(run.id);
+    const err = await errorOf(client.runs.update(run.id, { handoffShape: safeShape }));
+    expect(err).toMatchObject({ status: 409, body: { error: RUN_IS_STOPPED } });
+    expect((await client.runs.get(run.id)).handoffShape).toBeNull();
+  });
+
+  it("refuses a shape on a queued or a done run with 409 RUN_IS_NOT_RUNNING, and keeps it null", async () => {
     const { client } = await setup();
     const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
-    const set = await client.runs.update(run.id, { status: "running", handoffShape: safeShape });
-    expect(set).toMatchObject({ status: "running", handoffShape: safeShape });
+    for (const body of [{ handoffShape: safeShape }, { status: "running" as const, handoffShape: safeShape }]) {
+      expect(await errorOf(client.runs.update(run.id, body))).toMatchObject({ status: 409, body: { error: RUN_IS_NOT_RUNNING } });
+    }
+    expect(await client.runs.get(run.id)).toMatchObject({ status: "queued", handoffShape: null });
+    await client.runs.claim();
+    await client.runs.update(run.id, { status: "done" });
+    const err = await errorOf(client.runs.update(run.id, { handoffShape: safeShape }));
+    expect(err).toMatchObject({ status: 409, body: { error: RUN_IS_NOT_RUNNING } });
+    expect((await client.runs.get(run.id)).handoffShape).toBeNull();
+  });
+
+  it("refuses a shape on a waiting run with 409 RUN_IS_NOT_RUNNING, also with a change to waiting, and keeps it null", async () => {
+    const { client } = await setup();
+    const run = await runningHandoff(client);
+    await client.runs.update(run.id, { status: "waiting" });
+    for (const body of [{ handoffShape: safeShape }, { status: "waiting" as const, handoffShape: safeShape }]) {
+      expect(await errorOf(client.runs.update(run.id, body))).toMatchObject({ status: 409, body: { error: RUN_IS_NOT_RUNNING } });
+    }
+    expect(await client.runs.get(run.id)).toMatchObject({ status: "waiting", handoffShape: null });
   });
 
   it("refuses a second write with 409, also of the same shape, and keeps the first", async () => {
     const { client } = await setup();
-    const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
+    const run = await runningHandoff(client);
     await client.runs.update(run.id, { handoffShape: jevShape });
     for (const shape of [safeShape, jevShape]) {
       const err = await errorOf(client.runs.update(run.id, { handoffShape: shape }));
@@ -64,13 +111,20 @@ describe("Run.handoffShape", () => {
 
   it("refuses a shape that is not a HandoffShape with 400", async () => {
     const { call, client } = await setup();
-    const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
+    const run = await runningHandoff(client);
     for (const handoffShape of [
       null,
       { ...safeShape, proof: "video" },
       { ...safeShape, reviewReason: "maybe" },
       { ...jevShape, pOutput: 1.2 },
       { proof: "shots", review: "full" },
+      // Shapes that the rules of the pick cannot give.
+      { ...safeShape, proof: "output" },
+      { ...jevShape, model: null },
+      { ...jevShape, proofReason: "user" },
+      { ...jevShape, proof: "shots", proofReason: "hold-path" },
+      { ...jevShape, reviewReason: "hold-path" },
+      { ...jevShape, model: "" },
     ]) {
       expect((await call("PATCH", `/runs/${run.id}`, { handoffShape })).status).toBe(400);
     }
