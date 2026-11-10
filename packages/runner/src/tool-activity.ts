@@ -335,7 +335,7 @@ export type ActivityLog = {
   // denied. The SDK fires no PostToolUse hook for a denied call.
   gate: (hook: HookCallback) => HookCallback;
   // Posts the stop of a turn that ends with no Stop or StopFailure hook (an abort, or an error). When the last
-  // activity of the agent is already a stop, it posts nothing.
+  // activity of the run is already a stop of the agent, it posts nothing.
   stop: () => void;
   // Resolves when each post that started has ended.
   flush: () => Promise<void>;
@@ -360,10 +360,11 @@ export function activityLog({
 }): ActivityLog {
   let queue: Promise<void> = Promise.resolve();
   let pending = 0;
-  // True when the last activity of the agent, not of a subagent, is a stop.
+  // True when the last activity of the run is a stop of the agent. Each post sets it again, so that the activity
+  // of a subagent after a stop clears it.
   let stopped = false;
   const post = (activity: CreateActivity) => {
-    if (!activity.agent) stopped = activity.kind === "stop";
+    stopped = !activity.agent && activity.kind === "stop";
     pending += 1;
     queue = queue.then(() =>
       retryPost((o) => client.runs.addActivity(runId, activity, o)).then(

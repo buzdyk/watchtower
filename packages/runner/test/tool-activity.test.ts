@@ -334,7 +334,7 @@ describe("activityLog", () => {
     expect(fake.runs.addActivity.mock.calls.map(([, a]) => a)).toEqual([{ kind: "stop", agent: null, at }]);
   });
 
-  it("posts the stop of an aborted turn, unless the last activity of the agent is a stop", async () => {
+  it("posts the stop of an aborted turn, unless the last activity of the run is a stop of the agent", async () => {
     const { fake, client } = fakeClient();
     const log = activityLog({ client, runId: "run1", mask, log: () => {}, now: () => new Date(at) });
     const stopHook = log.hooks.Stop[0]!.hooks[0]!;
@@ -342,7 +342,7 @@ describe("activityLog", () => {
     log.stop();
     await stopHook({ ...base, hook_event_name: "Stop", stop_hook_active: false } as HookInput, undefined, { signal });
     log.stop();
-    // The stop of a subagent is not the stop of the agent.
+    // The stop of a subagent is not the stop of the agent: a stop comes after it.
     await log.hooks.SubagentStop[0]!.hooks[0]!(
       { ...base, hook_event_name: "SubagentStop", stop_hook_active: false, agent_transcript_path: "/t2", agent_id: "agent-1", agent_type: "Explore" } as HookInput,
       undefined,
@@ -355,8 +355,23 @@ describe("activityLog", () => {
       ["stop", null],
       ["stop", null],
       ["subagent-stop", { id: "agent-1", type: "Explore" }],
+      ["stop", null],
     ]);
     expect(fake.runs.addActivity.mock.calls[1]![1]).toEqual({ kind: "stop", agent: null, at });
+  });
+
+  it("posts the stop of an aborted turn when a subagent acts after the stop of the agent", async () => {
+    const { fake, client } = fakeClient();
+    const log = activityLog({ client, runId: "run1", mask, log: () => {}, now: () => new Date(at) });
+    await log.hooks.Stop[0]!.hooks[0]!({ ...base, hook_event_name: "Stop", stop_hook_active: false } as HookInput, undefined, { signal });
+    await log.hooks.PostToolUse[0]!.hooks[0]!(postToolUse({ agent_id: "agent-1", agent_type: "Explore" }), "toolu_2", { signal });
+    log.stop();
+    await log.flush();
+    expect(fake.runs.addActivity.mock.calls.map(([, a]) => [a.kind, a.agent ?? null])).toEqual([
+      ["stop", null],
+      ["tool", { id: "agent-1", type: "Explore" }],
+      ["stop", null],
+    ]);
   });
 
   it("logs a failed post and posts the next activity", async () => {
