@@ -106,7 +106,7 @@ export function BoxToggle({
       aria-describedby={describedBy}
       onClick={onToggle}
     >
-      <Icon className="icon" size={16} aria-hidden="true" focusable="false" />
+      <Icon className="icon" size={14} aria-hidden="true" focusable="false" />
     </button>
   );
 }

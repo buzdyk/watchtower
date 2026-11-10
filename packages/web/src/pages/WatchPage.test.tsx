@@ -756,6 +756,7 @@ describe("action boxes of the messages", () => {
     expect(toggle(v)).toHaveAccessibleDescription("Which store holds agent messages?");
     expect(toggle(v)).toHaveAttribute("aria-expanded", "false");
     expect(toggle(v).querySelector("svg")).toHaveClass("lucide-eye-off");
+    expect(toggle(v).querySelector("svg")).toHaveAttribute("width", "14");
     expect(toggle(v).querySelector("svg")).not.toHaveClass("lucide-eye");
     expect(body(v)).not.toBeVisible();
     expect(within(card(v)).queryByRole("radio")).not.toBeInTheDocument();
@@ -1010,6 +1011,7 @@ describe("agent messages of the watch", () => {
     expect(toggle(v)).toHaveAccessibleName("Minimize");
     expect(toggle(v)).toHaveAccessibleDescription(/^The plan.*Read the API routes, then the tests\.$/);
     expect(toggle(v)).toHaveAttribute("aria-expanded", "true");
+    expect(toggle(v).querySelector("svg")).toHaveAttribute("width", "14");
     expect(within(body(v)).getByRole("heading", { name: "The plan" })).toBeVisible();
 
     await user.click(toggle(v));

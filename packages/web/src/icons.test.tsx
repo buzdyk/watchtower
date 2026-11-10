@@ -31,10 +31,11 @@ const iconTags = (text: string) => {
     .map(([, tag, props]) => ({ tag, props }));
 };
 
-// The files whose icons go next to --text-xs: the run count and the heartbeat of a row header.
-const SMALL = ["components/RunStatusIcon.tsx", "pages/RunCard.tsx"];
+// The files whose icons go next to --text-xs: the run count and the heartbeat of a row header, and the eye button of a
+// box next to its .card-meta line.
+const SMALL = ["components/ChatBox.tsx", "components/RunStatusIcon.tsx", "pages/RunCard.tsx"];
 // The files whose icon takes its size from a prop: the caller sets 14 next to --text-xs. This scan does not read the
-// callers: expectSmallIcons (test/iconLinks.ts) checks the icons of each rendered .card-meta in the tests of the pages.
+// callers: expectSmallIcons and expectWatchIcon (test/iconLinks.ts) check the icon size in the tests of the pages.
 const BY_PROP = ["components/CopyButton.tsx", "components/IconLinks.tsx"];
 
 describe("icon size and stroke", () => {
@@ -144,8 +145,14 @@ describe("icon with no text", () => {
     expect(icon.querySelector("svg")).toHaveAttribute("width", "14");
   });
 
+  it("names the box toggle by its aria-label, with a 14 px icon next to the --text-xs line of the box", () => {
+    render(<BoxToggle open controls="c" describedBy="d" onToggle={() => {}} />);
+    const control = screen.getByRole("button", { name: "Minimize" });
+    expect(control).toHaveAttribute("aria-label", "Minimize");
+    expect(control.querySelector("svg")).toHaveAttribute("width", "14");
+  });
+
   it.each([
-    ["box toggle", <BoxToggle open controls="c" describedBy="d" onToggle={() => {}} />, "button", "Minimize"],
     ["copy button", <CopyButton text="x" label="Copy SHA" />, "button", "Copy SHA"],
     ["issue icon link", <IssueIconLink issue="WT-1" />, "link", "Issue WT-1"],
     ["PR icon link", <PrIconLink url="https://github.com/o/r/pull/3" />, "link", "Pull request #3"],
