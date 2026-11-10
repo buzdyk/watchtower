@@ -148,13 +148,17 @@ table,
   font-variant-numeric: tabular-nums;
 }
 
-/* Prose: the spec, the chat, the findings and the descriptions. A line holds at most about 75 characters. */
+/* Prose: the spec, the chat, the findings, the descriptions, and the summary, error and reason of a run. A line holds
+   at most about 75 characters. */
 .message-markdown,
 .message-text,
 .spec,
 .sighting-description,
 .context,
-.summary {
+.summary,
+.run-summary,
+.run-error,
+.run-reason {
   max-width: 75ch;
   line-height: var(--leading-prose);
 }

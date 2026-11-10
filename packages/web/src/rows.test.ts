@@ -145,7 +145,8 @@ describe("cards and the page", () => {
   });
 
   it("caps prose at 75 characters, and lets the lists use the full width of the content area", () => {
-    for (const selector of [".message-markdown", ".message-text", ".spec", ".sighting-description", ".context", ".summary"]) {
+    const prose = [".message-markdown", ".message-text", ".spec", ".sighting-description", ".context", ".summary"];
+    for (const selector of [...prose, ".run-summary", ".run-error", ".run-reason"]) {
       expect(valueOf(selector, "max-width"), selector).toBe("75ch");
     }
     expect(valueOf(".content", "max-width")).toBeUndefined();
