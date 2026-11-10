@@ -405,10 +405,10 @@ describe("the snapshot of the worktree stacks", () => {
   });
 
   it("holds a project in .worktrees/ of the checkout of the cli with no run", async () => {
-    const repo = await repoWith([]);
+    const repo = await repoWith(["mine"]);
     const checkout = await repoWith(["mine"]);
     const { exec } = fakeExec({ [LS_LINE]: { exitCode: 0, output: lsOutput({ "wt-mine": wt(checkout, "mine") }) } });
-    // A run with the same worktree name in the repo is not the run of the stack of the checkout.
+    // A run in the worktree of the repo with the same name is not the run of the stack of the checkout.
     const { pass, snapshots } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "mine") })], exec, { checkout });
     await pass();
     expect(snapshots).toEqual([{ stacks: [{ project: "wt-mine", worktree: wt(checkout, "mine"), runId: null, services: [], error: null }], error: null }]);
