@@ -166,7 +166,8 @@ export function OpsPage() {
           Could not start the op: {error}
         </p>
       )}
-      {/* The supervisor line and the error of a start are above the tabs: they apply to the buttons of both tabs. */}
+      {/* The supervisor line and the error of a start are above the tabs: they apply to the buttons of the Releases
+          and Commands tabs. The Stacks tab has no button. */}
       <div className="tabs" role="tablist" aria-label="Ops" onKeyDown={onKeyDown}>
         {TABS.map((t) => (
           <button
@@ -239,11 +240,11 @@ export function OpsPage() {
 type StackRow = Stacks["stacks"][number];
 type StackService = NonNullable<StackRow["services"]>[number];
 
-// True when the snapshot is too old to show the state of its stacks: the state is unknown (ADR 0010, ADR 0031).
+// True when the snapshot is too old to show the state of its stacks: the state is unknown (ADR 0010, and ADR 0031 of
+// the stack snapshot).
 export const stacksAreOld = (reportedAt: string, now: number) => now - Date.parse(reportedAt) > STACK_REPORT_LIMIT_MS;
 
 const running = (service: StackService) => service.state === "running";
-// A service stands out when it is not running, or when it has a health that is not healthy.
 const serviceStandsOut = (service: StackService) =>
   !running(service) || (service.health !== null && service.health !== "healthy");
 // A stack is down when no service runs, or when the runner could not read it.
@@ -253,7 +254,8 @@ export const doneStillUp = (stack: StackRow) =>
   stack.run?.watchDone === true && (stack.services ?? []).some(running);
 
 // The name of the worktree: the name after the last /.worktrees/ of the path. The path is the directory of the first
-// compose file of the stack, which can be a subdirectory of the worktree. A path with no /.worktrees/ gives its last name.
+// compose file of the stack, which can be a subdirectory of the worktree. A path with no /.worktrees/ gives its last
+// name.
 const worktreeName = (path: string) => {
   const trimmed = path.replace(/\/+$/, "");
   const marker = "/.worktrees/";
@@ -262,9 +264,9 @@ const worktreeName = (path: string) => {
   return name || path;
 };
 
-// The last snapshot of the worktree stacks of the host (ADR 0031), in the order of the api: by project. The tab only
-// reads: the user stops a stack in a terminal. It is not a live region: a screen reader does not announce a change
-// of a stack that the user did not cause.
+// The last snapshot of the worktree stacks of the host (ADR 0031 of the stack snapshot), in the order of the api: by
+// project. The tab only reads: the user stops a stack in a terminal. It is not a live region: a screen reader does not
+// announce a change of a stack that the user did not cause.
 function StacksPanel({ snapshot, loading, error }: { snapshot?: Stacks; loading: boolean; error?: Error }) {
   const id = useId();
   const now = useNow();
