@@ -410,9 +410,6 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // The Linear documents of the run. Newest updatedAt first.
       documents: (runId: string, options?: RequestOptions) =>
         call("GET", `/runs/${id(runId)}/documents`, z.array(s.RunDocument), undefined, options),
-      // The runs that are the newest run of their worktree, of watches that are not in progress, whose last
-      // report has a running service. Newest report first.
-      stacks: () => call("GET", "/runs/stacks", z.array(s.Run)),
       // The draft replies of an answer run, as a draft round of the watch of the run. The round of the watch
       // in draft or failed becomes superseded. 409 for an ops run, and for a run older than the run of a round
       // of the watch.
@@ -475,6 +472,12 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // and stamps the time.
       report: (input: s.ReportDisk) => call("PUT", "/disk", s.DiskState, input),
       get: () => call("GET", "/disk", s.DiskState),
+    },
+    stacks: {
+      // The runner sends a snapshot of all the worktree stacks of the host (ADR 0032). The API keeps only the
+      // last snapshot, and stamps the time.
+      put: (input: s.PutStacks) => call("PUT", "/stacks", s.Stacks, input),
+      get: () => call("GET", "/stacks", s.Stacks),
     },
     runner: {
       // The runner reports the state of its claim when it starts and when the state changes. The API keeps

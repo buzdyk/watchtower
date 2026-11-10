@@ -342,9 +342,19 @@ export function githubRepo(url: string): string | null {
   return match ? `${match[1]}/${match[2]}` : null;
 }
 
+// The JSON lines of the output of a docker compose command, the lines that start with { or [. The output has stderr
+// too, so a warning of Docker, for example a config file that does not parse, is not JSON and does not go to the parse.
+export function composeJson(output: string): string {
+  return output
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith("{") || l.startsWith("["))
+    .join("\n");
+}
+
 // The services of docker compose ps --format json: a JSON array, or one JSON object for each line.
 export function parseComposePs(output: string): RunStackService[] {
-  const text = output.trim();
+  const text = composeJson(output);
   if (text === "") return [];
   const rows: unknown[] = text.startsWith("[") ? JSON.parse(text) : lines(text).map((l) => JSON.parse(l));
   return rows.map((row) => {

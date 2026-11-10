@@ -72,19 +72,21 @@ describe("list rows", () => {
     expect(valueOf(".stack-loose", "gap")).toBe("var(--space-4)");
   });
 
-  it("shows a row with the pointer on gray 4, and a row with the focus on gray 5", () => {
-    expect(valueOf(".row:hover", "background")).toBe("var(--gray-4)");
-    expect(valueOf(".row:focus-within", "background")).toBe("var(--gray-5)");
-    expect(valueOf("li:focus > .row", "background")).toBe("var(--gray-5)");
+  it("keeps the background of a row with the pointer or a click, and shows a row with the keyboard focus on gray 5", () => {
+    expect(valueOf(".row:hover", "background")).toBeUndefined();
+    expect(valueOf(".row:is(:focus-visible, :has(:focus-visible))", "background")).toBe("var(--gray-5)");
+    expect(valueOf("li:focus-visible > .row", "background")).toBe("var(--gray-5)");
+    // A click gives the focus but no :focus-visible, so it does not change the row.
+    expect(valueOf(".row:focus-within", "background")).toBeUndefined();
   });
 
   it("puts the checkbox of a selectable row inside the row, under its hover and selected background", () => {
     expect(valueOf(".selectable", "border-bottom")).toBe("1px solid var(--gray-6)");
     expect(valueOf(".selectable", "padding-left")).toBe("var(--space-3)");
-    expect(valueOf(".selectable:hover", "background")).toBe("var(--gray-4)");
-    expect(valueOf(".selectable:is(:focus-within, :has(.select-box:checked))", "background")).toBe("var(--gray-5)");
+    expect(valueOf(".selectable:hover", "background")).toBeUndefined();
+    expect(valueOf(".selectable:is(:has(:focus-visible), :has(.select-box:checked))", "background")).toBe("var(--gray-5)");
     // The row in the item has no background, rule or left padding of its own.
-    for (const selector of [".selectable > .row", ".selectable > .row:is(:hover, :focus-within)"]) {
+    for (const selector of [".selectable > .row", ".selectable > .row:is(:hover, :focus-visible, :has(:focus-visible))"]) {
       expect(valueOf(selector, "background"), selector).toBe("none");
       expect(valueOf(selector, "border-bottom"), selector).toBe("0");
       expect(valueOf(selector, "padding-left"), selector).toBe("0");

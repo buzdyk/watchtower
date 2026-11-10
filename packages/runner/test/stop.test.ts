@@ -201,6 +201,27 @@ describe("stop of a run", () => {
     expect(fake.wakeups.ack.mock.calls).toEqual([["stop-run1"]]);
   });
 
+  it("during the acks of a turn on a PR that the check did not find: no stop activity, as no agent ran", async () => {
+    const { fake, runner, calls, processes } = setup();
+    fake.runs.get.mockResolvedValue(run({ kind: "handoff", status: "waiting", sdkSessionId: "sdk-1", worktree: "/wt", branch: null }));
+    // The ack of the wakeup of the turn waits until the stop came.
+    const acked = deferred();
+    fake.wakeups.ack.mockImplementationOnce(async (id: string) => {
+      await acked.promise;
+      return wakeup({ id });
+    });
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "w1", reason: "question-answered", refId: "q1" })]);
+    await runner.poll();
+    await vi.waitFor(() => expect(fake.wakeups.ack).toHaveBeenCalledWith("w1"));
+    fake.wakeups.pending.mockResolvedValueOnce([stoppedWakeup()]);
+    await runner.poll();
+    await vi.waitFor(() => expect(processes.killRun).toHaveBeenCalled());
+    acked.resolve();
+    await runner.idle();
+    expect(calls).toEqual([]);
+    expect(fake.runs.addActivity).not.toHaveBeenCalled();
+  });
+
   it("in the setup of a claimed run, after a failed step: the 409 RUN_IS_STOPPED on the change to failed gives no error line", async () => {
     const { fake, runner, calls, linear, lines } = setup({ queue: [run({ kind: "implementation" })] });
     // The user stopped the run before the claim read the issue. The issue is Done, so the setup fails, and each

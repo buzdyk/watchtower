@@ -339,6 +339,8 @@ describe("startRun", () => {
         }),
         { timeoutMs: POST_TIMEOUT_MS },
       ],
+      // The fake query fires no Stop hook, so the runner posts the stop.
+      ["run1", { kind: "stop", agent: null, at: expect.any(String) }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
   });
 
@@ -567,6 +569,16 @@ describe("startRun", () => {
     });
   });
 
+  // The SDK fires no Stop hook for a query that throws.
+  it("records a stop activity when the query throws", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      throw new Error("Claude Code process exited with code 1");
+    });
+    expect(await runner.startRun(claimed, start)).toBe("failed");
+    expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["run1", "stop", null]]);
+  });
+
   it("ends failed when the result is an error", async () => {
     const { fake, runner } = setup(async function* () {
       yield init("sdk-1");
@@ -602,6 +614,63 @@ describe("startRun", () => {
     expect(hookOutput).toMatchObject({ continue: false });
     expect(fake.questions.create).toHaveBeenCalledWith(expect.objectContaining({ runId: "run1" }));
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
+  });
+
+  // The SDK fires no Stop hook after continue: false.
+  it("records a stop activity at the end of a turn that ask_question ends", async () => {
+    const { fake, runner } = setup(async function* ({ call }) {
+      yield init("sdk-1");
+      await call("ask_question", {
+        question: "Q?",
+        options: [
+          { key: "a", label: "A" },
+          { key: "b", label: "B" },
+        ],
+        recommendation: "a",
+      });
+      yield result();
+    });
+    expect(await runner.startRun(claimed, start)).toBe("waiting");
+    expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["run1", "stop", null]]);
+  });
+
+  it("records a stop activity when the query throws after ask_question", async () => {
+    const { fake, runner } = setup(async function* ({ call }) {
+      yield init("sdk-1");
+      await call("ask_question", {
+        question: "Q?",
+        options: [
+          { key: "a", label: "A" },
+          { key: "b", label: "B" },
+        ],
+        recommendation: "a",
+      });
+      throw new Error("Claude Code process exited with code 1");
+    });
+    expect(await runner.startRun(claimed, start)).toBe("waiting");
+    expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["run1", "stop", null]]);
+  });
+
+  it("records one stop activity when the Stop hook fires after ask_question", async () => {
+    const { fake, runner } = setup(async function* ({ options, call }) {
+      yield init("sdk-1");
+      await call("ask_question", {
+        question: "Q?",
+        options: [
+          { key: "a", label: "A" },
+          { key: "b", label: "B" },
+        ],
+        recommendation: "a",
+      });
+      await options.hooks!.Stop![0]!.hooks[0]!(
+        { session_id: "sdk-1", transcript_path: "/t", cwd: "/repo", hook_event_name: "Stop", stop_hook_active: false } as never,
+        undefined,
+        { signal: new AbortController().signal },
+      );
+      yield result();
+    });
+    expect(await runner.startRun(claimed, start)).toBe("waiting");
+    expect(fake.runs.addActivity.mock.calls.map(([, a]) => a.kind)).toEqual(["stop"]);
   });
 
   // The run stays running with no beats, and the heartbeat check of a runner interrupts it.
@@ -2871,6 +2940,18 @@ describe("restarts", () => {
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.anything() }));
   });
 
+  it("records a stop activity when stop aborts a running query", async () => {
+    const { fake, runner } = setup(async function* ({ options }) {
+      yield init("sdk-1");
+      await untilAborted(options);
+    });
+    const run = runner.startRun(claimed, start);
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" }));
+    await runner.stop();
+    expect(await run).toBe("interrupted");
+    expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["run1", "stop", null]]);
+  });
+
   it("leaves the run waiting and does not interrupt it when stop comes after ask_question", async () => {
     const { fake, runner } = setup(async function* ({ options, call }) {
       yield init("sdk-1");
@@ -2903,6 +2984,23 @@ describe("restarts", () => {
     await runner.stop();
     expect(await started).toBe("failed");
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.anything() }));
+  });
+
+  it("records a stop activity at the end of a turn that hand_back ends", async () => {
+    const { fake, runner } = setup(async function* ({ call }) {
+      yield init("sdk-1");
+      await call("hand_back", { gap: "No store chosen." });
+      yield result();
+    });
+    const started = runner.startRun(claimed, {
+      kind: "implementation",
+      prompt: "Build it.",
+      cwd: "/wt",
+      branch: "greg/wt-12-store-the-runs",
+      worktree: "/wt",
+    });
+    expect(await started).toBe("done");
+    expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["run1", "stop", null]]);
   });
 
   it("ends done and does not interrupt the run when stop comes after hand_back", async () => {
@@ -4161,6 +4259,8 @@ describe("restarts", () => {
       expect(a.calls).toHaveLength(0);
       expect(fake.wakeups.ack).not.toHaveBeenCalled();
       expect(linear.comment).not.toHaveBeenCalled();
+      // No agent ran, so the turn has no stop activity.
+      expect(fake.runs.addActivity).not.toHaveBeenCalled();
       expect(fake.runs.interrupt).not.toHaveBeenCalled();
       expect(pending.map((w) => w.id)).toEqual(["w1"]);
       expect(current()).toMatchObject({ status: "waiting", error: "Earlier." });

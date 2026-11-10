@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Run, Watch } from "@watchtower/contract";
-import { commandEnv, type Exec, spawnExec, tail } from "./ops.ts";
+import { commandEnv, composeJson, type Exec, spawnExec, tail } from "./ops.ts";
 import { worktreeName, worktreeOf } from "./worktree.ts";
 import { checkWorktree, emptyTrash, type Kept, pruneWorktrees, removalLine, removeWorktree, TRASH } from "./worktree-removal.ts";
 
@@ -230,7 +230,7 @@ export function createStackSweep({
       try {
         projects = parseComposeLs(ls.output);
       } catch (err) {
-        error = `gave no JSON (${err instanceof Error ? err.message : String(err)})`;
+        error = `gave no JSON that parses (${err instanceof Error ? err.message : String(err)})`;
       }
     }
     if (projects) {
@@ -432,14 +432,19 @@ export function createStackSweep({
 }
 
 // The projects of docker compose ls --format json, with the working directory of each: the directory of its first
-// compose file. A project with no compose file is not in the list.
-export function parseComposeLs(output: string): { name: string; dir: string }[] {
-  const text = output.trim();
+// compose file. A project with no compose file is not in the list. With absolute, a project whose first compose file
+// is not an absolute path is also not in the list: for a project from stdin, docker compose gives "-", and resolve
+// would give the working directory of the runner. Docker compose ls gives [] when it lists no project, so output with
+// no JSON line, for example only a warning of Docker, is an error and not an empty list. Empty output gives no projects.
+export function parseComposeLs(output: string, { absolute = false }: { absolute?: boolean } = {}): { name: string; dir: string }[] {
+  const text = composeJson(output);
+  if (text === "" && output.trim() !== "") throw new Error("no JSON line");
   if (text === "") return [];
   const rows = JSON.parse(text) as { Name?: unknown; ConfigFiles?: unknown }[];
   return rows.flatMap((row) => {
     const file = String(row.ConfigFiles ?? "").split(",")[0]?.trim();
     const name = String(row.Name ?? "");
-    return file && name ? [{ name, dir: resolve(dirname(file)) }] : [];
+    if (!file || !name || (absolute && !isAbsolute(file))) return [];
+    return [{ name, dir: resolve(dirname(file)) }];
   });
 }

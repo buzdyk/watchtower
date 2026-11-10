@@ -4,7 +4,7 @@ import { NavLink, useMatch } from "react-router";
 import { useOpenAsks } from "../openAsks.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
-import { STAGES, type Stage } from "../pages/WatchesPage.tsx";
+import { STAGES, type Stage } from "../stages.ts";
 import { useUnfiledExtractions } from "../unfiledExtractions.tsx";
 import { Count } from "./Count.tsx";
 import { FailedMark } from "./FailedMark.tsx";

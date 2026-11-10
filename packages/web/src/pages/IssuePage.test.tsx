@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@watchtower/contract";
 import { issue, question, run, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
-import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
+import { mockClipboard } from "../test/clipboard.ts";
 import { expectWatchIcon } from "../test/iconLinks.ts";
 
 afterEach(() => {
@@ -74,7 +74,6 @@ describe("issue page header", () => {
     const v = view(issueClient(), "/issues/WT-86");
     const heading = await v.findByRole("heading", { level: 1, name: "WT-86 Issue page tabs" });
     expect(within(heading).queryByRole("button")).not.toBeInTheDocument();
-    expectQuietButtonsInRows();
     await user.click(within(header(v)).getByRole("button", { name: "Copy issue ID" }));
     expect(writeText).toHaveBeenCalledWith("WT-86");
   });

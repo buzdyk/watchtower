@@ -92,6 +92,7 @@ async function serve(): Promise<void> {
   // Its make down runs in a slot of the queue of make worktree.
   const stacks = stackSweepFromEnv({ repo, checkout: cliCheckout(), client, serial: worktrees.serial });
   // The report of the stacks only reads Docker, so it runs also with WATCHTOWER_STACK_CLEANUP=0 and in a worktree runner.
+  // It sends the snapshot of the worktree stacks of the host also when the repo is the checkout of this cli.
   const stacksReport = stackReportFromEnv({ repo, checkout: cliCheckout(), client });
   const runner = createRunner({
     client,
@@ -106,7 +107,7 @@ async function serve(): Promise<void> {
     disk: createDisk({ minFree, pruneCwd: cliCheckout() }),
     // Only the primary runner sweeps, and WATCHTOWER_STACK_CLEANUP=0 turns the sweep off.
     ...(stacks && { stacks }),
-    ...(stacksReport && { stacksReport }),
+    stacksReport,
     maxRuns: config.maxRuns,
     // Only a run in the repo of Watch Tower gets record_check (ADR 0024).
     repos: await runnerRepos({ cliCheckout: cliCheckout(), repo }),

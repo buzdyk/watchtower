@@ -825,6 +825,70 @@ describe("the supervisor", () => {
     expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED, { runner: SUPERVISOR_ID });
   });
 
+  it("records a stop activity for a turn that a stop aborts", async () => {
+    const s = await setup([
+      async function* ({ options }) {
+        yield init("sdk-ops");
+        await new Promise<void>((resolve) => options.abortController!.signal.addEventListener("abort", () => resolve()));
+        throw new Error("aborted");
+      },
+    ]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await s.supervisor.tick();
+    await settled();
+    await s.supervisor.stop();
+    expect(s.fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["ops1", "stop", null]]);
+  });
+
+  // stopAfter ends the turn with continue: false, and the SDK then fires no Stop hook (WT-782).
+  it("records a stop activity for a turn that ends after ask_question", async () => {
+    const s = await setup([askOnly]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await tickAndWait(s.supervisor);
+    expect(s.fake.questions.create).toHaveBeenCalledTimes(1);
+    expect(s.fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["ops1", "stop", null]]);
+  });
+
+  it("records a stop activity for a turn that ends after op_finish", async () => {
+    const s = await setup([
+      async function* ({ call }) {
+        yield init("sdk-ops");
+        await call(OP_FINISH, { status: "failed", summary: "Test end." });
+        yield result();
+      },
+    ]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", summary: "Test end." }));
+    expect(s.fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["ops1", "stop", null]]);
+  });
+
+  it("records no second stop activity for a turn whose Stop hook fired", async () => {
+    const s = await setup([
+      async function* ({ options }) {
+        yield init("sdk-ops");
+        const stop = options.hooks!.Stop![0]!.hooks[0]! as HookCallback;
+        await stop({ hook_event_name: "Stop", stop_hook_active: false, session_id: "s", transcript_path: "", cwd: "" } as never, undefined, { signal: new AbortController().signal });
+        yield result();
+      },
+    ]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["ops1", "stop", null]]);
+  });
+
+  it("records a stop activity for a turn whose query throws with no abort", async () => {
+    const s = await setup([
+      async function* () {
+        yield init("sdk-ops");
+        throw new Error("the Claude Code process exited");
+      },
+    ]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["ops1", "stop", null]]);
+  });
+
   it("waits on a stop for the op_execute in progress, with the heartbeat, then aborts the query and interrupts the run", async () => {
     let aborted = false;
     const s = await setup(

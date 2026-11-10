@@ -321,7 +321,7 @@ const textCases = themes.flatMap(([theme, block]) =>
 const components = sources(import.meta.dirname)
   .filter((file) => file.endsWith(".tsx") && !file.endsWith(".test.tsx"))
   .map((file) => readFileSync(file, "utf8"));
-// The classes that a className in the components puts next to "badge", such as "sighting-hint".
+// The classes that a className in the components puts next to "badge".
 const badgeClassNames = components
   .flatMap((text) => [...text.matchAll(/className=\{?[`"]([^`"]*)/g)].map((m) => m[1]!.split(/\s+/)))
   .filter((tokens) => tokens.includes("badge"))
@@ -347,14 +347,12 @@ describe("status contrast (WCAG 1.4.11)", () => {
 
   it("rings each badge in the color of its text, so the ring has the contrast of the text role", () => {
     expect(valueOf(".badge", "box-shadow")).toBe("inset 0 0 0 1px currentColor");
-    expect(badgeClassNames).toContain("sighting-hint");
     // A rule styles the badge when the last compound of a selector has a badge class. The compound can have a
     // tag and a state, as in "button.badge-blocked:hover".
     const badgeRules = rules.filter((r) =>
       r.selectors.some((s) => [...(compoundsOf(s).at(-1) ?? "").matchAll(/\.([a-z0-9-]+)/g)].some((m) => isBadge(m[1]!))),
     );
     const selectors = badgeRules.flatMap((r) => r.selectors);
-    expect(selectors).toContain(".sighting-hint");
     expect(selectors).toContain("button.badge-blocked:hover");
     // No badge rule sets a ring of another color, or a border that adds a second edge.
     for (const rule of badgeRules) {

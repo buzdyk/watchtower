@@ -49,8 +49,6 @@ export function fakeClient(overrides: {
   getRun?: WebClient["runs"]["get"];
   createRun?: WebClient["runs"]["create"];
   stopRun?: WebClient["runs"]["stop"];
-  // The runs of GET /runs/stacks: the stacks still up of done watches.
-  stacks?: WebClient["runs"]["stacks"];
   watches?: WebClient["watches"]["list"];
   getWatch?: WebClient["watches"]["get"];
   createWatch?: WebClient["watches"]["create"];
@@ -120,6 +118,8 @@ export function fakeClient(overrides: {
   startOps?: WebClient["ops"]["start"];
   // The releases, newest first.
   releases?: WebClient["releases"]["list"];
+  // The last snapshot of the worktree stacks of the host. Defaults to no snapshot yet.
+  stacks?: WebClient["stacks"]["get"];
   // The pages of GET /feed. Defaults to an empty feed.
   feed?: WebClient["feed"];
 } = {}) {
@@ -153,7 +153,6 @@ export function fakeClient(overrides: {
         overrides.createRun ?? (() => Promise.reject(new Error("not stubbed"))),
       ),
       stop: vi.fn<WebClient["runs"]["stop"]>(overrides.stopRun ?? (() => Promise.reject(new Error("not stubbed")))),
-      stacks: vi.fn<WebClient["runs"]["stacks"]>(overrides.stacks ?? (() => Promise.resolve([]))),
     },
     watches: {
       list: vi.fn<WebClient["watches"]["list"]>(overrides.watches ?? (() => Promise.resolve([]))),
@@ -282,6 +281,11 @@ export function fakeClient(overrides: {
     },
     releases: {
       list: vi.fn<WebClient["releases"]["list"]>(overrides.releases ?? (() => Promise.resolve([]))),
+    },
+    stacks: {
+      get: vi.fn<WebClient["stacks"]["get"]>(
+        overrides.stacks ?? (() => Promise.resolve({ reportedAt: null, error: null, stacks: [] })),
+      ),
     },
     feed: vi.fn<WebClient["feed"]>(overrides.feed ?? (() => Promise.resolve({ events: [], next: null }))),
   } satisfies WebClient;

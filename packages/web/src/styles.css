@@ -555,6 +555,192 @@ a {
   white-space: nowrap;
 }
 
+/* The scene of the live work on the Dashboard: inline SVG of simple shapes in the theme colors. It scales to the
+   width of the page, so it fits a phone with no side scroll. */
+.scene {
+  margin: 0 0 var(--space-5);
+  max-width: 640px;
+}
+
+.scene-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--gray-6);
+  border-radius: var(--radius);
+}
+
+.scene-sky {
+  fill: var(--gray-2);
+}
+
+.scene-field {
+  fill: var(--success-muted);
+}
+
+.scene-horizon {
+  stroke: var(--gray-8);
+  stroke-width: 1;
+}
+
+.scene-tower rect {
+  fill: var(--gray-5);
+  stroke: var(--gray-8);
+  stroke-width: 1;
+}
+
+.scene-tower .scene-window,
+.scene-tower .scene-door {
+  fill: var(--gray-9);
+}
+
+.scene-figure {
+  cursor: pointer;
+}
+
+.scene-figure:focus {
+  outline: none;
+}
+
+/* A fill that takes the clicks. The ring shows on hover and on focus. */
+.scene-ring {
+  fill: transparent;
+  stroke: none;
+}
+
+.scene-figure:hover .scene-ring {
+  stroke: var(--accent-fg);
+  stroke-width: 1;
+}
+
+/* The focus ring, in the text color, as on the Process page. */
+.scene-figure:focus-visible .scene-ring {
+  stroke: var(--gray-12);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 2;
+}
+
+.scene-person circle {
+  fill: var(--gray-11);
+}
+
+.scene-person path,
+.scene-tool,
+.scene-map-line,
+.scene-report-line,
+.scene-mark-pole {
+  fill: none;
+  stroke: var(--gray-11);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.scene-map {
+  fill: var(--accent-muted);
+  stroke: var(--accent-fg);
+  stroke-width: 1;
+}
+
+.scene-map-line {
+  stroke: var(--accent-fg);
+  stroke-width: 0.8;
+}
+
+.scene-report {
+  fill: var(--gray-1);
+  stroke: var(--gray-11);
+  stroke-width: 1;
+}
+
+.scene-report-line {
+  stroke-width: 0.8;
+}
+
+.scene-cart {
+  fill: var(--severe-muted);
+  stroke: var(--severe-fg);
+  stroke-width: 1;
+}
+
+.scene-wheel {
+  fill: var(--gray-11);
+}
+
+.scene-mark-flag {
+  fill: var(--attention-fg);
+}
+
+.scene-flare {
+  fill: var(--attention-emphasis);
+  stroke: var(--attention-fg);
+  stroke-width: 1;
+}
+
+.scene-flare-trail {
+  fill: none;
+  stroke: var(--attention-fg);
+  stroke-width: 1;
+  stroke-dasharray: 1.5 1.5;
+}
+
+.scene-pigeon {
+  fill: var(--gray-11);
+}
+
+.scene-cloud {
+  fill: var(--gray-9);
+}
+
+.scene-bolt {
+  fill: none;
+  stroke: var(--attention-emphasis);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
+.scene-fallen {
+  fill: var(--danger-fg);
+}
+
+.scene-seal {
+  fill: var(--danger-emphasis);
+  stroke: var(--gray-1);
+  stroke-width: 0.8;
+}
+
+.scene-label,
+.scene-more {
+  fill: var(--gray-12);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.scene-empty {
+  fill: var(--gray-11);
+  font-size: var(--text-md);
+}
+
+.scene-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin-top: var(--space-2);
+  color: var(--gray-11);
+  font-size: var(--text-xs);
+}
+
+.scene-legend-item {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.scene-legend-icon {
+  width: auto;
+  height: 16px;
+  flex: none;
+}
+
 .page h1 {
   margin: 0 0 var(--space-5);
   font-size: var(--text-xl);
@@ -698,16 +884,12 @@ a {
   border-bottom: 1px solid var(--gray-6);
 }
 
-.selectable:hover {
-  background: var(--gray-4);
-}
-
-.selectable:is(:focus-within, :has(.select-box:checked)) {
+.selectable:is(:has(:focus-visible), :has(.select-box:checked)) {
   background: var(--gray-5);
 }
 
 .selectable > .row,
-.selectable > .row:is(:hover, :focus-within) {
+.selectable > .row:is(:hover, :focus-visible, :has(:focus-visible)) {
   padding-left: 0;
   background: none;
   border-bottom: 0;
@@ -774,20 +956,16 @@ a {
   border-radius: var(--radius);
 }
 
-/* An item of a list: dense, with a rule under it. The hover and the focus show the row with a background. A row
-   with the focus keeps the focus ring. */
+/* An item of a list: dense, with a rule under it. The pointer does not change the row, and neither does a click in it.
+   The keyboard focus (:focus-visible) shows the row with a background, and the row keeps the focus ring. */
 .row {
   padding: var(--space-2) var(--space-3);
   overflow-wrap: anywhere;
   border-bottom: 1px solid var(--gray-6);
 }
 
-.row:hover {
-  background: var(--gray-4);
-}
-
-.row:focus-within,
-li:focus > .row {
+.row:is(:focus-visible, :has(:focus-visible)),
+li:focus-visible > .row {
   background: var(--gray-5);
 }
 
@@ -1164,10 +1342,12 @@ li:focus > .row {
   border-radius: 8px;
 }
 
+/* Actions start at the left edge, under the content they act on: on a wide screen, buttons at the far right are
+   away from the content. */
 .actions {
   display: flex;
   gap: var(--space-2);
-  justify-content: flex-end;
+  justify-content: flex-start;
   margin-top: var(--space-4);
 }
 
@@ -1352,13 +1532,14 @@ button.box-toggle:focus-visible {
   color: var(--gray-12);
 }
 
-/* The button and its status. The wrapper takes the margins, so at the end of a flex row it goes to the right. */
+/* The button and its status. The button sits next to the item before it, not at the end of the row. The negative
+   margin takes back the padding of the button, so the icon lines up with the text and the gap of the row. */
 .copy-wrap {
   position: relative;
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
-  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) auto;
+  margin: calc(-1 * var(--space-1));
 }
 
 button.copy-button {
@@ -1410,28 +1591,6 @@ button.copy-button:focus-visible {
 .checkout-state .copy-status {
   right: auto;
   left: 0;
-}
-
-/* A quiet button shows only on hover and on focus of its row. Opacity keeps it a tab stop. A screen with no hover
-   shows it always. */
-button.copy-quiet {
-  opacity: 0;
-}
-
-:is(.card-meta, .copy-row, .title-line):is(:hover, :focus-within) button.copy-quiet {
-  opacity: 1;
-}
-
-/* After a click, a quiet button shows until the status goes. */
-button.copy-quiet.copy-copied,
-button.copy-quiet.copy-failed {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  button.copy-quiet {
-    opacity: 1;
-  }
 }
 
 /* The status after a click: Copied, or Could not copy. It shows below the button, over the content, so it does not
@@ -1927,10 +2086,6 @@ button.badge-blocked:hover {
   opacity: 0.6;
 }
 
-.sighting-hint {
-  font-variant-numeric: tabular-nums;
-}
-
 /* Five buttons with a percent each do not fit in one row on a phone: a row wraps, and a label stays whole. */
 .extraction-actions {
   flex-wrap: wrap;
@@ -1990,12 +2145,14 @@ button.badge-blocked:hover {
   margin-top: var(--space-1);
 }
 
-/* The message box and the actions share one row; the box takes the free width. */
+/* The message box and the actions share one row; the box takes the free width. The row is as wide as the description
+   above it at most. */
 .sighting-decide {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: flex-start;
+  max-width: 75ch;
   margin-top: var(--space-3);
 }
 
@@ -2011,6 +2168,14 @@ button.badge-blocked:hover {
   background: var(--gray-1);
   border: 1px solid var(--gray-6);
   border-radius: 8px;
+}
+
+/* The message is optional and rare: an empty box shows only its placeholder. It gets its border on hover and focus,
+   and keeps it when it holds text. */
+.sighting-decide > .sighting-message:placeholder-shown:not(:hover, :focus) {
+  resize: none;
+  background: transparent;
+  border-color: transparent;
 }
 
 .sighting-decide > .state-error {
@@ -2547,13 +2712,49 @@ button.secondary:disabled {
   text-decoration: line-through;
 }
 
-/* The stacks of done watches that are still up, above the done watches. */
+/* The link to the stacks of done watches that are still up, above the done watches. */
 .stacks-up {
-  margin-bottom: var(--space-4);
+  margin: 0 0 var(--space-4);
 }
 
-.stack-up.card-meta {
-  margin: 0;
+/* The Stacks tab of the Ops page. A stack that is down, and a stack of a done watch that is still up, have a bar at
+   their left edge. The badge of the row says why in words. */
+.ops-stacks .checkout-warn {
+  margin: 0 0 var(--space-3);
+}
+
+.stack-card.stack-down {
+  box-shadow: inset 3px 0 0 var(--danger-emphasis);
+}
+
+.stack-card.stack-still-up {
+  box-shadow: inset 3px 0 0 var(--attention-emphasis);
+}
+
+.badge-stack-down {
+  color: var(--danger-fg);
+  background: var(--danger-muted);
+}
+
+.badge-stack-still-up {
+  color: var(--attention-fg);
+  background: var(--attention-muted);
+}
+
+.stack-services {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+  font-size: var(--text-sm);
+}
+
+/* A service that is not running, or whose health is not healthy. Its state and its health say why in words. */
+.stack-service-out {
+  color: var(--danger-fg);
+  font-weight: 600;
+}
+
+.stack-service-name {
+  font-family: var(--font-mono);
 }
 
 /* iOS Safari zooms the page when a field with text under 16 px gets the focus. On a touch device, fields are at

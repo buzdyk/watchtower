@@ -46,6 +46,7 @@ import type {
   RunDocumentAction,
   RunKind,
   RunStackService,
+  StackReport,
   RunStatus,
   SearchInjection,
   SearchSource,
@@ -410,8 +411,6 @@ export const runs = pgTable(
   (t) => [
     index("runs_status_idx").on(t.status),
     index("runs_watch_idx").on(t.watchId),
-    // GET /runs/stacks looks up the later runs of a worktree for each report.
-    index("runs_worktree_idx").on(t.worktree),
     // At most one queued, running, waiting or interrupted run for an issue.
     uniqueIndex("runs_active_issue_unique").on(t.issue).where(isActive(t.status)),
     // At most one queued, running, waiting or interrupted run in a watch.
@@ -718,6 +717,16 @@ export const diskReport = pgTable("disk_report", {
   minFree: bigint("min_free", { mode: "number" }).notNull(),
   disks: jsonb("disks").$type<DiskSpace[]>().notNull(),
   held: boolean("held").notNull(),
+  reportedAt: timestamptz("reported_at").notNull(),
+});
+
+// One row: the last snapshot of the worktree stacks of the host (ADR 0032), as the checkout report. A new snapshot
+// replaces the row. stacks is null when docker compose ls failed, and error says why. The run ids are checked on
+// the write: an id that is not a run is stored as null.
+export const stacksReport = pgTable("stacks_report", {
+  id: integer("id").primaryKey(),
+  stacks: jsonb("stacks").$type<StackReport[]>(),
+  error: text("error"),
   reportedAt: timestamptz("reported_at").notNull(),
 });
 

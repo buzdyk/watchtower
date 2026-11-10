@@ -1,4 +1,4 @@
-# 0031. The runner reports each worktree stack of the host in a read-only snapshot
+# 0032. The runner reports each worktree stack of the host in a read-only snapshot
 
 [ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner. `<repo>` is the repo of each runner, and the snapshot holds only the stacks of the dockerd of its devcontainer.
 

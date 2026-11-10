@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, ne, notExists, notInArray, or, sql } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import { and, asc, desc, eq, exists, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   ActivityListQuery,
@@ -190,28 +189,6 @@ export const withStack = async (store: Reader, row: RunRow): Promise<Run> =>
     isQueuedCheck(row) ? await activeCheckRun(store) : null,
   );
 
-// A service of the stack is running: the stack is up.
-const hasRunningService = sql`${runStacks.services} @> '[{"state": "running"}]'::jsonb`;
-
-// No later run works in the worktree of the run: the runner sends the stack reports of the worktree to this
-// run (ADR 0010). The report of an older run of the worktree is old.
-const later = alias(runs, "later");
-const newestOfWorktree = (store: Reader) =>
-  notExists(
-    store
-      .select({ id: later.id })
-      .from(later)
-      .where(
-        and(
-          eq(later.worktree, runs.worktree),
-          or(
-            gt(later.createdAt, runs.createdAt),
-            and(eq(later.createdAt, runs.createdAt), gt(later.seq, runs.seq)),
-          ),
-        ),
-      ),
-  );
-
 // The wakeup is a wakeup of the run that no runner acked.
 const isPending = async (store: Reader, runId: string, wakeupId: string) =>
   !!(await first(
@@ -366,18 +343,6 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       const rows = await selectRuns(db)
         .where(and(issue ? onIssue(issue) : undefined, status ? eq(runs.status, status) : undefined))
         .orderBy(desc(runs.createdAt), desc(runs.seq));
-      return c.json((await toRuns(db, rows)) satisfies Run[]);
-    })
-    // The stacks that stay up after their watch: each run that is the newest run of its worktree, of a done
-    // watch, whose last report has a running service. Newest report first.
-    .get("/stacks", async (c) => {
-      const rows = await db
-        .select({ run: fields(runs), stack: runStacks })
-        .from(runStacks)
-        .innerJoin(runs, eq(runs.id, runStacks.runId))
-        .innerJoin(watches, eq(watches.id, runs.watchId))
-        .where(and(newestOfWorktree(db), isNotNull(watches.doneAt), hasRunningService))
-        .orderBy(desc(runStacks.reportedAt), desc(runs.seq));
       return c.json((await toRuns(db, rows)) satisfies Run[]);
     })
     // The write lock comes before the select of the oldest queued run, so two claims never get the same run.
