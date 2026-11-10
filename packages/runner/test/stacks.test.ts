@@ -1260,6 +1260,16 @@ describe("parseComposeLs", () => {
     expect(parseComposeLs("")).toEqual([]);
   });
 
+  it("with absolute, gives no project whose first compose file is not an absolute path", () => {
+    const out = JSON.stringify([
+      { Name: "a", ConfigFiles: "/r/.worktrees/a/compose.yaml" },
+      { Name: "stdin", ConfigFiles: "-" },
+      { Name: "rel", ConfigFiles: "docker/compose.yaml" },
+    ]);
+    expect(parseComposeLs(out, { absolute: true })).toEqual([{ name: "a", dir: "/r/.worktrees/a" }]);
+    expect(parseComposeLs(out).map((p) => p.name)).toEqual(["a", "stdin", "rel"]);
+  });
+
   const warning = "WARNING: Error parsing config file (/root/.docker/config.json): unexpected end of JSON input";
   const warn = "WARN[0000] Error parsing config file";
   const array = JSON.stringify([{ Name: "a", ConfigFiles: "/r/.worktrees/a/compose.yaml" }]);
