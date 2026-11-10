@@ -51,7 +51,6 @@ Rejected:
   a stack does not show applies only to the report of a run.
 - A stack that a person starts in a worktree shows in Watch Tower. A stack that a person starts
   outside a worktree does not show.
-- The api stores the snapshot with the project names. No route or button acts on a stack.
 - The sweep of [ADR 0022](0022-the-runner-stops-the-stack-and-removes-the-worktree-of-a-done-watch.md)
   does not change. It does not act in `.worktrees/` of the checkout that runs the runner, but
   the snapshot shows the stacks there.
