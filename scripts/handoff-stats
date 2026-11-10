@@ -14,10 +14,11 @@
 //   tools/h    the tool activities for each handoff with activity, of the main agent and of the subagents.
 //   answers    the misses: the answer runs on the watch (the same PR) after the handoff and before the next
 //              handoff of the watch.
-//   merged     the handoff runs on a watch with a merged PR. Only these can have extraction misses.
+//   merged     the handoff runs that can have extraction misses: on a watch with a merged PR, the last handoff of
+//              the watch before the merge.
 //   extractions  the misses: the extractions tied to the PR after its merge. These are the extractions of the
 //              watch, and the extractions of the failed release checks of the watch, which are on the check watch.
-//              They count on the last handoff of the watch before the merge.
+//              They count on the merged handoff of the watch.
 //
 // The api lists at most 1000 activities of a run, and an activity for 30 days (WATCHTOWER_ACTIVITY_RETENTION_DAYS).
 // A run at the limit gets a note under the table. A run with no activity, for example a run older than the retention,
@@ -145,10 +146,10 @@ for (const [watchId, ofWatch] of byWatch) {
   }
 
   if (watch.prMergedAt) {
-    for (const run of ofWatch) rows.get(shapeOf(run)).merged++;
     const mergedAt = time(watch.prMergedAt);
     const handoff = handoffBefore(mergedAt);
     if (handoff && counted.has(handoff.id)) {
+      rows.get(shapeOf(handoff)).merged++;
       const extractions = new Map();
       for (const e of await get(`/watches/${encodeURIComponent(watchId)}/extractions`)) extractions.set(e.id, e);
       for (const check of await get(`/watches/${encodeURIComponent(watchId)}/checks`)) {

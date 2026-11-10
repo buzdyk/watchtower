@@ -171,8 +171,10 @@ shapes() { echo "$out" | awk 'NR >= 3 { if (NF == 0) exit; printf "%s ", $1 }'; 
 
 check "the script exits 0" '[ $rc -eq 0 ]'
 check "the header names the start of the window" '[[ $out == *"handoff runs since 2026-11-03T00:00:00.000Z"* ]]'
-check "output/light: 2 handoffs, 1.5 h, 1 subagent, 3 tools from the one with activity, 1 answer run, 1 merged, no extraction" \
-  '[ "$(row output/light)" = "output/light 2 1.50 1.0 3.0 1 1 0" ]'
+check "output/light: 2 handoffs, 1.5 h, 1 subagent, 3 tools from the one with activity, 1 answer run, 0 merged, no extraction" \
+  '[ "$(row output/light)" = "output/light 2 1.50 1.0 3.0 1 0 0" ]'
+check "merged counts only the last handoff before the merge, which gets the extraction misses" \
+  '[ "$(row output/light | cut -d" " -f7)" = 0 ] && [ "$(row shots/full | cut -d" " -f7)" = 1 ]'
 check "an answer run after a handoff that the runner did not claim counts on the claimed handoff before it" \
   '[ "$(row output/light | cut -d" " -f6)" = 1 ]'
 check "a run with no activity gets a note" '[[ $out == *"1 run(s) with no activity"*"not in hours/h, subagents/h and tools/h"*h11* ]]'
