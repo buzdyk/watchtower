@@ -79,17 +79,17 @@ It goes through the request path and the filter of [ADR 0015](0015-the-text-that
 The runner package (`packages/runner`) holds the instruction blocks of a handoff run. Each value
 of each axis has one block. Three more blocks go to each run: step 0 (merge the base), step 4
 (the outstanding items) and step 6 (close the records and close the round) of `/handoff-pr`.
-The runner builds the first message of a handoff run with a shape from the blocks of its shape,
-in the order of the steps. The first message is not `/handoff-pr <PR number>`.
+The runner builds the first message of each handoff run from the blocks of its shape, in the order
+of the steps. The first message is not `/handoff-pr <PR number>`.
 
 The instructions come from the runner, not from the repo of the PR. The skills that the blocks
 call (`grill-pr`, `grill-pr-review` and `proof-pr`) and the review lens still come from the repo
 until WT-111 moves them into the runner. The session of a handoff run with a shape lists only
 the skills that the blocks of its shape call. It does not list `handoff-pr`.
 
-A handoff run whose first message is `/handoff-pr <PR number>` has no shape. The runner does not
-pick a shape for it, and on each resume its session keeps the skill list of ADR 0009,
-`handoff-pr` included.
+A handoff run that started with `/handoff-pr <PR number>`, before the runner picked shapes, has no
+shape. The runner does not pick a shape for it, and on each resume its session keeps the skill
+list of ADR 0009, `handoff-pr` included.
 
 A session that a user starts still runs `/handoff-pr` from the repo, with the full process.
 
