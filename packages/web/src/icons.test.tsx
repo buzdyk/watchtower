@@ -88,6 +88,18 @@ describe("run status icon", () => {
     expect(svg).toHaveAttribute("width", "14");
     expect(svg).toHaveAttribute("aria-hidden", "true");
   });
+
+  it.each([
+    ["queued", "lucide-circle-dashed"],
+    ["running", "lucide-circle-play"],
+    ["waiting", "lucide-circle-question-mark"],
+    ["interrupted", "lucide-circle-pause"],
+    ["done", "lucide-circle-check"],
+    ["failed", "lucide-circle-x"],
+  ] as const)("shows the %s status with the %s icon", (status, icon) => {
+    const { container } = render(<RunStatusIcon status={status} />);
+    expect(container.querySelector("svg")).toHaveClass(icon);
+  });
 });
 
 describe("icon with no text", () => {

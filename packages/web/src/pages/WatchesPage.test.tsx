@@ -652,17 +652,19 @@ describe("watches in progress", () => {
   });
 
   it.each([
-    ["running", "run-count-running"],
-    ["waiting", "run-count-waiting"],
-    ["failed", "run-count-failed"],
-    ["done", "run-count-done"],
-    ["queued", "run-count-queued"],
-    ["interrupted", "run-count-interrupted"],
-  ] as const)("colors the run count and gives it the icon of the status of the newest run: %s", async (status, className) => {
+    ["running", "run-count-running", "lucide-circle-play"],
+    ["waiting", "run-count-waiting", "lucide-circle-question-mark"],
+    ["failed", "run-count-failed", "lucide-circle-x"],
+    ["done", "run-count-done", "lucide-circle-check"],
+    ["queued", "run-count-queued", "lucide-circle-dashed"],
+    ["interrupted", "run-count-interrupted", "lucide-circle-pause"],
+  ] as const)("colors the run count and gives it the icon of the status of the newest run: %s", async (status, className, icon) => {
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ status }) })] }), "/watches");
     const card = await v.findByRole("article");
     expect(card.querySelector(".run-count")).toHaveClass(className);
-    expect(card.querySelector(`.run-count svg.run-status-icon-${status}`)).toHaveAttribute("aria-hidden", "true");
+    const svg = card.querySelector(`.run-count svg.run-status-icon-${status}`);
+    expect(svg).toHaveClass(icon);
+    expect(svg).toHaveAttribute("aria-hidden", "true");
   });
 
   it("shows no run count for a watch with no run", async () => {
