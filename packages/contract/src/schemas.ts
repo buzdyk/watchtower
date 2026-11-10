@@ -665,26 +665,57 @@ export const OpsAction = z.enum(["runner", "pull", "up", "release"]);
 // in its own run and names none (ADR 0023).
 export const OpsFollowUp = OpsAction.extract(["runner", "up"]);
 
-// The proof of a handoff run (ADR 0031): screenshots, video only when timing matters, or commands and their output only.
+// The proof of a handoff run (ADR 0031). shots: the proof of /proof-pr. output: commands and their output only.
 export const HandoffProof = z.enum(["shots", "output"]);
-// The review of a handoff run (ADR 0031): steps 1 to 4 of /handoff-pr, or one reviewer subagent and its verdicts.
+// The review of a handoff run (ADR 0031). light: one reviewer subagent and its verdicts. full: steps 1 to 4 of
+// /handoff-pr.
 export const HandoffReview = z.enum(["light", "full"]);
 // Why an axis of the shape took its value: Jev was sure, Jev was not sure, no Jev answer, a merge hold path, or the
 // fullHandoff flag of the watch.
 export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "hold-path", "user"]);
-// The shape of a handoff run (ADR 0031). The safe side is shots and full.
-export const HandoffShape = z.object({
-  proof: HandoffProof,
-  proofReason: ShapeReason,
-  review: HandoffReview,
-  reviewReason: ShapeReason,
-  // The Jev model that answered, for example "jev-latest@1.14.0". Null when no Jev answer.
-  model: z.string().nullable(),
-  // The probability that output proof is enough. Null when no Jev answer.
-  pOutput: z.number().min(0).max(1).nullable(),
-  // The probability that light review is enough. Null when no Jev answer.
-  pLight: z.number().min(0).max(1).nullable(),
-});
+// The reasons that end the pick (ADR 0031, rules 1 and 2): both axes have the same one, and no Jev answer.
+const pickEnds: ReadonlySet<string> = new Set(["user", "no-jev"]);
+// The shape of a handoff run (ADR 0031). The safe side is shots and full. The refine accepts only a shape that the
+// rules of the pick can give. It does not check the threshold.
+export const HandoffShape = z
+  .object({
+    proof: HandoffProof,
+    proofReason: ShapeReason,
+    review: HandoffReview,
+    reviewReason: ShapeReason,
+    // The Jev model that answered, for example "jev-latest@1.14.0". Null when no Jev answer.
+    model: z.string().min(1).nullable(),
+    // The probability that output proof is enough. Null when no Jev answer.
+    pOutput: z.number().min(0).max(1).nullable(),
+    // The probability that light review is enough. Null when no Jev answer.
+    pLight: z.number().min(0).max(1).nullable(),
+  })
+  .superRefine((shape, ctx) => {
+    const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+    const axes = [
+      { key: "proof", value: shape.proof, reason: shape.proofReason, safe: "shots", cheap: "output" },
+      { key: "review", value: shape.review, reason: shape.reviewReason, safe: "full", cheap: "light" },
+    ] as const;
+    if (pickEnds.has(shape.proofReason) || pickEnds.has(shape.reviewReason)) {
+      // Rules 1 and 2: the pick ends with the safe value of each axis, the same reason on both, and no Jev answer.
+      if (shape.proofReason !== shape.reviewReason) fail("reviewReason", "user and no-jev apply to both axes");
+      for (const axis of axes) if (axis.value !== axis.safe) fail(axis.key, "user and no-jev give the safe value");
+      for (const key of ["model", "pOutput", "pLight"] as const) {
+        if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model and no probabilities");
+      }
+      return;
+    }
+    // Rules 3 and 4: Jev answered.
+    for (const key of ["model", "pOutput", "pLight"] as const) {
+      if (shape[key] === null) fail(key, "a shape with a Jev answer has the Jev model and the probabilities");
+    }
+    for (const axis of axes) {
+      if (axis.reason === "jev" && axis.value !== axis.cheap) fail(axis.key, "jev gives the cheap value");
+      if (axis.reason === "jev-unsure" && axis.value !== axis.safe) fail(axis.key, "jev-unsure gives the safe value");
+    }
+    if (shape.proofReason === "hold-path") fail("proofReason", "hold-path applies only to the review");
+    if (shape.reviewReason === "hold-path" && shape.review !== "full") fail("review", "hold-path gives the full review");
+  });
 
 // A run is one agent conversation inside a watch, from the claim to its end, and each resume after it.
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
@@ -993,7 +1024,9 @@ export const UpdateRun = z
     summary: z.string().min(1).nullable(),
     opsFollowUp: OpsFollowUp.nullable(),
     // Only on a handoff run, and only once: the runner sets it at the start of the run (ADR 0031). 409
-    // NOT_A_HANDOFF_RUN on another kind, and 409 HANDOFF_SHAPE_IS_SET when the run has a shape.
+    // NOT_A_HANDOFF_RUN on another kind, and 409 HANDOFF_SHAPE_IS_SET when the run has a shape. The run must be
+    // running and not stopped: 409 RUN_IS_STOPPED on a stopped run, and 409 RUN_IS_NOT_RUNNING on a run that is
+    // not running.
     handoffShape: HandoffShape,
     // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
     // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
