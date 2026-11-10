@@ -276,21 +276,28 @@ const bareItems = (root: HTMLElement) =>
     .filter((item) => !item.matches(".row, .card, .selectable, .run-item") && !item.firstElementChild?.matches(".row, .card"))
     .map((item) => item.outerHTML.slice(0, 120));
 
+// A paragraph holds only phrasing content. The browser closes a paragraph at a block element, so a block element in a
+// paragraph breaks the layout, and React warns about it.
+const BLOCKS = "p, div, ul, ol, li, dl, section, article, header, footer, nav, h1, h2, h3, h4, h5, h6, table, form, pre, blockquote";
+const blocksInParagraphs = (root: HTMLElement) =>
+  [...root.querySelectorAll(`p :is(${BLOCKS})`)].map((el) => el.closest("p")!.outerHTML.slice(0, 120));
+
 async function checkA11y() {
   expect(await axeViolations(document.body)).toEqual([]);
   expect(headingFaults(document.body)).toEqual([]);
   expect(bareItems(document.body)).toEqual([]);
+  expect(blocksInParagraphs(document.body)).toEqual([]);
 }
 
 describe.each(Object.keys(states) as State[])("each page, %s", (state) => {
-  it.each(Object.keys(pages))("%s has no axe violations, its headings have no gaps and each item of a stack is a row", async (path) => {
+  it.each(Object.keys(pages))("%s has no axe violations, its headings have no gaps, each item of a stack is a row and no paragraph holds a block", async (path) => {
     renderApp(fakeClient(states[state]), path);
     await pages[path]![state]();
     await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
     await checkA11y();
   });
 
-  it("each tab of the watch page has no axe violations, its headings have no gaps and each item of a stack is a row", async () => {
+  it("each tab of the watch page has no axe violations, its headings have no gaps, each item of a stack is a row and no paragraph holds a block", async () => {
     renderApp(fakeClient(states[state]), "/watches/w1");
     const names = () => screen.queryAllByRole("tab").map((t) => /^\w+/.exec(t.textContent ?? "")?.[0]);
     await waitFor(() => expect(names()).toEqual(tabsOf[state]));

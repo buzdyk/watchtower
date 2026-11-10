@@ -130,6 +130,15 @@ describe("issue page header", () => {
     expect(within(header(v)).getByRole("button", { name: "Start dev run" })).toBeInTheDocument();
   });
 
+  // The Watches tab shows each watch in a row, but the action line of the header shows the open watch as text.
+  it("shows the open watch in the action line as text in its paragraph, with no row and no block in the paragraph", async () => {
+    const v = view(fakeClient({ watches: async () => [watch({ id: "w2", issue: "WT-86" })] }), "/issues/WT-86");
+    const link = await within(header(v)).findByRole("link", { name: /^Watch started / });
+    expect(link.parentElement).toHaveClass("card-meta");
+    expect(header(v).querySelector(".issue-actions .row")).toBeNull();
+    expect(header(v).querySelectorAll("p p, p div")).toHaveLength(0);
+  });
+
   it("has Start dev run and no watch link when the issue has no open watch", async () => {
     const client = fakeClient({
       watches: async () => [watch({ id: "w2", issue: "WT-86", doneAt: "2026-10-22T10:00:00.000Z" })],

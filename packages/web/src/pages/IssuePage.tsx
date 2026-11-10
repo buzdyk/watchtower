@@ -132,7 +132,13 @@ export function IssuePage({ issue }: { issue: string }) {
             ))}
           </div>
           <Panel id={id} tab="watches" selected={tab} items={openFirst(data.watches)} empty="No watches on this issue.">
-            {(w) => <WatchItem watch={w} run={latestRun(data.runs, w)} />}
+            {(w) => (
+              <div className="row">
+                <p>
+                  <WatchItem watch={w} run={latestRun(data.runs, w)} />
+                </p>
+              </div>
+            )}
           </Panel>
           <Panel id={id} tab="questions" selected={tab} items={data.open} empty="No open questions on this issue.">
             {(q) => <OpenQuestion question={q} watchId={watchOf(data, q)} />}
@@ -244,36 +250,35 @@ function StartDevRun({ issue }: { issue: string }) {
 // run: the latest run of the watch. Every watch has a run, but the page reads the runs and the watches
 // at the same time, so the runs can be from before a new watch. Then run is null, and the next load
 // shows the run.
+// The caller gives the paragraph: the action line of the header, or a row in the Watches tab.
 function WatchItem({ watch, run }: { watch: Watch; run: Run | null }) {
   const id = useId();
   const runBadge = `${id}-run`;
   const doneBadge = `${id}-done`;
   const describedBy = [run && runBadge, watch.doneAt && doneBadge].filter(Boolean).join(" ") || undefined;
   return (
-    <div className="row">
-      <p>
-        <Link to={`/watches/${encodeURIComponent(watch.id)}`} aria-describedby={describedBy}>
-          Watch started <Time at={watch.createdAt} />
-        </Link>
-        {run && (
-          <>
-            {" "}
-            <span id={runBadge} className={`badge badge-${run.status}`}>
-              <span className="visually-hidden">Latest </span>
-              run {run.status}
-            </span>
-          </>
-        )}
-        {watch.doneAt && (
-          <>
-            {" "}
-            <span id={doneBadge} className="badge badge-watch-done">
-              done
-            </span>
-          </>
-        )}
-      </p>
-    </div>
+    <>
+      <Link to={`/watches/${encodeURIComponent(watch.id)}`} aria-describedby={describedBy}>
+        Watch started <Time at={watch.createdAt} />
+      </Link>
+      {run && (
+        <>
+          {" "}
+          <span id={runBadge} className={`badge badge-${run.status}`}>
+            <span className="visually-hidden">Latest </span>
+            run {run.status}
+          </span>
+        </>
+      )}
+      {watch.doneAt && (
+        <>
+          {" "}
+          <span id={doneBadge} className="badge badge-watch-done">
+            done
+          </span>
+        </>
+      )}
+    </>
   );
 }
 
