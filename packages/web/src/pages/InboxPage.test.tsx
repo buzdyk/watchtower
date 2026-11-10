@@ -233,7 +233,6 @@ describe("events", () => {
     ];
     const v = view(fakeClient({ feed: async () => ({ events, next: null }) }), "/events");
     const card = await v.findByRole("article", { name: "Store the runs: Opened a pull request." });
-    // The PR is an icon at the end of the header line, and the card has no links line.
     const link = within(card).getByRole("link", { name: "Pull request #9" });
     expect(link).toHaveAttribute("href", pr);
     expect(link).toHaveClass("icon-link");

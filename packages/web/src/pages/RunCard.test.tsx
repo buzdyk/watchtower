@@ -60,7 +60,7 @@ describe("run card", () => {
     expect(link).toHaveAttribute("href", "/watches/w0");
     expect(link).toHaveAttribute("title", "Open the watch of the check run");
     expect(link).toHaveTextContent(/^$/);
-    // The icon comes after the sentence, in the same line.
+    // The icon is in the line of the sentence.
     expect(link.closest(".run-held")).not.toBeNull();
   });
 
