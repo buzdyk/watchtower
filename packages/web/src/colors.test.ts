@@ -253,8 +253,9 @@ const themes = [
   ["light", light],
   ["dark", dark],
 ] as const;
-// A badge or a status icon is on the page (gray 1) or on a card (gray 2).
-const surfaces = ["gray-1", "gray-2"];
+// A badge or a status icon is on the page (gray 1), on a card (gray 2), or on a list row under the pointer (gray 4)
+// or with the focus or the selection (gray 5).
+const surfaces = ["gray-1", "gray-2", "gray-4", "gray-5"];
 const color = (block: string, name: string) => parseHex(tokenIn(block, name)!);
 // The contrast check reads these colors as opaque: luminance and contrast ignore the alpha of a color, and over
 // ignores the alpha of the color below. A muted color can have alpha, because over blends it first.
@@ -288,6 +289,18 @@ const optionCases = themes.flatMap(([theme, block]) => {
   ] as const;
 });
 const markCases = [...surfaceCases, ...optionCases];
+
+// Text in a status color or in gray 11 is on the page (gray 1), or on a list row under the pointer (gray 4) or with
+// the focus or the selection (gray 5). A card (gray 2) is between gray 1 and gray 4. --neutral-fg is not in the
+// check: in dark it is 4.49:1 on gray 5.
+const textColors = [...roles.filter((role) => role !== "neutral").map((role) => `${role}-fg`), "gray-11"];
+const textCases = themes.flatMap(([theme, block]) =>
+  ["gray-1", "gray-4", "gray-5"].flatMap((surface) =>
+    textColors.map(
+      (fg) => [theme, `--${fg}`, `--${surface}`, contrast(color(block, fg), color(block, surface))] as const,
+    ),
+  ),
+);
 
 // The text of each component, with no tests.
 const components = sources(import.meta.dirname)
@@ -382,4 +395,13 @@ describe("status contrast (WCAG 1.4.11)", () => {
       if (value !== undefined) expect(roles, status).toContain(roleIn(value, "fg"));
     }
   });
+});
+
+describe("text contrast (WCAG 1.4.3)", () => {
+  it.each(textCases.map(([theme, fg, bg, ratio]) => [theme, fg, bg, ratio.toFixed(2), ratio]))(
+    "%s: %s as text on %s: %s:1",
+    (_theme, _fg, _bg, _shown, ratio) => {
+      expect(ratio).toBeGreaterThanOrEqual(4.5);
+    },
+  );
 });

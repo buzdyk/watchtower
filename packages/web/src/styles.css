@@ -16,24 +16,25 @@
   --gray-12: #1c2024;
 
   /* Status roles (GitHub Primer). fg is text and icons, muted is a soft background, emphasis is a solid
-     background with --fg-on-emphasis on it. */
+     background with --fg-on-emphasis on it. Some fg tokens are one Primer step darker (in dark, lighter) than the fg
+     of Primer, so that their text holds 4.5:1 on a list row under the pointer or with the focus (gray 4 and 5). */
   --fg-on-emphasis: #ffffff;
-  --accent-fg: #0969da;
+  --accent-fg: #0550ae;
   --accent-muted: #ddf4ff;
   --accent-emphasis: #0969da;
-  --success-fg: #1a7f37;
+  --success-fg: #116329;
   --success-muted: #dafbe1;
   --success-emphasis: #1f883d;
-  --attention-fg: #9a6700;
+  --attention-fg: #7d4e00;
   --attention-muted: #fff8c5;
   --attention-emphasis: #9a6700;
-  --danger-fg: #d1242f;
+  --danger-fg: #a40e26;
   --danger-muted: #ffebe9;
   --danger-emphasis: #cf222e;
-  --done-fg: #8250df;
+  --done-fg: #6639ba;
   --done-muted: #fbefff;
   --done-emphasis: #8250df;
-  --severe-fg: #bc4c00;
+  --severe-fg: #953800;
   --severe-muted: #fff1e5;
   --severe-emphasis: #bc4c00;
   --neutral-fg: #59636e;
@@ -83,7 +84,7 @@
     --gray-12: #edeef0;
 
     --fg-on-emphasis: #ffffff;
-    --accent-fg: #4493f8;
+    --accent-fg: #58a6ff;
     --accent-muted: #388bfd1a;
     --accent-emphasis: #1f6feb;
     --success-fg: #3fb950;
@@ -92,13 +93,13 @@
     --attention-fg: #d29922;
     --attention-muted: #bb800926;
     --attention-emphasis: #9e6a03;
-    --danger-fg: #f85149;
+    --danger-fg: #ff7b72;
     --danger-muted: #f851491a;
     --danger-emphasis: #da3633;
-    --done-fg: #ab7df8;
+    --done-fg: #be8fff;
     --done-muted: #ab7df826;
     --done-emphasis: #8957e5;
-    --severe-fg: #db6d28;
+    --severe-fg: #f0883e;
     --severe-muted: #db6d281a;
     --severe-emphasis: #bd561d;
     --neutral-fg: #9198a1;
