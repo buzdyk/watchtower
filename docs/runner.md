@@ -133,7 +133,7 @@ In each pass, the report also sends one snapshot of all the worktree stacks of t
 
 - The runner lists the compose projects with `docker compose ls -a --format json`, with cwd `/` and a timeout of 30 seconds. A project is in the snapshot when its working directory is in `<repo>/.worktrees/<name>`, or in a subdirectory of it. The stack has the newest run of the worktree `<name>`, as the report to a run finds it, else no run.
 - A project in `.worktrees/` of the checkout of the runner cli is in the snapshot, with no run.
-- The project of the main checkout, the project of the checkout of the runner cli, a worktree whose name starts with a dot, and a project in another directory are not in the snapshot.
+- The project of the main checkout, the project of the checkout of the runner cli, a worktree whose name starts with a dot, a project in another directory, and a project from stdin are not in the snapshot. The directory of a project from stdin is not known: `docker compose ls` gives `-` as its compose file.
 - When the worktree directory is gone and `docker compose ls` still lists the project, the stack is in the snapshot with its services and no run.
 - The snapshot and the report to a run share the read of the services: a pass runs `docker compose ps` once for each project. A `ps` that fails or times out gives the stack no services and the first line of the error.
 - When `docker compose ls` fails, times out or gives no JSON, the snapshot has no stacks and the first line of the error. The report to a run goes on.
