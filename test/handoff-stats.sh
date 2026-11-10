@@ -49,7 +49,7 @@ const { handoffShape: _, ...noField } = run("h3", "w2", "handoff", at(5, 10));
 const runs = [
   run("h1", "w1", "handoff", at(3, 10), { handoffShape: shape("output", "light") }),
   run("h8", "w1", "handoff", at(3, 12), { status: "failed", claimedAt: null }),
-  run("h12", "w1", "handoff", at(3, 13), { status: "failed", sdkSessionId: null }),
+  run("h14", "w1", "handoff", at(3, 13), { status: "failed", sdkSessionId: null }),
   run("a1", "w1", "answer", at(3, 14)),
   run("h2", "w1", "handoff", at(4, 10), { handoffShape: shape("shots", "full") }),
   run("a2", "w1", "answer", at(4, 14)),
@@ -242,7 +242,7 @@ check "an answer run on a new PR of the watch is not a miss of the handoff on th
 check "the merge of a new PR of the watch gives no merged and no extraction to the handoff on the PR before it" \
   '[ "$(row output/full | cut -d" " -f7-8)" = "0 0" ]'
 check "a handoff whose agent did not start is not in a row, and the answer run after it counts on the handoff before it" \
-  '[ "$(row none | cut -d" " -f2)" = 2 ] && [ "$(row output/light | cut -d" " -f6)" = 1 ]'
+  '[ "$(row none | cut -d" " -f2)" = 4 ] && [ "$(row output/light | cut -d" " -f6)" = 1 ]'
 check "an answer run whose agent did not start is not a miss" '[ "$(row shots/full | cut -d" " -f6)" = 1 ]'
 check "a handoff whose agent did not start gets a note" \
   '[[ $out == *"1 handoff run(s) in the window ended before their agent started: not counted."* ]]'
