@@ -7,7 +7,7 @@
 
 [ADR 0025](0025-answer-runs-draft-the-replies-of-a-review-round.md) adds a rule to the queue of a merge run: the runner queues none in a watch whose newest reply round is in `draft`, `sending` or `failed`.
 
-[ADR 0032](0032-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner, with one primary checkout. "The runner" is the runner of the team of the watch, and `watchtower.yaml` is the file in the `/workspace` of its devcontainer.
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner, with one primary checkout. "The runner" is the runner of the team of the watch, and `watchtower.yaml` is the file in the `/workspace` of its devcontainer.
 
 Status: accepted
 Date: 2026-10-26

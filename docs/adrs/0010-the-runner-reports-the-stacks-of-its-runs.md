@@ -6,7 +6,7 @@
 
 [ADR 0031](0031-the-runner-reports-each-worktree-stack-of-the-host-in-a-read-only-snapshot.md) changes three rules of the Decision: Watch Tower shows only the stacks of its runs, the runner does not list all projects, and no route takes a project name. The runner lists the compose projects and sends one read-only snapshot of all worktree stacks to `PUT /stacks`, also of a stack with no run. `PUT /stacks` takes the project names of the snapshot, and no route takes a project name to act on a stack. So two consequences do not apply to the snapshot: "a stack that a person starts by hand does not show" for a stack in a worktree, and "a stack whose worktree is gone has no run, so it does not show". `PUT /runs/:id/stack` and the run card stay.
 
-[ADR 0032](0032-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own devcontainer with its own DinD. "The devcontainer" is the devcontainer of the runner of the team, and the runner reaches only the compose projects of its own dockerd.
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own devcontainer with its own DinD. "The devcontainer" is the devcontainer of the runner of the team, and the runner reaches only the compose projects of its own dockerd.
 
 Status: accepted
 Date: 2026-10-25

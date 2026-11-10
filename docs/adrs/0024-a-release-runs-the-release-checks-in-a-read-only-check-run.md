@@ -5,6 +5,8 @@ Date: 2026-11-01
 
 [ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) gives a check run test tools that write to one test PR, when `release_test_pr` is set. This permits a write that this ADR rejects: a handoff run, a review thread or a reply round. The writes go only to the test PR and its watch.
 
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner. Only the runner of the `WT` team records release checks and starts check runs.
+
 ## Context
 
 An agent finds checks that it can do only after the change is on `main` and on the live stack. It

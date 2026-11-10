@@ -2,7 +2,7 @@
 
 [ADR 0023](0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md) adds a fourth action, `release`: a pull, the follow-up that the changes since the newest `done` release name (`make up` for the first release), and a check of the health, with a record in a `releases` table. A release runs its follow-up in its own run, so the rule that an ops run does not start another action does not apply to it.
 
-[ADR 0032](0032-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own supervisor. An ops run has the team of its supervisor, a supervisor claims only the ops runs of its team, and the rule of one active ops run applies to each team. The actions run on the `/workspace` of the devcontainer of the team.
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own supervisor. `POST /ops` takes a team, and the Ops page picks it. The api keeps one supervisor report and heartbeat for each team. A supervisor claims only the ops runs of its team, and at most one ops run is active for each team. The supervisor of a project devcontainer has only the `runner` action: it installs the runner package again at the contract version of the api and starts the runner again. `pull` and `up` exist only for `WT`, in the watchtower devcontainer.
 
 Status: accepted
 Date: 2026-10-28
