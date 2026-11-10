@@ -313,6 +313,8 @@ export function createAgentTurn({
     // True from the call of query(), or of onStart after a failed PR check: the wakeups of the turn are delivered.
     // A stop before it is a stop before the turn started.
     let started = false;
+    // True from the call of query(). A turn with no query gets no stop activity.
+    let queried = false;
     try {
       const update = inCheckout ? checkout.running() : undefined;
       if (update) await update;
@@ -440,6 +442,7 @@ export function createAgentTurn({
       if (abortController.signal.aborted) throw new Error(STOPPED);
       started = true;
       const messages = query({ prompt, options });
+      queried = true;
       await onStart?.();
       // The label of each subagent that an agent started in this query, by the ID of its Agent call. A
       // subagent can start a subagent, so the runner keeps the Agent calls of each thread.
@@ -488,7 +491,7 @@ export function createAgentTurn({
       else error = masked(err instanceof TurnError ? err.message : String(err), env);
       notStarted = err instanceof TurnError;
       // The SDK fires no Stop hook for an aborted query, so the activity gets the end of the turn here.
-      if (stopped && started) activity.stop();
+      if (stopped && queried) activity.stop();
     } finally {
       stopBeats();
       controllers.delete(abortController);
