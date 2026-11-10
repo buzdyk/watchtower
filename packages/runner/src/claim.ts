@@ -15,7 +15,6 @@ import { abortable } from "./abort.ts";
 import { contractReader } from "./contract-check.ts";
 import { brief, isStopped, message, unparsed } from "./errors.ts";
 import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.ts";
-import { SAFE_SHAPE } from "./handoff/blocks.ts";
 import type { GitHubPort, OpenPr } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import type { createOrder } from "./order.ts";
@@ -181,9 +180,13 @@ export function createClaim({
         const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
         const { url: prUrl } = await step(watchPr(r.watchId, cwd, branch));
         await step(fetchOrigin(cwd));
-        // The shape of the run gives its steps. A run with no stored shape gets the safe side (ADR 0031).
-        const prompt = withUserMessage(handoffPrompt(prNumber(prUrl), r.handoffShape ?? SAFE_SHAPE), r.prompt);
-        await startRun(r, { kind: "handoff", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
+        // The stored shape of the run gives its steps. A run with no shape starts with /handoff-pr, and the turn gives
+        // it the skills and the lines of /handoff-pr (ADR 0031). The run goes to startRun with this shape, so the first
+        // turn and each resume agree.
+        const shape = r.handoffShape;
+        const prompt = withUserMessage(handoffPrompt(prNumber(prUrl), shape), r.prompt);
+        const input = { kind: "handoff", prompt, cwd, branch: branch, worktree: cwd, prUrl } as const;
+        await startRun({ ...r, handoffShape: shape }, input, stopBeats);
         return;
       }
       if (r.kind === "answer") {
