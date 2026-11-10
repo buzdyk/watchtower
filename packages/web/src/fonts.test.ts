@@ -117,8 +117,10 @@ describe("fonts", () => {
     expect(rule(".process-node-count")).toMatch(/font-variant-numeric:\s*tabular-nums;/);
   });
 
-  it("gives prose the prose leading: the spec, the chat and the findings", () => {
-    expect(rule(".message-markdown, .message-text, .spec, .sighting-description, .context, .summary")).toMatch(
+  it("gives prose the prose leading: the spec, the chat, the findings and the summary, error and reason of a run", () => {
+    expect(
+      rule(".message-markdown, .message-text, .spec, .sighting-description, .context, .summary, .run-summary, .run-error, .run-reason"),
+    ).toMatch(
       /line-height:\s*var\(--leading-prose\);/,
     );
   });
