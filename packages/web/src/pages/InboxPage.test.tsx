@@ -320,6 +320,7 @@ describe("questions", () => {
     expect(within(open).queryByRole("button", { name: /^(Minimize|Show)$/ })).not.toBeInTheDocument();
     expect(within(open).getByRole("button", { name: "Confirm answer" })).toBeDisabled();
     expectWatchIcon(open, "Open the watch", "/watches/w1");
+    expect(within(open).getByRole("link", { name: "Open the watch" }).querySelector("svg")).toHaveClass("lucide-tower-control");
   });
 
   it("shows a card without an issue with a link to its watch in place of the issue key", async () => {
@@ -334,6 +335,8 @@ describe("questions", () => {
     expect(within(open).queryByRole("link", { name: /^WT-/ })).not.toBeInTheDocument();
     expect(within(open).getByRole("radio", { name: "SQLite file Recommended" })).toBeInTheDocument();
     expectWatchIcon(open, "Open chat", "/watches/w2");
+    // A watch with no issue is a chat: the icon is a speech bubble, not a tower.
+    expect(within(open).getByRole("link", { name: "Open chat" }).querySelector("svg")).toHaveClass("lucide-message-square");
   });
 
   it("shows a question with a run that is not loaded with the answer form and no link to the watch page", async () => {
