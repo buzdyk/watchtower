@@ -175,6 +175,16 @@ out=$(scripts/handoff-stats --since nope 2>&1)
 rc=$?
 check "a date that does not parse is a usage error, exit 2" '[ $rc -eq 2 ] && [[ $out == *"--since needs a date"* ]]'
 
+out=$(TZ=Asia/Makassar scripts/handoff-stats --since 2026-11-03T00:00 2>&1)
+rc=$?
+check "a time with no offset is a usage error, exit 2" '[ $rc -eq 2 ] && [[ $out == *"--since needs a date"* ]]'
+
+out=$(TZ=Asia/Makassar scripts/handoff-stats --since 2026-11-03T08:00+08:00 2>&1)
+check "a time with an offset gives the time in UTC" '[[ $out == *"handoff runs since 2026-11-03T00:00:00.000Z"* ]]'
+
+out=$(TZ=Asia/Makassar scripts/handoff-stats --since 2026-11-03 2>&1)
+check "a date is the start of the day in UTC" '[[ $out == *"handoff runs since 2026-11-03T00:00:00.000Z"* ]]'
+
 out=$(WATCHTOWER_API_URL=http://127.0.0.1:1 scripts/handoff-stats 2>&1)
 rc=$?
 check "an api that does not answer is exit 1" '[ $rc -eq 1 ] && [[ $out == *"does not answer"* ]]'

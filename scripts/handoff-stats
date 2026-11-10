@@ -26,7 +26,8 @@
 // Usage:
 //   scripts/handoff-stats [--since <date>]
 //
-//   --since DATE  the start of the window, for example 2026-11-01. Default: 7 days before now.
+//   --since DATE  the start of the window: a date, for example 2026-11-01, which is 00:00 UTC, or a time with Z or
+//                 an offset, for example 2026-11-01T09:00+08:00. Default: 7 days before now.
 //
 // WATCHTOWER_API_URL is the api, default http://localhost:8100. WATCHTOWER_TOKEN, when set, goes in each request.
 
@@ -38,7 +39,7 @@ const GAP_MAX_MS = 30 * 60 * 1000;
 
 function usage(message) {
   if (message) process.stderr.write(`handoff-stats: ${message}\n`);
-  process.stderr.write("usage: scripts/handoff-stats [--since <date>]\n");
+  process.stderr.write("usage: scripts/handoff-stats [--since <YYYY-MM-DD (UTC) | time with Z or offset>]\n");
   process.exit(2);
 }
 
@@ -49,10 +50,15 @@ while (args.length > 0) {
   if (arg === "--since") {
     const value = args.shift();
     if (!value) usage("--since needs a date");
-    since = new Date(value);
-    if (Number.isNaN(since.getTime())) usage(`--since needs a date, not "${value}"`);
+    // Date reads a time with no offset as local time: the script refuses it.
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(value);
+    const dateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(value);
+    since = new Date(date ? `${value}T00:00:00Z` : value);
+    if (!(date || dateTime) || Number.isNaN(since.getTime())) {
+      usage(`--since needs a date (YYYY-MM-DD, UTC) or a time with Z or an offset, not "${value}"`);
+    }
   } else if (arg === "-h" || arg === "--help") {
-    process.stdout.write("usage: scripts/handoff-stats [--since <date>]\n");
+    process.stdout.write("usage: scripts/handoff-stats [--since <YYYY-MM-DD (UTC) | time with Z or offset>]\n");
     process.exit(0);
   } else usage(`unknown argument ${arg}`);
 }
