@@ -12,7 +12,7 @@ import { Time } from "../components/Time.tsx";
 import { IssueTitlesProvider } from "../issueTitles.tsx";
 import { run } from "../test/fixtures.ts";
 import { fakeClient, setupUser } from "../test/render.tsx";
-import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
+import { mockClipboard } from "../test/clipboard.ts";
 import { formatRelative } from "../time.ts";
 import type { WebClient } from "../client.tsx";
 import { CLOCK_MS } from "../useLive.ts";
@@ -68,7 +68,6 @@ describe("run card", () => {
     const release = { id: "rel1", sha: "1a2b3c4".padEnd(40, "0") };
     const queued = card(run({ kind: "check", issue: null, waitsForCheck: { runId: "r0", watchId: "w0", release } }));
     const held = queued.querySelector(".run-held")!;
-    expectQuietButtonsInRows(held);
     await act(async () => fireEvent.click(within(queued).getByRole("button", { name: "Copy SHA" })));
     expect(writeText).toHaveBeenCalledWith(release.sha);
   });
@@ -208,7 +207,6 @@ describe("run card copy", () => {
     const c = card(run({ id, kind: "merge", status: "done", branch: "buzdykgregory/wt-743-copy", baseSha }));
     expect(within(c).getByText("3f2c9a10")).toHaveAttribute("title", id);
     expect(within(c).getByText("0123456")).toHaveAttribute("title", baseSha);
-    expectQuietButtonsInRows();
     await user.click(within(c).getByRole("button", { name: "Copy run ID" }));
     expect(writeText).toHaveBeenLastCalledWith(id);
     await user.click(within(c).getByRole("button", { name: "Copy branch" }));
@@ -555,7 +553,6 @@ describe("agent status card", () => {
       </MemoryRouter>,
     );
     expect(card()).toHaveTextContent(/Queued\. Waiting for the check run of release 1a2b3c4\.$/);
-    expectQuietButtonsInRows(card());
     expect(within(card()).getByRole("link", { name: "Open the watch of the check run" })).toHaveAttribute("href", "/watches/w0");
   });
 

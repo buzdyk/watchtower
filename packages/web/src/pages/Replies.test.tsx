@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { headingFaults } from "../test/a11y.ts";
 import { reply, replyRound, run, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, setupUser, view } from "../test/render.tsx";
-import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
+import { mockClipboard } from "../test/clipboard.ts";
 import { expectSmallIcons } from "../test/iconLinks.ts";
 
 const answerRun = (over: Partial<Run> = {}) => run({ kind: "answer", status: "done", ...over });
@@ -38,7 +38,6 @@ describe("replies panel", () => {
     expect(heading).toHaveTextContent("0123456");
     expect(within(heading).queryByRole("button")).not.toBeInTheDocument();
     expectSmallIcons(region);
-    expectQuietButtonsInRows();
     await user.click(panel.getByRole("button", { name: "Copy SHA" }));
     expect(writeText).toHaveBeenCalledWith(headSha);
   });

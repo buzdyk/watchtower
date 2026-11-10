@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
 import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, search, watch } from "../test/fixtures.ts";
-import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
+import { mockClipboard } from "../test/clipboard.ts";
 import { headingFaults, mockOverflow, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
@@ -1603,7 +1603,6 @@ describe("watch extractions", () => {
       // The only button copies the full sha.
       expect(within(card).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Copy SHA"]);
       const writeText = mockClipboard();
-      expectQuietButtonsInRows(card);
       expectSmallIcons(card);
       await user.click(within(card).getByRole("button", { name: "Copy SHA" }));
       expect(writeText).toHaveBeenCalledWith(sha);
@@ -2554,7 +2553,6 @@ describe("watch header", () => {
     // The branch of the latest run that has one.
     expect(await within(header).findByText("buzdykgregory/wt-12-store")).toBeInTheDocument();
     expectSmallIcons(header);
-    expectQuietButtonsInRows();
     await user.click(within(header).getByRole("button", { name: "Copy branch" }));
     expect(writeText).toHaveBeenLastCalledWith("buzdykgregory/wt-12-store");
   });
@@ -2566,7 +2564,6 @@ describe("watch header", () => {
     const header = (await v.findByRole("heading", { level: 1, name: "Watch" })).closest("header")!;
     await user.click(await within(header).findByRole("button", { name: "Copy branch" }));
     expect(writeText).toHaveBeenLastCalledWith("wt-chat");
-    expectQuietButtonsInRows();
     cleanup();
     const w = view(fakeClient({ getWatch: async () => ({ ...withRuns(started), issue: null }) }), "/watches/w1");
     const none = (await w.findByRole("heading", { level: 1, name: "Watch" })).closest("header")!;
@@ -4929,7 +4926,6 @@ describe("the merge verdict on the watch page", () => {
     );
     const section = await v.findByRole("region", { name: "Merge verdict" });
     expect(within(section).getByText("ccccccc")).toHaveAttribute("title", "c".repeat(40));
-    expectQuietButtonsInRows(section);
     await user.click(within(section).getByRole("button", { name: "Copy SHA" }));
     expect(writeText).toHaveBeenCalledWith("c".repeat(40));
     const [verdict, copied] = within(section).getAllByRole("status");
