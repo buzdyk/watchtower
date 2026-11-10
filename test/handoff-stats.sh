@@ -19,7 +19,7 @@ import { createServer } from "node:http";
 
 const at = (day, hour, minute = 0) => new Date(Date.UTC(2026, 10, day, hour, minute)).toISOString();
 const run = (id, watchId, kind, createdAt, more = {}) =>
-  ({ id, watchId, kind, status: "done", createdAt, claimedAt: createdAt, handoffShape: null, ...more });
+  ({ id, watchId, kind, status: "done", createdAt, claimedAt: createdAt, handoffShape: null, sdkSessionId: "s", ...more });
 // One shape for each pair of values, each with reasons that the pick of ADR 0031 can give.
 const jev = (pOutput, pLight) => ({ model: "jev-latest@1.14.0", pOutput, pLight });
 const shapes = {
@@ -32,7 +32,8 @@ const shape = (proof, review) => shapes[`${proof}/${review}`];
 const act = (kind, time, agent = null) => ({ kind, at: time, agent });
 
 // w1: two handoffs with shapes, an answer run after each, and a merged PR. Between h1 and its answer run, a failed
-//     handoff that the runner did not claim.
+//     handoff that the runner did not claim, and a failed handoff with no shape whose agent did not start. After the
+//     answer run of h2, a failed answer run whose agent did not start.
 // w2: a handoff from before the window, an answer after it, then a handoff from an api with no handoffShape field,
 //     and a queued handoff. The PR is not merged.
 // w3: a handoff with 1000 activities, the limit of the list.
@@ -44,9 +45,11 @@ const { handoffShape: _, ...noField } = run("h3", "w2", "handoff", at(5, 10));
 const runs = [
   run("h1", "w1", "handoff", at(3, 10), { handoffShape: shape("output", "light") }),
   run("h8", "w1", "handoff", at(3, 12), { status: "failed", claimedAt: null }),
+  run("h12", "w1", "handoff", at(3, 13), { status: "failed", sdkSessionId: null }),
   run("a1", "w1", "answer", at(3, 14)),
   run("h2", "w1", "handoff", at(4, 10), { handoffShape: shape("shots", "full") }),
   run("a2", "w1", "answer", at(4, 14)),
+  run("a5", "w1", "answer", at(4, 16), { status: "failed", sdkSessionId: null }),
   run("h5", "w2", "handoff", at(1, 10)),
   run("a3", "w2", "answer", at(2, 10)),
   noField,
@@ -193,6 +196,11 @@ check "an answer run on a new PR of the watch is not a miss of the handoff on th
   '[ "$(row shots/light | cut -d" " -f6)" = 0 ]'
 check "the merge of a new PR of the watch gives no merged and no extraction to the handoff on the PR before it" \
   '[ "$(row output/full | cut -d" " -f7-8)" = "0 0" ]'
+check "a handoff whose agent did not start is not in a row, and the answer run after it counts on the handoff before it" \
+  '[ "$(row none | cut -d" " -f2)" = 2 ] && [ "$(row output/light | cut -d" " -f6)" = 1 ]'
+check "an answer run whose agent did not start is not a miss" '[ "$(row shots/full | cut -d" " -f6)" = 1 ]'
+check "a handoff whose agent did not start gets a note" \
+  '[[ $out == *"1 handoff run(s) in the window failed before their agent started: not counted."* ]]'
 check "a handoff that has not ended gets a note" '[[ $out == *"1 handoff run(s) in the window have not ended: not counted."* ]]'
 check "the row with no shape comes first" '[ "$(echo "$out" | sed -n 4p | cut -d" " -f1)" = none ]'
 check "the shape rows come after it in name order" \
