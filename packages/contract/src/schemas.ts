@@ -993,7 +993,9 @@ export const UpdateRun = z
     summary: z.string().min(1).nullable(),
     opsFollowUp: OpsFollowUp.nullable(),
     // Only on a handoff run, and only once: the runner sets it at the start of the run (ADR 0031). 409
-    // NOT_A_HANDOFF_RUN on another kind, and 409 HANDOFF_SHAPE_IS_SET when the run has a shape.
+    // NOT_A_HANDOFF_RUN on another kind, and 409 HANDOFF_SHAPE_IS_SET when the run has a shape. The run must be
+    // running and not stopped: 409 RUN_IS_STOPPED on a stopped run, and 409 RUN_IS_NOT_RUNNING on a run that is
+    // not running.
     handoffShape: HandoffShape,
     // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
     // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.

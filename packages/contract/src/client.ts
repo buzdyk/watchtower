@@ -379,7 +379,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // not running, for example interrupted or done. On a waiting run, it changes nothing: a retry gets 200. A
       // change to waiting, done or failed with a runner gets 409 when the turn of the run is of another runner,
       // or when the run is interrupted. On a stopped run, a body with status or error gets 409 RUN_IS_STOPPED,
-      // before the check of the runner.
+      // before the check of the runner. A body with handoffShape gets 409 when the run is stopped or is not
+      // running, also on a waiting run.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
