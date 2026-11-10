@@ -1174,7 +1174,7 @@ export const DiskState = z.object({ report: DiskReport.nullable() });
 export const StackReport = z.object({
   // COMPOSE_PROJECT_NAME. Shown only. No route acts on a stack by it.
   project: z.string().min(1),
-  // The working directory of the project, as docker compose ls gives it.
+  // The directory of the first compose file of the project (ConfigFiles of docker compose ls).
   worktree: z.string().min(1),
   // The newest run of the worktree. Null when the worktree has no run. The api stores null for an id that is
   // not a run.
