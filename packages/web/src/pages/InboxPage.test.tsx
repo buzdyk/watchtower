@@ -241,6 +241,9 @@ describe("events", () => {
     const meta = card.querySelector(".card-meta")!;
     expect(meta.lastElementChild).toBe(link);
     expect(card.querySelector(".run-links")).toBeNull();
+    // jsdom does no layout: the rule gives no space below the summary or the detail when it is the last line.
+    expect(/\.event > :is\(\.summary, \.event-detail\):last-child\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/margin-bottom:\s*0/);
+    expect(card.lastElementChild).toHaveClass("summary");
     const other = v.getByRole("article", { name: "Store the runs: Done." });
     expect(within(other).queryByRole("link", { name: /^Pull request/ })).not.toBeInTheDocument();
   });
