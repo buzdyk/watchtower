@@ -384,9 +384,9 @@ export function createAgentTurn({
                 }
               : {}),
             // The session lists only the skills that the steps of the shape use. A resume of a run with no shape, from
-            // before the runner picked shapes, gets the skills of /handoff-pr. The SDK enforces the limit for the main agent. It is meant for each subagent
-            // too: the first live run checks it (ADR 0009). No agents option: its skills field preloads the skills
-            // into each subagent, and does not limit them.
+            // before the runner picked shapes, gets the skills of /handoff-pr. The SDK enforces the limit for the main
+            // agent. It is meant for each subagent too: the first live run checks it (ADR 0009). No agents option: its
+            // skills field preloads the skills into each subagent, and does not limit them.
             ...(r.kind === "handoff" ? { skills: r.handoffShape ? handoffSkills(r.handoffShape) : HANDOFF_PR_SKILLS } : {}),
             ...(r.kind === "answer" ? { skills: ANSWER_SKILLS } : {}),
             // A scoping agent reads the repo and writes only to Watch Tower. A check run too, and the disallow list is a
