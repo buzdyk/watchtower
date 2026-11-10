@@ -141,7 +141,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
   });
   it("give each step that the review round table of runner-tools names to the blocks of its review", () => {
     const rows = RUNNER_TOOLS.split("\n").filter((line) => /^\| [^|]+ \| \d\. [^|]+ \| \d\. [^|]+ \|$/.test(line));
-    expect(rows.map((row) => row.split("|")[1].trim())).toEqual([
+    expect(rows.map((row) => row.split("|")[1]!.trim())).toEqual([
       "Open the round",
       "Post each finding",
       "Answer a fix",
@@ -154,7 +154,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     const full = steps(handoffPrompt(42, { proof: "shots", review: "full" }));
     const light = steps(handoffPrompt(42, { proof: "shots", review: "light" }));
     for (const row of rows) {
-      const [, , fullCell, lightCell] = row.split("|");
+      const [, , fullCell, lightCell] = row.split("|") as [string, string, string, string];
       expect(full).toContain(heading(fullCell));
       expect(steps(SKILL)).toContain(heading(fullCell));
       expect(light).toContain(heading(lightCell));
