@@ -161,7 +161,6 @@ for (const [watchId, ofWatch] of byWatch) {
   }
 }
 
-// none first, then the shapes in name order.
 const order = ["none", ...[...rows.keys()].filter((k) => k !== "none").sort()];
 const per = (value, count, digits) => (count === 0 ? "-" : (value / count).toFixed(digits));
 const table = [
