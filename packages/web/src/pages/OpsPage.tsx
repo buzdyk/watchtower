@@ -359,12 +359,17 @@ function StackCard({ stack, old }: { stack: StackRow; old: boolean }) {
       ) : (
         <ul className="stack-services" aria-label="Services">
           {/* compose ps gives one row for each container, so a name can repeat: a replica or a one-off compose run. */}
-          {stack.services.map((service, i) => (
-            <li key={`${service.name}-${i}`} className={serviceStandsOut(service) ? "stack-service-out" : undefined}>
-              <span className="stack-service-name">{service.name}</span> <span>{service.state}</span>
-              {service.health !== null && <span>, {service.health}</span>}
-            </li>
-          ))}
+          {stack.services.map((service, i) => {
+            const out = serviceStandsOut(service);
+            return (
+              <li key={`${service.name}-${i}`} className={out ? "stack-service-out" : undefined}>
+                <span className="stack-service-name">{service.name}</span> <span>{service.state}</span>
+                {service.health !== null && <span>, {service.health}</span>}
+                {/* The class shows the mark. A screen reader reads this text. */}
+                {out && <span className="visually-hidden">, needs attention</span>}
+              </li>
+            );
+          })}
         </ul>
       )}
     </article>

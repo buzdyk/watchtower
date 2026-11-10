@@ -969,7 +969,7 @@ describe("ops page", () => {
       const [row] = await rows(v);
       const keyErrors = error.mock.calls.filter((args) => /same key/.test(String(args[0])));
       error.mockRestore();
-      expect(services(row!).map((s) => s.textContent)).toEqual(["api running", "api exited"]);
+      expect(services(row!).map((s) => s.textContent)).toEqual(["api running", "api exited, needs attention"]);
       expect(keyErrors).toEqual([]);
     });
 
@@ -990,6 +990,9 @@ describe("ops page", () => {
       );
       const [row] = await rows(v);
       expect(services(row!).map((s) => s.classList.contains("stack-service-out"))).toEqual([true, true, true, false]);
+      const marks = services(row!).map((s) => within(s).queryByText(", needs attention"));
+      expect(marks.map((m) => m !== null)).toEqual([true, true, true, false]);
+      for (const mark of marks.slice(0, 3)) expect(mark).toHaveClass("visually-hidden");
       // A stack with a running service is not down.
       expect(row).not.toHaveClass("stack-down");
     });
