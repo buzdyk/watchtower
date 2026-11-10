@@ -5,7 +5,7 @@ import { retryPost } from "./post.ts";
 
 // The activity of a run: each tool call, each end of a turn, and the start and end of each subagent. The
 // hooks of the Agent SDK give it. A turn that ends with no Stop or StopFailure hook (a hook that ends it, an abort,
-// or an error) gets its stop from the runner.
+// or an error) gets its stop from the runner or the supervisor.
 
 // The input fields that the summary of a tool call shows. A tool that is not here gets no summary: the
 // input hash still tells two calls apart. The summary never holds the contents of a file. The summary of

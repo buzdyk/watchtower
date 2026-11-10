@@ -397,12 +397,14 @@ export function createSupervisor({
       }
     } catch (err) {
       error = abortController.signal.aborted ? SUPERVISOR_STOPPED : mask(err instanceof Error ? err.message : String(err));
-      // A turn that ends with no Stop or StopFailure hook (an abort, or an error) gets its stop from the runner.
-      if (queried) activity.stop();
     } finally {
       beats.abort();
       controllers.delete(abortController);
     }
+    // The SDK fires no Stop or StopFailure hook for a turn that stopAfter ends with continue: false (after
+    // ask_question or op_finish), for an aborted query, or for a query that throws, so the supervisor posts the stop
+    // of a turn whose query started. stop() posts nothing when the last activity of the run is a stop of the agent.
+    if (queried) activity.stop();
     // As in the runner: an api that does not answer does not hold the status of the run.
     const flushWait = new AbortController();
     await Promise.race([activity.flush(), sleep(ACTIVITY_FLUSH_MS, flushWait.signal)]);
