@@ -410,9 +410,6 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // The Linear documents of the run. Newest updatedAt first.
       documents: (runId: string, options?: RequestOptions) =>
         call("GET", `/runs/${id(runId)}/documents`, z.array(s.RunDocument), undefined, options),
-      // The runs that are the newest run of their worktree, of watches that are not in progress, whose last
-      // report has a running service. Newest report first.
-      stacks: () => call("GET", "/runs/stacks", z.array(s.Run)),
       // The draft replies of an answer run, as a draft round of the watch of the run. The round of the watch
       // in draft or failed becomes superseded. 409 for an ops run, and for a run older than the run of a round
       // of the watch.

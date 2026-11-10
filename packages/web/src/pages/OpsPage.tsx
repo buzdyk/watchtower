@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { useSearchParams } from "react-router";
-import type { OpsAction, OpsState, Release, Run } from "@watchtower/contract";
+import { Link, useSearchParams } from "react-router";
+import type { OpsAction, OpsState, Release, Run, Stacks } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -8,6 +8,7 @@ import { WatchIconLink } from "../components/IconLinks.tsx";
 import { topicsOf } from "../topics.ts";
 import { Time } from "../components/Time.tsx";
 import { useLive, useNow } from "../useLive.ts";
+import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 
 // The supervisor reports each minute (ADR 0017). A report older than this is not current: the supervisor stopped.
 export const SUPERVISOR_STALE_MS = 2 * 60_000;
@@ -26,14 +27,15 @@ const COMMANDS: OpsAction[] = ["runner", "pull", "up"];
 // The list shows this number of the newest releases, and Load more shows this number more.
 export const RELEASES_PAGE = 5;
 
-type Tab = "releases" | "commands";
+type Tab = "releases" | "commands" | "stacks";
 const TABS: { key: Tab; label: string }[] = [
   { key: "releases", label: "Releases" },
   { key: "commands", label: "Commands" },
+  { key: "stacks", label: "Stacks" },
 ];
 // The tab is in the URL (?tab=commands), so that a link can open it. With no tab, or an unknown tab, the page opens
 // the Releases tab.
-const tabOf = (params: URLSearchParams): Tab => (params.get("tab") === "commands" ? "commands" : "releases");
+const tabOf = (params: URLSearchParams): Tab => TABS.find((t) => t.key === params.get("tab"))?.key ?? "releases";
 
 // The statuses of an op that is not over. While one op has one, no other op starts.
 const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
@@ -78,6 +80,7 @@ export function OpsPage() {
   };
   const state = useLive(() => client.ops.get(), topicsOf("ops"));
   const releases = useLive(() => client.releases.list(), topicsOf("releases"));
+  const stacks = useLive(() => client.stacks.get(), topicsOf("stacks"));
   const now = useNow();
   const [sending, setSending] = useState(false);
   // The error of the last start that failed, with its action and the createdAt of the op that the row of the action
@@ -163,7 +166,8 @@ export function OpsPage() {
           Could not start the op: {error}
         </p>
       )}
-      {/* The supervisor line and the error of a start are above the tabs: they apply to the buttons of both tabs. */}
+      {/* The supervisor line and the error of a start are above the tabs: they apply to the buttons of the Releases
+          and Commands tabs. The Stacks tab has no button. */}
       <div className="tabs" role="tablist" aria-label="Ops" onKeyDown={onKeyDown}>
         {TABS.map((t) => (
           <button
@@ -224,9 +228,152 @@ export function OpsPage() {
               ))}
             </ol>
           )}
+          {tab === t.key && t.key === "stacks" && (
+            <StacksPanel snapshot={stacks.data} loading={stacks.loading} error={stacks.error} />
+          )}
         </div>
       ))}
     </section>
+  );
+}
+
+type StackRow = Stacks["stacks"][number];
+type StackService = NonNullable<StackRow["services"]>[number];
+
+// True when the snapshot is too old to show the state of its stacks: the state is unknown (ADR 0010, and ADR 0032).
+export const stacksAreOld = (reportedAt: string, now: number) => now - Date.parse(reportedAt) > STACK_REPORT_LIMIT_MS;
+
+const running = (service: StackService) => service.state === "running";
+const serviceStandsOut = (service: StackService) =>
+  !running(service) || (service.health !== null && service.health !== "healthy");
+// A stack is down when no service runs, or when the runner could not read it.
+const stackIsDown = (stack: StackRow) => stack.services === null || !stack.services.some(running);
+// A stack of a done watch with a running service: the sweep of ADR 0022 did not stop it.
+export const doneStillUp = (stack: StackRow) =>
+  stack.run?.watchDone === true && (stack.services ?? []).some(running);
+
+// The name of the worktree: the name after the last /.worktrees/ of the path. The path is the directory of the first
+// compose file of the stack, which can be a subdirectory of the worktree. A path with no /.worktrees/ gives its last
+// name.
+const worktreeName = (path: string) => {
+  const trimmed = path.replace(/\/+$/, "");
+  const marker = "/.worktrees/";
+  const at = trimmed.lastIndexOf(marker);
+  const name = at === -1 ? trimmed.split("/").pop() : trimmed.slice(at + marker.length).split("/")[0];
+  return name || path;
+};
+
+// The last snapshot of the worktree stacks of the host (ADR 0032), in the order of the api: by
+// project. The tab only reads: the user stops a stack in a terminal. It is not a live region: a screen reader does not
+// announce a change of a stack that the user did not cause.
+function StacksPanel({ snapshot, loading, error }: { snapshot?: Stacks; loading: boolean; error?: Error }) {
+  const id = useId();
+  const now = useNow();
+  const old = snapshot?.reportedAt != null && stacksAreOld(snapshot.reportedAt, now);
+  return (
+    <section className="ops-stacks" aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`} className="section-title">
+        Stacks
+      </h2>
+      {loading && (
+        <p className="state" role="status">
+          Loading…
+        </p>
+      )}
+      {error && (
+        <p className="state state-error" role="alert">
+          {snapshot ? "Could not refresh the stacks. Showing the last data." : `Could not load the stacks: ${error.message}`}
+        </p>
+      )}
+      {snapshot && snapshot.reportedAt === null && <p className="state">No stack report yet.</p>}
+      {snapshot?.reportedAt && (
+        <>
+          <p className="last-sync">
+            Last report <Time at={snapshot.reportedAt} />
+          </p>
+          {old && (
+            <p className="checkout-state checkout-warn stacks-old">
+              The report is old: the state of each stack is unknown.
+            </p>
+          )}
+          {snapshot.error !== null && (
+            // The time of the report is on the Last report line above.
+            <p className="run-error">Could not list the stacks: {snapshot.error}</p>
+          )}
+          {!old && snapshot.error === null && snapshot.stacks.length === 0 && (
+            <p className="state">No worktree stack is up.</p>
+          )}
+          {snapshot.stacks.length > 0 && (
+            <ul className="stack" aria-label="Worktree stacks">
+              {snapshot.stacks.map((stack) => (
+                <li key={stack.project}>
+                  <StackCard stack={stack} old={old} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+// One worktree stack: its worktree, project, run and services. When the snapshot is old, the card shows the state as
+// unknown: no service state, and no mark of a stack that is down or still up.
+function StackCard({ stack, old }: { stack: StackRow; old: boolean }) {
+  const id = useId();
+  const down = !old && stackIsDown(stack);
+  const stillUp = !old && doneStillUp(stack);
+  const { run } = stack;
+  return (
+    <article
+      className={`row stack-card${down ? " stack-down" : ""}${stillUp ? " stack-still-up" : ""}`}
+      aria-labelledby={`${id}-title`}
+    >
+      <p className="card-meta">
+        <span id={`${id}-title`} className="card-title" title={stack.worktree}>
+          {worktreeName(stack.worktree)}
+        </span>
+        <code>{stack.project}</code>
+        {run ? (
+          <>
+            <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>{run.issue ?? "No issue"}</Link>
+            <span>{run.kind ?? "from status"}</span>
+            <span className={`badge badge-${run.status}`}>{run.status}</span>
+            {stillUp ? (
+              <span className="badge badge-stack-still-up">Done watch, still up</span>
+            ) : (
+              <span>{run.watchDone ? "Done watch" : "Open watch"}</span>
+            )}
+          </>
+        ) : (
+          <span>No run</span>
+        )}
+        {down && <span className="badge badge-stack-down">Down</span>}
+      </p>
+      {old ? (
+        <p className="state">State unknown.</p>
+      ) : stack.services === null ? (
+        <p className="run-error">Could not read the stack: {stack.error ?? "no error given"}</p>
+      ) : stack.services.length === 0 ? (
+        <p className="state">No service.</p>
+      ) : (
+        <ul className="stack-services" aria-label="Services">
+          {/* compose ps gives one row for each container, so a name can repeat: a replica or a one-off compose run. */}
+          {stack.services.map((service, i) => {
+            const out = serviceStandsOut(service);
+            return (
+              <li key={`${service.name}-${i}`} className={out ? "stack-service-out" : undefined}>
+                <span className="stack-service-name">{service.name}</span> <span>{service.state}</span>
+                {service.health !== null && <span>, {service.health}</span>}
+                {/* The class shows the mark. A screen reader reads this text. */}
+                {out && <span className="visually-hidden">, needs attention</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </article>
   );
 }
 

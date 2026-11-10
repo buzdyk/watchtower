@@ -21,7 +21,7 @@ export const READS = {
   activity: ["activity", "runs"],
   inProgress: ["watches", "issues", "runs", "run_stacks", "questions", "extractions", "messages", "wakeups"],
   done: ["watches", "issues", "runs", "releases", "messages"],
-  stacks: ["runs", "run_stacks", "watches", "stacks_report"],
+  stacks: ["stacks_report", "runs", "watches"],
   draft: ["drafts", "draft_docs", "issues", "runs", "wakeups", "questions"],
   checkout: ["checkout_report"],
   disk: ["disk_report"],

@@ -2712,13 +2712,49 @@ button.secondary:disabled {
   text-decoration: line-through;
 }
 
-/* The stacks of done watches that are still up, above the done watches. */
+/* The link to the stacks of done watches that are still up, above the done watches. */
 .stacks-up {
-  margin-bottom: var(--space-4);
+  margin: 0 0 var(--space-4);
 }
 
-.stack-up.card-meta {
-  margin: 0;
+/* The Stacks tab of the Ops page. A stack that is down, and a stack of a done watch that is still up, have a bar at
+   their left edge. The badge of the row says why in words. */
+.ops-stacks .checkout-warn {
+  margin: 0 0 var(--space-3);
+}
+
+.stack-card.stack-down {
+  box-shadow: inset 3px 0 0 var(--danger-emphasis);
+}
+
+.stack-card.stack-still-up {
+  box-shadow: inset 3px 0 0 var(--attention-emphasis);
+}
+
+.badge-stack-down {
+  color: var(--danger-fg);
+  background: var(--danger-muted);
+}
+
+.badge-stack-still-up {
+  color: var(--attention-fg);
+  background: var(--attention-muted);
+}
+
+.stack-services {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+  font-size: var(--text-sm);
+}
+
+/* A service that is not running, or whose health is not healthy. Its state and its health say why in words. */
+.stack-service-out {
+  color: var(--danger-fg);
+  font-weight: 600;
+}
+
+.stack-service-name {
+  font-family: var(--font-mono);
 }
 
 /* iOS Safari zooms the page when a field with text under 16 px gets the focus. On a touch device, fields are at

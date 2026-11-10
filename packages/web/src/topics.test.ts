@@ -22,11 +22,11 @@ describe("READS", () => {
     expect(READS.asks).toEqual(["asks", "watches", "issues"]);
   });
 
-  // GET /watches/:id gives each run with its stack, and GET /runs/stacks reads run_stacks. GET /done does
-  // not read run_stacks, so a stack report does not load the done list again.
-  it("gives run_stacks for the watch view and the stacks, not for the done list", () => {
+  // GET /watches/:id gives each run with its stack. GET /stacks reads the snapshot, not run_stacks. GET /done
+  // does not read run_stacks, so a stack report does not load the done list again.
+  it("gives run_stacks for the watch view, not for the stacks or the done list", () => {
     expect(READS.watch).toContain("run_stacks");
-    expect(READS.stacks).toContain("run_stacks");
+    expect(READS.stacks).not.toContain("run_stacks");
     expect(READS.done).not.toContain("run_stacks");
   });
 

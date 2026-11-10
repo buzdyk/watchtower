@@ -4,7 +4,7 @@ import type { Client } from "@watchtower/contract";
 // The part of the contract client the web app uses. Tests pass a fake with the same shape.
 export type WebClient = {
   questions: Pick<Client["questions"], "list" | "get" | "answer" | "update">;
-  runs: Pick<Client["runs"], "create" | "list" | "get" | "stop" | "stacks">;
+  runs: Pick<Client["runs"], "create" | "list" | "get" | "stop">;
   watches: Pick<Client["watches"], "create" | "list" | "get" | "extractions" | "asks" | "checks" | "documents" | "done" | "reopen" | "link" | "setPr" | "messages" | "addMessage" | "activity" | "startRun" | "replyRounds">;
   extractions: Pick<Client["extractions"], "list" | "get" | "file" | "drop" | "fixHere" | "unfix">;
   asks: Pick<Client["asks"], "list" | "done" | "dismiss">;
@@ -20,6 +20,7 @@ export type WebClient = {
   runner: Pick<Client["runner"], "get">;
   ops: Pick<Client["ops"], "start" | "get">;
   releases: Pick<Client["releases"], "list">;
+  stacks: Pick<Client["stacks"], "get">;
   feed: Client["feed"];
 };
 
