@@ -151,7 +151,7 @@ export function IssuePage({ issue }: { issue: string }) {
                   // The new ADR shows now, before the next load.
                   state.update((d) => ({ ...d, answered: d.answered.map((a) => (a.id === updated.id ? updated : a)) }))
                 }
-                links={<WatchIconLink to={`/watches/${encodeURIComponent(watchOf(data, q))}`} label="Open the watch" />}
+                links={<WatchIconLink to={`/watches/${encodeURIComponent(watchOf(data, q))}`} label="Open the watch" size={14} />}
               />
             )}
           </Panel>

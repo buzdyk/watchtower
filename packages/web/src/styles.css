@@ -923,10 +923,16 @@ a {
   color: var(--neutral-fg);
   background: var(--neutral-muted);
   border-radius: 999px;
+  /* A ring in the color of the text. The muted background is decoration, so the ring shows the edge of the badge
+     with 3:1 contrast (WCAG 1.4.11). */
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 
-/* The run count of a watch row. Its color follows the status of the newest run. */
+/* The run count of a watch row. Its color and its icon follow the status of the newest run. */
 .run-count {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -1022,13 +1028,12 @@ a {
   background: var(--attention-muted);
 }
 
-/* Neutral, with a ring: a decision of the agent, so that it reads apart from answered, and a release that was not
-   published. */
+/* Neutral, with the ring and no background: a decision of the agent, so that it reads apart from answered, and a
+   release that was not published. */
 .badge-auto-resolved,
 .badge-not-published {
   color: var(--neutral-fg);
   background: transparent;
-  box-shadow: inset 0 0 0 1px var(--gray-6);
 }
 
 /* Answer form */
@@ -1851,13 +1856,13 @@ button.badge-blocked:hover {
   align-items: baseline;
 }
 
-.blocker-list .blocker-closed {
+/* A closed blocker dims its key and its title. The badge does not dim: its ring keeps a contrast of 3:1. */
+.blocker-list .blocker-closed > :not(.badge) {
   opacity: 0.6;
 }
 
 .sighting-hint {
   font-variant-numeric: tabular-nums;
-  border: 1px solid var(--gray-6);
 }
 
 /* Five buttons with a percent each do not fit in one row on a phone: a row wraps, and a label stays whole. */

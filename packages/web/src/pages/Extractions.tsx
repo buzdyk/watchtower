@@ -299,7 +299,7 @@ function ExtractionPage({ status, cursor, empty, drafts, onDraft, onOlder, onNew
                   onEdit={onEdit}
                   draft={drafts.get(extraction.id)}
                   onDraft={onDraft}
-                  links={<WatchIconLink to={`/watches/${encodeURIComponent(extraction.watchId)}`} label="Open the watch" />}
+                  links={<WatchIconLink to={`/watches/${encodeURIComponent(extraction.watchId)}`} label="Open the watch" size={14} />}
                 />
               </li>
             ))}
@@ -579,9 +579,10 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
             to={`/watches/${encodeURIComponent(e.startedWatchId)}`}
             label={`Open the watch of ${e.issue}`}
             kind="started"
+            size={14}
           />
         )}
-        {e.status === "fixed" && e.sha && <CopySha sha={e.sha} />}
+        {e.status === "fixed" && e.sha && <CopySha sha={e.sha} size={14} />}
         <Time at={at} />
         {links}
       </p>

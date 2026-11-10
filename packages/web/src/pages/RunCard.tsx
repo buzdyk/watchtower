@@ -67,16 +67,16 @@ function RunIds({ run }: { run: Run }) {
   return (
     <p className="card-meta">
       <span>
-        Run <CopyValue value={run.id} short={run.id.slice(0, 8)} label="Copy run ID" />
+        Run <CopyValue value={run.id} short={run.id.slice(0, 8)} label="Copy run ID" size={14} />
       </span>
       {run.branch && (
         <span>
-          Branch <CopyValue value={run.branch} label="Copy branch" />
+          Branch <CopyValue value={run.branch} label="Copy branch" size={14} />
         </span>
       )}
       {run.baseSha && (
         <span>
-          Base <CopySha sha={run.baseSha} label="Copy base SHA" />
+          Base <CopySha sha={run.baseSha} label="Copy base SHA" size={14} />
         </span>
       )}
     </p>
@@ -360,8 +360,8 @@ function healthy(at: string, now: number): boolean {
   return now - new Date(at).getTime() <= HEARTBEAT_LIMIT_MS;
 }
 
-// The icon renders again on each tick of the clock of the page, so the health and the age change also when no
-// heartbeat comes.
+// The icon is 14 px, because it goes next to --text-xs. It renders again on each tick of the clock of the page, so
+// the health and the age change also when no heartbeat comes.
 function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
   const now = useNow();
   const isHealthy = healthy(at, now);
@@ -370,7 +370,7 @@ function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
   const Icon = waiting ? Heart : isHealthy ? HeartPulse : HeartCrack;
   return (
     <span role="img" aria-label={label} title={`${label} (${formatDate(at)})`} className={`heartbeat heartbeat-${state}`}>
-      <Icon size={16} aria-hidden="true" />
+      <Icon size={14} aria-hidden="true" focusable="false" />
     </span>
   );
 }

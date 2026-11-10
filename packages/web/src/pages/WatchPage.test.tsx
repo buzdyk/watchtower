@@ -11,7 +11,7 @@ import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 import { headingFaults, mockOverflow, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
-import { expectWatchIcon } from "../test/iconLinks.ts";
+import { expectSmallIcons, expectWatchIcon } from "../test/iconLinks.ts";
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
 const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
@@ -430,6 +430,8 @@ describe("watch messages", () => {
     );
     const user = v.getByRole("article", { name: "Your message" });
     expect(user.querySelector("strong")).toBeNull();
+    expectSmallIcons(agent);
+    expectSmallIcons(user);
     expect(user.querySelector(".message-text")).toHaveTextContent("Is **this** bold?");
   });
 
@@ -754,6 +756,7 @@ describe("action boxes of the messages", () => {
     expect(toggle(v)).toHaveAccessibleDescription("Which store holds agent messages?");
     expect(toggle(v)).toHaveAttribute("aria-expanded", "false");
     expect(toggle(v).querySelector("svg")).toHaveClass("lucide-eye-off");
+    expect(toggle(v).querySelector("svg")).toHaveAttribute("width", "14");
     expect(toggle(v).querySelector("svg")).not.toHaveClass("lucide-eye");
     expect(body(v)).not.toBeVisible();
     expect(within(card(v)).queryByRole("radio")).not.toBeInTheDocument();
@@ -1008,6 +1011,7 @@ describe("agent messages of the watch", () => {
     expect(toggle(v)).toHaveAccessibleName("Minimize");
     expect(toggle(v)).toHaveAccessibleDescription(/^The plan.*Read the API routes, then the tests\.$/);
     expect(toggle(v)).toHaveAttribute("aria-expanded", "true");
+    expect(toggle(v).querySelector("svg")).toHaveAttribute("width", "14");
     expect(within(body(v)).getByRole("heading", { name: "The plan" })).toBeVisible();
 
     await user.click(toggle(v));
@@ -1020,6 +1024,7 @@ describe("agent messages of the watch", () => {
     expect(line).toBeVisible();
     expect(line.closest("p")).toHaveTextContent("Agent");
     expect(within(article(v)).getByRole("button", { name: /copy/i })).toBeVisible();
+    expectSmallIcons(article(v));
     expect(localStorage.getItem(key)).toBe("min");
 
     await user.click(toggle(v));
@@ -1599,6 +1604,7 @@ describe("watch extractions", () => {
       expect(within(card).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Copy SHA"]);
       const writeText = mockClipboard();
       expectQuietButtonsInRows(card);
+      expectSmallIcons(card);
       await user.click(within(card).getByRole("button", { name: "Copy SHA" }));
       expect(writeText).toHaveBeenCalledWith(sha);
     });
@@ -2513,6 +2519,8 @@ describe("watch header", () => {
     expect(link).toHaveAttribute("href", pr);
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute("rel", "noreferrer");
+    // The title line is not a .card-meta, so the icon is 16 px.
+    expect(link.querySelector("svg")).toHaveAttribute("width", "16");
     // One line: the title, the issue icon link, the PR icon link.
     const heading = await v.findByRole("heading", { level: 1, name: "Store the agent messages" });
     const line = heading.parentElement!;
@@ -2545,6 +2553,7 @@ describe("watch header", () => {
     expect(writeText).toHaveBeenLastCalledWith("WT-12");
     // The branch of the latest run that has one.
     expect(await within(header).findByText("buzdykgregory/wt-12-store")).toBeInTheDocument();
+    expectSmallIcons(header);
     expectQuietButtonsInRows();
     await user.click(within(header).getByRole("button", { name: "Copy branch" }));
     expect(writeText).toHaveBeenLastCalledWith("buzdykgregory/wt-12-store");
@@ -4886,6 +4895,7 @@ describe("the merge verdict on the watch page", () => {
     const section = await v.findByRole("region", { name: "Merge verdict" });
     expect(within(section).getByText("hold")).toBeInTheDocument();
     expect(section).toHaveTextContent(`Merge verdict hold at ccccccc, set ${formatRelative(at)}`);
+    expectSmallIcons(section);
     // The decision is a live region: the verdict changes over the change stream. The time is outside it, so the
     // region does not change on each tick of the clock.
     expect(within(section).getAllByRole("status")[0]).toHaveTextContent(/^Merge verdict hold at ccccccc$/);

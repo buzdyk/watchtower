@@ -239,6 +239,8 @@ describe("events", () => {
     expect(link).toHaveAttribute("title", "Pull request #9");
     const meta = card.querySelector(".card-meta")!;
     expect(meta.lastElementChild).toBe(link);
+    // The line is a .card-meta, next to --text-xs, so the icon is 14 px.
+    expect(link.querySelector("svg")).toHaveAttribute("width", "14");
     expect(card.querySelector(".run-links")).toBeNull();
     // jsdom does no layout: the rule gives no space below the summary or the detail when it is the last line.
     expect(/\.event > :is\(\.summary, \.event-detail\):last-child\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/margin-bottom:\s*0/);

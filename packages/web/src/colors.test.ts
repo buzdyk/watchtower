@@ -213,3 +213,173 @@ describe("status roles", () => {
     }
   });
 });
+
+// The value of a token in a :root block. The tokens of the colors are hex, with an optional alpha.
+const tokenIn = (block: string, name: string) => new RegExp(`^\\s*--${name}:\\s*([^;]+);`, "m").exec(block)?.[1]?.trim();
+
+type Rgba = [number, number, number, number];
+
+const parseHex = (hex: string): Rgba => {
+  const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(hex);
+  if (!m) throw new Error(`not a hex color: ${hex}`);
+  const [, rgb = "", alpha] = m;
+  const n = (i: number) => parseInt(rgb.slice(i, i + 2), 16);
+  return [n(0), n(2), n(4), alpha ? parseInt(alpha, 16) / 255 : 1];
+};
+
+// A color with alpha over an opaque color, as the browser paints it.
+const over = ([r, g, b, a]: Rgba, [br, bg, bb]: Rgba): Rgba => [
+  r * a + br * (1 - a),
+  g * a + bg * (1 - a),
+  b * a + bb * (1 - a),
+  1,
+];
+
+// The relative luminance and the contrast ratio of WCAG 2.2.
+const luminance = ([r, g, b]: Rgba) => {
+  const channel = (c: number) => {
+    const s = c / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+};
+
+const contrast = (a: Rgba, b: Rgba) => {
+  const [la, lb] = [luminance(a), luminance(b)];
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+};
+
+const themes = [
+  ["light", light],
+  ["dark", dark],
+] as const;
+// A badge or a status icon is on the page (gray 1) or on a card (gray 2).
+const surfaces = ["gray-1", "gray-2"];
+const color = (block: string, name: string) => parseHex(tokenIn(block, name)!);
+// The contrast check reads these colors as opaque: luminance and contrast ignore the alpha of a color, and over
+// ignores the alpha of the color below. A muted color can have alpha, because over blends it first.
+const opaque = [...roles.map((role) => `${role}-fg`), "gray-11", ...surfaces];
+
+// Each case: the theme, the mark, its color, the color next to it, and the ratio, in the name of the test.
+const surfaceCases = themes.flatMap(([theme, block]) =>
+  surfaces.flatMap((surface) => {
+    const page = color(block, surface);
+    const badges = roles.map((role) => {
+      const ring = color(block, `${role}-fg`);
+      const background = over(color(block, `${role}-muted`), page);
+      return [theme, `${role} badge ring`, `--${role}-fg`, `--${role}-muted on --${surface}`, contrast(ring, background)] as const;
+    });
+    // The icons of the run count and the heartbeat, and the ring of a badge with no background.
+    const icons = [...roles.map((role) => `${role}-fg`), "gray-11"].map(
+      (fg) => [theme, `${fg} icon or ring`, `--${fg}`, `--${surface}`, contrast(color(block, fg), page)] as const,
+    );
+    return [...badges, ...icons];
+  }),
+);
+// The accent badge on a checked option (.option:has(input:checked)). Its ring is against the badge background
+// inside it and against the option background outside it.
+const optionCases = themes.flatMap(([theme, block]) => {
+  const ring = color(block, "accent-fg");
+  const option = over(color(block, "accent-muted"), color(block, "gray-2"));
+  const badge = over(color(block, "accent-muted"), option);
+  return [
+    [theme, "accent badge ring on a checked option", "--accent-fg", "--accent-muted on the option", contrast(ring, badge)],
+    [theme, "accent badge ring on a checked option", "--accent-fg", "--accent-muted on --gray-2", contrast(ring, option)],
+  ] as const;
+});
+const markCases = [...surfaceCases, ...optionCases];
+
+// The text of each component, with no tests.
+const components = sources(import.meta.dirname)
+  .filter((file) => file.endsWith(".tsx") && !file.endsWith(".test.tsx"))
+  .map((file) => readFileSync(file, "utf8"));
+// The classes that a className in the components puts next to "badge", such as "sighting-hint".
+const badgeClassNames = components
+  .flatMap((text) => [...text.matchAll(/className=\{?[`"]([^`"]*)/g)].map((m) => m[1]!.split(/\s+/)))
+  .filter((tokens) => tokens.includes("badge"))
+  .flatMap((tokens) => tokens.filter((t) => /^[a-z][a-z0-9-]*$/.test(t)));
+const isBadge = (name: string) => name === "badge" || name.startsWith("badge-") || badgeClassNames.includes(name);
+// The compounds of a selector: "a > b.c" has "a" and "b.c".
+const compoundsOf = (selector: string) => selector.split(/[\s>+~]+/).filter(Boolean);
+// The classes of a compound. A class in ":not()" does not select the element.
+const classesOf = (compound: string) =>
+  [...compound.replace(/:not\([^)]*\)/g, "").matchAll(/\.([a-z0-9-]+)/g)].map((m) => m[1]!);
+
+describe("status contrast (WCAG 1.4.11)", () => {
+  it.each(markCases.map(([theme, mark, fg, bg, ratio]) => [theme, mark, fg, bg, ratio.toFixed(2), ratio]))(
+    "%s: %s, %s against %s: %s:1",
+    (_theme, _mark, _fg, _bg, _shown, ratio) => {
+      expect(ratio).toBeGreaterThanOrEqual(3);
+    },
+  );
+
+  it.each(themes)("%s: the colors of the contrast check are opaque", (_theme, block) => {
+    for (const name of opaque) expect(color(block, name)[3], name).toBe(1);
+  });
+
+  it("rings each badge in the color of its text, so the ring has the contrast of the text role", () => {
+    expect(valueOf(".badge", "box-shadow")).toBe("inset 0 0 0 1px currentColor");
+    expect(badgeClassNames).toContain("sighting-hint");
+    // A rule styles the badge when the last compound of a selector has a badge class. The compound can have a
+    // tag and a state, as in "button.badge-blocked:hover".
+    const badgeRules = rules.filter((r) =>
+      r.selectors.some((s) => [...(compoundsOf(s).at(-1) ?? "").matchAll(/\.([a-z0-9-]+)/g)].some((m) => isBadge(m[1]!))),
+    );
+    const selectors = badgeRules.flatMap((r) => r.selectors);
+    expect(selectors).toContain(".sighting-hint");
+    expect(selectors).toContain("button.badge-blocked:hover");
+    // No badge rule sets a ring of another color, or a border that adds a second edge.
+    for (const rule of badgeRules) {
+      const name = rule.selectors.join(", ");
+      const ring = /box-shadow:\s*([^;]+)/.exec(rule.body)?.[1]?.trim();
+      if (ring !== undefined) expect(ring, name).toBe("inset 0 0 0 1px currentColor");
+      const borders = rule.body.matchAll(
+        /(?:^|[^-])(border(?:-(?:top|right|bottom|left|block|inline)(?:-start|-end)?)?(?:-color|-width|-style)?):\s*([^;]+?)\s*(?:;|$)/g,
+      );
+      for (const [, property, value] of borders) expect(value, `${name} ${property}`).toMatch(/^(0|none)$/);
+    }
+  });
+
+  it("dims no badge and no element that holds a badge in its own JSX, so the ring of the badge keeps its contrast", () => {
+    // An opacity is a number or a percent.
+    const opacities = (body: string) =>
+      [...body.matchAll(/(?:^|[^-])opacity:\s*([0-9.]+)(%?)/g)].map((m) => Number(m[1]) / (m[2] ? 100 : 1));
+    const selectors = rules.filter((r) => opacities(r.body).some((o) => o < 1)).flatMap((r) => r.selectors);
+    // The classes of the dimmed elements that can hold a badge. A last compound with no class, such as "*", also
+    // dims a badge child of the compound before it, unless it leaves out the badge with ":not(.badge)".
+    const holders: string[] = [];
+    for (const selector of selectors) {
+      const compounds = compoundsOf(selector);
+      const last = compounds.at(-1) ?? "";
+      const classes = classesOf(last);
+      expect(classes.filter(isBadge), selector).toEqual([]);
+      if (classes.length > 0) holders.push(...classes);
+      else if (!last.includes(":not(.badge)")) holders.push(...classesOf(compounds.at(-2) ?? ""));
+    }
+    expect(holders).toContain("select-box");
+    // The element of each such class must not hold an element with the class "badge". A void element, such as
+    // the input of ".select-box", holds no element.
+    const voids = ["input", "img", "br", "hr"];
+    for (const name of holders) {
+      for (const text of components) {
+        for (const open of text.matchAll(new RegExp(`<([a-z]+)\\b[^>]*["'\`\\s]${name}["'\`\\s][^>]*>`, "g"))) {
+          if (voids.includes(open[1]!) || open[0].endsWith("/>")) continue;
+          const start = open.index + open[0].length;
+          const end = text.indexOf(`</${open[1]}>`, start);
+          const inner = text.slice(start, end === -1 ? undefined : end);
+          expect(inner, name).not.toMatch(/className=[^>]*\bbadge\b/);
+        }
+      }
+    }
+  });
+
+  it("colors the heartbeat and the run count icons with tokens of the contrast check", () => {
+    expect(valueOf(".heartbeat-healthy", "color")).toBe("var(--success-fg)");
+    expect(valueOf(".heartbeat-unhealthy", "color")).toBe("var(--danger-fg)");
+    expect(valueOf(".heartbeat-waiting", "color")).toBe("var(--gray-11)");
+    for (const status of RunStatus.options) {
+      const value = valueOf(`.run-count-${status}`, "color");
+      if (value !== undefined) expect(roles, status).toContain(roleIn(value, "fg"));
+    }
+  });
+});

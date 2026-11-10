@@ -17,6 +17,7 @@ import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { PrLink } from "../components/PrLink.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
+import { RunStatusIcon } from "../components/RunStatusIcon.tsx";
 import { formatDate, formatDuration } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { type Live, useLive, useNow } from "../useLive.ts";
@@ -408,10 +409,12 @@ function TitleLine({ watch }: { watch: TitleFacts }) {
   );
 }
 
-// The done runs of all runs, like the checks count of a GitHub PR. The color follows the status of the newest run.
+// The done runs of all runs, like the checks count of a GitHub PR. The color and the icon follow the status of the
+// newest run.
 function RunCount({ watch, run }: { watch: InProgressWatch; run: Run }) {
   return (
     <span className={`run-count run-count-${run.status}`}>
+      <RunStatusIcon status={run.status} />
       <span aria-hidden="true">
         {watch.doneRuns}/{watch.runCount}
       </span>

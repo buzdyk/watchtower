@@ -195,7 +195,9 @@ export function QuestionsPage() {
                 // A question with no issue has its "Watch" text link to the same page, so it gets no icon.
                 links={
                   watchId &&
-                  question.issue && <WatchIconLink to={`/watches/${encodeURIComponent(watchId)}`} label="Open the watch" />
+                  question.issue && (
+                    <WatchIconLink to={`/watches/${encodeURIComponent(watchId)}`} label="Open the watch" size={14} />
+                  )
                 }
               />
             </li>
@@ -349,7 +351,7 @@ function EventCard({ event }: { event: FeedEvent }) {
         <Time at={event.at} />
         {event.waiting && <span className="badge badge-waiting">needs answer</span>}
         {/* The title links the watch, so the line has no watch icon. */}
-        {event.prUrl && <PrIconLink url={event.prUrl} />}
+        {event.prUrl && <PrIconLink url={event.prUrl} size={14} />}
       </p>
       {/* An event with no watch has an empty watchTitle. */}
       {event.watchTitle && (

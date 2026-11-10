@@ -10,7 +10,7 @@ import { OpsPage, RELEASES_PAGE, SUPERVISOR_STALE_MS } from "./OpsPage.tsx";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
 import { FALLBACK_LOAD_MS } from "../useLive.ts";
-import { expectWatchIcon } from "../test/iconLinks.ts";
+import { expectSmallIcons, expectWatchIcon } from "../test/iconLinks.ts";
 
 const page = (v: View) => v.getByRole("region", { name: "Ops" });
 const side = (v: View) => v.getByRole("navigation", { name: "Main" });
@@ -545,6 +545,7 @@ describe("ops page", () => {
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({})] }), "/ops");
     const row = within(await releaseList(v)).getByRole("article");
     expect(within(row).getByText(SHA.slice(0, 7))).toHaveAttribute("title", SHA);
+    expectSmallIcons(row);
     expectQuietButtonsInRows();
     await user.click(within(row).getByRole("button", { name: "Copy SHA" }));
     expect(writeText).toHaveBeenCalledWith(SHA);
@@ -573,6 +574,7 @@ describe("ops page", () => {
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({ prevSha: "f".repeat(40) })] }), "/ops");
     const line = within(await releaseList(v)).getByRole("article");
     expect(line).toHaveClass("release-line");
+    expectSmallIcons(line);
     expectQuietButtonsInRows();
     await user.click(within(line).getByRole("button", { name: "Copy SHA" }));
     expect(writeText).toHaveBeenCalledWith(SHA);

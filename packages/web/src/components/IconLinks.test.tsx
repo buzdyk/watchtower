@@ -76,6 +76,22 @@ describe("icon links", () => {
     expect(started.querySelector("svg")).toHaveClass("lucide-circle-play");
   });
 
+  it("gives each icon 16 px, and 14 px when the size is 14", () => {
+    render(
+      <MemoryRouter>
+        <IssueIconLink issue="WT-12" />
+        <PrIconLink url="https://github.com/buzdyk/watchtower/pull/42" />
+        <WatchIconLink to="/watches/w1" label="Open the watch" />
+        <IssueIconLink issue="WT-13" size={14} />
+        <PrIconLink url="https://github.com/buzdyk/watchtower/pull/43" size={14} />
+        <WatchIconLink to="/watches/w2" label="Open chat" kind="chat" size={14} />
+      </MemoryRouter>,
+    );
+    const width = (name: string) => screen.getByRole("link", { name }).querySelector("svg")?.getAttribute("width");
+    for (const name of ["Issue WT-12", "Pull request #42", "Open the watch"]) expect(width(name)).toBe("16");
+    for (const name of ["Issue WT-13", "Pull request #43", "Open chat"]) expect(width(name)).toBe("14");
+  });
+
   it("shows the icon gray, and darker on hover and on keyboard focus", () => {
     // The header line is gray-11 too, so the hover color must differ from it.
     expect(/\.icon-link\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/color:\s*var\(--gray-11\)/);
