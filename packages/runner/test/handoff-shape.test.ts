@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -145,7 +145,8 @@ describe("the Jev handoff call", () => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  // A repo with a main branch and a branch that changes a text file, adds a binary file and renames a file.
+  // A repo with a main branch and a branch that changes a text file, adds a binary file, renames a file and adds a
+  // file with a non-ASCII path under a hold path.
   function repo(): string {
     const dir = mkdtempSync(join(tmpdir(), "handoff-shape-"));
     dirs.push(dir);
@@ -161,15 +162,18 @@ describe("the Jev handoff call", () => {
     writeFileSync(join(dir, "a.ts"), "one\nconst SECRET_CONTENT = 1;\nthree\nfour\n");
     writeFileSync(join(dir, "logo.png"), Buffer.from([0, 1, 2, 0, 255]));
     git("mv", "old.md", "new.md");
+    mkdirSync(join(dir, "docs/adrs"), { recursive: true });
+    writeFileSync(join(dir, "docs/adrs/0032-café.md"), "# Café\n");
     git("add", ".");
     git("commit", "-q", "-m", "change");
     return dir;
   }
 
-  it("reads the paths and the line counts of the branch against the base, with a binary file and a rename", async () => {
+  it("reads the paths and the line counts of the branch against the base, with a binary file, a rename and a non-ASCII path", async () => {
     const files = await branchLineCounts(repo(), "main");
     expect(files.sort((a, b) => a.path.localeCompare(b.path))).toEqual([
       { path: "a.ts", added: 2, removed: 1 },
+      { path: "docs/adrs/0032-café.md", added: 1, removed: 0 },
       { path: "logo.png", added: null, removed: null },
       { path: "new.md", added: 1, removed: 0 },
       { path: "old.md", added: 0, removed: 1 },
@@ -190,13 +194,22 @@ describe("the Jev handoff call", () => {
     expect(body.state).toEqual([
       handoff.context,
       "Title: Use [redacted]\n\nDescription:\nSpec.",
-      "Branch files: 4, +3 -2 lines\n+2 -1 a.ts\nbinary logo.png\n+1 -0 new.md\n+0 -1 old.md",
+      "Branch files: 5, +4 -2 lines\n+2 -1 a.ts\n+1 -0 docs/adrs/0032-café.md\nbinary logo.png\n+1 -0 new.md\n+0 -1 old.md",
     ]);
     const sent = String(fetch.mock.calls[0]![1]?.body);
     expect(sent).not.toContain("SECRET_CONTENT");
     expect(sent).not.toContain("@@");
     expect(logs).toEqual(["jev handoff: 1 redactions"]);
-    expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "jev-unsure", model: "jev-latest@1.14.0" });
+    // The branch adds an ADR, so the review is full with the reason hold-path.
+    expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "hold-path", model: "jev-latest@1.14.0" });
+  });
+
+  it("a non-ASCII path under a hold path holds the review: full with the reason hold-path", async () => {
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => jevAnswer(0.9, 0.9)) } satisfies JevPort;
+    const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: () => {} });
+    const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", ...ISSUE });
+    expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "hold-path" });
+    expect(jev.handoff.mock.calls[0]![0].files.map((f: BranchFile) => f.path)).toContain("docs/adrs/0032-café.md");
   });
 
   it("refuses an answer with no probability for output or light", async () => {

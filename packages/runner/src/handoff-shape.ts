@@ -13,18 +13,22 @@ export const OUTPUT_THRESHOLD = 0.8;
 export const LIGHT_THRESHOLD = 0.8;
 
 // The files that the commits of the worktree change since its merge base with at (for example origin/main), with
-// the counts of `git diff --numstat`. A rename counts as a delete and an add, so each path is a plain path.
+// the counts of `git diff --numstat`. A rename counts as a delete and an add, so each path is a plain path. -z gives
+// each path as it is: without it, git quotes a path with a non-ASCII character, and a hold path does not match it.
 export async function branchLineCounts(worktree: string, at: string, exec: ExecFn = execFileAsync): Promise<BranchFile[]> {
-  const git = async (args: string[]) => (await exec("git", args, { cwd: worktree, env: process.env, timeout: 10_000 })).stdout.trim();
-  const mergeBase = await git(["merge-base", "HEAD", at]);
-  const out = await git(["diff", "--numstat", "--no-renames", mergeBase, "HEAD"]);
-  if (!out) return [];
-  return out.split("\n").map((line) => {
-    const [added = "-", removed = "-", ...path] = line.split("\t");
-    // A binary file has - for each count.
-    const count = (n: string) => (n === "-" ? null : Number(n));
-    return { path: path.join("\t"), added: count(added), removed: count(removed) };
-  });
+  const git = async (args: string[]) => (await exec("git", args, { cwd: worktree, env: process.env, timeout: 10_000 })).stdout;
+  const mergeBase = (await git(["merge-base", "HEAD", at])).trim();
+  // With --no-renames, each record is "added\tremoved\tpath" and ends with a NUL.
+  const out = await git(["diff", "-z", "--numstat", "--no-renames", mergeBase, "HEAD"]);
+  return out
+    .split("\0")
+    .filter((record) => record !== "")
+    .map((record) => {
+      const [added = "-", removed = "-", ...path] = record.split("\t");
+      // A binary file has - for each count.
+      const count = (n: string) => (n === "-" ? null : Number(n));
+      return { path: path.join("\t"), added: count(added), removed: count(removed) };
+    });
 }
 
 // The shape of the rules of ADR 0031 in their order. answer: the answer of Jev, or null when there is no token or
