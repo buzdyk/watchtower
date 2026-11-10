@@ -22,7 +22,8 @@ const run = (id, watchId, kind, createdAt, more = {}) =>
 const shape = (proof, review) => ({ proof, review, proofReason: "jev", reviewReason: "jev", model: null, pOutput: 0.9, pLight: 0.9 });
 const act = (kind, time, agent = null) => ({ kind, at: time, agent });
 
-// w1: two handoffs with shapes, an answer run after each, and a merged PR.
+// w1: two handoffs with shapes, an answer run after each, and a merged PR. Between h1 and its answer run, a failed
+//     handoff that the runner did not claim.
 // w2: a handoff from before the window, an answer after it, then a handoff from an api with no handoffShape field,
 //     and a queued handoff. The PR is not merged.
 // w3: a handoff with 1000 activities, the limit of the list.
@@ -33,6 +34,7 @@ const act = (kind, time, agent = null) => ({ kind, at: time, agent });
 const { handoffShape: _, ...noField } = run("h3", "w2", "handoff", at(5, 10));
 const runs = [
   run("h1", "w1", "handoff", at(3, 10), { handoffShape: shape("output", "light") }),
+  run("h8", "w1", "handoff", at(3, 12), { status: "failed", claimedAt: null }),
   run("a1", "w1", "answer", at(3, 14)),
   run("h2", "w1", "handoff", at(4, 10), { handoffShape: shape("shots", "full") }),
   run("a2", "w1", "answer", at(4, 14)),
@@ -150,6 +152,8 @@ check "the script exits 0" '[ $rc -eq 0 ]'
 check "the header names the start of the window" '[[ $out == *"handoff runs since 2026-11-03T00:00:00.000Z"* ]]'
 check "output/light: 2 handoffs, 1.5 h, 1 subagent, 3 tools from the one with activity, 1 answer run, 1 merged, no extraction" \
   '[ "$(row output/light)" = "output/light 2 1.50 1.0 3.0 1 1 0" ]'
+check "an answer run after a handoff that the runner did not claim counts on the claimed handoff before it" \
+  '[ "$(row output/light | cut -d" " -f6)" = 1 ]'
 check "a run with no activity gets a note" '[[ $out == *"1 run(s) with no activity"*"not in hours/h, subagents/h and tools/h"*h11* ]]'
 check "shots/full: 1 handoff, 2 h, 2 subagents, 2 tools, 1 answer run, 1 merged, 2 extractions after the merge" \
   '[ "$(row shots/full)" = "shots/full 1 2.00 2.0 2.0 1 1 2" ]'

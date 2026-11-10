@@ -128,8 +128,8 @@ const byWatch = Map.groupBy(handoffs, (r) => r.watchId);
 for (const [watchId, ofWatch] of byWatch) {
   const watch = await get(`/watches/${encodeURIComponent(watchId)}`);
   const watchRuns = [...watch.runs].sort((a, b) => time(a.createdAt) - time(b.createdAt));
-  const allHandoffs = watchRuns.filter((r) => r.kind === "handoff");
-  // The handoff of the watch that is the last one before the time, or undefined.
+  // A handoff that the runner did not claim did not run: it gets no answer runs and no extractions.
+  const allHandoffs = watchRuns.filter((r) => r.kind === "handoff" && r.claimedAt !== null);
   const handoffBefore = (at) => allHandoffs.filter((h) => time(h.createdAt) < at).at(-1);
   const counted = new Set(ofWatch.map((r) => r.id));
 
