@@ -481,6 +481,9 @@ export function createAgentTurn({
           error = failed === null ? null : masked(failed, env);
         }
       }
+      // The SDK fires no Stop hook for a turn that a PostToolUse hook ends with continue: false (stopAfterQuestion,
+      // stopAfterHandBack), so the activity gets the end of the turn here.
+      if (tools.asked() || tools.handedBack()) activity.stop();
     } catch (err) {
       stopped = abortController.signal.aborted;
       const reason = abortController.signal.reason;

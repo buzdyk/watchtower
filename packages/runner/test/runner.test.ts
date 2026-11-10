@@ -604,6 +604,46 @@ describe("startRun", () => {
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "waiting", runner: RUNNER_ID });
   });
 
+  // The SDK fires no Stop hook after continue: false.
+  it("records a stop activity at the end of a turn that ask_question ends", async () => {
+    const { fake, runner } = setup(async function* ({ call }) {
+      yield init("sdk-1");
+      await call("ask_question", {
+        question: "Q?",
+        options: [
+          { key: "a", label: "A" },
+          { key: "b", label: "B" },
+        ],
+        recommendation: "a",
+      });
+      yield result();
+    });
+    expect(await runner.startRun(claimed, start)).toBe("waiting");
+    expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["run1", "stop", null]]);
+  });
+
+  it("records one stop activity when the Stop hook fires after ask_question", async () => {
+    const { fake, runner } = setup(async function* ({ options, call }) {
+      yield init("sdk-1");
+      await call("ask_question", {
+        question: "Q?",
+        options: [
+          { key: "a", label: "A" },
+          { key: "b", label: "B" },
+        ],
+        recommendation: "a",
+      });
+      await options.hooks!.Stop![0]!.hooks[0]!(
+        { session_id: "sdk-1", transcript_path: "/t", cwd: "/repo", hook_event_name: "Stop", stop_hook_active: false } as never,
+        undefined,
+        { signal: new AbortController().signal },
+      );
+      yield result();
+    });
+    expect(await runner.startRun(claimed, start)).toBe("waiting");
+    expect(fake.runs.addActivity.mock.calls.map(([, a]) => a.kind)).toEqual(["stop"]);
+  });
+
   // The run stays running with no beats, and the heartbeat check of a runner interrupts it.
   it("logs a failed update to waiting after ask_question, as it logs a failed end of a run", async () => {
     const { fake, runner, logs } = setup(async function* ({ call }) {
@@ -2924,6 +2964,23 @@ describe("restarts", () => {
     await runner.stop();
     expect(await started).toBe("failed");
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.anything() }));
+  });
+
+  it("records a stop activity at the end of a turn that hand_back ends", async () => {
+    const { fake, runner } = setup(async function* ({ call }) {
+      yield init("sdk-1");
+      await call("hand_back", { gap: "No store chosen." });
+      yield result();
+    });
+    const started = runner.startRun(claimed, {
+      kind: "implementation",
+      prompt: "Build it.",
+      cwd: "/wt",
+      branch: "greg/wt-12-store-the-runs",
+      worktree: "/wt",
+    });
+    expect(await started).toBe("done");
+    expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["run1", "stop", null]]);
   });
 
   it("ends done and does not interrupt the run when stop comes after hand_back", async () => {
