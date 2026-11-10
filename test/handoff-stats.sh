@@ -1,0 +1,137 @@
+#!/bin/bash
+# Checks scripts/handoff-stats against a fixture api: the window, the rows for each shape and the row with no shape,
+# the counts from the activity of each run, and the misses (answer runs after a handoff, extractions after the merge).
+set -u
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+pid=
+trap '[ -n "$pid" ] && kill "$pid" 2>/dev/null; rm -rf "$tmp"' EXIT
+fails=0
+
+check() {
+  if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
+}
+
+# The fixture api: GET routes only, each from the fixtures below. It prints its port, then serves.
+cat >"$tmp/api.mjs" <<'EOF'
+import { createServer } from "node:http";
+
+const at = (day, hour, minute = 0) => new Date(Date.UTC(2026, 10, day, hour, minute)).toISOString();
+const run = (id, watchId, kind, createdAt, more = {}) =>
+  ({ id, watchId, kind, createdAt, claimedAt: createdAt, handoffShape: null, ...more });
+const shape = (proof, review) => ({ proof, review, proofReason: "jev", reviewReason: "jev", model: null, pOutput: 0.9, pLight: 0.9 });
+const act = (kind, time, agent = null) => ({ kind, at: time, agent });
+
+// w1: two handoffs with shapes, an answer run after each, and a merged PR.
+// w2: a handoff from before the window, an answer after it, then a handoff from an api with no handoffShape field,
+//     and a queued handoff. The PR is not merged.
+// w3: a handoff with 1000 activities, the limit of the list.
+const { handoffShape: _, ...noField } = run("h3", "w2", "handoff", at(5, 10));
+const runs = [
+  run("h1", "w1", "handoff", at(3, 10), { handoffShape: shape("output", "light") }),
+  run("a1", "w1", "answer", at(3, 14)),
+  run("h2", "w1", "handoff", at(4, 10), { handoffShape: shape("shots", "full") }),
+  run("a2", "w1", "answer", at(4, 14)),
+  run("h5", "w2", "handoff", at(1, 10)),
+  run("a3", "w2", "answer", at(2, 10)),
+  noField,
+  run("h4", "w2", "handoff", at(6, 10), { claimedAt: null }),
+  run("h6", "w3", "handoff", at(5, 10)),
+  run("i1", "w3", "implementation", at(5, 9)),
+];
+const watches = {
+  w1: { id: "w1", prMergedAt: at(5, 0) },
+  w2: { id: "w2", prMergedAt: null },
+  w3: { id: "w3", prMergedAt: null },
+};
+const activity = {
+  // 1 h, then a stop and a wait of 4 h, then 30 min: 1.5 h. 1 subagent, 3 tools.
+  h1: [
+    act("tool", at(3, 10)),
+    act("subagent-start", at(3, 10, 10), { id: "s1", type: "general" }),
+    act("tool", at(3, 10, 30), { id: "s1", type: "general" }),
+    act("subagent-stop", at(3, 10, 40), { id: "s1", type: "general" }),
+    act("stop", at(3, 11)),
+    act("tool", at(3, 15)),
+    act("stop", at(3, 15, 30)),
+  ],
+  // 2 h. 2 subagents, 2 tools.
+  h2: [
+    act("subagent-start", at(4, 10), { id: "s2", type: "general" }),
+    act("subagent-start", at(4, 10, 5), { id: "s3", type: "general" }),
+    act("tool", at(4, 11)),
+    act("tool", at(4, 12)),
+  ],
+  // 21 min. 1 tool.
+  h3: [act("tool", at(5, 10)), act("stop", at(5, 10, 21))],
+  // 1000 tools, one each minute: 999 min.
+  h6: Array.from({ length: 1000 }, (_, i) => act("tool", at(5, 10, i))),
+};
+const extractions = {
+  // Before the merge: no miss. After the merge: a miss.
+  w1: [
+    { id: "e1", createdAt: at(4, 20) },
+    { id: "e2", createdAt: at(6, 10) },
+  ],
+};
+// The failed release checks of w1: e3 is on the check watch, e2 is the same extraction as above.
+const checks = { w1: [{ extractionId: "e3" }, { extractionId: "e2" }, { extractionId: null }] };
+const byId = { e3: { id: "e3", createdAt: at(7, 10) } };
+
+const routes = [
+  [/^\/runs$/, () => [...runs].reverse()],
+  [/^\/runs\/([^/]+)\/activity\?limit=1000$/, ([id]) => (activity[id] ?? []).slice(0, 1000)],
+  [/^\/watches\/([^/]+)$/, ([id]) => ({ ...watches[id], runs: runs.filter((r) => r.watchId === id) })],
+  [/^\/watches\/([^/]+)\/extractions$/, ([id]) => extractions[id] ?? []],
+  [/^\/watches\/([^/]+)\/checks$/, ([id]) => checks[id] ?? []],
+  [/^\/extractions\/([^/]+)$/, ([id]) => byId[id]],
+];
+const server = createServer((req, res) => {
+  for (const [pattern, handler] of routes) {
+    const match = pattern.exec(req.url);
+    if (match) {
+      res.setHeader("content-type", "application/json");
+      return res.end(JSON.stringify(handler(match.slice(1))));
+    }
+  }
+  res.statusCode = 404;
+  res.end("{}");
+});
+server.listen(0, "127.0.0.1", () => console.log(server.address().port));
+EOF
+node "$tmp/api.mjs" >"$tmp/port" &
+pid=$!
+for _ in $(seq 1 50); do [ -s "$tmp/port" ] && break; sleep 0.1; done
+export WATCHTOWER_API_URL="http://127.0.0.1:$(cat "$tmp/port")"
+unset WATCHTOWER_TOKEN
+
+out=$(scripts/handoff-stats --since 2026-11-03 2>&1)
+rc=$?
+echo "$out"
+# row SHAPE prints the columns of the row of the shape, with one space between them.
+row() { echo "$out" | awk -v s="$1" '$1 == s { $1 = $1; print }'; }
+
+check "the script exits 0" '[ $rc -eq 0 ]'
+check "the header names the start of the window" '[[ $out == *"handoff runs since 2026-11-03T00:00:00.000Z"* ]]'
+check "output/light: 1 handoff, 1.5 h, 1 subagent, 3 tools, 1 answer run, no extraction" \
+  '[ "$(row output/light)" = "output/light 1 1.50 1.0 3.0 1 0" ]'
+check "shots/full: 1 handoff, 2 h, 2 subagents, 2 tools, 1 answer run, 2 extractions after the merge" \
+  '[ "$(row shots/full)" = "shots/full 1 2.00 2.0 2.0 1 2" ]'
+check "none: the run with no shape field and the run at the limit, not the queued run or the run before the window" \
+  '[ "$(row none)" = "none 2 8.50 0.0 500.5 0 0" ]'
+check "the row with no shape comes first" '[ "$(echo "$out" | sed -n 4p | cut -d" " -f1)" = none ]'
+check "a run at the activity limit gets a note" '[[ $out == *"1 run(s) at the limit of 1000 activities"*h6* ]]'
+
+out=$(scripts/handoff-stats --since 2026-12-01 2>&1)
+check "an empty window still prints the row with no shape" '[ "$(row none)" = "none 0 - - - 0 0" ]'
+check "an empty window gives no shape rows" '[ -z "$(row shots/full)" ]'
+
+out=$(scripts/handoff-stats --since nope 2>&1)
+rc=$?
+check "a date that does not parse is a usage error, exit 2" '[ $rc -eq 2 ] && [[ $out == *"--since needs a date"* ]]'
+
+out=$(WATCHTOWER_API_URL=http://127.0.0.1:1 scripts/handoff-stats 2>&1)
+rc=$?
+check "an api that does not answer is exit 1" '[ $rc -eq 1 ] && [[ $out == *"does not answer"* ]]'
+
+[ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }

@@ -1,0 +1,162 @@
+#!/usr/bin/env node
+// scripts/handoff-stats: the cost and the misses of the handoff runs for each shape (ADR 0031).
+//
+// Reads the api and prints one row for each shape (proof/review) and one row "none" for the handoff runs with no
+// shape, for example the runs from before the shapes. A handoff run is in the window when the runner claimed it
+// and it was created at or after --since. Columns:
+//
+//   handoffs   the count of handoff runs.
+//   hours/h    the run hours for each handoff: the time between the activities of the run, without the time
+//              from a stop (the end of a turn) to the next activity, when the run waits.
+//   subagents/h  the subagent-start activities for each handoff.
+//   tools/h    the tool activities for each handoff, of the main agent and of the subagents.
+//   answers    the misses: the answer runs on the watch (the same PR) after the handoff and before the next
+//              handoff of the watch.
+//   extractions  the misses: the extractions tied to the PR after its merge. These are the extractions of the
+//              watch, and the extractions of the failed release checks of the watch, which are on the check watch.
+//              They count on the last handoff of the watch before the merge.
+//
+// The api lists at most 1000 activities of a run, and an activity for 30 days (WATCHTOWER_ACTIVITY_RETENTION_DAYS).
+// A run at the limit gets a note under the table.
+//
+// Usage:
+//   scripts/handoff-stats [--since <date>]
+//
+//   --since DATE  the start of the window, for example 2026-11-01. Default: 7 days before now.
+//
+// WATCHTOWER_API_URL is the api, default http://localhost:8100. WATCHTOWER_TOKEN, when set, goes in each request.
+
+const ACTIVITY_LIMIT = 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function usage(message) {
+  if (message) process.stderr.write(`handoff-stats: ${message}\n`);
+  process.stderr.write("usage: scripts/handoff-stats [--since <date>]\n");
+  process.exit(2);
+}
+
+let since = new Date(Date.now() - 7 * DAY_MS);
+const args = process.argv.slice(2);
+while (args.length > 0) {
+  const arg = args.shift();
+  if (arg === "--since") {
+    const value = args.shift();
+    if (!value) usage("--since needs a date");
+    since = new Date(value);
+    if (Number.isNaN(since.getTime())) usage(`--since needs a date, not "${value}"`);
+  } else if (arg === "-h" || arg === "--help") {
+    process.stdout.write("usage: scripts/handoff-stats [--since <date>]\n");
+    process.exit(0);
+  } else usage(`unknown argument ${arg}`);
+}
+
+const base = (process.env.WATCHTOWER_API_URL || "http://localhost:8100").replace(/\/$/, "");
+const headers = process.env.WATCHTOWER_TOKEN ? { authorization: `Bearer ${process.env.WATCHTOWER_TOKEN}` } : {};
+
+async function get(path) {
+  let res;
+  try {
+    res = await fetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(30_000) });
+  } catch (err) {
+    process.stderr.write(`handoff-stats: the api at ${base} does not answer: ${err.message}\n`);
+    process.exit(1);
+  }
+  if (!res.ok) {
+    process.stderr.write(`handoff-stats: GET ${path} answered ${res.status}\n`);
+    process.exit(1);
+  }
+  return res.json();
+}
+
+const time = (value) => Date.parse(value);
+
+// The active time of a run in ms, from its activities: the sum of the gaps between activities in time order, without
+// each gap after a stop of the main agent.
+function activeMs(activities) {
+  const sorted = [...activities].sort((a, b) => time(a.at) - time(b.at));
+  let ms = 0;
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i - 1].kind === "stop") continue;
+    ms += time(sorted[i].at) - time(sorted[i - 1].at);
+  }
+  return ms;
+}
+
+// "none" for a run with no shape. An api from before the shapes gives no handoffShape field.
+const shapeOf = (run) => (run.handoffShape ? `${run.handoffShape.proof}/${run.handoffShape.review}` : "none");
+
+const runs = await get("/runs");
+const handoffs = runs.filter((r) => r.kind === "handoff" && r.claimedAt !== null && time(r.createdAt) >= since.getTime());
+
+const rows = new Map([["none", { handoffs: 0, ms: 0, subagents: 0, tools: 0, answers: 0, extractions: 0 }]]);
+const atLimit = [];
+
+for (const run of handoffs) {
+  const shape = shapeOf(run);
+  if (!rows.has(shape)) rows.set(shape, { handoffs: 0, ms: 0, subagents: 0, tools: 0, answers: 0, extractions: 0 });
+  const row = rows.get(shape);
+  const activities = await get(`/runs/${encodeURIComponent(run.id)}/activity?limit=${ACTIVITY_LIMIT}`);
+  if (activities.length >= ACTIVITY_LIMIT) atLimit.push(run.id);
+  row.handoffs++;
+  row.ms += activeMs(activities);
+  row.subagents += activities.filter((a) => a.kind === "subagent-start").length;
+  row.tools += activities.filter((a) => a.kind === "tool").length;
+}
+
+// The misses, one watch at a time.
+const byWatch = Map.groupBy(handoffs, (r) => r.watchId);
+for (const [watchId, inWindow] of byWatch) {
+  const watch = await get(`/watches/${encodeURIComponent(watchId)}`);
+  const watchRuns = [...watch.runs].sort((a, b) => time(a.createdAt) - time(b.createdAt));
+  const allHandoffs = watchRuns.filter((r) => r.kind === "handoff");
+  // The handoff of the watch that is the last one before the time, or undefined.
+  const handoffBefore = (at) => allHandoffs.filter((h) => time(h.createdAt) < at).at(-1);
+  const counted = new Set(inWindow.map((r) => r.id));
+
+  for (const answer of watchRuns.filter((r) => r.kind === "answer")) {
+    const handoff = handoffBefore(time(answer.createdAt));
+    if (handoff && counted.has(handoff.id)) rows.get(shapeOf(handoff)).answers++;
+  }
+
+  if (watch.prMergedAt) {
+    const mergedAt = time(watch.prMergedAt);
+    const handoff = handoffBefore(mergedAt);
+    if (handoff && counted.has(handoff.id)) {
+      const extractions = new Map();
+      for (const e of await get(`/watches/${encodeURIComponent(watchId)}/extractions`)) extractions.set(e.id, e);
+      for (const check of await get(`/watches/${encodeURIComponent(watchId)}/checks`)) {
+        if (check.extractionId && !extractions.has(check.extractionId)) {
+          extractions.set(check.extractionId, await get(`/extractions/${encodeURIComponent(check.extractionId)}`));
+        }
+      }
+      rows.get(shapeOf(handoff)).extractions += [...extractions.values()].filter((e) => time(e.createdAt) > mergedAt).length;
+    }
+  }
+}
+
+// none first, then the shapes in name order.
+const order = ["none", ...[...rows.keys()].filter((k) => k !== "none").sort()];
+const per = (value, count, digits) => (count === 0 ? "-" : (value / count).toFixed(digits));
+const table = [
+  ["shape", "handoffs", "hours/h", "subagents/h", "tools/h", "answers", "extractions"],
+  ...order.map((shape) => {
+    const r = rows.get(shape);
+    return [
+      shape,
+      String(r.handoffs),
+      per(r.ms / 3_600_000, r.handoffs, 2),
+      per(r.subagents, r.handoffs, 1),
+      per(r.tools, r.handoffs, 1),
+      String(r.answers),
+      String(r.extractions),
+    ];
+  }),
+];
+const widths = table[0].map((_, i) => Math.max(...table.map((line) => line[i].length)));
+process.stdout.write(`handoff runs since ${since.toISOString()}\n\n`);
+for (const line of table) {
+  process.stdout.write(`${line.map((cell, i) => (i === 0 ? cell.padEnd(widths[i]) : cell.padStart(widths[i]))).join("  ")}\n`);
+}
+if (atLimit.length > 0) {
+  process.stdout.write(`\n${atLimit.length} run(s) at the limit of ${ACTIVITY_LIMIT} activities: their counts are low. ${atLimit.join(", ")}\n`);
+}
