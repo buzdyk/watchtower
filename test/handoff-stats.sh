@@ -26,6 +26,7 @@ const act = (kind, time, agent = null) => ({ kind, at: time, agent });
 // w2: a handoff from before the window, an answer after it, then a handoff from an api with no handoffShape field,
 //     and a queued handoff. The PR is not merged.
 // w3: a handoff with 1000 activities, the limit of the list.
+// w5: a handoff with a tool and a stop at the same time, then a wait.
 const { handoffShape: _, ...noField } = run("h3", "w2", "handoff", at(5, 10));
 const runs = [
   run("h1", "w1", "handoff", at(3, 10), { handoffShape: shape("output", "light") }),
@@ -38,12 +39,15 @@ const runs = [
   run("h4", "w2", "handoff", at(6, 10), { claimedAt: null }),
   run("h6", "w3", "handoff", at(5, 10)),
   run("i1", "w3", "implementation", at(5, 9)),
+  run("h7", "w5", "handoff", at(5, 10), { handoffShape: shape("shots", "light") }),
 ];
 const watches = {
   w1: { id: "w1", prMergedAt: at(5, 0) },
   w2: { id: "w2", prMergedAt: null },
   w3: { id: "w3", prMergedAt: null },
+  w5: { id: "w5", prMergedAt: null },
 };
+// The activities of each run in the order that the api stored them, the seq order. The api does not send the seq.
 const activity = {
   // 1 h, then a stop and a wait of 4 h, then 30 min: 1.5 h. 1 subagent, 3 tools.
   h1: [
@@ -64,6 +68,14 @@ const activity = {
   ],
   // 21 min. 1 tool.
   h3: [act("tool", at(5, 10)), act("stop", at(5, 10, 21))],
+  // 30 min, the stop at 10:30 comes after the tool at 10:30, a wait of 4 h, then 30 min: 1 h.
+  h7: [
+    act("tool", at(5, 10)),
+    act("tool", at(5, 10, 30)),
+    act("stop", at(5, 10, 30)),
+    act("tool", at(5, 14, 30)),
+    act("stop", at(5, 15)),
+  ],
   // 1000 tools, one each minute: 999 min.
   h6: Array.from({ length: 1000 }, (_, i) => act("tool", at(5, 10, i))),
 };
@@ -80,7 +92,12 @@ const byId = { e3: { id: "e3", createdAt: at(7, 10) } };
 
 const routes = [
   [/^\/runs$/, () => [...runs].reverse()],
-  [/^\/runs\/([^/]+)\/activity\?limit=1000$/, ([id]) => (activity[id] ?? []).slice(0, 1000)],
+  // As the api: the newest 1000 first, by at, then by seq.
+  [/^\/runs\/([^/]+)\/activity\?limit=1000$/, ([id]) => (activity[id] ?? [])
+    .map((a, seq) => ({ a, seq }))
+    .sort((x, y) => Date.parse(y.a.at) - Date.parse(x.a.at) || y.seq - x.seq)
+    .slice(0, 1000)
+    .map(({ a }) => a)],
   [/^\/watches\/([^/]+)$/, ([id]) => ({ ...watches[id], runs: runs.filter((r) => r.watchId === id) })],
   [/^\/watches\/([^/]+)\/extractions$/, ([id]) => extractions[id] ?? []],
   [/^\/watches\/([^/]+)\/checks$/, ([id]) => checks[id] ?? []],
@@ -119,6 +136,8 @@ check "shots/full: 1 handoff, 2 h, 2 subagents, 2 tools, 1 answer run, 2 extract
   '[ "$(row shots/full)" = "shots/full 1 2.00 2.0 2.0 1 2" ]'
 check "none: the run with no shape field and the run at the limit, not the queued run or the run before the window" \
   '[ "$(row none)" = "none 2 8.50 0.0 500.5 0 0" ]'
+check "shots/light: a stop at the time of the tool before it ends the turn, so the wait of 4 h does not count" \
+  '[ "$(row shots/light)" = "shots/light 1 1.00 0.0 3.0 0 0" ]'
 check "the row with no shape comes first" '[ "$(echo "$out" | sed -n 4p | cut -d" " -f1)" = none ]'
 check "a run at the activity limit gets a note" '[[ $out == *"1 run(s) at the limit of 1000 activities"*h6* ]]'
 

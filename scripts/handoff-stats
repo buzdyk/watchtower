@@ -71,9 +71,11 @@ async function get(path) {
 const time = (value) => Date.parse(value);
 
 // The active time of a run in ms, from its activities: the sum of the gaps between activities in time order, without
-// each gap after a stop of the main agent.
+// each gap after a stop of the main agent. The api lists the newest activity first, by the time and then by the order
+// that it stored them, but it does not send that order. The reverse of the list keeps a stop after a tool at the same
+// time.
 function activeMs(activities) {
-  const sorted = [...activities].sort((a, b) => time(a.at) - time(b.at));
+  const sorted = activities.toReversed();
   let ms = 0;
   for (let i = 1; i < sorted.length; i++) {
     if (sorted[i - 1].kind === "stop") continue;
