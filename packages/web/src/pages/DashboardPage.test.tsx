@@ -775,6 +775,45 @@ describe("the scene of the live work", () => {
     expect(mark).toHaveAttribute("aria-labelledby", title.id);
   });
 
+  it("shows a +N mark with a link to Routing when more sightings are open than the horizon has places", async () => {
+    const sightings = Array.from({ length: 11 }, (_, i) => sighting({ id: `si${i}`, issue: `WT-${i + 30}` }));
+    const v = view(fakeClient({ sightings: async () => sightings }));
+    const more = await figure(v, "2 more open sightings");
+    expect(more).toHaveTextContent("+2");
+    expect(more).toHaveAttribute("href", "/inbox/routing");
+    expect(within(place(v, "Open sightings")).getAllByRole("link", { name: / · open sighting$/ })).toHaveLength(9);
+  });
+
+  it("shows a +N mark with a link to Asks when a watch has more open asks than the tower door has places", async () => {
+    const asks = Array.from({ length: 5 }, (_, i) => ask({ id: `k${i}`, watchId: "w1", title: `Ask ${i + 1}` }));
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch()], allAsks: async () => asks }));
+    const more = await figure(v, "2 more open asks");
+    expect(more).toHaveTextContent("+2");
+    expect(more).toHaveAttribute("href", "/inbox/asks");
+    expect(within(place(v, "Open asks")).getAllByRole("link", { name: /open ask ·/ })).toHaveLength(3);
+  });
+
+  it("shows a watch with no run in Scoping, with no run in its name", async () => {
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: null })] }));
+    await figure(v, "WT-12 · no run");
+    expect(inPlace(v, "Scoping", "WT-12 · no run").querySelector(".scene-picture-scouts")).not.toBeNull();
+  });
+
+  it("keeps the figures, and says so, when a refresh of the live work fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let inProgress = async () => [inProgressWatch()];
+    const v = view(fakeClient({ inProgress: () => inProgress() }));
+    await figure(v, "WT-12 · scoping run · queued");
+    const live = v.getByRole("figure", { name: "Live work" });
+    expect(within(live).queryByRole("status")).not.toBeInTheDocument();
+
+    inProgress = down;
+    await reload();
+    expect(await within(live).findByRole("status")).toHaveTextContent("Could not refresh the live work. Showing the last data.");
+    expect(within(scene(v)).getByRole("link", { name: "WT-12 · scoping run · queued" })).toBeInTheDocument();
+    expect(v.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("lets a keyboard user reach each figure with Tab", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(
