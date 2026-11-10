@@ -47,8 +47,8 @@ export function createMergeCheck({
   // replace the hold. A failed write of the hold is written on the next check. A new head, a PR that is not open or
   // a restart clears it.
   const failedMerges = new Map<string, { headSha: string; reason: string }>();
-  // The round head and the PR head of each watch at the last fetch for its commits after the round. The check fetches
-  // again only when one of the two moves.
+  // The round head and the PR head of each watch at the last fetch for its commits after the round that did not fail.
+  // The check fetches again only when one of the two moves.
   const fetchedHeads = new Map<string, string>();
 
   // One pass over the open watches. A failure for one watch logs, and the next pass tries again.
@@ -89,7 +89,7 @@ export function createMergeCheck({
         ? { decision: "hold" as const, reasons: [testHold(testPr)] }
       : failed
         ? { decision: "hold" as const, reasons: [failed.reason] }
-        : await ruleVerdict(w, prUrl, pr);
+        : await ruleVerdict(w, prUrl, name, pr);
     // The verdict is stored before the merge: a merge always has its verdict on the watch.
     if (!sameVerdict(w.mergeVerdict, verdict, pr.headSha)) {
       const stored = await client.watches.mergeVerdict(w.id, { prUrl, ...verdict, headSha: pr.headSha });
@@ -122,28 +122,45 @@ export function createMergeCheck({
   }
 
   // The verdict of the merge rule on the PR.
-  async function ruleVerdict(w: InProgressWatch, prUrl: string, pr: PrMergeInput): Promise<MergeVerdict> {
+  async function ruleVerdict(w: InProgressWatch, prUrl: string, name: string, pr: PrMergeInput): Promise<MergeVerdict> {
     const round = await newestRound(prUrl);
     const { checks, files, ...facts } = pr;
     const covers = round?.coversSha ?? null;
-    const ownCommits = covers === null || covers === pr.headSha ? [] : await commitsAfter(w.id, prUrl, covers, pr);
+    const ownCommits = covers === null || covers === pr.headSha ? [] : await commitsAfter(w.id, name, prUrl, covers, pr);
     return mergeVerdict({ pr: facts, checks, round, ownCommits, files, openQuestions: w.openQuestions, config: { autoMerge, holdPaths } });
   }
 
   // The commits after the round with changes of their own: a merge run merges the base after the review. root can
   // miss the PR head, or have an old origin/<base> that makes a clean merge of the base look like a change of its own.
   // So a result that is not empty gets one fetch and a second read, one time for each pair of heads. A PR of another
-  // repo than root is not known with no read of git: root does not have its commits, and the rule holds it.
-  async function commitsAfter(watchId: string, prUrl: string, from: string, pr: PrMergeInput): Promise<string[] | null> {
+  // repo than root is not known with no read of git: root does not have its commits, and the rule holds it. A failed
+  // read of git or a failed fetch logs, and the rule holds on the result that the check has: a moved head always
+  // gets a verdict. A failed fetch is not counted, so the next check fetches again.
+  async function commitsAfter(watchId: string, name: string, prUrl: string, from: string, pr: PrMergeInput): Promise<string[] | null> {
     const repo = prRepo(prUrl);
     if (targetRepo !== null && repo !== null && repo !== targetRepo) return null;
     const input = { cwd: root, from, to: pr.headSha, base: pr.base };
-    const own = await github.ownCommits(input);
+    const own = await readOwnCommits(name, input);
     const key = `${from} ${pr.headSha}`;
     if ((own !== null && own.length === 0) || fetchedHeads.get(watchId) === key) return own;
-    await fetchOrigin(root);
+    try {
+      await fetchOrigin(root);
+    } catch (err) {
+      log(`merge verdict ${name}: the fetch for the commits after the round failed: ${err instanceof Error ? err.message : String(err)}`);
+      return own;
+    }
     fetchedHeads.set(watchId, key);
-    return github.ownCommits(input);
+    return readOwnCommits(name, input);
+  }
+
+  // The commits after the round with changes of their own, or null when git fails: the rule holds.
+  async function readOwnCommits(name: string, input: { cwd: string; from: string; to: string; base: string }): Promise<string[] | null> {
+    try {
+      return await github.ownCommits(input);
+    } catch (err) {
+      log(`merge verdict ${name}: git cannot read the commits after the round: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
   }
 
   // The newest review round of the PR. The rounds name the repo as owner/name and the PR by its number.

@@ -246,6 +246,39 @@ describe("the merge check", () => {
     expect(github.fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("holds a push after the review when the fetch for its commits fails, and fetches again on the next check", async () => {
+    const { fake, github, runner, lines, later } = setup([watchRow()]);
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    // A fix commit after the round: git finds a commit with changes of its own, and the fetch fails.
+    github.ownCommits.mockResolvedValue([moved]);
+    github.fetch.mockRejectedValueOnce(new Error("could not read from remote repository"));
+    await runner.checkMergeVerdicts();
+    expect(github.fetch).toHaveBeenCalledTimes(1);
+    expect(github.ownCommits).toHaveBeenCalledTimes(1);
+    const hold = { prUrl, decision: "hold", reasons: [`pushed after review: ${HEAD_SHA} → ${moved}`], headSha: moved };
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", hold);
+    expect(lines).toContain("merge verdict WT-12: the fetch for the commits after the round failed: could not read from remote repository");
+    expect(github.mergePr).not.toHaveBeenCalled();
+    // The failed fetch is not counted: the next check at the same heads fetches again.
+    later();
+    await runner.checkMergeVerdicts();
+    expect(github.fetch).toHaveBeenCalledTimes(2);
+    expect(github.ownCommits).toHaveBeenCalledTimes(3);
+  });
+
+  it("holds a push after the review when git fails to read its commits, and logs the error", async () => {
+    const { fake, github, runner, lines } = setup([watchRow()]);
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    github.ownCommits.mockRejectedValue(new Error("git rev-list failed"));
+    await runner.checkMergeVerdicts();
+    const reason = `pushed after review: ${HEAD_SHA} → ${moved}, and the runner cannot read the commits between`;
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: moved });
+    expect(lines).toContain("merge verdict WT-12: git cannot read the commits after the round: git rev-list failed");
+    expect(github.mergePr).not.toHaveBeenCalled();
+  });
+
   it("holds a PR of another repo than root after a push after the review, with no read of git and no fetch", async () => {
     const repos = { watchtower: "buzdyk/watchtower", target: "acme/product" };
     const { fake, github, runner } = setup([watchRow()], { repos });

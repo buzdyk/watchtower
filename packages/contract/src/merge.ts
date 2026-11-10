@@ -25,8 +25,8 @@ export type MergeInput = {
   // The newest round of the PR.
   round: Review | null;
   // The commits after the head that the round covers, up to the PR head, with changes of their own: a commit that is
-  // not a merge of the base, or a merge whose tree is not the tree of a clean merge of its two parents. A merge of the
-  // base changes nothing that the review checked. Empty when the round covers the PR head. null: not known, for
+  // not a merge of the base, or a merge whose tree is not the tree of a clean merge of its two parents. A clean merge
+  // of the base adds only code that is on the base. Empty when the round covers the PR head. null: not known, for
   // example when the PR head does not descend from the head that the round covers.
   ownCommits: string[] | null;
   // Each path that the PR touches, from all pages. A rename gives the old path (previous_filename) and the new.
