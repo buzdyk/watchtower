@@ -17,8 +17,8 @@
 
   /* Status roles (GitHub Primer). fg is text and icons, muted is a soft background, emphasis is a solid
      background with --fg-on-emphasis on it. Some fg tokens are one or two Primer steps darker in light and lighter in
-     dark, so that their text, plain or on its muted badge, holds 4.5:1 on a list row under the pointer, with the focus
-     or selected (gray 4 and 5). */
+     dark. Their text then holds 4.5:1, plain or on its muted background, on a list row under the pointer, with the
+     focus or with the selection (gray 4 and 5). */
   --fg-on-emphasis: #ffffff;
   --accent-fg: #0550ae;
   --accent-muted: #ddf4ff;
