@@ -11,7 +11,7 @@ import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 import { headingFaults, mockOverflow, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
-import { expectWatchIcon } from "../test/iconLinks.ts";
+import { expectSmallIcons, expectWatchIcon } from "../test/iconLinks.ts";
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
 const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
@@ -430,6 +430,8 @@ describe("watch messages", () => {
     );
     const user = v.getByRole("article", { name: "Your message" });
     expect(user.querySelector("strong")).toBeNull();
+    expectSmallIcons(agent);
+    expectSmallIcons(user);
     expect(user.querySelector(".message-text")).toHaveTextContent("Is **this** bold?");
   });
 
@@ -1020,6 +1022,7 @@ describe("agent messages of the watch", () => {
     expect(line).toBeVisible();
     expect(line.closest("p")).toHaveTextContent("Agent");
     expect(within(article(v)).getByRole("button", { name: /copy/i })).toBeVisible();
+    expectSmallIcons(article(v));
     expect(localStorage.getItem(key)).toBe("min");
 
     await user.click(toggle(v));
@@ -1599,6 +1602,7 @@ describe("watch extractions", () => {
       expect(within(card).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Copy SHA"]);
       const writeText = mockClipboard();
       expectQuietButtonsInRows(card);
+      expectSmallIcons(card);
       await user.click(within(card).getByRole("button", { name: "Copy SHA" }));
       expect(writeText).toHaveBeenCalledWith(sha);
     });
@@ -2547,6 +2551,7 @@ describe("watch header", () => {
     expect(writeText).toHaveBeenLastCalledWith("WT-12");
     // The branch of the latest run that has one.
     expect(await within(header).findByText("buzdykgregory/wt-12-store")).toBeInTheDocument();
+    expectSmallIcons(header);
     expectQuietButtonsInRows();
     await user.click(within(header).getByRole("button", { name: "Copy branch" }));
     expect(writeText).toHaveBeenLastCalledWith("buzdykgregory/wt-12-store");

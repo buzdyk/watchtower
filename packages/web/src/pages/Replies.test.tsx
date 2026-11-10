@@ -5,6 +5,7 @@ import { headingFaults } from "../test/a11y.ts";
 import { reply, replyRound, run, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, setupUser, view } from "../test/render.tsx";
 import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
+import { expectSmallIcons } from "../test/iconLinks.ts";
 
 const answerRun = (over: Partial<Run> = {}) => run({ kind: "answer", status: "done", ...over });
 const withRuns = (...runs: Run[]) => ({
@@ -31,11 +32,12 @@ async function show(signal: AbortSignal, round: ReplyRound, more: Parameters<typ
 describe("replies panel", () => {
   it("copies the full head SHA of the round, with the copy button outside the heading", async ({ signal }) => {
     const headSha = "0123456789abcdef0123456789abcdef01234567";
-    const { user, panel } = await show(signal, replyRound({ headSha }));
+    const { user, region, panel } = await show(signal, replyRound({ headSha }));
     const writeText = mockClipboard();
     const heading = panel.getByRole("heading", { level: 2, name: /^Replies/ });
     expect(heading).toHaveTextContent("0123456");
     expect(within(heading).queryByRole("button")).not.toBeInTheDocument();
+    expectSmallIcons(region);
     expectQuietButtonsInRows();
     await user.click(panel.getByRole("button", { name: "Copy SHA" }));
     expect(writeText).toHaveBeenCalledWith(headSha);

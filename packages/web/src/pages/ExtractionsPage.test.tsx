@@ -6,7 +6,7 @@ import { percentText } from "./Extractions.tsx";
 import { formatRelative } from "../time.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
-import { expectWatchIcon } from "../test/iconLinks.ts";
+import { expectSmallIcons, expectWatchIcon } from "../test/iconLinks.ts";
 
 const page = (v: View) => v.getByRole("region", { name: "Extractions" });
 
@@ -75,6 +75,7 @@ describe("extractions page", () => {
     expect(within(cards[1]!).getByText("0123456")).toHaveAttribute("title", sha);
     const writeText = mockClipboard();
     expectQuietButtonsInRows(cards[1]!);
+    for (const c of cards.slice(0, 2)) expectSmallIcons(c);
     await user.click(within(cards[1]!).getByRole("button", { name: "Copy SHA" }));
     expect(writeText).toHaveBeenCalledWith(sha);
     expect(within(page(v)).queryByRole("heading", { name: "Unfiled" })).toBeNull();

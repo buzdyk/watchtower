@@ -33,7 +33,8 @@ const iconTags = (text: string) => {
 
 // The files whose icons go next to --text-xs: the run count and the heartbeat of a row header.
 const SMALL = ["components/RunStatusIcon.tsx", "pages/RunCard.tsx"];
-// The files whose icon takes its size from a prop: the caller sets 14 next to --text-xs.
+// The files whose icon takes its size from a prop: the caller sets 14 next to --text-xs. This scan does not read the
+// callers: expectSmallIcons (test/iconLinks.ts) checks the icons of each rendered .card-meta in the tests of the pages.
 const BY_PROP = ["components/CopyButton.tsx", "components/IconLinks.tsx"];
 
 describe("icon size and stroke", () => {
@@ -57,7 +58,7 @@ describe("icon size and stroke", () => {
     for (const { file, text } of withIcons) expect(iconTags(text).length, file).toBeGreaterThan(0);
   });
 
-  it("gives each icon 14 px next to --text-xs and 16 px in the other rows", () => {
+  it("gives each icon 14 or 16 px, or the size from its prop", () => {
     for (const { file, text } of withIcons) {
       const size = BY_PROP.includes(file) ? "size" : SMALL.includes(file) ? 14 : 16;
       for (const { tag, props } of iconTags(text)) expect(props, `${file}: <${tag}>`).toContain(`size={${size}}`);

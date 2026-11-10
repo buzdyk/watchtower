@@ -13,3 +13,11 @@ export function expectWatchIcon(root: HTMLElement, label: string, href: string) 
   expect(link.closest(".run-links")).toBeNull();
   expect(link.querySelector("svg")).toHaveAttribute("width", "14");
 }
+
+// Each icon in a .card-meta line of root is 14 px: the line is next to --text-xs. Root must hold one such icon or more,
+// so that a root with no icon in a .card-meta does not pass.
+export function expectSmallIcons(root: HTMLElement) {
+  const icons = [...root.querySelectorAll(".card-meta svg")];
+  expect(icons.length).toBeGreaterThan(0);
+  for (const icon of icons) expect(icon, icon.outerHTML).toHaveAttribute("width", "14");
+}
