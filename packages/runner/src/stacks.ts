@@ -3,7 +3,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Run, Watch } from "@watchtower/contract";
-import { commandEnv, type Exec, spawnExec, tail } from "./ops.ts";
+import { commandEnv, composeJson, type Exec, spawnExec, tail } from "./ops.ts";
 import { worktreeName, worktreeOf } from "./worktree.ts";
 import { checkWorktree, emptyTrash, type Kept, pruneWorktrees, removalLine, removeWorktree, TRASH } from "./worktree-removal.ts";
 
@@ -434,7 +434,7 @@ export function createStackSweep({
 // The projects of docker compose ls --format json, with the working directory of each: the directory of its first
 // compose file. A project with no compose file is not in the list.
 export function parseComposeLs(output: string): { name: string; dir: string }[] {
-  const text = output.trim();
+  const text = composeJson(output);
   if (text === "") return [];
   const rows = JSON.parse(text) as { Name?: unknown; ConfigFiles?: unknown }[];
   return rows.flatMap((row) => {

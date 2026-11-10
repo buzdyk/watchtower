@@ -917,6 +917,25 @@ describe("createStackSweep", () => {
     ]);
   });
 
+  it("keeps the warning of Docker in the log when docker compose ls exits with an error", async () => {
+    const repo = await repoWith([]);
+    const { exec } = fakeExec({ "docker compose ls -a --format json": { exitCode: 1, output: "WARN[0000] Error parsing config file\nno daemon\n" } });
+    const { sweep, log } = sweepWith(repo, [], [], exec);
+    await sweep.sweep();
+    expect(log.mock.calls).toEqual([[expect.stringContaining("stacks: docker compose ls exited with 1: WARN[0000] Error parsing config file\nno daemon.")]]);
+  });
+
+  it("stops an orphan stack when a warning of Docker is in the output of docker compose ls", async () => {
+    const repo = await repoWith([]);
+    const dir = join(repo, ".worktrees", "gone");
+    const output = `WARNING: Error parsing config file\n${JSON.stringify([{ Name: "gone", ConfigFiles: join(dir, "compose.yaml") }])}\n`;
+    const { exec, calls } = fakeExec({ "docker compose ls -a --format json": { exitCode: 0, output } });
+    const { sweep, log } = sweepWith(repo, [], [], exec);
+    await sweep.sweep();
+    expect(calls.filter((c) => c.line.endsWith("down -v")).map((c) => c.line)).toEqual(["docker compose -p gone down -v"]);
+    expect(log.mock.calls.filter(([m]) => m.includes("docker compose ls"))).toEqual([]);
+  });
+
   it("logs a docker compose ls that gives no JSON as a failed ls", async () => {
     const repo = await repoWith([]);
     const { exec } = fakeExec({ "docker compose ls -a --format json": { exitCode: 0, output: "[{\"Name\": \"cut" } });
@@ -1239,6 +1258,25 @@ describe("parseComposeLs", () => {
     ]);
     expect(parseComposeLs(out)).toEqual([{ name: "a", dir: "/r/.worktrees/a" }]);
     expect(parseComposeLs("")).toEqual([]);
+  });
+
+  const warning = "WARNING: Error parsing config file (/root/.docker/config.json): unexpected end of JSON input";
+  const warn = "WARN[0000] Error parsing config file";
+  const array = JSON.stringify([{ Name: "a", ConfigFiles: "/r/.worktrees/a/compose.yaml" }]);
+
+  it("reads the projects as with no warning, when a warning line is before or after the JSON", () => {
+    const projects = [{ name: "a", dir: "/r/.worktrees/a" }];
+    expect(parseComposeLs(`${warning}\n${array}\n`)).toEqual(projects);
+    expect(parseComposeLs(`${array}\n${warn}\n`)).toEqual(projects);
+    expect(parseComposeLs(`${warning}\n  ${array}\n${warn}`)).toEqual(projects);
+  });
+
+  it("gives no projects for only warning lines", () => {
+    expect(parseComposeLs(`${warning}\n${warn}\n`)).toEqual([]);
+  });
+
+  it("throws for a JSON line that does not parse, with a warning line or not", () => {
+    expect(() => parseComposeLs(`${warning}\n[{"Name": "cut\n`)).toThrow();
   });
 });
 
