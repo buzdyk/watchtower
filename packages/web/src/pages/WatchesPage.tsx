@@ -467,8 +467,7 @@ function InProgressCard({ watch }: { watch: InProgressWatch }) {
 
 const DONE_BADGES: Record<Exclude<WatchKind, "issue">, string> = { chat: "Chat", ops: "Ops", check: "Check" };
 
-// A done watch: an issue watch or a chat has a full row, an ops or a check watch has one line. The header line has the
-// key, the title, the Linear status, the run or message count, the dates, the PR, and then the badges.
+// A done watch: an issue watch or a chat has a full row, an ops or a check watch has one line.
 function DoneWatchCard({ watch }: { watch: DoneWatch }) {
   const facts = doneFacts(watch);
   const kind = kindOf(facts);

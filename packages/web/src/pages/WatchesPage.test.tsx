@@ -637,7 +637,6 @@ describe("watches in progress", () => {
     expect(card.querySelectorAll(".card-meta")).toHaveLength(1);
     expect(card.querySelector(".card-title")).toBeNull();
     expect(within(header).getByRole("link", { name: "WT-12" })).toBeInTheDocument();
-    // The title comes after the key, as a heading with a link to the watch, and before the Linear status.
     const title = within(header).getByRole("heading", { level: 2 });
     expect(title).toHaveClass("row-title");
     expect(within(title).getByRole("link")).toHaveAttribute("href", "/watches/w1");
