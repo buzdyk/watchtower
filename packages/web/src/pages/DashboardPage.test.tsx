@@ -1,9 +1,9 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import type { CheckoutReport, RunnerReport } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ask, extraction, question, sighting } from "../test/fixtures.ts";
+import { ask, extraction, inProgressWatch, question, run, sighting } from "../test/fixtures.ts";
 import { watchAdditions, watchChanges } from "../test/a11y.ts";
-import { fakeClient, renderApp, reload } from "../test/render.tsx";
+import { fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
 import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 import { formatDate, formatRelative } from "../time.ts";
 
@@ -506,5 +506,226 @@ describe("the claim of the runner", () => {
       /^Could not refresh the state of the claim of the runner\.$/,
     );
     expect(screen.queryByText(/stopped claiming runs/)).toBeNull();
+  });
+});
+
+describe("the scene of the live work", () => {
+  const scene = (v: View) => v.getByRole("group", { name: "Scene" });
+  const figure = (v: View, name: string | RegExp) => within(scene(v)).findByRole("link", { name });
+  // A click on a figure moves to its page: the Dashboard is gone, and the page has its title.
+  const clickTo = async (user: ReturnType<typeof setupUser>, v: View, link: HTMLElement, title: string | RegExp) => {
+    await user.click(link);
+    expect(await v.findByRole("heading", { level: 1, name: title })).toBeInTheDocument();
+    expect(v.queryByRole("heading", { level: 1, name: "Dashboard" })).not.toBeInTheDocument();
+  };
+  // A click on a figure of a watch moves to the page of the watch, which loads it.
+  const clickToWatch = async (user: ReturnType<typeof setupUser>, v: View, client: ReturnType<typeof fakeClient>, link: HTMLElement) => {
+    await user.click(link);
+    await waitFor(() => expect(client.watches.get).toHaveBeenCalledWith("w1"));
+    expect(v.queryByRole("heading", { level: 1, name: "Dashboard" })).not.toBeInTheDocument();
+  };
+
+  it("is above the lines of the Dashboard, with a legend of each picture and its term", async () => {
+    const v = view(fakeClient());
+    const live = v.getByRole("figure", { name: "Live work" });
+    const lines = v.getAllByRole("listitem").filter((l) => l.closest("main"));
+    expect(live.compareDocumentPosition(lines[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (const text of [
+      "Mark on the horizon: open sighting",
+      "Scouts with a map: watch in Scoping",
+      "Work party: watch in Dev",
+      "Party with a report: watch in Handoff, newest run handoff or answer",
+      "Party with a supply cart: watch in Handoff, newest run merge",
+      "Flare: open question",
+      "Pigeon: unfiled extraction",
+      "Seal on the tower door: open ask",
+      "Storm cloud: newest run interrupted",
+      "Fallen flag: newest run failed",
+    ]) {
+      expect(within(live).getByText(text)).toBeInTheDocument();
+    }
+  });
+
+  it("shows an open sighting as a mark on the horizon, with a link to Routing", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ sightings: async () => [sighting()] }));
+    const mark = await figure(v, "WT-30 · open sighting");
+    expect(mark.closest(".scene-marks")).not.toBeNull();
+    expect(mark).toHaveAttribute("href", "/inbox/routing");
+    await clickTo(user, v, mark, "Routing");
+  });
+
+  it("shows a watch in scoping as scouts with a map in the far zone, with a link to the watch", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "scoping", status: "running" }) })] });
+    const v = view(client);
+    const party = await figure(v, "WT-12 · scoping run · running");
+    expect(party.closest(".scene-zone-scoping")).not.toBeNull();
+    expect(party.querySelector(".scene-picture-scouts")).not.toBeNull();
+    expect(party).toHaveTextContent("WT-12");
+    expect(party).toHaveAttribute("href", "/watches/w1");
+    await clickToWatch(user, v, client, party);
+  });
+
+  it("shows a watch in dev as a work party in the middle zone", async () => {
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "implementation", status: "waiting" }) })] }));
+    const party = await figure(v, "WT-12 · implementation run · waiting");
+    expect(party.closest(".scene-zone-dev")).not.toBeNull();
+    expect(party.querySelector(".scene-picture-work")).not.toBeNull();
+    expect(party).toHaveAttribute("href", "/watches/w1");
+  });
+
+  it("places a run without a kind as the Watches pages do: in dev with a branch, in scoping without", async () => {
+    const v = view(
+      fakeClient({
+        inProgress: async () => [
+          inProgressWatch({ id: "w1", issue: "WT-1", latestRun: run({ kind: null, branch: "wt-1" }) }),
+          inProgressWatch({ id: "w2", issue: "WT-2", latestRun: run({ kind: null, branch: null }) }),
+        ],
+      }),
+    );
+    expect((await figure(v, "WT-1 · implementation run · queued")).closest(".scene-zone-dev")).not.toBeNull();
+    expect((await figure(v, "WT-2 · scoping run · queued")).closest(".scene-zone-scoping")).not.toBeNull();
+  });
+
+  it.each(["handoff", "answer"] as const)("shows a watch whose newest run is %s as a party with a report at the gate", async (kind) => {
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind, status: "running" }) })] }));
+    const party = await figure(v, `WT-12 · ${kind} run · running`);
+    expect(party.closest(".scene-zone-handoff")).not.toBeNull();
+    expect(party.querySelector(".scene-picture-report")).not.toBeNull();
+    expect(party).toHaveAttribute("href", "/watches/w1");
+  });
+
+  it("shows a watch whose newest run is merge as a party with a supply cart at the gate", async () => {
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "merge", status: "queued" }) })] }));
+    const party = await figure(v, "WT-12 · merge run · queued");
+    expect(party.closest(".scene-zone-handoff")).not.toBeNull();
+    expect(party.querySelector(".scene-picture-cart")).not.toBeNull();
+    expect(party).toHaveAttribute("href", "/watches/w1");
+  });
+
+  it("shows open questions as a flare on the party, with a link to Questions", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ openQuestions: 1, latestRun: run({ status: "waiting" }) })] }));
+    expect(await figure(v, "WT-12 · scoping run · waiting · 1 open question")).toBeInTheDocument();
+    const flare = await figure(v, "WT-12 · 1 open question");
+    expect(flare.querySelector(".scene-flare")).not.toBeNull();
+    expect(flare.closest(".scene-party")).toContainElement(await figure(v, /^WT-12 · scoping run/));
+    expect(flare).toHaveAttribute("href", "/inbox/questions");
+    await clickTo(user, v, flare, "Questions");
+  });
+
+  it("shows unfiled extractions as a pigeon on the party, with a link to Extractions", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ unfiledExtractions: 2 })] }));
+    expect(await figure(v, "WT-12 · scoping run · queued · 2 unfiled extractions")).toBeInTheDocument();
+    const pigeon = await figure(v, "WT-12 · 2 unfiled extractions");
+    expect(pigeon.querySelector(".scene-pigeon")).not.toBeNull();
+    expect(pigeon.closest(".scene-party")).not.toBeNull();
+    expect(pigeon).toHaveAttribute("href", "/inbox/extractions");
+    await clickTo(user, v, pigeon, "Extractions");
+  });
+
+  it("shows each open ask of a watch as a seal on the tower door, with a link to Asks", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(
+      fakeClient({
+        inProgress: async () => [inProgressWatch()],
+        allAsks: async () => [ask({ watchId: "w1" }), ask({ id: "k2", watchId: "w1", title: "Set the token" }), ask({ id: "k3", watchId: "chat" })],
+      }),
+    );
+    expect(await figure(v, "WT-12 · scoping run · queued · 2 open asks")).toBeInTheDocument();
+    const seals = [await figure(v, "WT-12 · open ask · Merge PR #12"), await figure(v, "WT-12 · open ask · Set the token")];
+    for (const seal of seals) {
+      expect(seal.closest(".scene-seals")).not.toBeNull();
+      expect(seal).toHaveAttribute("href", "/inbox/asks");
+    }
+    // The ask of a watch that is not in the scene has no seal.
+    expect(within(scene(v)).getAllByRole("link", { name: /open ask ·/ })).toHaveLength(2);
+    await clickTo(user, v, seals[0]!, "Asks");
+  });
+
+  it("shows an interrupted newest run as a storm cloud over the party, with a link to the watch", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "implementation", status: "interrupted" }) })] });
+    const v = view(client);
+    expect(await figure(v, "WT-12 · implementation run · interrupted")).toBeInTheDocument();
+    const storm = await figure(v, "WT-12 · newest run interrupted · implementation run");
+    expect(storm.querySelector(".scene-cloud")).not.toBeNull();
+    expect(storm.closest(".scene-party")).not.toBeNull();
+    expect(storm).toHaveAttribute("href", "/watches/w1");
+    await clickToWatch(user, v, client, storm);
+  });
+
+  it("shows a failed newest run as a fallen flag on the party, with a link to the watch", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "merge", status: "failed" }) })] });
+    const v = view(client);
+    expect(await figure(v, "WT-12 · merge run · failed")).toBeInTheDocument();
+    const flag = await figure(v, "WT-12 · newest run failed · merge run");
+    expect(flag.querySelector(".scene-fallen")).not.toBeNull();
+    expect(flag.closest(".scene-party")).not.toBeNull();
+    expect(flag).toHaveAttribute("href", "/watches/w1");
+    await clickToWatch(user, v, client, flag);
+  });
+
+  it("shows an empty field and the text No live work when nothing is live", async () => {
+    const v = view(fakeClient());
+    expect(await within(scene(v)).findByText("No live work.")).toBeInTheDocument();
+    expect(within(scene(v)).queryAllByRole("link")).toEqual([]);
+  });
+
+  it("does not say No live work while a sighting is open", async () => {
+    const v = view(fakeClient({ sightings: async () => [sighting()] }));
+    await figure(v, "WT-30 · open sighting");
+    expect(within(scene(v)).queryByText("No live work.")).not.toBeInTheDocument();
+  });
+
+  it("leaves out chats, ops and check watches", async () => {
+    const v = view(
+      fakeClient({
+        inProgress: async () => [
+          inProgressWatch({ id: "w1", issue: null, latestRun: run({ kind: "scoping", issue: null }) }),
+          inProgressWatch({ id: "w2", issue: "WT-2", latestRun: run({ kind: "chat" }) }),
+          inProgressWatch({ id: "w3", issue: "WT-3", latestRun: run({ kind: "ops", opsAction: "runner" }) }),
+          inProgressWatch({ id: "w4", issue: "WT-4", latestRun: run({ kind: "check" }) }),
+        ],
+      }),
+    );
+    expect(await within(scene(v)).findByText("No live work.")).toBeInTheDocument();
+  });
+
+  it("shows a +N mark with a link to the Watches page when a zone has more watches than places", async () => {
+    const watches = Array.from({ length: 8 }, (_, i) => inProgressWatch({ id: `w${i}`, issue: `WT-${i + 1}` }));
+    const v = view(fakeClient({ inProgress: async () => watches }));
+    const more = await figure(v, "3 more watches in Scoping");
+    expect(more).toHaveTextContent("+3");
+    expect(more).toHaveAttribute("href", "/watches/scoping");
+    expect(within(scene(v)).getAllByRole("link", { name: /^WT-\d+ · scoping run/ })).toHaveLength(5);
+  });
+
+  it("lets a keyboard user reach each figure with Tab", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(
+      fakeClient({
+        sightings: async () => [sighting()],
+        inProgress: async () => [inProgressWatch({ openQuestions: 1, unfiledExtractions: 1, latestRun: run({ status: "failed" }) })],
+        allAsks: async () => [ask({ watchId: "w1" })],
+      }),
+    );
+    await figure(v, "WT-12 · open ask · Merge PR #12");
+    const links = within(scene(v)).getAllByRole("link");
+    expect(links).toHaveLength(6);
+    links[0]!.focus();
+    for (const link of links.slice(1)) {
+      await user.tab();
+      expect(link).toHaveFocus();
+    }
+  });
+
+  it("alerts when the watches do not load, and keeps the lines", async () => {
+    const v = view(fakeClient({ inProgress: down }));
+    expect(await v.findByRole("alert")).toHaveTextContent("Could not load the live work.");
+    expect(v.getAllByRole("listitem").filter((l) => l.closest("main"))).toHaveLength(5);
   });
 });
