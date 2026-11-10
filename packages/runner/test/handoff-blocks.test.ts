@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { BLOCKS, handoffBlocks, handoffSkills, type Shape } from "../src/handoff/blocks.ts";
 import { handoffPrompt, mergePrompt } from "../src/prompts.ts";
@@ -112,6 +112,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
   it("let a light review re-grill with the review lens, not with /grill-pr or /answer-pr", () => {
     for (const review of [BLOCKS.lightReview, handoffPrompt(42, { proof: "output", review: "light" })]) {
       expect(review).not.toContain("`/answer-pr` §4");
+      expect(review).not.toContain("answer-pr/SKILL.md` §4");
       expect(review).not.toMatch(/`\/grill-pr[ `]/);
     }
     const lightReview = BLOCKS.lightReview.replace(/\n\s*/g, " ");
@@ -119,6 +120,19 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     expect(lightReview).toContain("the test run, which must fail; then the fix is restored");
     expect(lightReview).toContain("reports each new item that it finds");
   });
+
+  // The session of a shaped run lists only handoffSkills(shape): a block names another skill by the path of its file.
+  for (const { shape } of SHAPES) {
+    it(`let the ${shape.proof} ${shape.review} shape call only the skills of its session, and cite another skill by its file`, () => {
+      const prompt = handoffPrompt(42, shape);
+      const called = [...prompt.matchAll(/`\/([a-z][a-z-]*)[ `]/g)].map((m) => m[1]!);
+      expect(called.length).toBeGreaterThan(0);
+      for (const skill of called) expect(handoffSkills(shape)).toContain(skill);
+      for (const [, skill] of prompt.matchAll(/docs\/skills\/([a-z-]+)\/SKILL\.md/g)) {
+        expect(existsSync(new URL(`../../../docs/skills/${skill}/SKILL.md`, import.meta.url))).toBe(true);
+      }
+    });
+  }
 
   it("file each item of step 6 with record_extraction, as Linear is read-only in the run", () => {
     const close = BLOCKS.close.replace(/\n\s*/g, " ");
