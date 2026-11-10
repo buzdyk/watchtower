@@ -487,6 +487,8 @@ export function createAgentTurn({
       if (stopped) error = reason === LEASE_LAPSED || reason === STOPPED_BY_USER ? reason : STOPPED;
       else error = masked(err instanceof TurnError ? err.message : String(err), env);
       notStarted = err instanceof TurnError;
+      // The SDK fires no Stop hook for an aborted query, so the activity gets the end of the turn here.
+      if (stopped && started) activity.stop();
     } finally {
       stopBeats();
       controllers.delete(abortController);
