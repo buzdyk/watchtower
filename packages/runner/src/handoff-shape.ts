@@ -12,17 +12,18 @@ const execFileAsync: ExecFn = promisify(execFile);
 export const OUTPUT_THRESHOLD = 0.8;
 export const LIGHT_THRESHOLD = 0.8;
 
-// The files that the commits of the worktree change since its merge base with at (for example origin/main), with
-// the counts of `git diff --numstat`. A rename counts as a delete and an add, so each path is a plain path. -z gives
-// each path as it is: without it, git quotes a path with a non-ASCII character, and a hold path does not match it.
-// The pick runs before step 0 merges the base. When a stacked base was rebased or amended after the branch merged
-// it, the merge base is old, and its diff also has the files of the base PR. So only the paths that also differ
-// between at and HEAD stay, each with its counts against the merge base.
+// The files that the commits of the worktree change since the fork point of HEAD from at (for example
+// origin/main), with the counts of `git diff --numstat`. The fork point comes from the reflog of at, so it is
+// the old head of a base that was amended or rebased. Without a fork point, it uses the merge base. Only the paths
+// that also differ between at and HEAD stay. A rename counts as a delete and an add. -z keeps a non-ASCII path
+// as it is, so a hold path matches it.
 export async function branchLineCounts(worktree: string, at: string, exec: ExecFn = execFileAsync): Promise<BranchFile[]> {
   const git = async (args: string[]) => (await exec("git", args, { cwd: worktree, env: process.env, timeout: 10_000 })).stdout;
   const numstat = async (from: string) => parseNumstat(await git(["diff", "-z", "--numstat", "--no-renames", from, "HEAD"]));
-  const mergeBase = (await git(["merge-base", "HEAD", at])).trim();
-  const [files, differ] = await Promise.all([numstat(mergeBase), numstat(at)]);
+  // git exits with 1 when the reflog of at has no fork point.
+  const forkPoint = (await git(["merge-base", "--fork-point", at, "HEAD"]).catch(() => "")).trim();
+  const from = forkPoint || (await git(["merge-base", "HEAD", at])).trim();
+  const [files, differ] = await Promise.all([numstat(from), numstat(at)]);
   const paths = new Set(differ.map((f) => f.path));
   return files.filter((f) => paths.has(f.path));
 }
@@ -67,8 +68,9 @@ export type HandoffShapeInput = {
 };
 
 // The pick of the shape at the start of a handoff run (ADR 0031). jev: undefined when the runner has no
-// JEV_API_TOKEN, and then the runner reads no branch files. A failed read of the branch files or a failed Jev call logs one line, and the run gets the safe
-// shape: the runner cannot ask Jev without the files, and does not know the hold paths without them.
+// JEV_API_TOKEN, and then the runner reads no branch files. A failed read of the branch files or a failed
+// Jev call logs one line, and the run gets the safe shape: the runner cannot ask Jev without the files,
+// and does not know the hold paths without them.
 export function createHandoffShape({
   jev,
   holdPaths,

@@ -217,8 +217,9 @@ describe("the Jev handoff call", () => {
   });
 
   // A stacked branch: feature starts on stack, stack is amended after that, so the merge base of feature and
-  // stack is the commit of main. The stack PR adds a migration, a hold path.
-  function stackedRepo(): string {
+  // stack is the commit of main. The stack PR adds a migration, a hold path. With content, the amend also changes
+  // the migration.
+  function stackedRepo({ content = false }: { content?: boolean } = {}): string {
     const dir = mkdtempSync(join(tmpdir(), "handoff-shape-"));
     dirs.push(dir);
     const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
@@ -238,7 +239,8 @@ describe("the Jev handoff call", () => {
     git("add", ".");
     git("commit", "-q", "-m", "feature");
     git("checkout", "-q", "stack");
-    git("commit", "-q", "--amend", "-m", "stack, amended");
+    if (content) writeFileSync(join(dir, "packages/api/migrations/0001_x.sql"), "create table x;\ncreate index y on x;\n");
+    git("commit", "-q", "-a", "--amend", "-m", "stack, amended");
     git("checkout", "-q", "feature");
     return dir;
   }
@@ -249,6 +251,10 @@ describe("the Jev handoff call", () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: () => {} });
     expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "light", reviewReason: "jev" });
+  });
+
+  it("a stacked base that was amended with a change of its files after the branch: only the paths of the branch", async () => {
+    expect(await branchLineCounts(stackedRepo({ content: true }), "stack")).toEqual([{ path: "feat.ts", added: 1, removed: 0 }]);
   });
 
   it("a non-ASCII path under a hold path holds the review: full with the reason hold-path", async () => {
