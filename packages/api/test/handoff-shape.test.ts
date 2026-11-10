@@ -118,6 +118,13 @@ describe("Run.handoffShape", () => {
       { ...safeShape, reviewReason: "maybe" },
       { ...jevShape, pOutput: 1.2 },
       { proof: "shots", review: "full" },
+      // Shapes that the rules of the pick cannot give.
+      { ...safeShape, proof: "output" },
+      { ...jevShape, model: null },
+      { ...jevShape, proofReason: "user" },
+      { ...jevShape, proof: "shots", proofReason: "hold-path" },
+      { ...jevShape, reviewReason: "hold-path" },
+      { ...jevShape, model: "" },
     ]) {
       expect((await call("PATCH", `/runs/${run.id}`, { handoffShape })).status).toBe(400);
     }
