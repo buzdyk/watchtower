@@ -340,7 +340,7 @@ describe("status contrast (WCAG 1.4.11)", () => {
     }
   });
 
-  it("dims no badge and no element that holds a badge, so the ring of the badge keeps its contrast", () => {
+  it("dims no badge and no element that holds a badge in its own JSX, so the ring of the badge keeps its contrast", () => {
     // An opacity is a number or a percent.
     const opacities = (body: string) =>
       [...body.matchAll(/(?:^|[^-])opacity:\s*([0-9.]+)(%?)/g)].map((m) => Number(m[1]) / (m[2] ? 100 : 1));
