@@ -338,7 +338,7 @@ describe("questions", () => {
     expect(within(open).getByRole("radio", { name: "SQLite file Recommended" })).toBeInTheDocument();
     // The "Watch" text link is the one link to the watch: no icon opens the same page again.
     expect(within(open).getAllByRole("link").filter((a) => a.getAttribute("href") === "/watches/w2")).toHaveLength(1);
-    expect(open.querySelector(".icon-link")).toBeNull();
+    expect(within(open).queryByRole("link", { name: /^Open / })).not.toBeInTheDocument();
   });
 
   it("shows a question with a run that is not loaded with the answer form and no link to the watch page", async () => {
