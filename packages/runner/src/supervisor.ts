@@ -397,8 +397,8 @@ export function createSupervisor({
       }
     } catch (err) {
       error = abortController.signal.aborted ? SUPERVISOR_STOPPED : mask(err instanceof Error ? err.message : String(err));
-      // The SDK fires no Stop hook for an aborted query, so the activity gets the end of the turn here.
-      if (abortController.signal.aborted && queried) activity.stop();
+      // A turn that ends with no Stop or StopFailure hook (an abort, or an error) gets its stop from the runner.
+      if (queried) activity.stop();
     } finally {
       beats.abort();
       controllers.delete(abortController);

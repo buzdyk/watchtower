@@ -2883,6 +2883,15 @@ describe("restarts", () => {
     expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["run1", "stop", null]]);
   });
 
+  it("records a stop activity when the query throws after it started", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      throw new Error("the Claude Code process exited");
+    });
+    await runner.startRun(claimed, start);
+    expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["run1", "stop", null]]);
+  });
+
   it("records no stop activity when stop comes before the turn starts", async () => {
     const { fake, runner } = setup(async function* () {
       yield init("sdk-1");
