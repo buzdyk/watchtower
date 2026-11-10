@@ -313,7 +313,7 @@ const compact = (release: Release) =>
 function ReleaseLine({ release }: { release: Release }) {
   const id = useId();
   return (
-    <article className="row release-line" aria-labelledby={`${id}-status ${id}-sha ${id}-date`}>
+    <article className="row" aria-labelledby={`${id}-status ${id}-sha ${id}-date`}>
       <p className="card-meta">
         <span id={`${id}-status`} className={`badge badge-${release.status}`}>
           {release.status}

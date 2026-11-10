@@ -573,7 +573,6 @@ describe("ops page", () => {
     const writeText = mockClipboard();
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({ prevSha: "f".repeat(40) })] }), "/ops");
     const line = within(await releaseList(v)).getByRole("article");
-    expect(line).toHaveClass("release-line");
     expectSmallIcons(line);
     expectQuietButtonsInRows();
     await user.click(within(line).getByRole("button", { name: "Copy SHA" }));
