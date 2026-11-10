@@ -383,9 +383,8 @@ export function createAgentTurn({
                   allowDangerouslySkipPermissions: true,
                 }
               : {}),
-            // The session lists only the skills that the steps of the shape use. The claim gives a first start the
-            // shape that it picked. A resume of a run with no shape, from before the runner picked shapes, gets the
-            // skills of /handoff-pr. The SDK enforces the limit for the main agent. It is meant for each subagent
+            // The session lists only the skills that the steps of the shape use. A resume of a run with no shape, from
+            // before the runner picked shapes, gets the skills of /handoff-pr. The SDK enforces the limit for the main agent. It is meant for each subagent
             // too: the first live run checks it (ADR 0009). No agents option: its skills field preloads the skills
             // into each subagent, and does not limit them.
             ...(r.kind === "handoff" ? { skills: r.handoffShape ? handoffSkills(r.handoffShape) : HANDOFF_PR_SKILLS } : {}),
