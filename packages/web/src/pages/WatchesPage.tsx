@@ -280,8 +280,7 @@ export function DonePage() {
 
 // The count of the stacks of done watches that are still up, for example in a target repo with no down target, so
 // the sweep of ADR 0022 did not stop them. It links to the Stacks tab of the Ops page, which lists them. No line when
-// the count is 0, or when the snapshot is old or missing: then the state of the stacks is unknown (ADR 0031 of the
-// stack snapshot).
+// the count is 0, or when the snapshot is old or missing: then the state of the stacks is unknown (ADR 0032).
 function StacksStillUp({ snapshot }: { snapshot?: Stacks }) {
   const now = useNow();
   if (!snapshot?.reportedAt || stacksAreOld(snapshot.reportedAt, now)) return null;

@@ -240,8 +240,7 @@ export function OpsPage() {
 type StackRow = Stacks["stacks"][number];
 type StackService = NonNullable<StackRow["services"]>[number];
 
-// True when the snapshot is too old to show the state of its stacks: the state is unknown (ADR 0010, and ADR 0031 of
-// the stack snapshot).
+// True when the snapshot is too old to show the state of its stacks: the state is unknown (ADR 0010, and ADR 0032).
 export const stacksAreOld = (reportedAt: string, now: number) => now - Date.parse(reportedAt) > STACK_REPORT_LIMIT_MS;
 
 const running = (service: StackService) => service.state === "running";
@@ -264,7 +263,7 @@ const worktreeName = (path: string) => {
   return name || path;
 };
 
-// The last snapshot of the worktree stacks of the host (ADR 0031 of the stack snapshot), in the order of the api: by
+// The last snapshot of the worktree stacks of the host (ADR 0032), in the order of the api: by
 // project. The tab only reads: the user stops a stack in a terminal. It is not a live region: a screen reader does not
 // announce a change of a stack that the user did not cause.
 function StacksPanel({ snapshot, loading, error }: { snapshot?: Stacks; loading: boolean; error?: Error }) {
