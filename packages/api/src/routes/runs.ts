@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, ne, notExists, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
@@ -428,13 +429,17 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // Only a running handoff run takes a shape, and only once (ADR 0031). A resume keeps the stored shape. With
         // a runner, only the runner of the turn sets it: a late shape of a turn that another runner interrupted
         // and resumed gets 409, as a late end of a turn. This check comes before the early return of a waiting
-        // run, so that a waiting run does not drop the shape with 200.
+        // run, so that a waiting run does not drop the shape with 200. The same shape again is a retry of a write
+        // whose response was lost: the shape does not change, and the other keys of the body apply as usual. The
+        // compare does not use the order of the keys, because jsonb can change it. Another shape gets 409.
         if (input.handoffShape !== undefined) {
           if (run.kind !== "handoff") throw conflict(NOT_A_HANDOFF_RUN);
           requireNotStopped(run);
           if (run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
           requireTurnRunner(run, input.runner);
-          if (run.handoffShape !== null) throw conflict(HANDOFF_SHAPE_IS_SET);
+          if (run.handoffShape !== null && !isDeepStrictEqual(run.handoffShape, input.handoffShape)) {
+            throw conflict(HANDOFF_SHAPE_IS_SET);
+          }
         }
         const { wakeupId, runner = null } = input;
         // The change to running with a wakeup is the lock of the turn of that wakeup: a runner that read the

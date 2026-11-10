@@ -1024,8 +1024,8 @@ export const UpdateRun = z
     summary: z.string().min(1).nullable(),
     opsFollowUp: OpsFollowUp.nullable(),
     // Only on a handoff run, and only once: the runner sets it at the start of the run (ADR 0031). 409
-    // NOT_A_HANDOFF_RUN on another kind, and 409 HANDOFF_SHAPE_IS_SET when the run has a shape. The run must be
-    // running and not stopped: 409 RUN_IS_STOPPED on a stopped run, and 409 RUN_IS_NOT_RUNNING on a run that is
+    // NOT_A_HANDOFF_RUN on another kind, and 409 HANDOFF_SHAPE_IS_SET when the run has another shape. The same
+    // shape again is a retry: 200, and the shape does not change. The run must be running and not stopped: 409 RUN_IS_STOPPED on a stopped run, and 409 RUN_IS_NOT_RUNNING on a run that is
     // not running. The runner sends runner with the shape: 409 RUN_TURN_OF_OTHER_RUNNER when the turn of the run
     // is of another runner.
     handoffShape: HandoffShape,
@@ -1078,7 +1078,7 @@ export const RUN_TURN_OF_OTHER_RUNNER = "the turn of the run is of another runne
 export const RUN_IS_STOPPED = "the run is stopped";
 // The error of the 409 of a PATCH with handoffShape on a run that is not a handoff run.
 export const NOT_A_HANDOFF_RUN = "the run is not a handoff run";
-// The error of the 409 of a PATCH with handoffShape on a run that has a shape: the runner sets it once.
+// The error of the 409 of a PATCH with handoffShape on a run that has another shape: the runner sets it once.
 export const HANDOFF_SHAPE_IS_SET = "the run has a handoff shape";
 // The error of a run that the user stopped.
 export const STOPPED_BY_USER = "Stopped by the user.";

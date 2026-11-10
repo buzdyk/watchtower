@@ -107,11 +107,24 @@ describe("Run.handoffShape", () => {
     expect((await client.runs.update(run.id, { handoffShape: safeShape, runner: RUNNER_B })).handoffShape).toEqual(safeShape);
   });
 
-  it("refuses a second write with 409, also of the same shape, and keeps the first", async () => {
+  // The response of the first write was lost, and the runner sends the same shape again.
+  it("gives 200 for a second write of the same shape, also with the keys in another order, and changes nothing", async () => {
     const { client } = await setup();
     const run = await runningHandoff(client);
     await client.runs.update(run.id, { handoffShape: jevShape });
-    for (const shape of [safeShape, jevShape]) {
+    const reordered = Object.fromEntries(Object.entries(jevShape).reverse()) as HandoffShape;
+    for (const shape of [jevShape, reordered]) {
+      const again = await client.runs.update(run.id, { cwd: "/w", handoffShape: shape });
+      expect(again).toMatchObject({ status: "running", cwd: "/w", handoffShape: jevShape });
+    }
+    expect((await client.runs.get(run.id)).handoffShape).toEqual(jevShape);
+  });
+
+  it("refuses a second write of another shape with 409 HANDOFF_SHAPE_IS_SET, and keeps the first", async () => {
+    const { client } = await setup();
+    const run = await runningHandoff(client);
+    await client.runs.update(run.id, { handoffShape: jevShape });
+    for (const shape of [safeShape, { ...jevShape, pLight: 0.5 }]) {
       const err = await errorOf(client.runs.update(run.id, { handoffShape: shape }));
       expect(err).toBeInstanceOf(ApiRequestError);
       expect(err).toMatchObject({ status: 409, body: { error: HANDOFF_SHAPE_IS_SET } });
