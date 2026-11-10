@@ -1050,6 +1050,13 @@ describe("ops page", () => {
       expect(await within(panel(v)).findByText("No worktree stack is up.")).toBeInTheDocument();
     });
 
+    it("does not say that no stack is up when an empty report is old", async () => {
+      const v = open(async () => stacks({ reportedAt: ago(STACK_REPORT_LIMIT_MS + 30_000) }));
+      expect(await within(panel(v)).findByText("The report is old: the state of each stack is unknown.")).toBeInTheDocument();
+      expect(within(panel(v)).getByText(/^Last report/)).toBeInTheDocument();
+      expect(within(panel(v)).queryByText("No worktree stack is up.")).not.toBeInTheDocument();
+    });
+
     it("shows the error state when the load fails", async () => {
       const v = open(() => Promise.reject(new Error("HTTP 500")));
       expect(await within(panel(v)).findByRole("alert")).toHaveTextContent("Could not load the stacks: HTTP 500");

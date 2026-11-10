@@ -292,7 +292,9 @@ function StacksPanel({ snapshot, loading, error }: { snapshot?: Stacks; loading:
             // The time of the report is on the Last report line above.
             <p className="run-error">Could not list the stacks: {snapshot.error}</p>
           )}
-          {snapshot.error === null && snapshot.stacks.length === 0 && <p className="state">No worktree stack is up.</p>}
+          {!old && snapshot.error === null && snapshot.stacks.length === 0 && (
+            <p className="state">No worktree stack is up.</p>
+          )}
           {snapshot.stacks.length > 0 && (
             <ul className="stack" aria-label="Worktree stacks">
               {snapshot.stacks.map((stack) => (
