@@ -554,7 +554,7 @@ describe("routing", () => {
     expect(await v.findByRole("article", { name: "WT-30 New issue" })).toBeInTheDocument();
   });
 
-  it("shows only the open sightings: key, status, time, title, description, a message box and three actions", async () => {
+  it("shows only the open sightings: status, time, issue icon link, title, description, a message box and three actions", async () => {
     const runs = [run({ status: "done", updatedAt: "2026-10-20T12:00:00.000Z" })];
     const client = fakeClient({ sightings: async () => [sighting()], runs: async () => runs, open: async () => [question()] });
     const v = view(client, "/inbox/routing");
@@ -563,7 +563,10 @@ describe("routing", () => {
     expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual(["WT-30 New issue"]);
     const card = cards[0]!;
     expect(within(card).queryByText("needs decision")).not.toBeInTheDocument();
-    expect(within(card).getByRole("link", { name: "WT-30" })).toHaveAttribute("href", "/issues/WT-30");
+    const issue = within(card).getByRole("link", { name: "Issue WT-30" });
+    expect(issue).toHaveAttribute("href", "/issues/WT-30");
+    expect(issue).toHaveClass("icon-link");
+    expect(issue.parentElement?.lastElementChild).toBe(issue);
     expect(within(card).getByRole("heading", { name: "Show the new issues in the inbox" })).toBeInTheDocument();
     expect(within(card).getByText("Todo")).toBeInTheDocument();
     expect(within(card).getByText(formatRelative(sighting().createdAt))).toHaveAttribute("dateTime", sighting().createdAt);
@@ -576,7 +579,7 @@ describe("routing", () => {
     expect(client.issues.get).not.toHaveBeenCalled();
   });
 
-  it("shows a red Blocked badge after the Jev hint, and the blockers in a popup on a click", async ({ signal }) => {
+  it("shows a red Blocked badge in the meta line, and the blockers in a popup on a click", async ({ signal }) => {
     const user = setupUser(signal);
     const issueBlockers = [
       { key: "NS-8", title: null, status: "Done", closedAt: "2026-10-20T08:00:00.000Z" },
@@ -588,7 +591,7 @@ describe("routing", () => {
     const card = await v.findByRole("article", { name: "WT-30 New issue" });
     const badge = within(card).getByRole("button", { name: "Blocked" });
     expect(badge).toHaveClass("badge-blocked");
-    expect(badge.previousElementSibling).toHaveClass("sighting-hint");
+    expect(badge.closest(".card-meta")).not.toBeNull();
     expect(v.queryByRole("dialog")).not.toBeInTheDocument();
 
     await user.click(badge);
@@ -682,20 +685,31 @@ describe("routing", () => {
     expect(client.sightings.decide).toHaveBeenCalledWith("si1", { action: "dev", message: "Keep it small." });
   });
 
+  // The label of an action button, without the percent of the Jev hint.
+  const label = (button: HTMLElement) => button.firstChild?.textContent;
+
   it("offers Dev for an issue in Backlog, primary with a dev hint", async () => {
     const v = view(fakeClient({ sightings: async () => [sighting({ issueStatus: "Backlog", hint: sightingHint() })] }), "/inbox/routing");
 
     const card = await v.findByRole("article", { name: "WT-30 New issue" });
-    expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Dismiss", "Scope", "Dev"]);
-    expect(within(card).getByRole("button", { name: "Dev" })).toHaveClass("primary");
+    expect(within(card).getAllByRole("button").map(label)).toEqual(["Dismiss", "Scope", "Dev"]);
+    expect(within(card).getByRole("button", { name: /^Dev/ })).toHaveClass("primary");
   });
 
-  it.each(["Scoping", null])("offers no Dev for an issue in %s, also with a dev hint", async (issueStatus) => {
+  it.each([
+    ["Scoping", "WT-30 is in Scoping: it needs a spec first"],
+    [null, "WT-30 is in no known status: it needs a spec first"],
+  ])("shows Dev off with its Jev hint and the reason for an issue in %s, also with a dev hint", async (issueStatus, reason) => {
     const v = view(fakeClient({ sightings: async () => [sighting({ issueStatus, hint: sightingHint() })] }), "/inbox/routing");
 
     const card = await v.findByRole("article", { name: "WT-30 New issue" });
-    expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Dismiss", "Scope"]);
-    expect(within(card).getByRole("button", { name: "Scope" })).toHaveClass("primary");
+    expect(within(card).getAllByRole("button").map(label)).toEqual(["Dismiss", "Scope", "Dev"]);
+    const dev = within(card).getAllByRole("button")[2]!;
+    expect(dev).toHaveTextContent("Dev, Jev hint 94%");
+    expect(dev).toBeDisabled();
+    expect(dev).toHaveAttribute("title", reason);
+    expect(dev).toHaveClass("secondary");
+    expect(within(card).getByRole("button", { name: /^Scope/ })).toHaveClass("primary");
   });
 
   it.each([
@@ -708,7 +722,7 @@ describe("routing", () => {
     const card = await v.findByRole("article", { name: "WT-30 New issue" });
     const classes = within(card)
       .getAllByRole("button")
-      .map((b) => [b.textContent, b.className]);
+      .map((b) => [label(b), b.className]);
     expect(classes).toEqual(
       ["Dismiss", "Scope", "Dev"].map((label) => [label, label === primary ? "primary" : "secondary"]),
     );
@@ -1030,30 +1044,24 @@ describe("routing", () => {
   });
 
   it.each([
-    [sightingHint(), "dev 0.94"],
-    [sightingHint({ pDev: 0.42, answer: "scoping" }), "scoping 0.42"],
-    // Rounded down, so a scoping answer does not show the 0.9 of a dev answer.
-    [sightingHint({ pDev: 0.899, answer: "scoping" }), "scoping 0.89"],
-    [sightingHint({ pDev: 0.8999999, answer: "scoping" }), "scoping 0.89"],
-    // 0.29 * 100 is 28.999999999999996 in floating point. The hint shows 0.29, not 0.28.
-    [sightingHint({ pDev: 0.29, answer: "scoping" }), "scoping 0.29"],
-    [sightingHint({ pDev: 0.57, answer: "scoping" }), "scoping 0.57"],
-  ])("shows the Jev hint of the sighting with the answer and pDev, %#", async (hint, text) => {
+    [sightingHint(), "6%", "94%"],
+    [sightingHint({ pDev: 0.42, answer: "scoping" }), "58%", "42%"],
+    // Rounded down, so Dev with a scoping answer does not show the 90% of a dev answer.
+    [sightingHint({ pDev: 0.899, answer: "scoping" }), "10%", "89%"],
+    [sightingHint({ pDev: 0.8999999, answer: "scoping" }), "10%", "89%"],
+    // 0.29 * 100 is 28.999999999999996 in floating point. The hint shows 29%, not 28%.
+    [sightingHint({ pDev: 0.29, answer: "scoping" }), "71%", "29%"],
+    [sightingHint({ pDev: 0.57, answer: "scoping" }), "43%", "57%"],
+  ])("shows the Jev hint in the Scope and Dev buttons, %#", async (hint, scope, dev) => {
     const v = view(fakeClient({ sightings: async () => [sighting({ hint })] }), "/inbox/routing");
 
     const card = await v.findByRole("article", { name: "WT-30 New issue" });
-    const meta = card.firstElementChild as HTMLElement;
-    expect(meta).toHaveTextContent(`Jev hint: ${text}`);
-  });
-
-  it("tells the cutoff in the text of the hint badge, not in a title tooltip", async () => {
-    const v = view(fakeClient({ sightings: async () => [sighting({ hint: sightingHint() })] }), "/inbox/routing");
-
-    const card = await v.findByRole("article", { name: "WT-30 New issue" });
-    const badge = card.querySelector(".sighting-hint");
-    expect(badge).toHaveTextContent("Jev hint: dev 0.94 (dev only when P(dev) is 0.9 or more)");
-    expect(badge).not.toHaveAttribute("title");
-    expect(within(badge as HTMLElement).getByText("(dev only when P(dev) is 0.9 or more)", { exact: false })).toHaveClass("visually-hidden");
+    expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "Dismiss",
+      `Scope, Jev hint ${scope}`,
+      `Dev, Jev hint ${dev}`,
+    ]);
+    expect(card.querySelector(".card-meta")).not.toHaveTextContent("Jev hint");
   });
 
   it("shows no Jev hint when the sighting has no hint", async () => {
@@ -1061,10 +1069,10 @@ describe("routing", () => {
 
     const card = await v.findByRole("article", { name: "WT-30 New issue" });
     expect(card).not.toHaveTextContent("Jev hint");
-    expect(card.querySelector(".sighting-hint")).toBeNull();
+    expect(card.querySelector(".hint-percent")).toBeNull();
   });
 
-  it("shows only the issue key when the sighting has no issue title and status", async () => {
+  it("shows the issue key as a text link when the sighting has no issue title and status", async () => {
     const v = view(fakeClient({ sightings: async () => [sighting({ issueTitle: null, issueStatus: null })] }), "/inbox/routing");
 
     const card = await v.findByRole("article", { name: "WT-30 New issue" });

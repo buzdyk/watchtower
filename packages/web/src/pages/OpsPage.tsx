@@ -470,7 +470,7 @@ function ReleaseLine({ release }: { release: Release }) {
             <code id={`${id}-sha`} title={release.sha}>
               {release.sha.slice(0, 7)}
             </code>
-            <CopyButton text={release.sha} label="Copy SHA" quiet size={14} />
+            <CopyButton text={release.sha} label="Copy SHA" size={14} />
           </span>
         ) : (
           <span id={`${id}-sha`}>No SHA</span>
@@ -512,7 +512,7 @@ function ReleaseRow({ release }: { release: Release }) {
             </span>
           )}
         </span>
-        {release.sha && <CopyButton text={release.sha} label="Copy SHA" quiet size={14} />}
+        {release.sha && <CopyButton text={release.sha} label="Copy SHA" size={14} />}
         {/* The run of a release is an ops run: /runs/:id opens its watch. */}
         <WatchIconLink to={`/runs/${encodeURIComponent(release.runId)}`} label="Open the watch" size={14} />
       </p>

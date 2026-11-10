@@ -2871,6 +2871,36 @@ describe("restarts", () => {
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.anything() }));
   });
 
+  it("records a stop activity when stop aborts a running query", async () => {
+    const { fake, runner } = setup(async function* ({ options }) {
+      yield init("sdk-1");
+      await untilAborted(options);
+    });
+    const run = runner.startRun(claimed, start);
+    await vi.waitFor(() => expect(fake.runs.update).toHaveBeenCalledWith("run1", { sdkSessionId: "sdk-1" }));
+    await runner.stop();
+    expect(await run).toBe("interrupted");
+    expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["run1", "stop", null]]);
+  });
+
+  it("records a stop activity when the query throws after it started", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      throw new Error("the Claude Code process exited");
+    });
+    await runner.startRun(claimed, start);
+    expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["run1", "stop", null]]);
+  });
+
+  it("records no stop activity when stop comes before the turn starts", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+    });
+    await runner.stop();
+    await runner.startRun(claimed, start);
+    expect(fake.runs.addActivity).not.toHaveBeenCalled();
+  });
+
   it("leaves the run waiting and does not interrupt it when stop comes after ask_question", async () => {
     const { fake, runner } = setup(async function* ({ options, call }) {
       yield init("sdk-1");

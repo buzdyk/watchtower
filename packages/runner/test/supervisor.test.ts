@@ -825,6 +825,33 @@ describe("the supervisor", () => {
     expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED, { runner: SUPERVISOR_ID });
   });
 
+  it("records a stop activity for a turn that a stop aborts", async () => {
+    const s = await setup([
+      async function* ({ options }) {
+        yield init("sdk-ops");
+        await new Promise<void>((resolve) => options.abortController!.signal.addEventListener("abort", () => resolve()));
+        throw new Error("aborted");
+      },
+    ]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await s.supervisor.tick();
+    await settled();
+    await s.supervisor.stop();
+    expect(s.fake.runs.addActivity).toHaveBeenCalledWith("ops1", expect.objectContaining({ kind: "stop", agent: null }), expect.anything());
+  });
+
+  it("records a stop activity for a turn whose query throws with no abort", async () => {
+    const s = await setup([
+      async function* () {
+        yield init("sdk-ops");
+        throw new Error("the Claude Code process exited");
+      },
+    ]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["ops1", "stop", null]]);
+  });
+
   it("waits on a stop for the op_execute in progress, with the heartbeat, then aborts the query and interrupts the run", async () => {
     let aborted = false;
     const s = await setup(

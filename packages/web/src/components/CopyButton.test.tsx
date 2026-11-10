@@ -51,7 +51,7 @@ describe("CopyButton", () => {
     withClipboard(async () => {
       throw new Error("denied");
     });
-    render(<CopyButton text="Hello" quiet />);
+    render(<CopyButton text="Hello" />);
     const button = screen.getByRole("button", { name: "Copy message" });
     expect(screen.getByRole("status")).toHaveClass("visually-hidden");
     await act(async () => fireEvent.click(button));
@@ -70,7 +70,7 @@ describe("CopyButton", () => {
   it("shows Copied as visible text, with a check icon, for a short time", async () => {
     vi.useFakeTimers();
     withClipboard(async () => {});
-    render(<CopyButton text="Hello" quiet />);
+    render(<CopyButton text="Hello" />);
     const button = screen.getByRole("button", { name: "Copy message" });
     await act(async () => fireEvent.click(button));
     expect(screen.getByRole("status")).toHaveTextContent("Copied");
@@ -168,18 +168,15 @@ describe("CopyValue", () => {
     expect(writeText).toHaveBeenCalledWith("wt-743-copy");
   });
 
-  // jsdom does not apply the style sheet, so the test reads the rules: the quiet button is hidden with opacity, which
-  // keeps it a tab stop. It shows on hover and on focus of its row, while its status shows, and always on a screen with
-  // no hover.
-  it("shows the button only on hover and on focus of its row, after a click, and on a screen with no hover", () => {
+  // jsdom does not apply the style sheet, so the test reads the rules: no rule hides the button, and the wrapper sits
+  // next to the item before it, with the padding of the button taken back.
+  it("always shows the button, next to the item before it", () => {
     render(<CopySha sha={SHA} />);
-    expect(screen.getByRole("button", { name: "Copy SHA" })).toHaveClass("copy-quiet");
+    expect(screen.getByRole("button", { name: "Copy SHA" }).className).toBe("copy-button");
     const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
-    expect(css).toMatch(/button\.copy-quiet \{\s*opacity: 0;\s*\}/);
-    expect(css).toMatch(/:is\(\.card-meta, \.copy-row, \.title-line\):is\(:hover, :focus-within\) button\.copy-quiet \{\s*opacity: 1;\s*\}/);
-    expect(css).toMatch(/button\.copy-quiet\.copy-copied,\s*button\.copy-quiet\.copy-failed \{\s*opacity: 1;\s*\}/);
-    expect(css).toMatch(/@media \(hover: none\) \{\s*button\.copy-quiet \{\s*opacity: 1;\s*\}\s*\}/);
-    expect(css).not.toMatch(/copy-quiet[^{]*\{[^}]*(display: none|visibility: hidden)/);
+    expect(css).not.toMatch(/copy-button[^{]*\{[^}]*(opacity: 0|display: none|visibility: hidden)/);
+    expect(css).toMatch(/\.copy-wrap \{[^}]*margin: calc\(-1 \* var\(--space-1\)\);/);
+    expect(css).not.toMatch(/\.copy-wrap \{[^}]*margin:[^;]*auto/);
   });
 
   // jsdom does not apply the style sheet, so the test reads the rules: the status is out of the flow of the row, so
@@ -204,8 +201,4 @@ describe("CopyValue", () => {
     expect(css).toMatch(/\.checkout-state \.copy-status \{[^}]*left: 0;/);
   });
 
-  it("keeps a plain button visible, as on the messages of the watch page", () => {
-    render(<CopyButton text="Hello" />);
-    expect(screen.getByRole("button", { name: "Copy message" })).not.toHaveClass("copy-quiet");
-  });
 });

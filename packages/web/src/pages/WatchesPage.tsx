@@ -25,30 +25,7 @@ import { useLive, useNow } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
 import { doneStillUp, OPS_ACTIONS, stacksAreOld } from "./OpsPage.tsx";
 import { HeldBy, RunHeartbeat, WaitsForCheck } from "./RunCard.tsx";
-import { isChatWatch } from "./StartWatchForm.tsx";
-
-
-// The sections of the watches that are not done. A watch with an issue is in the section of the kind
-// of its newest run. A merge or an answer run works on the PR, so it is a handoff. A chat, with or without an issue,
-// and a watch without an issue are in Chats.
-export const STAGES = {
-  scoping: { title: "Scoping", empty: "No watches in scoping." },
-  dev: { title: "Dev", empty: "No watches in dev." },
-  handoff: { title: "Handoff", empty: "No watches in handoff." },
-  chats: { title: "Chats", empty: "No chats in progress." },
-} as const;
-
-export type Stage = keyof typeof STAGES;
-
-// A run from before the kind was stored is an implementation run when it has a branch, as in the runner.
-function stageOf(watch: InProgressWatch): Stage {
-  if (!watch.issue || isChatWatch(watch)) return "chats";
-  const run = watch.latestRun;
-  const kind = run?.kind ?? (run?.branch ? "implementation" : "scoping");
-  if (kind === "implementation") return "dev";
-  if (kind === "handoff" || kind === "merge" || kind === "answer") return "handoff";
-  return "scoping";
-}
+import { STAGES, type Stage, stageOf } from "../stages.ts";
 
 // The watches of one section that are not done, newest first. The API picks the rows and their order.
 // Scoping runs and chats read the primary checkout, so their pages show its state.

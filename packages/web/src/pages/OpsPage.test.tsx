@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChangesProvider } from "../changes.tsx";
 import { ClientProvider } from "../client.tsx";
 import { run, stackRow, stackRun, stacks } from "../test/fixtures.ts";
-import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
+import { mockClipboard } from "../test/clipboard.ts";
 import { OpsPage, RELEASES_PAGE, SUPERVISOR_STALE_MS } from "./OpsPage.tsx";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
@@ -548,7 +548,6 @@ describe("ops page", () => {
     const row = within(await releaseList(v)).getByRole("article");
     expect(within(row).getByText(SHA.slice(0, 7))).toHaveAttribute("title", SHA);
     expectSmallIcons(row);
-    expectQuietButtonsInRows();
     await user.click(within(row).getByRole("button", { name: "Copy SHA" }));
     expect(writeText).toHaveBeenCalledWith(SHA);
   });
@@ -576,7 +575,6 @@ describe("ops page", () => {
     const v = view(fakeClient({ ops: async () => ops(), releases: async () => [release({ prevSha: "f".repeat(40) })] }), "/ops");
     const line = within(await releaseList(v)).getByRole("article");
     expectSmallIcons(line);
-    expectQuietButtonsInRows();
     await user.click(within(line).getByRole("button", { name: "Copy SHA" }));
     expect(writeText).toHaveBeenCalledWith(SHA);
     expect(within(line).getByRole("status")).toHaveTextContent("Copied");
