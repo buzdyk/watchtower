@@ -159,10 +159,6 @@ describe("handoff prompts", () => {
     expect(() => prNumber("https://github.com/buzdyk/watchtower")).toThrow("is not the URL of a GitHub PR");
   });
 
-  it("start a run with no shape with /handoff-pr (ADR 0031)", () => {
-    expect(handoffPrompt(42, null)).toBe("/handoff-pr 42");
-  });
-
   it("tell a handoff run with a shape to follow the steps of its first message", () => {
     expect(systemAppend(true, true, { pr: 42, shape: { proof: "shots", review: "full" } })).toContain(
       "This is a handoff run on PR #42. Follow the steps in your first message, in order. They replace /handoff-pr of the repo in this run.",

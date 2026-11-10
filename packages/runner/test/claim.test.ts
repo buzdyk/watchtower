@@ -22,9 +22,9 @@ function unreadableRun(runId: string | null): UnreadableRunError {
 
 const SHAPE: HandoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.85 };
 
-type Pick = ReturnType<typeof createHandoffShape>;
+type PickShape = ReturnType<typeof createHandoffShape>;
 
-function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2, watch = watchWithRuns() as WatchWithRuns, pick = (async () => SHAPE) as Pick } = {}) {
+function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2, watch = watchWithRuns() as WatchWithRuns, pick = (async () => SHAPE) as PickShape } = {}) {
   const client = {
     watches: { get: vi.fn(async () => watch) },
     health: vi.fn(async () => ({ contract: CONTRACT_VERSION })),
@@ -171,8 +171,7 @@ describe("createClaim", () => {
       expect(lines).toContain(`run ${claimed.id}: the handoff shape is output (jev) and light (jev)`);
     });
 
-    // B1 of the review of #378: the claimed run has no shape on a first start, so the first message and the turn read
-    // the picked shape, not the shape of the claimed run.
+    // The claimed run has no shape on a first start.
     it("starts a first start with the blocks of the shape that Jev picked, the shape that it stores", async () => {
       const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9 })) } satisfies JevPort;
       const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: 3, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
