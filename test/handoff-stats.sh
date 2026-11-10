@@ -14,12 +14,21 @@ check() {
 
 # The fixture api: GET routes only, each from the fixtures below. It prints its port, then serves.
 cat >"$tmp/api.mjs" <<'EOF'
+import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 
 const at = (day, hour, minute = 0) => new Date(Date.UTC(2026, 10, day, hour, minute)).toISOString();
 const run = (id, watchId, kind, createdAt, more = {}) =>
   ({ id, watchId, kind, status: "done", createdAt, claimedAt: createdAt, handoffShape: null, ...more });
-const shape = (proof, review) => ({ proof, review, proofReason: "jev", reviewReason: "jev", model: null, pOutput: 0.9, pLight: 0.9 });
+// One shape for each pair of values, each with reasons that the pick of ADR 0031 can give.
+const jev = (pOutput, pLight) => ({ model: "jev-latest@1.14.0", pOutput, pLight });
+const shapes = {
+  "output/light": { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", ...jev(0.9, 0.9) },
+  "shots/full": { proof: "shots", proofReason: "user", review: "full", reviewReason: "user", model: null, pOutput: null, pLight: null },
+  "shots/light": { proof: "shots", proofReason: "jev-unsure", review: "light", reviewReason: "jev", ...jev(0.5, 0.9) },
+  "output/full": { proof: "output", proofReason: "jev", review: "full", reviewReason: "hold-path", ...jev(0.9, 0.9) },
+};
+const shape = (proof, review) => shapes[`${proof}/${review}`];
 const act = (kind, time, agent = null) => ({ kind, at: time, agent });
 
 // w1: two handoffs with shapes, an answer run after each, and a merged PR. Between h1 and its answer run, a failed
@@ -134,13 +143,23 @@ const server = createServer((req, res) => {
   res.statusCode = 404;
   res.end("{}");
 });
+// The shapes of the fixture go to the file of the first argument: a check parses them with the contract.
+writeFileSync(process.argv[2], JSON.stringify(runs.filter((r) => r.handoffShape).map((r) => [r.id, r.handoffShape])));
 server.listen(0, "127.0.0.1", () => console.log(server.address().port));
 EOF
-node "$tmp/api.mjs" >"$tmp/port" &
+node "$tmp/api.mjs" "$tmp/shapes.json" >"$tmp/port" &
 pid=$!
 for _ in $(seq 1 50); do [ -s "$tmp/port" ] && break; sleep 0.1; done
 export WATCHTOWER_API_URL="http://127.0.0.1:$(cat "$tmp/port")"
 unset WATCHTOWER_TOKEN
+
+# The contract is TypeScript: node strips the types. It runs in packages/contract to find zod.
+bad=$(cd packages/contract && node --experimental-strip-types --no-warnings --input-type=module -e '
+  const { HandoffShape } = await import(`${process.cwd()}/src/schemas.ts`);
+  const shapes = JSON.parse(await (await import("node:fs/promises")).readFile(process.argv[1], "utf8"));
+  console.log(shapes.filter(([, s]) => !HandoffShape.safeParse(s).success).map(([id]) => id).join(" ") || "none");
+' "$tmp/shapes.json" 2>&1)
+check "each shape of the fixture is a HandoffShape of the contract" '[ "$bad" = none ]'
 
 out=$(scripts/handoff-stats --since 2026-11-03 2>&1)
 rc=$?
