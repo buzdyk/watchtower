@@ -28,6 +28,7 @@ import {
   watch,
 } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
+import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 
 type Overrides = NonNullable<Parameters<typeof fakeClient>[0]>;
 type State = "empty" | "data" | "error";
@@ -213,7 +214,14 @@ const pages: Record<string, Shows> = {
   "/watches/dev": { empty: text("No watches in dev."), data: article(/./), error: alert },
   "/watches/handoff": { empty: text("No watches in handoff."), data: article(/./), error: alert },
   "/watches/chats": { empty: text("No chats in progress."), data: article(/./), error: alert },
-  "/watches/done": { empty: text("Nothing is done yet."), data: () => within(main()).findAllByRole("link", { name: "WT-50" }), error: alert },
+  "/watches/done": {
+    empty: text("Nothing is done yet."),
+    data: async () => {
+      await within(main()).findAllByRole("link", { name: "WT-50" });
+      await within(main()).findByRole("link", { name: "1 stack of done watches still up" });
+    },
+    error: alert,
+  },
   "/watches/w1": { empty: text("No messages yet."), data: article("Agent message"), error: alert },
   // The run page goes to the page of the watch of the run, or to the watches when the run is not found. It shows
   // only a load that fails.
@@ -332,6 +340,17 @@ describe.each(Object.keys(states) as State[])("each page, %s", (state) => {
       await checkA11y();
     }
   });
+});
+
+// An old report of the stacks shows each stack with its state unknown.
+it("the Stacks tab with an old report has no axe violations, its headings have no gaps, each item of a stack is a row and no paragraph holds a block", async () => {
+  const old = new Date(Date.now() - STACK_REPORT_LIMIT_MS - 30_000).toISOString();
+  const snapshot = await states.data.stacks!();
+  renderApp(fakeClient({ ...states.data, stacks: async () => ({ ...snapshot, reportedAt: old }) }), "/ops?tab=stacks");
+  await within(main()).findByText("The report is old: the state of each stack is unknown.");
+  await within(main()).findByRole("list", { name: "Worktree stacks" });
+  await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
+  await checkA11y();
 });
 
 // The page list of the tests above has a page for each route of the app. A route that only redirects needs no
