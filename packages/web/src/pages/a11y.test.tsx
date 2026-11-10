@@ -22,6 +22,9 @@ import {
   runDocument,
   search,
   sighting,
+  stackRow,
+  stackRun,
+  stacks,
   watch,
 } from "../test/fixtures.ts";
 import { fakeClient, renderApp } from "../test/render.tsx";
@@ -127,6 +130,23 @@ const states: Record<State, Overrides> = {
     done: async () => doneRows(),
     ops: async () => opsState(),
     releases: async () => [release()],
+    // A stack of a run, a stack of a done watch still up, and a stack with no run and a service that is not healthy.
+    stacks: async () =>
+      stacks({
+        stacks: [
+          stackRow({ project: "wt-a", worktree: "/repo/.worktrees/wt-a", run: stackRun() }),
+          stackRow({ project: "wt-b", worktree: "/repo/.worktrees/wt-b", run: stackRun({ id: "r3", watchId: "w2", issue: "WT-2", status: "done", watchDone: true }) }),
+          stackRow({
+            project: "wt-c",
+            worktree: "/repo/.worktrees/wt-c",
+            services: [
+              { name: "api", state: "running", health: "unhealthy" },
+              { name: "db", state: "exited", health: null },
+            ],
+          }),
+          stackRow({ project: "wt-d", worktree: "/repo/.worktrees/wt-d", services: null, error: "docker: permission denied" }),
+        ],
+      }),
     feed: async () => ({
       events: [
         feedEvent({ id: "question:q1-asked", kind: "question-asked", waiting: true, text: "Asked: Which store?" }),
@@ -165,6 +185,7 @@ const states: Record<State, Overrides> = {
     runner: down,
     ops: down,
     releases: down,
+    stacks: down,
     feed: down,
   },
 };
@@ -186,6 +207,7 @@ const pages: Record<string, Shows> = {
   "/events": { empty: text("Nothing happened yet."), data: article(/./), error: alert },
   "/process": { empty: () => within(main()).findByRole("region", { name: /^Run base/ }), data: () => within(main()).findAllByRole("link", { name: /WT-12/ }), error: alert },
   "/ops": { empty: text("No release yet."), data: () => within(main()).findByRole("list", { name: "Releases" }), error: alert },
+  "/ops?tab=stacks": { empty: text("No stack report yet."), data: () => within(main()).findByRole("list", { name: "Worktree stacks" }), error: alert },
   "/ops?tab=commands": { empty: () => within(main()).findByRole("list", { name: "Ops actions" }), data: () => within(main()).findByRole("list", { name: "Ops actions" }), error: alert },
   "/watches/scoping": { empty: text("No watches in scoping."), data: article(/./), error: alert },
   "/watches/dev": { empty: text("No watches in dev."), data: article(/./), error: alert },

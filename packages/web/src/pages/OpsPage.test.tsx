@@ -4,9 +4,10 @@ import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChangesProvider } from "../changes.tsx";
 import { ClientProvider } from "../client.tsx";
-import { run } from "../test/fixtures.ts";
+import { run, stackRow, stackRun, stacks } from "../test/fixtures.ts";
 import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 import { OpsPage, RELEASES_PAGE, SUPERVISOR_STALE_MS } from "./OpsPage.tsx";
+import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
 import { FALLBACK_LOAD_MS } from "../useLive.ts";
@@ -19,6 +20,7 @@ const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const LABELS = ["Restart the runner", "Pull main", "Docker up"];
 // The rows of runner, pull and up are in the Commands tab. The Release row is in the Releases tab, the default.
 const COMMANDS = "/ops?tab=commands";
+const STACKS = "/ops?tab=stacks";
 
 const op = (overrides: Partial<Run>): Run =>
   run({ id: "op1", watchId: "w9", issue: null, kind: "ops", opsAction: "pull", status: "done", ...overrides });
@@ -799,9 +801,17 @@ describe("ops page", () => {
       expect(await buttons(v)).toHaveLength(3);
       expect(tab(v, "Commands")).toHaveFocus();
       await user.keyboard("{ArrowRight}");
+      expect(tab(v, "Stacks")).toHaveAttribute("aria-selected", "true");
+      expect(tab(v, "Stacks")).toHaveFocus();
+      expect(await within(page(v)).findByText("No stack report yet.")).toBeInTheDocument();
+      // The arrows wrap at the ends.
+      await user.keyboard("{ArrowRight}");
       expect(tab(v, "Releases")).toHaveAttribute("aria-selected", "true");
       expect(tab(v, "Releases")).toHaveFocus();
       expect(await releaseButton(v)).toBeInTheDocument();
+      await user.keyboard("{ArrowLeft}");
+      expect(tab(v, "Stacks")).toHaveAttribute("aria-selected", "true");
+      expect(tab(v, "Stacks")).toHaveFocus();
       await user.keyboard("{ArrowLeft}");
       expect(tab(v, "Commands")).toHaveAttribute("aria-selected", "true");
     });
@@ -830,6 +840,8 @@ describe("ops page", () => {
       expect(at).toBe("/ops");
       await user.click(tab(v, "Commands"));
       expect(at).toBe(COMMANDS);
+      await user.click(tab(v, "Stacks"));
+      expect(at).toBe(STACKS);
       await user.click(tab(v, "Releases"));
       expect(at).toBe("/ops");
     });
@@ -837,6 +849,7 @@ describe("ops page", () => {
     it.each([
       ["Releases", "/ops"],
       ["Commands", COMMANDS],
+      ["Stacks", STACKS],
     ])("shows the supervisor warning above the tabs on the %s tab", async (_, path) => {
       const v = view(fakeClient({ ops: async () => ops({ supervisor: null }) }), path);
       const line = (await within(page(v)).findByText(/Supervisor not running/)).closest("p")!;
@@ -853,6 +866,223 @@ describe("ops page", () => {
       await user.click(tab(v, "Commands"));
       expect(await buttons(v)).toHaveLength(3);
       expect(within(page(v)).getByRole("alert")).toHaveTextContent("Could not start the op: api down");
+    });
+  });
+
+  describe("stacks tab", () => {
+    const panel = (v: View) => within(page(v)).getByRole("tabpanel", { name: "Stacks" });
+    const rows = async (v: View) =>
+      within(await within(panel(v)).findByRole("list", { name: "Worktree stacks" })).getAllByRole("article");
+    const open = (snapshot: () => Promise<ReturnType<typeof stacks>>) =>
+      view(fakeClient({ ops: async () => ops(), stacks: snapshot }), STACKS);
+    const services = (row: HTMLElement) => within(within(row).getByRole("list", { name: "Services" })).getAllByRole("listitem");
+
+    it("opens from the URL, after Releases and Commands, and keeps the ARIA of the tabs", async () => {
+      const v = open(async () => stacks());
+      const panelEl = await within(page(v)).findByRole("tabpanel", { name: "Stacks" });
+      expect(within(page(v)).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Releases", "Commands", "Stacks"]);
+      expect(tab(v, "Stacks")).toHaveAttribute("aria-selected", "true");
+      expect(tab(v, "Stacks")).toHaveAttribute("tabindex", "0");
+      expect(tab(v, "Releases")).toHaveAttribute("tabindex", "-1");
+      expect(tab(v, "Stacks")).toHaveAttribute("aria-controls", panelEl.id);
+      expect(within(page(v)).queryByRole("article", { name: "Release" })).not.toBeInTheDocument();
+    });
+
+    it("shows a row for each stack: the worktree, the project, the watch, the run kind and status, and if the watch is open or done", async () => {
+      const v = open(async () =>
+        stacks({
+          stacks: [
+            stackRow({ project: "wt-a", worktree: "/repo/.worktrees/wt-a", run: stackRun({ watchId: "w2", issue: "WT-2", kind: "handoff", status: "running" }) }),
+            stackRow({ project: "wt-b", worktree: "/repo/.worktrees/wt-b", run: stackRun({ watchId: "w3", issue: "WT-3", kind: "implementation", status: "done", watchDone: true }), services: [{ name: "api", state: "exited", health: null }] }),
+            stackRow({ project: "wt-c", worktree: "/repo/.worktrees/wt-c/" }),
+          ],
+        }),
+      );
+      const [a, b, c] = await rows(v);
+      expect(a).toHaveAccessibleName("wt-a");
+      expect(within(a!).getByText("wt-a", { selector: "code" })).toBeInTheDocument();
+      expect(within(a!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/watches/w2");
+      expect(a).toHaveTextContent("handoff");
+      expect(within(a!).getByText("running", { selector: ".badge" })).toBeInTheDocument();
+      expect(a).toHaveTextContent("Open watch");
+      expect(within(b!).getByRole("link", { name: "WT-3" })).toHaveAttribute("href", "/watches/w3");
+      expect(b).toHaveTextContent("Done watch");
+      expect(b).not.toHaveTextContent("still up");
+      expect(c).toHaveAccessibleName("wt-c");
+      expect(c).toHaveTextContent("No run");
+      expect(within(c!).queryByRole("link")).not.toBeInTheDocument();
+      // The tab only reads: it has no button.
+      expect(within(panel(v)).queryByRole("button")).not.toBeInTheDocument();
+    });
+
+    it("lists each service of a stack with its state and health", async () => {
+      const v = open(async () =>
+        stacks({
+          stacks: [
+            stackRow({
+              services: [
+                { name: "api", state: "running", health: "healthy" },
+                { name: "db", state: "running", health: null },
+              ],
+            }),
+          ],
+        }),
+      );
+      const [row] = await rows(v);
+      const [api, db] = services(row!);
+      expect(api).toHaveTextContent("api running, healthy");
+      expect(db).toHaveTextContent(/^db running$/);
+      expect(api).not.toHaveClass("stack-service-out");
+      expect(db).not.toHaveClass("stack-service-out");
+      expect(row).not.toHaveClass("stack-down");
+    });
+
+    it("makes a service stand out when it is not running, or its health is not null and not healthy", async () => {
+      const v = open(async () =>
+        stacks({
+          stacks: [
+            stackRow({
+              services: [
+                { name: "api", state: "running", health: "unhealthy" },
+                { name: "db", state: "exited", health: null },
+                { name: "web", state: "running", health: "starting" },
+                { name: "worker", state: "running", health: "healthy" },
+              ],
+            }),
+          ],
+        }),
+      );
+      const [row] = await rows(v);
+      expect(services(row!).map((s) => s.classList.contains("stack-service-out"))).toEqual([true, true, true, false]);
+      // A stack with a running service is not down.
+      expect(row).not.toHaveClass("stack-down");
+    });
+
+    it("marks a stack as down when no service runs, when it has no service, or when its services are null, and shows the error", async () => {
+      const v = open(async () =>
+        stacks({
+          stacks: [
+            stackRow({ project: "wt-a", worktree: "/r/.worktrees/wt-a", services: [{ name: "api", state: "exited", health: null }] }),
+            stackRow({ project: "wt-b", worktree: "/r/.worktrees/wt-b", services: [] }),
+            stackRow({ project: "wt-c", worktree: "/r/.worktrees/wt-c", services: null, error: "docker: permission denied" }),
+          ],
+        }),
+      );
+      const all = await rows(v);
+      for (const row of all) {
+        expect(row).toHaveClass("stack-down");
+        expect(within(row).getByText("Down", { selector: ".badge" })).toBeInTheDocument();
+      }
+      expect(all[1]).toHaveTextContent("No service.");
+      expect(within(all[2]!).getByText("Could not read the stack: docker: permission denied")).toHaveClass("run-error");
+    });
+
+    it("marks a stack of a done watch with a running service as Done watch, still up", async () => {
+      const v = open(async () =>
+        stacks({ stacks: [stackRow({ run: stackRun({ status: "done", watchDone: true }) })] }),
+      );
+      const [row] = await rows(v);
+      expect(row).toHaveClass("stack-still-up");
+      expect(within(row!).getByText("Done watch, still up")).toHaveClass("badge");
+    });
+
+    it("shows Last report and the time of the report above the rows", async () => {
+      const snapshot = stacks({ reportedAt: ago(20_000), stacks: [stackRow()] });
+      const v = open(async () => snapshot);
+      const line = (await within(panel(v)).findByText(/^Last report/)).closest("p")!;
+      expect(line).toHaveTextContent(`Last report ${formatRelative(snapshot.reportedAt!)}`);
+      expect(line.querySelector("time")).toHaveAttribute("dateTime", snapshot.reportedAt);
+      const list = within(panel(v)).getByRole("list", { name: "Worktree stacks" });
+      expect(line.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("says that an old report is old, and shows the state as unknown, not as down", async () => {
+      const old = ago(STACK_REPORT_LIMIT_MS + 30_000);
+      const v = open(async () =>
+        stacks({
+          reportedAt: old,
+          stacks: [
+            stackRow({ project: "wt-a", worktree: "/r/.worktrees/wt-a", services: [{ name: "api", state: "exited", health: null }] }),
+            stackRow({ project: "wt-b", worktree: "/r/.worktrees/wt-b", run: stackRun({ watchDone: true }) }),
+          ],
+        }),
+      );
+      expect(await within(panel(v)).findByText("The report is old: the state of each stack is unknown.")).toBeInTheDocument();
+      const all = await rows(v);
+      for (const row of all) {
+        expect(row).toHaveTextContent("State unknown.");
+        expect(row).not.toHaveClass("stack-down");
+        expect(row).not.toHaveClass("stack-still-up");
+        expect(within(row).queryByText("Down")).not.toBeInTheDocument();
+        expect(within(row).queryByRole("list", { name: "Services" })).not.toBeInTheDocument();
+      }
+      expect(all[1]).toHaveTextContent("Done watch");
+      expect(all[1]).not.toHaveTextContent("still up");
+    });
+
+    it("shows the report as unknown when it gets old while the tab shows", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const snapshot = stacks({ stacks: [stackRow({ services: [] })] });
+      const v = open(async () => snapshot);
+      const [row] = await rows(v);
+      expect(row).toHaveClass("stack-down");
+      await act(async () => vi.advanceTimersByTimeAsync(STACK_REPORT_LIMIT_MS + 5_000));
+      expect(within(panel(v)).getByText("The report is old: the state of each stack is unknown.")).toBeInTheDocument();
+      expect((await rows(v))[0]).not.toHaveClass("stack-down");
+    });
+
+    it("shows the error of the snapshot with the time of the report", async () => {
+      const snapshot = stacks({ reportedAt: ago(10_000), error: "docker compose ls failed" });
+      const v = open(async () => snapshot);
+      expect(await within(panel(v)).findByText("Could not list the stacks: docker compose ls failed")).toHaveClass("run-error");
+      expect(within(panel(v)).getByText(/^Last report/).closest("p")).toHaveTextContent(formatRelative(snapshot.reportedAt!));
+      expect(within(panel(v)).queryByText("No worktree stack is up.")).not.toBeInTheDocument();
+    });
+
+    it("says that there is no stack report yet", async () => {
+      const v = open(async () => ({ reportedAt: null, error: null, stacks: [] }));
+      expect(await within(panel(v)).findByText("No stack report yet.")).toBeInTheDocument();
+      expect(within(panel(v)).queryByText(/^Last report/)).not.toBeInTheDocument();
+    });
+
+    it("says that no worktree stack is up when the snapshot has no stacks", async () => {
+      const v = open(async () => stacks());
+      expect(await within(panel(v)).findByText("No worktree stack is up.")).toBeInTheDocument();
+    });
+
+    it("shows the error state when the load fails", async () => {
+      const v = open(() => Promise.reject(new Error("HTTP 500")));
+      expect(await within(panel(v)).findByRole("alert")).toHaveTextContent("Could not load the stacks: HTTP 500");
+      expect(within(panel(v)).queryByText("No stack report yet.")).not.toBeInTheDocument();
+    });
+
+    it("keeps the last data with a note when a load fails after a load", async () => {
+      let snapshot = () => Promise.resolve(stacks({ stacks: [stackRow()] }));
+      const v = open(() => snapshot());
+      await rows(v);
+      snapshot = () => Promise.reject(new Error("HTTP 500"));
+      await act(async () => changes.change("stacks_report"));
+      expect(await within(panel(v)).findByRole("alert")).toHaveTextContent("Could not refresh the stacks. Showing the last data.");
+      expect(await rows(v)).toHaveLength(1);
+    });
+
+    it("loads again on a change of the snapshot, the runs or the watches", async () => {
+      const client = fakeClient({ ops: async () => ops(), stacks: async () => stacks() });
+      const v = view(client, STACKS);
+      await within(page(v)).findByText("No worktree stack is up.");
+      const before = client.stacks.get.mock.calls.length;
+      for (const [n, topic] of (["stacks_report", "runs", "watches"] as const).entries()) {
+        await act(async () => changes.change(topic));
+        expect(client.stacks.get).toHaveBeenCalledTimes(before + n + 1);
+      }
+    });
+
+    it("is not a live region: a screen reader does not announce a change of a stack", async () => {
+      const v = open(async () => stacks({ stacks: [stackRow()] }));
+      await rows(v);
+      const list = within(panel(v)).getByRole("list", { name: "Worktree stacks" });
+      expect(list.closest("[aria-live], [role=status], [role=alert]")).toBeNull();
+      expect(list.querySelector("[aria-live], [role=status], [role=alert]")).toBeNull();
     });
   });
 });

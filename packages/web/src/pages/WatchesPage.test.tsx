@@ -1,7 +1,8 @@
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, DONE_LIMIT, type DoneIssue, type DoneRow } from "@watchtower/contract";
-import { doneWatch, inProgressWatch, issue, run, watch } from "../test/fixtures.ts";
+import { doneWatch, inProgressWatch, issue, run, stackRow, stackRun, stacks, watch } from "../test/fixtures.ts";
+import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 import { formatDate, formatRelative } from "../time.ts";
 import { changes, fakeClient, renderApp, setupUser, type View, view } from "../test/render.tsx";
 
@@ -1154,137 +1155,111 @@ describe("done list", () => {
     }
   });
 
-  describe("stacks still up", () => {
+  describe("stacks of done watches still up", () => {
     const at = "2026-10-20T12:00:00.000Z";
-    const secondsAgo = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
-    // A fresh report by default: a report older than 90 s shows as unknown.
-    const up = (over: Parameters<typeof run>[0], services: [string, string][], reportedAt = secondsAgo(20)) =>
-      run({
-        ...over,
-        status: "done",
-        stack: {
-          project: "wt",
-          services: services.map(([name, state]) => ({ name, state, health: null })),
-          worktreeRunnerPid: null,
-          error: null,
-          reportedAt,
-        },
-      });
-    const list = (v: View) => within(v.getByRole("region", { name: "Stacks still up" }));
+    const doneUp = (project: string) =>
+      stackRow({ project, run: stackRun({ watchDone: true, status: "done" }) });
+    const link = (v: View) => v.queryByRole("link", { name: /still up$/ });
 
-    it("shows the stacks still up above the done watches: the issue with a link to the watch, the kind, the running services and the time", async () => {
-      const reported = secondsAgo(20);
+    it("links to the Stacks tab with the count of the stacks of done watches that have a running service", async () => {
       const client = fakeClient({
         done: async () => [watchRow({ id: "w2", issue: "WT-2", doneAt: at })],
-        stacks: async () => [
-          up(
-            { id: "r1", watchId: "w2", issue: "WT-2", kind: "implementation" },
-            [["api", "running"], ["db", "running"], ["web", "exited"]],
-            reported,
-          ),
-          up({ id: "r2", watchId: "w3", issue: null, kind: "chat" }, [["api", "running"]]),
-        ],
+        stacks: async () =>
+          stacks({
+            stacks: [
+              doneUp("wt-1"),
+              doneUp("wt-2"),
+              // Not counted: a stack of an open watch, a stack with no run, a down stack of a done watch, and a stack
+              // that the runner could not read.
+              stackRow({ project: "wt-3", run: stackRun() }),
+              stackRow({ project: "wt-4" }),
+              stackRow({ project: "wt-5", run: stackRun({ watchDone: true }), services: [{ name: "api", state: "exited", health: null }] }),
+              stackRow({ project: "wt-6", run: stackRun({ watchDone: true }), services: null, error: "docker failed" }),
+            ],
+          }),
       });
       const v = view(client, "/watches/done");
-      const region = await v.findByRole("region", { name: "Stacks still up" });
-      const items = within(region).getAllByRole("listitem");
-      expect(items).toHaveLength(2);
-      expect(within(items[0]!).getByRole("link", { name: "WT-2" })).toHaveAttribute("href", "/watches/w2");
-      expect(items[0]).toHaveTextContent(`WT-2implementationRunning: api, dbReported ${formatRelative(reported)}`);
-      expect(items[0]!.querySelector("time")).toHaveAttribute("dateTime", reported);
-      expect(within(items[1]!).getByRole("link", { name: "No issue" })).toHaveAttribute("href", "/watches/w3");
-      expect(items[1]).toHaveTextContent("chat");
-      // The list only reads: it has no button.
-      expect(within(region).queryByRole("button")).not.toBeInTheDocument();
-      // The list is above the done watches.
+      const to = await v.findByRole("link", { name: "2 stacks of done watches still up" });
+      expect(to).toHaveAttribute("href", "/ops?tab=stacks");
+      // The line is above the done watches, and the page has no list of the stacks.
       const card = await v.findByRole("article", { name: "WT-2: Not synced from Linear yet" });
-      expect(region.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(client.runs.stacks).toHaveBeenCalled();
-    });
-
-    it("shows Stack unknown with the time of the last report when the report is old, not its running services", async () => {
-      const old = secondsAgo(91);
-      const v = view(
-        fakeClient({
-          stacks: async () => [
-            up({ id: "r1", watchId: "w2", issue: "WT-2" }, [["api", "running"]], old),
-            up({ id: "r2", watchId: "w3", issue: "WT-3" }, [["api", "running"]]),
-          ],
-        }),
-        "/watches/done",
-      );
-      await v.findByRole("region", { name: "Stacks still up" });
-      const [oldItem, freshItem] = list(v).getAllByRole("listitem");
-      expect(oldItem).toHaveTextContent(`Stack unknown, last report ${formatRelative(old)}`);
-      expect(oldItem).not.toHaveTextContent("Running: api");
-      expect(freshItem).toHaveTextContent("Running: api");
-      expect(freshItem).not.toHaveTextContent("Stack unknown");
-    });
-
-    it("shows no Stacks still up list when the API gives no run", async () => {
-      const client = fakeClient({ done: async () => [watchRow({ id: "w2", issue: "WT-2", doneAt: at })] });
-      const v = view(client, "/watches/done");
-      await v.findByRole("article", { name: "WT-2: Not synced from Linear yet" });
-      expect(client.runs.stacks).toHaveBeenCalled();
-      expect(v.queryByRole("region", { name: "Stacks still up" })).not.toBeInTheDocument();
+      expect(to.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(v.queryByText("Stacks still up")).not.toBeInTheDocument();
+      expect(client.stacks.get).toHaveBeenCalled();
     });
 
-    it("shows the list also when nothing is done", async () => {
-      const v = view(fakeClient({ stacks: async () => [up({ watchId: "w2", issue: "WT-2" }, [["api", "running"]])] }), "/watches/done");
-      expect(await v.findByRole("region", { name: "Stacks still up" })).toBeInTheDocument();
+    it("says stack for one stack", async () => {
+      const v = view(fakeClient({ stacks: async () => stacks({ stacks: [doneUp("wt-1")] }) }), "/watches/done");
+      expect(await v.findByRole("link", { name: "1 stack of done watches still up" })).toBeInTheDocument();
+    });
+
+    it("shows no line when no stack of a done watch is up", async () => {
+      const client = fakeClient({
+        done: async () => [issueRow({ key: "WT-50" })],
+        stacks: async () => stacks({ stacks: [stackRow({ run: stackRun() })] }),
+      });
+      const v = view(client, "/watches/done");
+      await v.findByRole("article", { name: "WT-50" });
+      await waitFor(() => expect(client.stacks.get).toHaveBeenCalled());
+      expect(link(v)).not.toBeInTheDocument();
+    });
+
+    it("shows no line when the report is old", async () => {
+      const old = new Date(Date.now() - STACK_REPORT_LIMIT_MS - 1000).toISOString();
+      const client = fakeClient({
+        done: async () => [issueRow({ key: "WT-50" })],
+        stacks: async () => stacks({ reportedAt: old, stacks: [doneUp("wt-1")] }),
+      });
+      const v = view(client, "/watches/done");
+      await v.findByRole("article", { name: "WT-50" });
+      await waitFor(() => expect(client.stacks.get).toHaveBeenCalled());
+      expect(link(v)).not.toBeInTheDocument();
+    });
+
+    it("removes the line when the report gets old while the page shows", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const snapshot = stacks({ stacks: [doneUp("wt-1")] });
+      const v = view(fakeClient({ stacks: async () => snapshot }), "/watches/done");
+      expect(await v.findByRole("link", { name: "1 stack of done watches still up" })).toBeInTheDocument();
+      await act(async () => vi.advanceTimersByTimeAsync(STACK_REPORT_LIMIT_MS + 5_000));
+      expect(link(v)).not.toBeInTheDocument();
+    });
+
+    it("shows no line when there is no report yet", async () => {
+      const client = fakeClient({ done: async () => [issueRow({ key: "WT-50" })] });
+      const v = view(client, "/watches/done");
+      await v.findByRole("article", { name: "WT-50" });
+      await waitFor(() => expect(client.stacks.get).toHaveBeenCalled());
+      expect(link(v)).not.toBeInTheDocument();
+    });
+
+    it("shows the line also when nothing is done", async () => {
+      const v = view(fakeClient({ stacks: async () => stacks({ stacks: [doneUp("wt-1")] }) }), "/watches/done");
+      expect(await v.findByRole("link", { name: "1 stack of done watches still up" })).toBeInTheDocument();
       expect(v.getByText("Nothing is done yet.")).toBeInTheDocument();
     });
 
-    it("loads only the stacks again when a stack report changes", async () => {
-      let stacks = [up({ id: "r1", watchId: "w2", issue: "WT-2" }, [["api", "running"]])];
-      const client = fakeClient({ done: async () => [issueRow()], stacks: async () => stacks });
+    it("loads only the stacks again when the snapshot changes", async () => {
+      let snapshot = stacks({ stacks: [doneUp("wt-1")] });
+      const client = fakeClient({ done: async () => [issueRow()], stacks: async () => snapshot });
       const v = view(client, "/watches/done");
-      await v.findByRole("region", { name: "Stacks still up" });
+      await v.findByRole("link", { name: "1 stack of done watches still up" });
       expect(client.done.list).toHaveBeenCalledTimes(1);
-      expect(client.runs.stacks).toHaveBeenCalledTimes(1);
-      stacks = [];
-      await act(async () => changes.change("run_stacks"));
-      expect(client.runs.stacks).toHaveBeenCalledTimes(2);
+      expect(client.stacks.get).toHaveBeenCalledTimes(1);
+      snapshot = stacks();
+      await act(async () => changes.change("stacks_report"));
+      expect(client.stacks.get).toHaveBeenCalledTimes(2);
       expect(client.done.list).toHaveBeenCalledTimes(1);
-      await waitFor(() => expect(v.queryByRole("region", { name: "Stacks still up" })).not.toBeInTheDocument());
+      await waitFor(() => expect(link(v)).not.toBeInTheDocument());
     });
 
-    it("says so when the stacks could not load, and still shows the done list", async () => {
+    it("still shows the done list when the stacks could not load", async () => {
       const v = view(
         fakeClient({ done: async () => [issueRow({ key: "WT-50" })], stacks: () => Promise.reject(new Error("HTTP 500")) }),
         "/watches/done",
       );
-      expect(await v.findByRole("alert")).toHaveTextContent("Could not load the stacks still up: HTTP 500");
       expect(await v.findByRole("article", { name: "WT-50" })).toBeInTheDocument();
-    });
-
-    it("says so when the stacks could not refresh, and still shows the last list", async () => {
-      let stacks = () => Promise.resolve([up({ id: "r1", watchId: "w2", issue: "WT-2" }, [["api", "running"]])]);
-      const v = view(fakeClient({ done: async () => [issueRow()], stacks: () => stacks() }), "/watches/done");
-      await v.findByRole("region", { name: "Stacks still up" });
-      stacks = () => Promise.reject(new Error("HTTP 500"));
-      await act(async () => changes.change("run_stacks"));
-      const region = v.getByRole("region", { name: "Stacks still up" });
-      expect(await within(region).findByRole("alert")).toHaveTextContent("Could not refresh the stacks still up. Showing the last data.");
-      expect(within(region).getByRole("listitem")).toHaveTextContent("Running: api");
-    });
-
-    it("says so when the stacks could not refresh after an empty list", async () => {
-      let stacks = (): Promise<ReturnType<typeof up>[]> => Promise.resolve([]);
-      const v = view(fakeClient({ done: async () => [issueRow({ key: "WT-50" })], stacks: () => stacks() }), "/watches/done");
-      expect(await v.findByRole("article", { name: "WT-50" })).toBeInTheDocument();
-      stacks = () => Promise.reject(new Error("HTTP 500"));
-      await act(async () => changes.change("run_stacks"));
-      expect(await v.findByRole("alert")).toHaveTextContent("Could not refresh the stacks still up: HTTP 500");
-      expect(v.queryByRole("region", { name: "Stacks still up" })).not.toBeInTheDocument();
-    });
-
-    it("is not a live region: a screen reader does not announce a change of a stack", async () => {
-      const v = view(fakeClient({ stacks: async () => [up({ watchId: "w2", issue: "WT-2" }, [["api", "running"]])] }), "/watches/done");
-      const region = await v.findByRole("region", { name: "Stacks still up" });
-      expect(region.closest("[aria-live], [role=status], [role=alert]")).toBeNull();
-      expect(region.querySelector("[aria-live], [role=status], [role=alert]")).toBeNull();
+      expect(link(v)).not.toBeInTheDocument();
     });
   });
 

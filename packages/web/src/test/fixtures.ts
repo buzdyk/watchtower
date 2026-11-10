@@ -19,6 +19,7 @@ import {
   Search,
   Sighting,
   SightingHint,
+  Stacks,
   Suggestion,
   Watch,
 } from "@watchtower/contract";
@@ -409,4 +410,29 @@ export function feedEvent(overrides: Partial<FeedEvent> = {}): FeedEvent {
     waiting: false,
     ...overrides,
   });
+}
+
+type StackRow = Stacks["stacks"][number];
+
+// One worktree stack of the snapshot of GET /stacks, with no run and one running service.
+export function stackRow(overrides: Partial<StackRow> = {}): StackRow {
+  return {
+    project: "wt-1",
+    worktree: "/repo/.worktrees/wt-1",
+    runId: null,
+    services: [{ name: "api", state: "running", health: null }],
+    error: null,
+    run: null,
+    ...overrides,
+  };
+}
+
+// The run of a stack, of an open watch.
+export function stackRun(overrides: Partial<NonNullable<StackRow["run"]>> = {}): NonNullable<StackRow["run"]> {
+  return { id: "r1", watchId: "w1", issue: "WT-12", kind: "implementation", status: "running", watchDone: false, ...overrides };
+}
+
+// A snapshot of GET /stacks, reported now.
+export function stacks(overrides: Partial<Stacks> = {}): Stacks {
+  return Stacks.parse({ reportedAt: new Date().toISOString(), error: null, stacks: [], ...overrides });
 }
