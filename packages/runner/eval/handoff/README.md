@@ -18,7 +18,32 @@ The labels follow these rules:
 
 A PR that touches a merge hold path always gets `full` review from the runner, so its label is `full` too.
 
-## Next
+## The run
 
-No script asks Jev about the cases yet. A run of the cases tunes `OUTPUT_THRESHOLD` and `LIGHT_THRESHOLD`
-in `src/handoff-shape.ts`. Both start at 0.8.
+```
+pnpm --filter @watchtower/runner eval:handoff run      # asks Jev about cases.jsonl, writes out/results.jsonl
+pnpm --filter @watchtower/runner eval:handoff report   # prints the report of out/results.jsonl again
+```
+
+`run` reads `JEV_API_TOKEN`. It sends each case to Jev with the request of a run: the title, the
+description and the files go through `JevPort.handoff` and the filter of ADR 0015. A failed call
+writes a line on stderr, and its case is not in the counts. `out/` is not in git.
+
+## The report
+
+First, one line for each case: the proof label and `pOutput`, the review label and `pLight`, and the
+id. `(held)` marks a case that touches a merge hold path.
+
+Then one table for each axis, with one row for each threshold. The cheap value is `output` or
+`light`, and a case gets it when its p is at the threshold or over it.
+
+- `output` or `light`: the count of cases that get the cheap value.
+- `right`: the count of them that have the cheap value as their label.
+- `misses`: the cases that get the cheap value with the safe value as their label: `output` on a
+  `shots` case, `light` on a `full` case.
+- `held by rule 4` (review only): the `light` misses on a case that touches a merge hold path. Rule 4
+  gives them full review, so they are not misses of the run.
+
+A miss costs more than a case that gets the safe value with no need. Pick the lowest threshold of each
+axis with no misses, and set `OUTPUT_THRESHOLD` and `LIGHT_THRESHOLD` in `src/handoff-shape.ts` to it.
+Both start at 0.8. The last line of the report gives their values.
