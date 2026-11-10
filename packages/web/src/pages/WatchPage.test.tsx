@@ -4205,6 +4205,49 @@ describe("full handoff", () => {
     expect(await actions(v).findByRole("alert")).toHaveTextContent("Could not set Full handoff");
     expect(box(v)).not.toBeChecked();
   });
+
+  it("disables the run buttons while the write of the box is in flight", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      getWatch: async () => withRuns(ended),
+      setFullHandoff: () => new Promise<never>(() => {}),
+    });
+    const v = view(client, "/watches/w1");
+    await openActions(user, v);
+    await waitFor(() => expect(box(v)).toBeEnabled());
+    await user.click(box(v));
+    expect(box(v)).toBeDisabled();
+    for (const name of [/^Hand off/, /^Merge main/, /^Answer review/])
+      expect(actions(v).getByRole("button", { name })).toBeDisabled();
+  });
+
+  it("disables the box while the start of a run is in flight", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      getWatch: async () => withRuns(ended),
+      createRun: () => new Promise<never>(() => {}),
+    });
+    const v = view(client, "/watches/w1");
+    await openActions(user, v);
+    await waitFor(() => expect(box(v)).toBeEnabled());
+    await user.click(actions(v).getByRole("button", { name: /^Hand off/ }));
+    expect(box(v)).toBeDisabled();
+  });
+
+  it("disables Run again while the write of the box is in flight", async ({ signal }) => {
+    const user = setupUser(signal);
+    const failed = run({ kind: "handoff", prompt: "Hand it off", status: "failed" });
+    const client = fakeClient({
+      getWatch: async () => ({ ...withRuns(failed), messageWaits: true, answerWaits: false, latestRunUnstarted: true }),
+      setFullHandoff: () => new Promise<never>(() => {}),
+    });
+    const v = view(client, "/watches/w1");
+    await openActions(user, v);
+    const again = await actions(v).findByRole("button", { name: "Run again" });
+    await waitFor(() => expect(box(v)).toBeEnabled());
+    await user.click(box(v));
+    expect(again).toBeDisabled();
+  });
 });
 
 describe("handoff shape", () => {
