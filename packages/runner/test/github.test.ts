@@ -204,6 +204,9 @@ describe("createGitHub", () => {
     // A head that does not descend from the round, as after a force push, and a commit that the repo does not have.
     expect(await own(round, side)).toBeNull();
     expect(await own(merged, "f".repeat(40))).toBeNull();
+    // A repo with no origin/<base>: git cannot read the merges of the base.
+    git("update-ref", "-d", "refs/remotes/origin/main");
+    expect(await own(merged)).toBeNull();
   }, 60_000);
 
   it("finds the open PR of the branch with its base, and null for a closed PR or none", async () => {

@@ -27,7 +27,7 @@ export type GitHubPort = {
   // The commits after from, up to to, with changes of their own (ownCommits of MergeInput), the newest first. git walks
   // the first parents from to back to from. A merge passes when its second parent is on origin/<base> and its tree is
   // the tree of a clean merge of its two parents. Each other commit has changes of its own. null when cwd does not
-  // have from or to, or when from is not on the first-parent chain of to, for example after a force push.
+  // have from, to or origin/<base>, or when from is not on the first-parent chain of to, for example after a force push.
   ownCommits: (input: { cwd: string; from: string; to: string; base: string }) => Promise<string[] | null>;
   // Returns the URL of the PR. Returns the open PR of the branch when there is one, with the time that it opened
   // (createdAt). createdAt is null for a new PR.
@@ -430,6 +430,10 @@ export function createGitHub({
         .map((line) => line.trim().split(/\s+/));
       // from is an ancestor of to, but a merge into it can put it off the first-parent chain.
       if (commits.at(-1)?.[1] !== from) return null;
+      // A merge needs origin/<base>. A repo with no origin/<base> cannot read the merges: not known. --quiet: exit code 1
+      // when the repo does not have the ref, so a git failure of another kind still throws.
+      const merges = commits.some(([, ...parents]) => parents.length === 2);
+      if (merges && !(await yes(["rev-parse", "--verify", "--quiet", `origin/${base}^{commit}`]))) return null;
       const own: string[] = [];
       for (const [commit, ...parents] of commits) {
         if (!(await baseMerge(commit!, parents))) own.push(commit!);
