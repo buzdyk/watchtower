@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { BLOCKS, handoffBlocks, handoffSkills, SAFE_SHAPE, type Shape } from "../src/handoff/blocks.ts";
+import { BLOCKS, handoffBlocks, handoffSkills, type Shape } from "../src/handoff/blocks.ts";
 import { handoffPrompt, mergePrompt } from "../src/prompts.ts";
 
 const SKILL = readFileSync(new URL("../../../docs/skills/handoff-pr/SKILL.md", import.meta.url), "utf8");
@@ -43,16 +43,28 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
       expect(handoffSkills(shape)).toEqual(skills);
       // The steps come from the runner, so the session does not list the skill of the repo.
       expect(handoffSkills(shape)).not.toContain("handoff-pr");
-      // Each skill that a block calls is in the session.
+      // Each of the handoff skills that a block calls is in the session.
       for (const skill of ["grill-pr", "grill-pr-review", "proof-pr"]) {
         if (new RegExp(`\`/${skill}[ \`]`).test(prompt)) expect(skills).toContain(skill);
       }
     });
   }
 
-  it("take shots and full as the safe shape", () => {
-    expect(SAFE_SHAPE).toEqual({ proof: "shots", review: "full" });
+  it("give each value but the cheap value of an axis the block of its safe value", () => {
+    const unknown = { proof: "screenshots", review: "none" } as never;
+    expect(handoffBlocks(42, unknown)).toEqual(handoffBlocks(42, { proof: "shots", review: "full" }));
+    expect(handoffSkills(unknown)).toEqual(["grill-pr", "grill-pr-review", "proof-pr"]);
   });
+
+  for (const { shape } of SHAPES) {
+    it(`let the ${shape.proof} ${shape.review} shape open, answer, give verdicts on and close its round, so the merge rule can pass`, () => {
+      const prompt = handoffPrompt(42, shape);
+      const order = ["open_review", "post_finding", "answer_finding", "resolve_finding", "get_review", "close_review"];
+      const at = order.map((tool) => prompt.indexOf(`\`${tool}`));
+      expect(at.every((i) => i > -1)).toBe(true);
+      expect(at).toEqual([...at].sort((a, b) => a - b));
+    });
+  }
 
   it("give the full shape the steps of /handoff-pr, with the same headings in the same order", () => {
     expect(steps(SKILL)).toHaveLength(7);
@@ -79,16 +91,38 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     }
   });
 
-  it("let a light review open, answer, give verdicts on and close its round, so the merge rule can pass", () => {
-    const light = handoffPrompt(42, { proof: "output", review: "light" });
-    const order = ["open_review", "post_finding", "answer_finding", "resolve_finding", "get_review", "close_review"];
-    const at = order.map((tool) => light.indexOf(`\`${tool}`));
-    expect(at.every((i) => i > -1)).toBe(true);
-    expect(at).toEqual([...at].sort((a, b) => a - b));
+  it("tell a handoff run to fetch origin first, as step 0 of /handoff-pr does, not the fetch rule of a merge run", () => {
+    // A handoff run has a GitHub token, and the runner fetches only before the run, not before each turn.
+    const mergeBase = BLOCKS.mergeBase.replace(/\n\s*/g, " ");
+    expect(mergeBase).toContain("Run `git fetch origin` first");
+    expect(mergeBase).toContain("another fetch does no harm");
+    expect(mergeBase).not.toContain("no GitHub token");
+    expect(mergeBase).not.toContain("before each of your turns");
+    expect(mergePrompt(42, "main")).toContain("no GitHub token");
+  });
+
+  it("give the seats of a light review to different agents", () => {
     // The seats: one reviewer agent posts, the main agent answers, and a new reviewer agent gives the verdicts.
     expect(BLOCKS.lightReview).toContain("One reviewer agent runs `/grill-pr-review`");
     expect(BLOCKS.lightReview).toContain("You, the main agent, hold the seat of the author.");
     expect(BLOCKS.lightReview).toContain("A new reviewer agent, not the agent of step 1,");
+  });
+
+  it("let a light review re-grill with the review lens, not with /grill-pr or /answer-pr", () => {
+    for (const review of [BLOCKS.lightReview, handoffPrompt(42, { proof: "output", review: "light" })]) {
+      expect(review).not.toContain("`/answer-pr` §4");
+      expect(review).not.toMatch(/`\/grill-pr[ `]/);
+    }
+    const lightReview = BLOCKS.lightReview.replace(/\n\s*/g, " ");
+    expect(lightReview).toContain("`docs/agents/review-lens.md` §3, over `git diff <recorded sha>..HEAD`");
+    expect(lightReview).toContain("the test run, which must fail; then the fix is restored");
+  });
+
+  it("file each item of step 6 with record_extraction, as Linear is read-only in the run", () => {
+    const close = BLOCKS.close.replace(/\n\s*/g, " ");
+    expect(close).toContain("File with `record_extraction`.");
+    expect(close).not.toMatch(/File[^.]*: a Linear issue/);
+    expect(close).toContain("Linear is read-only in this run.");
   });
 
   it("let output proof take no screenshots, and let shots proof pick the kind as /proof-pr does", () => {
@@ -99,7 +133,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
 
   it("write the GitHub actions of the steps with the runner tools", () => {
     const prompt = handoffPrompt(42, { proof: "shots", review: "full" });
-    expect(prompt).not.toMatch(/gh api -X PATCH|gh pr ready|git push|git fetch origin`/);
+    expect(prompt).not.toMatch(/gh api -X PATCH|gh pr ready|git push/);
     expect(prompt).toContain("`update_pr({ ready: true })`");
     expect(prompt).toContain("`push_branch()`");
   });

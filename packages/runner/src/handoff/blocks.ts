@@ -9,9 +9,6 @@ import type { HandoffShape } from "@watchtower/contract";
 
 export type Shape = Pick<HandoffShape, "proof" | "review">;
 
-// The shape of a run that has no stored shape: the safe side (ADR 0031).
-export const SAFE_SHAPE: Shape = { proof: "shots", review: "full" };
-
 const read = (name: string) => readFileSync(new URL(`./${name}.md`, import.meta.url), "utf8").trim();
 
 export const BLOCKS = {
@@ -25,13 +22,14 @@ export const BLOCKS = {
   close: read("close"),
 };
 
-// The blocks of a shape, in order, with the PR number in place.
+// The blocks of a shape, in order, with the PR number in place. Only the cheap value of an axis gets its cheap block.
+// Each other value gets the block of the safe value (ADR 0031).
 export function handoffBlocks(pr: number, shape: Shape): string[] {
   return [
     BLOCKS.mergeBase,
-    shape.review === "full" ? BLOCKS.fullReview : BLOCKS.lightReview,
+    shape.review === "light" ? BLOCKS.lightReview : BLOCKS.fullReview,
     BLOCKS.outstanding,
-    shape.proof === "shots" ? BLOCKS.shotsProof : BLOCKS.outputProof,
+    shape.proof === "output" ? BLOCKS.outputProof : BLOCKS.shotsProof,
     BLOCKS.close,
   ].map((block) => block.replaceAll("{{pr}}", String(pr)));
 }
@@ -39,5 +37,5 @@ export function handoffBlocks(pr: number, shape: Shape): string[] {
 // The skills that the blocks of a shape call. The instructions come from the first message, so the session does not
 // list handoff-pr. A light review runs no /grill-pr agent.
 export function handoffSkills(shape: Shape): string[] {
-  return [...(shape.review === "full" ? ["grill-pr"] : []), "grill-pr-review", "proof-pr"];
+  return [...(shape.review === "light" ? [] : ["grill-pr"]), "grill-pr-review", "proof-pr"];
 }
