@@ -157,8 +157,13 @@ export function createStackReport({
     const output = ls.output.trim();
     if (ls.exitCode === 124) return { error: errorOf(`docker compose ls timed out after ${COMPOSE_LS_TIMEOUT_MS / 1000} s`) };
     if (ls.exitCode !== 0) return { error: errorOf(`docker compose ls exited with ${ls.exitCode}: ${output || "no output"}`) };
+    // The output holds stderr too: a warning of docker, for example on a Docker config that does not parse, can come
+    // before the JSON. The JSON starts at the first line that starts with [. With no such line, the parse gets all the
+    // output.
+    const lines = output.split("\n");
+    const start = lines.findIndex((l) => l.startsWith("["));
     try {
-      return { projects: parseComposeLs(output, { absolute: true }) };
+      return { projects: parseComposeLs(start < 0 ? output : lines.slice(start).join("\n"), { absolute: true }) };
     } catch (err) {
       return { error: errorOf(`docker compose ls gave no JSON (${err instanceof Error ? err.message : String(err)})`) };
     }
@@ -253,8 +258,8 @@ export function createStackReport({
 
   // The worktree of a project: the name of its worktree in <repo>/.worktrees/ (in: "repo") or in .worktrees/ of the
   // checkout of the cli (in: "checkout"). The working directory can be a subdirectory of the worktree, for example
-  // docker/. docker compose gives the real path, also when repo is a symlink. A name that starts with a dot is not a
-  // worktree, for example the trash of the sweep. Else undefined.
+  // docker/. docker compose gives the path of the up, through a symlink or not: worktreeOf compares real paths. A name
+  // that starts with a dot is not a worktree, for example the trash of the sweep. Else undefined.
   function worktreeOfProject(dir: string): { in: "repo" | "checkout"; name: string } | undefined {
     for (let at = dir; at !== dirname(at); at = dirname(at)) {
       const inRepo = worktreeOf(repo, at);

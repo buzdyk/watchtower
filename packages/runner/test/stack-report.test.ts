@@ -50,10 +50,10 @@ const lsOutput = (projects: Record<string, string>) =>
 
 // A stand-in for docker compose ps. results gives the result of a command line. By default a project has no container.
 function fakeExec(results: Record<string, ExecResult> = {}) {
-  const calls: { line: string; cwd: string; env: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal }[] = [];
-  const exec = vi.fn<Exec>(async (file, args, { cwd, env, timeout, signal }) => {
+  const calls: { line: string; cwd: string; env: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal; whole?: boolean }[] = [];
+  const exec = vi.fn<Exec>(async (file, args, { cwd, env, timeout, signal, whole }) => {
     const line = [file, ...args].join(" ");
-    calls.push({ line, cwd, env, timeout, signal });
+    calls.push({ line, cwd, env, timeout, signal, whole });
     return results[line] ?? { exitCode: 0, output: "" };
   });
   return { exec, calls };
@@ -126,7 +126,7 @@ describe("the report of the stacks", () => {
     ]);
     expect(calls.map((c) => c.line)).toEqual([LS_LINE, psLine("wt-a")]);
     for (const call of calls) {
-      expect(call).toMatchObject({ cwd: "/", timeout: 30_000, signal });
+      expect(call).toMatchObject({ cwd: "/", timeout: 30_000, signal, whole: true });
       expect(call.env).not.toHaveProperty("COMPOSE_FILE");
       expect(call.env).not.toHaveProperty("COMPOSE_PROJECT_NAME");
       expect(call.env).not.toHaveProperty("WATCHTOWER_RUN");
@@ -548,6 +548,36 @@ describe("the snapshot of the worktree stacks", () => {
     expect(log).toHaveBeenCalledTimes(2);
   });
 
+  it("reads the JSON of docker compose ls after a warning of docker on the lines before it", async () => {
+    const repo = await repoWith(["a"]);
+    const output = `WARNING: Error parsing config file (x)\n${lsOutput({ "wt-a": wt(repo, "a") })}`;
+    const { exec } = fakeExec({ [LS_LINE]: { exitCode: 0, output } });
+    const { pass, snapshots } = reportWith(repo, [], exec);
+    await pass();
+    expect(snapshots).toEqual([
+      { stacks: [{ project: "wt-a", worktree: wt(repo, "a"), runId: null, services: [], error: null }], error: null },
+    ]);
+  });
+
+  it("reads ps again in each pass: the report and the snapshot get the new state", async () => {
+    const repo = await repoWith(["a"]);
+    const ps = { exitCode: 0, output: '[{"Service":"web","State":"running","Health":""}]' };
+    const { exec } = fakeExec({ [LS_LINE]: { exitCode: 0, output: lsOutput({ "wt-a": wt(repo, "a") }) }, [psLine("wt-a")]: ps });
+    const { pass, puts, snapshots } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
+    await pass();
+    ps.output = '[{"Service":"web","State":"exited","Health":""}]';
+    await pass();
+    expect(puts.map((p) => [p.runId, p.report.services?.[0]?.state])).toEqual([
+      ["r1", "running"],
+      ["r1", "exited"],
+    ]);
+    expect(snapshots.map((s) => [s.stacks?.[0]?.runId, s.stacks?.[0]?.services?.[0]?.state])).toEqual([
+      ["r1", "running"],
+      ["r1", "exited"],
+    ]);
+    expect(psLines(exec)).toEqual([psLine("wt-a"), psLine("wt-a")]);
+  });
+
   it("runs no more command and sends no PUT after an abort during docker compose ls", async () => {
     const repo = await repoWith(["a"]);
     const control = new AbortController();
@@ -654,24 +684,25 @@ describe("the report in the runner", () => {
   it("kills the ps and sends no PUT when the runner stops during a pass", async () => {
     const repo = await repoWith(["a"]);
     let aborted = false;
-    const exec = vi.fn<Exec>(
-      (_file, _args, { signal }) =>
-        new Promise((resolve) =>
-          signal!.addEventListener("abort", () => {
-            aborted = true;
-            resolve({ exitCode: 127, output: "The operation was aborted\n" });
-          }),
-        ),
-    );
+    const exec = vi.fn<Exec>(async (_file, args, { signal }) => {
+      if (args[1] === "ls") return { exitCode: 0, output: lsOutput({ "wt-a": wt(repo, "a") }) };
+      return new Promise((resolve) =>
+        signal!.addEventListener("abort", () => {
+          aborted = true;
+          resolve({ exitCode: 127, output: "The operation was aborted\n" });
+        }),
+      );
+    });
     const { port, client } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
     const runner = runnerWith(port, { t: 1_000_000 });
     const signal = new AbortController();
     const serving = runner.serve(signal.signal);
-    await vi.waitFor(() => expect(exec).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(exec).toHaveBeenCalledTimes(2));
     signal.abort();
     await serving;
     await runner.stop();
     expect(aborted).toBe(true);
+    expect(exec.mock.calls.map(([file, args]) => [file, ...args].join(" "))).toEqual([LS_LINE, psLine("wt-a")]);
     expect(client.runs.putStack).not.toHaveBeenCalled();
     expect(client.stacks.put).not.toHaveBeenCalled();
   });
