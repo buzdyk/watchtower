@@ -7,8 +7,8 @@ Date: 2026-11-10
 
 A handoff run runs the full process of `/handoff-pr` ([ADR 0009](0009-runner-handoff-runs.md)).
 The process has the author's seat and the reviewer's seat with about 8 subagents, and screenshots
-for a web change. Handoff runs are the largest cost of Watch Tower. In the 3 days before 2026-11-09 they
-took 67 of 113 run hours, 671 subagents and 81% of the tool calls.
+for a web change. Handoff runs are the largest cost of Watch Tower. In the 3 days before
+2026-11-09 they took 67 of 113 run hours, 671 subagents and 81% of the tool calls.
 
 A small PR, or a PR that changes no web page, does not need each part of that process. The
 first message of a handoff run is `/handoff-pr <PR number>`, and the skill comes from the repo of
@@ -29,7 +29,8 @@ A handoff run has a shape on two axes:
   verdicts).
 
 The safe value of the proof is `shots`, and the safe value of the review is `full`. The other
-value of each axis is its cheap value.
+value of each axis is its cheap value. The proof axis changes the proof only for a PR with a web
+change. For a PR with no web change, `shots` and `output` give the same proof.
 
 `HandoffShape` in `packages/contract` holds the value of each axis and the reason for each value:
 `jev`, `jev-unsure`, `no-jev`, `hold-path` or `user`. It also holds the Jev model that answered,
@@ -64,8 +65,8 @@ A resume of the same handoff run keeps the shape that it stored. The runner does
 
 The Jev call `handoff` sends the title and the description of the issue. It also sends the paths
 of the files that the branch changes, each with its count of added lines and removed lines. It
-sends the first 100 paths only. It sends no diff and no file content. It goes through the request
-path and the filter of [ADR 0015](0015-the-text-that-goes-to-jev.md).
+sends the first 100 paths and the count of the other paths. It sends no diff and no file content.
+It goes through the request path and the filter of [ADR 0015](0015-the-text-that-goes-to-jev.md).
 
 ### The instructions of a handoff run
 
@@ -85,7 +86,7 @@ pick a shape for it, and on each resume its session keeps the skill list of ADR 
 
 A session that a user starts still runs `/handoff-pr` from the repo, with the full process.
 
-### Rejected
+Rejected:
 
 - One shape for each repo: it does not see the size or the kind of a PR. WT-430 adds a limit for
   each repo on top of the shapes.
@@ -97,8 +98,8 @@ A session that a user starts still runs `/handoff-pr` from the repo, with the fu
 
 ## Consequences
 
-- A small runner PR gets `output` proof and `light` review when Jev is sure. When Jev is not
-  sure, fails or has no token, the run gets the full process of `/handoff-pr`.
+- A small PR gets `light` review when Jev is sure, and a small web PR also gets `output` proof.
+  When Jev is not sure, fails or has no token, the run gets the full process of `/handoff-pr`.
 - A PR that touches a hold path at the pick gets `full` review, also when Jev is sure. A hold
   path that a fix adds after the pick does not change the review, but the PR still waits for a
   person to merge it.
