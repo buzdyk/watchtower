@@ -182,7 +182,7 @@ Once each minute, the runner checks each open watch with a PR that is not merged
 
 A rename gives the old path and the new path. A check is a job of one workflow, or a status context. A check keeps its newest run, and a run that is not complete makes the check pending. The default branch of the repo is the only base that merges. The runner keeps the default branch of each repo for one hour, and reads it again after a failed merge.
 
-The runner also reads the newest review round of the PR and the open questions of the watch. Then it runs the merge rule and stores the verdict on the watch. The watch page shows the verdict and its reasons.
+The runner also reads the newest review round of the PR and the open questions of the watch. When the PR head is not the head that the round covers, the runner reads the commits after the round with git in its checkout. A merge of the base with no change of its own does not hold the PR. When git does not find the commits, or finds a commit with changes of its own, the runner fetches origin one time for each pair of heads and reads them again: the checkout can have an old PR head or an old base. When the fetch or git fails, the runner logs the error and the PR holds. After a failed fetch, the next check fetches again. After a failed read of git, the next check reads git again. For a PR of another repo than its checkout, the runner does not read git, and the PR holds. Then it runs the merge rule and stores the verdict on the watch. The watch page shows the verdict and its reasons.
 
 - A PR that GitHub gives as closed gets the verdict `hold`, with the reason "the PR is closed". The runner does not merge it.
 - A verdict that is the same as the stored verdict writes nothing.

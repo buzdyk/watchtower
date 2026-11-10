@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { mergeVerdict } from "@watchtower/contract";
 import { DEFAULT_MERGE_HOLD_PATHS } from "../src/config.ts";
@@ -147,6 +151,84 @@ describe("createGitHub", () => {
     exec.mockRejectedValueOnce(Object.assign(new Error("Command failed"), { code: 1, stderr: "merge-tree: origin/gone - not something we can merge\n" }));
     await expect(github.conflicts(input)).rejects.toThrow("git merge-tree failed: merge-tree: origin/gone - not something we can merge");
   });
+
+  it("finds the commits after the round with changes of their own in a real repo: a clean merge of the base has none", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "runner-own-commits-"));
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    };
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env: gitEnv, stdio: "pipe" }).toString().trim();
+    const commit = (file: string, text: string, message: string) => {
+      writeFileSync(join(repo, file), text);
+      git("add", file);
+      git("commit", "--quiet", "-m", message);
+      return git("rev-parse", "HEAD");
+    };
+    git("init", "--quiet", "--initial-branch=main");
+    commit("a.ts", "a\n", "first");
+    git("checkout", "--quiet", "-b", "wt-12");
+    const round = commit("b.ts", "b\n", "the change");
+    git("checkout", "--quiet", "main");
+    commit("c.ts", "c\n", "a change on main");
+    git("update-ref", "refs/remotes/origin/main", "main");
+    git("checkout", "--quiet", "wt-12");
+    git("merge", "--quiet", "--no-edit", "origin/main");
+    const merged = git("rev-parse", "HEAD");
+    const github = createGitHub({ env: gitEnv });
+    const own = (to: string, from = round) => github.ownCommits({ cwd: repo, from, to, base: "main" });
+
+    expect(await own(merged)).toEqual([]);
+    // A fix after the merge of the base has changes of its own.
+    const fix = commit("b.ts", "b fixed\n", "a fix");
+    expect(await own(fix)).toEqual([fix]);
+    // A merge of the base with a change of its own in the merge commit.
+    git("reset", "--quiet", "--hard", round);
+    git("merge", "--quiet", "--no-commit", "origin/main");
+    writeFileSync(join(repo, "b.ts"), "b in the merge\n");
+    git("add", "b.ts");
+    git("commit", "--quiet", "--no-edit");
+    const evil = git("rev-parse", "HEAD");
+    expect(await own(evil)).toEqual([evil]);
+    // A merge of a branch that is not on the base.
+    git("reset", "--quiet", "--hard", round);
+    git("checkout", "--quiet", "-b", "side", "main");
+    commit("d.ts", "d\n", "a side change");
+    git("checkout", "--quiet", "wt-12");
+    git("merge", "--quiet", "--no-edit", "side");
+    const side = git("rev-parse", "HEAD");
+    expect(await own(side)).toEqual([side]);
+    // A head that does not descend from the round, as after a force push, and a commit that the repo does not have.
+    expect(await own(round, side)).toBeNull();
+    expect(await own(merged, "f".repeat(40))).toBeNull();
+    // A merge of the base that a person resolved by hand: a merge of the two parents has conflicts.
+    git("checkout", "--quiet", "main");
+    commit("b.ts", "b on main\n", "a change on main to the file of the PR");
+    git("update-ref", "refs/remotes/origin/main", "main");
+    git("checkout", "--quiet", "wt-12");
+    git("reset", "--quiet", "--hard", round);
+    expect(() => git("merge", "--quiet", "--no-edit", "origin/main")).toThrow();
+    writeFileSync(join(repo, "b.ts"), "b resolved\n");
+    git("add", "b.ts");
+    git("commit", "--quiet", "--no-edit");
+    const conflicted = git("rev-parse", "HEAD");
+    expect(await own(conflicted)).toEqual([conflicted]);
+    // The round head is on origin/main, but not on the first-parent chain of the head: main merged the PR branch, and
+    // the head is a merge of origin/main into the first commit.
+    git("checkout", "--quiet", "main");
+    git("merge", "--quiet", "--no-ff", "--no-edit", "-X", "theirs", round);
+    git("update-ref", "refs/remotes/origin/main", "main");
+    const first = git("rev-list", "--max-parents=0", "HEAD");
+    git("checkout", "--quiet", "-B", "x", first);
+    git("merge", "--quiet", "--no-ff", "--no-edit", "origin/main");
+    expect(await own(git("rev-parse", "HEAD"))).toBeNull();
+    // A repo with no origin/<base>: git cannot read the merges of the base.
+    git("update-ref", "-d", "refs/remotes/origin/main");
+    expect(await own(merged)).toBeNull();
+  }, 60_000);
 
   it("finds the open PR of the branch with its base, and null for a closed PR or none", async () => {
     const open = setup({
@@ -487,7 +569,7 @@ describe("prMergeInput", () => {
     const { checks, files, ...pr } = input;
     const round = { id: "r", repo: "o/r", pr: 9, headSha: head, reviewerRunId: "x", coversSha: head, findings: [], createdAt: "2026-10-31T00:00:00.000Z" };
     expect(
-      mergeVerdict({ pr, checks, files, round, openQuestions: 0, config: { autoMerge: "rules", holdPaths: [...DEFAULT_MERGE_HOLD_PATHS] } }),
+      mergeVerdict({ pr, checks, files, round, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [...DEFAULT_MERGE_HOLD_PATHS] } }),
     ).toEqual({ decision: "hold", reasons: ["the PR touches hold paths: docs/adrs/0001.md"] });
   });
 
@@ -506,7 +588,7 @@ describe("prMergeInput", () => {
     const { checks, files, ...pr } = await github.prMergeInput({ cwd: "/repo", url });
     expect(files).toHaveLength(150);
     expect(files[120]).toBe("watchtower.yaml");
-    expect(mergeVerdict({ pr, checks, files, round: closedRound, openQuestions: 0, config: { autoMerge: "rules", holdPaths: [...DEFAULT_MERGE_HOLD_PATHS] } })).toEqual({
+    expect(mergeVerdict({ pr, checks, files, round: closedRound, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [...DEFAULT_MERGE_HOLD_PATHS] } })).toEqual({
       decision: "hold",
       reasons: ["the PR touches hold paths: watchtower.yaml"],
     });
@@ -549,7 +631,7 @@ describe("prMergeInput", () => {
     const { github } = setupInput({ checks: rest(rollup) });
     const { checks, files, ...pr } = await github.prMergeInput({ cwd: "/repo", url });
     expect(checks).toEqual([{ name: "CI", conclusion: null }]);
-    expect(mergeVerdict({ pr, checks, files, round: closedRound, openQuestions: 0, config: { autoMerge: "rules", holdPaths: [] } })).toEqual({
+    expect(mergeVerdict({ pr, checks, files, round: closedRound, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [] } })).toEqual({
       decision: "wait",
       reasons: ["checks pending: CI"],
     });
@@ -568,7 +650,7 @@ describe("prMergeInput", () => {
       { name: "Docs", conclusion: "success" },
       { name: "CI", conclusion: "success" },
     ]);
-    expect(mergeVerdict({ pr, checks, files, round: closedRound, openQuestions: 0, config: { autoMerge: "rules", holdPaths: [] } }).decision).not.toBe("merge");
+    expect(mergeVerdict({ pr, checks, files, round: closedRound, ownCommits: [], openQuestions: 0, config: { autoMerge: "rules", holdPaths: [] } }).decision).not.toBe("merge");
   });
 
   it("keeps a run that is not a pass when the times do not give one newest run", async () => {
