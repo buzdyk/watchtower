@@ -1,6 +1,6 @@
 import { describe, expect, it, type RunnerTask, type RunnerTestCase, vi } from "vitest";
 import { INTERRUPT_LIMIT, type Client, type PutRunStack } from "@watchtower/contract";
-import { setup, startRun, syncTodo } from "./helpers.ts";
+import { setup, startRun } from "./helpers.ts";
 
 const report = (over: Partial<PutRunStack> = {}): PutRunStack => ({
   project: "watchtower-wt-157",
@@ -17,12 +17,6 @@ const report = (over: Partial<PutRunStack> = {}): PutRunStack => ({
 async function worktreeRun(client: Client, issue = "WT-1") {
   const run = await startRun(client, issue);
   return client.runs.update(run.id, { status: "running", worktree: `/repo/.worktrees/${issue.toLowerCase()}` });
-}
-
-// Ends the run and marks its watch done.
-async function endWatch(client: Client, run: { id: string; watchId: string }) {
-  await client.runs.update(run.id, { status: "done" });
-  await client.watches.done(run.watchId);
 }
 
 describe("run stacks", () => {
@@ -188,139 +182,6 @@ describe("run stacks", () => {
     expect(await client.runs.interrupt(run.id, "The runner stopped.")).toMatchObject({ status: "failed", stack });
   });
 
-  it("lists the runs of done watches whose last report has a running service, newest report first", async () => {
-    const { client } = await setup();
-    const older = await worktreeRun(client, "WT-1");
-    const newer = await worktreeRun(client, "WT-2");
-    // The older run reports last, so the order of the reports is not the order of the runs.
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      vi.setSystemTime(new Date("2026-10-26T10:00:00.000Z"));
-      await client.runs.putStack(newer.id, report());
-      vi.setSystemTime(new Date("2026-10-26T10:01:00.000Z"));
-      await client.runs.putStack(older.id, report());
-    } finally {
-      vi.useRealTimers();
-    }
-    await endWatch(client, older);
-    await endWatch(client, newer);
-
-    const stacks = await client.runs.stacks();
-    expect(stacks.map((r) => r.id)).toEqual([older.id, newer.id]);
-    expect(stacks[0]!.stack).toMatchObject({ project: "watchtower-wt-157" });
-  });
-
-  it("leaves out a run of a watch in progress, a run with no report, and a run with no running service", async () => {
-    const { client } = await setup();
-    const open = await worktreeRun(client, "WT-1");
-    await client.runs.putStack(open.id, report());
-
-    const unreported = await worktreeRun(client, "WT-2");
-    await endWatch(client, unreported);
-
-    const exited = await worktreeRun(client, "WT-3");
-    await client.runs.putStack(exited.id, report({ services: [{ name: "api", state: "exited", health: null }] }));
-    await endWatch(client, exited);
-
-    const empty = await worktreeRun(client, "WT-4");
-    await client.runs.putStack(empty.id, report({ services: [] }));
-    await endWatch(client, empty);
-
-    const failed = await worktreeRun(client, "WT-5");
-    await client.runs.putStack(failed.id, report({ services: null, error: "docker compose ps failed" }));
-    await endWatch(client, failed);
-
-    // The last report counts: a stack that went down leaves the list.
-    const down = await worktreeRun(client, "WT-6");
-    await client.runs.putStack(down.id, report());
-    await endWatch(client, down);
-    expect((await client.runs.stacks()).map((r) => r.id)).toEqual([down.id]);
-    await client.runs.putStack(down.id, report({ services: [] }));
-
-    expect(await client.runs.stacks()).toEqual([]);
-  });
-
-  // Each run of an issue works in the one worktree of the issue. The runner reports the stack only to the
-  // newest run of the worktree (ADR 0010), so the report of an older run is old.
-  describe("a worktree with more than one run", () => {
-    // A second run in the watch of the run, in the same worktree.
-    async function nextRun(client: Client, run: { id: string; watchId: string; worktree: string | null }) {
-      await client.runs.update(run.id, { status: "done" });
-      await syncTodo(client);
-      const next = await client.runs.create({ watchId: run.watchId, kind: "implementation" });
-      return client.runs.update(next.id, { status: "running", worktree: run.worktree });
-    }
-
-    it("leaves out the stack when the newest run reports it down", async () => {
-      const { client } = await setup();
-      const older = await worktreeRun(client);
-      await client.runs.putStack(older.id, report());
-      const newer = await nextRun(client, older);
-      await client.runs.putStack(newer.id, report());
-      await endWatch(client, newer);
-      await client.runs.putStack(newer.id, report({ services: [] }));
-
-      expect(await client.runs.stacks()).toEqual([]);
-    });
-
-    it("lists the stack once, with the newest run", async () => {
-      const { client } = await setup();
-      const older = await worktreeRun(client);
-      await client.runs.putStack(older.id, report());
-      const newer = await nextRun(client, older);
-      await client.runs.putStack(newer.id, report());
-      await endWatch(client, newer);
-
-      expect((await client.runs.stacks()).map((r) => r.id)).toEqual([newer.id]);
-    });
-
-    // Two runs with the same createdAt: the run that the api stored last is the newest.
-    it("lists the stack once when two runs of the worktree have the same createdAt", async () => {
-      const { client } = await setup();
-      vi.useFakeTimers({ toFake: ["Date"] });
-      vi.setSystemTime(new Date("2026-10-26T10:00:00.000Z"));
-      try {
-        const older = await worktreeRun(client);
-        await client.runs.putStack(older.id, report());
-        const newer = await nextRun(client, older);
-        expect(newer.createdAt).toBe(older.createdAt);
-        await client.runs.putStack(newer.id, report());
-        await endWatch(client, newer);
-
-        expect((await client.runs.stacks()).map((r) => r.id)).toEqual([newer.id]);
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it("leaves out the stack when a watch in progress has the newest run", async () => {
-      const { client } = await setup();
-      const old = await worktreeRun(client);
-      await client.runs.putStack(old.id, report());
-      await endWatch(client, old);
-      await worktreeRun(client);
-
-      expect(await client.runs.stacks()).toEqual([]);
-    });
-
-    // For each report, the query looks for a later run of the worktree. Without an index on runs.worktree,
-    // Postgres scans all the runs for each report. With enable_seqscan off, the plan takes an index when the
-    // query can use one, also on an empty table.
-    it("finds the later runs of a worktree through the index on runs.worktree", async () => {
-      const { call, db } = await setup();
-      const query = vi.spyOn(db.$client, "query");
-      expect((await call("GET", "/runs/stacks")).status).toBe(200);
-      const [source, params] = query.mock.calls.map(([source, params]) => [source, params] as const).find(([source]) => source.includes('"later"'))!;
-      query.mockRestore();
-      expect(source).toBeDefined();
-
-      await db.$client.exec("SET enable_seqscan = off");
-      const plan = await db.$client.query<{ "QUERY PLAN": string }>(`EXPLAIN ${source}`, params);
-      const later = plan.rows.map((step) => step["QUERY PLAN"]).filter((step) => /\blater\b/.test(step));
-      expect(later).toEqual([expect.stringMatching(/Index (Only )?Scan using runs_worktree_idx on runs later/)]);
-    });
-  });
-
   // Postgres takes at most 65535 parameters in one statement.
   // The test inserts 65535 runs, and two routes each send a body of 65536 runs. In a full run on a
   // loaded host, this can take more than 60 s.
@@ -348,6 +209,7 @@ describe("run stacks", () => {
   it("has no route that takes a project name or acts on a stack", async () => {
     const { call, client } = await setup();
     const run = await worktreeRun(client);
+    expect((await call("GET", "/runs/stacks")).status).toBe(404);
     expect((await call("GET", "/runs/stacks/watchtower-wt-157")).status).toBe(404);
     expect((await call("POST", `/runs/${run.id}/stack`, report())).status).toBe(404);
     expect((await call("DELETE", `/runs/${run.id}/stack`)).status).toBe(404);

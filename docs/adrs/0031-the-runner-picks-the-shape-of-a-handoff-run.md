@@ -1,5 +1,7 @@
 # 0031. The runner picks the shape of a handoff run
 
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) adds a process profile for each project: the `profile` key, `full` or `light`, in the `watchtower.yaml` at the `/workspace` of the devcontainer of the runner. The profile is a setting of the project. This ADR picks the shape of each handoff run. The `light` profile is not the `light` review of this ADR. WT-430 picks the steps of `light`, and how the profile changes the pick of the shape.
+
 Status: accepted
 Date: 2026-11-10
 

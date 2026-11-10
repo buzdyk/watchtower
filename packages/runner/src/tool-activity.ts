@@ -4,7 +4,8 @@ import { ACTIVITY_NAME_MAX, ACTIVITY_SUMMARY_MAX, type ActivityAgent, type Clien
 import { retryPost } from "./post.ts";
 
 // The activity of a run: each tool call, each end of a turn, and the start and end of each subagent. The
-// hooks of the Agent SDK give it.
+// hooks of the Agent SDK give it. A turn that ends with no Stop or StopFailure hook (a hook that ends it, an abort,
+// or an error) gets its stop from the runner or the supervisor.
 
 // The input fields that the summary of a tool call shows. A tool that is not here gets no summary: the
 // input hash still tells two calls apart. The summary never holds the contents of a file. The summary of
@@ -308,7 +309,9 @@ export function toActivity(input: HookInput, mask: Mask, at: string): CreateActi
         at,
       };
     }
+    // A turn that an API error ends, for example a usage limit, fires StopFailure, not Stop.
     case "Stop":
+    case "StopFailure":
       return { kind: "stop", agent, at };
     case "SubagentStart":
     case "SubagentStop":
@@ -324,10 +327,16 @@ export function toActivity(input: HookInput, mask: Mask, at: string): CreateActi
 
 export type ActivityLog = {
   // The hooks that record the activity, by event. Each returns at once: the post does not hold the agent.
-  hooks: Record<"PostToolUse" | "PostToolUseFailure" | "Stop" | "SubagentStart" | "SubagentStop", HookCallbackMatcher[]>;
+  hooks: Record<
+    "PostToolUse" | "PostToolUseFailure" | "Stop" | "StopFailure" | "SubagentStart" | "SubagentStop",
+    HookCallbackMatcher[]
+  >;
   // Wraps a PreToolUse hook. When the hook denies a tool call, the record keeps the call with the status
   // denied. The SDK fires no PostToolUse hook for a denied call.
   gate: (hook: HookCallback) => HookCallback;
+  // Posts the stop of a turn that ends with no Stop or StopFailure hook (a hook that ends it, an abort, or an
+  // error). When the last activity of the run is already a stop of the agent, it posts nothing.
+  stop: () => void;
   // Resolves when each post that started has ended.
   flush: () => Promise<void>;
   // The number of posts that have not ended.
@@ -351,7 +360,11 @@ export function activityLog({
 }): ActivityLog {
   let queue: Promise<void> = Promise.resolve();
   let pending = 0;
+  // True when the last activity of the run is a stop of the agent. Each post sets it again, so that the activity
+  // of a subagent after a stop clears it.
+  let stopped = false;
   const post = (activity: CreateActivity) => {
+    stopped = !activity.agent && activity.kind === "stop";
     pending += 1;
     queue = queue.then(() =>
       retryPost((o) => client.runs.addActivity(runId, activity, o)).then(
@@ -394,16 +407,21 @@ export function activityLog({
       }
       return output;
     };
+  const stop = () => {
+    if (!stopped) post({ kind: "stop", agent: null, at: now().toISOString() });
+  };
   const matchers = [{ hooks: [record] }];
   return {
     hooks: {
       PostToolUse: matchers,
       PostToolUseFailure: matchers,
       Stop: matchers,
+      StopFailure: matchers,
       SubagentStart: matchers,
       SubagentStop: matchers,
     },
     gate,
+    stop,
     flush: () => queue,
     pending: () => pending,
   };

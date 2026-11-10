@@ -1,5 +1,7 @@
 # 0026. The runner process publishes each done release to GitHub and Linear
 
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner. Releases exist only for `WT`, so only the runner of the `WT` team runs the publish check.
+
 Status: accepted
 Date: 2026-11-07
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import {
   DONE_LIMIT,
@@ -10,6 +10,7 @@ import {
   type OpsAction,
   type Run,
   type RunKind,
+  type Stacks,
 } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { CheckoutLine } from "../components/CheckoutLine.tsx";
@@ -20,10 +21,10 @@ import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { RunStatusIcon } from "../components/RunStatusIcon.tsx";
 import { formatDate, formatDuration } from "../time.ts";
 import { Time } from "../components/Time.tsx";
-import { type Live, useLive, useNow } from "../useLive.ts";
+import { useLive, useNow } from "../useLive.ts";
 import { topicsOf } from "../topics.ts";
-import { OPS_ACTIONS } from "./OpsPage.tsx";
-import { HeldBy, RunHeartbeat, stackIsOld, WaitsForCheck } from "./RunCard.tsx";
+import { doneStillUp, OPS_ACTIONS, stacksAreOld } from "./OpsPage.tsx";
+import { HeldBy, RunHeartbeat, WaitsForCheck } from "./RunCard.tsx";
 import { STAGES, type Stage, stageOf } from "../stages.ts";
 
 // The watches of one section that are not done, newest first. The API picks the rows and their order.
@@ -197,7 +198,7 @@ export function DonePage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState<string>();
   const state = useLive((): Promise<DoneRow[]> => client.done.list({ limit }), topicsOf("done"));
-  const stacks = useLive(() => client.runs.stacks(), topicsOf("stacks"));
+  const stacks = useLive(() => client.stacks.get(), topicsOf("stacks"));
   const showMore = async () => {
     const next = Math.min(limit + DONE_LIMIT, DONE_MAX);
     setLoadingMore(true);
@@ -214,7 +215,7 @@ export function DonePage() {
     }
   };
   return (
-    <PageBody title="Done" state={state} empty="Nothing is done yet." intro={<StacksStillUp state={stacks} />}>
+    <PageBody title="Done" state={state} empty="Nothing is done yet." intro={<StacksStillUp snapshot={stacks.data} error={stacks.error} />}>
       {(rows) => (
         <>
           <ul className="stack">
@@ -254,69 +255,26 @@ export function DonePage() {
   );
 }
 
-// The stacks of done watches that are still up, for example in a target repo with no down target, so the sweep
-// of ADR 0022 did not stop them. The list only reads: the user stops a stack in a terminal. The list is not a
-// live region: a screen reader does not announce a change of a stack.
-function StacksStillUp({ state }: { state: Live<Run[]> }) {
-  const { data, error } = state;
-  if (error && !data) {
-    return (
-      <p className="state state-error" role="alert">
-        Could not load the stacks still up: {error.message}
-      </p>
-    );
-  }
-  if (!data) return null;
-  if (data.length === 0) {
-    return error ? (
-      <p className="state state-error" role="alert">
-        Could not refresh the stacks still up: {error.message}
-      </p>
-    ) : null;
-  }
-  return (
-    <section className="stacks-up" aria-labelledby="stacks-up-title">
-      <h2 id="stacks-up-title" className="section-title">
-        Stacks still up
-      </h2>
-      {error && (
-        <p className="state state-error" role="alert">
-          Could not refresh the stacks still up. Showing the last data.
-        </p>
-      )}
-      <ul className="stack">
-        {data.map((run) => (
-          <li key={run.id}>
-            <StackUpCard run={run} />
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
+// The count of the stacks of done watches that are still up, for example in a target repo with no down target, so
+// the sweep of ADR 0022 did not stop them. It links to the Stacks tab of the Ops page, which lists them. No line when
+// the count is 0, or when the snapshot is old or missing: then the state of the stacks is unknown (ADR 0032).
+// When the load fails with no data, or a fresh snapshot has an error, the count is unknown and is not 0: a line says
+// so and links to the Stacks tab. When a refresh fails, the last data stays, as on the other pages: the line shows
+// the count of that data while it is fresh.
+function StacksStillUp({ snapshot, error }: { snapshot?: Stacks; error?: Error }) {
+  const now = useNow();
+  if (!snapshot) return error ? <StacksLine>Could not read the stacks</StacksLine> : null;
+  if (!snapshot.reportedAt || stacksAreOld(snapshot.reportedAt, now)) return null;
+  if (snapshot.error !== null) return <StacksLine>Could not read the stacks</StacksLine>;
+  const count = snapshot.stacks.filter(doneStillUp).length;
+  if (count === 0) return null;
+  return <StacksLine>{plural(count, "stack", "stacks")} of done watches still up</StacksLine>;
 }
 
-function StackUpCard({ run }: { run: Run }) {
-  const now = useNow();
-  const stack = run.stack;
-  if (!stack) return null;
-  const at = stack.reportedAt;
-  const running = (stack.services ?? []).filter((s) => s.state === "running").map((s) => s.name);
+function StacksLine({ children }: { children: ReactNode }) {
   return (
-    <p className="row card-meta stack-up">
-      <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>{run.issue ?? "No issue"}</Link>
-      <span>{run.kind ?? "from status"}</span>
-      {stackIsOld(stack, now) ? (
-        <span>
-          Stack unknown, last report <Time at={at} />
-        </span>
-      ) : (
-        <>
-          <span>Running: {running.join(", ")}</span>
-          <span>
-            Reported <Time at={at} />
-          </span>
-        </>
-      )}
+    <p className="stacks-up">
+      <Link to="/ops?tab=stacks">{children}</Link>
     </p>
   );
 }

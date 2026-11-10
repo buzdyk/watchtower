@@ -104,8 +104,9 @@ export type RunnerDeps = {
   stacks?: StackSweepPort;
   // The least time between two sweeps of the stacks. The first tick sweeps.
   stackSweepMs?: number;
-  // Reports the stack of each worktree to the newest run of that worktree (WT-158). Without it, the runner reports
-  // no stack. The report only reads Docker.
+  // Reports the stack of each worktree to the newest run of that worktree (WT-158), and sends a snapshot of all the
+  // worktree stacks of the host to PUT /stacks (ADR 0032). Without it, the runner reports no stack and sends no
+  // snapshot. The report only reads Docker.
   stacksReport?: StackReportPort;
   // The least time between two passes of the report of the stacks. The first tick reports.
   stackReportMs?: number;

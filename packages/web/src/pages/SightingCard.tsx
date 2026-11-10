@@ -9,6 +9,7 @@ import {
 } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { BlockedBadge } from "../components/Blockers.tsx";
+import { IssueIconLink } from "../components/IconLinks.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { Time } from "../components/Time.tsx";
@@ -45,15 +46,16 @@ const isLong = (text: string) => text.length > LONG_CHARS || text.split("\n").le
 // Each spec starts with its What section, so the row drops that first heading: the text under it is the summary.
 export const withoutWhat = (text: string) => text.replace(/^\s*(?:#{1,6}\s*)?What\s*:?\s*\n+/i, "");
 
-// For example "dev 0.94". The probability rounds down to two decimals. A scoping answer never shows the cutoff.
-export const hintText = ({ answer, pDev }: SightingHint) => {
-  const shown = floorPercent(pDev) / 100;
-  return `${answer} ${(answer === "scoping" ? Math.min(shown, DEV_CUTOFF - 0.01) : shown).toFixed(2)}`;
+// The percent that the Jev hint gives an action, as the buttons of an extraction show it: P(dev) for Dev, and
+// 1 - P(dev) for Scope. It rounds down to a whole percent. Dev never shows the cutoff when the answer is scoping.
+export const percentText = ({ answer, pDev }: SightingHint, action: "scope" | "dev") => {
+  const shown = floorPercent(action === "dev" ? pDev : 1 - pDev);
+  return `${action === "dev" && answer !== "dev" ? Math.min(shown, Math.round(DEV_CUTOFF * 100) - 1) : shown}%`;
 };
 
 // A new issue that waits for a decision. Scope starts a watch on the issue with a scoping run, and dev with a
-// dev run. Dev shows only for an issue in SIGHTING_DEV_STATUSES. The message is optional: it is the first user message of
-// the run, or the reason for a dismiss. The action that the Jev hint names is the primary one.
+// dev run. Dev is off for an issue that is not in SIGHTING_DEV_STATUSES. The message is optional: it is the first
+// user message of the run, or the reason for a dismiss. The action that the Jev hint names is the primary one.
 export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft }: Props) {
   const client = useClient();
   const id = useId();
@@ -75,7 +77,6 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
   const closed = unsent !== null || left;
   const devable = SIGHTING_DEV_STATUSES.includes(sighting.issueStatus ?? "");
   const primary: SightingAction = devable && sighting.hint?.answer === "dev" ? "dev" : "scope";
-  const actions = ACTIONS.filter(({ action }) => action !== "dev" || devable);
   const description = withoutWhat(sighting.issueDescription?.trim() ?? "").trim();
   const long = isLong(description);
 
@@ -85,7 +86,10 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
     setPending(action);
     setError(null);
     try {
-      await client.sightings.decide(sighting.id, { action, message: hasMessage ? message : null });
+      await client.sightings.decide(sighting.id, {
+        action,
+        message: hasMessage ? message : null,
+      });
       onDecided(sighting, ref.current);
     } catch (err) {
       // 409: a decision in another tab came first. 404: the issue does not wait for work anymore.
@@ -112,18 +116,14 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
 
   return (
     <article ref={ref} className="row event sighting" aria-label={`${sighting.issue} New issue`} tabIndex={-1}>
+      {/* The title names the issue, so the key is an icon link at the end of the line. With no title, the key stays
+          as text. */}
       <p className="card-meta">
-        <IssueLink issue={sighting.issue} />
+        {!sighting.issueTitle && <IssueLink issue={sighting.issue} />}
         {sighting.issueStatus && <span>{sighting.issueStatus}</span>}
         <Time at={sighting.createdAt} />
-        {sighting.hint && (
-          <span className="badge sighting-hint">
-            <span className="visually-hidden">Jev hint: </span>
-            {hintText(sighting.hint)}
-            <span className="visually-hidden"> (dev only when P(dev) is {DEV_CUTOFF} or more)</span>
-          </span>
-        )}
         <BlockedBadge issue={sighting.issue} blockers={sighting.issueBlockers} />
+        {sighting.issueTitle && <IssueIconLink issue={sighting.issue} size={14} />}
       </p>
       {/* With no record of the issue in the store, the row shows only the key. */}
       {sighting.issueTitle && <h2 className="card-title">{sighting.issueTitle}</h2>}
@@ -185,14 +185,27 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
               Close
             </button>
           ) : (
-            actions.map(({ action, label, busy }) => (
+            // Dev on an issue that is not in SIGHTING_DEV_STATUSES stays in the row, off, with the reason.
+            ACTIONS.map(({ action, label, busy }) => (
               <button
                 key={action}
                 type="button"
                 className={action === primary ? "primary" : "secondary"}
+                disabled={action === "dev" && !devable}
+                title={
+                  action === "dev" && !devable
+                    ? `${sighting.issue} is in ${sighting.issueStatus ?? "no known status"}: it needs a spec first`
+                    : undefined
+                }
                 onClick={() => decide(action)}
               >
                 {pending === action ? busy : label}
+                {sighting.hint && action !== "dismiss" && pending !== action && (
+                  <span className="hint-percent">
+                    <span className="visually-hidden">, Jev hint </span>
+                    {percentText(sighting.hint, action)}
+                  </span>
+                )}
               </button>
             ))
           )}

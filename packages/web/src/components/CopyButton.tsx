@@ -27,21 +27,16 @@ async function writeText(text: string): Promise<void> {
   }
 }
 
-// quiet: the button shows only on hover and on focus of its row (a .card-meta, a .copy-row or a .title-line), so the row
-// stays quiet.
-// It stays a tab stop: the focus of the button is a focus in the row, so it shows.
-// After a click, the status shows below the button for SHOWN_MS: Copied, or Could not copy with an X icon. While the
-// status shows, a quiet button shows too.
+// The button always shows. After a click, the status shows below the button for SHOWN_MS: Copied, or Could not copy
+// with an X icon.
 // size: the size of the icon in px. 14 next to --text-xs (a .card-meta), 16 in the other rows.
 export function CopyButton({
   text,
   label = "Copy message",
-  quiet = false,
   size = 16,
 }: {
   text: string;
   label?: string;
-  quiet?: boolean;
   size?: 14 | 16;
 }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
@@ -60,7 +55,7 @@ export function CopyButton({
   };
 
   const Icon = state === "copied" ? Check : state === "failed" ? X : Copy;
-  const classes = ["copy-button", quiet && "copy-quiet", state !== "idle" && `copy-${state}`].filter(Boolean).join(" ");
+  const classes = ["copy-button", state !== "idle" && `copy-${state}`].filter(Boolean).join(" ");
   // The status is not in the button: the children of a button are presentational, so a screen reader can skip them.
   // The status shows over the content below the button, so it does not move the row. An empty status is visually
   // hidden.
@@ -82,7 +77,7 @@ export function CopyValue({ value, short = value, label, size }: { value: string
   return (
     <span className="copy-value">
       <code title={value}>{short}</code>
-      <CopyButton text={value} label={label} quiet size={size} />
+      <CopyButton text={value} label={label} size={size} />
     </span>
   );
 }

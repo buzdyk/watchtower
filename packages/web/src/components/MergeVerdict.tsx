@@ -37,7 +37,7 @@ export function MergeVerdict({ watch, running }: { watch: Pick<Watch, "prUrl" | 
           </span>
           , set <Time at={verdict.at} />
         </span>
-        <CopyButton text={verdict.headSha} label="Copy SHA" quiet size={14} />
+        <CopyButton text={verdict.headSha} label="Copy SHA" size={14} />
       </p>
       <p className="card-meta">{running ? RUNNING : MEANING[verdict.decision]}</p>
       {verdict.reasons.length > 0 && (

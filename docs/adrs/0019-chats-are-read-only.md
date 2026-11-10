@@ -1,5 +1,7 @@
 # 0019. Chats are read-only, and more than one chat can be open
 
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner, with one primary checkout. "The runner" is the runner of the team of the watch.
+
 Status: accepted
 Date: 2026-10-29
 

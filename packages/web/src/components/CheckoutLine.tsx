@@ -39,7 +39,7 @@ export function CheckoutLine() {
   // An unknown commit is words, not a commit, so it is not code.
   const commit = report.commit ? <code>{report.commit.slice(0, 7)}</code> : "an unknown commit";
   // The copy button is outside the status, so a copy does not change the text of the status.
-  const copy = report.commit && <CopyButton text={report.commit} label="Copy SHA" quiet />;
+  const copy = report.commit && <CopyButton text={report.commit} label="Copy SHA" />;
   const origin = <code>origin/{report.base}</code>;
   if (report.status !== "skipped") {
     return (
