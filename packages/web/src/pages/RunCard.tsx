@@ -129,8 +129,7 @@ function ShapeAxis({
   // The threshold of the axis (ADR 0031, rule 3): Jev is sure of the cheap value at it or more.
   sureAt: number;
 }) {
-  // A value just under sureAt can round to it, so a value under sureAt on a jev-unsure axis never shows sureAt or
-  // more. A value at sureAt or more shows its own percent, on each axis.
+  // floorPercent can round a value just under sureAt up to it: a jev-unsure axis under sureAt shows at most sureAt - 1.
   const shown = p === null ? null : floorPercent(p);
   const percent =
     shown !== null && reason === "jev-unsure" && p !== null && p < sureAt

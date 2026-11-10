@@ -7,12 +7,10 @@ import type { ExecFn } from "./worktree.ts";
 
 const execFileAsync: ExecFn = promisify(execFile);
 
-// The branch of a worktree against at (for example origin/main). files go to Jev: the changes since the fork point
-// of HEAD from at (the old head of an amended base), or since the merge base when the reflog has no fork point.
-// paths go to rule 4: the paths changed since the merge base, so a commit that a force-push dropped from the base
-// still counts. files also get each change since the merge base on a path that at did not change since then. Both
-// keep only the paths that differ between at and HEAD. A rename is a delete and an add, and -z keeps a non-ASCII
-// path as it is, so a hold path matches it.
+// The branch of a worktree against at (for example origin/main), as the paths that differ between at and HEAD.
+// files go to Jev: the changes since the fork point of HEAD from at, or since the merge base when the reflog has
+// none, plus the changes since the merge base on the paths that at did not change. paths go to rule 4: the changes
+// since the merge base. --no-renames gives a rename as a delete and an add, and -z keeps a non-ASCII path as it is.
 export type BranchRead = { files: BranchFile[]; paths: string[] };
 export async function branchLineCounts(worktree: string, at: string, exec: ExecFn = execFileAsync): Promise<BranchRead> {
   const git = async (args: string[]) => (await exec("git", args, { cwd: worktree, env: process.env, timeout: 10_000 })).stdout;
