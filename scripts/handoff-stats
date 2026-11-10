@@ -12,13 +12,17 @@
 //              at most: some turns end with no stop activity.
 //   subagents/h  the subagent-start activities for each handoff with activity.
 //   tools/h    the tool activities for each handoff with activity, of the main agent and of the subagents.
-//   answers    the misses: the answer runs on the watch (the same PR) after the handoff and before the next
-//              handoff of the watch.
+//   answers    the misses: the answer runs on the same PR after the handoff and before the next handoff of the
+//              watch.
 //   merged     the handoff runs that can have extraction misses: on a watch with a merged PR, the last handoff of
-//              the watch before the merge.
+//              the watch before the merge, on that PR.
 //   extractions  the misses: the extractions tied to the PR after its merge. These are the extractions of the
 //              watch, and the extractions of the failed release checks of the watch, which are on the check watch.
 //              They count on the merged handoff of the watch.
+//
+// A watch can get a new PR. The api gives only the time that the watch got its last PR (prOpenedAt). A handoff and an
+// answer run are on the same PR when both are before that time or both are at or after it. Thus the script cannot
+// tell the earlier PRs of a watch apart.
 //
 // The api lists at most 1000 activities of a run, and an activity for 30 days (WATCHTOWER_ACTIVITY_RETENTION_DAYS).
 // A run at the limit gets a note under the table. A run with no activity, for example a run older than the retention,
@@ -142,16 +146,20 @@ for (const [watchId, ofWatch] of byWatch) {
   const allHandoffs = watchRuns.filter((r) => r.kind === "handoff" && r.claimedAt !== null);
   const handoffBefore = (at) => allHandoffs.filter((h) => time(h.createdAt) < at).at(-1);
   const counted = new Set(ofWatch.map((r) => r.id));
+  // The time that the watch got its last PR. A run before it is on an earlier PR.
+  const prOpenedAt = watch.prOpenedAt ? time(watch.prOpenedAt) : -Infinity;
+  const onLastPr = (run) => time(run.createdAt) >= prOpenedAt;
 
   for (const answer of watchRuns.filter((r) => r.kind === "answer")) {
     const handoff = handoffBefore(time(answer.createdAt));
-    if (handoff && counted.has(handoff.id)) rows.get(shapeOf(handoff)).answers++;
+    if (handoff && counted.has(handoff.id) && onLastPr(handoff) === onLastPr(answer)) rows.get(shapeOf(handoff)).answers++;
   }
 
+  // prMergedAt is the merge of the last PR.
   if (watch.prMergedAt) {
     const mergedAt = time(watch.prMergedAt);
     const handoff = handoffBefore(mergedAt);
-    if (handoff && counted.has(handoff.id)) {
+    if (handoff && counted.has(handoff.id) && onLastPr(handoff)) {
       rows.get(shapeOf(handoff)).merged++;
       const extractions = new Map();
       for (const e of await get(`/watches/${encodeURIComponent(watchId)}/extractions`)) extractions.set(e.id, e);

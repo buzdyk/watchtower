@@ -37,8 +37,8 @@ const act = (kind, time, agent = null) => ({ kind, at: time, agent });
 //     and a queued handoff. The PR is not merged.
 // w3: a handoff with 1000 activities, the limit of the list.
 // w4: a handoff with no activity, as a run older than the retention of the activity.
-// w5: a handoff with a tool and a stop at the same time, then a wait.
-// w6: a handoff with a gap of 10 h and no stop before it.
+// w5: a handoff with a tool and a stop at the same time, then a wait. Then a new PR, and an answer run on it.
+// w6: a handoff with a gap of 10 h and no stop before it. Then a new PR that merged, and an extraction after the merge.
 // w7: a running handoff, before the pick of its shape.
 const { handoffShape: _, ...noField } = run("h3", "w2", "handoff", at(5, 10));
 const runs = [
@@ -57,15 +57,16 @@ const runs = [
   run("h7", "w5", "handoff", at(5, 10), { handoffShape: shape("shots", "light") }),
   run("h10", "w7", "handoff", at(5, 10), { status: "running" }),
   run("h9", "w6", "handoff", at(5, 10), { handoffShape: shape("output", "full") }),
+  run("a4", "w5", "answer", at(5, 18)),
 ];
 const watches = {
-  w1: { id: "w1", prMergedAt: at(5, 0) },
-  w2: { id: "w2", prMergedAt: null },
-  w3: { id: "w3", prMergedAt: null },
-  w4: { id: "w4", prMergedAt: null },
-  w5: { id: "w5", prMergedAt: null },
-  w6: { id: "w6", prMergedAt: null },
-  w7: { id: "w7", prMergedAt: null },
+  w1: { id: "w1", prOpenedAt: at(2, 0), prMergedAt: at(5, 0) },
+  w2: { id: "w2", prOpenedAt: null, prMergedAt: null },
+  w3: { id: "w3", prOpenedAt: null, prMergedAt: null },
+  w4: { id: "w4", prOpenedAt: null, prMergedAt: null },
+  w5: { id: "w5", prOpenedAt: at(5, 16), prMergedAt: null },
+  w6: { id: "w6", prOpenedAt: at(5, 21), prMergedAt: at(6, 0) },
+  w7: { id: "w7", prOpenedAt: null, prMergedAt: null },
 };
 // The activities of each run in the order that the api stored them, the seq order. The api does not send the seq.
 const activity = {
@@ -114,6 +115,8 @@ const extractions = {
     { id: "e1", createdAt: at(4, 20) },
     { id: "e2", createdAt: at(6, 10) },
   ],
+  // After the merge of the new PR of w6: not a miss of h9, which is on the PR before it.
+  w6: [{ id: "e4", createdAt: at(6, 10) }],
 };
 // The failed release checks of w1: e3 is on the check watch, e2 is the same extraction as above.
 const checks = { w1: [{ extractionId: "e3" }, { extractionId: "e2" }, { extractionId: null }] };
@@ -186,6 +189,10 @@ check "shots/light: a stop at the time of the tool before it ends the turn, so t
   '[ "$(row shots/light)" = "shots/light 1 1.00 0.0 3.0 0 0 0" ]'
 check "output/full: a gap of 10 h with no stop before it counts as 30 min" \
   '[ "$(row output/full)" = "output/full 1 1.17 0.0 3.0 0 0 0" ]'
+check "an answer run on a new PR of the watch is not a miss of the handoff on the PR before it" \
+  '[ "$(row shots/light | cut -d" " -f6)" = 0 ]'
+check "the merge of a new PR of the watch gives no merged and no extraction to the handoff on the PR before it" \
+  '[ "$(row output/full | cut -d" " -f7-8)" = "0 0" ]'
 check "a handoff that has not ended gets a note" '[[ $out == *"1 handoff run(s) in the window have not ended: not counted."* ]]'
 check "the row with no shape comes first" '[ "$(echo "$out" | sed -n 4p | cut -d" " -f1)" = none ]'
 check "the shape rows come after it in name order" \
