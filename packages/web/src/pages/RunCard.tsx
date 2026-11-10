@@ -97,8 +97,7 @@ const SHAPE_REASONS: Record<ShapeReason, string> = {
   user: "Full handoff on the watch",
 };
 
-// The shape of a handoff run: proof and review, each with its reason and, when Jev answered, its probability. Nothing
-// for a run with no shape. When Jev answered, the line also names the Jev model.
+// The shape of a handoff run (ADR 0031). Nothing for a run with no shape.
 export function HandoffShapeLine({ run }: { run: Run }) {
   const shape = run.handoffShape;
   if (!shape) return null;

@@ -45,8 +45,7 @@ const isLong = (text: string) => text.length > LONG_CHARS || text.split("\n").le
 // Each spec starts with its What section, so the row drops that first heading: the text under it is the summary.
 export const withoutWhat = (text: string) => text.replace(/^\s*(?:#{1,6}\s*)?What\s*:?\s*\n+/i, "");
 
-// For example "dev 0.94". The probability rounds down to two decimals, with floorPercent. A scoping answer never
-// shows the cutoff.
+// For example "dev 0.94". The probability rounds down to two decimals. A scoping answer never shows the cutoff.
 export const hintText = ({ answer, pDev }: SightingHint) => {
   const shown = floorPercent(pDev) / 100;
   return `${answer} ${(answer === "scoping" ? Math.min(shown, DEV_CUTOFF - 0.01) : shown).toFixed(2)}`;

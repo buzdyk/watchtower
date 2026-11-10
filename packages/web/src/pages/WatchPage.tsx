@@ -917,9 +917,8 @@ function IssueRuns({
   );
 }
 
-// The fullHandoff flag of the watch (ADR 0031): each next handoff run gets shots and full, and the runner does not
-// call Jev. A change does not touch a handoff run that has its shape. The box shows the value that the API gives
-// back, and the error of the API when it refuses. IssueRuns keeps the sending state.
+// The fullHandoff flag of the watch (ADR 0031): each next handoff run gets shots and full, with no Jev call. A change
+// does not touch a run that has its shape.
 function FullHandoff({
   watch,
   sending,

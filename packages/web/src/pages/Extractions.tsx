@@ -397,8 +397,7 @@ const FILE_ACTIONS: { action: FileAction; label: string }[] = [
   { action: "file", label: "File" },
 ];
 
-// For example "94%", as the sighting hint shows its probability: floorPercent rounds it down to a whole percent.
-// An action that is not the answer never shows the cutoff.
+// For example "94%", rounded down to a whole percent. An action that is not the answer never shows the cutoff.
 export const percentText = (hint: ExtractionHint, action: ExtractionAction) => {
   const shown = floorPercent(hint.probabilities[action]);
   return `${action === hint.answer ? shown : Math.min(shown, Math.round(DEV_CUTOFF * 100) - 1)}%`;
