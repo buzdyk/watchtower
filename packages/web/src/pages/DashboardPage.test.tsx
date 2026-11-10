@@ -512,6 +512,12 @@ describe("the claim of the runner", () => {
 describe("the scene of the live work", () => {
   const scene = (v: View) => v.getByRole("group", { name: "Scene" });
   const figure = (v: View, name: string | RegExp) => within(scene(v)).findByRole("link", { name });
+  // A place in the scene: the horizon ("Open sightings"), a zone of the field ("Scoping", "Dev", "Handoff"), or the
+  // tower door ("Open asks").
+  const place = (v: View, name: string) => within(scene(v)).getByRole("group", { name });
+  const inPlace = (v: View, name: string, link: string) => within(place(v, name)).getByRole("link", { name: link });
+  // The y of the place of a figure in the scene.
+  const yOf = (link: HTMLElement) => Number(link.parentElement!.getAttribute("transform")!.match(/-?[\d.]+/g)![1]);
   // A click on a figure moves to its page: the Dashboard is gone, and the page has its title.
   const clickTo = async (user: ReturnType<typeof setupUser>, v: View, link: HTMLElement, title: string | RegExp) => {
     await user.click(link);
@@ -549,8 +555,8 @@ describe("the scene of the live work", () => {
   it("shows an open sighting as a mark on the horizon, with a link to Routing", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(fakeClient({ sightings: async () => [sighting()] }));
-    const mark = await figure(v, "WT-30 · open sighting");
-    expect(mark.closest(".scene-marks")).not.toBeNull();
+    await figure(v, "WT-30 · open sighting");
+    const mark = inPlace(v, "Open sightings", "WT-30 · open sighting");
     expect(mark).toHaveAttribute("href", "/inbox/routing");
     await clickTo(user, v, mark, "Routing");
   });
@@ -559,8 +565,8 @@ describe("the scene of the live work", () => {
     const user = setupUser(signal);
     const client = fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "scoping", status: "running" }) })] });
     const v = view(client);
-    const party = await figure(v, "WT-12 · scoping run · running");
-    expect(party.closest(".scene-zone-scoping")).not.toBeNull();
+    await figure(v, "WT-12 · scoping run · running");
+    const party = inPlace(v, "Scoping", "WT-12 · scoping run · running");
     expect(party.querySelector(".scene-picture-scouts")).not.toBeNull();
     expect(party).toHaveTextContent("WT-12");
     expect(party).toHaveAttribute("href", "/watches/w1");
@@ -569,8 +575,8 @@ describe("the scene of the live work", () => {
 
   it("shows a watch in dev as a work party in the middle zone", async () => {
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "implementation", status: "waiting" }) })] }));
-    const party = await figure(v, "WT-12 · implementation run · waiting");
-    expect(party.closest(".scene-zone-dev")).not.toBeNull();
+    await figure(v, "WT-12 · implementation run · waiting");
+    const party = inPlace(v, "Dev", "WT-12 · implementation run · waiting");
     expect(party.querySelector(".scene-picture-work")).not.toBeNull();
     expect(party).toHaveAttribute("href", "/watches/w1");
   });
@@ -584,24 +590,46 @@ describe("the scene of the live work", () => {
         ],
       }),
     );
-    expect((await figure(v, "WT-1 · implementation run · queued")).closest(".scene-zone-dev")).not.toBeNull();
-    expect((await figure(v, "WT-2 · scoping run · queued")).closest(".scene-zone-scoping")).not.toBeNull();
+    await figure(v, "WT-1 · implementation run · queued");
+    expect(inPlace(v, "Dev", "WT-1 · implementation run · queued")).toBeInTheDocument();
+    expect(inPlace(v, "Scoping", "WT-2 · scoping run · queued")).toBeInTheDocument();
   });
 
   it.each(["handoff", "answer"] as const)("shows a watch whose newest run is %s as a party with a report at the gate", async (kind) => {
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind, status: "running" }) })] }));
-    const party = await figure(v, `WT-12 · ${kind} run · running`);
-    expect(party.closest(".scene-zone-handoff")).not.toBeNull();
+    await figure(v, `WT-12 · ${kind} run · running`);
+    const party = inPlace(v, "Handoff", `WT-12 · ${kind} run · running`);
     expect(party.querySelector(".scene-picture-report")).not.toBeNull();
     expect(party).toHaveAttribute("href", "/watches/w1");
   });
 
   it("shows a watch whose newest run is merge as a party with a supply cart at the gate", async () => {
     const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "merge", status: "queued" }) })] }));
-    const party = await figure(v, "WT-12 · merge run · queued");
-    expect(party.closest(".scene-zone-handoff")).not.toBeNull();
+    await figure(v, "WT-12 · merge run · queued");
+    const party = inPlace(v, "Handoff", "WT-12 · merge run · queued");
     expect(party.querySelector(".scene-picture-cart")).not.toBeNull();
     expect(party).toHaveAttribute("href", "/watches/w1");
+  });
+
+  it("places the zones from far to near: Scoping, Dev, then the gate", async () => {
+    const v = view(
+      fakeClient({
+        sightings: async () => [sighting()],
+        inProgress: async () => [
+          inProgressWatch({ id: "w1", issue: "WT-1", latestRun: run({ kind: "scoping" }) }),
+          inProgressWatch({ id: "w2", issue: "WT-2", latestRun: run({ kind: "implementation" }) }),
+          inProgressWatch({ id: "w3", issue: "WT-3", latestRun: run({ kind: "handoff" }) }),
+        ],
+      }),
+    );
+    await figure(v, "WT-3 · handoff run · queued");
+    const horizon = yOf(await figure(v, "WT-30 · open sighting"));
+    const scoping = yOf(inPlace(v, "Scoping", "WT-1 · scoping run · queued"));
+    const dev = yOf(inPlace(v, "Dev", "WT-2 · implementation run · queued"));
+    const gate = yOf(inPlace(v, "Handoff", "WT-3 · handoff run · queued"));
+    expect(horizon).toBeLessThan(scoping);
+    expect(scoping).toBeLessThan(dev);
+    expect(dev).toBeLessThan(gate);
   });
 
   it("shows open questions as a flare on the party, with a link to Questions", async ({ signal }) => {
@@ -654,13 +682,13 @@ describe("the scene of the live work", () => {
       }),
     );
     expect(await figure(v, "WT-12 · scoping run · queued · 2 open asks")).toBeInTheDocument();
-    const seals = [await figure(v, "WT-12 · open ask · Merge PR #12"), await figure(v, "WT-12 · open ask · Set the token")];
+    await figure(v, "WT-12 · open ask · Set the token");
+    const seals = [inPlace(v, "Open asks", "WT-12 · open ask · Merge PR #12"), inPlace(v, "Open asks", "WT-12 · open ask · Set the token")];
     for (const seal of seals) {
-      expect(seal.closest(".scene-seals")).not.toBeNull();
       expect(seal).toHaveAttribute("href", "/inbox/asks");
     }
     // The ask of a watch that is not in the scene has no seal.
-    expect(within(scene(v)).getAllByRole("link", { name: /open ask ·/ })).toHaveLength(2);
+    expect(within(place(v, "Open asks")).getAllByRole("link")).toHaveLength(2);
     await clickTo(user, v, seals[0]!, "Asks");
   });
 

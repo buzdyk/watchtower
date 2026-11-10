@@ -92,7 +92,7 @@ export function LiveScene() {
         <rect className="scene-field" x={0} y={HORIZON} width={WIDTH} height={HEIGHT - HORIZON} />
         <line className="scene-horizon" x1={0} y1={HORIZON} x2={WIDTH} y2={HORIZON} />
         <Tower />
-        <g className="scene-marks">
+        <g className="scene-marks" role="group" aria-label="Open sightings">
           {marks.shown.map((s, i) => (
             <g key={s.id} transform={`translate(${MARK_XS[i]} ${HORIZON})`}>
               <Figure to="/inbox/routing" name={`${s.issue} · open sighting`} ring={{ x: -5, y: -20, w: 18, h: 22 }}>
@@ -117,7 +117,7 @@ export function LiveScene() {
             zone.xs.length,
           );
           return (
-            <g key={stage} className={`scene-zone scene-zone-${stage}`}>
+            <g key={stage} className={`scene-zone scene-zone-${stage}`} role="group" aria-label={STAGES[stage].title}>
               {shown.map((w, i) => (
                 <Party key={w.id} watch={w} stage={stage} asks={asksOf(w.id)} x={zone.xs[i]!} y={zone.y} />
               ))}
@@ -133,7 +133,7 @@ export function LiveScene() {
             </g>
           );
         })}
-        <g className="scene-seals">
+        <g className="scene-seals" role="group" aria-label="Open asks">
           {seals.shown.map((a, i) => (
             <g key={a.id} transform={`translate(${SEALS[i]!.x} ${SEALS[i]!.y})`}>
               <Figure to="/inbox/asks" name={askName(a, issueOf.get(a.watchId)!)} ring={{ x: -5, y: -5, w: 10, h: 10 }}>
