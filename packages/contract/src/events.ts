@@ -30,6 +30,7 @@ export const CHANGE_TOPICS = [
   "searches",
   "sighting_hints",
   "sightings",
+  "stacks_report",
   "suggestions",
   "supervisor_report",
   "wakeups",
