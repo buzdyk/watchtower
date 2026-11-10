@@ -1160,6 +1160,13 @@ describe("done list", () => {
     const doneUp = (project: string) =>
       stackRow({ project, run: stackRun({ watchDone: true, status: "done" }) });
     const link = (v: View) => v.queryByRole("link", { name: /still up$/ });
+    // Waits until the load of the stacks settles, so that a check that the line is absent does not pass before the load.
+    const stacksLoaded = async (client: ReturnType<typeof fakeClient>) => {
+      await waitFor(() => expect(client.stacks.get).toHaveBeenCalled());
+      await act(async () => {
+        await client.stacks.get.mock.results[0]!.value;
+      });
+    };
 
     it("links to the Stacks tab with the count of the stacks of done watches that have a running service", async () => {
       const client = fakeClient({
@@ -1200,7 +1207,7 @@ describe("done list", () => {
       });
       const v = view(client, "/watches/done");
       await v.findByRole("article", { name: "WT-50" });
-      await waitFor(() => expect(client.stacks.get).toHaveBeenCalled());
+      await stacksLoaded(client);
       expect(link(v)).not.toBeInTheDocument();
     });
 
@@ -1212,7 +1219,7 @@ describe("done list", () => {
       });
       const v = view(client, "/watches/done");
       await v.findByRole("article", { name: "WT-50" });
-      await waitFor(() => expect(client.stacks.get).toHaveBeenCalled());
+      await stacksLoaded(client);
       expect(link(v)).not.toBeInTheDocument();
     });
 
@@ -1229,7 +1236,7 @@ describe("done list", () => {
       const client = fakeClient({ done: async () => [issueRow({ key: "WT-50" })] });
       const v = view(client, "/watches/done");
       await v.findByRole("article", { name: "WT-50" });
-      await waitFor(() => expect(client.stacks.get).toHaveBeenCalled());
+      await stacksLoaded(client);
       expect(link(v)).not.toBeInTheDocument();
     });
 
