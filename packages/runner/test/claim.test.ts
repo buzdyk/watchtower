@@ -33,7 +33,7 @@ function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2, watch = w
         return next;
       }),
       failUnreadable: vi.fn(async () => {}),
-      update: vi.fn(async () => {}),
+      update: vi.fn(async (_id: string, _patch: Record<string, unknown>) => {}),
     },
   };
   const slots = createSlots({ maxRuns, wake: () => {} });

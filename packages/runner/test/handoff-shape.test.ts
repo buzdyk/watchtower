@@ -246,17 +246,17 @@ describe("the Jev handoff call", () => {
   it("a stacked base that was amended after the branch: only the paths of the branch, not the paths of the base PR", async () => {
     const dir = stackedRepo();
     expect(await branchLineCounts(dir, "stack")).toEqual([{ path: "feat.ts", added: 1, removed: 0 }]);
-    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => jevAnswer(0.9, 0.9)) } satisfies JevPort;
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: () => {} });
     expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "light", reviewReason: "jev" });
   });
 
   it("a non-ASCII path under a hold path holds the review: full with the reason hold-path", async () => {
-    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => jevAnswer(0.9, 0.9)) } satisfies JevPort;
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: () => {} });
     const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", ...ISSUE });
     expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "hold-path" });
-    expect(jev.handoff.mock.calls[0]![0].files.map((f: BranchFile) => f.path)).toContain("docs/adrs/0032-café.md");
+    expect(jev.handoff.mock.calls[0]![0].files.map((f) => f.path)).toContain("docs/adrs/0032-café.md");
   });
 
   it("refuses an answer with no probability for output or light", async () => {
