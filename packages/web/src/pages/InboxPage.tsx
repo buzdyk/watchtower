@@ -152,8 +152,7 @@ type OpenQuestion = { question: Question; watchId: string | null };
 // watch. The list comes from the shared load of the open questions, so the page and the count in the
 // nav show the same list. The runs give the watch of each question, for the link to the watch page. A
 // failed load of the runs does not fail the page: a question with no loaded run shows no link to a
-// watch. A question answered on the watch page leaves the page on the next load. The link says
-// "chat" only for a watch without an issue.
+// watch. A question answered on the watch page leaves the page on the next load.
 export function QuestionsPage() {
   const client = useClient();
   const shared = useOpenQuestions();
@@ -193,14 +192,10 @@ export function QuestionsPage() {
                 onAnswered={gone}
                 onGone={gone}
                 focus={focus?.target === question.id ? focus : null}
+                // A question with no issue has its "Watch" text link to the same page, so it gets no icon.
                 links={
-                  watchId && (
-                    <WatchIconLink
-                      to={`/watches/${encodeURIComponent(watchId)}`}
-                      label={question.issue ? "Open the watch" : "Open chat"}
-                      chat={!question.issue}
-                    />
-                  )
+                  watchId &&
+                  question.issue && <WatchIconLink to={`/watches/${encodeURIComponent(watchId)}`} label="Open the watch" />
                 }
               />
             </li>
