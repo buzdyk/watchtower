@@ -9,10 +9,7 @@ import { topicsOf } from "../topics.ts";
 import { type Live, useLive } from "../useLive.ts";
 
 // The live work as a watchtower scene, at the top of the Dashboard. The theme is a skin over the real names: each
-// picture comes from the story, and each tooltip and accessible name uses the Glossary terms. The open sightings are
-// marks on the horizon. Each issue watch that is not done is a party in the field, in the zone of its stage, as the
-// Watches pages place it. Its open questions, unfiled extractions and open asks, and an interrupted or a failed newest
-// run, are figures on the party and on the tower. Chats, ops and check watches stay on their Watches pages.
+// tooltip and accessible name uses the Glossary terms. Chats, ops and check watches stay on their Watches pages.
 
 // The scene scales to the width of the page. The tower is in the middle, the field is below the horizon.
 const WIDTH = 480;

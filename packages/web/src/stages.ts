@@ -3,7 +3,7 @@ import { isChatWatch } from "./pages/StartWatchForm.tsx";
 
 // The sections of the watches that are not done. A watch with an issue is in the section of the kind
 // of its newest run. A merge or an answer run works on the PR, so it is a handoff. A chat, with or without an issue,
-// and a watch without an issue are in Chats. The Watches pages and the scene of the Dashboard place a watch with it.
+// and a watch without an issue are in Chats.
 export const STAGES = {
   scoping: { title: "Scoping", empty: "No watches in scoping." },
   dev: { title: "Dev", empty: "No watches in dev." },
