@@ -1201,7 +1201,7 @@ button.primary:disabled {
 
 .icon-link:hover,
 .icon-link:focus-visible {
-  color: inherit;
+  color: var(--gray-12);
 }
 
 .icon {

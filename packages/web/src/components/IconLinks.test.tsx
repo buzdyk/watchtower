@@ -1,7 +1,12 @@
 import { render, screen } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import { IssueIconLink, PrIconLink, WatchIconLink } from "./IconLinks.tsx";
+
+// Vitest gives an empty string for a CSS import, so the test reads the file.
+const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
 
 // The icon is decoration: the link holds one hidden svg and no text, so the label is the only name.
 function expectOneHiddenIcon(link: HTMLElement) {
@@ -59,5 +64,12 @@ describe("icon links", () => {
     expect(chat).toHaveAttribute("title", "Open chat");
     expectOneHiddenIcon(chat);
     expect(chat.querySelector("svg")).toHaveClass("lucide-message-square");
+  });
+
+  it("shows the icon gray, and darker on hover and on keyboard focus", () => {
+    // jsdom applies no stylesheet: the rules of the class give the colors. The lines of the icon are gray-11 too,
+    // so the hover color must be other than the color of the line.
+    expect(/\.icon-link\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/color:\s*var\(--gray-11\)/);
+    expect(/\.icon-link:hover,\s*\.icon-link:focus-visible\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/color:\s*var\(--gray-12\)/);
   });
 });
