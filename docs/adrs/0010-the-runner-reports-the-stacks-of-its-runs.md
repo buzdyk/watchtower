@@ -4,6 +4,8 @@
 
 [ADR 0022](0022-the-runner-stops-the-stack-and-removes-the-worktree-of-a-done-watch.md) changes three rules of the Decision: nothing in Watch Tower stops or removes a stack, the runner only reads Docker, and the runner does not list all projects. In a sweep, the runner stops the stack of a done watch and each orphan stack in `.worktrees/`, and lists compose projects to find the orphan stacks. ADR 0022 also holds the cleanup of stacks and worktrees (WT-632). The rest of this ADR stays.
 
+[ADR 0031](0031-the-runner-reports-each-worktree-stack-of-the-host-in-a-read-only-snapshot.md) changes two rules of the Decision: Watch Tower shows only the stacks of its runs, and the runner does not list all projects. The runner lists the compose projects and sends one read-only snapshot of each worktree stack to `PUT /stacks`, also a stack with no run. So the consequence "a stack that a person starts by hand does not show" does not apply to a stack in a worktree. `PUT /runs/:id/stack` and the run card stay.
+
 Status: accepted
 Date: 2026-10-25
 
