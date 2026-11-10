@@ -284,6 +284,8 @@ export function fakeGitHub(prUrl = "https://github.com/buzdyk/watchtower/pull/9"
     fastForward: vi.fn(async (_input: { cwd: string; branch: string }) => ({ ahead: 0, behind: 0 })),
     behind: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => 0),
     conflicts: vi.fn(async (_input: { cwd: string; branch: string; base: string }) => false),
+    // Each commit after the round is a fix: the head has changes of its own.
+    ownCommits: vi.fn(async (input: { cwd: string; from: string; to: string; base: string }): Promise<string[] | null> => [input.to]),
     openDraftPr: vi.fn(
       async (_input: { cwd: string; branch: string; base: string; title: string; body: string }) => ({
         url: prUrl,
