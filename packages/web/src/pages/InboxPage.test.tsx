@@ -9,6 +9,7 @@ import type { WebClient } from "../client.tsx";
 import { feedEvent, question, run, sighting, sightingHint, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { formatDate, formatRelative } from "../time.ts";
+import { expectWatchIcon } from "../test/iconLinks.ts";
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
 const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
@@ -232,10 +233,30 @@ describe("events", () => {
     ];
     const v = view(fakeClient({ feed: async () => ({ events, next: null }) }), "/events");
     const card = await v.findByRole("article", { name: "Store the runs: Opened a pull request." });
-    expect(within(card).getByRole("link", { name: "Pull request" })).toHaveAttribute("href", pr);
-    expect(card.lastElementChild).toContainElement(within(card).getByRole("link", { name: "Pull request" }));
+    const link = within(card).getByRole("link", { name: "Pull request #9" });
+    expect(link).toHaveAttribute("href", pr);
+    expect(link).toHaveClass("icon-link");
+    expect(link).toHaveAttribute("title", "Pull request #9");
+    const meta = card.querySelector(".card-meta")!;
+    expect(meta.lastElementChild).toBe(link);
+    expect(card.querySelector(".run-links")).toBeNull();
+    // jsdom does no layout: the rule gives no space below the summary or the detail when it is the last line.
+    expect(/\.event > :is\(\.summary, \.event-detail\):last-child\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/margin-bottom:\s*0/);
+    expect(card.lastElementChild).toHaveClass("summary");
     const other = v.getByRole("article", { name: "Store the runs: Done." });
-    expect(within(other).queryByRole("link", { name: "Pull request" })).not.toBeInTheDocument();
+    expect(within(other).queryByRole("link", { name: /^Pull request/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps the link of an open question as text in a links line, and shows no watch icon", async () => {
+    const pr = "https://github.com/buzdyk/watchtower/pull/9";
+    const events = [feedEvent({ id: "question:q1-asked", kind: "question-asked", waiting: true, text: "Asked: Which store?", prUrl: pr })];
+    const v = view(fakeClient({ feed: async () => ({ events, next: null }) }), "/events");
+    const card = await v.findByRole("article", { name: "Store the runs: Asked: Which store?" });
+    const answer = within(card).getByRole("link", { name: "Answer in the watch" });
+    expect(answer).toHaveTextContent("Answer in the watch");
+    expect(answer.closest(".run-links")).not.toBeNull();
+    expect(within(card.querySelector<HTMLElement>(".card-meta")!).getByRole("link", { name: "Pull request #9" })).toBeInTheDocument();
+    expect(within(card).queryByRole("link", { name: /^Open (the watch|chat)/ })).not.toBeInTheDocument();
   });
 
   it("shows a loading state, then the empty state", async () => {
@@ -300,7 +321,8 @@ describe("questions", () => {
     // The eye button of the chat boxes is not on the cards of the inbox.
     expect(within(open).queryByRole("button", { name: /^(Minimize|Show)$/ })).not.toBeInTheDocument();
     expect(within(open).getByRole("button", { name: "Confirm answer" })).toBeDisabled();
-    expect(within(open).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w1");
+    expectWatchIcon(open, "Open the watch", "/watches/w1");
+    expect(within(open).getByRole("link", { name: "Open the watch" }).querySelector("svg")).toHaveClass("lucide-tower-control");
   });
 
   it("shows a card without an issue with a link to its watch in place of the issue key", async () => {
@@ -314,7 +336,9 @@ describe("questions", () => {
     expect(within(open).queryByText("No issue")).not.toBeInTheDocument();
     expect(within(open).queryByRole("link", { name: /^WT-/ })).not.toBeInTheDocument();
     expect(within(open).getByRole("radio", { name: "SQLite file Recommended" })).toBeInTheDocument();
-    expect(within(open).getByRole("link", { name: "Open chat" })).toHaveAttribute("href", "/watches/w2");
+    expectWatchIcon(open, "Open chat", "/watches/w2");
+    // A watch with no issue is a chat: the icon is a speech bubble, not a tower.
+    expect(within(open).getByRole("link", { name: "Open chat" }).querySelector("svg")).toHaveClass("lucide-message-square");
   });
 
   it("shows a question with a run that is not loaded with the answer form and no link to the watch page", async () => {

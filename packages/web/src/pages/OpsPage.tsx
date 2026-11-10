@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { Link, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import type { OpsAction, OpsState, Release, Run } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
+import { WatchIconLink } from "../components/IconLinks.tsx";
 import { topicsOf } from "../topics.ts";
 import { Time } from "../components/Time.tsx";
 import { useLive, useNow } from "../useLive.ts";
@@ -336,7 +337,7 @@ function ReleaseLine({ release }: { release: Release }) {
             {release.failedStep ? `Failed step: ${release.failedStep}` : "No step recorded"}
           </span>
         )}
-        <Link to={`/runs/${encodeURIComponent(release.runId)}`}>Open the watch</Link>
+        <WatchIconLink to={`/runs/${encodeURIComponent(release.runId)}`} label="Open the watch" />
       </p>
     </article>
   );
@@ -365,6 +366,8 @@ function ReleaseRow({ release }: { release: Release }) {
           )}
         </span>
         {release.sha && <CopyButton text={release.sha} label="Copy SHA" quiet />}
+        {/* The run of a release is an ops run: /runs/:id opens its watch. */}
+        <WatchIconLink to={`/runs/${encodeURIComponent(release.runId)}`} label="Open the watch" />
       </p>
       {release.status === "done" && <ReleasePublish release={release} />}
       {release.failedStep && <p className="run-error">Failed step: {release.failedStep}</p>}
@@ -399,10 +402,6 @@ function ReleaseRow({ release }: { release: Release }) {
           ))}
         </ul>
       )}
-      {/* The run of a release is an ops run: /runs/:id opens its watch. */}
-      <p className="run-links">
-        <Link to={`/runs/${encodeURIComponent(release.runId)}`}>Open the watch</Link>
-      </p>
     </article>
   );
 }
@@ -469,6 +468,7 @@ function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
             <span>Last op</span>
             <span className={`badge badge-${run.status}`}>{run.status}</span>
             <Time at={run.createdAt} />
+            <WatchIconLink to={`/watches/${encodeURIComponent(run.watchId)}`} label="Open the watch" />
           </p>
           {/* The supervisor gives a failed op the error as its summary too: the card shows that text once, as the error. */}
           {run.summary && run.summary !== run.error && <p className="run-summary">{run.summary}</p>}
@@ -496,11 +496,6 @@ function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
             {OPS_ACTIONS[followUp]}
           </button>
         </div>
-      )}
-      {run && (
-        <p className="run-links">
-          <Link to={`/watches/${encodeURIComponent(run.watchId)}`}>Open the watch</Link>
-        </p>
       )}
     </article>
   );

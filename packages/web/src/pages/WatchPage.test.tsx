@@ -11,6 +11,7 @@ import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
 import { headingFaults, mockOverflow, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";
+import { expectWatchIcon } from "../test/iconLinks.ts";
 
 // Vitest gives an empty string for a CSS import, so the test reads the file.
 const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
@@ -1389,7 +1390,7 @@ describe("watch extractions", () => {
       await user.click(await v.findByRole("tab", { name: /^Extractions/ }));
       const started = v.getByRole("article", { name: "Retry the Linear sync" });
       expect(within(started).getByRole("link", { name: "WT-200" })).toHaveAttribute("href", "/issues/WT-200");
-      expect(within(started).getByRole("link", { name: "Open the watch of WT-200" })).toHaveAttribute("href", "/watches/w2");
+      expectWatchIcon(started, "Open the watch of WT-200", "/watches/w2");
       const filed = v.getByRole("article", { name: "Filed one" });
       expect(within(filed).getAllByRole("link").map((l) => l.textContent)).toEqual(["WT-201"]);
     });
@@ -4992,7 +4993,7 @@ describe("watch checks", () => {
     const { v } = checks(async () => list);
     await user.click(await v.findByRole("tab", { name: "Checks" }));
     const card = await panel(v).findByRole("article", { name: "The Asks page lists the asks" });
-    expect(within(card).getByRole("link", { name: "Open the watch of the check" })).toHaveAttribute("href", "/watches/w9");
+    expectWatchIcon(card, "Open the watch of the check", "/watches/w9");
     list = [{ ...list[0]!, status: "passed", resultBody: "It gave 200.", doneAt: "2026-10-21T10:00:00.000Z" }];
     await act(async () => changes.change("checks"));
     expect(await panel(v).findByText("passed")).toBeInTheDocument();
