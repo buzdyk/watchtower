@@ -253,8 +253,7 @@ const themes = [
   ["light", light],
   ["dark", dark],
 ] as const;
-// A badge or a status icon is on the page (gray 1) or on a card (gray 2). The accent badge "Recommended" is also
-// on a checked option of a question card: the accent muted color over gray 2.
+// A badge or a status icon is on the page (gray 1) or on a card (gray 2).
 const surfaces = ["gray-1", "gray-2"];
 const color = (block: string, name: string) => parseHex(tokenIn(block, name)!);
 // The contrast check reads these colors as opaque: luminance and contrast ignore the alpha of a color, and over
