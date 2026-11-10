@@ -291,9 +291,8 @@ const optionCases = themes.flatMap(([theme, block]) => {
 const markCases = [...surfaceCases, ...optionCases];
 
 // Text in a status color or in gray 11 is on the page (gray 1), or on a list row under the pointer (gray 4) or with
-// the focus or the selection (gray 5). A card (gray 2) is between gray 1 and gray 4. --neutral-fg is not in the
-// check: in dark it is 4.49:1 on gray 5.
-const textColors = [...roles.filter((role) => role !== "neutral").map((role) => `${role}-fg`), "gray-11"];
+// the focus or the selection (gray 5). A card (gray 2) is between gray 1 and gray 4.
+const textColors = [...roles.map((role) => `${role}-fg`), "gray-11"];
 const textCases = themes.flatMap(([theme, block]) =>
   ["gray-1", "gray-4", "gray-5"].flatMap((surface) =>
     textColors.map(
