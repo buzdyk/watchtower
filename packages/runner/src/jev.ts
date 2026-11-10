@@ -103,13 +103,18 @@ export const branchFilesText = (files: string[]) =>
         ...(files.length > BRANCH_FILES ? [`… ${files.length - BRANCH_FILES} more …`] : []),
       ].join("\n");
 
-// The files of a handoff, at most BRANCH_FILES of them, after a line with the totals over all the files.
+// The files of a handoff, at most BRANCH_FILES of them, after a line with the totals over all the files, also the
+// files after the cut. A binary file has no line counts: the totals line gives the count of binary files, so Jev
+// does not read the line counts as the counts of all the files.
 export const handoffFilesText = (files: BranchFile[]) => {
   if (files.length === 0) return "No branch files.";
-  const sum = (key: "added" | "removed") => files.reduce((n, f) => n + (f[key] ?? 0), 0);
-  const line = (f: BranchFile) => (f.added === null || f.removed === null ? `binary ${f.path}` : `+${f.added} -${f.removed} ${f.path}`);
+  const binary = (f: BranchFile) => f.added === null || f.removed === null;
+  const text = files.filter((f) => !binary(f));
+  const sum = (key: "added" | "removed") => text.reduce((n, f) => n + (f[key] ?? 0), 0);
+  const binaries = files.length - text.length;
+  const line = (f: BranchFile) => (binary(f) ? `binary ${f.path}` : `+${f.added} -${f.removed} ${f.path}`);
   return [
-    `Branch files: ${files.length}, +${sum("added")} -${sum("removed")} lines`,
+    `Branch files: ${files.length}${binaries > 0 ? ` (${binaries} binary, not in the line counts)` : ""}, +${sum("added")} -${sum("removed")} lines`,
     ...files.slice(0, BRANCH_FILES).map(line),
     ...(files.length > BRANCH_FILES ? [`… ${files.length - BRANCH_FILES} more …`] : []),
   ].join("\n");

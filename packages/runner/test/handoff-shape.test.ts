@@ -207,7 +207,7 @@ describe("the Jev handoff call", () => {
     expect(body.state).toEqual([
       handoff.context,
       "Title: Use [redacted]\n\nDescription:\nSpec.",
-      "Branch files: 5, +4 -2 lines\n+2 -1 a.ts\n+1 -0 docs/adrs/0032-café.md\nbinary logo.png\n+1 -0 new.md\n+0 -1 old.md",
+      "Branch files: 5 (1 binary, not in the line counts), +4 -2 lines\n+2 -1 a.ts\n+1 -0 docs/adrs/0032-café.md\nbinary logo.png\n+1 -0 new.md\n+0 -1 old.md",
     ]);
     const sent = String(fetch.mock.calls[0]![1]?.body);
     expect(sent).not.toContain("SECRET_CONTENT");
@@ -300,5 +300,15 @@ describe("the Jev handoff call", () => {
     expect(text).toHaveLength(102);
     expect(text.at(-1)).toBe("… 2 more …");
     expect(handoffFilesText([])).toBe("No branch files.");
+  });
+
+  it("counts the binary files in the totals line, also a binary file after the cut, and adds no count with no binary file", () => {
+    const many = [
+      ...Array.from({ length: 101 }, (_, i) => ({ path: `f${i}.ts`, added: 1, removed: 1 })),
+      { path: "logo.png", added: null, removed: null },
+    ];
+    expect(handoffFilesText(many).split("\n")[0]).toBe("Branch files: 102 (1 binary, not in the line counts), +101 -101 lines");
+    expect(handoffFilesText(many)).not.toContain("logo.png");
+    expect(handoffFilesText([{ path: "a.ts", added: 2, removed: 1 }])).toBe("Branch files: 1, +2 -1 lines\n+2 -1 a.ts");
   });
 });
