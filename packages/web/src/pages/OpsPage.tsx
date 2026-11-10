@@ -252,8 +252,15 @@ const stackIsDown = (stack: StackRow) => stack.services === null || !stack.servi
 export const doneStillUp = (stack: StackRow) =>
   stack.run?.watchDone === true && (stack.services ?? []).some(running);
 
-// The last name of the path of the worktree.
-const worktreeName = (path: string) => path.replace(/\/+$/, "").split("/").pop() || path;
+// The name of the worktree: the name after the last /.worktrees/ of the path. The path is the directory of the first
+// compose file of the stack, which can be a subdirectory of the worktree. A path with no /.worktrees/ gives its last name.
+const worktreeName = (path: string) => {
+  const trimmed = path.replace(/\/+$/, "");
+  const marker = "/.worktrees/";
+  const at = trimmed.lastIndexOf(marker);
+  const name = at === -1 ? trimmed.split("/").pop() : trimmed.slice(at + marker.length).split("/")[0];
+  return name || path;
+};
 
 // The last snapshot of the worktree stacks of the host (ADR 0031), in the order of the api: by project. The tab only
 // reads: the user stops a stack in a terminal. It is not a live region: a screen reader does not announce a change

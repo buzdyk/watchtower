@@ -915,6 +915,21 @@ describe("ops page", () => {
       expect(within(panel(v)).queryByRole("button")).not.toBeInTheDocument();
     });
 
+    it("names a stack by its worktree when the compose file is in a subdirectory of the worktree", async () => {
+      const v = open(async () =>
+        stacks({
+          stacks: [
+            stackRow({ project: "wt-a", worktree: "/repo/.worktrees/wt-a/docker" }),
+            stackRow({ project: "wt-b", worktree: "/repo/.worktrees/wt-b/docker" }),
+          ],
+        }),
+      );
+      const [a, b] = await rows(v);
+      expect(a).toHaveAccessibleName("wt-a");
+      expect(b).toHaveAccessibleName("wt-b");
+      expect(within(a!).getByText("wt-a", { selector: ".card-title" })).toHaveAttribute("title", "/repo/.worktrees/wt-a/docker");
+    });
+
     it("lists each service of a stack with its state and health", async () => {
       const v = open(async () =>
         stacks({
