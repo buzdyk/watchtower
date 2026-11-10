@@ -3,6 +3,7 @@ import type { AutoMerge } from "./config.ts";
 import { type GitHubPort, HeadMovedError, type PrMergeInput } from "./github.ts";
 import { ACTIVE } from "./order.ts";
 import { isTestPrUrl } from "./pr-url.ts";
+import { prRepo } from "./repos.ts";
 
 // The merge check (ADR 0021): for each open watch with a PR that is not merged and no active run, the runner gathers
 // the input of the merge rule, stores the verdict on the watch and merges on merge. A closed PR gets a hold. Agents
@@ -15,6 +16,7 @@ export function createMergeCheck({
   autoMerge,
   holdPaths,
   testPr = null,
+  targetRepo = null,
   fetchOrigin,
   stopped,
   log,
@@ -28,6 +30,10 @@ export function createMergeCheck({
   // The test PR of release_test_pr (ADR 0027), with its owner/repo in lower case, or null for the number only. The
   // check holds it: a check run starts handoff runs on it, and a merge changes the base.
   testPr?: { pr: number; repo: string | null } | null;
+  // The owner/repo of root (repos.target), in lower case, or null when the runner cannot read it. git reads the commits
+  // after the round in root, so the check reads them only for a PR of this repo. With null, each PR is of root, as in
+  // baseOf of pr-flow.ts.
+  targetRepo?: string | null;
   // Fetches origin in root, in the queue of the fetches. The check fetches when git does not find the commits after
   // the round, or finds commits with changes of their own: root can have an old PR head or an old origin/<base>.
   fetchOrigin: (cwd: string) => Promise<void>;
@@ -120,14 +126,17 @@ export function createMergeCheck({
     const round = await newestRound(prUrl);
     const { checks, files, ...facts } = pr;
     const covers = round?.coversSha ?? null;
-    const ownCommits = covers === null || covers === pr.headSha ? [] : await commitsAfter(w.id, covers, pr);
+    const ownCommits = covers === null || covers === pr.headSha ? [] : await commitsAfter(w.id, prUrl, covers, pr);
     return mergeVerdict({ pr: facts, checks, round, ownCommits, files, openQuestions: w.openQuestions, config: { autoMerge, holdPaths } });
   }
 
   // The commits after the round with changes of their own: a merge run merges the base after the review. root can
   // miss the PR head, or have an old origin/<base> that makes a clean merge of the base look like a change of its own.
-  // So a result that is not empty gets one fetch and a second read, one time for each pair of heads.
-  async function commitsAfter(watchId: string, from: string, pr: PrMergeInput): Promise<string[] | null> {
+  // So a result that is not empty gets one fetch and a second read, one time for each pair of heads. A PR of another
+  // repo than root is not known with no read of git: root does not have its commits, and the rule holds it.
+  async function commitsAfter(watchId: string, prUrl: string, from: string, pr: PrMergeInput): Promise<string[] | null> {
+    const repo = prRepo(prUrl);
+    if (targetRepo !== null && repo !== null && repo !== targetRepo) return null;
     const input = { cwd: root, from, to: pr.headSha, base: pr.base };
     const own = await github.ownCommits(input);
     const key = `${from} ${pr.headSha}`;

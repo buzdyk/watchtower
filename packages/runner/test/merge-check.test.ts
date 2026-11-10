@@ -246,6 +246,19 @@ describe("the merge check", () => {
     expect(github.fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("holds a PR of another repo than root after a push after the review, with no read of git and no fetch", async () => {
+    const repos = { watchtower: "buzdyk/watchtower", target: "acme/product" };
+    const { fake, github, runner } = setup([watchRow()], { repos });
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    await runner.checkMergeVerdicts();
+    expect(github.ownCommits).not.toHaveBeenCalled();
+    expect(github.fetch).not.toHaveBeenCalled();
+    const reason = `pushed after review: ${HEAD_SHA} → ${moved}, and the runner cannot read the commits between`;
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: moved });
+    expect(github.mergePr).not.toHaveBeenCalled();
+  });
+
   it("stores a hold with the error when the merge fails for another reason, and does not try the same head again", async () => {
     const { fake, github, runner, lines, later } = setup([watchRow()]);
     github.mergePr.mockRejectedValueOnce(new Error("gh pr merge failed: Pull request is not mergeable: the base branch policy prohibits the merge."));
