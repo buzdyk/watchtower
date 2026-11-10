@@ -68,8 +68,7 @@ describe("icon links", () => {
   });
 
   it("shows the icon gray, and darker on hover and on keyboard focus", () => {
-    // jsdom applies no stylesheet: the rules of the class give the colors. The lines of the icon are gray-11 too,
-    // so the hover color must be other than the color of the line.
+    // jsdom applies no stylesheet, so the test reads the rules. The header line is gray-11 too, so the hover color must be other than gray-11.
     expect(/\.icon-link\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/color:\s*var\(--gray-11\)/);
     expect(/\.icon-link:hover,\s*\.icon-link:focus-visible\s*\{([^}]*)\}/.exec(css)?.[1]).toMatch(/color:\s*var\(--gray-12\)/);
   });
