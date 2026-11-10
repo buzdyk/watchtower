@@ -8,6 +8,22 @@ import { branchLineCounts, createHandoffShape } from "../src/handoff-shape.ts";
 import { type BranchFile, createJev, type HandoffAnswer, handoffFilesText, type JevPort } from "../src/jev.ts";
 import handoff from "../src/jev-handoff.json" with { type: "json" };
 
+// The thresholds of the contract, or a value of a test. A test that sets one gives each axis another value, so it sees
+// that the pick reads the threshold of each axis from the contract.
+const thresholds = vi.hoisted(() => ({ output: null as number | null, light: null as number | null }));
+vi.mock("@watchtower/contract", async (importOriginal) => {
+  const contract = await importOriginal<typeof import("@watchtower/contract")>();
+  return {
+    ...contract,
+    get HANDOFF_OUTPUT_THRESHOLD() {
+      return thresholds.output ?? contract.HANDOFF_OUTPUT_THRESHOLD;
+    },
+    get HANDOFF_LIGHT_THRESHOLD() {
+      return thresholds.light ?? contract.HANDOFF_LIGHT_THRESHOLD;
+    },
+  };
+});
+
 const HOLD_PATHS = ["docs/adrs/**", "packages/api/migrations/**"];
 const FILES: BranchFile[] = [
   { path: "packages/runner/src/claim.ts", added: 12, removed: 3 },
@@ -149,6 +165,28 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
     const { pick, port } = setup({ files, answer: new Error("Jev: HTTP 503") });
     expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev" });
     expect(port.handoff).toHaveBeenCalledOnce();
+  });
+
+  it("the pick reads the threshold of each axis from the contract", async () => {
+    thresholds.output = 0.75;
+    thresholds.light = 0.85;
+    try {
+      expect(await setup({ answer: jevAnswer(0.77, 0.83) }).pick("run1", input)).toMatchObject({
+        proof: "output",
+        proofReason: "jev",
+        review: "full",
+        reviewReason: "jev-unsure",
+      });
+      expect(await setup({ answer: jevAnswer(0.74, 0.86) }).pick("run1", input)).toMatchObject({
+        proof: "shots",
+        proofReason: "jev-unsure",
+        review: "light",
+        reviewReason: "jev",
+      });
+    } finally {
+      thresholds.output = null;
+      thresholds.light = null;
+    }
   });
 });
 
