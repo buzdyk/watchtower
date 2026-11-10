@@ -513,7 +513,8 @@ describe("the snapshot of the worktree stacks", () => {
     expect(snapshots).toEqual([]);
   });
 
-  it("sends no snapshot when .worktrees/ has no permission to read, so a live run does not show with no run", async () => {
+  // Root reads a directory with mode 000, so this test needs another user.
+  it.skipIf(process.getuid?.() === 0)("sends no snapshot when .worktrees/ has no permission to read, so a live run does not show with no run", async () => {
     const repo = await repoWith(["a"]);
     const { exec } = fakeExec({ [LS_LINE]: { exitCode: 0, output: lsOutput({ "wt-a": wt(repo, "a") }) }, [psLine("wt-a")]: { exitCode: 0, output: web } });
     const { pass, puts, snapshots, log } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
