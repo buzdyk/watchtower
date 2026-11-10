@@ -44,20 +44,25 @@ rules apply in this order:
 
 1. User override: when `Watch.fullHandoff` is true, the shape is `shots` and `full`, each with
    the reason `user`. The runner does not call Jev. `POST /watches/:id/full-handoff` sets the
-   flag, and the watch page has a Full handoff toggle. The default is false.
+   flag, and the watch page has a Full handoff toggle. The default is false. The pick ends here.
 2. No Jev: when the runner has no `JEV_API_TOKEN`, cannot read the paths of the files that the
    branch changes, or the Jev call fails, the shape is `shots` and `full`, each with the reason
-   `no-jev`.
+   `no-jev`. The pick ends here.
 3. Jev: the runner calls Jev once. Jev gives `pOutput`, the probability that `output` proof is
    enough, and `pLight`, the probability that `light` review is enough. Each axis takes its cheap
    value with the reason `jev` when its probability is at or above its threshold. Otherwise it
    takes its safe value with the reason `jev-unsure`. The threshold of each axis is 0.8.
-4. Hold paths: when a path of a file that the branch changes matches a merge hold path
+4. Hold paths: this rule applies only after rule 3. When a path of a file that the branch
+   changes matches a merge hold path
    ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)), the review is `full`
    with the reason `hold-path`. This rule reads each path of the branch, also the paths that do
-   not go to Jev. This rule wins over the answer of Jev. The proof axis stays as rules 2 and 3
-   give it. Rule 4 reads the paths at the pick. A hold path that a fix of the run adds does not
+   not go to Jev. This rule wins over the answer of Jev. The proof axis stays as rule 3 gives
+   it. Rule 4 reads the paths at the pick. A hold path that a fix of the run adds does not
    change the shape. The merge rule of ADR 0021 still holds that PR for a person.
+
+When the runner cannot store `handoffShape`, the run does not start. It fails with an error that
+names the failed write, and a retry picks again. So the stored shape is always the shape that
+ran.
 
 A resume of the same handoff run keeps the shape that it stored. The runner does not pick again.
 
