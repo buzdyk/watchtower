@@ -1,5 +1,7 @@
 # 0027. A check run writes to one test PR through the runner
 
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner. Only the runner of the `WT` team starts check runs and writes to the test PR.
+
 Status: accepted
 Date: 2026-11-07
 

@@ -2,6 +2,8 @@
 
 [ADR 0032](0032-the-runner-reports-each-worktree-stack-of-the-host-in-a-read-only-snapshot.md) changes one statement of the Decision: "a stack without a worktree has no run and no report". The snapshot of ADR 0032 also shows a stack whose worktree is gone. The rules of this ADR stay.
 
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner. `<repo>` is the repo of each runner, and the sweep acts only in the dockerd of its devcontainer.
+
 Status: accepted
 Date: 2026-11-01
 
