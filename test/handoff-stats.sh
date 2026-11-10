@@ -26,6 +26,7 @@ const act = (kind, time, agent = null) => ({ kind, at: time, agent });
 // w2: a handoff from before the window, an answer after it, then a handoff from an api with no handoffShape field,
 //     and a queued handoff. The PR is not merged.
 // w3: a handoff with 1000 activities, the limit of the list.
+// w4: a handoff with no activity, as a run older than the retention of the activity.
 // w5: a handoff with a tool and a stop at the same time, then a wait.
 // w6: a handoff with a gap of 10 h and no stop before it.
 const { handoffShape: _, ...noField } = run("h3", "w2", "handoff", at(5, 10));
@@ -40,6 +41,7 @@ const runs = [
   run("h4", "w2", "handoff", at(6, 10), { claimedAt: null }),
   run("h6", "w3", "handoff", at(5, 10)),
   run("i1", "w3", "implementation", at(5, 9)),
+  run("h11", "w4", "handoff", at(5, 10), { handoffShape: shape("output", "light") }),
   run("h7", "w5", "handoff", at(5, 10), { handoffShape: shape("shots", "light") }),
   run("h9", "w6", "handoff", at(5, 10), { handoffShape: shape("output", "full") }),
 ];
@@ -47,6 +49,7 @@ const watches = {
   w1: { id: "w1", prMergedAt: at(5, 0) },
   w2: { id: "w2", prMergedAt: null },
   w3: { id: "w3", prMergedAt: null },
+  w4: { id: "w4", prMergedAt: null },
   w5: { id: "w5", prMergedAt: null },
   w6: { id: "w6", prMergedAt: null },
 };
@@ -141,8 +144,9 @@ row() { echo "$out" | awk -v s="$1" '$1 == s { $1 = $1; print }'; }
 
 check "the script exits 0" '[ $rc -eq 0 ]'
 check "the header names the start of the window" '[[ $out == *"handoff runs since 2026-11-03T00:00:00.000Z"* ]]'
-check "output/light: 1 handoff, 1.5 h, 1 subagent, 3 tools, 1 answer run, no extraction" \
-  '[ "$(row output/light)" = "output/light 1 1.50 1.0 3.0 1 0" ]'
+check "output/light: 2 handoffs, 1.5 h, 1 subagent, 3 tools from the one with activity, 1 answer run, no extraction" \
+  '[ "$(row output/light)" = "output/light 2 1.50 1.0 3.0 1 0" ]'
+check "a run with no activity gets a note" '[[ $out == *"1 run(s) with no activity"*"not in hours/h, subagents/h and tools/h"*h11* ]]'
 check "shots/full: 1 handoff, 2 h, 2 subagents, 2 tools, 1 answer run, 2 extractions after the merge" \
   '[ "$(row shots/full)" = "shots/full 1 2.00 2.0 2.0 1 2" ]'
 check "none: the run with no shape field and the run at the limit, not the queued run or the run before the window" \

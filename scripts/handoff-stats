@@ -6,11 +6,11 @@
 // and it was created at or after --since. Columns:
 //
 //   handoffs   the count of handoff runs.
-//   hours/h    the run hours for each handoff: the time between the activities of the run, without the time
+//   hours/h    the run hours for each handoff with activity: the time between the activities of the run, without the time
 //              from a stop (the end of a turn) to the next activity, when the run waits. A gap counts as 30 min
 //              at most: some turns end with no stop activity.
-//   subagents/h  the subagent-start activities for each handoff.
-//   tools/h    the tool activities for each handoff, of the main agent and of the subagents.
+//   subagents/h  the subagent-start activities for each handoff with activity.
+//   tools/h    the tool activities for each handoff with activity, of the main agent and of the subagents.
 //   answers    the misses: the answer runs on the watch (the same PR) after the handoff and before the next
 //              handoff of the watch.
 //   extractions  the misses: the extractions tied to the PR after its merge. These are the extractions of the
@@ -18,7 +18,8 @@
 //              They count on the last handoff of the watch before the merge.
 //
 // The api lists at most 1000 activities of a run, and an activity for 30 days (WATCHTOWER_ACTIVITY_RETENTION_DAYS).
-// A run at the limit gets a note under the table.
+// A run at the limit gets a note under the table. A run with no activity, for example a run older than the retention,
+// is not in hours/h, subagents/h and tools/h, and gets a note under the table.
 //
 // Usage:
 //   scripts/handoff-stats [--since <date>]
@@ -94,16 +95,22 @@ const shapeOf = (run) => (run.handoffShape ? `${run.handoffShape.proof}/${run.ha
 const runs = await get("/runs");
 const handoffs = runs.filter((r) => r.kind === "handoff" && r.claimedAt !== null && time(r.createdAt) >= since.getTime());
 
-const rows = new Map([["none", { handoffs: 0, ms: 0, subagents: 0, tools: 0, answers: 0, extractions: 0 }]]);
+const rows = new Map([["none", { handoffs: 0, active: 0, ms: 0, subagents: 0, tools: 0, answers: 0, extractions: 0 }]]);
 const atLimit = [];
+const noActivity = [];
 
 for (const run of handoffs) {
   const shape = shapeOf(run);
-  if (!rows.has(shape)) rows.set(shape, { handoffs: 0, ms: 0, subagents: 0, tools: 0, answers: 0, extractions: 0 });
+  if (!rows.has(shape)) rows.set(shape, { handoffs: 0, active: 0, ms: 0, subagents: 0, tools: 0, answers: 0, extractions: 0 });
   const row = rows.get(shape);
   const activities = await get(`/runs/${encodeURIComponent(run.id)}/activity?limit=${ACTIVITY_LIMIT}`);
   if (activities.length >= ACTIVITY_LIMIT) atLimit.push(run.id);
   row.handoffs++;
+  if (activities.length === 0) {
+    noActivity.push(run.id);
+    continue;
+  }
+  row.active++;
   row.ms += activeMs(activities);
   row.subagents += activities.filter((a) => a.kind === "subagent-start").length;
   row.tools += activities.filter((a) => a.kind === "tool").length;
@@ -150,9 +157,9 @@ const table = [
     return [
       shape,
       String(r.handoffs),
-      per(r.ms / 3_600_000, r.handoffs, 2),
-      per(r.subagents, r.handoffs, 1),
-      per(r.tools, r.handoffs, 1),
+      per(r.ms / 3_600_000, r.active, 2),
+      per(r.subagents, r.active, 1),
+      per(r.tools, r.active, 1),
       String(r.answers),
       String(r.extractions),
     ];
@@ -165,4 +172,9 @@ for (const line of table) {
 }
 if (atLimit.length > 0) {
   process.stdout.write(`\n${atLimit.length} run(s) at the limit of ${ACTIVITY_LIMIT} activities: their counts are low. ${atLimit.join(", ")}\n`);
+}
+if (noActivity.length > 0) {
+  process.stdout.write(
+    `\n${noActivity.length} run(s) with no activity, for example older than the retention: not in hours/h, subagents/h and tools/h. ${noActivity.join(", ")}\n`,
+  );
 }
