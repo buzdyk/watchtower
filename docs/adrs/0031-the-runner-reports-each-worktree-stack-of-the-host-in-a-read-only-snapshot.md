@@ -20,10 +20,11 @@ The runner reports each worktree stack of the host in one read-only snapshot.
 | Rule | Decision |
 | -- | -- |
 | List | The runner lists the compose projects with `docker compose ls -a`. |
-| Worktree stack | A project whose working directory is in `<repo>/.worktrees/`, or in `.worktrees/` of the checkout that runs the runner. A directory whose name starts with a dot is not a worktree, for example `.worktrees/.trash/`. |
+| Worktree stack | A project whose working directory is in `<repo>/.worktrees/`, or in `.worktrees/` of the checkout that runs the runner. A directory whose name starts with a dot is not a worktree, for example `.worktrees/.trash/`. The snapshot also holds the project when its working directory is gone, for example an orphan stack of ADR 0022. |
 | Never | The project of `<repo>` and the stack that the runner uses. The snapshot does not hold them. |
 | Route | The runner sends one snapshot of all worktree stacks to `PUT /stacks`. The snapshot carries the project names. |
 | Use | The snapshot is only shown. No route or button acts on a stack. |
+| Age | The api stores the time of the snapshot. The web app shows its age. When the snapshot is too old, the web app shows each stack as unknown, not as down, as ADR 0010 says for the report of a run. |
 | Per-run report | `PUT /runs/:id/stack` and the run card stay as ADR 0010 says. |
 
 `<repo>` is the target repo of the runner (`WATCHTOWER_REPO`), as in
@@ -41,9 +42,13 @@ Rejected:
 
 ## Consequences
 
-- This ADR changes two rules of the Decision of ADR 0010: Watch Tower shows only the stacks of
-  its runs, and the runner does not list all projects. The runner lists the compose projects
-  and reports each worktree stack. The rest of ADR 0010 stays.
+- This ADR changes three rules of the Decision of ADR 0010: Watch Tower shows only the stacks
+  of its runs, the runner does not list all projects, and no route takes a project name. The
+  runner lists the compose projects and reports each worktree stack. `PUT /stacks` takes the
+  project names of the snapshot, and no route takes a project name to act on a stack. The rest
+  of ADR 0010 stays.
+- A stack whose worktree is gone shows in the snapshot. The consequence of ADR 0010 that such
+  a stack does not show applies only to the report of a run.
 - A stack that a person starts in a worktree shows in Watch Tower. A stack that a person starts
   outside a worktree does not show.
 - The api stores the snapshot with the project names. No route or button acts on a stack.
