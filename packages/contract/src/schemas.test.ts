@@ -10,6 +10,7 @@ import {
   CreateSightingHint,
   CreateRun,
   CreateWatch,
+  HandoffShape,
   OpsState,
   PutPublish,
   PutRelease,
@@ -31,11 +32,14 @@ import {
   OpenDraft,
   Question,
   RecordDecision,
+  Run,
+  SetFullHandoff,
   SaveDraftDoc,
   SuggestIssues,
   Timestamp,
   UpdateQuestion,
   UpdateRun,
+  Watch,
   isUnfiledBlock,
   unfiledBlock,
 } from "./schemas.ts";
@@ -462,6 +466,7 @@ describe("the watch rows", () => {
     mergeDoneAt: null,
     mergeVerdict: null,
     startedBy: null,
+    fullHandoff: false,
   };
   const inProgress = {
     ...watch,
@@ -705,5 +710,49 @@ describe("record check result", () => {
       expect(RecordCheckResult.safeParse({ ...result, url }).success).toBe(false);
     }
     expect(RecordCheckResult.safeParse({ ...result, urlLabel: "Release" }).success).toBe(false);
+  });
+});
+
+describe("handoff shapes", () => {
+  const shape = {
+    proof: "output",
+    proofReason: "jev",
+    review: "full",
+    reviewReason: "hold-path",
+    model: "jev-latest@1.14.0",
+    pOutput: 0.9,
+    pLight: 0.95,
+  };
+
+  it("takes each value of each axis and each reason, and a shape with no Jev answer", () => {
+    for (const proof of ["shots", "output"]) expect(HandoffShape.safeParse({ ...shape, proof }).success).toBe(true);
+    for (const review of ["light", "full"]) expect(HandoffShape.safeParse({ ...shape, review }).success).toBe(true);
+    for (const reason of ["jev", "jev-unsure", "no-jev", "hold-path", "user"]) {
+      expect(HandoffShape.safeParse({ ...shape, proofReason: reason, reviewReason: reason }).success).toBe(true);
+    }
+    expect(HandoffShape.safeParse({ ...shape, model: null, pOutput: null, pLight: null }).success).toBe(true);
+  });
+
+  it("refuses another value, a probability out of 0 to 1, and a missing key", () => {
+    expect(HandoffShape.safeParse({ ...shape, proof: "video" }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, review: "none" }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, proofReason: "guess" }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, pOutput: 1.1 }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, pLight: -0.1 }).success).toBe(false);
+    const { model: _, ...noModel } = shape;
+    expect(HandoffShape.safeParse(noModel).success).toBe(false);
+  });
+
+  it("UpdateRun takes a shape but not null, and Run takes null", () => {
+    expect(UpdateRun.parse({ handoffShape: shape })).toEqual({ handoffShape: shape });
+    expect(UpdateRun.safeParse({ handoffShape: null }).success).toBe(false);
+    expect(Run.shape.handoffShape.safeParse(null).success).toBe(true);
+  });
+
+  it("Watch.fullHandoff and the body of POST /watches/:id/full-handoff are a boolean", () => {
+    expect(Watch.shape.fullHandoff.safeParse(false).success).toBe(true);
+    expect(Watch.shape.fullHandoff.safeParse(null).success).toBe(false);
+    expect(SetFullHandoff.parse({ fullHandoff: true })).toEqual({ fullHandoff: true });
+    expect(SetFullHandoff.safeParse({}).success).toBe(false);
   });
 });

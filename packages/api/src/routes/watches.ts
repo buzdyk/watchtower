@@ -12,6 +12,7 @@ import {
   DropChecks,
   MergedWatch,
   PutMergeVerdict,
+  SetFullHandoff,
   SetWatchPr,
   StartWatchRun,
   Watch,
@@ -431,6 +432,15 @@ async function setPr(store: Store, id: string, prUrl: string, openedAt?: string)
   return row!;
 }
 
+// Sets or clears the fullHandoff flag of the watch (ADR 0031). A done watch takes it too: the flag starts no run.
+// The same value again writes nothing.
+async function setFullHandoff(store: Store, id: string, fullHandoff: boolean): Promise<Watch> {
+  const watch = await requireWatch(store, id);
+  if (watch.fullHandoff === fullHandoff) return watch;
+  const [row] = await store.update(watches).set({ fullHandoff }).where(eq(watches.id, watch.id)).returning(fields(watches));
+  return row!;
+}
+
 export type WatchRouteOptions = {
   // The API lists an activity row for this many days.
   activityRetentionDays?: number;
@@ -573,6 +583,11 @@ export function watchRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTIO
     .post("/:id/pr", async (c) => {
       const { prUrl, openedAt } = await readBody(c, SetWatchPr);
       const watch = await db.write((tx) => setPr(tx, c.req.param("id"), prUrl, openedAt));
+      return c.json(watch satisfies Watch);
+    })
+    .post("/:id/full-handoff", async (c) => {
+      const { fullHandoff } = await readBody(c, SetFullHandoff);
+      const watch = await db.write((tx) => setFullHandoff(tx, c.req.param("id"), fullHandoff));
       return c.json(watch satisfies Watch);
     });
 }

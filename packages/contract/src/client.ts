@@ -220,6 +220,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // of the call. A new PR also sets prMergedAt and mergeDoneAt back to null. A new URL of the same PR, and
       // the same URL again, keep them.
       setPr: (watchId: string, input: s.SetWatchPr) => call("POST", `/watches/${id(watchId)}/pr`, s.Watch, input),
+      // Sets or clears the fullHandoff flag of the watch (ADR 0031). A done watch takes it too. The same value again
+      // writes nothing.
+      setFullHandoff: (watchId: string, input: s.SetFullHandoff) =>
+        call("POST", `/watches/${id(watchId)}/full-handoff`, s.Watch, input),
       // The runner saw the merge of the PR at prUrl. Sets prMergedAt, and marks the watch done after the
       // checks of Mark done. blocked: the check that failed. The merge marks a watch done only once. When
       // prUrl is not the PR of the watch, the call writes nothing.
