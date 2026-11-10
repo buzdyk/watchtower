@@ -9,7 +9,7 @@ type Props = {
   headingLevel?: 2 | 3;
   // The question that the API returns after the ADR changes.
   onUpdated: (updated: Question) => void;
-  // Links below the facts, for example to the page of the watch.
+  // Icon links at the end of the header line, for example to the page of the watch.
   links?: ReactNode;
 };
 
@@ -29,6 +29,7 @@ export function Decision({ question, headingLevel = 2, onUpdated, links }: Props
           <Time at={answer.answeredAt} />
         )}
         {auto && <span className="badge badge-auto-resolved">auto-resolved</span>}
+        {links}
       </p>
       <Heading className="card-title">{question.question}</Heading>
       <dl className="facts">
@@ -45,7 +46,6 @@ export function Decision({ question, headingLevel = 2, onUpdated, links }: Props
           <AdrLink question={question} onUpdated={onUpdated} />
         </dd>
       </dl>
-      {links && <p className="run-links">{links}</p>}
     </article>
   );
 }

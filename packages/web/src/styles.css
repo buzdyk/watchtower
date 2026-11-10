@@ -869,6 +869,11 @@ a {
   color: var(--gray-12);
 }
 
+/* An event with no links line ends with its summary or its detail: no space below it. */
+.event > :is(.summary, .event-detail):last-child {
+  margin-bottom: 0;
+}
+
 .run-time {
   margin: 0;
   font-size: var(--text-xs);
@@ -1201,7 +1206,7 @@ button.primary:disabled {
 
 .icon-link:hover,
 .icon-link:focus-visible {
-  color: inherit;
+  color: var(--gray-12);
 }
 
 .icon {

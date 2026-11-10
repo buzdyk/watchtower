@@ -9,6 +9,7 @@ import { DiskHold } from "../components/DiskHold.tsx";
 import { NotifyButton } from "../questionAlerts.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
+import { PrIconLink, WatchIconLink } from "../components/IconLinks.tsx";
 import { PageBody, PageState } from "../components/PageBody.tsx";
 import { useLive } from "../useLive.ts";
 import { Time } from "../components/Time.tsx";
@@ -194,7 +195,11 @@ export function QuestionsPage() {
                 focus={focus?.target === question.id ? focus : null}
                 links={
                   watchId && (
-                    <Link to={`/watches/${encodeURIComponent(watchId)}`}>{question.issue ? "Open the watch" : "Open chat"}</Link>
+                    <WatchIconLink
+                      to={`/watches/${encodeURIComponent(watchId)}`}
+                      label={question.issue ? "Open the watch" : "Open chat"}
+                      chat={!question.issue}
+                    />
                   )
                 }
               />
@@ -348,6 +353,8 @@ function EventCard({ event }: { event: FeedEvent }) {
         {event.issue && <IssueLink issue={event.issue} />}
         <Time at={event.at} />
         {event.waiting && <span className="badge badge-waiting">needs answer</span>}
+        {/* The title links the watch, so the line has no watch icon. */}
+        {event.prUrl && <PrIconLink url={event.prUrl} />}
       </p>
       {/* An event with no watch has an empty watchTitle. */}
       {event.watchTitle && (
@@ -355,14 +362,10 @@ function EventCard({ event }: { event: FeedEvent }) {
       )}
       <p className="summary">{event.text}</p>
       {event.detail && <p className="event-detail">{event.detail}</p>}
-      {((event.waiting && watchLink) || event.prUrl) && (
+      {/* An open question asks for an answer, so its link is text. */}
+      {event.waiting && watchLink && (
         <p className="run-links">
-          {event.waiting && watchLink && <Link to={watchLink}>{event.issue ? "Answer in the watch" : "Answer in the chat"}</Link>}
-          {event.prUrl && (
-            <a href={event.prUrl} target="_blank" rel="noreferrer">
-              Pull request
-            </a>
-          )}
+          <Link to={watchLink}>{event.issue ? "Answer in the watch" : "Answer in the chat"}</Link>
         </p>
       )}
     </article>

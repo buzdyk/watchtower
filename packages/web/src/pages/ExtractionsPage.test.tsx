@@ -6,6 +6,7 @@ import { percentText } from "./Extractions.tsx";
 import { formatRelative } from "../time.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
+import { expectWatchIcon } from "../test/iconLinks.ts";
 
 const page = (v: View) => v.getByRole("region", { name: "Extractions" });
 
@@ -27,11 +28,7 @@ describe("extractions page", () => {
     const list = await within(panel).findByRole("list", { name: "Extractions" });
     const cards = within(list).getAllByRole("article");
     expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Newer unfiled", "Older unfiled", "Fixing"]);
-    expect(cards.map((c) => within(c).getByRole("link", { name: "Open the watch" }).getAttribute("href"))).toEqual([
-      "/watches/w2",
-      "/watches/w1",
-      "/watches/w1",
-    ]);
+    for (const [i, href] of ["/watches/w2", "/watches/w1", "/watches/w1"].entries()) expectWatchIcon(cards[i]!, "Open the watch", href);
     expect(client.extractions.list).toHaveBeenCalledWith({ status: ["unfiled", "fixing"], limit: 50, cursor: undefined });
   });
 
@@ -66,7 +63,10 @@ describe("extractions page", () => {
     expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Filed", "Fixed", "Dropped"]);
     ["filed", "fixed", "dropped"].forEach((badge, at) => expect(within(cards[at]!).getByText(badge)).toBeInTheDocument());
     expect(within(cards[0]!).getByRole("link", { name: "WT-40" })).toHaveAttribute("href", "/issues/WT-40");
-    expect(within(cards[0]!).getByRole("link", { name: "Open the watch of WT-40" })).toHaveAttribute("href", "/watches/w9");
+    expectWatchIcon(cards[0]!, "Open the watch of WT-40", "/watches/w9");
+    expect(within(cards[0]!).getByRole("link", { name: "WT-40" }).nextElementSibling).toBe(
+      within(cards[0]!).getByRole("link", { name: "Open the watch of WT-40" }),
+    );
     expect(within(cards[1]!).getByText("0123456")).toHaveAttribute("title", sha);
     const writeText = mockClipboard();
     expectQuietButtonsInRows(cards[1]!);

@@ -4,6 +4,7 @@ import { ApiRequestError } from "@watchtower/contract";
 import { issue, question, run, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
+import { expectWatchIcon } from "../test/iconLinks.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -254,7 +255,7 @@ describe("issue page tabs", () => {
     expect(within(open).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
     await openTab(user, v, "Answers");
     const card = within(panel(v, "Answers")).getByRole("article", { name: "Which port?" });
-    expect(within(card).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w1");
+    expectWatchIcon(card, "Open the watch", "/watches/w1");
     expect(client.runs.get).toHaveBeenCalledTimes(1);
     expect(client.runs.get).toHaveBeenCalledWith("r1");
   });
@@ -278,7 +279,7 @@ describe("issue page tabs", () => {
     expect(within(open).getByRole("link", { name: "Answer in the watch" })).toHaveAttribute("href", "/watches/w1");
     await openTab(user, v, "Answers");
     const card = within(panel(v, "Answers")).getByRole("article", { name: "Which port?" });
-    expect(within(card).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w2");
+    expectWatchIcon(card, "Open the watch", "/watches/w2");
   });
 
   it("does not get by its ID a run of a question that is in the runs of the issue", async () => {
@@ -325,7 +326,7 @@ describe("issue page tabs", () => {
     const cards = within(panel(v, "Answers")).getAllByRole("article");
     expect(cards.map((c) => c.getAttribute("aria-label"))).toEqual(["Which port?", "Which host?"]);
     expect(cards[0]).toHaveTextContent("Use 8100.");
-    expect(within(cards[0]!).getByRole("link", { name: "Open the watch" })).toHaveAttribute("href", "/watches/w1");
+    expectWatchIcon(cards[0]!, "Open the watch", "/watches/w1");
     expect(client.questions.list).toHaveBeenCalledWith({ status: "answered", issue: "WT-86" });
   });
 
