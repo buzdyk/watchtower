@@ -30,7 +30,7 @@ exposes to the tailnet points to the web app of the watchtower devcontainer.
 | Layout in a devcontainer | The same as the watchtower devcontainer: `/workspace` is the checkout of the user. The supervisor runs there (see Ops). The runner works in a clone at `repos/<name>` (`WATCHTOWER_REPO`). |
 | Map of team to repo | Each devcontainer sets `WATCHTOWER_TEAM` and `WATCHTOWER_REPO`. There is no central map. The runner reports its team and its GitHub repo to the api. The teams of the api are the teams that have a runner report, not a fixed enum. |
 | Lease and report | One runner lease and one runner report for each team: claim stop, usage limit, checkout report, disk, contract version. A second runner of the same team waits, as now. |
-| Scope of a runner | A runner claims, resumes, holds and stale-checks only the runs of the watches of its team. It syncs Linear, makes Jev hints and runs the PR flow (merged PRs, merge runs, merge verdict, auto-merge) only for its team and repo. The runner of the team of an extraction files it and makes its Jev hint, not the runner of the team of the watch: the api gives the file-extraction wakeup to the runner of `extraction.team`. `record_extraction` offers only the teams that have a runner report. Only the runner of the `WT` team records release checks, starts check runs (ADRs [0024](0024-a-release-runs-the-release-checks-in-a-read-only-check-run.md) and [0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md)) and runs the publish check ([ADR 0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md)). The rule reads `WATCHTOWER_TEAM`, not `recordsChecks`: with a feature install, the checkout of the runner code is not the Watch Tower repo. |
+| Scope of a runner | A runner claims, resumes, holds and stale-checks only the runs of the watches of its team. It syncs Linear, makes Jev hints and runs the PR flow (merged PRs, merge runs, merge verdict, auto-merge) only for its team and repo. The runner of the team of an extraction files it and makes its Jev hint, not the runner of the team of the watch: the api gives the file-extraction wakeup to the runner of `extraction.team`. `record_extraction` offers only the teams that have a runner report. Only the runner of the `WT` team records release checks, starts check runs (ADRs [0024](0024-a-release-runs-the-release-checks-in-a-read-only-check-run.md) and [0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md)) and runs the publish check ([ADR 0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md)). The rule reads `WATCHTOWER_TEAM`, not `recordsChecks`: with an install by the devcontainer feature, the checkout of the runner code is not the Watch Tower repo. |
 | Team of a watch | The key of its issue sets the team when the watch starts. When the issue moves to another team, its open watch ends: it gets no new runs, and its active run stops. The runner of the new team syncs the issue as a new issue, and the user starts a new watch there. A chat gets the team that the user picks at the start, `WT` by default, from the teams that have a runner report. `POST /watches/:id/issue` takes only an issue of the team of the watch. |
 | Ops | `POST /ops` takes a team, and the Ops page picks it. The api keeps one supervisor report and heartbeat for each team. A supervisor claims only the ops runs of its team. At most one ops run is active for each team. The supervisor of a project devcontainer has one ops action, `runner`: it installs the runner package again at the contract version of the api and starts the runner again. After its ops run ends, the supervisor starts again on the new package. `pull` (with its `make install`), `up` and `release` (ADRs [0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md) and [0023](0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md)) exist only for `WT`, on the `/workspace` of the watchtower devcontainer. The publish check, the release checks and the check runs also exist only for `WT`. |
 | Runner package | In a project devcontainer, a devcontainer feature installs the runner and the supervisor, and the `postStartCommand` of the feature starts them. The watchtower devcontainer runs the runner and the supervisor from its `/workspace` checkout, as [ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md) says: `runner` is `make runner`, and `pull` and `release` update the code. The runner reads its settings from `watchtower.yaml` at the `/workspace` of the devcontainer, not from the install path of the package. The runner package carries the docker prune, and the disk hold of each devcontainer runs it. When the contract of the api changes, the version check stops the claims of an older runner (`CONTRACT_STOP`) until its supervisor runs the `runner` action. In a project devcontainer, that action also starts the supervisor again on the new package, after its ops run ends. |
@@ -61,17 +61,21 @@ Rejected:
    another team, its open watch ends and its active run stops. Today `routes/issues.ts` moves
    the open watch and its runs to the new key.
 3. WT-427, rewrite: the runner works only for its team (`WATCHTOWER_TEAM`): claim, sync, hints,
-   PR flow, reports and the filing of the extractions of its team. The release checks, the check runs and the publish check run only in the
-   runner of the `WT` team, by `WATCHTOWER_TEAM`. This replaces `recordsChecks` and "runs in the
-   repo of the watch".
+   PR flow, reports and the filing of the extractions of its team. The release checks, the check
+   runs and the publish check run only in the runner of the `WT` team, by `WATCHTOWER_TEAM`. This
+   replaces `recordsChecks` and "runs in the repo of the watch". The docker prune moves into the
+   runner package. Today it is `make prune` of the Makefile at the root of the repo, and
+   `cliCheckout()` of `disk.ts` runs it. The disk hold of each devcontainer runs the prune from
+   the runner package.
 4. WT-428: cancel. Each runner has one primary checkout. A chat goes to its runner through the
    claim filter.
 5. New: the supervisor works only for its team. It reports with its team and claims only the ops
    runs of its team. In a project devcontainer, it has only the `runner` action: it installs the
-   runner feature again at the contract version of the api and starts the runner again. After its
+   runner package again at the contract version of the api and starts the runner again. After its
    ops run ends, the supervisor starts again on the new package.
-6. New: a template for a project devcontainer: the runner feature with its `postStartCommand`, the
-   shared network, the `.env` keys, the `repos/<name>` clone and the Claude login.
+6. New: a template for a project devcontainer: the devcontainer feature that installs the runner
+   package, with its `postStartCommand`, the shared network, the `.env` keys, the `repos/<name>`
+   clone and the Claude login.
 7. WT-429: stays (the contract of a target repo).
 8. WT-430: stays, with the profile in the `watchtower.yaml` of the project.
 9. WT-431, change: a team picker for chats and for the ops runs of the Ops page. One line on the
@@ -86,7 +90,7 @@ Out: a watch, a run or a PR over two or more repos.
 
 - A run of one team cannot read the `.env` of another project, prune its stacks or fill its disk.
 - Each devcontainer needs the Claude login (a bind mount of `~/.claude`) and its own `.env`. Each
-  project devcontainer also needs the runner feature. The watchtower devcontainer runs the runner
+  project devcontainer also needs the runner package. The watchtower devcontainer runs the runner
   and the supervisor from its `/workspace` checkout.
 - The runner, the supervisor and the version check run in each devcontainer. A release, its
   publish and its checks run only for `WT`, in the watchtower devcontainer.
@@ -97,8 +101,8 @@ Out: a watch, a run or a PR over two or more repos.
 - The api does not check the team of a runner. All devcontainers share one `WATCHTOWER_TOKEN`, so
   only the claim filter of each runner keeps the teams apart.
 - A watch stays with its team. When its issue moves to another team, the watch ends, because the
-  runner of the old team cannot read or write the issue in Linear. The issue gets a new watch of
-  its new team.
+  runner of the old team cannot read or write the issue in Linear. The user can start a new watch
+  of the issue in its new team.
 
 ## Related
 
