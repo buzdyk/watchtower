@@ -64,6 +64,10 @@ describe("extractions page", () => {
     ["filed", "fixed", "dropped"].forEach((badge, at) => expect(within(cards[at]!).getByText(badge)).toBeInTheDocument());
     expect(within(cards[0]!).getByRole("link", { name: "WT-40" })).toHaveAttribute("href", "/issues/WT-40");
     expectWatchIcon(cards[0]!, "Open the watch of WT-40", "/watches/w9");
+    // The watch icon comes right after the issue link.
+    expect(within(cards[0]!).getByRole("link", { name: "WT-40" }).nextElementSibling).toBe(
+      within(cards[0]!).getByRole("link", { name: "Open the watch of WT-40" }),
+    );
     expect(within(cards[1]!).getByText("0123456")).toHaveAttribute("title", sha);
     const writeText = mockClipboard();
     expectQuietButtonsInRows(cards[1]!);
