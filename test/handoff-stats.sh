@@ -40,6 +40,7 @@ const act = (kind, time, agent = null) => ({ kind, at: time, agent });
 // w5: a handoff with a tool and a stop at the same time, then a wait. Then a new PR, and an answer run on it.
 // w6: a handoff with a gap of 10 h and no stop before it. Then a new PR that merged, and an extraction after the merge.
 // w7: a running handoff, before the pick of its shape.
+// w8: a handoff with a gap of 2 h that starts before the end of the release of PR #386, then a gap of 10 h after it.
 const { handoffShape: _, ...noField } = run("h3", "w2", "handoff", at(5, 10));
 const runs = [
   run("h1", "w1", "handoff", at(3, 10), { handoffShape: shape("output", "light") }),
@@ -58,6 +59,7 @@ const runs = [
   run("h10", "w7", "handoff", at(5, 10), { status: "running" }),
   run("h9", "w6", "handoff", at(5, 10), { handoffShape: shape("output", "full") }),
   run("a4", "w5", "answer", at(5, 18)),
+  run("h12", "w8", "handoff", at(5, 20)),
 ];
 const watches = {
   w1: { id: "w1", prOpenedAt: at(2, 0), prMergedAt: at(5, 0) },
@@ -67,6 +69,7 @@ const watches = {
   w5: { id: "w5", prOpenedAt: at(5, 16), prMergedAt: null },
   w6: { id: "w6", prOpenedAt: at(5, 21), prMergedAt: at(6, 0) },
   w7: { id: "w7", prOpenedAt: null, prMergedAt: null },
+  w8: { id: "w8", prOpenedAt: null, prMergedAt: null },
 };
 // The activities of each run in the order that the api stored them, the seq order. The api does not send the seq.
 const activity = {
@@ -106,6 +109,9 @@ const activity = {
     act("stop", at(5, 20, 40)),
   ],
   h10: [act("tool", at(5, 10)), act("tool", at(5, 10, 10))],
+  // A gap of 2 h that starts before 21:00, the end of the release of PR #386: 30 min. A gap of 10 h that starts after
+  // it: 10 h. Then 30 min to the stop: 11 h. With no release of PR #386: 1.5 h.
+  h12: [act("tool", at(5, 20)), act("tool", at(5, 22)), act("tool", at(6, 8)), act("stop", at(6, 8, 30))],
   // 1000 tools, one each minute: 999 min.
   h6: Array.from({ length: 1000 }, (_, i) => act("tool", at(5, 10, i))),
 };
@@ -121,9 +127,20 @@ const extractions = {
 // The failed release checks of w1: e3 is on the check watch, e2 is the same extraction as above.
 const checks = { w1: [{ extractionId: "e3" }, { extractionId: "e2" }, { extractionId: null }] };
 const byId = { e3: { id: "e3", createdAt: at(7, 10) } };
+// Newest first, as the api. PR #386 is in a failed release and in the done release after it, which ends at 21:00.
+// With the second argument no-release, the api has no release.
+const pr = (number) => ({ number, title: `PR ${number}`, url: `https://github.com/o/watchtower/pull/${number}`, issue: null });
+const release = (id, status, finishedAt, prs) => ({ id, status, finishedAt, prs });
+const releases = process.argv[3] === "no-release" ? [] : [
+  release("r3", "done", at(6, 0), [pr(390)]),
+  release("r2", "done", at(5, 21), [pr(385), pr(386)]),
+  release("r1", "failed", at(5, 15), [pr(385), pr(386)]),
+  release("r0", "done", at(1, 0), [pr(379)]),
+];
 
 const routes = [
   [/^\/runs$/, () => [...runs].reverse()],
+  [/^\/releases$/, () => releases],
   // As the api: the newest 1000 first, by at, then by seq.
   [/^\/runs\/([^/]+)\/activity\?limit=1000$/, ([id]) => (activity[id] ?? [])
     .map((a, seq) => ({ a, seq }))
@@ -150,10 +167,16 @@ const server = createServer((req, res) => {
 writeFileSync(process.argv[2], JSON.stringify(runs.filter((r) => r.handoffShape).map((r) => [r.id, r.handoffShape])));
 server.listen(0, "127.0.0.1", () => console.log(server.address().port));
 EOF
-node "$tmp/api.mjs" "$tmp/shapes.json" >"$tmp/port" &
-pid=$!
-for _ in $(seq 1 50); do [ -s "$tmp/port" ] && break; sleep 0.1; done
-export WATCHTOWER_API_URL="http://127.0.0.1:$(cat "$tmp/port")"
+# serve [ARG] starts the fixture api with ARG, and points WATCHTOWER_API_URL at it.
+serve() {
+  [ -n "$pid" ] && kill "$pid" 2>/dev/null
+  rm -f "$tmp/port"
+  node "$tmp/api.mjs" "$tmp/shapes.json" "${1:-}" >"$tmp/port" &
+  pid=$!
+  for _ in $(seq 1 50); do [ -s "$tmp/port" ] && break; sleep 0.1; done
+  export WATCHTOWER_API_URL="http://127.0.0.1:$(cat "$tmp/port")"
+}
+serve
 unset WATCHTOWER_TOKEN
 
 # The contract is TypeScript: node strips the types. It runs in packages/contract to find zod.
@@ -183,11 +206,15 @@ check "an answer run after a handoff that the runner did not claim counts on the
 check "a run with no activity gets a note" '[[ $out == *"1 run(s) with no activity"*"not in hours/h, subagents/h and tools/h"*h11* ]]'
 check "shots/full: 1 handoff, 2 h, 2 subagents, 2 tools, 1 answer run, 1 merged, 2 extractions after the merge" \
   '[ "$(row shots/full)" = "shots/full 1 2.00 2.0 2.0 1 1 2" ]'
-check "none: the run with no shape field and the run at the limit, not the queued run, the running run or the run before the window" \
-  '[ "$(row none)" = "none 2 8.50 0.0 500.5 0 0 0" ]'
+check "none: the run with no shape field, the run at the limit and h12, not the queued run, the running run or the run before the window" \
+  '[ "$(row none)" = "none 3 9.33 0.0 334.7 0 0 0" ]'
+check "a gap that starts at or after the end of the release of PR #386 counts in full, a gap before it as 30 min at most" \
+  '[ "$(row none | cut -d" " -f3)" = 9.33 ]'
+check "the note names the end of the first done release of PR #386" \
+  '[[ $out == *"A gap that starts before 2026-11-05T21:00:00.000Z, the end of the release of PR #386, counts as 30 min at most."* ]]'
 check "shots/light: a stop at the time of the tool before it ends the turn, so the wait of 4 h does not count" \
   '[ "$(row shots/light)" = "shots/light 1 1.00 0.0 3.0 0 0 0" ]'
-check "output/full: a gap of 10 h with no stop before it counts as 30 min" \
+check "output/full: a gap of 10 h with no stop before it, before the release of PR #386, counts as 30 min" \
   '[ "$(row output/full)" = "output/full 1 1.17 0.0 3.0 0 0 0" ]'
 check "an answer run on a new PR of the watch is not a miss of the handoff on the PR before it" \
   '[ "$(row shots/light | cut -d" " -f6)" = 0 ]'
@@ -198,6 +225,14 @@ check "the row with no shape comes first" '[ "$(echo "$out" | sed -n 4p | cut -d
 check "the shape rows come after it in name order" \
   '[ "$(shapes)" = "shape none output/full output/light shots/full shots/light " ]'
 check "a run at the activity limit gets a note" '[[ $out == *"1 run(s) at the limit of 1000 activities"*h6* ]]'
+
+serve no-release
+out=$(scripts/handoff-stats --since 2026-11-03 2>&1)
+check "with no done release of PR #386, each gap counts as 30 min at most" \
+  '[ "$(row none | cut -d" " -f3)" = 6.17 ] && [ "$(row output/full | cut -d" " -f3)" = 1.17 ]'
+check "with no done release of PR #386, a note says so" \
+  '[[ $out == *"No done release brings PR #386: each gap counts as 30 min at most."* ]]'
+serve
 
 out=$(scripts/handoff-stats --since 2026-12-01 2>&1)
 check "an empty window still prints the row with no shape" '[ "$(row none)" = "none 0 - - - 0 0 0" ]'

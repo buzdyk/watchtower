@@ -8,8 +8,10 @@
 //
 //   handoffs   the count of handoff runs that ended.
 //   hours/h    the run hours for each handoff with activity: the time between the activities of the run,
-//              without the time from a stop (the end of a turn) to the next activity, when the run waits. A gap
-//              counts as 30 min at most: some turns end with no stop activity.
+//              without the time from a stop (the end of a turn) to the next activity, when the run waits. Thus a
+//              turn counts from its start to its stop. Before the release of PR #386 (WT-777), some turns ended
+//              with no stop activity: a gap that starts before the end of that release counts as 30 min at most.
+//              When no done release brings that PR, each gap counts as 30 min at most, and a note says so.
 //   subagents/h  the subagent-start activities for each handoff with activity.
 //   tools/h    the tool activities for each handoff with activity, of the main agent and of the subagents.
 //   answers    the misses: the answer runs on the same PR after the handoff and before the next handoff of the
@@ -38,9 +40,12 @@
 
 const ACTIVITY_LIMIT = 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
-// The most time that one gap between two activities adds. A turn can end with no stop activity, for example at a
-// usage limit or when the runner stops, and the run then waits until a resume.
+// The most time that one gap between two activities adds, when the gap starts before the release of STOPS_PR. Before
+// that release, a turn could end with no stop activity, for example at a usage limit or when the runner stops, and
+// the run then waited until a resume.
 const GAP_MAX_MS = 30 * 60 * 1000;
+// The PR of WT-777: from its release on, the runner records a stop at the end of each turn.
+const STOPS_PR = 386;
 
 function usage(message) {
   if (message) process.stderr.write(`handoff-stats: ${message}\n`);
@@ -91,16 +96,26 @@ async function get(path) {
 
 const time = (value) => Date.parse(value);
 
+// The end of the first done release that brings STOPS_PR, in ms. Infinity when no done release brings it: then each
+// gap gets the cap. The api lists the newest release first.
+const releases = await get("/releases");
+const stopsRelease = releases
+  .filter((r) => r.status === "done" && r.finishedAt !== null && r.prs.some((pr) => pr.number === STOPS_PR))
+  .at(-1);
+const stopsFrom = stopsRelease ? time(stopsRelease.finishedAt) : Infinity;
+
 // The active time of a run in ms, from its activities: the sum of the gaps between activities in time order, without
-// each gap after a stop of the main agent, and each gap at most GAP_MAX_MS. The api lists the newest activity first,
-// by the time and then by the order that it stored them, but it does not send that order. The reverse of the list
-// keeps a stop after a tool at the same time.
+// each gap after a stop of the main agent. A gap that starts before stopsFrom counts as GAP_MAX_MS at most. The api
+// lists the newest activity first, by the time and then by the order that it stored them, but it does not send that
+// order. The reverse of the list keeps a stop after a tool at the same time.
 function activeMs(activities) {
   const sorted = activities.toReversed();
   let ms = 0;
   for (let i = 1; i < sorted.length; i++) {
     if (sorted[i - 1].kind === "stop") continue;
-    ms += Math.min(time(sorted[i].at) - time(sorted[i - 1].at), GAP_MAX_MS);
+    const start = time(sorted[i - 1].at);
+    const gap = time(sorted[i].at) - start;
+    ms += start < stopsFrom ? Math.min(gap, GAP_MAX_MS) : gap;
   }
   return ms;
 }
@@ -195,6 +210,13 @@ const widths = table[0].map((_, i) => Math.max(...table.map((line) => line[i].le
 process.stdout.write(`handoff runs since ${since.toISOString()}\n\n`);
 for (const line of table) {
   process.stdout.write(`${line.map((cell, i) => (i === 0 ? cell.padEnd(widths[i]) : cell.padStart(widths[i]))).join("  ")}\n`);
+}
+if (stopsRelease) {
+  process.stdout.write(
+    `\nA gap that starts before ${stopsRelease.finishedAt}, the end of the release of PR #${STOPS_PR}, counts as 30 min at most.\n`,
+  );
+} else {
+  process.stdout.write(`\nNo done release brings PR #${STOPS_PR}: each gap counts as 30 min at most.\n`);
 }
 if (atLimit.length > 0) {
   process.stdout.write(`\n${atLimit.length} run(s) at the limit of ${ACTIVITY_LIMIT} activities: their counts are low. ${atLimit.join(", ")}\n`);
