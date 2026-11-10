@@ -334,7 +334,7 @@ describe("activityLog", () => {
     expect(fake.runs.addActivity.mock.calls.map(([, a]) => a)).toEqual([{ kind: "stop", agent: null, at }]);
   });
 
-  it("posts the stop of an aborted turn, unless the last activity of the run is a stop of the agent", async () => {
+  it("posts a stop, unless the last activity of the run is a stop of the agent", async () => {
     const { fake, client } = fakeClient();
     const log = activityLog({ client, runId: "run1", mask, log: () => {}, now: () => new Date(at) });
     const stopHook = log.hooks.Stop[0]!.hooks[0]!;

@@ -490,14 +490,17 @@ export function createAgentTurn({
       if (stopped) error = reason === LEASE_LAPSED || reason === STOPPED_BY_USER ? reason : STOPPED;
       else error = masked(err instanceof TurnError ? err.message : String(err), env);
       notStarted = err instanceof TurnError;
-      // A turn that ends with no Stop or StopFailure hook (an abort, or an error) gets its stop from the runner.
-      if (queried) activity.stop();
     } finally {
       stopBeats();
       controllers.delete(abortController);
       userStop?.removeEventListener("abort", stopTurn);
       checkout.leave(r.id);
     }
+    // The SDK fires no Stop or StopFailure hook for a turn that a PostToolUse hook ends with continue: false
+    // (stopAfterQuestion, stopAfterHandBack), for an aborted query, or for a query that throws, so the runner posts
+    // the stop of a turn whose query started. stop() posts nothing when the last activity of the run is a stop of
+    // the agent.
+    if (queried) activity.stop();
     // The last activity of the turn is in the store before the run gets its status, or the wait ends after
     // ACTIVITY_FLUSH_MS.
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
