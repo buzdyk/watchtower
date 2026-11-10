@@ -137,7 +137,7 @@ In each pass, the report also sends one snapshot of all the worktree stacks of t
 - When the worktree directory is gone and `docker compose ls` still lists the project, the stack is in the snapshot with its services and no run.
 - The snapshot and the report to a run share the read of the services: a pass runs `docker compose ps` once for each project. A `ps` that fails or times out gives the stack no services and the first line of the error.
 - When `docker compose ls` fails, times out or gives no JSON, the snapshot has no stacks and the first line of the error. The report to a run goes on.
-- When a run does not parse, or the runs do not load, the pass sends no snapshot. When `.worktrees/` does not read, and the cause is not a missing directory, the pass also sends no snapshot: a stack of a live run would show with no run. The report to a run and the snapshot use the same read of `.worktrees/` in a pass. When `WATCHTOWER_REPO` is the checkout of the runner, the snapshot is sent, and no stack has a run.
+- When a run does not parse, or the runs do not load, the pass sends no snapshot. When `.worktrees/` does not read, and the cause is not a missing directory, the pass also sends no snapshot: a stack of a live run would show with no run. The report to a run and the snapshot use the same read of `.worktrees/` in a pass. When `WATCHTOWER_REPO` is the checkout of the runner, the pass sends the snapshot, and no stack has a run.
 - A failed `PUT /stacks` logs one line once in `.data/runner.log`. The next pass sends a new snapshot. When the runner stops during a pass, the pass runs no more command and sends no `PUT`.
 
 ## The claim backoff
