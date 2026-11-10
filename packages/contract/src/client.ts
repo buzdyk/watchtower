@@ -483,6 +483,12 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       report: (input: s.ReportDisk) => call("PUT", "/disk", s.DiskState, input),
       get: () => call("GET", "/disk", s.DiskState),
     },
+    stacks: {
+      // The runner sends a snapshot of all the worktree stacks of the host (ADR 0032). The API keeps only the
+      // last snapshot, and stamps the time.
+      put: (input: s.PutStacks) => call("PUT", "/stacks", s.Stacks, input),
+      get: () => call("GET", "/stacks", s.Stacks),
+    },
     runner: {
       // The runner reports the state of its claim when it starts and when the state changes. The API keeps
       // only the last report, and stamps the time.

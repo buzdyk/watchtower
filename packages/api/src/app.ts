@@ -8,6 +8,7 @@ import { askRoutes } from "./routes/asks.ts";
 import { checkRoutes } from "./routes/checks.ts";
 import { checkoutRoutes } from "./routes/checkout.ts";
 import { diskRoutes } from "./routes/disk.ts";
+import { stackRoutes } from "./routes/stacks.ts";
 import { doneRoutes } from "./routes/done.ts";
 import { draftRoutes } from "./routes/drafts.ts";
 import { eventRoutes } from "./routes/events.ts";
@@ -79,6 +80,7 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/done", doneRoutes(db));
   app.route("/checkout", checkoutRoutes(db));
   app.route("/disk", diskRoutes(db));
+  app.route("/stacks", stackRoutes(db));
   app.route("/runner", runnerRoutes(db));
   app.route("/ops", opsRoutes(db));
   app.route("/releases", releaseRoutes(db));

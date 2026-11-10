@@ -1,4 +1,4 @@
-# 0031. The runner reports each worktree stack of the host in a read-only snapshot
+# 0032. The runner reports each worktree stack of the host in a read-only snapshot
 
 Status: accepted
 Date: 2026-11-10
