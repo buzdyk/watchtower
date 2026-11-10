@@ -11,10 +11,12 @@ export function IssueIconLink({ issue }: { issue: string }) {
   );
 }
 
-// The pull request in a new tab. The link has the same name as PrLink gives the pull request.
+// The pull request in a new tab. The link has the same name as PrLink gives the pull request. The icon has no text, so
+// the name is also the tooltip.
 export function PrIconLink({ url }: { url: string }) {
+  const label = `Pull request ${prText(url)}`;
   return (
-    <a className="icon-link" href={url} target="_blank" rel="noreferrer" aria-label={`Pull request ${prText(url)}`}>
+    <a className="icon-link" href={url} target="_blank" rel="noreferrer" aria-label={label} title={label}>
       <GitPullRequest className="icon" size={16} aria-hidden="true" focusable="false" />
     </a>
   );

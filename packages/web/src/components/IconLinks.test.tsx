@@ -37,6 +37,7 @@ describe("icon links", () => {
       </>,
     );
     const link = screen.getByRole("link", { name: "Pull request #42" });
+    expect(link).toHaveAttribute("title", "Pull request #42");
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute("rel", "noreferrer");
     expectOneHiddenIcon(link);

@@ -237,6 +237,7 @@ describe("events", () => {
     const link = within(card).getByRole("link", { name: "Pull request #9" });
     expect(link).toHaveAttribute("href", pr);
     expect(link).toHaveClass("icon-link");
+    expect(link).toHaveAttribute("title", "Pull request #9");
     const meta = card.querySelector(".card-meta")!;
     expect(meta.lastElementChild).toBe(link);
     expect(card.querySelector(".run-links")).toBeNull();
