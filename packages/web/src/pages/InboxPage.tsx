@@ -193,14 +193,10 @@ export function QuestionsPage() {
                 onAnswered={gone}
                 onGone={gone}
                 focus={focus?.target === question.id ? focus : null}
+                // A question with no issue has its "Watch" text link to the same page, so it gets no icon.
                 links={
-                  watchId && (
-                    <WatchIconLink
-                      to={`/watches/${encodeURIComponent(watchId)}`}
-                      label={question.issue ? "Open the watch" : "Open chat"}
-                      chat={!question.issue}
-                    />
-                  )
+                  watchId &&
+                  question.issue && <WatchIconLink to={`/watches/${encodeURIComponent(watchId)}`} label="Open the watch" />
                 }
               />
             </li>

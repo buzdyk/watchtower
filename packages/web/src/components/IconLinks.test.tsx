@@ -45,11 +45,12 @@ describe("icon links", () => {
     expect(screen.getByRole("link", { name: "Pull request https://example.com/review" })).toBeInTheDocument();
   });
 
-  it("shows a tower for a watch and a speech bubble for a chat, with the label as name and tooltip, in the same tab", () => {
+  it("shows a tower for a watch, a speech bubble for a chat and a play button for a started watch, in the same tab", () => {
     render(
       <MemoryRouter>
         <WatchIconLink to="/watches/w1" label="Open the watch" />
-        <WatchIconLink to="/watches/w2" label="Open chat" chat />
+        <WatchIconLink to="/watches/w2" label="Open chat" kind="chat" />
+        <WatchIconLink to="/watches/w3" label="Open the watch of WT-40" kind="started" />
       </MemoryRouter>,
     );
     const watch = screen.getByRole("link", { name: "Open the watch" });
@@ -66,6 +67,13 @@ describe("icon links", () => {
     expect(chat).toHaveAttribute("title", "Open chat");
     expectOneHiddenIcon(chat);
     expect(chat.querySelector("svg")).toHaveClass("lucide-message-square");
+    const started = screen.getByRole("link", { name: "Open the watch of WT-40" });
+    expect(started).toHaveAttribute("href", "/watches/w3");
+    expect(started).toHaveAttribute("title", "Open the watch of WT-40");
+    expect(started).toHaveClass("icon-link");
+    expect(started).not.toHaveAttribute("target");
+    expectOneHiddenIcon(started);
+    expect(started.querySelector("svg")).toHaveClass("lucide-circle-play");
   });
 
   it("shows the icon gray, and darker on hover and on keyboard focus", () => {

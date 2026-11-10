@@ -575,7 +575,11 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
         {e.decidedBy === "watchtower" && <DecidedByWatchTower />}
         {e.issue && <IssueLink issue={e.issue} withTitle cardTitle={e.title} />}
         {e.status === "filed" && e.startedWatchId && (
-          <WatchIconLink to={`/watches/${encodeURIComponent(e.startedWatchId)}`} label={`Open the watch of ${e.issue}`} />
+          <WatchIconLink
+            to={`/watches/${encodeURIComponent(e.startedWatchId)}`}
+            label={`Open the watch of ${e.issue}`}
+            kind="started"
+          />
         )}
         {e.status === "fixed" && e.sha && <CopySha sha={e.sha} />}
         <Time at={at} />

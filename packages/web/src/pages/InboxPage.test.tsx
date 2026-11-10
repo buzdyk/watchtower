@@ -325,7 +325,7 @@ describe("questions", () => {
     expect(within(open).getByRole("link", { name: "Open the watch" }).querySelector("svg")).toHaveClass("lucide-tower-control");
   });
 
-  it("shows a card without an issue with a link to its watch in place of the issue key", async () => {
+  it("shows a card without an issue with one link to its watch, in place of the issue key", async () => {
     const chat = run({ id: "r2", watchId: "w2", issue: null, status: "waiting" });
     const v = view(
       fakeClient({ runs: async () => [chat], open: async () => [question({ runId: "r2", watchId: "w2", issue: null })] }),
@@ -336,9 +336,9 @@ describe("questions", () => {
     expect(within(open).queryByText("No issue")).not.toBeInTheDocument();
     expect(within(open).queryByRole("link", { name: /^WT-/ })).not.toBeInTheDocument();
     expect(within(open).getByRole("radio", { name: "SQLite file Recommended" })).toBeInTheDocument();
-    expectWatchIcon(open, "Open chat", "/watches/w2");
-    // A watch with no issue is a chat: the icon is a speech bubble, not a tower.
-    expect(within(open).getByRole("link", { name: "Open chat" }).querySelector("svg")).toHaveClass("lucide-message-square");
+    // The "Watch" text link is the one link to the watch: no icon opens the same page again.
+    expect(within(open).getAllByRole("link").filter((a) => a.getAttribute("href") === "/watches/w2")).toHaveLength(1);
+    expect(open.querySelector(".icon-link")).toBeNull();
   });
 
   it("shows a question with a run that is not loaded with the answer form and no link to the watch page", async () => {
