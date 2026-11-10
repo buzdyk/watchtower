@@ -123,9 +123,22 @@ The runner reads the compose stack of each worktree in `.worktrees/` of `WATCHTO
 - A worktree with no project in its `.env` gets a report with the error `the worktree has no compose project`, and no Docker command. A `ps` that fails gives a report with no services and the first line of the error.
 - The report gives the pid of `.data/runner.pid` of the worktree when that process is alive and started at or before the mtime of the file, plus 1 s. Else the pid is null: after a crash, the system can give the pid to a new process (WT-495). The check uses the rule of `runner_pid_file` in the `Makefile`, and `op_check` uses the same check.
 - When the directory of the newest run of a worktree is gone, and its last report has a running service, the report says `the worktree is gone`.
-- When a run does not parse, it can be the newest run of a worktree, so the report sends no `PUT`. `.data/runner.log` says once which runs do not parse. When `.worktrees/` does not read, and the cause is not a missing directory, the report sends no `PUT` and `.data/runner.log` says it once. A missing `.worktrees/` has no worktree.
-- The report never reports the project of the main checkout or of the checkout of the runner cli. When `WATCHTOWER_REPO` is the checkout of the runner, the runner reports no stack, and logs one line.
+- When a run does not parse, it can be the newest run of a worktree, so the report sends no `PUT`. `.data/runner.log` says once which runs do not parse. When `.worktrees/` does not read, and the cause is not a missing directory, the report sends no `PUT` to a run and `.data/runner.log` says it once. A missing `.worktrees/` has no worktree.
+- The report never reports the project of the main checkout or of the checkout of the runner cli. When `WATCHTOWER_REPO` is the checkout of the runner, the runner reports no stack to a run, sends only the snapshot, and logs one line.
 - The report only reads, so it runs also with `WATCHTOWER_STACK_CLEANUP=0` and in a worktree runner. Only the sweep stops a stack.
+
+### The snapshot of the worktree stacks
+
+In each pass, the report also sends one snapshot of all the worktree stacks of the host to `PUT /stacks`. A stack with no run is in it, for example the stack in a worktree of a person. The rules are in [ADR 0031](adrs/0031-the-runner-reports-each-worktree-stack-of-the-host-in-a-read-only-snapshot.md).
+
+- The runner lists the compose projects with `docker compose ls -a --format json`, with cwd `/` and a timeout of 30 seconds. A project is in the snapshot when its working directory is in `<repo>/.worktrees/<name>`, or in a subdirectory of it. The stack has the newest run of the worktree `<name>`, as the report to a run finds it, else no run.
+- A project in `.worktrees/` of the checkout of the runner cli is in the snapshot, with no run.
+- The project of the main checkout, the project of the checkout of the runner cli, a worktree whose name starts with a dot, and a project in another directory are not in the snapshot.
+- When the worktree directory is gone and `docker compose ls` still lists the project, the stack is in the snapshot with its services and no run.
+- The snapshot and the report to a run share the read of the services: a pass runs `docker compose ps` once for each project. A `ps` that fails or times out gives the stack no services and the first line of the error.
+- When `docker compose ls` fails, times out or gives no JSON, the snapshot has no stacks and the first line of the error. The report to a run goes on.
+- When a run does not parse, or the runs do not load, the pass sends no snapshot. When `WATCHTOWER_REPO` is the checkout of the runner, the snapshot is sent, and no stack has a run.
+- A failed `PUT /stacks` logs one line once in `.data/runner.log`. The next pass sends a new snapshot. When the runner stops during a pass, the pass runs no more command and sends no `PUT`.
 
 ## The claim backoff
 
