@@ -961,9 +961,9 @@ function FullHandoff({
         />
         Full handoff
       </label>
-      <span id={`${id}-hint`} className="visually-hidden">
-        Each next handoff run gets screenshots and the full review, with no Jev call.
-      </span>
+      <p id={`${id}-hint`} className="full-handoff-hint">
+        Each next handoff run gets the full proof and the full review, with no Jev call.
+      </p>
       {error && (
         <p className="state-error" role="alert">
           Could not set Full handoff: {error}

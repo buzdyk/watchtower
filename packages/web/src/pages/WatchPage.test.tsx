@@ -4180,8 +4180,12 @@ describe("full handoff", () => {
     await openActions(user, v);
     await waitFor(() => expect(box(v)).not.toBeChecked());
     expect(box(v)).toHaveAccessibleDescription(
-      "Each next handoff run gets screenshots and the full review, with no Jev call.",
+      "Each next handoff run gets the full proof and the full review, with no Jev call.",
     );
+    // A sighted user sees the hint too: it is not in a visually hidden element.
+    const hint = actions(v).getByText(/^Each next handoff run gets/);
+    expect(hint.closest(".visually-hidden")).toBeNull();
+    expect(hint).toHaveClass("full-handoff-hint");
     await user.click(box(v));
     expect(client.watches.setFullHandoff).toHaveBeenCalledWith("w1", { fullHandoff: true });
     await waitFor(() => expect(box(v)).toBeChecked());

@@ -1957,6 +1957,15 @@ button.link-button:disabled {
   margin: 0;
 }
 
+/* The hint of the Full handoff box goes under the row, at full width, before the reasons and the errors. */
+.full-handoff-hint {
+  flex-basis: 100%;
+  order: 1;
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--gray-11);
+}
+
 .watch-actions .watch-blocked,
 .watch-actions .state-error {
   flex-basis: 100%;
