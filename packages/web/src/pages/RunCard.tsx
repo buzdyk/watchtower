@@ -1,6 +1,5 @@
 import { Heart, HeartCrack, HeartPulse } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { Link } from "react-router";
 import type { Run } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { CopySha, CopyValue } from "../components/CopyButton.tsx";

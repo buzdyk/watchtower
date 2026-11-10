@@ -11,7 +11,6 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
-import { Link } from "react-router";
 import {
   DEV_CUTOFF,
   EXTRACTION_PAGE_MAX,
