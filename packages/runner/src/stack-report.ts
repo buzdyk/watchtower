@@ -1,5 +1,4 @@
 import type { Dirent } from "node:fs";
-import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { PutRunStack, PutStacks, Run } from "@watchtower/contract";
@@ -166,20 +165,25 @@ export function createStackReport({
 
   async function report(signal: AbortSignal): Promise<void> {
     reads = new Map();
-    // The newest run of each worktree name of <repo>/.worktrees/. With no report to a run, no stack has a run.
+    // The newest run of each worktree name of <repo>/.worktrees/, and the worktree names of <repo>/.worktrees/. With no
+    // report to a run, no stack has a run.
     let newest = new Map<string, Run>();
+    let dirs = new Set<string>();
     if (perRun) {
       const runs = await readRuns(signal);
       if (!runs) return;
       newest = runs;
+      const names = await readWorktrees(signal);
+      if (!names) return;
+      dirs = names;
     }
     const kept = new Set(await Promise.all(keep.map(composeProject)));
     if (signal.aborted) return;
     const listed = await listProjects(signal);
     if (signal.aborted) return;
-    if (perRun) await reportRuns(newest, kept, signal);
+    if (perRun) await reportRuns(newest, dirs, kept, signal);
     if (signal.aborted) return;
-    await sendSnapshot(listed, newest, kept, signal);
+    await sendSnapshot(listed, newest, dirs, kept, signal);
   }
 
   // The newest run of each worktree name, or undefined when the runs do not load or a run does not parse: then the pass
@@ -215,22 +219,27 @@ export function createStackReport({
     return newest;
   }
 
-  // The report to the newest run of each worktree.
-  async function reportRuns(newest: Map<string, Run>, kept: Set<string>, signal: AbortSignal): Promise<void> {
-    // No .worktrees/ is no worktree. Another error of the read is not: a worktree that the read does not see would get
-    // the report "the worktree is gone". The pass sends no PUT to a run. The snapshot does not read .worktrees/: it goes on.
+  // The worktree names of <repo>/.worktrees/, read once in a pass: the report to a run and the snapshot use the same
+  // names. No .worktrees/ is no worktree. Another error of the read gives undefined: a worktree that the read does not
+  // see would get the report "the worktree is gone", and its stack would have no run in the snapshot. Then the pass
+  // sends no PUT.
+  async function readWorktrees(signal: AbortSignal): Promise<Set<string> | undefined> {
     let entries: Dirent[] = [];
     try {
       entries = await readdir(root, { withFileTypes: true });
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-        if (!signal.aborted) once("readdir", `${root} does not read: ${err instanceof Error ? err.message : String(err)}: the runner reports no stack to a run`);
-        return;
+        if (!signal.aborted) once("readdir", `${root} does not read: ${err instanceof Error ? err.message : String(err)}: the runner reports no stack`);
+        return undefined;
       }
     }
     logged.delete("readdir");
     // A name that starts with a dot is not a worktree of make worktree, for example the trash of the sweep.
-    const dirs = new Set(entries.filter((d) => d.isDirectory() && !d.name.startsWith(".")).map((d) => d.name));
+    return new Set(entries.filter((d) => d.isDirectory() && !d.name.startsWith(".")).map((d) => d.name));
+  }
+
+  // The report to the newest run of each worktree. dirs holds the worktree names of <repo>/.worktrees/.
+  async function reportRuns(newest: Map<string, Run>, dirs: Set<string>, kept: Set<string>, signal: AbortSignal): Promise<void> {
     for (const [name, run] of newest) {
       if (signal.aborted) return;
       if (dirs.has(name)) await reportWorktree(name, run, kept, signal);
@@ -258,6 +267,7 @@ export function createStackReport({
   async function sendSnapshot(
     listed: Awaited<ReturnType<typeof listProjects>>,
     newest: Map<string, Run>,
+    dirs: Set<string>,
     kept: Set<string>,
     signal: AbortSignal,
   ): Promise<void> {
@@ -269,8 +279,8 @@ export function createStackReport({
         if (signal.aborted) return;
         const of = worktreeOfProject(dir);
         if (!of || kept.has(project)) continue;
-        // A worktree that is gone has no run, as in the report to a run.
-        const run = of.in === "repo" && existsSync(join(root, of.name)) ? newest.get(of.name) : undefined;
+        // A worktree that is gone has no run, as in the report to a run: both use the same read of .worktrees/.
+        const run = of.in === "repo" && dirs.has(of.name) ? newest.get(of.name) : undefined;
         const stack = await read(project, signal);
         if (signal.aborted) return;
         stacks.push({ project, worktree: dir, runId: run?.id ?? null, ...stack });

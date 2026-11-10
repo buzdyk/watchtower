@@ -1,7 +1,7 @@
 import type { PutRunStack, PutStacks, Run, RunStack } from "@watchtower/contract";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Exec, type ExecResult, runnerPidOf } from "../src/ops.ts";
@@ -486,14 +486,32 @@ describe("the snapshot of the worktree stacks", () => {
     expect(snapshots).toHaveLength(1);
   });
 
-  it("sends the snapshot when .worktrees/ does not read for the report to a run", async () => {
+  it("sends no snapshot and runs no Docker command when .worktrees/ does not read for another cause than a missing directory", async () => {
     const repo = await repoWith([]);
     await writeFile(join(repo, ".worktrees"), "");
     const { exec } = fakeExec();
     const { pass, puts, snapshots } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a"), stack: stack(webService) })], exec);
     await pass();
+    expect(exec).not.toHaveBeenCalled();
     expect(puts).toEqual([]);
-    expect(snapshots).toEqual([{ stacks: [], error: null }]);
+    expect(snapshots).toEqual([]);
+  });
+
+  it("sends no snapshot when .worktrees/ has no permission to read, so a live run does not show with no run", async () => {
+    const repo = await repoWith(["a"]);
+    const { exec } = fakeExec({ [LS_LINE]: { exitCode: 0, output: lsOutput({ "wt-a": wt(repo, "a") }) }, [psLine("wt-a")]: { exitCode: 0, output: web } });
+    const { pass, puts, snapshots, log } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
+    await chmod(join(repo, ".worktrees"), 0o000);
+    try {
+      await pass();
+    } finally {
+      await chmod(join(repo, ".worktrees"), 0o755);
+    }
+    expect(puts).toEqual([]);
+    expect(snapshots).toEqual([]);
+    expect(log.mock.calls[0]![0]).toContain("EACCES");
+    await pass();
+    expect(snapshots).toEqual([{ stacks: [{ project: "wt-a", worktree: wt(repo, "a"), runId: "r1", services: webService, error: null }], error: null }]);
   });
 
   it("logs a failed PUT /stacks once, sends it again in the next pass, and logs it again after a PUT that succeeds", async () => {
