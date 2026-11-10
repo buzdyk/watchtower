@@ -4,6 +4,7 @@ import { BLOCKS, handoffBlocks, handoffSkills, type Shape } from "../src/handoff
 import { handoffPrompt, mergePrompt } from "../src/prompts.ts";
 
 const SKILL = readFileSync(new URL("../../../docs/skills/handoff-pr/SKILL.md", import.meta.url), "utf8");
+const RUNNER_TOOLS = readFileSync(new URL("../../../docs/agents/runner-tools.md", import.meta.url), "utf8");
 // The step headings of a markdown text, for example "## 0. Merge the base".
 const steps = (text: string) => text.match(/^## \d+\. .+$/gm) ?? [];
 
@@ -137,5 +138,26 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     expect(prompt).not.toMatch(/gh api -X PATCH|gh pr ready|git push/);
     expect(prompt).toContain("`update_pr({ ready: true })`");
     expect(prompt).toContain("`push_branch()`");
+  });
+  it("give each step that the review round table of runner-tools names to the blocks of its review", () => {
+    const rows = RUNNER_TOOLS.split("\n").filter((line) => /^\| [^|]+ \| \d\. [^|]+ \| \d\. [^|]+ \|$/.test(line));
+    expect(rows.map((row) => row.split("|")[1].trim())).toEqual([
+      "Open the round",
+      "Post each finding",
+      "Answer a fix",
+      "Give the verdicts",
+      "Answer, re-grill and give the verdicts of the outstanding items",
+      "Read the round before the close",
+      "Close the round",
+    ]);
+    const heading = (cell: string) => `## ${cell.trim().split(",")[0]}`;
+    const full = steps(handoffPrompt(42, { proof: "shots", review: "full" }));
+    const light = steps(handoffPrompt(42, { proof: "shots", review: "light" }));
+    for (const row of rows) {
+      const [, , fullCell, lightCell] = row.split("|");
+      expect(full).toContain(heading(fullCell));
+      expect(steps(SKILL)).toContain(heading(fullCell));
+      expect(light).toContain(heading(lightCell));
+    }
   });
 });
