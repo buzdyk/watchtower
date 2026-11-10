@@ -178,7 +178,7 @@ describe("suggestion cards", () => {
         watch({ id: "w4", issue: "WT-20", doneAt: "2026-10-19T10:00:00.000Z" }),
       ],
     });
-    // Each card has a watch, so the list starts minimized.
+    // Each row has a watch, so the list starts minimized.
     await user.click(await v.findByRole("button", { name: "Show" }));
     const c = await card(v, "WT-20");
     expect(await within(c).findByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute(
@@ -214,7 +214,7 @@ describe("suggestion cards", () => {
     expect(within(prove).getByText("Prove runs")).toBeInTheDocument();
     expect(within(prove).getByText("Todo")).toBeInTheDocument();
     expect(within(prove).getByRole("link", { name: "Go to the watch of WT-20" })).toHaveAttribute("href", "/watches/w5");
-    // IssueTitlesProvider reads all the issues with no params. That read is not the read of the cards.
+    // IssueTitlesProvider reads all the issues with no params. That read is not the read of the rows.
     expect(client.issues.list).toHaveBeenCalledWith({ keys: ["WT-20", "WT-7"] });
     expect(client.issues.list.mock.calls.filter(([params]) => params !== undefined)).toEqual([[{ keys: ["WT-20", "WT-7"] }]]);
     expect(client.watches.list.mock.calls).toEqual([[{ issues: ["WT-20", "WT-7"] }]]);
@@ -460,7 +460,7 @@ describe("suggestion cards", () => {
     },
   );
 
-  // The card of WT-20 waits after a 409 on Start dev. A start or a link on the card of WT-21 copies the facts, but is not a load:
+  // The row of WT-20 waits after a 409 on Start dev. A start or a link on the row of WT-21 copies the facts, but is not a load:
   // the wait stays, and the next load that finds the watch of WT-20 gives its link the focus.
   it.for(["Start dev", "Link this watch"] as const)(
     "keeps the wait of a 409 when %s on the card of another issue copies the facts",
@@ -771,7 +771,7 @@ describe("suggestion cards", () => {
     let fail = false;
     const { v } = page([], {
       getWatch: async () => withSuggestions(...lists),
-      // IssueTitlesProvider reads all the issues with no params. That read is not the read of the cards.
+      // IssueTitlesProvider reads all the issues with no params. That read is not the read of the rows.
       issues: async ({ keys } = {}) => {
         if (keys && fail) throw new Error("down");
         return [issue({ key: "WT-20", title: "Prove runs", status: "Todo" }), issue({ key: "WT-7", title: "Sync", status: "Backlog" })];
@@ -791,7 +791,7 @@ describe("suggestion cards", () => {
       expect(factsNotes(v)).toEqual([["alert", "Could not load the issues. The suggestions show the key and the summary only."]]),
     );
     expect(within(sync).getByText("It is the next step.")).toBeInTheDocument();
-    // The WT-20 card also loses its facts, so it has no start.
+    // The WT-20 row also loses its facts, so it has no start.
     expect(within(await card(v, "WT-20")).queryByRole("button", { name: "Start dev" })).not.toBeInTheDocument();
   });
 
@@ -842,7 +842,7 @@ describe("suggestion cards", () => {
     const { client, v } = page([]);
     await v.findByRole("log", { name: "Messages" });
     expect(v.queryByRole("region", { name: /^Suggested issues/ })).not.toBeInTheDocument();
-    // The issue titles of the app read the issues too. Only the facts of the cards read the watches.
+    // The issue titles of the app read the issues too. Only the facts of the rows read the watches.
     expect(client.watches.list).not.toHaveBeenCalled();
   });
 
