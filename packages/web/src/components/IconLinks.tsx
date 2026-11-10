@@ -2,34 +2,47 @@ import { CircleDot, GitPullRequest, MessageSquare, TowerControl } from "lucide-r
 import { Link } from "react-router";
 import { prText } from "./PrLink.tsx";
 
+// size: the size of the icon in px. 14 next to --text-xs (a .card-meta), 16 in the other rows, as CopyButton.
+type IconSize = 14 | 16;
+
 // The issue page of the key, in the same tab. The icon has no text, so the name of the link is also the tooltip.
-export function IssueIconLink({ issue }: { issue: string }) {
+export function IssueIconLink({ issue, size = 16 }: { issue: string; size?: IconSize }) {
   const label = `Issue ${issue}`;
   return (
     <Link className="icon-link" to={`/issues/${encodeURIComponent(issue)}`} aria-label={label} title={label}>
-      <CircleDot className="icon" size={16} aria-hidden="true" focusable="false" />
+      <CircleDot className="icon" size={size} aria-hidden="true" focusable="false" />
     </Link>
   );
 }
 
 // The pull request in a new tab. The link has the same name as PrLink gives the pull request. The icon has no text, so
 // the name is also the tooltip.
-export function PrIconLink({ url }: { url: string }) {
+export function PrIconLink({ url, size = 16 }: { url: string; size?: IconSize }) {
   const label = `Pull request ${prText(url)}`;
   return (
     <a className="icon-link" href={url} target="_blank" rel="noreferrer" aria-label={label} title={label}>
-      <GitPullRequest className="icon" size={16} aria-hidden="true" focusable="false" />
+      <GitPullRequest className="icon" size={size} aria-hidden="true" focusable="false" />
     </a>
   );
 }
 
 // A watch page, or a run page, in the same tab: a tower for a watch, a speech bubble for a chat. The icon has no text,
 // so the label is the name of the link and its tooltip.
-export function WatchIconLink({ to, label, chat = false }: { to: string; label: string; chat?: boolean }) {
+export function WatchIconLink({
+  to,
+  label,
+  chat = false,
+  size = 16,
+}: {
+  to: string;
+  label: string;
+  chat?: boolean;
+  size?: IconSize;
+}) {
   const Icon = chat ? MessageSquare : TowerControl;
   return (
     <Link className="icon-link" to={to} aria-label={label} title={label}>
-      <Icon className="icon" size={16} aria-hidden="true" focusable="false" />
+      <Icon className="icon" size={size} aria-hidden="true" focusable="false" />
     </Link>
   );
 }

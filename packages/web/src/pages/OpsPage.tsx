@@ -337,7 +337,7 @@ function ReleaseLine({ release }: { release: Release }) {
             {release.failedStep ? `Failed step: ${release.failedStep}` : "No step recorded"}
           </span>
         )}
-        <WatchIconLink to={`/runs/${encodeURIComponent(release.runId)}`} label="Open the watch" />
+        <WatchIconLink to={`/runs/${encodeURIComponent(release.runId)}`} label="Open the watch" size={14} />
       </p>
     </article>
   );
@@ -367,7 +367,7 @@ function ReleaseRow({ release }: { release: Release }) {
         </span>
         {release.sha && <CopyButton text={release.sha} label="Copy SHA" quiet size={14} />}
         {/* The run of a release is an ops run: /runs/:id opens its watch. */}
-        <WatchIconLink to={`/runs/${encodeURIComponent(release.runId)}`} label="Open the watch" />
+        <WatchIconLink to={`/runs/${encodeURIComponent(release.runId)}`} label="Open the watch" size={14} />
       </p>
       {release.status === "done" && <ReleasePublish release={release} />}
       {release.failedStep && <p className="run-error">Failed step: {release.failedStep}</p>}
@@ -468,7 +468,7 @@ function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
             <span>Last op</span>
             <span className={`badge badge-${run.status}`}>{run.status}</span>
             <Time at={run.createdAt} />
-            <WatchIconLink to={`/watches/${encodeURIComponent(run.watchId)}`} label="Open the watch" />
+            <WatchIconLink to={`/watches/${encodeURIComponent(run.watchId)}`} label="Open the watch" size={14} />
           </p>
           {/* The supervisor gives a failed op the error as its summary too: the card shows that text once, as the error. */}
           {run.summary && run.summary !== run.error && <p className="run-summary">{run.summary}</p>}

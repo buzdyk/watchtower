@@ -34,7 +34,7 @@ const iconTags = (text: string) => {
 // The files whose icons go next to --text-xs: the run count and the heartbeat of a row header.
 const SMALL = ["components/RunStatusIcon.tsx", "pages/RunCard.tsx"];
 // The files whose icon takes its size from a prop: the caller sets 14 next to --text-xs.
-const BY_PROP = ["components/CopyButton.tsx"];
+const BY_PROP = ["components/CopyButton.tsx", "components/IconLinks.tsx"];
 
 describe("icon size and stroke", () => {
   const files = sources(import.meta.dirname).map((file) => ({

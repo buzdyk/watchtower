@@ -2513,6 +2513,8 @@ describe("watch header", () => {
     expect(link).toHaveAttribute("href", pr);
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute("rel", "noreferrer");
+    // The title line is not a .card-meta, so the icon is 16 px.
+    expect(link.querySelector("svg")).toHaveAttribute("width", "16");
     // One line: the title, the issue icon link, the PR icon link.
     const heading = await v.findByRole("heading", { level: 1, name: "Store the agent messages" });
     const line = heading.parentElement!;

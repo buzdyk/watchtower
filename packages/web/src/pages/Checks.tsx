@@ -44,7 +44,7 @@ function CheckCard({ check, other }: { check: Check; other: boolean }) {
             ended <Time at={check.doneAt} />
           </span>
         )}
-        {other && <WatchIconLink to={`/watches/${encodeURIComponent(check.watchId)}`} label="Open the watch of the check" />}
+        {other && <WatchIconLink to={`/watches/${encodeURIComponent(check.watchId)}`} label="Open the watch of the check" size={14} />}
       </p>
       <h2 id={`${id}-title`} className="card-title">
         {check.title}
