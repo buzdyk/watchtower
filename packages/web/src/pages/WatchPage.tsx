@@ -1424,11 +1424,11 @@ function FactsNote({ chat }: { chat: Chat }) {
   if (!chat.factsFailed) return null;
   return chat.facts ? (
     <p className="state" role="status">
-      Could not load the issues. The cards may be out of date.
+      Could not load the issues. The suggestions may be out of date.
     </p>
   ) : (
     <p className="state state-error" role="alert">
-      Could not load the issues. The cards show the key and the summary only.
+      Could not load the issues. The suggestions show the key and the summary only.
     </p>
   );
 }

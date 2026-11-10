@@ -535,7 +535,7 @@ describe("suggestion cards", () => {
     await waitFor(() => expect(within(c).getByRole("button", { name: "Start dev" })).toHaveFocus());
     fail = true;
     await reload();
-    expect(factsNotes(v)).toEqual([["status", "Could not load the issues. The cards may be out of date."]]);
+    expect(factsNotes(v)).toEqual([["status", "Could not load the issues. The suggestions may be out of date."]]);
     act(() => button.blur());
     expect(document.body).toHaveFocus();
     fail = false;
@@ -758,7 +758,7 @@ describe("suggestion cards", () => {
     expect(within(c).getByText("Prove runs")).toBeInTheDocument();
     expect(within(c).getByRole("button", { name: "Start dev" })).toBeInTheDocument();
     expect(v.queryByRole("alert")).not.toBeInTheDocument();
-    expect(factsNotes(v)).toEqual([["status", "Could not load the issues. The cards may be out of date."]]);
+    expect(factsNotes(v)).toEqual([["status", "Could not load the issues. The suggestions may be out of date."]]);
     fail = false;
     await reload();
     await waitFor(() => expect(factsNotes(v)).toEqual([]));
@@ -788,7 +788,7 @@ describe("suggestion cards", () => {
     const sync = await card(v, "WT-7");
     // The last facts have only WT-20, so they do not tell about WT-7.
     await waitFor(() =>
-      expect(factsNotes(v)).toEqual([["alert", "Could not load the issues. The cards show the key and the summary only."]]),
+      expect(factsNotes(v)).toEqual([["alert", "Could not load the issues. The suggestions show the key and the summary only."]]),
     );
     expect(within(sync).getByText("It is the next step.")).toBeInTheDocument();
     // The WT-20 card also loses its facts, so it has no start.
@@ -807,7 +807,7 @@ describe("suggestion cards", () => {
     const log = await v.findByRole("log", { name: "Messages" });
     await v.findAllByRole("region", { name: /^Suggested issues/ });
     const alert = await v.findByRole("alert");
-    expect(alert).toHaveTextContent("Could not load the issues. The cards show the key and the summary only.");
+    expect(alert).toHaveTextContent("Could not load the issues. The suggestions show the key and the summary only.");
     expect(v.getAllByRole("alert")).toHaveLength(1);
     expect(log).not.toContainElement(alert);
     expect(factsNotes(v)).toHaveLength(1);
