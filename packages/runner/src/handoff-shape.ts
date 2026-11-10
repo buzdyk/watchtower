@@ -15,11 +15,20 @@ export const LIGHT_THRESHOLD = 0.8;
 // The files that the commits of the worktree change since its merge base with at (for example origin/main), with
 // the counts of `git diff --numstat`. A rename counts as a delete and an add, so each path is a plain path. -z gives
 // each path as it is: without it, git quotes a path with a non-ASCII character, and a hold path does not match it.
+// The pick runs before step 0 merges the base. When a stacked base was rebased or amended after the branch merged
+// it, the merge base is old, and its diff also has the files of the base PR. So only the paths that also differ
+// between at and HEAD stay, each with its counts against the merge base.
 export async function branchLineCounts(worktree: string, at: string, exec: ExecFn = execFileAsync): Promise<BranchFile[]> {
   const git = async (args: string[]) => (await exec("git", args, { cwd: worktree, env: process.env, timeout: 10_000 })).stdout;
+  const numstat = async (from: string) => parseNumstat(await git(["diff", "-z", "--numstat", "--no-renames", from, "HEAD"]));
   const mergeBase = (await git(["merge-base", "HEAD", at])).trim();
-  // With --no-renames, each record is "added\tremoved\tpath" and ends with a NUL.
-  const out = await git(["diff", "-z", "--numstat", "--no-renames", mergeBase, "HEAD"]);
+  const [files, differ] = await Promise.all([numstat(mergeBase), numstat(at)]);
+  const paths = new Set(differ.map((f) => f.path));
+  return files.filter((f) => paths.has(f.path));
+}
+
+// With --no-renames, each record of `git diff -z --numstat` is "added\tremoved\tpath" and ends with a NUL.
+function parseNumstat(out: string): BranchFile[] {
   return out
     .split("\0")
     .filter((record) => record !== "")

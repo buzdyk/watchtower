@@ -204,6 +204,41 @@ describe("the Jev handoff call", () => {
     expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "hold-path", model: "jev-latest@1.14.0" });
   });
 
+  // A stacked branch: feature starts on stack, stack is amended after that, so the merge base of feature and
+  // stack is the commit of main. The stack PR adds a migration, a hold path.
+  function stackedRepo(): string {
+    const dir = mkdtempSync(join(tmpdir(), "handoff-shape-"));
+    dirs.push(dir);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "t@example.com");
+    git("config", "user.name", "t");
+    writeFileSync(join(dir, "a.ts"), "one\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "base");
+    git("checkout", "-q", "-b", "stack");
+    mkdirSync(join(dir, "packages/api/migrations"), { recursive: true });
+    writeFileSync(join(dir, "packages/api/migrations/0001_x.sql"), "create table x;\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "stack");
+    git("checkout", "-q", "-b", "feature");
+    writeFileSync(join(dir, "feat.ts"), "export const x = 1;\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "feature");
+    git("checkout", "-q", "stack");
+    git("commit", "-q", "--amend", "-m", "stack, amended");
+    git("checkout", "-q", "feature");
+    return dir;
+  }
+
+  it("a stacked base that was amended after the branch: only the paths of the branch, not the paths of the base PR", async () => {
+    const dir = stackedRepo();
+    expect(await branchLineCounts(dir, "stack")).toEqual([{ path: "feat.ts", added: 1, removed: 0 }]);
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => jevAnswer(0.9, 0.9)) } satisfies JevPort;
+    const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: () => {} });
+    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "light", reviewReason: "jev" });
+  });
+
   it("a non-ASCII path under a hold path holds the review: full with the reason hold-path", async () => {
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => jevAnswer(0.9, 0.9)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: () => {} });
