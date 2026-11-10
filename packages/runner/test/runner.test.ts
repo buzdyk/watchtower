@@ -339,6 +339,8 @@ describe("startRun", () => {
         }),
         { timeoutMs: POST_TIMEOUT_MS },
       ],
+      // The fake query fires no Stop hook, so the runner posts the stop.
+      ["run1", { kind: "stop", agent: null, at: expect.any(String) }, { timeoutMs: POST_TIMEOUT_MS }],
     ]);
   });
 
@@ -567,6 +569,16 @@ describe("startRun", () => {
     });
   });
 
+  // The SDK fires no Stop hook for a query that throws.
+  it("records a stop activity when the query throws", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      throw new Error("Claude Code process exited with code 1");
+    });
+    expect(await runner.startRun(claimed, start)).toBe("failed");
+    expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["run1", "stop", null]]);
+  });
+
   it("ends failed when the result is an error", async () => {
     const { fake, runner } = setup(async function* () {
       yield init("sdk-1");
@@ -617,6 +629,23 @@ describe("startRun", () => {
         recommendation: "a",
       });
       yield result();
+    });
+    expect(await runner.startRun(claimed, start)).toBe("waiting");
+    expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["run1", "stop", null]]);
+  });
+
+  it("records a stop activity when the query throws after ask_question", async () => {
+    const { fake, runner } = setup(async function* ({ call }) {
+      yield init("sdk-1");
+      await call("ask_question", {
+        question: "Q?",
+        options: [
+          { key: "a", label: "A" },
+          { key: "b", label: "B" },
+        ],
+        recommendation: "a",
+      });
+      throw new Error("Claude Code process exited with code 1");
     });
     expect(await runner.startRun(claimed, start)).toBe("waiting");
     expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["run1", "stop", null]]);
@@ -2923,15 +2952,6 @@ describe("restarts", () => {
     expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["run1", "stop", null]]);
   });
 
-  it("records no stop activity when stop comes before the turn starts", async () => {
-    const { fake, runner } = setup(async function* () {
-      yield init("sdk-1");
-    });
-    await runner.stop();
-    await runner.startRun(claimed, start);
-    expect(fake.runs.addActivity).not.toHaveBeenCalled();
-  });
-
   it("leaves the run waiting and does not interrupt it when stop comes after ask_question", async () => {
     const { fake, runner } = setup(async function* ({ options, call }) {
       yield init("sdk-1");
@@ -4239,6 +4259,8 @@ describe("restarts", () => {
       expect(a.calls).toHaveLength(0);
       expect(fake.wakeups.ack).not.toHaveBeenCalled();
       expect(linear.comment).not.toHaveBeenCalled();
+      // No agent ran, so the turn has no stop activity.
+      expect(fake.runs.addActivity).not.toHaveBeenCalled();
       expect(fake.runs.interrupt).not.toHaveBeenCalled();
       expect(pending.map((w) => w.id)).toEqual(["w1"]);
       expect(current()).toMatchObject({ status: "waiting", error: "Earlier." });
