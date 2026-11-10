@@ -3,9 +3,10 @@
 //
 // Reads the api and prints one row for each shape (proof/review) and one row "none" for the handoff runs with no
 // shape, for example the runs from before the shapes. A handoff run is in the window when the runner claimed it
-// and it was created at or after --since. Columns:
+// and it was created at or after --since. Only a handoff run that ended (done or failed) counts. A note under the
+// table gives the count of the others. Columns:
 //
-//   handoffs   the count of handoff runs.
+//   handoffs   the count of handoff runs that ended.
 //   hours/h    the run hours for each handoff with activity: the time between the activities of the run, without the time
 //              from a stop (the end of a turn) to the next activity, when the run waits. A gap counts as 30 min
 //              at most: some turns end with no stop activity.
@@ -92,8 +93,13 @@ function activeMs(activities) {
 // "none" for a run with no shape. An api from before the shapes gives no handoffShape field.
 const shapeOf = (run) => (run.handoffShape ? `${run.handoffShape.proof}/${run.handoffShape.review}` : "none");
 
+// The statuses of a run that ended. The other statuses can still change the counts and the shape.
+const ENDED = new Set(["done", "failed"]);
+
 const runs = await get("/runs");
-const handoffs = runs.filter((r) => r.kind === "handoff" && r.claimedAt !== null && time(r.createdAt) >= since.getTime());
+const inWindow = runs.filter((r) => r.kind === "handoff" && r.claimedAt !== null && time(r.createdAt) >= since.getTime());
+const handoffs = inWindow.filter((r) => ENDED.has(r.status));
+const notEnded = inWindow.length - handoffs.length;
 
 const rows = new Map([["none", { handoffs: 0, active: 0, ms: 0, subagents: 0, tools: 0, answers: 0, extractions: 0 }]]);
 const atLimit = [];
@@ -118,13 +124,13 @@ for (const run of handoffs) {
 
 // The misses, one watch at a time.
 const byWatch = Map.groupBy(handoffs, (r) => r.watchId);
-for (const [watchId, inWindow] of byWatch) {
+for (const [watchId, ofWatch] of byWatch) {
   const watch = await get(`/watches/${encodeURIComponent(watchId)}`);
   const watchRuns = [...watch.runs].sort((a, b) => time(a.createdAt) - time(b.createdAt));
   const allHandoffs = watchRuns.filter((r) => r.kind === "handoff");
   // The handoff of the watch that is the last one before the time, or undefined.
   const handoffBefore = (at) => allHandoffs.filter((h) => time(h.createdAt) < at).at(-1);
-  const counted = new Set(inWindow.map((r) => r.id));
+  const counted = new Set(ofWatch.map((r) => r.id));
 
   for (const answer of watchRuns.filter((r) => r.kind === "answer")) {
     const handoff = handoffBefore(time(answer.createdAt));
@@ -172,6 +178,9 @@ for (const line of table) {
 }
 if (atLimit.length > 0) {
   process.stdout.write(`\n${atLimit.length} run(s) at the limit of ${ACTIVITY_LIMIT} activities: their counts are low. ${atLimit.join(", ")}\n`);
+}
+if (notEnded > 0) {
+  process.stdout.write(`\n${notEnded} handoff run(s) in the window have not ended: not counted.\n`);
 }
 if (noActivity.length > 0) {
   process.stdout.write(

@@ -18,7 +18,7 @@ import { createServer } from "node:http";
 
 const at = (day, hour, minute = 0) => new Date(Date.UTC(2026, 10, day, hour, minute)).toISOString();
 const run = (id, watchId, kind, createdAt, more = {}) =>
-  ({ id, watchId, kind, createdAt, claimedAt: createdAt, handoffShape: null, ...more });
+  ({ id, watchId, kind, status: "done", createdAt, claimedAt: createdAt, handoffShape: null, ...more });
 const shape = (proof, review) => ({ proof, review, proofReason: "jev", reviewReason: "jev", model: null, pOutput: 0.9, pLight: 0.9 });
 const act = (kind, time, agent = null) => ({ kind, at: time, agent });
 
@@ -29,6 +29,7 @@ const act = (kind, time, agent = null) => ({ kind, at: time, agent });
 // w4: a handoff with no activity, as a run older than the retention of the activity.
 // w5: a handoff with a tool and a stop at the same time, then a wait.
 // w6: a handoff with a gap of 10 h and no stop before it.
+// w7: a running handoff, before the pick of its shape.
 const { handoffShape: _, ...noField } = run("h3", "w2", "handoff", at(5, 10));
 const runs = [
   run("h1", "w1", "handoff", at(3, 10), { handoffShape: shape("output", "light") }),
@@ -38,11 +39,12 @@ const runs = [
   run("h5", "w2", "handoff", at(1, 10)),
   run("a3", "w2", "answer", at(2, 10)),
   noField,
-  run("h4", "w2", "handoff", at(6, 10), { claimedAt: null }),
+  run("h4", "w2", "handoff", at(6, 10), { status: "queued", claimedAt: null }),
   run("h6", "w3", "handoff", at(5, 10)),
   run("i1", "w3", "implementation", at(5, 9)),
   run("h11", "w4", "handoff", at(5, 10), { handoffShape: shape("output", "light") }),
   run("h7", "w5", "handoff", at(5, 10), { handoffShape: shape("shots", "light") }),
+  run("h10", "w7", "handoff", at(5, 10), { status: "running" }),
   run("h9", "w6", "handoff", at(5, 10), { handoffShape: shape("output", "full") }),
 ];
 const watches = {
@@ -52,6 +54,7 @@ const watches = {
   w4: { id: "w4", prMergedAt: null },
   w5: { id: "w5", prMergedAt: null },
   w6: { id: "w6", prMergedAt: null },
+  w7: { id: "w7", prMergedAt: null },
 };
 // The activities of each run in the order that the api stored them, the seq order. The api does not send the seq.
 const activity = {
@@ -90,6 +93,7 @@ const activity = {
     act("tool", at(5, 20, 20)),
     act("stop", at(5, 20, 40)),
   ],
+  h10: [act("tool", at(5, 10)), act("tool", at(5, 10, 10))],
   // 1000 tools, one each minute: 999 min.
   h6: Array.from({ length: 1000 }, (_, i) => act("tool", at(5, 10, i))),
 };
@@ -149,12 +153,13 @@ check "output/light: 2 handoffs, 1.5 h, 1 subagent, 3 tools from the one with ac
 check "a run with no activity gets a note" '[[ $out == *"1 run(s) with no activity"*"not in hours/h, subagents/h and tools/h"*h11* ]]'
 check "shots/full: 1 handoff, 2 h, 2 subagents, 2 tools, 1 answer run, 2 extractions after the merge" \
   '[ "$(row shots/full)" = "shots/full 1 2.00 2.0 2.0 1 2" ]'
-check "none: the run with no shape field and the run at the limit, not the queued run or the run before the window" \
+check "none: the run with no shape field and the run at the limit, not the queued run, the running run or the run before the window" \
   '[ "$(row none)" = "none 2 8.50 0.0 500.5 0 0" ]'
 check "shots/light: a stop at the time of the tool before it ends the turn, so the wait of 4 h does not count" \
   '[ "$(row shots/light)" = "shots/light 1 1.00 0.0 3.0 0 0" ]'
 check "output/full: a gap of 10 h with no stop before it counts as 30 min" \
   '[ "$(row output/full)" = "output/full 1 1.17 0.0 3.0 0 0" ]'
+check "a handoff that has not ended gets a note" '[[ $out == *"1 handoff run(s) in the window have not ended: not counted."* ]]'
 check "the row with no shape comes first" '[ "$(echo "$out" | sed -n 4p | cut -d" " -f1)" = none ]'
 check "a run at the activity limit gets a note" '[[ $out == *"1 run(s) at the limit of 1000 activities"*h6* ]]'
 
