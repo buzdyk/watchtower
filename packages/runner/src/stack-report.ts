@@ -130,7 +130,7 @@ export function createStackReport({
       // A row with no service name is not a service of the contract.
       return { services: parseComposePs(output).filter((s) => s.name !== ""), error: null };
     } catch (err) {
-      return { services: null, error: errorOf(`docker compose ps gave no JSON (${err instanceof Error ? err.message : String(err)})`) };
+      return { services: null, error: errorOf(`docker compose ps gave no JSON that parses (${err instanceof Error ? err.message : String(err)})`) };
     }
   }
 
@@ -157,15 +157,11 @@ export function createStackReport({
     const output = ls.output.trim();
     if (ls.exitCode === 124) return { error: errorOf(`docker compose ls timed out after ${COMPOSE_LS_TIMEOUT_MS / 1000} s`) };
     if (ls.exitCode !== 0) return { error: errorOf(`docker compose ls exited with ${ls.exitCode}: ${output || "no output"}`) };
-    // The output holds stderr too: a warning of docker, for example on a Docker config that does not parse, can come
-    // before the JSON. The JSON starts at the first line that starts with [. With no such line, the parse gets all the
-    // output.
-    const lines = output.split("\n");
-    const start = lines.findIndex((l) => l.startsWith("["));
+    // The output holds stderr too: parseComposeLs reads only its JSON lines, so a warning of Docker is not parsed.
     try {
-      return { projects: parseComposeLs(start < 0 ? output : lines.slice(start).join("\n"), { absolute: true }) };
+      return { projects: parseComposeLs(output, { absolute: true }) };
     } catch (err) {
-      return { error: errorOf(`docker compose ls gave no JSON (${err instanceof Error ? err.message : String(err)})`) };
+      return { error: errorOf(`docker compose ls gave no JSON that parses (${err instanceof Error ? err.message : String(err)})`) };
     }
   }
 

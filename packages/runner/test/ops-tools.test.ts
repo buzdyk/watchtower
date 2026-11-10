@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
-import { commandEnv, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, parseMergedPrs, pullFollowUp, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
+import { commandEnv, composeJson, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, parseMergedPrs, pullFollowUp, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, release, run, serveRuns } from "./fakes.ts";
 import { callTool, type ExecState, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
@@ -1319,6 +1319,47 @@ describe("parseComposePs", () => {
       { name: "watchtower-db", state: "running", health: null },
     ]);
     expect(parseComposePs("")).toEqual([]);
+  });
+
+  const warning = "WARNING: Error parsing config file (/root/.docker/config.json): unexpected end of JSON input";
+  const warn = 'WARN[0000] Error parsing config file';
+  const api = { Service: "watchtower-api", State: "running", Health: "healthy" };
+  const db = { Service: "watchtower-db", State: "running", Health: "" };
+  const services = [
+    { name: "watchtower-api", state: "running", health: "healthy" },
+    { name: "watchtower-db", state: "running", health: null },
+  ];
+
+  it("reads a JSON array as with no warning, when a warning line is before or after it", () => {
+    const array = JSON.stringify([api, db]);
+    expect(parseComposePs(`${warning}\n${array}\n`)).toEqual(services);
+    expect(parseComposePs(`${array}\n${warn}\n`)).toEqual(services);
+    expect(parseComposePs(`${warning}\n  ${array}\n${warn}`)).toEqual(services);
+  });
+
+  it("reads JSON lines as with no warning, when a warning line is before, among or after them", () => {
+    const a = JSON.stringify(api);
+    const b = JSON.stringify(db);
+    expect(parseComposePs(`${warning}\n${a}\n${b}\n`)).toEqual(services);
+    expect(parseComposePs(`${a}\n${warn}\n${b}\n`)).toEqual(services);
+    expect(parseComposePs(`${a}\n${b}\n${warning}\n`)).toEqual(services);
+  });
+
+  it("gives no rows for only warning lines", () => {
+    expect(parseComposePs(`${warning}\n${warn}\n`)).toEqual([]);
+    expect(parseComposePs("  \n")).toEqual([]);
+  });
+
+  it("throws for a JSON line that does not parse, with a warning line or not", () => {
+    expect(() => parseComposePs(`${warning}\n{"Service": "cut\n`)).toThrow();
+    expect(() => parseComposePs(`[{"Service": "cut\n${warn}`)).toThrow();
+  });
+});
+
+describe("composeJson", () => {
+  it("keeps only the lines that start with { or [ after leading whitespace", () => {
+    expect(composeJson('WARNING: x\n  {"a":1}  \nWARN[0000] y\n[1]\n\nplain\n')).toBe('{"a":1}\n[1]');
+    expect(composeJson("WARNING: x\n")).toBe("");
   });
 });
 

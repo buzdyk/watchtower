@@ -170,13 +170,31 @@ describe("the report of the stacks", () => {
     expect(puts[0]!.report.error).toHaveLength(500);
   });
 
-  it("reports services: null and an error when ps gives no JSON", async () => {
+  it("reports services: null and an error when ps gives JSON that does not parse", async () => {
     const repo = await repoWith(["a"]);
-    const { exec } = fakeExec({ [psLine("wt-a")]: { exitCode: 0, output: "not json" } });
+    const { exec } = fakeExec({ [psLine("wt-a")]: { exitCode: 0, output: '{"Service": "cut' } });
     const { pass, puts } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
     await pass();
-    expect(puts[0]!.report).toMatchObject({ project: "wt-a", services: null, error: expect.stringMatching(/^docker compose ps gave no JSON/) });
+    expect(puts[0]!.report).toMatchObject({ project: "wt-a", services: null, error: expect.stringMatching(/^docker compose ps gave no JSON that parses/) });
     expect(puts[0]!.report.error).not.toContain("\n");
+  });
+
+  it("reads the services of ps when a warning of Docker is in the output", async () => {
+    const repo = await repoWith(["a"]);
+    const output = `WARNING: Error parsing config file (/root/.docker/config.json)\n{"Service":"web","State":"running","Health":""}\n`;
+    const { exec } = fakeExec({ [psLine("wt-a")]: { exitCode: 0, output } });
+    const { pass, puts } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
+    await pass();
+    expect(puts[0]!.report).toMatchObject({ services: [{ name: "web", state: "running", health: null }], error: null });
+  });
+
+  it("keeps the warning of Docker in the error when ps exits with an error", async () => {
+    const repo = await repoWith(["a"]);
+    const output = "WARN[0000] Error parsing config file\nno such project\n";
+    const { exec } = fakeExec({ [psLine("wt-a")]: { exitCode: 1, output } });
+    const { pass, puts } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
+    await pass();
+    expect(puts[0]!.report).toMatchObject({ services: null, error: "docker compose ps exited with 1: WARN[0000] Error parsing config file" });
   });
 
   it("reports services: null and an error when ps times out", async () => {
@@ -480,7 +498,8 @@ describe("the snapshot of the worktree stacks", () => {
   it.each([
     ["exits with an error", { exitCode: 1, output: "cannot connect ghp_secret\nmore\n" }, "docker compose ls exited with 1: cannot connect [redacted]"],
     ["times out", { exitCode: 124, output: "" }, "docker compose ls timed out after 30 s"],
-    ["gives no JSON", { exitCode: 0, output: "not json" }, expect.stringMatching(/^docker compose ls gave no JSON/)],
+    ["gives JSON that does not parse", { exitCode: 0, output: '[{"Name": "cut\n' }, expect.stringMatching(/^docker compose ls gave no JSON that parses/)],
+    ["gives only a warning of Docker", { exitCode: 0, output: "WARNING: Error parsing config file\n" }, "docker compose ls gave no JSON that parses (no JSON line)"],
   ])("sends { stacks: null, error } when docker compose ls %s, and the report to a run goes on", async (_case, result, error) => {
     const repo = await repoWith(["a"]);
     const { exec } = fakeExec({ [LS_LINE]: result, [psLine("wt-a")]: { exitCode: 0, output: web } });
@@ -549,15 +568,31 @@ describe("the snapshot of the worktree stacks", () => {
     expect(log).toHaveBeenCalledTimes(2);
   });
 
-  it("reads the JSON of docker compose ls after a warning of docker on the lines before it", async () => {
+  it.each([
+    ["before it", (json: string) => `WARNING: Error parsing config file (x)\n${json}\n`],
+    ["after it", (json: string) => `${json}\nWARN[0000] Error parsing config file\n`],
+    ["before it and after it", (json: string) => `WARNING: Error parsing config file (x)\n  ${json}\nWARN[0000] Error parsing config file\n`],
+  ])("reads the JSON of docker compose ls as with no warning, with a warning of Docker %s", async (_case, outputOf) => {
     const repo = await repoWith(["a"]);
-    const output = `WARNING: Error parsing config file (x)\n${lsOutput({ "wt-a": wt(repo, "a") })}`;
-    const { exec } = fakeExec({ [LS_LINE]: { exitCode: 0, output } });
+    const json = lsOutput({ "wt-a": wt(repo, "a") });
+    const snapshot = async (output: string) => {
+      const { exec } = fakeExec({ [LS_LINE]: { exitCode: 0, output } });
+      const { pass, snapshots } = reportWith(repo, [], exec);
+      await pass();
+      return snapshots;
+    };
+    const plain = await snapshot(json);
+    expect(plain).toEqual([{ stacks: [{ project: "wt-a", worktree: wt(repo, "a"), runId: null, services: [], error: null }], error: null }]);
+    expect(await snapshot(outputOf(json))).toEqual(plain);
+  });
+
+  it("keeps the warning of Docker in the error when docker compose ls exits with an error", async () => {
+    const repo = await repoWith(["a"]);
+    const output = "WARNING: Error parsing config file (x)\ncannot connect\n";
+    const { exec } = fakeExec({ [LS_LINE]: { exitCode: 1, output } });
     const { pass, snapshots } = reportWith(repo, [], exec);
     await pass();
-    expect(snapshots).toEqual([
-      { stacks: [{ project: "wt-a", worktree: wt(repo, "a"), runId: null, services: [], error: null }], error: null },
-    ]);
+    expect(snapshots).toEqual([{ stacks: null, error: "docker compose ls exited with 1: WARNING: Error parsing config file (x)" }]);
   });
 
   it("reads ps again in each pass: the report and the snapshot get the new state", async () => {
