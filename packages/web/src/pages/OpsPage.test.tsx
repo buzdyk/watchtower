@@ -915,6 +915,15 @@ describe("ops page", () => {
       expect(within(panel(v)).queryByRole("button")).not.toBeInTheDocument();
     });
 
+    it("links a run with no issue as No issue to its watch, and says from status for a run with no kind", async () => {
+      const v = open(async () =>
+        stacks({ stacks: [stackRow({ run: stackRun({ watchId: "w9", issue: null, kind: null }) })] }),
+      );
+      const [row] = await rows(v);
+      expect(within(row!).getByRole("link", { name: "No issue" })).toHaveAttribute("href", "/watches/w9");
+      expect(within(row!).getByText("from status")).toBeInTheDocument();
+    });
+
     it("names a stack by its worktree when the compose file is in a subdirectory of the worktree", async () => {
       const v = open(async () =>
         stacks({
