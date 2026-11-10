@@ -96,8 +96,8 @@ const BASE_TOOLS = ["Read", "Glob", "Grep"];
 const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
 // A handoff run starts subagents and runs the skills that the steps of its shape call (ADR 0009, ADR 0031).
 const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
-// The skills of a handoff run with no stored shape: it started with /handoff-pr, and keeps them on each resume
-// (ADR 0009, ADR 0031).
+// The skills of a handoff run with no stored shape: it started with /handoff-pr before the runner picked shapes, and
+// keeps them on each resume (ADR 0009, ADR 0031).
 const HANDOFF_PR_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
 // An answer run has the tools of a handoff run, and only the skills of /answer-pr (ADR 0025).
 const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
@@ -383,8 +383,9 @@ export function createAgentTurn({
                   allowDangerouslySkipPermissions: true,
                 }
               : {}),
-            // The session lists only the skills that the steps of the stored shape use, or the skills of /handoff-pr
-            // for a run with no shape. The SDK enforces the limit for the main agent. It is meant for each subagent
+            // The session lists only the skills that the steps of the shape use. The claim gives a first start the
+            // shape that it picked. A resume of a run with no shape, from before the runner picked shapes, gets the
+            // skills of /handoff-pr. The SDK enforces the limit for the main agent. It is meant for each subagent
             // too: the first live run checks it (ADR 0009). No agents option: its skills field preloads the skills
             // into each subagent, and does not limit them.
             ...(r.kind === "handoff" ? { skills: r.handoffShape ? handoffSkills(r.handoffShape) : HANDOFF_PR_SKILLS } : {}),
