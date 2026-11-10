@@ -9,7 +9,7 @@ import { worktreeOf } from "./worktree.ts";
 
 // The report of the stacks (WT-158, ADR 0010): the runner reads the compose stack of each worktree in .worktrees/ of
 // the target repo, and sends it to the newest run of that worktree. So a stack that stays up after its run ends still
-// shows. Each pass also sends one snapshot of all the worktree stacks of the host to PUT /stacks (ADR 0031), also of a
+// shows. Each pass also sends one snapshot of all the worktree stacks of the host to PUT /stacks (ADR 0032), also of a
 // stack with no run. The report only reads Docker: the sweep of ADR 0022 is the only part that stops a stack or removes
 // a worktree.
 export type StackReportPort = {
@@ -264,7 +264,7 @@ export function createStackReport({
     return undefined;
   }
 
-  // One snapshot of all the worktree stacks of the host to PUT /stacks (ADR 0031).
+  // One snapshot of all the worktree stacks of the host to PUT /stacks (ADR 0032).
   async function sendSnapshot(
     listed: Awaited<ReturnType<typeof listProjects>>,
     newest: Map<string, Run>,
