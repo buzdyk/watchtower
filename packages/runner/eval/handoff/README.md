@@ -45,5 +45,8 @@ Then one table for each axis, with one row for each threshold. The cheap value i
   gives them full review, so they are not misses of the run.
 
 A miss costs more than a case that gets the safe value with no need. Pick the lowest threshold of each
-axis with no misses, and set `OUTPUT_THRESHOLD` and `LIGHT_THRESHOLD` in `src/handoff-shape.ts` to it.
-Both start at 0.8. The last line of the report gives their values.
+axis with no misses. Set `HANDOFF_OUTPUT_THRESHOLD` and `HANDOFF_LIGHT_THRESHOLD` in
+`packages/contract/src/schemas.ts` to it, and change rule 3 of
+[ADR 0031](../../../../docs/adrs/0031-the-runner-picks-the-shape-of-a-handoff-run.md) to the same values.
+The runner and the watch page read the values from the contract. Both start at 0.8. The last line of
+the report gives their values.

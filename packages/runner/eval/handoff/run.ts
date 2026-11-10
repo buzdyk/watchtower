@@ -4,11 +4,11 @@
 //   pnpm --filter @watchtower/runner eval:handoff report   prints the report of out/results.jsonl again
 //
 // run reads JEV_API_TOKEN. Both print, for each threshold of each axis, the count of cases that get the cheap
-// value and the misses. OUTPUT_THRESHOLD and LIGHT_THRESHOLD in src/handoff-shape.ts are the pick from this report.
+// value and the misses. HANDOFF_OUTPUT_THRESHOLD and HANDOFF_LIGHT_THRESHOLD in @watchtower/contract are the pick from this report.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { LIGHT_THRESHOLD, OUTPUT_THRESHOLD } from "../../src/handoff-shape.ts";
+import { HANDOFF_LIGHT_THRESHOLD, HANDOFF_OUTPUT_THRESHOLD } from "@watchtower/contract";
 import { createJev, type JevPort } from "../../src/jev.ts";
 import { type Case, heldCase, readCases, report, reportTable, type Result } from "./cases.ts";
 
@@ -42,7 +42,7 @@ function print(results: Result[]) {
   console.log("");
   console.log(reportTable(report(results)));
   console.log("");
-  console.log(`OUTPUT_THRESHOLD is ${OUTPUT_THRESHOLD}. LIGHT_THRESHOLD is ${LIGHT_THRESHOLD}.`);
+  console.log(`HANDOFF_OUTPUT_THRESHOLD is ${HANDOFF_OUTPUT_THRESHOLD}. HANDOFF_LIGHT_THRESHOLD is ${HANDOFF_LIGHT_THRESHOLD}.`);
 }
 
 async function main(command: string | undefined) {

@@ -8,6 +8,8 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiRequestError,
+  HANDOFF_LIGHT_THRESHOLD,
+  HANDOFF_OUTPUT_THRESHOLD,
   STOPPED_BY_USER,
   ShapeReason as ShapeReasonSchema,
   type HandoffShape,
@@ -24,6 +26,22 @@ import { formatRelative } from "../time.ts";
 import type { WebClient } from "../client.tsx";
 import { CLOCK_MS } from "../useLive.ts";
 import { AgentWorking, RunCard, RunHeartbeat, resumeCommand } from "./RunCard.tsx";
+
+// The thresholds of the contract, or a value of a test. A test that sets one gives each axis another value, so it sees
+// that the card reads the threshold of each axis from the contract.
+const thresholds = vi.hoisted(() => ({ output: null as number | null, light: null as number | null }));
+vi.mock("@watchtower/contract", async (importOriginal) => {
+  const contract = await importOriginal<typeof import("@watchtower/contract")>();
+  return {
+    ...contract,
+    get HANDOFF_OUTPUT_THRESHOLD() {
+      return thresholds.output ?? contract.HANDOFF_OUTPUT_THRESHOLD;
+    },
+    get HANDOFF_LIGHT_THRESHOLD() {
+      return thresholds.light ?? contract.HANDOFF_LIGHT_THRESHOLD;
+    },
+  };
+});
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
@@ -116,6 +134,23 @@ describe("handoff shape", () => {
     );
     expect(sure).toHaveTextContent("Proof output, Jev was sure, 80% that output proof is enough");
     expect(sure).toHaveTextContent("Review full, Jev was not sure, 57% that light review is enough");
+  });
+
+  it("limits a jev-unsure axis just under the threshold of the contract to the threshold minus 1, on each axis", () => {
+    const output = HANDOFF_OUTPUT_THRESHOLD - 0.05;
+    const light = HANDOFF_LIGHT_THRESHOLD + 0.05;
+    Object.assign(thresholds, { output, light });
+    try {
+      // 4e-7 under a threshold rounds to it: floorPercent gives the threshold, and the card limits it.
+      const row = handoff(
+        shape({ ...jev, proofReason: "jev-unsure", pOutput: output - 4e-7, reviewReason: "jev-unsure", pLight: light - 4e-7 }),
+      );
+      const shown = (threshold: number) => Math.round(threshold * 100) - 1;
+      expect(row).toHaveTextContent(`Proof shots, Jev was not sure, ${shown(output)}% that output proof is enough`);
+      expect(row).toHaveTextContent(`Review full, Jev was not sure, ${shown(light)}% that light review is enough`);
+    } finally {
+      Object.assign(thresholds, { output: null, light: null });
+    }
   });
 
   it("shows the percent of a jev-unsure axis at the threshold or more, and does not limit it to 79%", () => {

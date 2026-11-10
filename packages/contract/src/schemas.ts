@@ -675,6 +675,10 @@ export const HandoffReview = z.enum(["light", "full"]);
 export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "hold-path", "user"]);
 // The reasons that end the pick (ADR 0031, rules 1 and 2): both axes have the same one, and no Jev answer.
 const pickEnds: ReadonlySet<string> = new Set(["user", "no-jev"]);
+// The threshold of each axis (ADR 0031, rule 3): at or above it, the axis takes its cheap value. The eval of
+// packages/runner/eval/handoff tunes them. A change goes to ADR 0031 too.
+export const HANDOFF_OUTPUT_THRESHOLD = 0.8;
+export const HANDOFF_LIGHT_THRESHOLD = 0.8;
 // The shape of a handoff run (ADR 0031). The safe side is shots and full. The refine accepts only a shape that the
 // rules of the pick can give. It does not check the threshold.
 export const HandoffShape = z

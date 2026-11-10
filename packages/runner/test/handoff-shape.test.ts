@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { branchLineCounts, createHandoffShape, LIGHT_THRESHOLD, OUTPUT_THRESHOLD } from "../src/handoff-shape.ts";
+import { HANDOFF_LIGHT_THRESHOLD, HANDOFF_OUTPUT_THRESHOLD } from "@watchtower/contract";
+import { branchLineCounts, createHandoffShape } from "../src/handoff-shape.ts";
 import { type BranchFile, createJev, type HandoffAnswer, handoffFilesText, type JevPort } from "../src/jev.ts";
 import handoff from "../src/jev-handoff.json" with { type: "json" };
 
@@ -103,7 +104,7 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
   });
 
   it("Jev answers, pOutput ≥ threshold: output with the reason jev", async () => {
-    const { pick } = setup({ answer: jevAnswer(OUTPUT_THRESHOLD, 0.1) });
+    const { pick } = setup({ answer: jevAnswer(HANDOFF_OUTPUT_THRESHOLD, 0.1) });
     expect(await pick("run1", input)).toMatchObject({ proof: "output", proofReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.8, pLight: 0.1 });
   });
 
@@ -113,7 +114,7 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
   });
 
   it("Jev answers, pLight ≥ threshold: light with the reason jev", async () => {
-    const { pick } = setup({ answer: jevAnswer(0.1, LIGHT_THRESHOLD) });
+    const { pick } = setup({ answer: jevAnswer(0.1, HANDOFF_LIGHT_THRESHOLD) });
     expect(await pick("run1", input)).toMatchObject({ review: "light", reviewReason: "jev", pLight: 0.8 });
   });
 

@@ -1,16 +1,11 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { globRegex, type HandoffShape } from "@watchtower/contract";
+import { globRegex, HANDOFF_LIGHT_THRESHOLD, HANDOFF_OUTPUT_THRESHOLD, type HandoffShape } from "@watchtower/contract";
 import type { BranchFile, HandoffAnswer, JevPort } from "./jev.ts";
 import { message } from "./errors.ts";
 import type { ExecFn } from "./worktree.ts";
 
 const execFileAsync: ExecFn = promisify(execFile);
-
-// The threshold of each axis (ADR 0031): at or above it, the axis takes the cheap value. The eval cases and the
-// handoff stats tune them.
-export const OUTPUT_THRESHOLD = 0.8;
-export const LIGHT_THRESHOLD = 0.8;
 
 // The branch of a worktree against at (for example origin/main). files go to Jev: the changes since the fork point
 // of HEAD from at (the old head of an amended base), or since the merge base when the reflog has no fork point.
@@ -66,8 +61,8 @@ export function pickShape({ fullHandoff, answer, held }: { fullHandoff: boolean;
   const review = held ? ({ review: "full", reviewReason: "hold-path" } as const) : null;
   const { model, pOutput, pLight } = answer;
   return {
-    ...(pOutput >= OUTPUT_THRESHOLD ? { proof: "output", proofReason: "jev" } : { proof: "shots", proofReason: "jev-unsure" }),
-    ...(review ?? (pLight >= LIGHT_THRESHOLD ? { review: "light", reviewReason: "jev" } : { review: "full", reviewReason: "jev-unsure" })),
+    ...(pOutput >= HANDOFF_OUTPUT_THRESHOLD ? { proof: "output", proofReason: "jev" } : { proof: "shots", proofReason: "jev-unsure" }),
+    ...(review ?? (pLight >= HANDOFF_LIGHT_THRESHOLD ? { review: "light", reviewReason: "jev" } : { review: "full", reviewReason: "jev-unsure" })),
     model,
     pOutput,
     pLight,

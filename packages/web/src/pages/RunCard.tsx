@@ -1,6 +1,12 @@
 import { Heart, HeartCrack, HeartPulse } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { HandoffShape, Run, ShapeReason } from "@watchtower/contract";
+import {
+  HANDOFF_LIGHT_THRESHOLD,
+  HANDOFF_OUTPUT_THRESHOLD,
+  type HandoffShape,
+  type Run,
+  type ShapeReason,
+} from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { CopySha, CopyValue } from "../components/CopyButton.tsx";
 import { WatchIconLink } from "../components/IconLinks.tsx";
@@ -85,9 +91,6 @@ function RunIds({ run }: { run: Run }) {
   );
 }
 
-// Jev is sure of a cheap value at this probability or more (ADR 0031, rule 3).
-const SURE_AT = 0.8;
-
 // Why an axis of the shape took its value (ADR 0031).
 const SHAPE_REASONS: Record<ShapeReason, string> = {
   jev: "Jev was sure",
@@ -103,8 +106,8 @@ export function HandoffShapeLine({ run }: { run: Run }) {
   if (!shape) return null;
   return (
     <p className="card-meta">
-      <ShapeAxis name="Proof" value={shape.proof} reason={shape.proofReason} p={shape.pOutput} cheap="output proof" />
-      <ShapeAxis name="Review" value={shape.review} reason={shape.reviewReason} p={shape.pLight} cheap="light review" />
+      <ShapeAxis name="Proof" value={shape.proof} reason={shape.proofReason} p={shape.pOutput} cheap="output proof" sureAt={HANDOFF_OUTPUT_THRESHOLD} />
+      <ShapeAxis name="Review" value={shape.review} reason={shape.reviewReason} p={shape.pLight} cheap="light review" sureAt={HANDOFF_LIGHT_THRESHOLD} />
       {shape.model && <span>Jev model {shape.model}</span>}
     </p>
   );
@@ -116,19 +119,22 @@ function ShapeAxis({
   reason,
   p,
   cheap,
+  sureAt,
 }: {
   name: string;
   value: HandoffShape["proof"] | HandoffShape["review"];
   reason: ShapeReason;
   p: number | null;
   cheap: string;
+  // The threshold of the axis (ADR 0031, rule 3): Jev is sure of the cheap value at it or more.
+  sureAt: number;
 }) {
-  // A value just under SURE_AT can round to it, so a value under SURE_AT on a jev-unsure axis never shows SURE_AT or
-  // more. A value at SURE_AT or more shows its own percent, on each axis.
+  // A value just under sureAt can round to it, so a value under sureAt on a jev-unsure axis never shows sureAt or
+  // more. A value at sureAt or more shows its own percent, on each axis.
   const shown = p === null ? null : floorPercent(p);
   const percent =
-    shown !== null && reason === "jev-unsure" && p !== null && p < SURE_AT
-      ? Math.min(shown, Math.round(SURE_AT * 100) - 1)
+    shown !== null && reason === "jev-unsure" && p !== null && p < sureAt
+      ? Math.min(shown, Math.round(sureAt * 100) - 1)
       : shown;
   return (
     <span>
