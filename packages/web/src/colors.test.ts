@@ -291,14 +291,19 @@ const optionCases = themes.flatMap(([theme, block]) => {
 const markCases = [...surfaceCases, ...optionCases];
 
 // Text in a status color or in gray 11 is on the page (gray 1), or on a list row under the pointer (gray 4) or with
-// the focus or the selection (gray 5). A card (gray 2) is between gray 1 and gray 4.
+// the focus or the selection (gray 5). A card (gray 2) is between gray 1 and gray 4. The text of a badge is on its
+// muted background over the same surfaces.
 const textColors = [...roles.map((role) => `${role}-fg`), "gray-11"];
 const textCases = themes.flatMap(([theme, block]) =>
-  ["gray-1", "gray-4", "gray-5"].flatMap((surface) =>
-    textColors.map(
-      (fg) => [theme, `--${fg}`, `--${surface}`, contrast(color(block, fg), color(block, surface))] as const,
-    ),
-  ),
+  ["gray-1", "gray-4", "gray-5"].flatMap((surface) => {
+    const page = color(block, surface);
+    const plain = textColors.map((fg) => [theme, `--${fg}`, `--${surface}`, contrast(color(block, fg), page)] as const);
+    const badges = roles.map((role) => {
+      const background = over(color(block, `${role}-muted`), page);
+      return [theme, `--${role}-fg`, `--${role}-muted on --${surface}`, contrast(color(block, `${role}-fg`), background)] as const;
+    });
+    return [...plain, ...badges];
+  }),
 );
 
 // The text of each component, with no tests.

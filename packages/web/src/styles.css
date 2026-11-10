@@ -16,8 +16,9 @@
   --gray-12: #1c2024;
 
   /* Status roles (GitHub Primer). fg is text and icons, muted is a soft background, emphasis is a solid
-     background with --fg-on-emphasis on it. Some fg tokens are one Primer step darker (in dark, lighter) than the fg
-     of Primer, so that their text holds 4.5:1 on a list row under the pointer or with the focus (gray 4 and 5). */
+     background with --fg-on-emphasis on it. Some fg tokens are one or two Primer steps darker in light and lighter in
+     dark, so that their text, plain or on its muted badge, holds 4.5:1 on a list row under the pointer, with the focus
+     or selected (gray 4 and 5). */
   --fg-on-emphasis: #ffffff;
   --accent-fg: #0550ae;
   --accent-muted: #ddf4ff;
@@ -37,7 +38,7 @@
   --severe-fg: #953800;
   --severe-muted: #fff1e5;
   --severe-emphasis: #bc4c00;
-  --neutral-fg: #59636e;
+  --neutral-fg: #454c54;
   --neutral-muted: #818b981f;
   --neutral-emphasis: #59636e;
 
@@ -87,16 +88,16 @@
     --accent-fg: #58a6ff;
     --accent-muted: #388bfd1a;
     --accent-emphasis: #1f6feb;
-    --success-fg: #3fb950;
+    --success-fg: #56d364;
     --success-muted: #2ea04326;
     --success-emphasis: #238636;
-    --attention-fg: #d29922;
+    --attention-fg: #e3b341;
     --attention-muted: #bb800926;
     --attention-emphasis: #9e6a03;
     --danger-fg: #ff7b72;
     --danger-muted: #f851491a;
     --danger-emphasis: #da3633;
-    --done-fg: #be8fff;
+    --done-fg: #d2a8ff;
     --done-muted: #ab7df826;
     --done-emphasis: #8957e5;
     --severe-fg: #f0883e;
