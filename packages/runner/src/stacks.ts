@@ -230,7 +230,7 @@ export function createStackSweep({
       try {
         projects = parseComposeLs(ls.output);
       } catch (err) {
-        error = `gave no JSON (${err instanceof Error ? err.message : String(err)})`;
+        error = `gave no JSON that parses (${err instanceof Error ? err.message : String(err)})`;
       }
     }
     if (projects) {
@@ -434,9 +434,11 @@ export function createStackSweep({
 // The projects of docker compose ls --format json, with the working directory of each: the directory of its first
 // compose file. A project with no compose file is not in the list. With absolute, a project whose first compose file
 // is not an absolute path is also not in the list: for a project from stdin, docker compose gives "-", and resolve
-// would give the working directory of the runner.
+// would give the working directory of the runner. Docker compose ls gives [] when it lists no project, so output with
+// no JSON line, for example only a warning of Docker, is an error and not an empty list. Empty output gives no projects.
 export function parseComposeLs(output: string, { absolute = false }: { absolute?: boolean } = {}): { name: string; dir: string }[] {
   const text = composeJson(output);
+  if (text === "" && output.trim() !== "") throw new Error("no JSON line");
   if (text === "") return [];
   const rows = JSON.parse(text) as { Name?: unknown; ConfigFiles?: unknown }[];
   return rows.flatMap((row) => {

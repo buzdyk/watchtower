@@ -941,7 +941,18 @@ describe("createStackSweep", () => {
     const { exec } = fakeExec({ "docker compose ls -a --format json": { exitCode: 0, output: "[{\"Name\": \"cut" } });
     const { sweep, log } = sweepWith(repo, [], [], exec);
     await expect(sweep.sweep()).resolves.toBeUndefined();
-    expect(log.mock.calls).toEqual([[expect.stringContaining("stacks: docker compose ls gave no JSON")]]);
+    expect(log.mock.calls).toEqual([[expect.stringContaining("stacks: docker compose ls gave no JSON that parses")]]);
+  });
+
+  it("runs make down in a due worktree when docker compose ls gives only a warning of Docker", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const { exec, downs } = fakeExec({ "docker compose ls -a --format json": { exitCode: 0, output: "WARNING: Error parsing config file\n" } });
+    const runs = [run({ id: "r1", watchId: "w1", issue: "WT-1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    expect(downs()).toEqual([dir]);
+    expect(log.mock.calls).toContainEqual([expect.stringContaining("stacks: docker compose ls gave no JSON that parses (no JSON line)")]);
   });
 
   it("stops no stack of a done watch, and logs it once, when a run does not parse, and still stops the orphans", async () => {
@@ -1281,8 +1292,8 @@ describe("parseComposeLs", () => {
     expect(parseComposeLs(`${warning}\n  ${array}\n${warn}`)).toEqual(projects);
   });
 
-  it("gives no projects for only warning lines", () => {
-    expect(parseComposeLs(`${warning}\n${warn}\n`)).toEqual([]);
+  it("throws for only warning lines: docker compose ls gives [] when it lists no project", () => {
+    expect(() => parseComposeLs(`${warning}\n${warn}\n`)).toThrow("no JSON line");
   });
 
   it("throws for a JSON line that does not parse, with a warning line or not", () => {

@@ -130,7 +130,7 @@ export function createStackReport({
       // A row with no service name is not a service of the contract.
       return { services: parseComposePs(output).filter((s) => s.name !== ""), error: null };
     } catch (err) {
-      return { services: null, error: errorOf(`docker compose ps gave no JSON (${err instanceof Error ? err.message : String(err)})`) };
+      return { services: null, error: errorOf(`docker compose ps gave no JSON that parses (${err instanceof Error ? err.message : String(err)})`) };
     }
   }
 
@@ -161,7 +161,7 @@ export function createStackReport({
     try {
       return { projects: parseComposeLs(output, { absolute: true }) };
     } catch (err) {
-      return { error: errorOf(`docker compose ls gave no JSON (${err instanceof Error ? err.message : String(err)})`) };
+      return { error: errorOf(`docker compose ls gave no JSON that parses (${err instanceof Error ? err.message : String(err)})`) };
     }
   }
 

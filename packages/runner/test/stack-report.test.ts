@@ -175,7 +175,7 @@ describe("the report of the stacks", () => {
     const { exec } = fakeExec({ [psLine("wt-a")]: { exitCode: 0, output: '{"Service": "cut' } });
     const { pass, puts } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
     await pass();
-    expect(puts[0]!.report).toMatchObject({ project: "wt-a", services: null, error: expect.stringMatching(/^docker compose ps gave no JSON/) });
+    expect(puts[0]!.report).toMatchObject({ project: "wt-a", services: null, error: expect.stringMatching(/^docker compose ps gave no JSON that parses/) });
     expect(puts[0]!.report.error).not.toContain("\n");
   });
 
@@ -498,7 +498,8 @@ describe("the snapshot of the worktree stacks", () => {
   it.each([
     ["exits with an error", { exitCode: 1, output: "cannot connect ghp_secret\nmore\n" }, "docker compose ls exited with 1: cannot connect [redacted]"],
     ["times out", { exitCode: 124, output: "" }, "docker compose ls timed out after 30 s"],
-    ["gives JSON that does not parse", { exitCode: 0, output: '[{"Name": "cut\n' }, expect.stringMatching(/^docker compose ls gave no JSON/)],
+    ["gives JSON that does not parse", { exitCode: 0, output: '[{"Name": "cut\n' }, expect.stringMatching(/^docker compose ls gave no JSON that parses/)],
+    ["gives only a warning of Docker", { exitCode: 0, output: "WARNING: Error parsing config file\n" }, "docker compose ls gave no JSON that parses (no JSON line)"],
   ])("sends { stacks: null, error } when docker compose ls %s, and the report to a run goes on", async (_case, result, error) => {
     const repo = await repoWith(["a"]);
     const { exec } = fakeExec({ [LS_LINE]: result, [psLine("wt-a")]: { exitCode: 0, output: web } });
