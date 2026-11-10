@@ -2,10 +2,11 @@ import { CircleDot, GitPullRequest, MessageSquare, TowerControl } from "lucide-r
 import { Link } from "react-router";
 import { prText } from "./PrLink.tsx";
 
-// The issue page of the key, in the same tab. The icon is decoration, so the link names the key.
+// The issue page of the key, in the same tab. The icon has no text, so the name of the link is also the tooltip.
 export function IssueIconLink({ issue }: { issue: string }) {
+  const label = `Issue ${issue}`;
   return (
-    <Link className="icon-link" to={`/issues/${encodeURIComponent(issue)}`} aria-label={`Issue ${issue}`}>
+    <Link className="icon-link" to={`/issues/${encodeURIComponent(issue)}`} aria-label={label} title={label}>
       <CircleDot className="icon" size={16} aria-hidden="true" focusable="false" />
     </Link>
   );
