@@ -1,6 +1,6 @@
 # 0022. The runner stops the stack and removes the worktree of a done watch
 
-[ADR 0031](0031-the-runner-reports-each-worktree-stack-of-the-host-in-a-read-only-snapshot.md) changes one statement of the Decision: "a stack without a worktree has no run and no report". The snapshot of ADR 0031 also shows a stack whose worktree is gone. The rules of this ADR stay.
+[ADR 0032](0032-the-runner-reports-each-worktree-stack-of-the-host-in-a-read-only-snapshot.md) changes one statement of the Decision: "a stack without a worktree has no run and no report". The snapshot of ADR 0032 also shows a stack whose worktree is gone. The rules of this ADR stay.
 
 Status: accepted
 Date: 2026-11-01
