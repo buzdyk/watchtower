@@ -688,7 +688,8 @@ export const HandoffShape = z.object({
 
 // A run is one agent conversation inside a watch, from the claim to its end, and each resume after it.
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
-// handoff: /handoff-pr on the PR of the watch, which must be the open PR of the branch of the issue (ADR 0009).
+// handoff: the steps of its shape, or /handoff-pr with no shape, on the PR of the watch, which must be the open PR of
+// the branch of the issue (ADR 0009, ADR 0031).
 // merge: merges the base into the PR of the watch, and pushes it (ADR 0013).
 // answer: /answer-pr on the PR of the watch, as a handoff run. It saves the draft replies as a reply round, and
 // pushes and posts nothing (ADR 0025).

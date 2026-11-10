@@ -825,7 +825,7 @@ const isActive = (r: Run) =>
 // A branch with no open PR, or with an open PR that is not the PR of the watch, fails the run, and the run
 // row shows why.
 const ISSUE_RUNS = [
-  // handoff: /handoff-pr on the PR (ADR 0009).
+  // handoff: the steps of its shape, or /handoff-pr with no shape, on the PR (ADR 0009, ADR 0031).
   { kind: "handoff", label: "Hand off", noun: "the handoff" },
   // merge: merges main into the branch of the PR, and pushes it (ADR 0013).
   { kind: "merge", label: "Merge main", noun: "the merge" },
