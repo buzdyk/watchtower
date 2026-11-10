@@ -55,7 +55,9 @@ const LONG_GAP_MS = 4 * 60 * 60 * 1000;
 const STOPS_PR = 386;
 // The merge of STOPS_PR. A release that starts after it deploys a main with the PR. The prs of a done release can be
 // empty, for example when the supervisor could not read the PR list, or when a local merge commit on main hides the
-// PR merges from git log --first-parent: then only this time shows that the release brings the PR.
+// PR merges from git log --first-parent: then only this time shows that the release brings the PR. A release that
+// started just before the merge and fetched main after it also brings the PR. When its PR list is empty, the script
+// takes the next release: thus it caps more gaps, not fewer.
 const STOPS_PR_MERGED_AT = Date.parse("2026-11-10T07:15:57Z");
 
 function usage(message) {
