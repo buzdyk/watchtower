@@ -28,11 +28,12 @@ export async function branchLineCounts(worktree: string, at: string, exec: ExecF
 }
 
 // The shape of the rules of ADR 0031 in their order. answer: the answer of Jev, or null when there is no token or
-// the call failed. held: the PR touches a merge hold path.
+// the call failed. held: the PR touches a merge hold path. Rule 4 applies only after rule 3: with no answer, the
+// pick ends at rule 2 and held does not change the shape.
 export function pickShape({ fullHandoff, answer, held }: { fullHandoff: boolean; answer: HandoffAnswer | null; held: boolean }): HandoffShape {
   if (fullHandoff) return { proof: "shots", proofReason: "user", review: "full", reviewReason: "user", model: null, pOutput: null, pLight: null };
+  if (!answer) return { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null };
   const review = held ? ({ review: "full", reviewReason: "hold-path" } as const) : null;
-  if (!answer) return { proof: "shots", proofReason: "no-jev", ...(review ?? { review: "full", reviewReason: "no-jev" }), model: null, pOutput: null, pLight: null };
   const { model, pOutput, pLight } = answer;
   return {
     ...(pOutput >= OUTPUT_THRESHOLD ? { proof: "output", proofReason: "jev" } : { proof: "shots", proofReason: "jev-unsure" }),
@@ -53,7 +54,7 @@ export type HandoffShapeInput = {
 };
 
 // The pick of the shape at the start of a handoff run (ADR 0031). jev: undefined when the runner has no
-// JEV_API_TOKEN. A failed read of the branch files or a failed Jev call logs one line, and the run gets the safe
+// JEV_API_TOKEN, and then the runner reads no branch files. A failed read of the branch files or a failed Jev call logs one line, and the run gets the safe
 // shape: the runner cannot ask Jev without the files, and does not know the hold paths without them.
 export function createHandoffShape({
   jev,
@@ -70,6 +71,8 @@ export function createHandoffShape({
   return async (runId: string, { fullHandoff, worktree, base, title, description }: HandoffShapeInput, signal?: AbortSignal): Promise<HandoffShape> => {
     // The user override: no git read and no Jev call.
     if (fullHandoff) return pickShape({ fullHandoff, answer: null, held: false });
+    // No token: the pick ends at rule 2, so the runner reads no branch files.
+    if (!jev) return pickShape({ fullHandoff, answer: null, held: false });
     let files: BranchFile[];
     try {
       files = await lineCounts(worktree, base);
@@ -77,15 +80,16 @@ export function createHandoffShape({
       log(`run ${runId}: the branch files against ${base}: ${message(err)}. The handoff gets the safe shape.`);
       return pickShape({ fullHandoff, answer: null, held: false });
     }
-    const held = files.some((f) => globs.some((glob) => glob.test(f.path)));
-    if (!jev) return pickShape({ fullHandoff, answer: null, held });
-    let answer: HandoffAnswer | null = null;
+    let answer: HandoffAnswer;
     try {
       answer = await jev.handoff({ title, description, files }, signal);
     } catch (err) {
       if (signal?.aborted) throw err;
       log(`run ${runId}: jev handoff: ${message(err)}. The handoff gets the safe shape.`);
+      return pickShape({ fullHandoff, answer: null, held: false });
     }
+    // Rule 4 reads each path of the branch, also the paths that do not go to Jev.
+    const held = files.some((f) => globs.some((glob) => glob.test(f.path)));
     return pickShape({ fullHandoff, answer, held });
   };
 }

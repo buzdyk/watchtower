@@ -52,8 +52,8 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
     expect(lineCounts).not.toHaveBeenCalled();
   });
 
-  it("no JEV_API_TOKEN: shots and full with the reason no-jev", async () => {
-    const { pick, lines } = setup({ jev: false });
+  it("no JEV_API_TOKEN: shots and full with the reason no-jev, with no git read", async () => {
+    const { pick, lines, lineCounts } = setup({ jev: false });
     expect(await pick("run1", input)).toEqual({
       proof: "shots",
       proofReason: "no-jev",
@@ -64,6 +64,7 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
       pLight: null,
     });
     expect(lines).toEqual([]);
+    expect(lineCounts).not.toHaveBeenCalled();
   });
 
   it("the Jev call fails: one log line, and shots and full with the reason no-jev", async () => {
@@ -124,9 +125,17 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
     expect(port.handoff).toHaveBeenCalledOnce();
   });
 
-  it("the PR touches a merge hold path with no Jev: the proof is no-jev and the review is hold-path", async () => {
+  // Rule 4 applies only after rule 3: with no Jev answer, the pick ends at rule 2.
+  it("the PR touches a merge hold path with no JEV_API_TOKEN: shots and full with the reason no-jev", async () => {
     const { pick } = setup({ jev: false, files: [{ path: "packages/api/migrations/20261110_x.sql", added: 3, removed: 0 }] });
-    expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "hold-path" });
+    expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev" });
+  });
+
+  it("the PR touches a merge hold path and the Jev call fails: shots and full with the reason no-jev", async () => {
+    const files = [{ path: "packages/api/migrations/20261110_x.sql", added: 3, removed: 0 }];
+    const { pick, port } = setup({ files, answer: new Error("Jev: HTTP 503") });
+    expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev" });
+    expect(port.handoff).toHaveBeenCalledOnce();
   });
 });
 
