@@ -7,6 +7,8 @@
 
 [ADR 0026](0026-the-runner-process-publishes-each-done-release-to-github-and-linear.md) lets the runner process write the GitHub release of a `done` release, with its own token. No session gets a new token.
 
+[ADR 0032](0032-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own devcontainer `.env`: its `GH_TOKEN` reaches only the repo of its runner, and its `LINEAR_TOKEN` only its team. The rules of this ADR stay for each runner.
+
 Status: accepted
 Date: 2026-10-25
 
