@@ -667,7 +667,8 @@ export const OpsFollowUp = OpsAction.extract(["runner", "up"]);
 
 // The proof of a handoff run (ADR 0031): screenshots, video only when timing matters, or commands and their output only.
 export const HandoffProof = z.enum(["shots", "output"]);
-// The review of a handoff run (ADR 0031): steps 1 to 4 of /handoff-pr, or one reviewer subagent and its verdicts.
+// The review of a handoff run (ADR 0031): steps 1 to 3 of /handoff-pr, or one reviewer subagent, the fixes of the
+// main agent and the verdicts of a new reviewer subagent.
 export const HandoffReview = z.enum(["light", "full"]);
 // Why an axis of the shape took its value: Jev was sure, Jev was not sure, no Jev answer, a merge hold path, or the
 // fullHandoff flag of the watch.

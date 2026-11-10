@@ -181,12 +181,10 @@ export function createClaim({
         const { url: prUrl } = await step(watchPr(r.watchId, cwd, branch));
         await step(fetchOrigin(cwd));
         // The stored shape of the run gives its steps. A run with no shape starts with /handoff-pr, and the turn gives
-        // it the skills and the lines of /handoff-pr (ADR 0031). The run goes to startRun with this shape, so the first
-        // turn and each resume agree.
-        const shape = r.handoffShape;
-        const prompt = withUserMessage(handoffPrompt(prNumber(prUrl), shape), r.prompt);
+        // it the skills and the lines of /handoff-pr (ADR 0031).
+        const prompt = withUserMessage(handoffPrompt(prNumber(prUrl), r.handoffShape), r.prompt);
         const input = { kind: "handoff", prompt, cwd, branch: branch, worktree: cwd, prUrl } as const;
-        await startRun({ ...r, handoffShape: shape }, input, stopBeats);
+        await startRun(r, input, stopBeats);
         return;
       }
       if (r.kind === "answer") {

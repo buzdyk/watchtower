@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs";
 import type { HandoffShape } from "@watchtower/contract";
 
 // The instruction blocks of a handoff run (ADR 0031). The first message of the run is the blocks of its shape, in
-// order: step 0, the review (steps 1 to 4), the proof (step 5) and step 6. The full review and the shots proof keep
-// the steps of docs/skills/handoff-pr/SKILL.md, with the writes of the runner tools. A change to the steps of
-// /handoff-pr goes to these blocks too, and test/handoff-blocks.test.ts checks that the step headings agree.
+// order: step 0, the review (steps 1 to 3), the outstanding items (step 4), the proof (step 5) and step 6. The full
+// review and the shots proof keep the steps of docs/skills/handoff-pr/SKILL.md, with the writes of the runner
+// tools. A change to the steps of /handoff-pr goes to these blocks too, and test/handoff-blocks.test.ts checks that
+// the step headings agree.
 // {{pr}} in a block is the number of the PR.
 
 export type Shape = Pick<HandoffShape, "proof" | "review">;
