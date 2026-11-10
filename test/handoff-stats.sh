@@ -200,6 +200,18 @@ out=$(scripts/handoff-stats --since nope 2>&1)
 rc=$?
 check "a date that does not parse is a usage error, exit 2" '[ $rc -eq 2 ] && [[ $out == *"--since needs a date"* ]]'
 
+out=$(scripts/handoff-stats --since 2026-02-30 2>&1)
+rc=$?
+check "a day that the month does not have is a usage error, exit 2" '[ $rc -eq 2 ] && [[ $out == *"--since needs a date"* ]]'
+
+out=$(scripts/handoff-stats --since 2026-11-03T24:00Z 2>&1)
+rc=$?
+check "an hour of 24 is a usage error, exit 2" '[ $rc -eq 2 ] && [[ $out == *"--since needs a date"* ]]'
+
+out=$(scripts/handoff-stats --since 2026-11-03T10:60Z 2>&1)
+rc=$?
+check "a minute of 60 is a usage error, exit 2" '[ $rc -eq 2 ] && [[ $out == *"--since needs a date"* ]]'
+
 out=$(TZ=Asia/Makassar scripts/handoff-stats --since 2026-11-03T00:00 2>&1)
 rc=$?
 check "a time with no offset is a usage error, exit 2" '[ $rc -eq 2 ] && [[ $out == *"--since needs a date"* ]]'

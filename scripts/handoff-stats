@@ -51,11 +51,14 @@ while (args.length > 0) {
   if (arg === "--since") {
     const value = args.shift();
     if (!value) usage("--since needs a date");
-    // Date reads a time with no offset as local time: the script refuses it.
+    // Date reads a time with no offset as local time: the script refuses it. Date also moves a day or an hour that
+    // is out of range to the next month or day, for example 2026-02-30 to 2026-03-02: the script refuses it too.
     const date = /^\d{4}-\d{2}-\d{2}$/.test(value);
-    const dateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(value);
+    const dateTime = /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(value);
+    const day = new Date(`${value.slice(0, 10)}T00:00:00Z`);
+    const realDay = !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value.slice(0, 10);
     since = new Date(date ? `${value}T00:00:00Z` : value);
-    if (!(date || dateTime) || Number.isNaN(since.getTime())) {
+    if (!(date || dateTime) || !realDay || Number.isNaN(since.getTime())) {
       usage(`--since needs a date (YYYY-MM-DD, UTC) or a time with Z or an offset, not "${value}"`);
     }
   } else if (arg === "-h" || arg === "--help") {
