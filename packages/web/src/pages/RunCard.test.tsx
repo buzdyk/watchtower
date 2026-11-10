@@ -219,6 +219,14 @@ describe("run card copy", () => {
     expect(within(c).queryByRole("button", { name: "Copy branch" })).not.toBeInTheDocument();
     expect(within(c).queryByRole("button", { name: "Copy base SHA" })).not.toBeInTheDocument();
   });
+
+  // The IDs are in a .card-meta row, next to --text-xs, so CopyValue and CopySha give their icon 14 px.
+  it("gives the icon of each copy button of the IDs 14 px", () => {
+    const c = card(run({ id, kind: "merge", status: "done", branch: "buzdykgregory/wt-743-copy", baseSha }));
+    for (const name of ["Copy run ID", "Copy branch", "Copy base SHA"]) {
+      expect(within(c).getByRole("button", { name }).querySelector("svg")).toHaveAttribute("width", "14");
+    }
+  });
 });
 
 describe("run card stop", () => {
