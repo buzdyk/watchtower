@@ -7,7 +7,7 @@
 // has an sdkSessionId) counts. A note under the table gives the count of the others. An answer run counts only when
 // its agent started. Columns:
 //
-//   handoffs   the count of handoff runs that ended.
+//   handoffs   the count of handoff runs that ended and whose agent started.
 //   hours/h    the run hours for each handoff with activity: the time between the activities of the run,
 //              without the time from a stop (the end of a turn) to the next activity, when the run waits. Thus a
 //              turn counts from its start to its stop. Before the release of PR #386 (WT-777), some turns ended
