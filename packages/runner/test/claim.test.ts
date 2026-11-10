@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ApiRequestError, type Client, type HandoffShape, RUN_IS_STOPPED, type Run, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
+import { ApiRequestError, type Client, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { createClaim } from "../src/claim.ts";
 import type { GitHubPort } from "../src/github.ts";
@@ -168,7 +168,7 @@ describe("createClaim", () => {
         { fullHandoff: true, worktree: "/repo/.worktrees/wt-12", base: "origin/main", title: "Store the runs", description: "Keep each run in SQLite." },
         expect.any(AbortSignal),
       );
-      expect(client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: USER_SHAPE });
+      expect(client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: USER_SHAPE, runner: "runner-1" });
       expect(client.runs.update.mock.invocationCallOrder[0]!).toBeLessThan(startRun.mock.invocationCallOrder[0]!);
       expect(lines).toContain(`run ${claimed.id}: the handoff shape is shots (user) and full (user)`);
     });
@@ -234,6 +234,23 @@ describe("createClaim", () => {
         error: "the write of the handoff shape failed: HTTP 500",
         runner: "runner-1",
       });
+    });
+
+    it("starts no turn when the write of the shape answers that the turn is of another runner, and the error names the write", async () => {
+      const claimed = run({ kind: "handoff" });
+      const out = claimOf({ claims: [claimed] });
+      out.client.runs.update.mockImplementation(async (_id: string, patch: Record<string, unknown>) => {
+        if ("handoffShape" in patch) throw new ApiRequestError(409, { error: RUN_TURN_OF_OTHER_RUNNER });
+      });
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      expect(out.client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: SHAPE, runner: "runner-1" });
+      expect(out.startRun).not.toHaveBeenCalled();
+      expect(out.client.runs.update).toHaveBeenCalledWith(claimed.id, expect.objectContaining({
+        status: "failed",
+        error: expect.stringMatching(/^the write of the handoff shape failed: /),
+      }));
     });
 
     it("keeps a stop at the write of the shape as a stop: no fail write", async () => {

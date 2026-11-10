@@ -3445,7 +3445,7 @@ describe("handoff runs", () => {
     // With no Jev, the run gets the safe shape before its turn (ADR 0031).
     expect(runUpdates()[0]).toEqual([
       "run1",
-      { handoffShape: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null } },
+      { handoffShape: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null }, runner: RUNNER_ID },
     ]);
     expect(runUpdates()[1]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
     // The agent ends: the run is done, and the issue stays In Review.
