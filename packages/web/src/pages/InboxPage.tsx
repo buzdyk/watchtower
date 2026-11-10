@@ -353,7 +353,7 @@ function EventCard({ event }: { event: FeedEvent }) {
         {event.issue && <IssueLink issue={event.issue} />}
         <Time at={event.at} />
         {event.waiting && <span className="badge badge-waiting">needs answer</span>}
-        {/* The title links the watch. The PR is an icon at the end of the line. */}
+        {/* The title links the watch, so the line has no watch icon. */}
         {event.prUrl && <PrIconLink url={event.prUrl} />}
       </p>
       {/* An event with no watch has an empty watchTitle. */}
