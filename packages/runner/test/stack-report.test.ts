@@ -498,7 +498,7 @@ describe("the snapshot of the worktree stacks", () => {
   it.each([
     ["exits with an error", { exitCode: 1, output: "cannot connect ghp_secret\nmore\n" }, "docker compose ls exited with 1: cannot connect [redacted]"],
     ["times out", { exitCode: 124, output: "" }, "docker compose ls timed out after 30 s"],
-    ["gives no JSON", { exitCode: 0, output: "not json" }, expect.stringMatching(/^docker compose ls gave no JSON/)],
+    ["gives JSON that does not parse", { exitCode: 0, output: '[{"Name": "cut\n' }, expect.stringMatching(/^docker compose ls gave no JSON/)],
   ])("sends { stacks: null, error } when docker compose ls %s, and the report to a run goes on", async (_case, result, error) => {
     const repo = await repoWith(["a"]);
     const { exec } = fakeExec({ [LS_LINE]: result, [psLine("wt-a")]: { exitCode: 0, output: web } });
@@ -567,9 +567,9 @@ describe("the snapshot of the worktree stacks", () => {
     expect(log).toHaveBeenCalledTimes(2);
   });
 
-  it("reads the JSON of docker compose ls after a warning of docker on the lines before it", async () => {
+  it("reads the JSON of docker compose ls with a warning of docker on the lines before it and after it", async () => {
     const repo = await repoWith(["a"]);
-    const output = `WARNING: Error parsing config file (x)\n${lsOutput({ "wt-a": wt(repo, "a") })}`;
+    const output = `WARNING: Error parsing config file (x)\n${lsOutput({ "wt-a": wt(repo, "a") })}\nWARN[0000] Error parsing config file\n`;
     const { exec } = fakeExec({ [LS_LINE]: { exitCode: 0, output } });
     const { pass, snapshots } = reportWith(repo, [], exec);
     await pass();
