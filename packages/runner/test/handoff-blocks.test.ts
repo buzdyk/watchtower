@@ -116,6 +116,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     const lightReview = BLOCKS.lightReview.replace(/\n\s*/g, " ");
     expect(lightReview).toContain("`docs/agents/review-lens.md` §3, over `git diff <recorded sha>..HEAD`");
     expect(lightReview).toContain("the test run, which must fail; then the fix is restored");
+    expect(lightReview).toContain("reports each new item that it finds");
   });
 
   it("file each item of step 6 with record_extraction, as Linear is read-only in the run", () => {
