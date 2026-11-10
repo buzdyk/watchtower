@@ -28,8 +28,8 @@ export function createMergeCheck({
   // The test PR of release_test_pr (ADR 0027), with its owner/repo in lower case, or null for the number only. The
   // check holds it: a check run starts handoff runs on it, and a merge changes the base.
   testPr?: { pr: number; repo: string | null } | null;
-  // Fetches origin in root, in the queue of the fetches. The check fetches when git does not have the commits after
-  // the round.
+  // Fetches origin in root, in the queue of the fetches. The check fetches when git does not find the commits after
+  // the round, or finds commits with changes of their own: root can have an old PR head or an old origin/<base>.
   fetchOrigin: (cwd: string) => Promise<void>;
   stopped: () => boolean;
   log: (message: string) => void;
@@ -41,15 +41,15 @@ export function createMergeCheck({
   // replace the hold. A failed write of the hold is written on the next check. A new head, a PR that is not open or
   // a restart clears it.
   const failedMerges = new Map<string, { headSha: string; reason: string }>();
-  // The round head and the PR head of each watch whose commits git could not read after a fetch, for example after a
-  // force push. The check fetches again only when one of the two moves.
-  const unreadCommits = new Map<string, string>();
+  // The round head and the PR head of each watch at the last fetch for its commits after the round. The check fetches
+  // again only when one of the two moves.
+  const fetchedHeads = new Map<string, string>();
 
   // One pass over the open watches. A failure for one watch logs, and the next pass tries again.
   async function check(): Promise<void> {
     const watches = await client.inProgress.list();
     const ids = new Set(watches.map((w) => w.id));
-    for (const map of [lines, failedMerges, unreadCommits]) for (const id of map.keys()) if (!ids.has(id)) map.delete(id);
+    for (const map of [lines, failedMerges, fetchedHeads]) for (const id of map.keys()) if (!ids.has(id)) map.delete(id);
     for (const w of watches) {
       if (stopped()) return;
       // A merged PR goes to the merged-PR check. A watch with an active run gets no check: the run can push.
@@ -125,17 +125,16 @@ export function createMergeCheck({
   }
 
   // The commits after the round with changes of their own: a merge run merges the base after the review. root can
-  // miss the PR head or the new base, so null gets one fetch and a second read.
+  // miss the PR head, or have an old origin/<base> that makes a clean merge of the base look like a change of its own.
+  // So a result that is not empty gets one fetch and a second read, one time for each pair of heads.
   async function commitsAfter(watchId: string, from: string, pr: PrMergeInput): Promise<string[] | null> {
     const input = { cwd: root, from, to: pr.headSha, base: pr.base };
     const own = await github.ownCommits(input);
     const key = `${from} ${pr.headSha}`;
-    if (own !== null || unreadCommits.get(watchId) === key) return own;
+    if ((own !== null && own.length === 0) || fetchedHeads.get(watchId) === key) return own;
     await fetchOrigin(root);
-    const again = await github.ownCommits(input);
-    if (again === null) unreadCommits.set(watchId, key);
-    else unreadCommits.delete(watchId);
-    return again;
+    fetchedHeads.set(watchId, key);
+    return github.ownCommits(input);
   }
 
   // The newest review round of the PR. The rounds name the repo as owner/name and the PR by its number.

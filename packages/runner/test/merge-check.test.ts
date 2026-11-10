@@ -230,6 +230,22 @@ describe("the merge check", () => {
     expect(github.ownCommits).toHaveBeenCalledTimes(5);
   });
 
+  it("fetches origin once when git finds commits with changes of their own, as with an old origin/<base>, and not again at the same heads", async () => {
+    const { fake, github, runner, later } = setup([watchRow()]);
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    // root has an old origin/main: the merge of the base looks like a change of its own. The fetch brings the new base.
+    github.ownCommits.mockResolvedValueOnce([moved]).mockResolvedValueOnce([]);
+    await runner.checkMergeVerdicts();
+    expect(github.fetch).toHaveBeenCalledTimes(1);
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: moved });
+    // The same heads get no new fetch, also when git finds a commit with changes of its own.
+    later();
+    await runner.checkMergeVerdicts();
+    expect(github.ownCommits).toHaveBeenCalledTimes(3);
+    expect(github.fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("stores a hold with the error when the merge fails for another reason, and does not try the same head again", async () => {
     const { fake, github, runner, lines, later } = setup([watchRow()]);
     github.mergePr.mockRejectedValueOnce(new Error("gh pr merge failed: Pull request is not mergeable: the base branch policy prohibits the merge."));
