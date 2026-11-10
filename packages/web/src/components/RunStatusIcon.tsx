@@ -19,8 +19,8 @@ export const RUN_STATUS_ICONS: Record<RunStatus, LucideIcon> = {
   failed: CircleX,
 };
 
-// The icon is decoration: the text next to it names the status for a screen reader. It takes the color of its parent.
-// 14 px, because it goes next to --text-xs.
+// Decoration, hidden from a screen reader: the caller gives the status in text. It takes the color of its parent. 14 px,
+// the icon size next to --text-xs.
 export function RunStatusIcon({ status }: { status: RunStatus }) {
   const Icon = RUN_STATUS_ICONS[status];
   return <Icon className={`icon run-status-icon run-status-icon-${status}`} size={14} aria-hidden="true" focusable="false" />;
