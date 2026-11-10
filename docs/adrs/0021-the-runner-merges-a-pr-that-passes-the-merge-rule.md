@@ -52,9 +52,10 @@ No runner tool merges a PR. A handoff run gets `GH_TOKEN`
   does not find them, or finds a commit with changes of its own, it fetches origin one time for
   each pair of heads and reads them again. It does not read them for a PR of another repo than
   its checkout: that PR holds after a push after the review. A failed fetch or a failed read
-  of git logs, the PR holds, and the next check fetches again. A closed PR gets a hold. It
-  merges a PR when the rule gives `merge`, only at the head that it read. It uses its own
-  GitHub token. A failed merge stores a hold with the error.
+  of git logs, and the PR holds. After a failed fetch, the next check fetches again. After a
+  failed read of git, the next check reads git again. A closed PR gets a hold. It merges a PR
+  when the rule gives `merge`, only at the head that it read. It uses its own GitHub token. A
+  failed merge stores a hold with the error.
 - Agents never merge. No runner tool merges, and no run gets a merge tool.
 - `watchtower.yaml` sets the rule:
   - `auto_merge`: `never` or `rules`. The default is `never`. With `never`, the rule holds
