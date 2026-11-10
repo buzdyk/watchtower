@@ -4202,7 +4202,22 @@ describe("full handoff", () => {
     await openActions(user, v);
     await waitFor(() => expect(box(v)).toBeEnabled());
     await user.click(box(v));
-    expect(await actions(v).findByRole("alert")).toHaveTextContent("Could not set Full handoff");
+    expect(await actions(v).findByRole("alert")).toHaveTextContent(/^Could not set Full handoff: watch not found$/);
+    expect(box(v)).not.toBeChecked();
+  });
+
+  it("shows the value that the API gives back, not the value of the click", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      getWatch: async () => withRuns(ended),
+      setFullHandoff: async () => watch({ fullHandoff: false }),
+    });
+    const v = view(client, "/watches/w1");
+    await openActions(user, v);
+    await waitFor(() => expect(box(v)).toBeEnabled());
+    await user.click(box(v));
+    expect(client.watches.setFullHandoff).toHaveBeenCalledWith("w1", { fullHandoff: true });
+    await waitFor(() => expect(box(v)).toBeEnabled());
     expect(box(v)).not.toBeChecked();
   });
 
