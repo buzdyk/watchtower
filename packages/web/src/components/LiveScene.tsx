@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from "react";
+import { type MouseEvent, type ReactNode, useId } from "react";
 import { useHref, useNavigate } from "react-router";
 import type { Ask, InProgressWatch, RunKind } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
@@ -257,18 +257,20 @@ function pictureOf(stage: ScenicStage, kind: RunKind | null): Picture {
 }
 
 // A link in the scene. The router moves to the page, as a Link does. The ring shows the focus, and its fill takes the
-// clicks between the shapes.
+// clicks between the shapes. The title is the tooltip and the name. With an aria-label too, Chromium reads the title as
+// the description, and a screen reader reads the name two times.
 function Figure({ to, name, ring, children }: { to: string; name: string; ring: { x: number; y: number; w: number; h: number }; children: ReactNode }) {
   const navigate = useNavigate();
   const href = useHref(to);
+  const titleId = useId();
   const onClick = (e: MouseEvent) => {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     void navigate(to);
   };
   return (
-    <a className="scene-figure" href={href} aria-label={name} onClick={onClick}>
-      <title>{name}</title>
+    <a className="scene-figure" href={href} aria-labelledby={titleId} onClick={onClick}>
+      <title id={titleId}>{name}</title>
       <rect className="scene-ring" x={ring.x} y={ring.y} width={ring.w} height={ring.h} rx={3} />
       {children}
     </a>

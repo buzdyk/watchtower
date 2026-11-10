@@ -723,6 +723,15 @@ describe("the scene of the live work", () => {
     expect(within(scene(v)).getAllByRole("link", { name: /^WT-\d+ · scoping run/ })).toHaveLength(5);
   });
 
+  it("takes the name of a figure from its title, with no aria-label", async () => {
+    const v = view(fakeClient({ sightings: async () => [sighting()] }));
+    const mark = await figure(v, "WT-30 · open sighting");
+    expect(mark).not.toHaveAttribute("aria-label");
+    const title = mark.querySelector("title")!;
+    expect(title).toHaveTextContent("WT-30 · open sighting");
+    expect(mark).toHaveAttribute("aria-labelledby", title.id);
+  });
+
   it("lets a keyboard user reach each figure with Tab", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(
