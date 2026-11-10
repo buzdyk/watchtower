@@ -618,7 +618,7 @@ describe("watches in progress", () => {
     expect(await v.findByText("No watches in handoff.")).toBeInTheDocument();
   });
 
-  it("shows on one header line the key, the Linear status, the run count, the heartbeat, the start date and the PR", async () => {
+  it("shows on one header line the key, the title, the Linear status, the run count, the heartbeat, the start date and the PR", async () => {
     const latestRun = run({
       kind: "implementation",
       status: "running",
@@ -633,9 +633,15 @@ describe("watches in progress", () => {
       "/watches/dev",
     );
     const card = await v.findByRole("article");
-    const header = card.querySelector("p.card-meta") as HTMLElement;
-    expect(card.querySelectorAll("p.card-meta")).toHaveLength(1);
+    const header = card.querySelector(".card-meta") as HTMLElement;
+    expect(card.querySelectorAll(".card-meta")).toHaveLength(1);
+    expect(card.querySelector(".card-title")).toBeNull();
     expect(within(header).getByRole("link", { name: "WT-12" })).toBeInTheDocument();
+    // The title comes after the key, as a heading with a link to the watch, and before the Linear status.
+    const title = within(header).getByRole("heading", { level: 2 });
+    expect(title).toHaveClass("row-title");
+    expect(within(title).getByRole("link")).toHaveAttribute("href", "/watches/w1");
+    expect(header).toHaveTextContent(/^WT-12WT-12: .+Linear status In Progress/);
     expect(header).toHaveTextContent("Linear status In Progress");
     expect(within(header).getByText("3/5")).toHaveAttribute("aria-hidden", "true");
     expect(within(header).getByText("3 of 5 runs done, latest run running")).toHaveClass("visually-hidden");
@@ -699,7 +705,7 @@ describe("watches in progress", () => {
     expect(waiting).toHaveTextContent("message waits for the agent");
     expect(idle).not.toHaveTextContent(/open question|unfiled|message waits/);
     // The badges are on the header line.
-    expect(waiting.querySelectorAll("p.card-meta .badge")).toHaveLength(3);
+    expect(waiting.querySelectorAll(".card-meta .badge")).toHaveLength(3);
   });
 
   it("shows PR merged after the PR link of a watch whose PR merged, also after a reopen, and not on an open PR", async () => {
@@ -717,7 +723,7 @@ describe("watches in progress", () => {
     );
     const [merged, open, reopened] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement, HTMLElement];
     for (const card of [merged, reopened]) {
-      const header = card.querySelector("p.card-meta") as HTMLElement;
+      const header = card.querySelector(".card-meta") as HTMLElement;
       const badge = within(header).getByText("PR merged");
       expect(within(header).getByRole("link", { name: "Pull request #7" }).nextElementSibling).toBe(badge);
       expect(badge).toHaveClass("badge-merged");
@@ -831,8 +837,8 @@ describe("done list", () => {
       "/watches/done",
     );
     const [withIssue, chat] = (await v.findAllByRole("article")) as [HTMLElement, HTMLElement];
-    const header = withIssue.querySelector("p.card-meta") as HTMLElement;
-    expect(header).toHaveTextContent(/^WT-2Linear status DoneDone /);
+    const header = withIssue.querySelector(".card-meta") as HTMLElement;
+    expect(header).toHaveTextContent(/^WT-2WT-2: Store the runsLinear status Done3 runsDone /);
     expect(header.querySelector("time")).toHaveAttribute("dateTime", "2026-10-20T12:00:00.000Z");
     expect(within(withIssue).getByRole("link", { name: "WT-2: Store the runs" })).toHaveAttribute("href", "/watches/w2");
     expect(within(withIssue).getAllByText("Store the runs")).toHaveLength(1);
@@ -856,8 +862,8 @@ describe("done list", () => {
       "/watches/done",
     );
     const [onMerge, reopened, marked, plain] = (await v.findAllByRole("article")) as HTMLElement[];
-    const header = onMerge!.querySelector("p.card-meta") as HTMLElement;
-    expect(header).toHaveTextContent(/^WT-1Linear status DoneDone .+Closed on merge/);
+    const header = onMerge!.querySelector(".card-meta") as HTMLElement;
+    expect(header).toHaveTextContent(/^WT-1WT-1: .+Linear status Done\d+ runs?Done .+Closed on merge/);
     expect(within(header).getByText("Closed on merge")).toHaveClass("badge-merged");
     expect(onMerge).not.toHaveTextContent("Marked done");
     for (const card of [reopened, marked, plain]) {

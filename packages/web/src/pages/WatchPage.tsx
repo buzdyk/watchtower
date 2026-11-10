@@ -1488,7 +1488,7 @@ function entryKey(e: Entry): string {
 // A withdrawn message went to no agent: Back to unfiled withdrew it.
 function UserMessage({ text, createdAt, withdrawn = false }: { text: string; createdAt: string; withdrawn?: boolean }) {
   return (
-    <article className={withdrawn ? "card message message-user message-withdrawn" : "card message message-user"} aria-label="Your message">
+    <article className={withdrawn ? "row message message-user message-withdrawn" : "row message message-user"} aria-label="Your message">
       <p className="card-meta">
         <span>You</span>
         <Time at={createdAt} />
@@ -1607,7 +1607,7 @@ function MessageBox({ watchId, done, unstarted, onSent }: MessageBoxProps) {
 // Collapsed at first. The key of its list item keeps the element, so a load keeps it open or closed.
 function SubagentMessages({ group: { subagent, messages }, box }: { group: SubagentGroup; box: (key: string) => Box }) {
   return (
-    <details className="card subagent">
+    <details className="row subagent">
       <summary>
         {subagent.label} · {plural(messages.length, "message", "messages")}
       </summary>
@@ -1631,7 +1631,7 @@ function AgentMessage({ message, box }: { message: Message; box: Box }) {
   const label = message.subagent?.label ?? "Agent";
   const line = firstLine(message.text);
   return (
-    <article className="card message" aria-label={message.subagent ? "Subagent message" : "Agent message"}>
+    <article className="row message" aria-label={message.subagent ? "Subagent message" : "Agent message"}>
       <div className="box-head">
         {open ? (
           <p className="card-meta">
@@ -1687,7 +1687,7 @@ function AnsweredQuestion({ question, focus, box }: { question: Question; focus:
     if (focus) ref.current?.focus();
   }, [focus]);
   return (
-    <article ref={ref} className="card" aria-label={question.question} tabIndex={-1}>
+    <article ref={ref} className="row" aria-label={question.question} tabIndex={-1}>
       <div className="box-head">
         {open ? (
           <p className="card-meta">

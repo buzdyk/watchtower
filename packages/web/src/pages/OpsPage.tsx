@@ -313,7 +313,7 @@ const compact = (release: Release) =>
 function ReleaseLine({ release }: { release: Release }) {
   const id = useId();
   return (
-    <article className="card release-line" aria-labelledby={`${id}-status ${id}-sha ${id}-date`}>
+    <article className="row release-line" aria-labelledby={`${id}-status ${id}-sha ${id}-date`}>
       <p className="card-meta">
         <span id={`${id}-status`} className={`badge badge-${release.status}`}>
           {release.status}
@@ -346,7 +346,7 @@ function ReleaseLine({ release }: { release: Release }) {
 function ReleaseRow({ release }: { release: Release }) {
   const id = useId();
   return (
-    <article className="card" aria-labelledby={`${id}-title`}>
+    <article className="row" aria-labelledby={`${id}-title`}>
       {/* The copy button is outside the title, so the name of the card does not hold its label or its status. */}
       <p className="card-meta">
         <span id={`${id}-title`} className="release-title">
@@ -458,7 +458,7 @@ type CardProps = {
 function OpsCard({ action, run, followUp, disabled, onStart }: CardProps) {
   const id = useId();
   return (
-    <article className="card" aria-labelledby={`${id}-title`}>
+    <article className="row" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="card-title">
         {OPS_ACTIONS[action]}
       </h2>

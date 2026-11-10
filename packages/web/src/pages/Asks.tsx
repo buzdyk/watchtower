@@ -111,7 +111,7 @@ function AskCard({ ask, onChange, asker }: CardProps) {
   };
 
   return (
-    <article className="card" aria-labelledby={`${id}-title`}>
+    <article className="row" aria-labelledby={`${id}-title`}>
       <p className="card-meta">
         <span className={`badge badge-${ask.status}`}>{ask.status}</span>
         <Time at={ask.createdAt} />

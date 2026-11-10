@@ -164,7 +164,7 @@ function ReplyCard({ reply, pr, editable, editing, disabled, onEditing, onChange
   const busy = disabled || saving;
   const name = [reply.label, reply.path].filter(Boolean).join(" ") || reply.threadId;
   return (
-    <article className={`card reply${reply.dropped ? " reply-dropped" : ""}`} aria-label={`Reply ${name}`}>
+    <article className={`row reply${reply.dropped ? " reply-dropped" : ""}`} aria-label={`Reply ${name}`}>
       <p className="card-meta">
         {reply.label && <span>{reply.label}</span>}
         <span className="badge">{reply.triage}</span>

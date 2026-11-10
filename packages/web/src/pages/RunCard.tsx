@@ -38,7 +38,7 @@ export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
   const errorLine = `${lineId}-error`;
   const timeLine = `${lineId}-time`;
   return (
-    <article className="card" aria-label={`${run.issue ?? "No issue"} ${kind}`}>
+    <article className="row" aria-label={`${run.issue ?? "No issue"} ${kind}`}>
       <p className="card-meta">
         <IssueLink issue={run.issue} withTitle />
         <span>{kind}</span>
@@ -387,7 +387,7 @@ export function AgentWorking({ run }: { run: Run | undefined }) {
     <span>Agent</span>
   );
   return (
-    <aside className="card message message-working" aria-label="Agent status">
+    <aside className="row message message-working" aria-label="Agent status">
       <p className="card-meta">
         {agent}
         <span className={`badge badge-${run.status}`}>{run.status}</span>

@@ -339,7 +339,7 @@ function EventPage({ actor, cursor, earlier, empty, onSeen, onOlder, onNewer }: 
 function EventCard({ event }: { event: FeedEvent }) {
   const watchLink = event.watchId && `/watches/${encodeURIComponent(event.watchId)}`;
   return (
-    <article className="card event" aria-label={event.watchTitle ? `${event.watchTitle}: ${event.text}` : event.text}>
+    <article className="row event" aria-label={event.watchTitle ? `${event.watchTitle}: ${event.text}` : event.text}>
       <p className="card-meta">
         {event.actor && (
           <span className={`badge badge-actor-${event.actor}`}>

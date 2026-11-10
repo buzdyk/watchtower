@@ -90,7 +90,7 @@ function Card({
   );
 
   return (
-    <article ref={ref} className="card" aria-labelledby={`${id}-q`} tabIndex={focus === undefined ? undefined : -1}>
+    <article ref={ref} className="row" aria-labelledby={`${id}-q`} tabIndex={focus === undefined ? undefined : -1}>
       {!onToggle ? (
         meta
       ) : (

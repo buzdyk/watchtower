@@ -567,7 +567,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
     wasFiling.current = e.filing;
   }, [e.filing, e.error, fileable]);
   return (
-    <article ref={card} className="card" aria-labelledby={`${id}-title`}>
+    <article ref={card} className="row" aria-labelledby={`${id}-title`}>
       <p className="card-meta">
         <span className={`badge badge-${status}`}>{status}</span>
         <span>{e.team}</span>

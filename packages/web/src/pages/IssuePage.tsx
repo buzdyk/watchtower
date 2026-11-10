@@ -183,7 +183,7 @@ function WatchLink({ watchId, children }: { watchId: string; children: ReactNode
 // The user answers the question on the page of its watch. The page shows no answer form.
 function OpenQuestion({ question, watchId }: { question: Question; watchId: string }) {
   return (
-    <article className="card" aria-label={question.question}>
+    <article className="row" aria-label={question.question}>
       <h2 className="card-title">{question.question}</h2>
       <p className="run-links">
         <WatchLink watchId={watchId}>Answer in the watch</WatchLink>

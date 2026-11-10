@@ -23,7 +23,7 @@ const isWebUrl = (url: string) => /^https?:\/\//i.test(url);
 function SearchCard({ search }: { search: Search }) {
   const id = useId();
   return (
-    <article className="card" aria-labelledby={`${id}-title`}>
+    <article className="row" aria-labelledby={`${id}-title`}>
       <p className="card-meta">
         <span className={`badge badge-${search.status}`}>{search.status}</span>
         <span className="badge badge-unchecked">From the web: not checked</span>

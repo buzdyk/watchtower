@@ -35,7 +35,7 @@ const NO_PR = "The watch closed with no PR, so no release brings it.";
 function CheckCard({ check, other }: { check: Check; other: boolean }) {
   const id = useId();
   return (
-    <article className="card" aria-labelledby={`${id}-title`}>
+    <article className="row" aria-labelledby={`${id}-title`}>
       <p className="card-meta">
         <span className={`badge badge-${check.status}`}>{check.status}</span>
         <Time at={check.createdAt} />

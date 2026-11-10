@@ -111,7 +111,7 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
   };
 
   return (
-    <article ref={ref} className="card event sighting" aria-label={`${sighting.issue} New issue`} tabIndex={-1}>
+    <article ref={ref} className="row event sighting" aria-label={`${sighting.issue} New issue`} tabIndex={-1}>
       <p className="card-meta">
         <IssueLink issue={sighting.issue} />
         {sighting.issueStatus && <span>{sighting.issueStatus}</span>}

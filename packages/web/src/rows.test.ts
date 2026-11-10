@@ -1,0 +1,131 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+// Vitest gives an empty string for a CSS import, so the tests read the file. jsdom has no layout, so the tests check
+// the rules, not the boxes on the page.
+const css = readFileSync(resolve(import.meta.dirname, "styles.css"), "utf8");
+
+// Each rule as its selectors and its declarations, with no comments. The selector of a rule in a media block is the
+// text after the last "{". The selectors split on the commas outside parentheses.
+const split = (selector: string) => {
+  const out = [""];
+  let depth = 0;
+  for (const c of selector) {
+    if (c === "(") depth++;
+    if (c === ")") depth--;
+    if (c === "," && depth === 0) out.push("");
+    else out[out.length - 1] += c;
+  }
+  return out.map((s) => s.trim()).filter(Boolean);
+};
+const rules = css
+  .replace(/\/\*[\s\S]*?\*\//g, "")
+  .split("}")
+  .filter((chunk) => chunk.includes("{"))
+  .map((chunk) => {
+    const parts = chunk.split("{");
+    return { selectors: split(parts.at(-2)!), body: parts.at(-1)! };
+  });
+
+// The value of a property for this selector. The last declaration wins, as in the browser.
+const valueOf = (selector: string, property: string) =>
+  rules
+    .filter((r) => r.selectors.includes(selector))
+    .flatMap((r) => [...r.body.matchAll(new RegExp(`(?:^|[^-])${property}:\\s*([^;]+?)\\s*(?:;|$)`, "g"))])
+    .at(-1)?.[1];
+
+const root = /^:root \{\n([\s\S]*?)\n\}\n/m.exec(css)?.[1] ?? "";
+const dark = /@media \(prefers-color-scheme: dark\) \{\n {2}:root \{\n([\s\S]*?)\n {2}\}\n\}\n/.exec(css)?.[1] ?? "";
+
+const sources = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? sources(join(dir, e.name)) : /(?<!\.test)\.tsx$/.test(e.name) ? [join(dir, e.name)] : [],
+  );
+
+describe("list rows", () => {
+  it("gives a row 8 / 12 px padding and a 1 px gray 6 rule under it, with no border on the other sides, no radius and no shadow", () => {
+    expect(valueOf(".row", "padding")).toBe("var(--space-2) var(--space-3)");
+    expect(valueOf(".row", "border-bottom")).toBe("1px solid var(--gray-6)");
+    for (const property of ["border", "border-top", "border-left", "border-right", "border-radius", "box-shadow"]) {
+      expect(valueOf(".row", property), property).toBeUndefined();
+    }
+  });
+
+  it("puts 8 px between the parts of a row and none at its edges", () => {
+    expect(valueOf(".row > :nth-child(n)", "margin-top")).toBe("var(--space-2)");
+    expect(valueOf(".row > :nth-child(n)", "margin-bottom")).toBe("0");
+    expect(valueOf(".row > :first-child", "margin-top")).toBe("0");
+  });
+
+  it("has no gap between the rows of a list", () => {
+    expect(valueOf(".stack", "gap")).toBeUndefined();
+    expect(valueOf(".stack-loose", "gap")).toBe("var(--space-4)");
+  });
+
+  it("shows a row with the pointer on gray 4, and a row with the focus on gray 5", () => {
+    expect(valueOf(".row:hover", "background")).toBe("var(--gray-4)");
+    expect(valueOf(".row:focus-within", "background")).toBe("var(--gray-5)");
+    expect(valueOf("li:focus > .row", "background")).toBe("var(--gray-5)");
+  });
+
+  it("puts the checkbox of a selectable row inside the row, under its hover and selected background", () => {
+    expect(valueOf(".selectable", "border-bottom")).toBe("1px solid var(--gray-6)");
+    expect(valueOf(".selectable", "padding-left")).toBe("var(--space-3)");
+    expect(valueOf(".selectable:hover", "background")).toBe("var(--gray-4)");
+    expect(valueOf(".selectable:is(:focus-within, :has(.select-box:checked))", "background")).toBe("var(--gray-5)");
+    // The row in the item has no background, rule or left padding of its own.
+    for (const selector of [".selectable > .row", ".selectable > .row:is(:hover, :focus-within)"]) {
+      expect(valueOf(selector, "background"), selector).toBe("none");
+      expect(valueOf(selector, "border-bottom"), selector).toBe("0");
+      expect(valueOf(selector, "padding-left"), selector).toBe("0");
+    }
+    // On the first line: the top padding of the row, and half of the space that the line has more than the box.
+    expect(valueOf(".select-box", "margin")).toMatch(/^calc\(var\(--space-2\) \+ /);
+  });
+
+  it("puts the title of a watch row on its header line, at the size of body text", () => {
+    expect(valueOf(".row-title", "font-size")).toBe("var(--text-md)");
+    expect(valueOf(".row-title", "margin")).toBe("0");
+  });
+
+  it("marks a message of the user with a 2 px accent edge, and a withdrawn one with gray 6", () => {
+    expect(valueOf(".message-user", "border-left")).toBe("2px solid var(--accent-fg)");
+    expect(valueOf(".message-withdrawn", "border-left-color")).toBe("var(--gray-6)");
+  });
+
+  it("shows the working status of the agent in gray 11, with no dashed border", () => {
+    expect(valueOf(".message-working .message-text", "color")).toBe("var(--gray-11)");
+    expect(valueOf(".message-working", "border-style")).toBeUndefined();
+  });
+
+  it("starts the head line and the expanded body of a box at the same left edge", () => {
+    expect(valueOf(".box-head .card-meta", "margin")).toBe("0");
+    // A row in a row, for example a message of a subagent, starts at the left edge of the outer row.
+    expect(valueOf(".row .row", "padding-inline")).toBe("0");
+  });
+});
+
+describe("cards and the page", () => {
+  it("gives a card a 6 px radius and no shadow", () => {
+    expect(root).toMatch(/--radius:\s*6px;/);
+    expect(valueOf(".card", "border-radius")).toBe("var(--radius)");
+    expect(valueOf(".card", "box-shadow")).toBeUndefined();
+    expect(root).not.toMatch(/--shadow:/);
+    expect(dark).not.toMatch(/--shadow:/);
+  });
+
+  it("keeps a card only for the start form, the message form, the unsent notice and the suggestions group", () => {
+    const cards = sources(resolve(import.meta.dirname))
+      .flatMap((file) => [...readFileSync(file, "utf8").matchAll(/className=\{?["`]card[ "`]([\w-]*)/g)].map((m) => m[1]))
+      .toSorted();
+    expect(cards).toEqual(["message-form", "message-unsent", "run-form", "suggestions"]);
+  });
+
+  it("caps prose at 75 characters, and lets the lists use the full width of the content area", () => {
+    for (const selector of [".message-markdown", ".message-text", ".spec", ".sighting-description", ".context", ".summary"]) {
+      expect(valueOf(selector, "max-width"), selector).toBe("75ch");
+    }
+    expect(valueOf(".content", "max-width")).toBeUndefined();
+  });
+});

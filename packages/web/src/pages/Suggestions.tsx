@@ -220,7 +220,7 @@ function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onS
   };
 
   return (
-    <article className="card suggestion" aria-label={`${item.issue} suggestion`}>
+    <article className="row suggestion" aria-label={`${item.issue} suggestion`}>
       <p className="card-meta">
         <IssueLink issue={item.issue} />
         {issue && <span className="sighting-title">{issue.title}</span>}

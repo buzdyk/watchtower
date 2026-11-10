@@ -123,8 +123,8 @@ describe("color tokens", () => {
     }
   });
 
-  it("has the shadows and the backdrop in light and in dark", () => {
-    for (const name of ["shadow", "shadow-popup", "backdrop"]) {
+  it("has the shadow and the backdrop of a popup in light and in dark", () => {
+    for (const name of ["shadow-popup", "backdrop"]) {
       expect(defined(light), name).toContain(name);
       expect(defined(dark), name).toContain(name);
     }
