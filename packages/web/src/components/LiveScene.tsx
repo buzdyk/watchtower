@@ -39,12 +39,11 @@ const SEALS = [
 
 const plural = (count: number, one: string, more: string) => `${count} ${count === 1 ? one : more}`;
 
-// The watches that the scene shows: an issue watch that is not a chat, an op or a check.
+// The watches that the scene shows: an issue watch that is not a chat. An ops or a check watch has no issue (the api
+// refuses one), so it is in Chats.
 function sceneStage(watch: InProgressWatch): ScenicStage | null {
   const stage = stageOf(watch);
-  const kind = latestKindOf(watch);
-  if (stage === "chats" || kind === "ops" || kind === "check") return null;
-  return stage;
+  return stage === "chats" ? null : stage;
 }
 
 // The first places of a zone, and the number of watches that do not fit.

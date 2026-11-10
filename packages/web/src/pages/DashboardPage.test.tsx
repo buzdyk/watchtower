@@ -706,8 +706,8 @@ describe("the scene of the live work", () => {
         inProgress: async () => [
           inProgressWatch({ id: "w1", issue: null, latestRun: run({ kind: "scoping", issue: null }) }),
           inProgressWatch({ id: "w2", issue: "WT-2", latestRun: run({ kind: "chat" }) }),
-          inProgressWatch({ id: "w3", issue: "WT-3", latestRun: run({ kind: "ops", opsAction: "runner" }) }),
-          inProgressWatch({ id: "w4", issue: "WT-4", latestRun: run({ kind: "check" }) }),
+          inProgressWatch({ id: "w3", issue: null, latestRun: run({ kind: "ops", opsAction: "runner", issue: null }) }),
+          inProgressWatch({ id: "w4", issue: null, latestRun: run({ kind: "check", issue: null }) }),
         ],
       }),
     );
