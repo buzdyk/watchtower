@@ -1169,7 +1169,7 @@ export const DiskState = z.object({ report: DiskReport.nullable() });
 
 // --- Stacks ------------------------------------------------------------------
 
-// One worktree stack of the host in the snapshot of the runner (ADR 0031). services and error as in RunStack:
+// One worktree stack of the host in the snapshot of the runner (ADR 0032). services and error as in RunStack:
 // one of them, not both.
 export const StackReport = z.object({
   // COMPOSE_PROJECT_NAME. Shown only. No route acts on a stack by it.

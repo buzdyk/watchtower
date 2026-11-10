@@ -722,7 +722,7 @@ export const diskReport = pgTable("disk_report", {
   reportedAt: timestamptz("reported_at").notNull(),
 });
 
-// One row: the last snapshot of the worktree stacks of the host (ADR 0031), as the checkout report. A new snapshot
+// One row: the last snapshot of the worktree stacks of the host (ADR 0032), as the checkout report. A new snapshot
 // replaces the row. stacks is null when docker compose ls failed, and error says why. The run ids are checked on
 // the write: an id that is not a run is stored as null.
 export const stacksReport = pgTable("stacks_report", {
