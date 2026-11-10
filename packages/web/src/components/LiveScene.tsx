@@ -188,7 +188,7 @@ function Party({ watch, stage, asks, x, y }: { watch: InProgressWatch; stage: Sc
   const issue = watch.issue!;
   const kind = latestKindOf(watch);
   const status = watch.latestRun?.status;
-  // A pigeon flies to the tower.
+  // A pigeon flies to the tower. The flare is on the far side, so that the two figures do not cover each other.
   const toTower = x < WIDTH / 2 ? 1 : -1;
   return (
     <g className="scene-party" transform={`translate(${x} ${y})`}>
@@ -199,7 +199,7 @@ function Party({ watch, stage, asks, x, y }: { watch: InProgressWatch; stage: Sc
         </text>
       </Figure>
       {watch.openQuestions > 0 && (
-        <g transform="translate(-15 -24)">
+        <g transform={`translate(${-15 * toTower} -24)`}>
           <Figure to="/inbox/questions" name={`${issue} · ${plural(watch.openQuestions, "open question", "open questions")}`} ring={{ x: -6, y: -6, w: 12, h: 18 }}>
             <Flare />
           </Figure>

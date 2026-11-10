@@ -626,6 +626,25 @@ describe("the scene of the live work", () => {
     await clickTo(user, v, pigeon, "Extractions");
   });
 
+  it("keeps the flare and the pigeon apart on the parties to the left and to the right of the tower", async () => {
+    // The box of the ring of a figure, in the frame of its party.
+    const box = (link: HTMLElement) => {
+      const [dx, dy] = link.parentElement!.getAttribute("transform")!.match(/-?[\d.]+/g)!.map(Number);
+      const ring = link.querySelector(".scene-ring")!;
+      const x = dx! + Number(ring.getAttribute("x"));
+      const y = dy! + Number(ring.getAttribute("y"));
+      return { x, y, right: x + Number(ring.getAttribute("width")), bottom: y + Number(ring.getAttribute("height")) };
+    };
+    const watches = [1, 2, 3, 4].map((n) => inProgressWatch({ id: `w${n}`, issue: `WT-${n}`, openQuestions: 1, unfiledExtractions: 1 }));
+    const v = view(fakeClient({ inProgress: async () => watches }));
+    for (const n of [1, 2, 3, 4]) {
+      const flare = box(await figure(v, `WT-${n} · 1 open question`));
+      const pigeon = box(await figure(v, `WT-${n} · 1 unfiled extraction`));
+      const apart = flare.right <= pigeon.x || pigeon.right <= flare.x || flare.bottom <= pigeon.y || pigeon.bottom <= flare.y;
+      expect(apart, `WT-${n}`).toBe(true);
+    }
+  });
+
   it("shows each open ask of a watch as a seal on the tower door, with a link to Asks", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(
