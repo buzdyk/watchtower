@@ -43,6 +43,15 @@ const sources = (dir: string): string[] =>
     e.isDirectory() ? sources(join(dir, e.name)) : /(?<!\.test)\.tsx$/.test(e.name) ? [join(dir, e.name)] : [],
   );
 
+// For each element with the class card, the class after "card". The value of a className can be a string, or an
+// expression with strings in it, for example a ternary or a template literal. The test reads each string of the
+// expression, so it finds "card" at each position. Comments are not code, so the test removes them first.
+const cardClasses = (source: string) =>
+  [...source.replace(/\/\*[\s\S]*?\*\/|(?<![:"'`])\/\/.*$/gm, "").matchAll(/className=("[^"]*"|\{(?:[^{}]|\{[^{}]*\})*\})/g)]
+    .flatMap((m) => [...m[1]!.matchAll(/["'`]([^"'`]*)["'`]/g)].map((literal) => literal[1]!.split(/[^\w-]+/)))
+    .filter((names) => names.includes("card"))
+    .map((names) => names.slice(names.indexOf("card") + 1).find(Boolean) ?? "");
+
 describe("list rows", () => {
   it("gives a row 8 / 12 px padding and a 1 px gray 6 rule under it, with no border on the other sides, no radius and no shadow", () => {
     expect(valueOf(".row", "padding")).toBe("var(--space-2) var(--space-3)");
@@ -123,7 +132,7 @@ describe("cards and the page", () => {
 
   it("keeps a card only for the start form, the message form, the unsent notice and the suggestions group", () => {
     const cards = sources(resolve(import.meta.dirname))
-      .flatMap((file) => [...readFileSync(file, "utf8").matchAll(/className=\{?["`]card[ "`]([\w-]*)/g)].map((m) => m[1]))
+      .flatMap((file) => cardClasses(readFileSync(file, "utf8")))
       .toSorted();
     expect(cards).toEqual(["message-form", "message-unsent", "run-form", "suggestions"]);
   });
