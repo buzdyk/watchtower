@@ -28,7 +28,7 @@ describe("stacks snapshot", () => {
     expect(await client.stacks.get()).toEqual({ reportedAt: null, error: null, stacks: [] });
   });
 
-  it("stores a snapshot with the time of the api, in the order of project, and joins the run", async () => {
+  it("stores a snapshot with the time of the API, in the order of project, and joins the run", async () => {
     const { client } = await setup();
     const run = await worktreeRun(client);
     const a = stack({ project: "watchtower-wt-1", worktree: "/repo/.worktrees/wt-1", runId: run.id });

@@ -1176,7 +1176,7 @@ export const StackReport = z.object({
   project: z.string().min(1),
   // The directory of the first compose file of the project (ConfigFiles of docker compose ls).
   worktree: z.string().min(1),
-  // The newest run of the worktree. Null when the worktree has no run. The api stores null for an id that is
+  // The newest run of the worktree. Null when the worktree has no run. The API stores null for an id that is
   // not a run.
   runId: Id.nullable(),
   // Null when the runner could not read the stack. Empty when the project has no container.
