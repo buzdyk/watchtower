@@ -14,6 +14,7 @@
 //   tools/h    the tool activities for each handoff with activity, of the main agent and of the subagents.
 //   answers    the misses: the answer runs on the watch (the same PR) after the handoff and before the next
 //              handoff of the watch.
+//   merged     the handoff runs on a watch with a merged PR. Only these can have extraction misses.
 //   extractions  the misses: the extractions tied to the PR after its merge. These are the extractions of the
 //              watch, and the extractions of the failed release checks of the watch, which are on the check watch.
 //              They count on the last handoff of the watch before the merge.
@@ -101,13 +102,13 @@ const inWindow = runs.filter((r) => r.kind === "handoff" && r.claimedAt !== null
 const handoffs = inWindow.filter((r) => ENDED.has(r.status));
 const notEnded = inWindow.length - handoffs.length;
 
-const rows = new Map([["none", { handoffs: 0, active: 0, ms: 0, subagents: 0, tools: 0, answers: 0, extractions: 0 }]]);
+const rows = new Map([["none", { handoffs: 0, active: 0, ms: 0, subagents: 0, tools: 0, answers: 0, merged: 0, extractions: 0 }]]);
 const atLimit = [];
 const noActivity = [];
 
 for (const run of handoffs) {
   const shape = shapeOf(run);
-  if (!rows.has(shape)) rows.set(shape, { handoffs: 0, active: 0, ms: 0, subagents: 0, tools: 0, answers: 0, extractions: 0 });
+  if (!rows.has(shape)) rows.set(shape, { handoffs: 0, active: 0, ms: 0, subagents: 0, tools: 0, answers: 0, merged: 0, extractions: 0 });
   const row = rows.get(shape);
   const activities = await get(`/runs/${encodeURIComponent(run.id)}/activity?limit=${ACTIVITY_LIMIT}`);
   if (activities.length >= ACTIVITY_LIMIT) atLimit.push(run.id);
@@ -138,6 +139,7 @@ for (const [watchId, ofWatch] of byWatch) {
   }
 
   if (watch.prMergedAt) {
+    for (const run of ofWatch) rows.get(shapeOf(run)).merged++;
     const mergedAt = time(watch.prMergedAt);
     const handoff = handoffBefore(mergedAt);
     if (handoff && counted.has(handoff.id)) {
@@ -157,7 +159,7 @@ for (const [watchId, ofWatch] of byWatch) {
 const order = ["none", ...[...rows.keys()].filter((k) => k !== "none").sort()];
 const per = (value, count, digits) => (count === 0 ? "-" : (value / count).toFixed(digits));
 const table = [
-  ["shape", "handoffs", "hours/h", "subagents/h", "tools/h", "answers", "extractions"],
+  ["shape", "handoffs", "hours/h", "subagents/h", "tools/h", "answers", "merged", "extractions"],
   ...order.map((shape) => {
     const r = rows.get(shape);
     return [
@@ -167,6 +169,7 @@ const table = [
       per(r.subagents, r.active, 1),
       per(r.tools, r.active, 1),
       String(r.answers),
+      String(r.merged),
       String(r.extractions),
     ];
   }),

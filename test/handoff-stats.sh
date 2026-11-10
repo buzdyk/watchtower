@@ -148,23 +148,23 @@ row() { echo "$out" | awk -v s="$1" '$1 == s { $1 = $1; print }'; }
 
 check "the script exits 0" '[ $rc -eq 0 ]'
 check "the header names the start of the window" '[[ $out == *"handoff runs since 2026-11-03T00:00:00.000Z"* ]]'
-check "output/light: 2 handoffs, 1.5 h, 1 subagent, 3 tools from the one with activity, 1 answer run, no extraction" \
-  '[ "$(row output/light)" = "output/light 2 1.50 1.0 3.0 1 0" ]'
+check "output/light: 2 handoffs, 1.5 h, 1 subagent, 3 tools from the one with activity, 1 answer run, 1 merged, no extraction" \
+  '[ "$(row output/light)" = "output/light 2 1.50 1.0 3.0 1 1 0" ]'
 check "a run with no activity gets a note" '[[ $out == *"1 run(s) with no activity"*"not in hours/h, subagents/h and tools/h"*h11* ]]'
-check "shots/full: 1 handoff, 2 h, 2 subagents, 2 tools, 1 answer run, 2 extractions after the merge" \
-  '[ "$(row shots/full)" = "shots/full 1 2.00 2.0 2.0 1 2" ]'
+check "shots/full: 1 handoff, 2 h, 2 subagents, 2 tools, 1 answer run, 1 merged, 2 extractions after the merge" \
+  '[ "$(row shots/full)" = "shots/full 1 2.00 2.0 2.0 1 1 2" ]'
 check "none: the run with no shape field and the run at the limit, not the queued run, the running run or the run before the window" \
-  '[ "$(row none)" = "none 2 8.50 0.0 500.5 0 0" ]'
+  '[ "$(row none)" = "none 2 8.50 0.0 500.5 0 0 0" ]'
 check "shots/light: a stop at the time of the tool before it ends the turn, so the wait of 4 h does not count" \
-  '[ "$(row shots/light)" = "shots/light 1 1.00 0.0 3.0 0 0" ]'
+  '[ "$(row shots/light)" = "shots/light 1 1.00 0.0 3.0 0 0 0" ]'
 check "output/full: a gap of 10 h with no stop before it counts as 30 min" \
-  '[ "$(row output/full)" = "output/full 1 1.17 0.0 3.0 0 0" ]'
+  '[ "$(row output/full)" = "output/full 1 1.17 0.0 3.0 0 0 0" ]'
 check "a handoff that has not ended gets a note" '[[ $out == *"1 handoff run(s) in the window have not ended: not counted."* ]]'
 check "the row with no shape comes first" '[ "$(echo "$out" | sed -n 4p | cut -d" " -f1)" = none ]'
 check "a run at the activity limit gets a note" '[[ $out == *"1 run(s) at the limit of 1000 activities"*h6* ]]'
 
 out=$(scripts/handoff-stats --since 2026-12-01 2>&1)
-check "an empty window still prints the row with no shape" '[ "$(row none)" = "none 0 - - - 0 0" ]'
+check "an empty window still prints the row with no shape" '[ "$(row none)" = "none 0 - - - 0 0 0" ]'
 check "an empty window gives no shape rows" '[ -z "$(row shots/full)" ]'
 
 out=$(scripts/handoff-stats --since nope 2>&1)
