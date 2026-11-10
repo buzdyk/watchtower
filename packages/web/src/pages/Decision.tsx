@@ -119,7 +119,7 @@ function AdrLink({ question, onUpdated }: { question: Question; onUpdated: (upda
     </span>
   );
 
-  // noValidate: the API checks the URL, and the card shows its error.
+  // noValidate: the API checks the URL, and the row shows its error.
   const form = (
     <form className="adr-form" onSubmit={submit} noValidate>
       <div className="field">

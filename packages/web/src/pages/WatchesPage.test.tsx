@@ -508,7 +508,7 @@ describe("start popup", () => {
 });
 
 const cardLabels = (cards: HTMLElement[]) => cards.map((c) => c.getAttribute("aria-label"));
-// The visible "No issue" of a card. The link of the watch has a hidden "No issue" too.
+// The visible "No issue" of a row. The link of the watch has a hidden "No issue" too.
 const noIssueText = (card: HTMLElement) => within(card).getByText("No issue", { ignore: ".visually-hidden" });
 
 describe("watches in progress", () => {
@@ -901,7 +901,7 @@ describe("done list", () => {
     expect(within(full).getByRole("link", { name: "WT-1: Store the runs" })).toHaveAttribute("href", "/watches/w1");
     expect(full).toHaveTextContent("Linear status Done");
     expect(full).toHaveTextContent("Took 2h 5m");
-    // A duration is not a time: it is not a <time>, and the done date is the only time on the card.
+    // A duration is not a time: it is not a <time>, and the done date is the only time on the row.
     expect(within(full).getByText("Took 2h 5m").tagName).toBe("SPAN");
     expect(full.querySelectorAll("time")).toHaveLength(1);
     expect(full).toHaveTextContent("3 runs");

@@ -3,7 +3,7 @@ import type { Search } from "@watchtower/contract";
 import { Time } from "../components/Time.tsx";
 
 // The searches of the web of a watch, oldest first. The search agent wrote each summary and overview, and nobody
-// checked them, so each card says so. The text is plain: it does not go through Markdown.
+// checked them, so each row says so. The text is plain: it does not go through Markdown.
 export function SearchList({ searches }: { searches: Search[] }) {
   if (searches.length === 0) return <p className="state">No searches yet.</p>;
   return (
@@ -90,7 +90,7 @@ function SearchCard({ search }: { search: Search }) {
 }
 
 // Jev scored these fetched pages as likely to hold instructions for an agent (WT-683). It is a warning only: the
-// search went on. The URLs are text, not links, so that the card does not invite a click on them.
+// search went on. The URLs are text, not links, so that the row does not invite a click on them.
 function InjectionWarning({ flagged }: { flagged: string[] }) {
   return (
     <section className="search-warning" role="note" aria-label="Injection warning">

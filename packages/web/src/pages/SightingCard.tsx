@@ -13,14 +13,14 @@ import { IssueLink } from "../components/IssueLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { Time } from "../components/Time.tsx";
 
-// A request to move the focus to a card, or to the page title.
+// A request to move the focus to a row, or to the page title.
 export type Focus = { target: string };
 
-// The card leaves the inbox when the user decides, and when the sighting is not open anymore. The
-// card gives its element, so that the inbox knows if the focus is in the card. When a decision with
-// a message was not sent, the card asks the inbox to keep it, so that the user can copy the message.
-// The card tells the inbox when it holds a message and no decision is in flight. Then a load that does
-// not have the sighting does not take the card out: `open` is false, and the user closes the card.
+// The row leaves the inbox when the user decides, and when the sighting is not open anymore. The
+// row gives its element, so that the inbox knows if the focus is in the row. When a decision with
+// a message was not sent, the row asks the inbox to keep it, so that the user can copy the message.
+// The row tells the inbox when it holds a message and no decision is in flight. Then a load that does
+// not have the sighting does not take the row out: `open` is false, and the user closes the row.
 type Props = {
   sighting: Sighting;
   open: boolean;
@@ -41,7 +41,7 @@ const LONG_LINES = 6;
 const LONG_CHARS = 480;
 const isLong = (text: string) => text.length > LONG_CHARS || text.split("\n").length > LONG_LINES;
 
-// Each spec starts with its What section, so the card drops that first heading: the text under it is the summary.
+// Each spec starts with its What section, so the row drops that first heading: the text under it is the summary.
 export const withoutWhat = (text: string) => text.replace(/^\s*(?:#{1,6}\s*)?What\s*:?\s*\n+/i, "");
 
 // For example "dev 0.94". The probability rounds down to two decimals. Rounding to six decimals first
@@ -62,15 +62,15 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
   const [expanded, setExpanded] = useState(false);
   const [pending, setPending] = useState<SightingAction | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Why the decision with a message was not sent. Then the card offers no action that sends it again.
+  // Why the decision with a message was not sent. Then the row offers no action that sends it again.
   const [unsent, setUnsent] = useState<string | null>(null);
-  // The focus comes here after a decision on the card next to it.
+  // The focus comes here after a decision on the row next to it.
   useEffect(() => {
     if (focus) ref.current?.focus();
   }, [focus]);
 
   const hasMessage = message.trim() !== "";
-  // The sighting left the open list while the card held a message. No decision was sent.
+  // The sighting left the open list while the row held a message. No decision was sent.
   const left = !open && unsent === null;
   const closed = unsent !== null || left;
   const devable = SIGHTING_DEV_STATUSES.includes(sighting.issueStatus ?? "");
@@ -80,7 +80,7 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
   const long = isLong(description);
 
   const decide = async (action: SightingAction) => {
-    // A load that does not have the sighting takes out a card with a decision in flight.
+    // A load that does not have the sighting takes out a row with a decision in flight.
     onDraft(sighting, false);
     setPending(action);
     setError(null);
@@ -89,9 +89,9 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
       onDecided(sighting, ref.current);
     } catch (err) {
       // 409: a decision in another tab came first. 404: the issue does not wait for work anymore.
-      // The sighting is not open, so a retry cannot work. With no message, the card leaves the page.
-      // With a message, the card stays and keeps the message, so that the user can copy it. When a load
-      // took the card out first, the message is gone, so the card does not come back.
+      // The sighting is not open, so a retry cannot work. With no message, the row leaves the page.
+      // With a message, the row stays and keeps the message, so that the user can copy it. When a load
+      // took the row out first, the message is gone, so the row does not come back.
       if (err instanceof ApiRequestError && (err.status === 409 || err.status === 404)) {
         if (!hasMessage || ref.current === null) {
           onDecided(sighting, ref.current);
@@ -105,7 +105,7 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
       }
       setError(err instanceof Error ? err.message : String(err));
       setPending(null);
-      // When a load took the card out first, the message is gone, so the card does not come back.
+      // When a load took the row out first, the message is gone, so the row does not come back.
       if (ref.current !== null) onDraft(sighting, hasMessage);
     }
   };
@@ -125,7 +125,7 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
         )}
         <BlockedBadge issue={sighting.issue} blockers={sighting.issueBlockers} />
       </p>
-      {/* With no row for the issue in the store, the card shows only the key. */}
+      {/* With no record of the issue in the store, the row shows only the key. */}
       {sighting.issueTitle && <h2 className="card-title">{sighting.issueTitle}</h2>}
       {description ? (
         <section

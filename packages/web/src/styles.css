@@ -922,7 +922,7 @@ li:focus > .row {
   text-decoration: underline;
 }
 
-/* A long title wraps, so a card at phone width does not scroll to the side. */
+/* A long title wraps, so a row at phone width does not scroll to the side. */
 .issue-title {
   min-width: 0;
   color: var(--gray-12);
@@ -1384,7 +1384,7 @@ button.copy-button:focus-visible {
   margin: calc(-1 * var(--space-1)) 0;
 }
 
-/* A long branch name breaks, so it does not widen the card. */
+/* A long branch name breaks, so it does not widen the row. */
 .copy-value code {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -1619,7 +1619,7 @@ button.link-button:disabled {
   border-left-color: var(--gray-6);
 }
 
-/* An agent message is Markdown. Its blocks have a gap between them and none at the edges of the card. */
+/* An agent message is Markdown. Its blocks have a gap between them and none at the edges of the row. */
 .message-markdown :is(p, ul, ol, pre, blockquote, .markdown-table) {
   margin: 0 0 var(--space-3);
 }
@@ -1650,7 +1650,7 @@ button.link-button:disabled {
   border-radius: 4px;
 }
 
-/* The first and the last block of a message have no gap at the edge of the card. These rules come
+/* The first and the last block of a message have no gap at the edge of the row. These rules come
    after the rule for the gap, which has the same specificity. The footnotes are in a section, so the
    last block of the last block also has no gap. The last block of a quote has no gap at its border. */
 .message-markdown > :first-child {
@@ -1955,7 +1955,7 @@ button.badge-blocked:hover {
   font-size: var(--text-sm);
 }
 
-/* The description reads as part of the card: no box, tight margins. */
+/* The description reads as part of the row: no box, tight margins. */
 .sighting-description {
   margin: var(--space-1) 0 0;
   font-size: var(--text-md);
@@ -2472,7 +2472,7 @@ button.secondary:disabled {
   }
 }
 
-/* Replies of an answer run, under its run card */
+/* Replies of an answer run, under its run row */
 
 .replies {
   margin-top: var(--space-3);
@@ -2512,7 +2512,7 @@ button.secondary:disabled {
   margin: calc(-1 * var(--space-1)) 0;
 }
 
-/* The title of a release card: the items of its line, with the copy button after them. */
+/* The title of a release row: the items of its line, with the copy button after them. */
 .release-title {
   display: inline-flex;
   flex-wrap: wrap;

@@ -17,7 +17,7 @@ const side = (v: View) => v.getByRole("navigation", { name: "Main" });
 const card = (v: View, name: string) => within(page(v)).getByRole("article", { name });
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const LABELS = ["Restart the runner", "Pull main", "Docker up"];
-// The cards of runner, pull and up are in the Commands tab. The Release card is in the Releases tab, the default.
+// The rows of runner, pull and up are in the Commands tab. The Release row is in the Releases tab, the default.
 const COMMANDS = "/ops?tab=commands";
 
 const op = (overrides: Partial<Run>): Run =>
@@ -61,8 +61,8 @@ const releaseList = (v: View) => within(page(v)).findByRole("list", { name: "Rel
 const releaseButton = async (v: View) =>
   within(await within(page(v)).findByRole("article", { name: "Release" })).getByRole("button", { name: "Release" });
 const tab = (v: View, name: string) => within(page(v)).getByRole("tab", { name });
-// A release with nothing to show is one line, not a card. A card says when the release started, and a line shows only
-// the date.
+// A release with nothing to show is one line, not a full row. A full row says when the release started, and a line
+// shows only the date.
 const isLine = (row: HTMLElement) => within(row).queryByText(/^Started/) === null;
 
 afterEach(() => {
@@ -551,8 +551,8 @@ describe("ops page", () => {
     expect(writeText).toHaveBeenCalledWith(SHA);
   });
 
-  // The card has the name of its title line. The copy button and its status are outside the title, so a copy does not
-  // change the name of the card.
+  // The row has the name of its title line. The copy button and its status are outside the title, so a copy does not
+  // change the name of the row.
   it("keeps the copy button and its status out of the name of a release card", async ({ signal }) => {
     const user = setupUser(signal);
     mockClipboard();

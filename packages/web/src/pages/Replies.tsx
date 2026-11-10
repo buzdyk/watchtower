@@ -65,7 +65,7 @@ export function RepliesPanel({ round, running, onChange }: Props) {
   };
   return (
     <section className="replies" aria-labelledby={`${id}-title`}>
-      {/* The run cards have no heading, so the title of the panel is an h2 below the page title, as the cards of
+      {/* The run rows have no heading, so the title of the panel is an h2 below the page title, as the rows of
           the other tabs. */}
       {/* The copy button is outside the heading, so the name of the heading does not hold its label. */}
       <div className="card-meta replies-title">

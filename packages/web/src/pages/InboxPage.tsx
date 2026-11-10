@@ -17,15 +17,15 @@ import { topicsOf } from "../topics.ts";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { type Focus, SightingCard } from "./SightingCard.tsx";
 
-// Moves the focus when a card leaves a list page. The focus goes to the next card, or to the
-// previous card when the card was the last, or to the page title when no card is left. `focus`
-// names the card that gets the focus, or "title" for the page title. Each move makes a new object,
+// Moves the focus when a row leaves a list page. The focus goes to the next row, or to the
+// previous row when the row was the last, or to the page title when no row is left. `focus`
+// names the row that gets the focus, or "title" for the page title. Each move makes a new object,
 // so the focus moves also when the target is the same as before.
 //
-// A load can change the list while an action is in flight. The next card comes from the latest
-// list. The focus moves only when it is in the leaving card or on the page body: the user can be in
-// another card while the action is in flight. When a load took the card out before the action
-// ended, the focus does not move. Call `leave` before the card goes out of the list.
+// A load can change the list while an action is in flight. The next row comes from the latest
+// list. The focus moves only when it is in the leaving row or on the page body: the user can be in
+// another row while the action is in flight. When a load took the row out before the action
+// ended, the focus does not move. Call `leave` before the row goes out of the list.
 function useFocusAfterLeave<T>(list: T[] | undefined, idOf: (item: T) => string) {
   const [focus, setFocus] = useState<Focus | null>(null);
   useEffect(() => {
@@ -51,13 +51,13 @@ function useFocusAfterLeave<T>(list: T[] | undefined, idOf: (item: T) => string)
 // The open sightings wait for a decision of the user.
 export function RoutingPage() {
   const state = useOpenSightings();
-  // The cards with a message that was not sent. A load does not take them out: the user closes them.
+  // The rows with a message that was not sent. A load does not take them out: the user closes them.
   const [kept, setKept] = useState<Sighting[]>([]);
-  // The cards with a message in the box and no decision in flight. When a load does not have the
-  // sighting, the card stays with the message, so that the user can copy it. The user closes it.
+  // The rows with a message in the box and no decision in flight. When a load does not have the
+  // sighting, the row stays with the message, so that the user can copy it. The user closes it.
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Sighting>>(new Map());
   // The order of the last list on the page. Sightings with the same createdAt keep this order, so a
-  // kept card does not move when a load does not have it. A new sighting goes first among them, as in
+  // kept row does not move when a load does not have it. A new sighting goes first among them, as in
   // the api.
   const order = useRef<string[]>([]);
   const place = (s: Sighting) => order.current.indexOf(s.id);
@@ -148,7 +148,7 @@ function LastSync() {
 // An open question with the watch of its run. Its messages are on the watch page.
 type OpenQuestion = { question: Question; watchId: string | null };
 
-// The open questions, newest first. The user answers each one in its card, or on the page of its
+// The open questions, newest first. The user answers each one in its row, or on the page of its
 // watch. The list comes from the shared load of the open questions, so the page and the count in the
 // nav show the same list. The runs give the watch of each question, for the link to the watch page. A
 // failed load of the runs does not fail the page: a question with no loaded run shows no link to a

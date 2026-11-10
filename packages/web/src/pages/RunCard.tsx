@@ -88,7 +88,7 @@ const stoppable = (run: Run) =>
   run.kind !== "ops" && (run.status === "running" || run.status === "waiting" || run.status === "interrupted");
 
 // The run fails with "Stopped by the user." and never resumes, so the user confirms first. The API error,
-// such as a 409, shows on the card. After a stop, the focus goes to the error line of the run. A run with no
+// such as a 409, shows on the row. After a stop, the focus goes to the error line of the run. A run with no
 // error line gives the focus to its time line.
 function StopRun({
   run,
@@ -146,7 +146,7 @@ function StopRun({
     setConfirming(false);
     focusNext.current = "button";
   };
-  // True when the card can move the focus after a stop. A browser moves the focus from the disabled Confirm
+  // True when the row can move the focus after a stop. A browser moves the focus from the disabled Confirm
   // to the body. When the user moved the focus to another element while the stop was sent, the focus stays there.
   const canMoveFocus = () => {
     const focused = document.activeElement;
@@ -228,7 +228,7 @@ function quoted(text: string): string {
 
 // The runner uses the session of a queued, running or interrupted run. Watch Tower also resumes the latest run of a
 // watch on a chat message, a waiting run on an answer, and a reviewer or author run on a review answer or verdict.
-// So the card warns on each run that shows the command.
+// So the row warns on each run that shows the command.
 // A page that is not on localhost or https has no Clipboard API: the command shows in a read-only field that
 // the user can select, with no button.
 export function ResumeCommand({ run }: { run: Run }) {
@@ -375,7 +375,7 @@ function Heartbeat({ at, waiting }: { at: string; waiting: boolean }) {
   );
 }
 
-// The card is outside the message log, so a screen reader does not announce each new heartbeat age.
+// The row is outside the message log, so a screen reader does not announce each new heartbeat age.
 export function AgentWorking({ run }: { run: Run | undefined }) {
   const now = useNow();
   if (!run || (run.status !== "queued" && run.status !== "running" && run.status !== "interrupted")) return null;
@@ -418,7 +418,7 @@ function workingText(run: Run, now: number): string {
   return healthy(run.lastHeartbeatAt, now) ? "The agent is at work." : "No heartbeat for more than 2 minutes.";
 }
 
-// The time line of the card. It reads the clock of the page, so the time of a queued or running run grows also when
+// The time line of the row. It reads the clock of the page, so the time of a queued or running run grows also when
 // no load ends.
 function RunTime({ run, id }: { run: Run; id: string }) {
   const now = useNow();

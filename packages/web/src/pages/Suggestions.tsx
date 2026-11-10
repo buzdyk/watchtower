@@ -7,9 +7,9 @@ import { IssueLink } from "../components/IssueLink.tsx";
 import { formatDate } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 
-// What the cards need besides the list: the synced issues, the watch that is not done of each issue, and the issues
+// What the rows need besides the list: the synced issues, the watch that is not done of each issue, and the issues
 // with a watch in any state. keys: the keys of the load. loadId: each load gives a new id. A copy of the facts, for
-// example after a start on a card, keeps the keys and the id.
+// example after a start on a row, keeps the keys and the id.
 export type PickFacts = {
   keys: Set<string>;
   issues: Map<string, Issue>;
@@ -20,7 +20,7 @@ export type PickFacts = {
 
 let lastLoadId = 0;
 
-// Reads only the issues and the watches of keys: the keys of the cards. Throws when the issues or the watches do
+// Reads only the issues and the watches of keys: the keys of the rows. Throws when the issues or the watches do
 // not load.
 export async function loadPickFacts(client: WebClient, keys: string[]): Promise<PickFacts> {
   const loadId = ++lastLoadId;
@@ -47,10 +47,10 @@ type ListProps = {
   suggestion: Suggestion;
   // The watch of the chat.
   watchId: string;
-  // Null when no load gave facts for each key of the cards. The cards then show the key and the summary only. The
+  // Null when no load gave facts for each key of the rows. The rows then show the key and the summary only. The
   // chat shows the note of a failed load, one for all the lists.
   facts: PickFacts | null;
-  // Gets the watch that a card started.
+  // Gets the watch that a row started.
   onStarted: (watch: Watch) => void;
   // Links the issue to the watch of the chat. Null when that watch has an issue or is done.
   onLink: ((issue: string) => Promise<void>) | null;
@@ -58,8 +58,8 @@ type ListProps = {
   box: Box;
 };
 
-// An issue list of the agent, one card for each item, in the order of the agent. A list in which each card has a
-// watch in any state starts minimized to one line: a done watch also tells that the user acted on the card. Without
+// An issue list of the agent, one row for each item, in the order of the agent. A list in which each row has a
+// watch in any state starts minimized to one line: a done watch also tells that the user acted on the row. Without
 // facts, the list starts open.
 export function SuggestionList({ suggestion, watchId, facts, onStarted, onLink, box }: ListProps) {
   const bodyId = useId();
@@ -114,20 +114,20 @@ type CardProps = {
   openWatch: Watch | null;
   // The facts of the last load.
   facts: PickFacts | null;
-  // The watch of the chat. A card of its own issue tells so and gets no link to the page that shows it.
+  // The watch of the chat. A row of its own issue tells so and gets no link to the page that shows it.
   chatWatchId: string;
   onStarted: (watch: Watch) => void;
   onLink: ((issue: string) => Promise<void>) | null;
   // A start or a link failed. The user can minimize the list while the call is in flight, so the list opens. Then
-  // the error shows and the focus can move to the elements of the card.
+  // the error shows and the focus can move to the elements of the row.
   onFailed: () => void;
 };
 
 // A watch of the issue that is not done gets a link or a line, not a button. onStarted shows a started watch on each
-// card of the issue at once, so a second click starts nothing. Link this watch links the issue to the watch of the
+// row of the issue at once, so a second click starts nothing. Link this watch links the issue to the watch of the
 // chat. A 409 on Start dev (or a start of scoping) or on Link this watch means that another watch of the issue is not
 // done. The next load that finds that watch gives its link the focus when no other element has the focus. A watch
-// that the card showed at the 409 starts no wait. The next start or link, or a load without a watch of the issue,
+// that the row showed at the 409 starts no wait. The next start or link, or a load without a watch of the issue,
 // ends it. A 409 on Start dev can also mean that the issue is not in Todo or In Progress.
 function SuggestionCard({ item, issue, openWatch: watch, facts, chatWatchId, onStarted, onLink, onFailed }: CardProps) {
   const client = useClient();

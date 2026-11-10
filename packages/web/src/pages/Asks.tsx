@@ -9,7 +9,7 @@ import { useOpenAsks, withAskChange } from "../openAsks.tsx";
 import { Time } from "../components/Time.tsx";
 
 // The open asks of all the watches, newest first: the actions that only the user can do. Done and Dismiss take
-// a card out of the list. Then the page title gets the focus, and the status element tells the new state.
+// a row out of the list. Then the page title gets the focus, and the status element tells the new state.
 export function AsksPage() {
   const state = useOpenAsks();
   const [announcement, setAnnouncement] = useState("");

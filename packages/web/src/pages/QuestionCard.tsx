@@ -8,21 +8,21 @@ import type { Focus } from "./SightingCard.tsx";
 
 type Choice = { kind: "option"; key: string } | { kind: "text" } | null;
 
-// The card gives its element with the answer and with a 409, so that the page knows if the focus
-// is in the card.
+// The row gives its element with the answer and with a 409, so that the page knows if the focus
+// is in the row.
 type Props = {
   question: Question;
   onAnswered: (answered: Question, card: HTMLElement | null) => void;
   // A 409 from the answer: the question is already answered.
   onGone: (question: Question, card: HTMLElement | null) => void;
   headingLevel?: 2 | 3;
-  // The card also shows the time.
+  // The row also shows the time.
   withTime?: boolean;
-  // A request to move the focus to the card. With this prop, the card can get the focus.
+  // A request to move the focus to the row. With this prop, the row can get the focus.
   focus?: Focus | null;
   // Icon links at the end of the header line.
   links?: ReactNode;
-  // With a box, the card has the eye button and the user can minimize it to one line. The card starts open.
+  // With a box, the row has the eye button and the user can minimize it to one line. The row starts open.
   box?: Box;
 };
 
@@ -51,7 +51,7 @@ function Card({
   const client = useClient();
   const id = useId();
   const ref = useRef<HTMLElement>(null);
-  // The focus comes here after an answer on the card next to it.
+  // The focus comes here after an answer on the row next to it.
   useEffect(() => {
     if (focus) ref.current?.focus();
   }, [focus]);
