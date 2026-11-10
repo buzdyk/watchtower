@@ -6,7 +6,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useState } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, STOPPED_BY_USER, type Run } from "@watchtower/contract";
+import {
+  ApiRequestError,
+  STOPPED_BY_USER,
+  ShapeReason as ShapeReasonSchema,
+  type HandoffShape,
+  type Run,
+  type ShapeReason,
+} from "@watchtower/contract";
 import { ClientProvider } from "../client.tsx";
 import { Time } from "../components/Time.tsx";
 import { IssueTitlesProvider } from "../issueTitles.tsx";
@@ -32,6 +39,79 @@ function card(r: Run) {
   );
   return screen.getByRole("article");
 }
+
+describe("handoff shape", () => {
+  const shape = (overrides: Partial<HandoffShape> = {}): HandoffShape => ({
+    proof: "shots",
+    proofReason: "no-jev",
+    review: "full",
+    reviewReason: "no-jev",
+    model: null,
+    pOutput: null,
+    pLight: null,
+    ...overrides,
+  });
+  // An axis of the shape is one span, with its value in a strong element.
+  const axis = (row: HTMLElement, text: string | RegExp) =>
+    within(row).getByText((_, el) => {
+      const content = el?.tagName === "SPAN" ? (el.textContent ?? "") : null;
+      return content !== null && (typeof text === "string" ? content === text : text.test(content));
+    });
+  const handoff = (handoffShape: HandoffShape | null) => card(run({ kind: "handoff", issue: "WT-1", handoffShape }));
+
+  const jev = { model: "jev-latest@1.14.0", pOutput: 0.91, pLight: 0.42 };
+  const cases: { reason: ShapeReason; shape: HandoffShape; text: string[] }[] = [
+    {
+      reason: "jev",
+      shape: shape({ ...jev, proof: "output", proofReason: "jev", reviewReason: "jev-unsure" }),
+      text: ["Proof output, Jev was sure, 91% that output proof is enough"],
+    },
+    {
+      reason: "jev-unsure",
+      shape: shape({ ...jev, proof: "output", proofReason: "jev", reviewReason: "jev-unsure" }),
+      text: ["Review full, Jev was not sure, 42% that light review is enough"],
+    },
+    {
+      reason: "no-jev",
+      shape: shape(),
+      text: ["Proof shots, no Jev answer", "Review full, no Jev answer"],
+    },
+    {
+      reason: "hold-path",
+      shape: shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.5, pLight: 0.95, reviewReason: "hold-path" }),
+      text: ["Review full, merge hold path, 95% that light review is enough"],
+    },
+    {
+      reason: "user",
+      shape: shape({ proofReason: "user", reviewReason: "user" }),
+      text: ["Proof shots, Full handoff on the watch", "Review full, Full handoff on the watch"],
+    },
+  ];
+
+  it("has a case for each reason", () => {
+    expect(cases.map((c) => c.reason)).toEqual(ShapeReasonSchema.options);
+  });
+
+  it.for(cases)("shows the reason $reason", ({ shape: s, text }) => {
+    const row = handoff(s);
+    for (const t of text) expect(axis(row, t)).toBeInTheDocument();
+  });
+
+  it("shows no probability when Jev did not answer, and names the Jev model when it did", () => {
+    expect(handoff(shape())).not.toHaveTextContent("%");
+    cleanup();
+    expect(axis(handoff(cases[0]!.shape), /^Proof output/).parentElement).toHaveAttribute(
+      "title",
+      "Jev model jev-latest@1.14.0",
+    );
+  });
+
+  it("shows no shape for a run with handoffShape null", () => {
+    const row = handoff(null);
+    expect(row).not.toHaveTextContent("Proof");
+    expect(row).not.toHaveTextContent("Review");
+  });
+});
 
 describe("run card", () => {
   it("shows a queued run with its time and only the issue link: the card is on the watch page", () => {

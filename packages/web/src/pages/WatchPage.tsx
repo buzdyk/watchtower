@@ -541,7 +541,12 @@ function WatchChat({ watchId }: { watchId: string }) {
             <div className="watch-actions">
               {/* A new IssueRuns when the watch goes done or opens again, so the error of an old start
                   does not come back after Resume. */}
-              <IssueRuns key={state.data.watch.doneAt ? "done" : "open"} watch={state.data.watch} onStarted={handedOff} />
+              <IssueRuns
+                key={state.data.watch.doneAt ? "done" : "open"}
+                watch={state.data.watch}
+                onStarted={handedOff}
+                onChange={changeWatch}
+              />
               <MarkDone
                 watch={state.data.watch}
                 openQuestion={openQuestion?.kind === "question" ? openQuestion.question.id : null}
@@ -833,7 +838,15 @@ const ISSUE_RUNS = [
   { kind: "answer", label: "Answer review", noun: "the answer" },
 ] as const satisfies readonly { kind: StartKind; label: string; noun: string }[];
 
-function IssueRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run: Run) => void }) {
+function IssueRuns({
+  watch,
+  onStarted,
+  onChange,
+}: {
+  watch: WatchWithRuns;
+  onStarted: (run: Run) => void;
+  onChange: (watch: Watch) => void;
+}) {
   const client = useClient();
   const id = useId();
   const [sending, setSending] = useState<StartKind | null>(null);
@@ -877,12 +890,58 @@ function IssueRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run
             {sending === kind ? "Starting…" : label}
           </button>
         ))}
+        <FullHandoff watch={watch} onChange={onChange} />
         {error && (
           <p className="state-error" role="alert">
             Could not start {error.noun}: {error.message}
           </p>
         )}
       </div>
+    </>
+  );
+}
+
+// The fullHandoff flag of the watch (ADR 0031): each next handoff run gets shots and full, and the runner does not
+// call Jev. The box sits next to Hand off. A change does not touch a handoff run that has its shape. The box shows
+// the value that the API gives back, and the error of the API when it refuses.
+function FullHandoff({ watch, onChange }: { watch: Watch; onChange: (watch: Watch) => void }) {
+  const client = useClient();
+  const id = useId();
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const set = async (fullHandoff: boolean) => {
+    setSending(true);
+    setError(null);
+    try {
+      onChange(await client.watches.setFullHandoff(watch.id, { fullHandoff }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <>
+      <label className="full-handoff">
+        <input
+          type="checkbox"
+          checked={watch.fullHandoff}
+          disabled={sending}
+          aria-describedby={`${id}-hint`}
+          onChange={(e) => set(e.target.checked)}
+        />
+        Full handoff
+      </label>
+      <span id={`${id}-hint`} className="visually-hidden">
+        Each next handoff run gets screenshots and the full review, with no Jev call.
+      </span>
+      {error && (
+        <p className="state-error" role="alert">
+          Could not set Full handoff: {error}
+        </p>
+      )}
     </>
   );
 }

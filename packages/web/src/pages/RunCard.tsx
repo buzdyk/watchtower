@@ -1,6 +1,6 @@
 import { Heart, HeartCrack, HeartPulse } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { Run } from "@watchtower/contract";
+import type { HandoffShape, Run, ShapeReason } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { CopySha, CopyValue } from "../components/CopyButton.tsx";
 import { WatchIconLink } from "../components/IconLinks.tsx";
@@ -47,6 +47,7 @@ export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
       </p>
       <RunIds run={run} />
       <RunTime run={run} id={timeLine} />
+      <HandoffShapeLine run={run} />
       <HeldBy run={run} />
       <WaitsForCheck run={run} />
       {showStack && <RunStackLine run={run} />}
@@ -80,6 +81,49 @@ function RunIds({ run }: { run: Run }) {
         </span>
       )}
     </p>
+  );
+}
+
+// Why an axis of the shape took its value (ADR 0031).
+const SHAPE_REASONS: Record<ShapeReason, string> = {
+  jev: "Jev was sure",
+  "jev-unsure": "Jev was not sure",
+  "no-jev": "no Jev answer",
+  "hold-path": "merge hold path",
+  user: "Full handoff on the watch",
+};
+
+// The shape of a handoff run: proof and review, each with its reason and, when Jev answered, its probability. Null
+// for a run with no shape: a run that is not a handoff run, or a handoff run before the runner picks the shape.
+export function HandoffShapeLine({ run }: { run: Run }) {
+  const shape = run.handoffShape;
+  if (!shape) return null;
+  return (
+    <p className="card-meta" title={shape.model ? `Jev model ${shape.model}` : undefined}>
+      <ShapeAxis name="Proof" value={shape.proof} reason={shape.proofReason} p={shape.pOutput} cheap="output proof" />
+      <ShapeAxis name="Review" value={shape.review} reason={shape.reviewReason} p={shape.pLight} cheap="light review" />
+    </p>
+  );
+}
+
+function ShapeAxis({
+  name,
+  value,
+  reason,
+  p,
+  cheap,
+}: {
+  name: string;
+  value: HandoffShape["proof"] | HandoffShape["review"];
+  reason: ShapeReason;
+  p: number | null;
+  cheap: string;
+}) {
+  return (
+    <span>
+      {name} <strong>{value}</strong>, {SHAPE_REASONS[reason]}
+      {p !== null && `, ${Math.round(p * 100)}% that ${cheap} is enough`}
+    </span>
   );
 }
 
