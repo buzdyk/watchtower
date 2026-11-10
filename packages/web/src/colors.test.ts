@@ -212,6 +212,17 @@ describe("status roles", () => {
       expect(roles, selector).toContain(roleOf(selector));
     }
   });
+
+  // A .badge-* class has the specificity of .badge, so its color and its background win only in a later rule.
+  it("puts each badge class after .badge", () => {
+    const badge = rules.findLastIndex((r) => r.selectors.includes(".badge"));
+    expect(badge).toBeGreaterThan(-1);
+    const earlier = rules
+      .slice(0, badge)
+      .flatMap((r) => r.selectors)
+      .filter((s) => /^\.badge-[a-z-]+$/.test(s));
+    expect(earlier).toEqual([]);
+  });
 });
 
 // The value of a token in a :root block. The tokens of the colors are hex, with an optional alpha.

@@ -798,22 +798,6 @@ a {
   line-clamp: 3;
 }
 
-/* The actor of an event, as a status role: the user is accent, an agent is neutral and Watch Tower is done. */
-.badge-actor-user {
-  color: var(--accent-fg);
-  background: var(--accent-muted);
-}
-
-.badge-actor-agent {
-  color: var(--neutral-fg);
-  background: var(--neutral-muted);
-}
-
-.badge-actor-watchtower {
-  color: var(--done-fg);
-  background: var(--done-muted);
-}
-
 /* The actor filter of the Events page: one pressed button. */
 .filters {
   display: flex;
@@ -995,6 +979,22 @@ a {
 /* A merged PR and a done watch: the done role, so that a done watch reads apart from a done run. */
 .badge-merged,
 .badge-watch-done {
+  color: var(--done-fg);
+  background: var(--done-muted);
+}
+
+/* The actor of an event, as a status role: the user is accent, an agent is neutral and Watch Tower is done. */
+.badge-actor-user {
+  color: var(--accent-fg);
+  background: var(--accent-muted);
+}
+
+.badge-actor-agent {
+  color: var(--neutral-fg);
+  background: var(--neutral-muted);
+}
+
+.badge-actor-watchtower {
   color: var(--done-fg);
   background: var(--done-muted);
 }
