@@ -1240,6 +1240,16 @@ describe("parseComposeLs", () => {
     expect(parseComposeLs(out)).toEqual([{ name: "a", dir: "/r/.worktrees/a" }]);
     expect(parseComposeLs("")).toEqual([]);
   });
+
+  it("with absolute, gives no project whose first compose file is not an absolute path", () => {
+    const out = JSON.stringify([
+      { Name: "a", ConfigFiles: "/r/.worktrees/a/compose.yaml" },
+      { Name: "stdin", ConfigFiles: "-" },
+      { Name: "rel", ConfigFiles: "docker/compose.yaml" },
+    ]);
+    expect(parseComposeLs(out, { absolute: true })).toEqual([{ name: "a", dir: "/r/.worktrees/a" }]);
+    expect(parseComposeLs(out).map((p) => p.name)).toEqual(["a", "stdin", "rel"]);
+  });
 });
 
 describe("the sweep in the runner", () => {
