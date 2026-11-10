@@ -204,6 +204,27 @@ describe("createGitHub", () => {
     // A head that does not descend from the round, as after a force push, and a commit that the repo does not have.
     expect(await own(round, side)).toBeNull();
     expect(await own(merged, "f".repeat(40))).toBeNull();
+    // A merge of the base that a person resolved by hand: a merge of the two parents has conflicts.
+    git("checkout", "--quiet", "main");
+    commit("b.ts", "b on main\n", "a change on main to the file of the PR");
+    git("update-ref", "refs/remotes/origin/main", "main");
+    git("checkout", "--quiet", "wt-12");
+    git("reset", "--quiet", "--hard", round);
+    expect(() => git("merge", "--quiet", "--no-edit", "origin/main")).toThrow();
+    writeFileSync(join(repo, "b.ts"), "b resolved\n");
+    git("add", "b.ts");
+    git("commit", "--quiet", "--no-edit");
+    const conflicted = git("rev-parse", "HEAD");
+    expect(await own(conflicted)).toEqual([conflicted]);
+    // The round head is on origin/main, but not on the first-parent chain of the head: main merged the PR branch, and
+    // the head is a merge of origin/main into the first commit.
+    git("checkout", "--quiet", "main");
+    git("merge", "--quiet", "--no-ff", "--no-edit", "-X", "theirs", round);
+    git("update-ref", "refs/remotes/origin/main", "main");
+    const first = git("rev-list", "--max-parents=0", "HEAD");
+    git("checkout", "--quiet", "-B", "x", first);
+    git("merge", "--quiet", "--no-ff", "--no-edit", "origin/main");
+    expect(await own(git("rev-parse", "HEAD"))).toBeNull();
     // A repo with no origin/<base>: git cannot read the merges of the base.
     git("update-ref", "-d", "refs/remotes/origin/main");
     expect(await own(merged)).toBeNull();
