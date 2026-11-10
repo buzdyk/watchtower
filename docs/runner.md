@@ -129,7 +129,7 @@ The runner reads the compose stack of each worktree in `.worktrees/` of `WATCHTO
 
 ### The snapshot of the worktree stacks
 
-In each pass, the report also sends one snapshot of all the worktree stacks of the host to `PUT /stacks`. A stack with no run is in it, for example the stack in a worktree of a person. The rules are in [ADR 0031](adrs/0031-the-runner-reports-each-worktree-stack-of-the-host-in-a-read-only-snapshot.md).
+In each pass, the report also sends one snapshot of all the worktree stacks of the host to `PUT /stacks`. A stack with no run is in it, for example the stack in a worktree of a person. The rules are in [ADR 0032](adrs/0032-the-runner-reports-each-worktree-stack-of-the-host-in-a-read-only-snapshot.md).
 
 - The runner lists the compose projects with `docker compose ls -a --format json`, with cwd `/` and a timeout of 30 seconds. A project is in the snapshot when its working directory is in `<repo>/.worktrees/<name>`, or in a subdirectory of it. The stack has the newest run of the worktree `<name>`, as the report to a run finds it, else no run.
 - A project in `.worktrees/` of the checkout of the runner cli is in the snapshot, with no run.
