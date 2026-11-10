@@ -1260,12 +1260,27 @@ describe("done list", () => {
       await waitFor(() => expect(link(v)).not.toBeInTheDocument());
     });
 
-    it("still shows the done list when the stacks could not load", async () => {
+    it("still shows the done list, and says it could not read the stacks, when the stacks could not load", async () => {
       const v = view(
         fakeClient({ done: async () => [issueRow({ key: "WT-50" })], stacks: () => Promise.reject(new Error("HTTP 500")) }),
         "/watches/done",
       );
       expect(await v.findByRole("article", { name: "WT-50" })).toBeInTheDocument();
+      const to = await v.findByRole("link", { name: "Could not read the stacks" });
+      expect(to).toHaveAttribute("href", "/ops?tab=stacks");
+      expect(link(v)).not.toBeInTheDocument();
+      // A plain line, not an alert: the done list loaded.
+      expect(v.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("says it could not read the stacks when a fresh snapshot has an error", async () => {
+      const client = fakeClient({
+        done: async () => [issueRow({ key: "WT-50" })],
+        stacks: async () => stacks({ error: "docker compose ls failed" }),
+      });
+      const v = view(client, "/watches/done");
+      const to = await v.findByRole("link", { name: "Could not read the stacks" });
+      expect(to).toHaveAttribute("href", "/ops?tab=stacks");
       expect(link(v)).not.toBeInTheDocument();
     });
   });

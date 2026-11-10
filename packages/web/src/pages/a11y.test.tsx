@@ -220,7 +220,10 @@ const pages: Record<string, Shows> = {
       await within(main()).findAllByRole("link", { name: "WT-50" });
       await within(main()).findByRole("link", { name: "1 stack of done watches still up" });
     },
-    error: alert,
+    error: async () => {
+      await alert();
+      await within(main()).findByRole("link", { name: "Could not read the stacks" });
+    },
   },
   "/watches/w1": { empty: text("No messages yet."), data: article("Agent message"), error: alert },
   // The run page goes to the page of the watch of the run, or to the watches when the run is not found. It shows

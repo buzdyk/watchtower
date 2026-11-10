@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import {
   DONE_LIMIT,
@@ -238,7 +238,7 @@ export function DonePage() {
     }
   };
   return (
-    <PageBody title="Done" state={state} empty="Nothing is done yet." intro={<StacksStillUp snapshot={stacks.data} />}>
+    <PageBody title="Done" state={state} empty="Nothing is done yet." intro={<StacksStillUp snapshot={stacks.data} error={stacks.error} />}>
       {(rows) => (
         <>
           <ul className="stack">
@@ -281,14 +281,23 @@ export function DonePage() {
 // The count of the stacks of done watches that are still up, for example in a target repo with no down target, so
 // the sweep of ADR 0022 did not stop them. It links to the Stacks tab of the Ops page, which lists them. No line when
 // the count is 0, or when the snapshot is old or missing: then the state of the stacks is unknown (ADR 0032).
-function StacksStillUp({ snapshot }: { snapshot?: Stacks }) {
+// When the load fails with no data, or a fresh snapshot has an error, the count is unknown and is not 0: a line says
+// so and links to the Stacks tab. When a refresh fails, the last data stays, as on the other pages: the line shows
+// the count of that data while it is fresh.
+function StacksStillUp({ snapshot, error }: { snapshot?: Stacks; error?: Error }) {
   const now = useNow();
-  if (!snapshot?.reportedAt || stacksAreOld(snapshot.reportedAt, now)) return null;
+  if (!snapshot) return error ? <StacksLine>Could not read the stacks</StacksLine> : null;
+  if (!snapshot.reportedAt || stacksAreOld(snapshot.reportedAt, now)) return null;
+  if (snapshot.error !== null) return <StacksLine>Could not read the stacks</StacksLine>;
   const count = snapshot.stacks.filter(doneStillUp).length;
   if (count === 0) return null;
+  return <StacksLine>{plural(count, "stack", "stacks")} of done watches still up</StacksLine>;
+}
+
+function StacksLine({ children }: { children: ReactNode }) {
   return (
     <p className="stacks-up">
-      <Link to="/ops?tab=stacks">{plural(count, "stack", "stacks")} of done watches still up</Link>
+      <Link to="/ops?tab=stacks">{children}</Link>
     </p>
   );
 }
