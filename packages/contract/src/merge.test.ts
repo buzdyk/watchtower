@@ -33,6 +33,7 @@ function input(over: Partial<Omit<MergeInput, "pr">> & { pr?: Partial<MergeInput
   return {
     checks: [{ name: "test", conclusion: "success" }],
     round: round(),
+    ownCommits: [],
     files: ["packages/runner/src/runner.ts"],
     openQuestions: 0,
     config: { autoMerge: "rules", holdPaths: HOLD_PATHS },
@@ -119,12 +120,26 @@ describe("mergeVerdict", () => {
     expect(mergeVerdict(input({ round: round({ coversSha: null }) }))).toEqual({ decision: "wait", reasons: ["the review round is not closed"] });
   });
 
-  it("holds after a push after the review", () => {
+  it("holds after a push after the review with changes of its own", () => {
     const covers = "b".repeat(40);
-    expect(mergeVerdict(input({ round: round({ coversSha: covers }) }))).toEqual({
+    expect(mergeVerdict(input({ round: round({ coversSha: covers }), ownCommits: [HEAD] }))).toEqual({
       decision: "hold",
-      reasons: [`a push after the review: the round covers ${covers}, the head is ${HEAD}`],
+      reasons: [`pushed after review: ${covers} → ${HEAD}`],
     });
+  });
+
+  it("does not hold a head that differs from the round only by merges of the base", () => {
+    expect(mergeVerdict(input({ round: round({ coversSha: "b".repeat(40) }), ownCommits: [] }))).toEqual({ decision: "merge", reasons: [] });
+  });
+
+  it("holds after a push after the review when its own commits are not known", () => {
+    const covers = "b".repeat(40);
+    for (const ownCommits of [null, undefined, "x"] as unknown as Array<string[] | null>) {
+      expect(mergeVerdict(input({ round: round({ coversSha: covers }), ownCommits }))).toEqual({
+        decision: "hold",
+        reasons: [`pushed after review: ${covers} → ${HEAD}, and the runner cannot read the commits between`],
+      });
+    }
   });
 
   it("holds on a blocking finding that is not accepted", () => {

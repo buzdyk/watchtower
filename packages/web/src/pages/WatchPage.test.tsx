@@ -5039,6 +5039,48 @@ describe("the merge verdict on the watch page", () => {
     expect(within(v.getByRole("region", { name: "Merge verdict" })).queryByRole("list")).not.toBeInTheDocument();
   });
 
+  it("shows each SHA of a reason short, with a link to the commit, and the range with a link to the compare view", async () => {
+    const covers = "b2d3e0a4".padEnd(40, "1");
+    const head = "071ebcd7".padEnd(40, "2");
+    const why = [`pushed after review: ${covers} → ${head}`, `the merge failed: the head is not ${head}`];
+    const v = view(
+      fakeClient({ getWatch: async () => ({ ...withRuns(run({ kind: "handoff", status: "done" })), prUrl: pr, mergeVerdict: verdictOf("hold", why) }) }),
+      "/watches/w1",
+    );
+    const section = await v.findByRole("region", { name: "Merge verdict" });
+    const [pushed, failed] = within(section).getAllByRole("listitem");
+    expect(pushed).toHaveTextContent(/^pushed after review: b2d3e0a → 071ebcd$/);
+    const repo = "https://github.com/buzdyk/watchtower";
+    expect(within(pushed!).getByRole("link", { name: "Commit b2d3e0a" })).toHaveAttribute("href", `${repo}/commit/${covers}`);
+    expect(within(pushed!).getByRole("link", { name: "Commit 071ebcd" })).toHaveAttribute("href", `${repo}/commit/${head}`);
+    // Two dots: the compare view gives the change from the reviewed head to the PR head, also after a force push.
+    expect(within(pushed!).getByRole("link", { name: "Compare b2d3e0a with 071ebcd" })).toHaveAttribute("href", `${repo}/compare/${covers}..${head}`);
+    expect(within(pushed!).getByText("b2d3e0a")).toHaveAttribute("title", covers);
+    expect(failed).toHaveTextContent(/^the merge failed: the head is not 071ebcd$/);
+    expect(within(failed!).getByRole("link", { name: "Commit 071ebcd" })).toHaveAttribute("href", `${repo}/commit/${head}`);
+  });
+
+  it("shows each SHA of a reason short, with no links, for a PR that is not on GitHub", async () => {
+    const covers = "b2d3e0a4".padEnd(40, "1");
+    const head = "071ebcd7".padEnd(40, "2");
+    const why = [`pushed after review: ${covers} → ${head}`];
+    const v = view(
+      fakeClient({
+        getWatch: async () => ({
+          ...withRuns(run({ kind: "handoff", status: "done" })),
+          prUrl: "https://gitlab.example.com/acme/product/-/merge_requests/9",
+          mergeVerdict: verdictOf("hold", why),
+        }),
+      }),
+      "/watches/w1",
+    );
+    const section = await v.findByRole("region", { name: "Merge verdict" });
+    const [pushed] = within(section).getAllByRole("listitem");
+    expect(pushed).toHaveTextContent(/^pushed after review: b2d3e0a → 071ebcd$/);
+    expect(within(pushed!).queryAllByRole("link")).toEqual([]);
+    expect(within(pushed!).getByText("071ebcd")).toHaveAttribute("title", head);
+  });
+
   // The copy button is outside the live region, so a copy does not change the text of the verdict.
   it("copies the full head SHA of the verdict", async ({ signal }) => {
     const user = setupUser(signal);

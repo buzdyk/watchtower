@@ -183,10 +183,115 @@ describe("the merge check", () => {
     expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", {
       prUrl,
       decision: "hold",
-      reasons: [`a push after the review: the round covers ${HEAD_SHA}, the head is ${moved}`],
+      reasons: [`pushed after review: ${HEAD_SHA} → ${moved}`],
       headSha: moved,
     });
+    expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo", from: HEAD_SHA, to: moved, base: "main" });
     expect(github.mergePr).toHaveBeenCalledTimes(1);
+  });
+
+  it("merges a head that differs from the round only by merges of the base, and asks git only when the head moved", async () => {
+    const { fake, github, runner, later } = setup([watchRow()]);
+    await runner.checkMergeVerdicts();
+    expect(github.ownCommits).not.toHaveBeenCalled();
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    github.ownCommits.mockResolvedValue([]);
+    fake.inProgress.list.mockResolvedValue([watchRow()]);
+    later();
+    await runner.checkMergeVerdicts();
+    expect(github.ownCommits).toHaveBeenCalledWith({ cwd: "/repo", from: HEAD_SHA, to: moved, base: "main" });
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: moved });
+    expect(github.mergePr).toHaveBeenLastCalledWith({ cwd: "/repo", url: prUrl, headSha: moved });
+  });
+
+  it("fetches origin once when git does not have the commits after the round, and not again at the same heads", async () => {
+    const { fake, github, runner, later } = setup([watchRow()]);
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    // The fetch brings the PR head: the second read finds only a merge of the base.
+    github.ownCommits.mockResolvedValueOnce(null).mockResolvedValueOnce([]);
+    await runner.checkMergeVerdicts();
+    expect(github.fetch).toHaveBeenCalledTimes(1);
+    expect(github.fetch).toHaveBeenCalledWith({ cwd: "/repo" });
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: moved });
+    // A force push: git cannot read the commits after the fetch either, so the rule holds.
+    const forced = "e".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: forced });
+    github.ownCommits.mockResolvedValue(null);
+    later();
+    await runner.checkMergeVerdicts();
+    expect(github.fetch).toHaveBeenCalledTimes(2);
+    const hold = { prUrl, decision: "hold", reasons: [`pushed after review: ${HEAD_SHA} → ${forced}, and the runner cannot read the commits between`], headSha: forced };
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", hold);
+    // The same heads get no new fetch.
+    fake.inProgress.list.mockResolvedValue([watchRow({ mergeVerdict: { ...hold, decision: "hold", at } })]);
+    later();
+    await runner.checkMergeVerdicts();
+    expect(github.fetch).toHaveBeenCalledTimes(2);
+    expect(github.ownCommits).toHaveBeenCalledTimes(5);
+  });
+
+  it("fetches origin once when git finds commits with changes of their own, as with an old origin/<base>, and not again at the same heads", async () => {
+    const { fake, github, runner, later } = setup([watchRow()]);
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    // root has an old origin/main: the merge of the base looks like a change of its own. The fetch brings the new base.
+    github.ownCommits.mockResolvedValueOnce([moved]).mockResolvedValueOnce([]);
+    await runner.checkMergeVerdicts();
+    expect(github.fetch).toHaveBeenCalledTimes(1);
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "merge", reasons: [], headSha: moved });
+    // The same heads get no new fetch, also when git finds a commit with changes of its own.
+    later();
+    await runner.checkMergeVerdicts();
+    expect(github.ownCommits).toHaveBeenCalledTimes(3);
+    expect(github.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds a push after the review when the fetch for its commits fails, and fetches again on the next check", async () => {
+    const { fake, github, runner, lines, later } = setup([watchRow()]);
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    // A fix commit after the round: git finds a commit with changes of its own, and the fetch fails.
+    github.ownCommits.mockResolvedValue([moved]);
+    github.fetch.mockRejectedValueOnce(new Error("could not read from remote repository"));
+    await runner.checkMergeVerdicts();
+    expect(github.fetch).toHaveBeenCalledTimes(1);
+    expect(github.ownCommits).toHaveBeenCalledTimes(1);
+    const hold = { prUrl, decision: "hold", reasons: [`pushed after review: ${HEAD_SHA} → ${moved}`], headSha: moved };
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", hold);
+    expect(lines).toContain("merge verdict WT-12: the fetch for the commits after the round failed: could not read from remote repository");
+    expect(github.mergePr).not.toHaveBeenCalled();
+    // The failed fetch is not counted: the next check at the same heads fetches again.
+    later();
+    await runner.checkMergeVerdicts();
+    expect(github.fetch).toHaveBeenCalledTimes(2);
+    expect(github.ownCommits).toHaveBeenCalledTimes(3);
+  });
+
+  it("holds a push after the review when git fails to read its commits, and logs the error", async () => {
+    const { fake, github, runner, lines } = setup([watchRow()]);
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    github.ownCommits.mockRejectedValue(new Error("git rev-list failed"));
+    await runner.checkMergeVerdicts();
+    const reason = `pushed after review: ${HEAD_SHA} → ${moved}, and the runner cannot read the commits between`;
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: moved });
+    expect(lines).toContain("merge verdict WT-12: git cannot read the commits after the round: git rev-list failed");
+    expect(github.mergePr).not.toHaveBeenCalled();
+  });
+
+  it("holds a PR of another repo than root after a push after the review, with no read of git and no fetch", async () => {
+    const repos = { watchtower: "buzdyk/watchtower", target: "acme/product" };
+    const { fake, github, runner } = setup([watchRow()], { repos });
+    const moved = "d".repeat(40);
+    github.prMergeInput.mockResolvedValue({ ...(await github.prMergeInput({ cwd: "/repo", url: prUrl })), headSha: moved });
+    await runner.checkMergeVerdicts();
+    expect(github.ownCommits).not.toHaveBeenCalled();
+    expect(github.fetch).not.toHaveBeenCalled();
+    const reason = `pushed after review: ${HEAD_SHA} → ${moved}, and the runner cannot read the commits between`;
+    expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", { prUrl, decision: "hold", reasons: [reason], headSha: moved });
+    expect(github.mergePr).not.toHaveBeenCalled();
   });
 
   it("stores a hold with the error when the merge fails for another reason, and does not try the same head again", async () => {
