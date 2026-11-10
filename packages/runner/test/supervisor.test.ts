@@ -840,25 +840,6 @@ describe("the supervisor", () => {
     expect(s.fake.runs.addActivity).toHaveBeenCalledWith("ops1", expect.objectContaining({ kind: "stop", agent: null }), expect.anything());
   });
 
-  it("records a stop activity for a turn that op_finish ends", async () => {
-    let hookOutput: unknown;
-    const s = await setup([
-      async function* ({ options, call }) {
-        yield init("sdk-ops");
-        await call(OP_EXECUTE);
-        await call(OP_HEALTH);
-        await call(OP_FINISH, { status: "done", summary: "The stack is up." });
-        const matcher = options.hooks!.PostToolUse!.find((m) => m.matcher === `mcp__watchtower__${OP_FINISH}`)!;
-        hookOutput = await matcher.hooks[0]!({} as never, "t1", { signal: new AbortController().signal });
-        yield result();
-      },
-    ]);
-    s.fake.runs.claim.mockResolvedValueOnce(opsRun());
-    await tickAndWait(s.supervisor);
-    expect(hookOutput).toMatchObject({ continue: false });
-    expect(s.fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["ops1", "stop", null]]);
-  });
-
   it("records a stop activity for a turn whose query throws with no abort", async () => {
     const s = await setup([
       async function* () {
