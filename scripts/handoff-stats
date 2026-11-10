@@ -114,7 +114,7 @@ const ENDED = new Set(["done", "failed"]);
 
 const runs = await get("/runs");
 const inWindow = runs.filter((r) => r.kind === "handoff" && r.claimedAt !== null && time(r.createdAt) >= since.getTime());
-// A run whose agent started has an sdkSessionId. A run that failed before its agent started did no work.
+// A run whose agent started has an sdkSessionId. A run that ended before its agent started did no work.
 const started = (run) => run.sdkSessionId !== null;
 const handoffs = inWindow.filter((r) => ENDED.has(r.status) && started(r));
 const notEnded = inWindow.filter((r) => !ENDED.has(r.status)).length;
@@ -208,7 +208,7 @@ if (notEnded > 0) {
   process.stdout.write(`\n${notEnded} handoff run(s) in the window have not ended: not counted.\n`);
 }
 if (notStarted > 0) {
-  process.stdout.write(`\n${notStarted} handoff run(s) in the window failed before their agent started: not counted.\n`);
+  process.stdout.write(`\n${notStarted} handoff run(s) in the window ended before their agent started: not counted.\n`);
 }
 if (noActivity.length > 0) {
   process.stdout.write(

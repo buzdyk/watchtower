@@ -200,7 +200,7 @@ check "a handoff whose agent did not start is not in a row, and the answer run a
   '[ "$(row none | cut -d" " -f2)" = 2 ] && [ "$(row output/light | cut -d" " -f6)" = 1 ]'
 check "an answer run whose agent did not start is not a miss" '[ "$(row shots/full | cut -d" " -f6)" = 1 ]'
 check "a handoff whose agent did not start gets a note" \
-  '[[ $out == *"1 handoff run(s) in the window failed before their agent started: not counted."* ]]'
+  '[[ $out == *"1 handoff run(s) in the window ended before their agent started: not counted."* ]]'
 check "a handoff that has not ended gets a note" '[[ $out == *"1 handoff run(s) in the window have not ended: not counted."* ]]'
 check "the row with no shape comes first" '[ "$(echo "$out" | sed -n 4p | cut -d" " -f1)" = none ]'
 check "the shape rows come after it in name order" \
