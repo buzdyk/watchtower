@@ -1,0 +1,107 @@
+# 0031. The runner picks the shape of a handoff run
+
+Status: accepted
+Date: 2026-11-10
+
+## Context
+
+A handoff run runs the full process of `/handoff-pr` ([ADR 0009](0009-runner-handoff-runs.md)):
+the author's seat and the reviewer's seat with about 8 subagents, and screenshots for a web
+change. Handoff runs are the largest cost of Watch Tower. In the 3 days before 2026-11-09 they
+took 67 of 113 run hours, 671 subagents and 81% of the tool calls.
+
+A small PR, or a PR that changes no web page, does not need each part of that process. The
+first message of a handoff run is `/handoff-pr <PR number>`, and the skill comes from the repo of
+the PR. So the runner cannot change the process of one run.
+
+## Decision
+
+### Shapes
+
+A handoff run has a shape on two axes:
+
+- Proof: `shots` (screenshots, video only when timing matters) or `output` (commands and their
+  output only, no stack in a browser).
+- Review: `full` (steps 1 to 4 of `/handoff-pr`: the slice grill agents, the reviewer's seat, the
+  re-grill and the outstanding items) or `light` (one reviewer subagent runs `/grill-pr-review`
+  and posts the round, the main agent fixes and answers, and a new reviewer subagent gives the
+  verdicts).
+
+The safe side is `shots` and `full`.
+
+`HandoffShape` in `packages/contract` holds the value of each axis, the reason for each value
+(`jev`, `jev-unsure`, `no-jev`, `hold-path` or `user`), the Jev model that answered, and the two
+probabilities `pOutput` and `pLight`. `Run.handoffShape` stores it. It is null for a run that is
+not a handoff run, and null until the runner picks the shape.
+
+### The pick
+
+The runner picks the shape at the start of a handoff run, and sets `handoffShape` once. These
+rules apply in this order:
+
+1. User override: when `Watch.fullHandoff` is true, the shape is `shots` and `full`, each with
+   the reason `user`. The runner does not call Jev. `POST /watches/:id/full-handoff` sets the
+   flag, and the watch page has a Full handoff toggle. The default is false.
+2. No Jev: when the runner has no `JEV_API_TOKEN`, or the Jev call fails, the shape is `shots`
+   and `full`, each with the reason `no-jev`.
+3. Jev: the runner calls Jev once. Jev gives `pOutput`, the probability that `output` proof is
+   enough, and `pLight`, the probability that `light` review is enough. Each axis takes the cheap
+   value with the reason `jev` when its probability is at or above its threshold. Otherwise it
+   takes the safe value with the reason `jev-unsure`. The threshold of each axis is 0.8 at
+   first. The eval cases and the handoff stats tune it.
+4. Hold paths: when the PR touches a merge hold path
+   ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)), the review is `full`
+   with the reason `hold-path`. This rule wins over the answer of Jev. The proof axis stays as
+   rules 2 and 3 give it.
+
+A resume of the same handoff run keeps the shape that it stored. The runner does not pick again.
+
+### The Jev handoff call
+
+The Jev call `handoff` sends the title and the description of the issue, and the paths of the
+files that the branch changes, each with its count of added lines and removed lines. It sends no
+diff and no file content. It goes through the request path and the filter of
+[ADR 0015](0015-the-text-that-goes-to-jev.md).
+
+### The instructions of a handoff run
+
+The runner package (`packages/runner`) holds the instruction blocks of a handoff run: one block
+for each value of each axis, and one block that each run gets: step 0 (merge the base) and
+step 6 (close the records and close the round) of `/handoff-pr`. The runner builds the first
+message of a handoff run from the blocks of its shape. The first message is not
+`/handoff-pr <PR number>`.
+
+The instructions come from the runner, not from the repo of the PR. The skills that the blocks
+call (`grill-pr`, `grill-pr-review`, `proof-pr` and the review lens) still come from the repo
+until WT-111 moves them into the runner.
+
+A session that a user starts still runs `/handoff-pr` from the repo, with the full process.
+
+Rejected:
+
+- One shape for each repo: it does not see the size or the kind of a PR. WT-430 adds a limit for
+  each repo on top of the shapes.
+- The shape from `/handoff-pr` in the repo: the agent then picks its own process, and a PR can
+  change the process that reviews it.
+- The diff or the file content in the Jev call: Jev can keep the text that it gets
+  ([ADR 0015](0015-the-text-that-goes-to-jev.md)), and the paths with their line counts are
+  enough to judge the size and the kind of a PR.
+
+## Consequences
+
+- A small runner PR gets `output` proof and `light` review when Jev is sure. When Jev is not
+  sure, fails or has no token, the run gets the full process of `/handoff-pr`.
+- A PR that touches a hold path always gets `full` review, also when Jev is sure.
+- The watch page shows the shape and the reason for each axis.
+- `scripts/handoff-stats` gives the hours, the subagents, the tool calls and the misses of the
+  handoff runs for each shape.
+- A change to the steps of `/handoff-pr` goes to the instruction blocks in the runner too.
+- Answer runs and merge runs keep their process.
+
+## Related
+
+- ADRs: [0009](0009-runner-handoff-runs.md), [0015](0015-the-text-that-goes-to-jev.md),
+  [0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md).
+- Skills: [`handoff-pr`](../skills/handoff-pr/SKILL.md).
+- Issues: WT-758 (handoff shapes), WT-430 (a limit for each repo), WT-111 (the skills in the
+  runner).

@@ -1,5 +1,7 @@
 # 0015. The text that goes to Jev
 
+[ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md) adds the Jev call `handoff`: it sends the title and the description of the issue, and the paths of the branch files with their added and removed line counts.
+
 Status: accepted
 Date: 2026-10-28
 

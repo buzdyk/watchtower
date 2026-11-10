@@ -10,6 +10,8 @@
 
 [ADR 0028](0028-dev-runs-and-handoff-runs-save-documents-of-their-issue.md) renames `save_proof_document` to `save_issue_document`, gives it and `upload_proof` to dev runs too, and records each save in the api.
 
+[ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md) changes the first message of a handoff run: it is the instructions of the shape of the run, from the runner package, not `/handoff-pr <PR number>`.
+
 Status: accepted
 Date: 2026-10-25
 
