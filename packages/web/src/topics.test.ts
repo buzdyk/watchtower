@@ -30,7 +30,7 @@ describe("READS", () => {
     expect(READS.done).not.toContain("run_stacks");
   });
 
-  // GET /stacks reads the snapshot and joins each stack to its run and the watch of the run (ADR 0031).
+  // GET /stacks reads the snapshot and joins each stack to its run and the watch of the run (ADR 0032).
   it("gives the snapshot, the runs and the watches for the stacks", () => {
     expect(READS.stacks).toEqual(expect.arrayContaining(["stacks_report", "runs", "watches"]));
   });

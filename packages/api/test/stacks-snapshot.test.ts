@@ -28,7 +28,7 @@ describe("stacks snapshot", () => {
     expect(await client.stacks.get()).toEqual({ reportedAt: null, error: null, stacks: [] });
   });
 
-  it("stores a snapshot with the time of the api, in the order of project, and joins the run", async () => {
+  it("stores a snapshot with the time of the API, in the order of project, and joins the run", async () => {
     const { client } = await setup();
     const run = await worktreeRun(client);
     const a = stack({ project: "watchtower-wt-1", worktree: "/repo/.worktrees/wt-1", runId: run.id });
@@ -55,11 +55,20 @@ describe("stacks snapshot", () => {
 
   it("replaces the last snapshot as a whole", async () => {
     const { client } = await setup();
-    const first = await client.stacks.put({ stacks: [stack({ project: "a" }), stack({ project: "b" })], error: null });
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    const second = await client.stacks.put({ stacks: [stack({ project: "c" })], error: null });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let first;
+    let second;
+    try {
+      vi.setSystemTime(new Date("2026-11-10T10:00:00.000Z"));
+      first = await client.stacks.put({ stacks: [stack({ project: "a" }), stack({ project: "b" })], error: null });
+      vi.setSystemTime(new Date("2026-11-10T10:05:00.000Z"));
+      second = await client.stacks.put({ stacks: [stack({ project: "c" })], error: null });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(first.reportedAt).toBe("2026-11-10T10:00:00.000Z");
+    expect(second.reportedAt).toBe("2026-11-10T10:05:00.000Z");
     expect(second.stacks.map((s) => s.project)).toEqual(["c"]);
-    expect(second.reportedAt! > first.reportedAt!).toBe(true);
     expect(await client.stacks.get()).toEqual(second);
 
     const empty = await client.stacks.put({ stacks: [], error: null });

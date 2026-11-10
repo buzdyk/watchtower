@@ -5,7 +5,7 @@ import { type Api, first } from "../db/index.ts";
 import { runs, stacksReport, watches } from "../db/schema.ts";
 import { now, readBody } from "../http.ts";
 
-// The last snapshot of the worktree stacks of the host (ADR 0031). A new snapshot replaces it as a whole, so a
+// The last snapshot of the worktree stacks of the host (ADR 0032). A new snapshot replaces it as a whole, so a
 // stack that is not in the new snapshot is gone. The snapshot is only shown: no route acts on a stack.
 export function stackRoutes(db: Api) {
   const state = async (): Promise<Stacks> => {
