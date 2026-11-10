@@ -94,15 +94,16 @@ const SHAPE_REASONS: Record<ShapeReason, string> = {
   user: "Full handoff on the watch",
 };
 
-// The shape of a handoff run: proof and review, each with its reason and, when Jev answered, its probability. Null
-// for a run with no shape: a run that is not a handoff run, or a handoff run before the runner picks the shape.
+// The shape of a handoff run: proof and review, each with its reason and, when Jev answered, its probability. Nothing
+// for a run with no shape. When Jev answered, the line also names the Jev model.
 export function HandoffShapeLine({ run }: { run: Run }) {
   const shape = run.handoffShape;
   if (!shape) return null;
   return (
-    <p className="card-meta" title={shape.model ? `Jev model ${shape.model}` : undefined}>
+    <p className="card-meta">
       <ShapeAxis name="Proof" value={shape.proof} reason={shape.proofReason} p={shape.pOutput} cheap="output proof" />
       <ShapeAxis name="Review" value={shape.review} reason={shape.reviewReason} p={shape.pLight} cheap="light review" />
+      {shape.model && <span>Jev model {shape.model}</span>}
     </p>
   );
 }

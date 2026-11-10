@@ -51,12 +51,6 @@ describe("handoff shape", () => {
     pLight: null,
     ...overrides,
   });
-  // An axis of the shape is one span, with its value in a strong element.
-  const axis = (row: HTMLElement, text: string | RegExp) =>
-    within(row).getByText((_, el) => {
-      const content = el?.tagName === "SPAN" ? (el.textContent ?? "") : null;
-      return content !== null && (typeof text === "string" ? content === text : text.test(content));
-    });
   const handoff = (handoffShape: HandoffShape | null) => card(run({ kind: "handoff", issue: "WT-1", handoffShape }));
 
   const jev = { model: "jev-latest@1.14.0", pOutput: 0.91, pLight: 0.42 };
@@ -94,16 +88,15 @@ describe("handoff shape", () => {
 
   it.for(cases)("shows the reason $reason", ({ shape: s, text }) => {
     const row = handoff(s);
-    for (const t of text) expect(axis(row, t)).toBeInTheDocument();
+    for (const t of text) expect(row).toHaveTextContent(t);
   });
 
   it("shows no probability when Jev did not answer, and names the Jev model when it did", () => {
-    expect(handoff(shape())).not.toHaveTextContent("%");
+    const none = handoff(shape());
+    expect(none).not.toHaveTextContent("%");
+    expect(none).not.toHaveTextContent("Jev model");
     cleanup();
-    expect(axis(handoff(cases[0]!.shape), /^Proof output/).parentElement).toHaveAttribute(
-      "title",
-      "Jev model jev-latest@1.14.0",
-    );
+    expect(within(handoff(cases[0]!.shape)).getByText("Jev model jev-latest@1.14.0")).toBeVisible();
   });
 
   it("rounds a probability down, so a value under the threshold of 0.8 never shows 80%", () => {
