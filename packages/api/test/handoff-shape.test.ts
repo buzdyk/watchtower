@@ -6,8 +6,12 @@ import {
   NOT_A_HANDOFF_RUN,
   RUN_IS_NOT_RUNNING,
   RUN_IS_STOPPED,
+  RUN_TURN_OF_OTHER_RUNNER,
 } from "@watchtower/contract";
 import { setup } from "./helpers.ts";
+
+const RUNNER_A = "00000000-0000-4000-8000-00000000000a";
+const RUNNER_B = "00000000-0000-4000-8000-00000000000b";
 
 const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 
@@ -87,6 +91,20 @@ describe("Run.handoffShape", () => {
       expect(await errorOf(client.runs.update(run.id, body))).toMatchObject({ status: 409, body: { error: RUN_IS_NOT_RUNNING } });
     }
     expect(await client.runs.get(run.id)).toMatchObject({ status: "waiting", handoffShape: null });
+  });
+
+  // The heartbeat check of runner B interrupted the turn of runner A, and B resumed the run. The late shape of
+  // the turn of A does not take the place of the shape of B.
+  it("refuses a shape from the runner of an earlier turn with 409 RUN_TURN_OF_OTHER_RUNNER", async () => {
+    const { client } = await setup();
+    const { run } = await client.watches.create({ issue: "WT-1", kind: "handoff" });
+    expect(await client.runs.claim({ runner: RUNNER_A })).toMatchObject({ id: run.id, status: "running" });
+    await client.runs.interrupt(run.id, "No heartbeat.");
+    await client.runs.update(run.id, { status: "running", runner: RUNNER_B });
+    const err = await errorOf(client.runs.update(run.id, { handoffShape: jevShape, runner: RUNNER_A }));
+    expect(err).toMatchObject({ status: 409, body: { error: RUN_TURN_OF_OTHER_RUNNER } });
+    expect(await client.runs.get(run.id)).toMatchObject({ status: "running", handoffShape: null });
+    expect((await client.runs.update(run.id, { handoffShape: safeShape, runner: RUNNER_B })).handoffShape).toEqual(safeShape);
   });
 
   it("refuses a second write with 409, also of the same shape, and keeps the first", async () => {

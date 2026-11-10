@@ -327,7 +327,6 @@ async function topicsOf(app: Awaited<ReturnType<typeof setup>>["app"], db: Db, s
   return topics;
 }
 
-// The flag writes nothing when it has the value already, so a second POST sends no change of the watch.
 describe("POST /watches/:id/full-handoff on GET /events", () => {
   it("sends no watches change for a second POST /watches/:id/full-handoff of the same value", async () => {
     const { app, db, client } = await setup();

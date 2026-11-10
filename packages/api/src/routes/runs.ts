@@ -425,14 +425,15 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // goes on.
         if (input.status || input.error !== undefined) requireNotStopped(run);
         if (input.status && turnEnds.has(input.status)) requireTurnRunner(run, input.runner);
-        // Only a handoff run has a shape, and the runner sets it once, at the start of the run (ADR 0031). A resume
-        // keeps the stored shape. The stored shape is the shape that ran: a stopped run, or a run that is not
-        // running, takes no shape. This check comes before the early return of a waiting run, so that the
-        // waiting run does not drop the shape with 200.
+        // Only a running handoff run takes a shape, and only once (ADR 0031). A resume keeps the stored shape. With
+        // a runner, only the runner of the turn sets it: a late shape of a turn that another runner interrupted
+        // and resumed gets 409, as a late end of a turn. This check comes before the early return of a waiting
+        // run, so that a waiting run does not drop the shape with 200.
         if (input.handoffShape !== undefined) {
           if (run.kind !== "handoff") throw conflict(NOT_A_HANDOFF_RUN);
           requireNotStopped(run);
           if (run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
+          requireTurnRunner(run, input.runner);
           if (run.handoffShape !== null) throw conflict(HANDOFF_SHAPE_IS_SET);
         }
         const { wakeupId, runner = null } = input;
