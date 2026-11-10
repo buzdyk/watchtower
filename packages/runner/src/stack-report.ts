@@ -34,9 +34,9 @@ export const NO_PROJECT = "the worktree has no compose project";
 export const GONE = "the worktree is gone";
 
 // The report of the runner of the cli. When the repo is the checkout of the cli, the .worktrees/ of that checkout holds
-// the worktrees of a person: the runner sends no report to a run, and only the snapshot, with no run. WATCHTOWER_STACK_CLEANUP
-// and a runner that runs from a worktree do not change the report: it only reads, and it writes only to the api of its
-// runner.
+// the worktrees of a person: the runner sends no report to a run. It sends only the snapshot, and no stack has a run.
+// WATCHTOWER_STACK_CLEANUP and a runner that runs from a worktree do not change the report: it only reads, and it writes
+// only to the api of its runner.
 export function stackReportFromEnv({
   repo,
   checkout,

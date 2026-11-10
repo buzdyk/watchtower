@@ -1,4 +1,4 @@
-import type { PutRunStack, PutStacks, Run, RunStack } from "@watchtower/contract";
+import { type PutRunStack, PutStacks, type Run, type RunStack } from "@watchtower/contract";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
@@ -70,8 +70,9 @@ function fakeReportClient(runs: Run[]) {
       }),
     },
     stacks: {
+      // The body goes through the schema of the contract, as the api parses it: a drift of the schema fails the test.
       put: vi.fn<StackReportClient["stacks"]["put"]>(async (input) => {
-        snapshots.push(input);
+        snapshots.push(PutStacks.parse(input));
       }),
     },
   };
@@ -620,6 +621,16 @@ describe("the report of the runner of the cli", () => {
     expect(client.runs.listReadable).not.toHaveBeenCalled();
     expect(puts).toEqual([]);
     expect(snapshots).toEqual([{ stacks: [{ project: "wt-a", worktree: wt(repo, "a"), runId: null, services: [], error: null }], error: null }]);
+  });
+
+  it("puts a stack in .worktrees/ of the checkout of the cli in the snapshot, with no run", async () => {
+    const repo = await repoWith(["mine"]);
+    const checkout = await repoWith(["mine"]);
+    const { client, snapshots } = fakeReportClient([run({ id: "r1", worktree: wt(repo, "mine") })]);
+    const { exec } = fakeExec({ [LS_LINE]: { exitCode: 0, output: lsOutput({ "wt-mine": wt(checkout, "mine") }) } });
+    const port = stackReportFromEnv({ repo, checkout, client, exec, log: () => {} });
+    await port.report(new AbortController().signal);
+    expect(snapshots).toEqual([{ stacks: [{ project: "wt-mine", worktree: wt(checkout, "mine"), runId: null, services: [], error: null }], error: null }]);
   });
 
   it("reports with WATCHTOWER_STACK_CLEANUP=0, and from a runner that runs from a worktree", async () => {
