@@ -12,8 +12,9 @@
 //              turn counts from its start to its stop. Before the release of PR #386 (WT-777), some turns ended
 //              with no stop activity: a gap that starts before the end of that release counts as 30 min at most.
 //              That release is the first done release that lists the PR or that started after its merge. When no
-//              done release does, each gap counts as 30 min at most, and a note says so. A gap at or after that end
-//              counts in full: a note names each run with such a gap of more than 4 h with no stop before it.
+//              done release does, each gap counts as 30 min at most, and a note says so. A gap that starts at or
+//              after that end counts in full: a note names each run with such a gap of more than 4 h with no stop
+//              before it.
 //   subagents/h  the subagent-start activities for each handoff with activity.
 //   tools/h    the tool activities for each handoff with activity, of the main agent and of the subagents.
 //   answers    the misses: the answer runs on the same PR after the handoff and before the next handoff of the
@@ -244,7 +245,7 @@ if (stopsRelease) {
 }
 if (longGaps.length > 0) {
   process.stdout.write(
-    `\n${longGaps.length} run(s) with a gap of more than ${LONG_GAP_MS / 3_600_000} h with no stop before it, after the end of the release of PR #${STOPS_PR}: the gap counts in full, but the process of the runner probably died, so their hours/h are probably too high. ${longGaps.join(", ")}\n`,
+    `\n${longGaps.length} run(s) with a gap of more than ${LONG_GAP_MS / 3_600_000} h with no stop before it, after the end of the release of PR #${STOPS_PR}: the gap counts in full, but the process of the runner probably died, so their hours are probably too high, and so is the hours/h of their row. ${longGaps.join(", ")}\n`,
   );
 }
 if (atLimit.length > 0) {
