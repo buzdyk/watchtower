@@ -5,6 +5,7 @@ import { useClient } from "../client.tsx";
 import { CopySha, CopyValue } from "../components/CopyButton.tsx";
 import { WatchIconLink } from "../components/IconLinks.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
+import { floorPercent } from "../percent.ts";
 import { formatDate, formatDuration, formatRelative } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { useNow } from "../useLive.ts";
@@ -122,7 +123,7 @@ function ShapeAxis({
   return (
     <span>
       {name} <strong>{value}</strong>, {SHAPE_REASONS[reason]}
-      {p !== null && `, ${Math.round(p * 100)}% that ${cheap} is enough`}
+      {p !== null && `, ${floorPercent(p)}% that ${cheap} is enough`}
     </span>
   );
 }

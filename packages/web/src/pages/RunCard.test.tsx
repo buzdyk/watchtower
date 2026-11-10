@@ -106,6 +106,20 @@ describe("handoff shape", () => {
     );
   });
 
+  it("rounds a probability down, so a value under the threshold of 0.8 never shows 80%", () => {
+    const unsure = handoff(
+      shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.795, reviewReason: "jev-unsure", pLight: 0.799 }),
+    );
+    expect(unsure).toHaveTextContent("Proof shots, Jev was not sure, 79% that output proof is enough");
+    expect(unsure).toHaveTextContent("Review full, Jev was not sure, 79% that light review is enough");
+    cleanup();
+    const sure = handoff(
+      shape({ ...jev, proof: "output", proofReason: "jev", pOutput: 0.8, reviewReason: "jev-unsure", pLight: 0.57 }),
+    );
+    expect(sure).toHaveTextContent("Proof output, Jev was sure, 80% that output proof is enough");
+    expect(sure).toHaveTextContent("Review full, Jev was not sure, 57% that light review is enough");
+  });
+
   it("shows no shape for a run with handoffShape null", () => {
     const row = handoff(null);
     expect(row).not.toHaveTextContent("Proof");
