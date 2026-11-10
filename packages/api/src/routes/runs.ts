@@ -426,12 +426,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // goes on.
         if (input.status || input.error !== undefined) requireNotStopped(run);
         if (input.status && turnEnds.has(input.status)) requireTurnRunner(run, input.runner);
-        // Only a running handoff run takes a shape, and only once (ADR 0031). A resume keeps the stored shape. With
-        // a runner, only the runner of the turn sets it: a late shape of a turn that another runner interrupted
-        // and resumed gets 409, as a late end of a turn. This check comes before the early return of a waiting
-        // run, so that a waiting run does not drop the shape with 200. The same shape again is a retry of a write
-        // whose response was lost: the shape does not change, and the other keys of the body apply as usual. The
-        // compare does not use the order of the keys, because jsonb can change it. Another shape gets 409.
+        // Only a running handoff run takes a shape, once, from the runner of the turn (ADR 0031). The check comes
+        // before the early return of a waiting run, so that a waiting run does not drop the shape with 200. The
+        // same shape again is a retry. The compare ignores the key order, because jsonb can change it.
         if (input.handoffShape !== undefined) {
           if (run.kind !== "handoff") throw conflict(NOT_A_HANDOFF_RUN);
           requireNotStopped(run);
