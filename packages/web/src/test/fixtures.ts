@@ -76,6 +76,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     waitsForCheck: null,
     fromSighting: false,
     stoppedAt: null,
+    handoffShape: null,
     ...overrides,
   });
 }
@@ -106,6 +107,7 @@ export function watch(overrides: Partial<Watch> = {}): Watch {
     mergeDoneAt: null,
     mergeVerdict: null,
     startedBy: null,
+    fullHandoff: false,
     ...overrides,
   });
 }

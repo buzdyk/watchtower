@@ -9,8 +9,10 @@ import {
   CreateAgentMessage,
   CreateReplyRound,
   CreateRun,
+  HANDOFF_SHAPE_IS_SET,
   INTERRUPT_LIMIT,
   InterruptRun,
+  NOT_A_HANDOFF_RUN,
   PutRunDocument,
   PutRunStack,
   Run,
@@ -423,6 +425,12 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // goes on.
         if (input.status || input.error !== undefined) requireNotStopped(run);
         if (input.status && turnEnds.has(input.status)) requireTurnRunner(run, input.runner);
+        // Only a handoff run has a shape, and the runner sets it once, at the start of the run (ADR 0031). A resume
+        // keeps the stored shape.
+        if (input.handoffShape !== undefined) {
+          if (run.kind !== "handoff") throw conflict(NOT_A_HANDOFF_RUN);
+          if (run.handoffShape !== null) throw conflict(HANDOFF_SHAPE_IS_SET);
+        }
         const { wakeupId, runner = null } = input;
         // The change to running with a wakeup is the lock of the turn of that wakeup: a runner that read the
         // wakeup before another runner ended its turn gets 409. The global write lock (ADR 0014) keeps the

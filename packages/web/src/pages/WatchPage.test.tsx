@@ -2860,6 +2860,7 @@ describe("watch header", () => {
       mergeDoneAt: null as string | null,
       mergeVerdict: null,
       startedBy: null,
+      fullHandoff: false,
       doneAt: null as string | null,
     };
     const client = fakeClient({

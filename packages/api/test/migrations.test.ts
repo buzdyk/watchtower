@@ -13,6 +13,8 @@ import { migrationName } from "../src/db/new.ts";
 import * as schema from "../src/db/schema.ts";
 import { activeRunStatuses } from "../src/db/schema.ts";
 import { finishRelease, releaseRoutes } from "../src/routes/releases.ts";
+import { runRoutes } from "../src/routes/runs.ts";
+import { watchRoutes } from "../src/routes/watches.ts";
 import { pgliteDb } from "./pglite.ts";
 
 const hashesFolder = fileURLToPath(new URL("./migration-hashes", import.meta.url));
@@ -1078,5 +1080,26 @@ describe("migrations", { timeout: 60_000 }, () => {
       sql`SELECT is_nullable, column_default FROM information_schema.columns WHERE table_name = 'runs' AND column_name = 'stopped_at'`,
     );
     expect(column).toEqual({ is_nullable: "YES", column_default: null });
+  });
+
+  it("give each old run a null handoff_shape and each old watch a false full_handoff, and the reads show them", async () => {
+    const db = emptyDb();
+    const before = migrationsUpTo("20261109172930_watch_started_by");
+    await migrate(db, before, silent);
+    const at = "2026-01-01T00:00:00.000Z";
+    for (const kind of ["handoff", "implementation"]) {
+      await db.execute(sql`INSERT INTO watches (id, created_at) VALUES (${kind}, ${at})`);
+      await db.execute(
+        sql`INSERT INTO runs (id, watch_id, kind, prompt, status, created_at, updated_at) VALUES (${kind}, ${kind}, ${kind}, '', 'done', ${at}, ${at})`,
+      );
+    }
+    await migrate(db, migrationsFolder, silent);
+    const store = api(db);
+    for (const kind of ["handoff", "implementation"]) {
+      const watch = await (await watchRoutes(store).request(`/${kind}`)).json();
+      expect(watch.fullHandoff).toBe(false);
+      expect(watch.runs.map((r: { handoffShape: unknown }) => r.handoffShape)).toEqual([null]);
+      expect((await (await runRoutes(store).request(`/${kind}`)).json()).handoffShape).toBeNull();
+    }
   });
 });
