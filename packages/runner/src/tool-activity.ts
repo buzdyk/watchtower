@@ -4,8 +4,8 @@ import { ACTIVITY_NAME_MAX, ACTIVITY_SUMMARY_MAX, type ActivityAgent, type Clien
 import { retryPost } from "./post.ts";
 
 // The activity of a run: each tool call, each end of a turn, and the start and end of each subagent. The
-// hooks of the Agent SDK give it. A turn that ends with no Stop or StopFailure hook (an abort, or an error) gets
-// its stop from the runner.
+// hooks of the Agent SDK give it. A turn that ends with no Stop or StopFailure hook (an abort, an error, or a hook
+// that returns continue: false) gets its stop from the runner.
 
 // The input fields that the summary of a tool call shows. A tool that is not here gets no summary: the
 // input hash still tells two calls apart. The summary never holds the contents of a file. The summary of
@@ -334,8 +334,8 @@ export type ActivityLog = {
   // Wraps a PreToolUse hook. When the hook denies a tool call, the record keeps the call with the status
   // denied. The SDK fires no PostToolUse hook for a denied call.
   gate: (hook: HookCallback) => HookCallback;
-  // Posts the stop of a turn that ends with no Stop or StopFailure hook (an abort, or an error). When the last
-  // activity of the run is already a stop of the agent, it posts nothing.
+  // Posts the stop of a turn that ends with no Stop or StopFailure hook (an abort, an error, or a hook that returns
+  // continue: false). When the last activity of the run is already a stop of the agent, it posts nothing.
   stop: () => void;
   // Resolves when each post that started has ended.
   flush: () => Promise<void>;

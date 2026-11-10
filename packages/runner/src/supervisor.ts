@@ -334,8 +334,13 @@ export function createSupervisor({
     // query, and its run is interrupted.
     if (stopped) abortController.abort();
     const activity = activityLog({ client, runId: r.id, mask, log });
-    const stopAfter: HookCallback = async () =>
-      tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : tools.finished() ? { continue: false, stopReason: "The ops run ended." } : {};
+    // True when stopAfter ends the turn with continue: false. The SDK then fires no Stop hook.
+    let hookStopped = false;
+    const stopAfter: HookCallback = async () => {
+      if (!tools.asked() && !tools.finished()) return {};
+      hookStopped = true;
+      return { continue: false, stopReason: tools.asked() ? "Waiting for an answer in Watch Tower." : "The ops run ended." };
+    };
     // The second wall after the tool list: a call of any other tool is denied.
     const onlyOps: HookCallback = async (input) => {
       if (input.hook_event_name !== "PreToolUse" || OPS_TOOL_NAMES.includes(input.tool_name)) return {};
@@ -395,6 +400,8 @@ export function createSupervisor({
           error = message.subtype === "success" ? (message.is_error ? message.result || "error" : null) : message.subtype;
         }
       }
+      // A turn that stopAfter ends with continue: false gets its stop from the runner, as an aborted turn does.
+      if (hookStopped) activity.stop();
     } catch (err) {
       error = abortController.signal.aborted ? SUPERVISOR_STOPPED : mask(err instanceof Error ? err.message : String(err));
       // A turn that ends with no Stop or StopFailure hook (an abort, or an error) gets its stop from the runner.

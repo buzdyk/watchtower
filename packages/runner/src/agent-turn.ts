@@ -250,10 +250,18 @@ export function createAgentTurn({
       pr && "url" in pr
         ? { prUrl: pr.url, pr: prNumber(pr.url), merge: r.kind === "merge", answer: r.kind === "answer" }
         : undefined;
-    const stopAfterQuestion: HookCallback = async () =>
-      tools.asked() ? { continue: false, stopReason: "Waiting for an answer in Watch Tower." } : {};
-    const stopAfterHandBack: HookCallback = async () =>
-      tools.handedBack() ? { continue: false, stopReason: "Handed back to Scoping." } : {};
+    // True when a hook below ends the turn with continue: false. The SDK then fires no Stop hook.
+    let hookStopped = false;
+    const stopAfterQuestion: HookCallback = async () => {
+      if (!tools.asked()) return {};
+      hookStopped = true;
+      return { continue: false, stopReason: "Waiting for an answer in Watch Tower." };
+    };
+    const stopAfterHandBack: HookCallback = async () => {
+      if (!tools.handedBack()) return {};
+      hookStopped = true;
+      return { continue: false, stopReason: "Handed back to Scoping." };
+    };
 
     // Before the toolset. Without the proxy, the agent runs without Linear: no server, no allow rule,
     // no prompt lines and no suggest_issues.
@@ -484,6 +492,8 @@ export function createAgentTurn({
           error = failed === null ? null : masked(failed, env);
         }
       }
+      // A turn that a hook ends with continue: false gets its stop from the runner, as an aborted turn does.
+      if (hookStopped) activity.stop();
     } catch (err) {
       stopped = abortController.signal.aborted;
       const reason = abortController.signal.reason;

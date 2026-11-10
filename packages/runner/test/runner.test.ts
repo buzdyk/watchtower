@@ -627,6 +627,34 @@ describe("startRun", () => {
     expect(fake.runs.interrupt).not.toHaveBeenCalled();
   });
 
+  it("records a stop activity at the end of a turn that ask_question ends", async () => {
+    const signal = new AbortController().signal;
+    const { fake, runner } = setup(async function* ({ options, call }) {
+      yield init("sdk-1");
+      await call("ask_question", {
+        question: "Q?",
+        options: [
+          { key: "a", label: "A" },
+          { key: "b", label: "B" },
+        ],
+        recommendation: "a",
+      });
+      // The hooks of the call, in their order: the stop of the turn, then the record of the call. No Stop hook follows.
+      const matchers = options.hooks!.PostToolUse!;
+      const post = { session_id: "sdk-1", transcript_path: "/t", cwd: "/repo", hook_event_name: "PostToolUse" };
+      const input = { ...post, tool_name: "mcp__watchtower__ask_question", tool_input: {}, tool_response: "ok", tool_use_id: "tu1" };
+      for (const matcher of matchers.filter((m) => !m.matcher || m.matcher === "mcp__watchtower__ask_question")) {
+        for (const hook of matcher.hooks) await hook(input as never, "tu1", { signal });
+      }
+      yield result();
+    });
+    expect(await runner.startRun(claimed, start)).toBe("waiting");
+    expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([
+      ["run1", "tool", null],
+      ["run1", "stop", null],
+    ]);
+  });
+
   it("does not stop the turn when ask_question failed", async () => {
     let hookOutput: unknown;
     const { fake, runner } = setup(async function* ({ options, call }) {
@@ -2933,6 +2961,34 @@ describe("restarts", () => {
     await runner.stop();
     expect(await started).toBe("failed");
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.anything() }));
+  });
+
+  it("records a stop activity at the end of a turn that hand_back ends", async () => {
+    const { fake, runner } = setup(async function* ({ options, call }) {
+      yield init("sdk-1");
+      await call("hand_back", { gap: "No store chosen." });
+      const matcher = options.hooks!.PostToolUse!.find((m) => m.matcher === "mcp__watchtower__hand_back")!;
+      await matcher.hooks[0]!({} as never, "t1", { signal: new AbortController().signal });
+      yield result();
+    });
+    const outcome = await runner.startRun(claimed, {
+      kind: "implementation",
+      prompt: "Build it.",
+      cwd: "/wt",
+      branch: "greg/wt-12-store-the-runs",
+      worktree: "/wt",
+    });
+    expect(outcome).toBe("done");
+    expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["run1", "stop", null]]);
+  });
+
+  it("records no stop activity at the end of a turn with no hook that ends it and no Stop hook", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+      yield result();
+    });
+    expect(await runner.startRun(claimed, start)).toBe("done");
+    expect(fake.runs.addActivity).not.toHaveBeenCalled();
   });
 
   it("ends done and does not interrupt the run when stop comes after hand_back", async () => {
