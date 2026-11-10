@@ -278,6 +278,7 @@ describe("toActivity", () => {
     const agent = { agent_id: "agent-1", agent_type: "Explore" };
     expect(toActivity(postToolUse(agent), mask, at)).toMatchObject({ agent: { id: "agent-1", type: "Explore" } });
     expect(toActivity({ ...base, hook_event_name: "Stop", stop_hook_active: false } as HookInput, mask, at)).toEqual({ kind: "stop", agent: null, at });
+    expect(toActivity({ ...base, hook_event_name: "StopFailure", error: "rate_limit" } as HookInput, mask, at)).toEqual({ kind: "stop", agent: null, at });
     expect(toActivity({ ...base, hook_event_name: "SubagentStart", ...agent } as HookInput, mask, at)).toEqual({
       kind: "subagent-start",
       agent: { id: "agent-1", type: "Explore" },
@@ -323,6 +324,54 @@ describe("activityLog", () => {
     first.resolve();
     await log.flush();
     expect(fake.runs.addActivity.mock.calls.map(([, a]) => a.kind)).toEqual(["tool", "stop"]);
+  });
+
+  it("records the StopFailure hook as a stop", async () => {
+    const { fake, client } = fakeClient();
+    const log = activityLog({ client, runId: "run1", mask, log: () => {}, now: () => new Date(at) });
+    await log.hooks.StopFailure[0]!.hooks[0]!({ ...base, hook_event_name: "StopFailure", error: "rate_limit" } as HookInput, undefined, { signal });
+    await log.flush();
+    expect(fake.runs.addActivity.mock.calls.map(([, a]) => a)).toEqual([{ kind: "stop", agent: null, at }]);
+  });
+
+  it("posts the stop of an aborted turn, unless the last activity of the run is a stop of the agent", async () => {
+    const { fake, client } = fakeClient();
+    const log = activityLog({ client, runId: "run1", mask, log: () => {}, now: () => new Date(at) });
+    const stopHook = log.hooks.Stop[0]!.hooks[0]!;
+    await log.hooks.PostToolUse[0]!.hooks[0]!(postToolUse(), "toolu_1", { signal });
+    log.stop();
+    await stopHook({ ...base, hook_event_name: "Stop", stop_hook_active: false } as HookInput, undefined, { signal });
+    log.stop();
+    // The stop of a subagent is not the stop of the agent: a stop comes after it.
+    await log.hooks.SubagentStop[0]!.hooks[0]!(
+      { ...base, hook_event_name: "SubagentStop", stop_hook_active: false, agent_transcript_path: "/t2", agent_id: "agent-1", agent_type: "Explore" } as HookInput,
+      undefined,
+      { signal },
+    );
+    log.stop();
+    await log.flush();
+    expect(fake.runs.addActivity.mock.calls.map(([, a]) => [a.kind, a.agent ?? null])).toEqual([
+      ["tool", null],
+      ["stop", null],
+      ["stop", null],
+      ["subagent-stop", { id: "agent-1", type: "Explore" }],
+      ["stop", null],
+    ]);
+    expect(fake.runs.addActivity.mock.calls[1]![1]).toEqual({ kind: "stop", agent: null, at });
+  });
+
+  it("posts the stop of an aborted turn when a subagent acts after the stop of the agent", async () => {
+    const { fake, client } = fakeClient();
+    const log = activityLog({ client, runId: "run1", mask, log: () => {}, now: () => new Date(at) });
+    await log.hooks.Stop[0]!.hooks[0]!({ ...base, hook_event_name: "Stop", stop_hook_active: false } as HookInput, undefined, { signal });
+    await log.hooks.PostToolUse[0]!.hooks[0]!(postToolUse({ agent_id: "agent-1", agent_type: "Explore" }), "toolu_2", { signal });
+    log.stop();
+    await log.flush();
+    expect(fake.runs.addActivity.mock.calls.map(([, a]) => [a.kind, a.agent ?? null])).toEqual([
+      ["stop", null],
+      ["tool", { id: "agent-1", type: "Explore" }],
+      ["stop", null],
+    ]);
   });
 
   it("logs a failed post and posts the next activity", async () => {
