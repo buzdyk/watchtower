@@ -12,14 +12,11 @@ const execFileAsync: ExecFn = promisify(execFile);
 export const OUTPUT_THRESHOLD = 0.8;
 export const LIGHT_THRESHOLD = 0.8;
 
-// The files of the branch of a worktree against at (for example origin/main). files: the files that the commits
-// of the worktree change since the fork point of HEAD from at, with the counts of `git diff --numstat`. They go
-// to Jev. The fork point comes from the reflog of at, so it is the old head of a base that was amended or rebased.
-// Without a fork point, files start at the merge base. paths: the paths that the commits change since the merge
-// base. Rule 4 reads them: when a force-push of the base drops a commit that the branch has, the fork point can be
-// that commit, and the diff from it does not have the change of that commit. The diff from the merge base has it. In files and in paths, only the paths that also
-// differ between at and HEAD stay. A rename counts as a delete and an add. -z keeps a non-ASCII path as it is,
-// so a hold path matches it.
+// The branch of a worktree against at (for example origin/main). files go to Jev: the changes since the fork point
+// of HEAD from at (the old head of an amended base), or since the merge base when the reflog has no fork point.
+// paths go to rule 4: the paths changed since the merge base, so a commit that a force-push dropped from the base
+// still counts. Both keep only the paths that differ between at and HEAD. A rename is a delete and an add, and -z
+// keeps a non-ASCII path as it is, so a hold path matches it.
 export type BranchRead = { files: BranchFile[]; paths: string[] };
 export async function branchLineCounts(worktree: string, at: string, exec: ExecFn = execFileAsync): Promise<BranchRead> {
   const git = async (args: string[]) => (await exec("git", args, { cwd: worktree, env: process.env, timeout: 10_000 })).stdout;
