@@ -444,6 +444,22 @@ describe("the snapshot of the worktree stacks", () => {
     expect(snapshots).toEqual([{ stacks: [{ project: "wt-gone", worktree: wt(repo, "gone"), runId: null, services: webService, error: null }], error: null }]);
   });
 
+  it("holds no project from stdin, also when the runner runs in a worktree", async () => {
+    const repo = await repoWith(["a"]);
+    const output = JSON.stringify([{ Name: "stdinproj", Status: "running(1)", ConfigFiles: "-" }]);
+    const { exec } = fakeExec({ [LS_LINE]: { exitCode: 0, output } });
+    const { pass, snapshots } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
+    const cwd = process.cwd();
+    process.chdir(wt(repo, "a"));
+    try {
+      await pass();
+    } finally {
+      process.chdir(cwd);
+    }
+    expect(snapshots).toEqual([{ stacks: [], error: null }]);
+    expect(psLines(exec)).not.toContain(psLine("stdinproj"));
+  });
+
   it("gives services: null and the masked error when ps fails or times out", async () => {
     const repo = await repoWith(["a", "b"]);
     const secret = "ghp_secret";

@@ -144,7 +144,8 @@ export function createStackReport({
     }
   }
 
-  // The projects of docker compose ls -a, or the masked error of ls.
+  // The projects of docker compose ls -a, or the masked error of ls. A project with no absolute path of a compose file,
+  // for example a project from stdin, is not in the list: its directory is not known.
   async function listProjects(signal: AbortSignal): Promise<{ projects: { name: string; dir: string }[] } | { error: string }> {
     const ls = await exec("docker", ["compose", "ls", "-a", "--format", "json"], {
       cwd: "/",
@@ -157,7 +158,7 @@ export function createStackReport({
     if (ls.exitCode === 124) return { error: errorOf(`docker compose ls timed out after ${COMPOSE_LS_TIMEOUT_MS / 1000} s`) };
     if (ls.exitCode !== 0) return { error: errorOf(`docker compose ls exited with ${ls.exitCode}: ${output || "no output"}`) };
     try {
-      return { projects: parseComposeLs(output) };
+      return { projects: parseComposeLs(output, { absolute: true }) };
     } catch (err) {
       return { error: errorOf(`docker compose ls gave no JSON (${err instanceof Error ? err.message : String(err)})`) };
     }
