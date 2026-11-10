@@ -268,20 +268,29 @@ const tabsOf: Record<State, string[]> = {
   error: ["Messages", "Runs", "Extractions", "Asks", "Checks", "Activity", "Actions"],
 };
 
+// A .stack has no gap, so each of its items is a row: the item has the padding and the rule of a row, or holds an
+// element that has them first. A stack of other items, for example sections or lines of text, is a .stack-loose with a
+// gap.
+const bareItems = (root: HTMLElement) =>
+  [...root.querySelectorAll(".stack:not(.stack-loose) > *")]
+    .filter((item) => !item.matches(".row, .card, .selectable, .run-item") && !item.firstElementChild?.matches(".row, .card"))
+    .map((item) => item.outerHTML.slice(0, 120));
+
 async function checkA11y() {
   expect(await axeViolations(document.body)).toEqual([]);
   expect(headingFaults(document.body)).toEqual([]);
+  expect(bareItems(document.body)).toEqual([]);
 }
 
 describe.each(Object.keys(states) as State[])("each page, %s", (state) => {
-  it.each(Object.keys(pages))("%s has no axe violations and its headings have no gaps", async (path) => {
+  it.each(Object.keys(pages))("%s has no axe violations, its headings have no gaps and each item of a stack is a row", async (path) => {
     renderApp(fakeClient(states[state]), path);
     await pages[path]![state]();
     await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
     await checkA11y();
   });
 
-  it("each tab of the watch page has no axe violations and its headings have no gaps", async () => {
+  it("each tab of the watch page has no axe violations, its headings have no gaps and each item of a stack is a row", async () => {
     renderApp(fakeClient(states[state]), "/watches/w1");
     const names = () => screen.queryAllByRole("tab").map((t) => /^\w+/.exec(t.textContent ?? "")?.[0]);
     await waitFor(() => expect(names()).toEqual(tabsOf[state]));
