@@ -59,7 +59,8 @@ function githubRepoUrl(prUrl: string): string | null {
 }
 
 // A reason with each full SHA in short form, as a link to the commit on GitHub. A range links its arrow to the compare
-// view. With no repo, the reason gives the short SHAs with no links.
+// view with two dots: the change from the first SHA to the second, also after a force push. Three dots give the change
+// from the merge base. With no repo, the reason gives the short SHAs with no links.
 function Reason({ reason, repo }: { reason: string; repo: string | null }) {
   const parts: ReactNode[] = [];
   let last = 0;
@@ -72,7 +73,7 @@ function Reason({ reason, repo }: { reason: string; repo: string | null }) {
       parts.push(
         " ",
         repo ? (
-          <a key={`${match.index}-compare`} href={`${repo}/compare/${from}...${to}`} target="_blank" rel="noreferrer" aria-label={arrow} title={arrow}>
+          <a key={`${match.index}-compare`} href={`${repo}/compare/${from}..${to}`} target="_blank" rel="noreferrer" aria-label={arrow} title={arrow}>
             →
           </a>
         ) : (

@@ -4933,7 +4933,8 @@ describe("the merge verdict on the watch page", () => {
     const repo = "https://github.com/buzdyk/watchtower";
     expect(within(pushed!).getByRole("link", { name: "Commit b2d3e0a" })).toHaveAttribute("href", `${repo}/commit/${covers}`);
     expect(within(pushed!).getByRole("link", { name: "Commit 071ebcd" })).toHaveAttribute("href", `${repo}/commit/${head}`);
-    expect(within(pushed!).getByRole("link", { name: "Compare b2d3e0a with 071ebcd" })).toHaveAttribute("href", `${repo}/compare/${covers}...${head}`);
+    // Two dots: the compare view gives the change from the reviewed head to the PR head, also after a force push.
+    expect(within(pushed!).getByRole("link", { name: "Compare b2d3e0a with 071ebcd" })).toHaveAttribute("href", `${repo}/compare/${covers}..${head}`);
     expect(within(pushed!).getByText("b2d3e0a")).toHaveAttribute("title", covers);
     expect(failed).toHaveTextContent(/^the merge failed: the head is not 071ebcd$/);
     expect(within(failed!).getByRole("link", { name: "Commit 071ebcd" })).toHaveAttribute("href", `${repo}/commit/${head}`);
