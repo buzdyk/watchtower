@@ -77,6 +77,7 @@ describe("config", () => {
         pr: { base: "main", defaultBranch: "main", draft: false, state: "OPEN", headSha: head, mergeable: true },
         checks: [{ name: "test", conclusion: "success" }],
         round,
+        ownCommits: [],
         files: ["packages/runner/src/runner.ts", file],
         openQuestions: 0,
         config: { autoMerge: "rules", holdPaths: DEFAULT_CONFIG.mergeHoldPaths },

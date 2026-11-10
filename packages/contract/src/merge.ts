@@ -24,6 +24,11 @@ export type MergeInput = {
   checks: Array<{ name: string; conclusion: CheckConclusion }>;
   // The newest round of the PR.
   round: Review | null;
+  // The commits after the head that the round covers, up to the PR head, with changes of their own: a commit that is
+  // not a merge of the base, or a merge whose tree is not the tree of a clean merge of its two parents. A clean merge
+  // of the base adds only code that is on the base. Empty when the round covers the PR head. null: not known, for
+  // example when the PR head does not descend from the head that the round covers.
+  ownCommits: string[] | null;
   // Each path that the PR touches, from all pages. A rename gives the old path (previous_filename) and the new.
   files: string[];
   // The open questions of the watch.
@@ -58,7 +63,7 @@ export function globRegex(glob: string): RegExp {
 
 // The verdict lists each reason that applies. A hold reason wins over a wait reason. Only a PR with no reason
 // merges.
-export function mergeVerdict({ pr, checks, round, files, openQuestions, config }: MergeInput): MergeVerdict {
+export function mergeVerdict({ pr, checks, round, ownCommits, files, openQuestions, config }: MergeInput): MergeVerdict {
   const holds: string[] = [];
   const waits: string[] = [];
 
@@ -91,7 +96,13 @@ export function mergeVerdict({ pr, checks, round, files, openQuestions, config }
 
   if (round === null) waits.push("the PR has no review round");
   else if (round.coversSha === null) waits.push("the review round is not closed");
-  else if (round.coversSha !== pr.headSha) holds.push(`a push after the review: the round covers ${round.coversSha}, the head is ${pr.headSha}`);
+  // The reason gives the full SHAs: the web shows them short, with links to the commits and to the compare view.
+  else if (round.coversSha !== pr.headSha) {
+    const range = `pushed after review: ${round.coversSha} → ${pr.headSha}`;
+    // A value that is not a list is not known: the reason says so, and does not show it as a fix commit.
+    if (!Array.isArray(ownCommits)) holds.push(`${range}, and the runner cannot read the commits between`);
+    else if (ownCommits.length > 0) holds.push(range);
+  }
   if (round !== null) {
     const blocking = round.findings.filter((f) => f.severity === "blocking" && f.status !== "accepted");
     if (blocking.length > 0) holds.push(`blocking findings not accepted: ${blocking.map((f) => f.label).join(", ")}`);
