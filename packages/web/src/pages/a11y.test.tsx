@@ -278,9 +278,10 @@ const bareItems = (root: HTMLElement) =>
 
 // A paragraph holds only phrasing content. The browser closes a paragraph at a block element, so a block element in a
 // paragraph breaks the layout, and React warns about it.
-const BLOCKS = "p, div, ul, ol, li, dl, section, article, header, footer, nav, h1, h2, h3, h4, h5, h6, table, form, pre, blockquote";
+const BLOCKS =
+  "p, div, ul, ol, li, dl, dt, dd, section, article, aside, header, footer, nav, main, h1, h2, h3, h4, h5, h6, table, form, fieldset, details, figure, figcaption, pre, blockquote, address, menu, hr";
 const blocksInParagraphs = (root: HTMLElement) =>
-  [...root.querySelectorAll(`p :is(${BLOCKS})`)].map((el) => el.closest("p")!.outerHTML.slice(0, 120));
+  [...root.querySelectorAll(`p :is(${BLOCKS})`)].map((el) => el.parentElement!.closest("p")!.outerHTML.slice(0, 120));
 
 async function checkA11y() {
   expect(await axeViolations(document.body)).toEqual([]);
