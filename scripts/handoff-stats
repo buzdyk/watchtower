@@ -7,7 +7,8 @@
 //
 //   handoffs   the count of handoff runs.
 //   hours/h    the run hours for each handoff: the time between the activities of the run, without the time
-//              from a stop (the end of a turn) to the next activity, when the run waits.
+//              from a stop (the end of a turn) to the next activity, when the run waits. A gap counts as 30 min
+//              at most: some turns end with no stop activity.
 //   subagents/h  the subagent-start activities for each handoff.
 //   tools/h    the tool activities for each handoff, of the main agent and of the subagents.
 //   answers    the misses: the answer runs on the watch (the same PR) after the handoff and before the next
@@ -28,6 +29,9 @@
 
 const ACTIVITY_LIMIT = 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+// The most time that one gap between two activities adds. A turn can end with no stop activity, for example at a
+// usage limit or when the runner stops, and the run then waits until a resume.
+const GAP_MAX_MS = 30 * 60 * 1000;
 
 function usage(message) {
   if (message) process.stderr.write(`handoff-stats: ${message}\n`);
@@ -71,7 +75,7 @@ async function get(path) {
 const time = (value) => Date.parse(value);
 
 // The active time of a run in ms, from its activities: the sum of the gaps between activities in time order, without
-// each gap after a stop of the main agent. The api lists the newest activity first, by the time and then by the order
+// each gap after a stop of the main agent, and each gap at most GAP_MAX_MS. The api lists the newest activity first, by the time and then by the order
 // that it stored them, but it does not send that order. The reverse of the list keeps a stop after a tool at the same
 // time.
 function activeMs(activities) {
@@ -79,7 +83,7 @@ function activeMs(activities) {
   let ms = 0;
   for (let i = 1; i < sorted.length; i++) {
     if (sorted[i - 1].kind === "stop") continue;
-    ms += time(sorted[i].at) - time(sorted[i - 1].at);
+    ms += Math.min(time(sorted[i].at) - time(sorted[i - 1].at), GAP_MAX_MS);
   }
   return ms;
 }

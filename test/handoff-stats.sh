@@ -27,6 +27,7 @@ const act = (kind, time, agent = null) => ({ kind, at: time, agent });
 //     and a queued handoff. The PR is not merged.
 // w3: a handoff with 1000 activities, the limit of the list.
 // w5: a handoff with a tool and a stop at the same time, then a wait.
+// w6: a handoff with a gap of 10 h and no stop before it.
 const { handoffShape: _, ...noField } = run("h3", "w2", "handoff", at(5, 10));
 const runs = [
   run("h1", "w1", "handoff", at(3, 10), { handoffShape: shape("output", "light") }),
@@ -40,12 +41,14 @@ const runs = [
   run("h6", "w3", "handoff", at(5, 10)),
   run("i1", "w3", "implementation", at(5, 9)),
   run("h7", "w5", "handoff", at(5, 10), { handoffShape: shape("shots", "light") }),
+  run("h9", "w6", "handoff", at(5, 10), { handoffShape: shape("output", "full") }),
 ];
 const watches = {
   w1: { id: "w1", prMergedAt: at(5, 0) },
   w2: { id: "w2", prMergedAt: null },
   w3: { id: "w3", prMergedAt: null },
   w5: { id: "w5", prMergedAt: null },
+  w6: { id: "w6", prMergedAt: null },
 };
 // The activities of each run in the order that the api stored them, the seq order. The api does not send the seq.
 const activity = {
@@ -59,12 +62,13 @@ const activity = {
     act("tool", at(3, 15)),
     act("stop", at(3, 15, 30)),
   ],
-  // 2 h. 2 subagents, 2 tools.
+  // 2 h, in gaps of 30 min. 2 subagents, 2 tools.
   h2: [
     act("subagent-start", at(4, 10), { id: "s2", type: "general" }),
-    act("subagent-start", at(4, 10, 5), { id: "s3", type: "general" }),
+    act("subagent-start", at(4, 10, 30), { id: "s3", type: "general" }),
     act("tool", at(4, 11)),
-    act("tool", at(4, 12)),
+    act("tool", at(4, 11, 30)),
+    act("subagent-stop", at(4, 12), { id: "s2", type: "general" }),
   ],
   // 21 min. 1 tool.
   h3: [act("tool", at(5, 10)), act("stop", at(5, 10, 21))],
@@ -75,6 +79,13 @@ const activity = {
     act("stop", at(5, 10, 30)),
     act("tool", at(5, 14, 30)),
     act("stop", at(5, 15)),
+  ],
+  // 20 min, a gap of 10 h with no stop that counts as 30 min, then 20 min: 70 min.
+  h9: [
+    act("tool", at(5, 10)),
+    act("tool", at(5, 10, 20)),
+    act("tool", at(5, 20, 20)),
+    act("stop", at(5, 20, 40)),
   ],
   // 1000 tools, one each minute: 999 min.
   h6: Array.from({ length: 1000 }, (_, i) => act("tool", at(5, 10, i))),
@@ -138,6 +149,8 @@ check "none: the run with no shape field and the run at the limit, not the queue
   '[ "$(row none)" = "none 2 8.50 0.0 500.5 0 0" ]'
 check "shots/light: a stop at the time of the tool before it ends the turn, so the wait of 4 h does not count" \
   '[ "$(row shots/light)" = "shots/light 1 1.00 0.0 3.0 0 0" ]'
+check "output/full: a gap of 10 h with no stop before it counts as 30 min" \
+  '[ "$(row output/full)" = "output/full 1 1.17 0.0 3.0 0 0" ]'
 check "the row with no shape comes first" '[ "$(echo "$out" | sed -n 4p | cut -d" " -f1)" = none ]'
 check "a run at the activity limit gets a note" '[[ $out == *"1 run(s) at the limit of 1000 activities"*h6* ]]'
 
