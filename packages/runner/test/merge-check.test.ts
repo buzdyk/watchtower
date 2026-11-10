@@ -220,7 +220,7 @@ describe("the merge check", () => {
     later();
     await runner.checkMergeVerdicts();
     expect(github.fetch).toHaveBeenCalledTimes(2);
-    const hold = { prUrl, decision: "hold", reasons: [`pushed after review: ${HEAD_SHA} → ${forced}`], headSha: forced };
+    const hold = { prUrl, decision: "hold", reasons: [`pushed after review: ${HEAD_SHA} → ${forced}, and the runner cannot read the commits between`], headSha: forced };
     expect(fake.watches.mergeVerdict).toHaveBeenLastCalledWith("w1", hold);
     // The same heads get no new fetch.
     fake.inProgress.list.mockResolvedValue([watchRow({ mergeVerdict: { ...hold, decision: "hold", at } })]);

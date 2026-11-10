@@ -137,7 +137,7 @@ describe("mergeVerdict", () => {
     for (const ownCommits of [null, undefined, "x"] as unknown as Array<string[] | null>) {
       expect(mergeVerdict(input({ round: round({ coversSha: covers }), ownCommits }))).toEqual({
         decision: "hold",
-        reasons: [`pushed after review: ${covers} → ${HEAD}`],
+        reasons: [`pushed after review: ${covers} → ${HEAD}, and the runner cannot read the commits between`],
       });
     }
   });

@@ -97,8 +97,11 @@ export function mergeVerdict({ pr, checks, round, ownCommits, files, openQuestio
   if (round === null) waits.push("the PR has no review round");
   else if (round.coversSha === null) waits.push("the review round is not closed");
   // The reason gives the full SHAs: the web shows them short, with links to the commits and to the compare view.
-  else if (round.coversSha !== pr.headSha && !(Array.isArray(ownCommits) && ownCommits.length === 0)) {
-    holds.push(`pushed after review: ${round.coversSha} → ${pr.headSha}`);
+  else if (round.coversSha !== pr.headSha) {
+    const range = `pushed after review: ${round.coversSha} → ${pr.headSha}`;
+    // A value that is not a list is not known: the reason says so, and does not show it as a fix commit.
+    if (!Array.isArray(ownCommits)) holds.push(`${range}, and the runner cannot read the commits between`);
+    else if (ownCommits.length > 0) holds.push(range);
   }
   if (round !== null) {
     const blocking = round.findings.filter((f) => f.severity === "blocking" && f.status !== "accepted");
