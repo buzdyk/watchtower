@@ -936,7 +936,7 @@ describe("createStackSweep", () => {
     expect(log.mock.calls.filter(([m]) => m.includes("docker compose ls"))).toEqual([]);
   });
 
-  it("logs a docker compose ls that gives no JSON as a failed ls", async () => {
+  it("logs a docker compose ls that gives JSON that does not parse as a failed ls", async () => {
     const repo = await repoWith([]);
     const { exec } = fakeExec({ "docker compose ls -a --format json": { exitCode: 0, output: "[{\"Name\": \"cut" } });
     const { sweep, log } = sweepWith(repo, [], [], exec);

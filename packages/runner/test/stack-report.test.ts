@@ -170,7 +170,7 @@ describe("the report of the stacks", () => {
     expect(puts[0]!.report.error).toHaveLength(500);
   });
 
-  it("reports services: null and an error when ps gives no JSON", async () => {
+  it("reports services: null and an error when ps gives JSON that does not parse", async () => {
     const repo = await repoWith(["a"]);
     const { exec } = fakeExec({ [psLine("wt-a")]: { exitCode: 0, output: '{"Service": "cut' } });
     const { pass, puts } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
