@@ -135,14 +135,15 @@ const extractions = {
 const checks = { w1: [{ extractionId: "e3" }, { extractionId: "e2" }, { extractionId: null }] };
 const byId = { e3: { id: "e3", createdAt: at(7, 10) } };
 // Newest first, as the api. PR #386 is in a failed release and in the done release r2 after it, which ends at 21:00
-// on day 5. r2 starts before the merge of PR #386 in the script, 2026-11-10T07:15:57Z. r4 starts after that merge.
-// With the second argument no-release, the api has no release. With no-prs, each release lists no PR, as when the
-// supervisor could not read the PR list: then r4 is the first done release that brings PR #386.
+// on day 5. r2 starts before the merge of PR #386 in the script, 2026-11-10T07:15:57Z. r5 starts at that merge, and
+// r4 starts after it. With the second argument no-release, the api has no release. With no-prs, each release lists no
+// PR, as when the supervisor could not read the PR list: then r4 is the first done release that brings PR #386, not r5.
 const pr = (number) => ({ number, title: `PR ${number}`, url: `https://github.com/o/watchtower/pull/${number}`, issue: null });
 const release = (id, status, startedAt, finishedAt, prs) =>
   ({ id, status, startedAt, finishedAt, prs: process.argv[3] === "no-prs" ? [] : prs });
 const releases = process.argv[3] === "no-release" ? [] : [
   release("r4", "done", at(11, 0, 30), at(11, 1), [pr(391)]),
+  release("r5", "done", "2026-11-10T07:15:57.000Z", at(10, 8), [pr(388)]),
   release("r3", "done", at(5, 23), at(6, 0), [pr(390)]),
   release("r2", "done", at(5, 20), at(5, 21), [pr(385), pr(386)]),
   release("r1", "failed", at(5, 14), at(5, 15), [pr(385), pr(386)]),
@@ -236,6 +237,12 @@ check "the row with no shape comes first" '[ "$(echo "$out" | sed -n 4p | cut -d
 check "the shape rows come after it in name order" \
   '[ "$(shapes)" = "shape none output/full output/light shots/full shots/light " ]'
 check "a run at the activity limit gets a note" '[[ $out == *"1 run(s) at the limit of 1000 activities"*h6* ]]'
+# longgaps prints the run ids of the note on a long gap after the end of the release of PR #386.
+longgaps() { echo "$out" | sed -n 's/^[0-9]* run(s) with a gap of more than 4 h with no stop before it, .*too high\. //p'; }
+check "a gap of more than 4 h after the end of the release of PR #386 with no stop before it gets a note that names the run" \
+  '[[ $out == *"1 run(s) with a gap of more than 4 h with no stop before it, after the end of the release of PR #386:"* ]] && [ "$(longgaps)" = h12 ]'
+check "the note on a long gap does not name a run with only short gaps or with a long gap before the release of PR #386" \
+  '[[ " $(longgaps) " != *" h9 "* ]] && [[ " $(longgaps) " != *" h13 "* ]] && [[ " $(longgaps) " != *" h7 "* ]]'
 
 serve no-release
 out=$(scripts/handoff-stats --since 2026-11-03 2>&1)
@@ -243,10 +250,11 @@ check "with no done release of PR #386, each gap counts as 30 min at most" \
   '[ "$(row none | cut -d" " -f3)" = 4.96 ] && [ "$(row output/full | cut -d" " -f3)" = 1.17 ]'
 check "with no done release of PR #386, a note says so" \
   '[[ $out == *"No done release lists PR #386 or started after its merge at 2026-11-10T07:15:57.000Z: each gap counts as 30 min at most."* ]]'
+check "with no done release of PR #386, no gap gets the note on a long gap" '[[ $out != *"with a gap of more than"* ]]'
 
 serve no-prs
 out=$(scripts/handoff-stats --since 2026-11-03 2>&1)
-check "with no PR list, the first done release that started after the merge of PR #386 is its release: a gap from its end counts in full" \
+check "with no PR list, the first done release that started after the merge of PR #386, not at it, is its release: a gap from its end counts in full" \
   '[ "$(row none | cut -d" " -f3)" = 5.33 ]'
 check "with no PR list, the note names the end of the first done release that started after the merge of PR #386" \
   '[[ $out == *"A gap that starts before 2026-11-11T01:00:00.000Z, the end of the release of PR #386, counts as 30 min at most."* ]]'
