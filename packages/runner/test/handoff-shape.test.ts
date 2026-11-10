@@ -73,6 +73,18 @@ describe("the pick of the shape of a handoff run (the first Contract table of WT
     expect(lines).toEqual(["run run1: jev handoff: Jev: HTTP 503. The handoff gets the safe shape."]);
   });
 
+  it("a stop during the Jev call: the pick rejects with the stop, and logs no safe shape", async () => {
+    const { pick, port, lines } = setup();
+    const controller = new AbortController();
+    const stop = new Error("the user stopped the run");
+    port.handoff.mockImplementationOnce(async () => {
+      controller.abort(stop);
+      throw stop;
+    });
+    await expect(pick("run1", input, controller.signal)).rejects.toBe(stop);
+    expect(lines).toEqual([]);
+  });
+
   it("the read of the branch files fails: one log line, no Jev call, and the safe shape", async () => {
     const { pick, port, lines } = setup({ files: new Error("fatal: Not a valid object name origin/main") });
     expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev" });
