@@ -584,12 +584,14 @@ describe("the scene of the live work", () => {
     await clickToWatch(user, v, party);
   });
 
-  it("shows a watch in dev as a work party in the middle zone", async () => {
-    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "implementation", status: "waiting" }) })] }));
+  it("shows a watch in dev as a work party in the middle zone, with a link to the watch", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ getWatch, inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "implementation", status: "waiting" }) })] }));
     await figure(v, "WT-12 · implementation run · waiting");
     const party = inPlace(v, "Dev", "WT-12 · implementation run · waiting");
     expect(party.querySelector(".scene-picture-work")).not.toBeNull();
     expect(party).toHaveAttribute("href", "/watches/w1");
+    await clickToWatch(user, v, party);
   });
 
   it("places a run without a kind as the Watches pages do: in dev with a branch, in scoping without", async () => {
@@ -606,20 +608,24 @@ describe("the scene of the live work", () => {
     expect(inPlace(v, "Scoping", "WT-2 · scoping run · queued")).toBeInTheDocument();
   });
 
-  it.each(["handoff", "answer"] as const)("shows a watch whose newest run is %s as a party with a report at the gate", async (kind) => {
-    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind, status: "running" }) })] }));
+  it.for(["handoff", "answer"] as const)("shows a watch whose newest run is %s as a party with a report at the gate, with a link to the watch", async (kind, { signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ getWatch, inProgress: async () => [inProgressWatch({ latestRun: run({ kind, status: "running" }) })] }));
     await figure(v, `WT-12 · ${kind} run · running`);
     const party = inPlace(v, "Handoff", `WT-12 · ${kind} run · running`);
     expect(party.querySelector(".scene-picture-report")).not.toBeNull();
     expect(party).toHaveAttribute("href", "/watches/w1");
+    await clickToWatch(user, v, party);
   });
 
-  it("shows a watch whose newest run is merge as a party with a supply cart at the gate", async () => {
-    const v = view(fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "merge", status: "queued" }) })] }));
+  it("shows a watch whose newest run is merge as a party with a supply cart at the gate, with a link to the watch", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient({ getWatch, inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "merge", status: "queued" }) })] }));
     await figure(v, "WT-12 · merge run · queued");
     const party = inPlace(v, "Handoff", "WT-12 · merge run · queued");
     expect(party.querySelector(".scene-picture-cart")).not.toBeNull();
     expect(party).toHaveAttribute("href", "/watches/w1");
+    await clickToWatch(user, v, party);
   });
 
   it("places the zones from far to near: Scoping, Dev, then the gate", async () => {
