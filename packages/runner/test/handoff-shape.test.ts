@@ -27,7 +27,7 @@ function setup({ answer, files = FILES, jev = true }: { answer?: HandoffAnswer |
   } satisfies JevPort;
   const lineCounts = vi.fn(async () => {
     if (files instanceof Error) throw files;
-    return files;
+    return { files, paths: files.map((f) => f.path) };
   });
   const lines: string[] = [];
   const pick = createHandoffShape({ jev: jev ? port : undefined, holdPaths: HOLD_PATHS, lineCounts, log: (m) => lines.push(m) });
@@ -182,7 +182,8 @@ describe("the Jev handoff call", () => {
   }
 
   it("reads the paths and the line counts of the branch against the base, with a binary file, a rename and a non-ASCII path", async () => {
-    const files = await branchLineCounts(repo(), "main");
+    const { files, paths } = await branchLineCounts(repo(), "main");
+    expect(paths.sort()).toEqual(files.map((f) => f.path).sort());
     expect(files.sort((a, b) => a.path.localeCompare(b.path))).toEqual([
       { path: "a.ts", added: 2, removed: 1 },
       { path: "docs/adrs/0032-café.md", added: 1, removed: 0 },
@@ -218,8 +219,8 @@ describe("the Jev handoff call", () => {
 
   // A stacked branch: feature starts on stack, stack is amended after that, so the merge base of feature and
   // stack is the commit of main. The stack PR adds a migration, a hold path. With content, the amend also changes
-  // the migration.
-  function stackedRepo({ content = false }: { content?: boolean } = {}): string {
+  // the migration. With reset, a force-push takes the commit of the stack PR out of stack, and stack is main again.
+  function stackedRepo({ content = false, reset = false }: { content?: boolean; reset?: boolean } = {}): string {
     const dir = mkdtempSync(join(tmpdir(), "handoff-shape-"));
     dirs.push(dir);
     const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
@@ -240,21 +241,34 @@ describe("the Jev handoff call", () => {
     git("commit", "-q", "-m", "feature");
     git("checkout", "-q", "stack");
     if (content) writeFileSync(join(dir, "packages/api/migrations/0001_x.sql"), "create table x;\ncreate index y on x;\n");
-    git("commit", "-q", "-a", "--amend", "-m", "stack, amended");
+    if (reset) git("reset", "-q", "--hard", "main");
+    else git("commit", "-q", "-a", "--amend", "-m", "stack, amended");
     git("checkout", "-q", "feature");
     return dir;
   }
 
   it("a stacked base that was amended after the branch: only the paths of the branch, not the paths of the base PR", async () => {
     const dir = stackedRepo();
-    expect(await branchLineCounts(dir, "stack")).toEqual([{ path: "feat.ts", added: 1, removed: 0 }]);
+    expect(await branchLineCounts(dir, "stack")).toEqual({ files: [{ path: "feat.ts", added: 1, removed: 0 }], paths: ["feat.ts"] });
     const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
     const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: () => {} });
     expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "light", reviewReason: "jev" });
   });
 
-  it("a stacked base that was amended with a change of its files after the branch: only the paths of the branch", async () => {
-    expect(await branchLineCounts(stackedRepo({ content: true }), "stack")).toEqual([{ path: "feat.ts", added: 1, removed: 0 }]);
+  // The paths keep the migration: the branch has a version of it that differs from the base. Rule 4 holds the
+  // review then, so the error is on the safe side.
+  it("a stacked base that was amended with a change of its files after the branch: only the files of the branch go to Jev", async () => {
+    expect(await branchLineCounts(stackedRepo({ content: true }), "stack")).toEqual({
+      files: [{ path: "feat.ts", added: 1, removed: 0 }],
+      paths: ["feat.ts", "packages/api/migrations/0001_x.sql"],
+    });
+  });
+
+  it("a stacked base reset to drop a commit with a migration that the branch has: review full, reason hold-path", async () => {
+    const dir = stackedRepo({ reset: true });
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
+    const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: () => {} });
+    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "full", reviewReason: "hold-path" });
   });
 
   it("a non-ASCII path under a hold path holds the review: full with the reason hold-path", async () => {

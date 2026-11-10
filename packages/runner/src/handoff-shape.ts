@@ -12,20 +12,29 @@ const execFileAsync: ExecFn = promisify(execFile);
 export const OUTPUT_THRESHOLD = 0.8;
 export const LIGHT_THRESHOLD = 0.8;
 
-// The files that the commits of the worktree change since the fork point of HEAD from at (for example
-// origin/main), with the counts of `git diff --numstat`. The fork point comes from the reflog of at, so it is
-// the old head of a base that was amended or rebased. Without a fork point, it uses the merge base. Only the paths
-// that also differ between at and HEAD stay. A rename counts as a delete and an add. -z keeps a non-ASCII path
-// as it is, so a hold path matches it.
-export async function branchLineCounts(worktree: string, at: string, exec: ExecFn = execFileAsync): Promise<BranchFile[]> {
+// The files of the branch of a worktree against at (for example origin/main). files: the files that the commits
+// of the worktree change since the fork point of HEAD from at, with the counts of `git diff --numstat`. They go
+// to Jev. The fork point comes from the reflog of at, so it is the old head of a base that was amended or rebased.
+// Without a fork point, files start at the merge base. paths: the paths that the commits change since the merge
+// base. Rule 4 reads them: when a force-push of the base drops a commit that the branch has, the fork point can be
+// that commit, and the diff from it does not have the change of that commit. The diff from the merge base has it. In files and in paths, only the paths that also
+// differ between at and HEAD stay. A rename counts as a delete and an add. -z keeps a non-ASCII path as it is,
+// so a hold path matches it.
+export type BranchRead = { files: BranchFile[]; paths: string[] };
+export async function branchLineCounts(worktree: string, at: string, exec: ExecFn = execFileAsync): Promise<BranchRead> {
   const git = async (args: string[]) => (await exec("git", args, { cwd: worktree, env: process.env, timeout: 10_000 })).stdout;
   const numstat = async (from: string) => parseNumstat(await git(["diff", "-z", "--numstat", "--no-renames", from, "HEAD"]));
   // git exits with 1 when the reflog of at has no fork point.
-  const forkPoint = (await git(["merge-base", "--fork-point", at, "HEAD"]).catch(() => "")).trim();
-  const from = forkPoint || (await git(["merge-base", "HEAD", at])).trim();
-  const [files, differ] = await Promise.all([numstat(from), numstat(at)]);
-  const paths = new Set(differ.map((f) => f.path));
-  return files.filter((f) => paths.has(f.path));
+  const [forkPoint, mergeBase] = await Promise.all([
+    git(["merge-base", "--fork-point", at, "HEAD"]).then((out) => out.trim(), () => ""),
+    git(["merge-base", "HEAD", at]).then((out) => out.trim()),
+  ]);
+  const [fromFork, fromBase, differ] = await Promise.all([numstat(forkPoint || mergeBase), numstat(mergeBase), numstat(at)]);
+  const differs = new Set(differ.map((f) => f.path));
+  return {
+    files: fromFork.filter((f) => differs.has(f.path)),
+    paths: fromBase.map((f) => f.path).filter((path) => differs.has(path)),
+  };
 }
 
 // With --no-renames, each record of `git diff -z --numstat` is "added\tremoved\tpath" and ends with a NUL.
@@ -79,7 +88,7 @@ export function createHandoffShape({
 }: {
   jev: JevPort | undefined;
   holdPaths: string[];
-  lineCounts?: (worktree: string, at: string) => Promise<BranchFile[]>;
+  lineCounts?: (worktree: string, at: string) => Promise<BranchRead>;
   log: (message: string) => void;
 }) {
   const globs = holdPaths.map(globRegex);
@@ -89,8 +98,9 @@ export function createHandoffShape({
     // No token: the pick ends at rule 2, so the runner reads no branch files.
     if (!jev) return pickShape({ fullHandoff, answer: null, held: false });
     let files: BranchFile[];
+    let paths: string[];
     try {
-      files = await lineCounts(worktree, base);
+      ({ files, paths } = await lineCounts(worktree, base));
     } catch (err) {
       log(`run ${runId}: the branch files against ${base}: ${message(err)}. The handoff gets the safe shape.`);
       return pickShape({ fullHandoff, answer: null, held: false });
@@ -104,7 +114,7 @@ export function createHandoffShape({
       return pickShape({ fullHandoff, answer: null, held: false });
     }
     // Rule 4 reads each path of the branch, also the paths that do not go to Jev.
-    const held = files.some((f) => globs.some((glob) => glob.test(f.path)));
+    const held = [...files.map((f) => f.path), ...paths].some((path) => globs.some((glob) => glob.test(path)));
     return pickShape({ fullHandoff, answer, held });
   };
 }
