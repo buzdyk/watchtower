@@ -9,6 +9,7 @@ import {
 import { ApiRequestError, type ChatBefore, type Client, type Run, samePr, STOPPED_BY_USER } from "@watchtower/contract";
 import { message } from "./errors.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
+import { handoffSkills, SAFE_SHAPE } from "./handoff/blocks.ts";
 import type { GitHubPort, OpenPr } from "./github.ts";
 import { HAND_BACK, SAVE_ISSUE_DOCUMENT } from "./issue-tools.ts";
 import { LEASE_LAPSED } from "./lease.ts";
@@ -93,9 +94,8 @@ const SERVER = "watchtower";
 export const NO_TURN = new Set<string>(["scoping-complete", "file-extraction", "send-replies", "run-stopped"]);
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
 const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
-// A handoff run starts subagents and runs the skills of /handoff-pr (ADR 0009).
+// A handoff run starts subagents and runs the skills that the steps of its shape call (ADR 0009, ADR 0031).
 const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
-const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
 // An answer run has the tools of a handoff run, and only the skills of /answer-pr (ADR 0025).
 const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
 // A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list is a second check on the tools list.
@@ -380,10 +380,10 @@ export function createAgentTurn({
                   allowDangerouslySkipPermissions: true,
                 }
               : {}),
-            // The session lists only the skills that /handoff-pr uses. The SDK enforces the limit for the main
-            // agent. It is meant for each subagent too: the first live run checks it (ADR 0009). No agents
+            // The session lists only the skills that the steps of the shape use. The SDK enforces the limit for the
+            // main agent. It is meant for each subagent too: the first live run checks it (ADR 0009). No agents
             // option: its skills field preloads the skills into each subagent, and does not limit them.
-            ...(r.kind === "handoff" ? { skills: HANDOFF_SKILLS } : {}),
+            ...(r.kind === "handoff" ? { skills: handoffSkills(r.handoffShape ?? SAFE_SHAPE) } : {}),
             ...(r.kind === "answer" ? { skills: ANSWER_SKILLS } : {}),
             // A scoping agent reads the repo and writes only to Watch Tower. A check run too, and the disallow list is a
             // second check, as in a chat.

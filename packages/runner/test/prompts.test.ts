@@ -150,9 +150,19 @@ describe("suggest_issues in the prompts", () => {
 });
 
 describe("handoff prompts", () => {
-  it("start the run with /handoff-pr and the PR number", () => {
-    expect(handoffPrompt(prNumber("https://github.com/buzdyk/watchtower/pull/42"))).toBe("/handoff-pr 42");
+  it("start the run with the steps of its shape on the PR, not with /handoff-pr (ADR 0031)", () => {
+    const prompt = handoffPrompt(prNumber("https://github.com/buzdyk/watchtower/pull/42"), { proof: "shots", review: "full" });
+    expect(prompt).toMatch(/^Get PR #42 ready for review: proof shots, review full\. Do the steps below in order\./);
+    expect(prompt).not.toContain("/handoff-pr");
+    expect(prompt).not.toContain("{{pr}}");
+    expect(prompt).toContain("scripts/open-threads 42");
     expect(() => prNumber("https://github.com/buzdyk/watchtower")).toThrow("is not the URL of a GitHub PR");
+  });
+
+  it("tell a handoff run to follow the steps of its first message", () => {
+    expect(systemAppend(true, true, { pr: 42 })).toContain(
+      "This is a handoff run on PR #42. Follow the steps in your first message, in order. They replace /handoff-pr of the repo in this run.",
+    );
   });
 
   it("add the handoff lines only to a handoff run", () => {
@@ -168,7 +178,7 @@ describe("handoff prompts", () => {
 
   it("tell only a handoff run that it writes a review round, with the review and verdict tools", () => {
     const line =
-      /^This run is the author and the reviewer of a review round of the PR\. You and each subagent write the round with open_review, post_finding, answer_finding, resolve_finding and close_review, as \/handoff-pr says\. Different agents hold the two seats\.$/m;
+      /^This run is the author and the reviewer of a review round of the PR\. You and each subagent write the round with open_review, post_finding, answer_finding, resolve_finding and close_review, as the steps say\. Different agents hold the two seats\.$/m;
     expect(systemAppend(true, true, { pr: 42 })).toMatch(line);
     expect(systemAppend(true, true, { pr: 42, merge: true })).not.toMatch(line);
     expect(systemAppend(true, true)).not.toMatch(line);
