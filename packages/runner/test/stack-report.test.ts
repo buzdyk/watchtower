@@ -568,15 +568,31 @@ describe("the snapshot of the worktree stacks", () => {
     expect(log).toHaveBeenCalledTimes(2);
   });
 
-  it("reads the JSON of docker compose ls with a warning of docker on the lines before it and after it", async () => {
+  it.each([
+    ["before it", (json: string) => `WARNING: Error parsing config file (x)\n${json}\n`],
+    ["after it", (json: string) => `${json}\nWARN[0000] Error parsing config file\n`],
+    ["before it and after it", (json: string) => `WARNING: Error parsing config file (x)\n  ${json}\nWARN[0000] Error parsing config file\n`],
+  ])("reads the JSON of docker compose ls as with no warning, with a warning of Docker %s", async (_case, outputOf) => {
     const repo = await repoWith(["a"]);
-    const output = `WARNING: Error parsing config file (x)\n${lsOutput({ "wt-a": wt(repo, "a") })}\nWARN[0000] Error parsing config file\n`;
-    const { exec } = fakeExec({ [LS_LINE]: { exitCode: 0, output } });
+    const json = lsOutput({ "wt-a": wt(repo, "a") });
+    const snapshot = async (output: string) => {
+      const { exec } = fakeExec({ [LS_LINE]: { exitCode: 0, output } });
+      const { pass, snapshots } = reportWith(repo, [], exec);
+      await pass();
+      return snapshots;
+    };
+    const plain = await snapshot(json);
+    expect(plain).toEqual([{ stacks: [{ project: "wt-a", worktree: wt(repo, "a"), runId: null, services: [], error: null }], error: null }]);
+    expect(await snapshot(outputOf(json))).toEqual(plain);
+  });
+
+  it("keeps the warning of Docker in the error when docker compose ls exits with an error", async () => {
+    const repo = await repoWith(["a"]);
+    const output = "WARNING: Error parsing config file (x)\ncannot connect\n";
+    const { exec } = fakeExec({ [LS_LINE]: { exitCode: 1, output } });
     const { pass, snapshots } = reportWith(repo, [], exec);
     await pass();
-    expect(snapshots).toEqual([
-      { stacks: [{ project: "wt-a", worktree: wt(repo, "a"), runId: null, services: [], error: null }], error: null },
-    ]);
+    expect(snapshots).toEqual([{ stacks: null, error: "docker compose ls exited with 1: WARNING: Error parsing config file (x)" }]);
   });
 
   it("reads ps again in each pass: the report and the snapshot get the new state", async () => {
