@@ -176,7 +176,8 @@ export function createClaim({
       const branch = (await step(client.watches.get(r.watchId))).runs.findLast((run) => run.branch)?.branch ?? issue.branch;
       if (r.kind === "handoff") {
         // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
-        // The runner fetches origin for it: step 0 of /handoff-pr compares origin/main with origin/<base>.
+        // The runner fetches origin for it: step 0 of its steps, or of /handoff-pr with no shape, compares origin/main
+        // with origin/<base>.
         const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
         const { url: prUrl } = await step(watchPr(r.watchId, cwd, branch));
         await step(fetchOrigin(cwd));
