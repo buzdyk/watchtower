@@ -166,6 +166,8 @@ rc=$?
 echo "$out"
 # row SHAPE prints the columns of the row of the shape, with one space between them.
 row() { echo "$out" | awk -v s="$1" '$1 == s { $1 = $1; print }'; }
+# shapes prints the first column of the table, the line of the column names first, up to the first empty line.
+shapes() { echo "$out" | awk 'NR >= 3 { if (NF == 0) exit; printf "%s ", $1 }'; }
 
 check "the script exits 0" '[ $rc -eq 0 ]'
 check "the header names the start of the window" '[[ $out == *"handoff runs since 2026-11-03T00:00:00.000Z"* ]]'
@@ -184,11 +186,13 @@ check "output/full: a gap of 10 h with no stop before it counts as 30 min" \
   '[ "$(row output/full)" = "output/full 1 1.17 0.0 3.0 0 0 0" ]'
 check "a handoff that has not ended gets a note" '[[ $out == *"1 handoff run(s) in the window have not ended: not counted."* ]]'
 check "the row with no shape comes first" '[ "$(echo "$out" | sed -n 4p | cut -d" " -f1)" = none ]'
+check "the shape rows come after it in name order" \
+  '[ "$(shapes)" = "shape none output/full output/light shots/full shots/light " ]'
 check "a run at the activity limit gets a note" '[[ $out == *"1 run(s) at the limit of 1000 activities"*h6* ]]'
 
 out=$(scripts/handoff-stats --since 2026-12-01 2>&1)
 check "an empty window still prints the row with no shape" '[ "$(row none)" = "none 0 - - - 0 0 0" ]'
-check "an empty window gives no shape rows" '[ -z "$(row shots/full)" ]'
+check "an empty window gives no shape rows" '[ "$(shapes)" = "shape none " ]'
 
 out=$(scripts/handoff-stats --since nope 2>&1)
 rc=$?
