@@ -73,6 +73,7 @@ function setup({
   webSearch,
   pollMs,
   changes,
+  jev,
 }: {
   script?: Script;
   found?: LinearIssue;
@@ -97,6 +98,7 @@ function setup({
   webSearch?: RunnerDeps["webSearch"];
   pollMs?: number;
   changes?: ChangeStream;
+  jev?: RunnerDeps["jev"];
 } = {}) {
   const { fake, client } = shared ?? fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
@@ -130,6 +132,7 @@ function setup({
     webSearch,
     pollMs,
     changes,
+    jev,
   });
   const runUpdates = () => fake.runs.update.mock.calls;
   // A stored run that the runner resumes, as the API gives it back.
@@ -3435,7 +3438,12 @@ describe("handoff runs", () => {
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     // A subagent of the handoff runs in the foreground, so the end of the main turn does not cancel it.
     expect(calls[0]!.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
-    expect(runUpdates()[0]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
+    // With no Jev, the run gets the safe shape before its turn (ADR 0031).
+    expect(runUpdates()[0]).toEqual([
+      "run1",
+      { handoffShape: { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null } },
+    ]);
+    expect(runUpdates()[1]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
     // The agent ends: the run is done, and the issue stays In Review.
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
     expect(linear.setStatus).not.toHaveBeenCalled();
@@ -3688,8 +3696,8 @@ describe("handoff runs", () => {
   });
 
   // A resume of a stored handoff run in a watch with the PR, on an answer or on a chat message.
-  function resumeHandoff(over: Partial<Run>, reason: "question-answered" | "chat-reply" = "question-answered") {
-    const s = setup({ queue: [], script: async function* () { yield result(); } });
+  function resumeHandoff(over: Partial<Run>, reason: "question-answered" | "chat-reply" = "question-answered", jev?: RunnerDeps["jev"]) {
+    const s = setup({ queue: [], script: async function* () { yield result(); }, jev });
     s.fake.runs.get.mockResolvedValue(s.stored({ kind: "handoff", branch: "greg/wt-12", worktree: "/wt", ...over }));
     s.fake.watches.get.mockResolvedValue(watchWithRuns({ prUrl }));
     s.fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why?" })]);
@@ -3713,6 +3721,17 @@ describe("handoff runs", () => {
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/wt", branch: "greg/wt-12" });
     expect(fake.watches.get).toHaveBeenCalledWith("w1");
     expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__update_pr");
+  });
+
+  it("resume a handoff run with the shape that it stored, and ask Jev no second time (ADR 0031)", async () => {
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn() };
+    const handoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9 } as const;
+    const { runner, calls, runUpdates } = resumeHandoff({ handoffShape }, "question-answered", jev);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    expect(jev.handoff).not.toHaveBeenCalled();
+    expect(runUpdates().filter(([, change]) => "handoffShape" in (change as object))).toEqual([]);
   });
 
   it("resume a handoff run on a stacked PR, whose base is not main", async () => {

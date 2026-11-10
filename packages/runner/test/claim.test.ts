@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { type Client, type Run, UnreadableRunError } from "@watchtower/contract";
+import { type Client, type HandoffShape, type Run, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { createClaim } from "../src/claim.ts";
 import type { GitHubPort } from "../src/github.ts";
 import type { LinearPort } from "../src/linear.ts";
 import type { createOrder } from "../src/order.ts";
 import { createSlots } from "../src/slots.ts";
-import { fakeGitHub, fakeLinear, run, settled, wakeup } from "./fakes.ts";
+import { fakeGitHub, fakeLinear, run, settled, wakeup, watchWithRuns } from "./fakes.ts";
 
 const T0 = Date.parse("2026-10-28T10:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -17,8 +17,11 @@ function unreadableRun(runId: string | null): UnreadableRunError {
   return new UnreadableRunError(runId, { id: runId, kind: "scoping" }, parsed.error!);
 }
 
-function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2 } = {}) {
+const SHAPE: HandoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.85 };
+
+function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2, watch = watchWithRuns() as WatchWithRuns } = {}) {
   const client = {
+    watches: { get: vi.fn(async () => watch) },
     health: vi.fn(async () => ({ contract: CONTRACT_VERSION })),
     runner: { report: vi.fn(async () => {}) },
     wakeups: { pending: vi.fn(async () => []) },
@@ -35,6 +38,7 @@ function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2 } = {}) {
   };
   const slots = createSlots({ maxRuns, wake: () => {} });
   const startRun = vi.fn(async () => "done" as const);
+  const handoffShape = vi.fn(async (_runId: string, _input: unknown, _signal?: AbortSignal) => SHAPE);
   const lines: string[] = [];
   const clock = { now: T0 };
   const claim = createClaim({
@@ -55,13 +59,14 @@ function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2 } = {}) {
     ensureWorktree: async () => "/repo/.worktrees/wt-12",
     watchPr: async () => ({ url: "https://github.com/buzdyk/watchtower/pull/9", base: "main", createdAt: iso(T0) }) as never,
     mergeBaseError: () => null,
+    handoffShape,
     noteAtInit: () => async () => {},
     beat: () => () => {},
     startRun,
     now: () => clock.now,
     log: (line) => lines.push(line),
   });
-  return { claim, client, slots, startRun, lines, clock };
+  return { claim, client, slots, startRun, handoffShape, lines, clock };
 }
 
 describe("createClaim", () => {
@@ -137,5 +142,43 @@ describe("createClaim", () => {
     claim.skipUnreadable("resume", unreadableRun("run-9"));
     claim.skipUnreadable("heartbeat check", unreadableRun("run-9"));
     expect(lines).toHaveLength(1);
+  });
+
+  describe("the shape of a handoff run (ADR 0031)", () => {
+    const claimRun = async (claimed: Run, watch = watchWithRuns()) => {
+      const out = claimOf({ claims: [claimed], watch });
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      return out;
+    };
+
+    it("picks the shape with the flag of the watch, the worktree, the base of the PR and the issue, and writes it before the turn", async () => {
+      const claimed = run({ kind: "handoff" });
+      const { client, startRun, handoffShape, lines } = await claimRun(claimed, watchWithRuns({ fullHandoff: true }));
+      expect(handoffShape).toHaveBeenCalledWith(
+        claimed.id,
+        { fullHandoff: true, worktree: "/repo/.worktrees/wt-12", base: "origin/main", title: "Store the runs", description: "Keep each run in SQLite." },
+        expect.any(AbortSignal),
+      );
+      expect(client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: SHAPE });
+      expect(client.runs.update.mock.invocationCallOrder[0]!).toBeLessThan(startRun.mock.invocationCallOrder[0]!);
+      expect(lines).toContain(`run ${claimed.id}: the handoff shape is output (jev) and light (jev)`);
+    });
+
+    it("keeps the shape that a run stored: no second pick and no second write", async () => {
+      const claimed = run({ kind: "handoff", handoffShape: SHAPE });
+      const { client, startRun, handoffShape } = await claimRun(claimed);
+      expect(handoffShape).not.toHaveBeenCalled();
+      expect(client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ handoffShape: expect.anything() }));
+      expect(startRun).toHaveBeenCalledWith(claimed, expect.objectContaining({ kind: "handoff" }), expect.any(Function));
+    });
+
+    it("picks no shape for an answer or a merge run", async () => {
+      for (const kind of ["answer", "merge"] as const) {
+        const { handoffShape } = await claimRun(run({ kind }));
+        expect(handoffShape).not.toHaveBeenCalled();
+      }
+    });
   });
 });

@@ -1,0 +1,208 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { branchLineCounts, createHandoffShape, LIGHT_THRESHOLD, OUTPUT_THRESHOLD } from "../src/handoff-shape.ts";
+import { type BranchFile, createJev, type HandoffAnswer, handoffFilesText, type JevPort } from "../src/jev.ts";
+import handoff from "../src/jev-handoff.json" with { type: "json" };
+
+const HOLD_PATHS = ["docs/adrs/**", "packages/api/migrations/**"];
+const FILES: BranchFile[] = [
+  { path: "packages/runner/src/claim.ts", added: 12, removed: 3 },
+  { path: "packages/runner/test/claim.test.ts", added: 40, removed: 0 },
+];
+const ISSUE = { title: "Runner: the shape", description: "Pick the shape." };
+const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", ...ISSUE };
+
+function setup({ answer, files = FILES, jev = true }: { answer?: HandoffAnswer | Error; files?: BranchFile[] | Error; jev?: boolean } = {}) {
+  const port = {
+    routing: vi.fn(),
+    extraction: vi.fn(),
+    injection: vi.fn(),
+    handoff: vi.fn(async () => {
+      if (answer instanceof Error) throw answer;
+      return answer ?? { model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9 };
+    }),
+  } satisfies JevPort;
+  const lineCounts = vi.fn(async () => {
+    if (files instanceof Error) throw files;
+    return files;
+  });
+  const lines: string[] = [];
+  const pick = createHandoffShape({ jev: jev ? port : undefined, holdPaths: HOLD_PATHS, lineCounts, log: (m) => lines.push(m) });
+  return { pick, port, lineCounts, lines };
+}
+
+const jevAnswer = (pOutput: number, pLight: number): HandoffAnswer => ({ model: "jev-latest@1.14.0", pOutput, pLight });
+
+describe("the pick of the shape of a handoff run (the first Contract table of WT-758)", () => {
+  it("watch.fullHandoff is true: shots and full with the reason user, with no git read and no Jev call", async () => {
+    const { pick, port, lineCounts } = setup({ files: [{ path: "docs/adrs/0031.md", added: 1, removed: 0 }] });
+    expect(await pick("run1", { ...input, fullHandoff: true })).toEqual({
+      proof: "shots",
+      proofReason: "user",
+      review: "full",
+      reviewReason: "user",
+      model: null,
+      pOutput: null,
+      pLight: null,
+    });
+    expect(port.handoff).not.toHaveBeenCalled();
+    expect(lineCounts).not.toHaveBeenCalled();
+  });
+
+  it("no JEV_API_TOKEN: shots and full with the reason no-jev", async () => {
+    const { pick, lines } = setup({ jev: false });
+    expect(await pick("run1", input)).toEqual({
+      proof: "shots",
+      proofReason: "no-jev",
+      review: "full",
+      reviewReason: "no-jev",
+      model: null,
+      pOutput: null,
+      pLight: null,
+    });
+    expect(lines).toEqual([]);
+  });
+
+  it("the Jev call fails: one log line, and shots and full with the reason no-jev", async () => {
+    const { pick, lines } = setup({ answer: new Error("Jev: HTTP 503") });
+    expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null });
+    expect(lines).toEqual(["run run1: jev handoff: Jev: HTTP 503. The handoff gets the safe shape."]);
+  });
+
+  it("the read of the branch files fails: one log line, no Jev call, and the safe shape", async () => {
+    const { pick, port, lines } = setup({ files: new Error("fatal: Not a valid object name origin/main") });
+    expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev" });
+    expect(port.handoff).not.toHaveBeenCalled();
+    expect(lines).toEqual([
+      "run run1: the branch files against origin/main: fatal: Not a valid object name origin/main. The handoff gets the safe shape.",
+    ]);
+  });
+
+  it("asks Jev once with the issue and the branch files", async () => {
+    const { pick, port, lineCounts } = setup();
+    const signal = new AbortController().signal;
+    await pick("run1", input, signal);
+    expect(lineCounts).toHaveBeenCalledWith("/wt", "origin/main");
+    expect(port.handoff).toHaveBeenCalledExactlyOnceWith({ ...ISSUE, files: FILES }, signal);
+  });
+
+  it("Jev answers, pOutput ≥ threshold: output with the reason jev", async () => {
+    const { pick } = setup({ answer: jevAnswer(OUTPUT_THRESHOLD, 0.1) });
+    expect(await pick("run1", input)).toMatchObject({ proof: "output", proofReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.8, pLight: 0.1 });
+  });
+
+  it("Jev answers, pOutput < threshold: shots with the reason jev-unsure", async () => {
+    const { pick } = setup({ answer: jevAnswer(0.79, 0.1) });
+    expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "jev-unsure", pOutput: 0.79 });
+  });
+
+  it("Jev answers, pLight ≥ threshold: light with the reason jev", async () => {
+    const { pick } = setup({ answer: jevAnswer(0.1, LIGHT_THRESHOLD) });
+    expect(await pick("run1", input)).toMatchObject({ review: "light", reviewReason: "jev", pLight: 0.8 });
+  });
+
+  it("Jev answers, pLight < threshold: full with the reason jev-unsure", async () => {
+    const { pick } = setup({ answer: jevAnswer(0.1, 0.79) });
+    expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure", pLight: 0.79 });
+  });
+
+  it("the PR touches a merge hold path: full with the reason hold-path wins over Jev, and the proof stays as Jev gives it", async () => {
+    const files = [...FILES, { path: "docs/adrs/0031-the-shape.md", added: 80, removed: 0 }];
+    const { pick, port } = setup({ files, answer: jevAnswer(0.95, 0.99) });
+    expect(await pick("run1", input)).toEqual({
+      proof: "output",
+      proofReason: "jev",
+      review: "full",
+      reviewReason: "hold-path",
+      model: "jev-latest@1.14.0",
+      pOutput: 0.95,
+      pLight: 0.99,
+    });
+    expect(port.handoff).toHaveBeenCalledOnce();
+  });
+
+  it("the PR touches a merge hold path with no Jev: the proof is no-jev and the review is hold-path", async () => {
+    const { pick } = setup({ jev: false, files: [{ path: "packages/api/migrations/20261110_x.sql", added: 3, removed: 0 }] });
+    expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "hold-path" });
+  });
+});
+
+describe("the Jev handoff call", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  // A repo with a main branch and a branch that changes a text file, adds a binary file and renames a file.
+  function repo(): string {
+    const dir = mkdtempSync(join(tmpdir(), "handoff-shape-"));
+    dirs.push(dir);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "t@example.com");
+    git("config", "user.name", "t");
+    writeFileSync(join(dir, "a.ts"), "one\ntwo\nthree\n");
+    writeFileSync(join(dir, "old.md"), "notes\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "base");
+    git("checkout", "-q", "-b", "feature");
+    writeFileSync(join(dir, "a.ts"), "one\nconst SECRET_CONTENT = 1;\nthree\nfour\n");
+    writeFileSync(join(dir, "logo.png"), Buffer.from([0, 1, 2, 0, 255]));
+    git("mv", "old.md", "new.md");
+    git("add", ".");
+    git("commit", "-q", "-m", "change");
+    return dir;
+  }
+
+  it("reads the paths and the line counts of the branch against the base, with a binary file and a rename", async () => {
+    const files = await branchLineCounts(repo(), "main");
+    expect(files.sort((a, b) => a.path.localeCompare(b.path))).toEqual([
+      { path: "a.ts", added: 2, removed: 1 },
+      { path: "logo.png", added: null, removed: null },
+      { path: "new.md", added: 1, removed: 0 },
+      { path: "old.md", added: 0, removed: 1 },
+    ]);
+  });
+
+  it("sends the filtered state: the context, the issue and the files with their counts, and no diff or file content (ADR 0015)", async () => {
+    const answer = { model: "jev-1.14.0", answers: { proof: { probabilities: { shots: 0.2, output: 0.8 } }, review: { probabilities: { light: 0.3, full: 0.7 } } } };
+    const fetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify(answer)));
+    const logs: string[] = [];
+    const jev = createJev("t", { env: { GH_TOKEN: "runner-gh-value" }, log: (m) => logs.push(m), fetch });
+    const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: (m) => logs.push(m) });
+
+    const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", title: "Use runner-gh-value", description: "Spec." });
+
+    const body = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
+    expect(body.questions).toEqual(handoff.questions);
+    expect(body.state).toEqual([
+      handoff.context,
+      "Title: Use [redacted]\n\nDescription:\nSpec.",
+      "Branch files: 4, +3 -2 lines\n+2 -1 a.ts\nbinary logo.png\n+1 -0 new.md\n+0 -1 old.md",
+    ]);
+    const sent = String(fetch.mock.calls[0]![1]?.body);
+    expect(sent).not.toContain("SECRET_CONTENT");
+    expect(sent).not.toContain("@@");
+    expect(logs).toEqual(["jev handoff: 1 redactions"]);
+    expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "jev-unsure", model: "jev-latest@1.14.0" });
+  });
+
+  it("refuses an answer with no probability for output or light", async () => {
+    const reply = (answers: unknown) => vi.fn(async () => new Response(JSON.stringify({ model: "jev-1.14.0", answers })));
+    const call = { ...ISSUE, files: FILES };
+    await expect(createJev("t", { env: {}, fetch: reply({ review: { probabilities: { light: 1 } } }) }).handoff(call)).rejects.toMatchObject({ failure: "rejected" });
+    await expect(createJev("t", { env: {}, fetch: reply({ proof: { probabilities: { output: 1 } } }) }).handoff(call)).rejects.toMatchObject({ failure: "rejected" });
+  });
+
+  it("lists at most 100 files, with the totals over all of them", () => {
+    const many = Array.from({ length: 102 }, (_, i) => ({ path: `f${i}.ts`, added: 1, removed: 1 }));
+    const text = handoffFilesText(many).split("\n");
+    expect(text[0]).toBe("Branch files: 102, +102 -102 lines");
+    expect(text).toHaveLength(102);
+    expect(text.at(-1)).toBe("… 2 more …");
+    expect(handoffFilesText([])).toBe("No branch files.");
+  });
+});

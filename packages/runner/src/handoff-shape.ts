@@ -1,0 +1,91 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { globRegex, type HandoffShape } from "@watchtower/contract";
+import type { BranchFile, HandoffAnswer, JevPort } from "./jev.ts";
+import { message } from "./errors.ts";
+import type { ExecFn } from "./worktree.ts";
+
+const execFileAsync: ExecFn = promisify(execFile);
+
+// The threshold of each axis (ADR 0031): at or above it, the axis takes the cheap value. The eval cases and the
+// handoff stats tune them.
+export const OUTPUT_THRESHOLD = 0.8;
+export const LIGHT_THRESHOLD = 0.8;
+
+// The files that the commits of the worktree change since its merge base with at (for example origin/main), with
+// the counts of `git diff --numstat`. A rename counts as a delete and an add, so each path is a plain path.
+export async function branchLineCounts(worktree: string, at: string, exec: ExecFn = execFileAsync): Promise<BranchFile[]> {
+  const git = async (args: string[]) => (await exec("git", args, { cwd: worktree, env: process.env, timeout: 10_000 })).stdout.trim();
+  const mergeBase = await git(["merge-base", "HEAD", at]);
+  const out = await git(["diff", "--numstat", "--no-renames", mergeBase, "HEAD"]);
+  if (!out) return [];
+  return out.split("\n").map((line) => {
+    const [added = "-", removed = "-", ...path] = line.split("\t");
+    // A binary file has - for each count.
+    const count = (n: string) => (n === "-" ? null : Number(n));
+    return { path: path.join("\t"), added: count(added), removed: count(removed) };
+  });
+}
+
+// The shape of the rules of ADR 0031 in their order. answer: the answer of Jev, or null when there is no token or
+// the call failed. held: the PR touches a merge hold path.
+export function pickShape({ fullHandoff, answer, held }: { fullHandoff: boolean; answer: HandoffAnswer | null; held: boolean }): HandoffShape {
+  if (fullHandoff) return { proof: "shots", proofReason: "user", review: "full", reviewReason: "user", model: null, pOutput: null, pLight: null };
+  const review = held ? ({ review: "full", reviewReason: "hold-path" } as const) : null;
+  if (!answer) return { proof: "shots", proofReason: "no-jev", ...(review ?? { review: "full", reviewReason: "no-jev" }), model: null, pOutput: null, pLight: null };
+  const { model, pOutput, pLight } = answer;
+  return {
+    ...(pOutput >= OUTPUT_THRESHOLD ? { proof: "output", proofReason: "jev" } : { proof: "shots", proofReason: "jev-unsure" }),
+    ...(review ?? (pLight >= LIGHT_THRESHOLD ? { review: "light", reviewReason: "jev" } : { review: "full", reviewReason: "jev-unsure" })),
+    model,
+    pOutput,
+    pLight,
+  };
+}
+
+export type HandoffShapeInput = {
+  fullHandoff: boolean;
+  // The worktree of the run, and the ref of the base of its PR, for example origin/main.
+  worktree: string;
+  base: string;
+  title: string;
+  description: string;
+};
+
+// The pick of the shape at the start of a handoff run (ADR 0031). jev: undefined when the runner has no
+// JEV_API_TOKEN. A failed read of the branch files or a failed Jev call logs one line, and the run gets the safe
+// shape: the runner cannot ask Jev without the files, and does not know the hold paths without them.
+export function createHandoffShape({
+  jev,
+  holdPaths,
+  lineCounts = branchLineCounts,
+  log,
+}: {
+  jev: JevPort | undefined;
+  holdPaths: string[];
+  lineCounts?: (worktree: string, at: string) => Promise<BranchFile[]>;
+  log: (message: string) => void;
+}) {
+  const globs = holdPaths.map(globRegex);
+  return async (runId: string, { fullHandoff, worktree, base, title, description }: HandoffShapeInput, signal?: AbortSignal): Promise<HandoffShape> => {
+    // The user override: no git read and no Jev call.
+    if (fullHandoff) return pickShape({ fullHandoff, answer: null, held: false });
+    let files: BranchFile[];
+    try {
+      files = await lineCounts(worktree, base);
+    } catch (err) {
+      log(`run ${runId}: the branch files against ${base}: ${message(err)}. The handoff gets the safe shape.`);
+      return pickShape({ fullHandoff, answer: null, held: false });
+    }
+    const held = files.some((f) => globs.some((glob) => glob.test(f.path)));
+    if (!jev) return pickShape({ fullHandoff, answer: null, held });
+    let answer: HandoffAnswer | null = null;
+    try {
+      answer = await jev.handoff({ title, description, files }, signal);
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      log(`run ${runId}: jev handoff: ${message(err)}. The handoff gets the safe shape.`);
+    }
+    return pickShape({ fullHandoff, answer, held });
+  };
+}
