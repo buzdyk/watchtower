@@ -85,6 +85,9 @@ function RunIds({ run }: { run: Run }) {
   );
 }
 
+// Jev is sure of a cheap value at this probability or more (ADR 0031, rule 3).
+const SURE_AT = 0.8;
+
 // Why an axis of the shape took its value (ADR 0031).
 const SHAPE_REASONS: Record<ShapeReason, string> = {
   jev: "Jev was sure",
@@ -121,10 +124,15 @@ function ShapeAxis({
   p: number | null;
   cheap: string;
 }) {
+  // A value just under SURE_AT can round to it, so a jev-unsure axis never shows SURE_AT or more. A value at
+  // SURE_AT or more never shows less, so a jev axis needs no limit.
+  const shown = p === null ? null : floorPercent(p);
+  const percent =
+    shown !== null && reason === "jev-unsure" ? Math.min(shown, Math.round(SURE_AT * 100) - 1) : shown;
   return (
     <span>
       {name} <strong>{value}</strong>, {SHAPE_REASONS[reason]}
-      {p !== null && `, ${floorPercent(p)}% that ${cheap} is enough`}
+      {percent !== null && `, ${percent}% that ${cheap} is enough`}
     </span>
   );
 }

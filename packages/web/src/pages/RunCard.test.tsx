@@ -100,6 +100,11 @@ describe("handoff shape", () => {
   });
 
   it("rounds a probability down, so a value under the threshold of 0.8 never shows 80%", () => {
+    const close = handoff(
+      shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.7999996, reviewReason: "jev-unsure", pLight: 0.79 }),
+    );
+    expect(close).toHaveTextContent("Proof shots, Jev was not sure, 79% that output proof is enough");
+    cleanup();
     const unsure = handoff(
       shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.795, reviewReason: "jev-unsure", pLight: 0.799 }),
     );
