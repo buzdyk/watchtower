@@ -25,8 +25,8 @@ export function PrIconLink({ url }: { url: string }) {
 
 const WATCH_ICONS = { watch: TowerControl, chat: MessageSquare, started: CirclePlay };
 
-// A watch page, or a run page, in the same tab: a tower for a watch, a speech bubble for a chat, a play button for the
-// watch that an extraction started. The icon has no text, so the label is the name of the link and its tooltip.
+// A watch page, or a run page, in the same tab. The icon has no text, so the label is the name of the link and its
+// tooltip.
 export function WatchIconLink({
   to,
   label,
