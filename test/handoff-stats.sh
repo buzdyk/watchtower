@@ -40,7 +40,9 @@ const act = (kind, time, agent = null) => ({ kind, at: time, agent });
 // w5: a handoff with a tool and a stop at the same time, then a wait. Then a new PR, and an answer run on it.
 // w6: a handoff with a gap of 10 h and no stop before it. Then a new PR that merged, and an extraction after the merge.
 // w7: a running handoff, before the pick of its shape.
-// w8: a handoff with a gap of 2 h that starts before the end of the release of PR #386, then a gap of 10 h after it.
+// w8: a handoff with a gap of 2 h that starts before the end of the release of PR #386, then a gap of 10 h that starts
+//     at that end.
+// w9: a handoff after the merge of PR #386, with a gap of 1 h, then a gap of 2 h that starts at the end of r4.
 const { handoffShape: _, ...noField } = run("h3", "w2", "handoff", at(5, 10));
 const runs = [
   run("h1", "w1", "handoff", at(3, 10), { handoffShape: shape("output", "light") }),
@@ -59,7 +61,8 @@ const runs = [
   run("h10", "w7", "handoff", at(5, 10), { status: "running" }),
   run("h9", "w6", "handoff", at(5, 10), { handoffShape: shape("output", "full") }),
   run("a4", "w5", "answer", at(5, 18)),
-  run("h12", "w8", "handoff", at(5, 20)),
+  run("h12", "w8", "handoff", at(5, 19)),
+  run("h13", "w9", "handoff", at(11, 0)),
 ];
 const watches = {
   w1: { id: "w1", prOpenedAt: at(2, 0), prMergedAt: at(5, 0) },
@@ -70,6 +73,7 @@ const watches = {
   w6: { id: "w6", prOpenedAt: at(5, 21), prMergedAt: at(6, 0) },
   w7: { id: "w7", prOpenedAt: null, prMergedAt: null },
   w8: { id: "w8", prOpenedAt: null, prMergedAt: null },
+  w9: { id: "w9", prOpenedAt: null, prMergedAt: null },
 };
 // The activities of each run in the order that the api stored them, the seq order. The api does not send the seq.
 const activity = {
@@ -109,9 +113,12 @@ const activity = {
     act("stop", at(5, 20, 40)),
   ],
   h10: [act("tool", at(5, 10)), act("tool", at(5, 10, 10))],
-  // A gap of 2 h that starts before 21:00, the end of the release of PR #386: 30 min. A gap of 10 h that starts after
-  // it: 10 h. Then 30 min to the stop: 11 h. With no release of PR #386: 1.5 h.
-  h12: [act("tool", at(5, 20)), act("tool", at(5, 22)), act("tool", at(6, 8)), act("stop", at(6, 8, 30))],
+  // A gap of 2 h that starts before 21:00, the end of r2: 30 min. A gap of 10 h that starts at 21:00: 10 h. Then 30 min
+  // to the stop: 11 h. With no release of PR #386, or with r4 as the release of PR #386: 1.5 h.
+  h12: [act("tool", at(5, 19)), act("tool", at(5, 21)), act("tool", at(6, 7)), act("stop", at(6, 7, 30))],
+  // A gap of 1 h, a gap of 2 h that starts at 01:00 on day 11, the end of r4, then 20 min to the stop. After r2: 3 h
+  // 20 min. With r4 as the release of PR #386: 30 min, 2 h and 20 min, 2 h 50 min. With no release of PR #386: 1 h 20 min.
+  h13: [act("tool", at(11, 0)), act("tool", at(11, 1)), act("tool", at(11, 3)), act("stop", at(11, 3, 20))],
   // 1000 tools, one each minute: 999 min.
   h6: Array.from({ length: 1000 }, (_, i) => act("tool", at(5, 10, i))),
 };
@@ -127,15 +134,19 @@ const extractions = {
 // The failed release checks of w1: e3 is on the check watch, e2 is the same extraction as above.
 const checks = { w1: [{ extractionId: "e3" }, { extractionId: "e2" }, { extractionId: null }] };
 const byId = { e3: { id: "e3", createdAt: at(7, 10) } };
-// Newest first, as the api. PR #386 is in a failed release and in the done release after it, which ends at 21:00.
-// With the second argument no-release, the api has no release.
+// Newest first, as the api. PR #386 is in a failed release and in the done release r2 after it, which ends at 21:00
+// on day 5. r2 starts before the merge of PR #386 in the script, 2026-11-10T07:15:57Z. r4 starts after that merge.
+// With the second argument no-release, the api has no release. With no-prs, each release lists no PR, as when the
+// supervisor could not read the PR list: then r4 is the first done release that brings PR #386.
 const pr = (number) => ({ number, title: `PR ${number}`, url: `https://github.com/o/watchtower/pull/${number}`, issue: null });
-const release = (id, status, finishedAt, prs) => ({ id, status, finishedAt, prs });
+const release = (id, status, startedAt, finishedAt, prs) =>
+  ({ id, status, startedAt, finishedAt, prs: process.argv[3] === "no-prs" ? [] : prs });
 const releases = process.argv[3] === "no-release" ? [] : [
-  release("r3", "done", at(6, 0), [pr(390)]),
-  release("r2", "done", at(5, 21), [pr(385), pr(386)]),
-  release("r1", "failed", at(5, 15), [pr(385), pr(386)]),
-  release("r0", "done", at(1, 0), [pr(379)]),
+  release("r4", "done", at(11, 0, 30), at(11, 1), [pr(391)]),
+  release("r3", "done", at(5, 23), at(6, 0), [pr(390)]),
+  release("r2", "done", at(5, 20), at(5, 21), [pr(385), pr(386)]),
+  release("r1", "failed", at(5, 14), at(5, 15), [pr(385), pr(386)]),
+  release("r0", "done", at(1, 0), at(1, 1), [pr(379)]),
 ];
 
 const routes = [
@@ -206,11 +217,11 @@ check "an answer run after a handoff that the runner did not claim counts on the
 check "a run with no activity gets a note" '[[ $out == *"1 run(s) with no activity"*"not in hours/h, subagents/h and tools/h"*h11* ]]'
 check "shots/full: 1 handoff, 2 h, 2 subagents, 2 tools, 1 answer run, 1 merged, 2 extractions after the merge" \
   '[ "$(row shots/full)" = "shots/full 1 2.00 2.0 2.0 1 1 2" ]'
-check "none: the run with no shape field, the run at the limit and h12, not the queued run, the running run or the run before the window" \
-  '[ "$(row none)" = "none 3 9.33 0.0 334.7 0 0 0" ]'
+check "none: the run with no shape field, the run at the limit, h12 and h13, not the queued run, the running run or the run before the window" \
+  '[ "$(row none)" = "none 4 7.83 0.0 251.8 0 0 0" ]'
 check "a gap that starts at or after the end of the release of PR #386 counts in full, a gap before it as 30 min at most" \
-  '[ "$(row none | cut -d" " -f3)" = 9.33 ]'
-check "the note names the end of the first done release of PR #386" \
+  '[ "$(row none | cut -d" " -f3)" = 7.83 ]'
+check "the note names the end of the first done release that lists PR #386, not of a newer done release" \
   '[[ $out == *"A gap that starts before 2026-11-05T21:00:00.000Z, the end of the release of PR #386, counts as 30 min at most."* ]]'
 check "shots/light: a stop at the time of the tool before it ends the turn, so the wait of 4 h does not count" \
   '[ "$(row shots/light)" = "shots/light 1 1.00 0.0 3.0 0 0 0" ]'
@@ -229,9 +240,16 @@ check "a run at the activity limit gets a note" '[[ $out == *"1 run(s) at the li
 serve no-release
 out=$(scripts/handoff-stats --since 2026-11-03 2>&1)
 check "with no done release of PR #386, each gap counts as 30 min at most" \
-  '[ "$(row none | cut -d" " -f3)" = 6.17 ] && [ "$(row output/full | cut -d" " -f3)" = 1.17 ]'
+  '[ "$(row none | cut -d" " -f3)" = 4.96 ] && [ "$(row output/full | cut -d" " -f3)" = 1.17 ]'
 check "with no done release of PR #386, a note says so" \
-  '[[ $out == *"No done release brings PR #386: each gap counts as 30 min at most."* ]]'
+  '[[ $out == *"No done release lists PR #386 or started after its merge at 2026-11-10T07:15:57.000Z: each gap counts as 30 min at most."* ]]'
+
+serve no-prs
+out=$(scripts/handoff-stats --since 2026-11-03 2>&1)
+check "with no PR list, the first done release that started after the merge of PR #386 is its release: a gap from its end counts in full" \
+  '[ "$(row none | cut -d" " -f3)" = 5.33 ]'
+check "with no PR list, the note names the end of the first done release that started after the merge of PR #386" \
+  '[[ $out == *"A gap that starts before 2026-11-11T01:00:00.000Z, the end of the release of PR #386, counts as 30 min at most."* ]]'
 serve
 
 out=$(scripts/handoff-stats --since 2026-12-01 2>&1)

@@ -11,7 +11,8 @@
 //              without the time from a stop (the end of a turn) to the next activity, when the run waits. Thus a
 //              turn counts from its start to its stop. Before the release of PR #386 (WT-777), some turns ended
 //              with no stop activity: a gap that starts before the end of that release counts as 30 min at most.
-//              When no done release brings that PR, each gap counts as 30 min at most, and a note says so.
+//              That release is the first done release that lists the PR or that started after its merge. When no
+//              done release does, each gap counts as 30 min at most, and a note says so.
 //   subagents/h  the subagent-start activities for each handoff with activity.
 //   tools/h    the tool activities for each handoff with activity, of the main agent and of the subagents.
 //   answers    the misses: the answer runs on the same PR after the handoff and before the next handoff of the
@@ -46,6 +47,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const GAP_MAX_MS = 30 * 60 * 1000;
 // The PR of WT-777: from its release on, the runner records a stop at the end of each turn.
 const STOPS_PR = 386;
+// The merge of STOPS_PR. A release that starts after it deploys a main with the PR. The prs of a done release can be
+// empty, for example when the supervisor could not read the PR list, or when a local merge commit on main hides the
+// PR merges from git log --first-parent: then only this time shows that the release brings the PR.
+const STOPS_PR_MERGED_AT = Date.parse("2026-11-10T07:15:57Z");
 
 function usage(message) {
   if (message) process.stderr.write(`handoff-stats: ${message}\n`);
@@ -96,12 +101,12 @@ async function get(path) {
 
 const time = (value) => Date.parse(value);
 
-// The end of the first done release that brings STOPS_PR, in ms. Infinity when no done release brings it: then each
-// gap gets the cap. The api lists the newest release first.
+// The end of the first done release that brings STOPS_PR, in ms: the oldest done release that lists the PR or that
+// started after its merge. Infinity when no done release brings it: then each gap gets the cap. The api lists the
+// newest release first.
 const releases = await get("/releases");
-const stopsRelease = releases
-  .filter((r) => r.status === "done" && r.finishedAt !== null && r.prs.some((pr) => pr.number === STOPS_PR))
-  .at(-1);
+const bringsStopsPr = (r) => r.prs.some((pr) => pr.number === STOPS_PR) || time(r.startedAt) > STOPS_PR_MERGED_AT;
+const stopsRelease = releases.filter((r) => r.status === "done" && r.finishedAt !== null && bringsStopsPr(r)).at(-1);
 const stopsFrom = stopsRelease ? time(stopsRelease.finishedAt) : Infinity;
 
 // The active time of a run in ms, from its activities: the sum of the gaps between activities in time order, without
@@ -216,7 +221,9 @@ if (stopsRelease) {
     `\nA gap that starts before ${stopsRelease.finishedAt}, the end of the release of PR #${STOPS_PR}, counts as 30 min at most.\n`,
   );
 } else {
-  process.stdout.write(`\nNo done release brings PR #${STOPS_PR}: each gap counts as 30 min at most.\n`);
+  process.stdout.write(
+    `\nNo done release lists PR #${STOPS_PR} or started after its merge at ${new Date(STOPS_PR_MERGED_AT).toISOString()}: each gap counts as 30 min at most.\n`,
+  );
 }
 if (atLimit.length > 0) {
   process.stdout.write(`\n${atLimit.length} run(s) at the limit of ${ACTIVITY_LIMIT} activities: their counts are low. ${atLimit.join(", ")}\n`);
