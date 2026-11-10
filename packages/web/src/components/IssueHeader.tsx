@@ -50,7 +50,7 @@ export function IssueHeader({
             {data === undefined && error && <FailedMark />}
           </h1>
           <IssueIconLink issue={issue} />
-          <CopyButton text={issue} label="Copy issue ID" quiet />
+          <CopyButton text={issue} label="Copy issue ID" />
           {prUrl && <PrIconLink url={prUrl} />}
           {prUrl && prMerged && <PrMergedBadge />}
         </div>
@@ -61,7 +61,7 @@ export function IssueHeader({
             {data && <> {data.title}</>}
             {data === undefined && error && <FailedMark />}
           </h1>
-          <CopyButton text={issue} label="Copy issue ID" quiet />
+          <CopyButton text={issue} label="Copy issue ID" />
         </div>
       )}
       {underTitle}

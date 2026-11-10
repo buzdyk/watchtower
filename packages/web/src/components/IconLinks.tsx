@@ -1,4 +1,4 @@
-import { CircleDot, CirclePlay, GitPullRequest, MessageSquare, TowerControl } from "lucide-react";
+import { CirclePlay, GitPullRequest, MessageSquare, ScrollText, TowerControl } from "lucide-react";
 import { Link } from "react-router";
 import { prText } from "./PrLink.tsx";
 
@@ -10,7 +10,7 @@ export function IssueIconLink({ issue, size = 16 }: { issue: string; size?: Icon
   const label = `Issue ${issue}`;
   return (
     <Link className="icon-link" to={`/issues/${encodeURIComponent(issue)}`} aria-label={label} title={label}>
-      <CircleDot className="icon" size={size} aria-hidden="true" focusable="false" />
+      <ScrollText className="icon" size={size} aria-hidden="true" focusable="false" />
     </Link>
   );
 }

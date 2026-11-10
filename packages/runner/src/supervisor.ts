@@ -372,9 +372,12 @@ export function createSupervisor({
     };
     let error: string | null = null;
     let sdkSessionId = resumeId;
+    // True from the call of query(). A turn with no query gets no stop activity.
+    let queried = false;
     try {
       abortController.signal.throwIfAborted();
       const messages = query({ prompt, options });
+      queried = true;
       await onStart?.();
       for await (const message of messages) {
         if (message.type === "system" && message.subtype === "init" && message.session_id !== sdkSessionId) {
@@ -394,6 +397,8 @@ export function createSupervisor({
       }
     } catch (err) {
       error = abortController.signal.aborted ? SUPERVISOR_STOPPED : mask(err instanceof Error ? err.message : String(err));
+      // A turn that ends with no Stop or StopFailure hook (an abort, or an error) gets its stop from the runner.
+      if (queried) activity.stop();
     } finally {
       beats.abort();
       controllers.delete(abortController);

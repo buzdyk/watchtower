@@ -2952,6 +2952,15 @@ describe("restarts", () => {
     expect(fake.runs.addActivity.mock.calls.map(([runId, a]) => [runId, a.kind, a.agent ?? null])).toEqual([["run1", "stop", null]]);
   });
 
+  it("records no stop activity when stop comes before the turn starts", async () => {
+    const { fake, runner } = setup(async function* () {
+      yield init("sdk-1");
+    });
+    await runner.stop();
+    await runner.startRun(claimed, start);
+    expect(fake.runs.addActivity).not.toHaveBeenCalled();
+  });
+
   it("leaves the run waiting and does not interrupt it when stop comes after ask_question", async () => {
     const { fake, runner } = setup(async function* ({ options, call }) {
       yield init("sdk-1");

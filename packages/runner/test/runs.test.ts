@@ -3706,6 +3706,21 @@ describe("handoff runs", () => {
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "failed", error: "A handoff run has no branch.", runner: RUNNER_ID }]);
   });
 
+  it("record no stop activity when a stop comes during the ack of a resume that starts no agent", async () => {
+    const { fake, runner, calls } = resumeHandoff({ branch: null });
+    let stopping: Promise<void> | undefined;
+    fake.wakeups.ack.mockImplementation(async (id: string) => {
+      stopping ??= runner.stop();
+      return wakeup({ id });
+    });
+    await runner.poll();
+    await runner.idle();
+    await stopping;
+    expect(stopping).toBeDefined();
+    expect(calls).toHaveLength(0);
+    expect(fake.runs.addActivity).not.toHaveBeenCalled();
+  });
+
   it("resume a handoff run on the PR of the watch, checked again", async () => {
     const { fake, runner, calls, github } = resumeHandoff({});
     await runner.poll();

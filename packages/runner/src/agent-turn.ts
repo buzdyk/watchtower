@@ -313,6 +313,8 @@ export function createAgentTurn({
     // True from the call of query(), or of onStart after a failed PR check: the wakeups of the turn are delivered.
     // A stop before it is a stop before the turn started.
     let started = false;
+    // True from the call of query(). A turn with no query gets no stop activity.
+    let queried = false;
     try {
       const update = inCheckout ? checkout.running() : undefined;
       if (update) await update;
@@ -440,6 +442,7 @@ export function createAgentTurn({
       if (abortController.signal.aborted) throw new Error(STOPPED);
       started = true;
       const messages = query({ prompt, options });
+      queried = true;
       await onStart?.();
       // The label of each subagent that an agent started in this query, by the ID of its Agent call. A
       // subagent can start a subagent, so the runner keeps the Agent calls of each thread.
@@ -493,10 +496,11 @@ export function createAgentTurn({
       userStop?.removeEventListener("abort", stopTurn);
       checkout.leave(r.id);
     }
-    // The SDK fires no Stop hook for a turn that a PostToolUse hook ends with continue: false (stopAfterQuestion,
-    // stopAfterHandBack), for an aborted query, or for a query that throws, so the runner posts the stop of a turn
-    // whose query started. stop() posts nothing when the last activity of the agent is a stop.
-    if (started && !notStarted) activity.stop();
+    // The SDK fires no Stop or StopFailure hook for a turn that a PostToolUse hook ends with continue: false
+    // (stopAfterQuestion, stopAfterHandBack), for an aborted query, or for a query that throws, so the runner posts
+    // the stop of a turn whose query started. stop() posts nothing when the last activity of the run is a stop of
+    // the agent.
+    if (queried) activity.stop();
     // The last activity of the turn is in the store before the run gets its status, or the wait ends after
     // ACTIVITY_FLUSH_MS.
     let flushTimer: ReturnType<typeof setTimeout> | undefined;

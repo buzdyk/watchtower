@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ask, extraction, inProgressWatch, question, run, sighting, watch } from "../test/fixtures.ts";
 import { watchAdditions, watchChanges } from "../test/a11y.ts";
 import { fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
-import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
+import { mockClipboard } from "../test/clipboard.ts";
 import { formatDate, formatRelative } from "../time.ts";
 
 afterEach(() => {
@@ -230,7 +230,6 @@ describe("the primary checkout", () => {
     const button = within(p).getByRole("button", { name: "Copy SHA" });
     expect(await status()).not.toContainElement(button);
     expect(p).toHaveClass("copy-row");
-    expectQuietButtonsInRows();
     await act(async () => button.click());
     expect(writeText).toHaveBeenCalledWith("abc1234def5678");
   });

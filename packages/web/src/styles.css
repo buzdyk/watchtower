@@ -884,16 +884,12 @@ a {
   border-bottom: 1px solid var(--gray-6);
 }
 
-.selectable:hover {
-  background: var(--gray-4);
-}
-
-.selectable:is(:focus-within, :has(.select-box:checked)) {
+.selectable:is(:has(:focus-visible), :has(.select-box:checked)) {
   background: var(--gray-5);
 }
 
 .selectable > .row,
-.selectable > .row:is(:hover, :focus-within) {
+.selectable > .row:is(:hover, :focus-visible, :has(:focus-visible)) {
   padding-left: 0;
   background: none;
   border-bottom: 0;
@@ -960,20 +956,16 @@ a {
   border-radius: var(--radius);
 }
 
-/* An item of a list: dense, with a rule under it. The hover and the focus show the row with a background. A row
-   with the focus keeps the focus ring. */
+/* An item of a list: dense, with a rule under it. The pointer does not change the row, and neither does a click in it.
+   The keyboard focus (:focus-visible) shows the row with a background, and the row keeps the focus ring. */
 .row {
   padding: var(--space-2) var(--space-3);
   overflow-wrap: anywhere;
   border-bottom: 1px solid var(--gray-6);
 }
 
-.row:hover {
-  background: var(--gray-4);
-}
-
-.row:focus-within,
-li:focus > .row {
+.row:is(:focus-visible, :has(:focus-visible)),
+li:focus-visible > .row {
   background: var(--gray-5);
 }
 
@@ -1350,10 +1342,12 @@ li:focus > .row {
   border-radius: 8px;
 }
 
+/* Actions start at the left edge, under the content they act on: on a wide screen, buttons at the far right are
+   away from the content. */
 .actions {
   display: flex;
   gap: var(--space-2);
-  justify-content: flex-end;
+  justify-content: flex-start;
   margin-top: var(--space-4);
 }
 
@@ -1538,13 +1532,14 @@ button.box-toggle:focus-visible {
   color: var(--gray-12);
 }
 
-/* The button and its status. The wrapper takes the margins, so at the end of a flex row it goes to the right. */
+/* The button and its status. The button sits next to the item before it, not at the end of the row. The negative
+   margin takes back the padding of the button, so the icon lines up with the text and the gap of the row. */
 .copy-wrap {
   position: relative;
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
-  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) auto;
+  margin: calc(-1 * var(--space-1));
 }
 
 button.copy-button {
@@ -1596,28 +1591,6 @@ button.copy-button:focus-visible {
 .checkout-state .copy-status {
   right: auto;
   left: 0;
-}
-
-/* A quiet button shows only on hover and on focus of its row. Opacity keeps it a tab stop. A screen with no hover
-   shows it always. */
-button.copy-quiet {
-  opacity: 0;
-}
-
-:is(.card-meta, .copy-row, .title-line):is(:hover, :focus-within) button.copy-quiet {
-  opacity: 1;
-}
-
-/* After a click, a quiet button shows until the status goes. */
-button.copy-quiet.copy-copied,
-button.copy-quiet.copy-failed {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  button.copy-quiet {
-    opacity: 1;
-  }
 }
 
 /* The status after a click: Copied, or Could not copy. It shows below the button, over the content, so it does not
@@ -2113,10 +2086,6 @@ button.badge-blocked:hover {
   opacity: 0.6;
 }
 
-.sighting-hint {
-  font-variant-numeric: tabular-nums;
-}
-
 /* Five buttons with a percent each do not fit in one row on a phone: a row wraps, and a label stays whole. */
 .extraction-actions {
   flex-wrap: wrap;
@@ -2176,12 +2145,14 @@ button.badge-blocked:hover {
   margin-top: var(--space-1);
 }
 
-/* The message box and the actions share one row; the box takes the free width. */
+/* The message box and the actions share one row; the box takes the free width. The row is as wide as the description
+   above it at most. */
 .sighting-decide {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: flex-start;
+  max-width: 75ch;
   margin-top: var(--space-3);
 }
 
@@ -2197,6 +2168,14 @@ button.badge-blocked:hover {
   background: var(--gray-1);
   border: 1px solid var(--gray-6);
   border-radius: 8px;
+}
+
+/* The message is optional and rare: an empty box shows only its placeholder. It gets its border on hover and focus,
+   and keeps it when it holds text. */
+.sighting-decide > .sighting-message:placeholder-shown:not(:hover, :focus) {
+  resize: none;
+  background: transparent;
+  border-color: transparent;
 }
 
 .sighting-decide > .state-error {
