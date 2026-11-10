@@ -84,6 +84,12 @@ describe("list rows", () => {
     expect(valueOf(".select-box", "margin")).toMatch(/^calc\(var\(--space-2\) \+ /);
   });
 
+  it("puts one rule under a run and its replies, and none between them", () => {
+    expect(valueOf(".run-item", "border-bottom")).toBe("1px solid var(--gray-6)");
+    expect(valueOf(".run-item > .row", "border-bottom")).toBe("0");
+    expect(valueOf(".run-item > .replies", "margin-bottom")).toBe("var(--space-2)");
+  });
+
   it("puts the title of a watch row on its header line, at the size of body text", () => {
     expect(valueOf(".row-title", "font-size")).toBe("var(--text-md)");
     expect(valueOf(".row-title", "margin")).toBe("0");

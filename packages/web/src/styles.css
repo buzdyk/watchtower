@@ -2472,6 +2472,21 @@ button.secondary:disabled {
   border-left: 2px solid var(--gray-6);
 }
 
+/* A run and its reply round are one item of the runs list, with one rule under the two. The replies start at the
+   left edge of the text of the run. */
+.run-item {
+  border-bottom: 1px solid var(--gray-6);
+}
+
+.run-item > .row {
+  border-bottom: 0;
+}
+
+.run-item > .replies {
+  margin-inline: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
 .replies-title {
   margin: 0 0 var(--space-2);
 }

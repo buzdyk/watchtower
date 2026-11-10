@@ -56,6 +56,13 @@ describe("replies panel", () => {
     expect(panel.getByText("draft")).toBeInTheDocument();
   });
 
+  it("keeps the replies above the rule of their run, and no rule between the run and its replies", async ({ signal }) => {
+    const { region } = await show(signal, replyRound());
+    const item = region.closest("li")!;
+    expect(item).toHaveClass("run-item");
+    expect(within(item).getByRole("article", { name: "WT-12 answer" })).toHaveClass("row");
+  });
+
   it("puts the title of the panel right below the page title, and the headings of a reply below it, with no gap", async ({ signal }) => {
     const { panel } = await show(signal, replyRound({ replies: [reply({ body: "# Plan\n\nFixed in abc1234." })] }));
     expect(panel.getByRole("heading", { level: 2, name: /^Replies/ })).toBeInTheDocument();

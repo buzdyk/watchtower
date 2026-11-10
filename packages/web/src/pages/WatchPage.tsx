@@ -785,7 +785,7 @@ function RunList({ runs, rounds, onRound, onStopped }: RunListProps) {
         // The rounds are newest first.
         const round = rounds.find((x) => x.runId === r.id);
         return (
-          <li key={r.id}>
+          <li key={r.id} className="run-item">
             <RunCard
               run={r}
               onStopped={onStopped}
