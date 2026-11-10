@@ -10,8 +10,8 @@ import { useOpenQuestions } from "../openQuestions.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { useUnfiledExtractions } from "../unfiledExtractions.tsx";
 
-// A basic start page: the scene of the live work, one line for each inbox page and the events, the state of the primary checkout of the runner, the
-// free space of its disks, and a warning when the runner stopped claiming runs.
+// A basic start page: the scene of the live work, one line for each inbox page and the events, the state of the
+// primary checkout of the runner, the free space of its disks, and a warning when the runner stopped claiming runs.
 export function DashboardPage() {
   const sightings = useOpenSightings();
   const questions = useOpenQuestions();

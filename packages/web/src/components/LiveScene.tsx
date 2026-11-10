@@ -159,9 +159,8 @@ export function LiveScene() {
   );
 }
 
-// The state of a list that the scene shows, when it did not load. Without data, the scene shows none of its figures:
-// the marks read sightings.data, and the seals and the names of the parties read asks.data. "No live work." needs
-// sightings.data.
+// A status line for a list that the scene reads, when its load or refresh fails. Without the open sightings, the horizon
+// has no marks and "No live work." does not show. Without the open asks, the door has no seals and no party name counts asks.
 function LoadStatus({ live, what, unknown }: { live: Pick<Live<unknown>, "data" | "error">; what: string; unknown?: string }) {
   if (!live.error) return null;
   return (

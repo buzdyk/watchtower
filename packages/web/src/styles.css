@@ -602,7 +602,7 @@ a {
   outline: none;
 }
 
-/* A fill that takes the clicks, and no stroke until the figure has the focus. */
+/* A fill that takes the clicks. The ring shows on hover and on focus. */
 .scene-ring {
   fill: transparent;
   stroke: none;
