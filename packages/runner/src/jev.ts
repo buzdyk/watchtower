@@ -1,6 +1,7 @@
 import { ExtractionAction, extractionDialog, type DialogMessage, type PendingExtractionHint } from "@watchtower/contract";
 import { z } from "zod";
 import extraction from "./jev-extraction.json" with { type: "json" };
+import handoff from "./jev-handoff.json" with { type: "json" };
 import injection from "./jev-injection.json" with { type: "json" };
 import routing from "./jev-routing.json" with { type: "json" };
 import { masked } from "./run-env.ts";
@@ -27,10 +28,19 @@ export type InjectionInput = { url: string; text: string };
 // p: the probability that the page holds instructions for an agent.
 export type InjectionAnswer = { model: string; p: number };
 
+// A file that the branch of a PR changes, with its count of added and removed lines. The counts are null for a
+// binary file.
+export type BranchFile = { path: string; added: number | null; removed: number | null };
+// The state of the handoff call (ADR 0031): the issue of the PR and the files of its branch. No diff, no file content.
+export type HandoffInput = { title: string; description: string; files: BranchFile[] };
+// pOutput: the probability that output proof is enough. pLight: the probability that light review is enough.
+export type HandoffAnswer = { model: string; pOutput: number; pLight: number };
+
 export type JevPort = {
   routing(input: RoutingInput, signal?: AbortSignal): Promise<RoutingAnswer>;
   extraction(input: ExtractionInput, signal?: AbortSignal): Promise<ExtractionAnswer>;
   injection(input: InjectionInput, signal?: AbortSignal): Promise<InjectionAnswer>;
+  handoff(input: HandoffInput, signal?: AbortSignal): Promise<HandoffAnswer>;
 };
 
 // Why a Jev call failed:
@@ -93,6 +103,25 @@ export const branchFilesText = (files: string[]) =>
         ...(files.length > BRANCH_FILES ? [`… ${files.length - BRANCH_FILES} more …`] : []),
       ].join("\n");
 
+// The files of a handoff, at most BRANCH_FILES of them, after a line with the totals over all the files, also the
+// files after the cut. A binary file has no line counts: the totals line gives the count of binary files, so Jev
+// does not read the line counts as the counts of all the files.
+export const handoffFilesText = (files: BranchFile[]) => {
+  if (files.length === 0) return "No branch files.";
+  const binary = (f: BranchFile) => f.added === null || f.removed === null;
+  const text = files.filter((f) => !binary(f));
+  const sum = (key: "added" | "removed") => text.reduce((n, f) => n + (f[key] ?? 0), 0);
+  const binaries = files.length - text.length;
+  const line = (f: BranchFile) => (binary(f) ? `binary ${f.path}` : `+${f.added} -${f.removed} ${f.path}`);
+  return [
+    `Branch files: ${files.length}${binaries > 0 ? ` (${binaries} binary, not in the line counts)` : ""}, +${sum("added")} -${sum("removed")} lines`,
+    ...files.slice(0, BRANCH_FILES).map(line),
+    ...(files.length > BRANCH_FILES ? [`… ${files.length - BRANCH_FILES} more …`] : []),
+  ].join("\n");
+};
+
+export const handoffState = (input: HandoffInput) => [handoff.context, routingState(input), handoffFilesText(input.files)];
+
 // The parts of the injection state, after the context.
 export const injectionText = ({ url, text }: InjectionInput) => `URL: ${url}\n\nPage text:\n${text}`;
 
@@ -144,7 +173,7 @@ export function jevState(parts: string[], env: NodeJS.ProcessEnv): { state: stri
 export type JevOptions = { env: NodeJS.ProcessEnv; log?: (message: string) => void; fetch?: typeof fetch; timeoutMs?: number };
 
 export function createJev(token: string, { env, log = console.error, fetch: doFetch = fetch, timeoutMs = 10_000 }: JevOptions): JevPort {
-  // One request path for each Jev call. kind: "routing", "extraction", "injection", "eval".
+  // One request path for each Jev call. kind: "routing", "extraction", "injection", "handoff", "eval".
   // A new call names its text in ADR 0015.
   // earlier: the redactions that the caller made before, for the log.
   const request = async (kind: string, parts: string[], questions: unknown, signal?: AbortSignal, earlier = 0): Promise<unknown> => {
@@ -197,6 +226,14 @@ export function createJev(token: string, { env, log = console.error, fetch: doFe
       const p = answers[injection.key]?.probabilities.agent;
       if (p === undefined) throw new JevError(`Jev: no probability for agent in the answer to ${injection.key}`, "rejected");
       return { model, p };
+    },
+    async handoff(input, signal) {
+      const { model, answers } = await answer("handoff", handoffState(input), handoff.questions, signal);
+      const pOutput = answers.proof?.probabilities.output;
+      const pLight = answers.review?.probabilities.light;
+      if (pOutput === undefined) throw new JevError("Jev: no probability for output in the answer to proof", "rejected");
+      if (pLight === undefined) throw new JevError("Jev: no probability for light in the answer to review", "rejected");
+      return { model, pOutput, pLight };
     },
   };
 }

@@ -16,6 +16,7 @@ import { contractReader } from "./contract-check.ts";
 import { brief, isStopped, message, unparsed } from "./errors.ts";
 import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.ts";
 import type { GitHubPort, OpenPr } from "./github.ts";
+import type { createHandoffShape } from "./handoff-shape.ts";
 import type { LinearPort } from "./linear.ts";
 import type { createOrder } from "./order.ts";
 import {
@@ -74,6 +75,7 @@ export function createClaim({
   ensureWorktree,
   watchPr,
   mergeBaseError,
+  handoffShape,
   noteAtInit,
   beat,
   startRun,
@@ -100,6 +102,8 @@ export function createClaim({
   ensureWorktree: (input: { key: string; branch: string; base?: string }) => Promise<string>;
   watchPr: (watchId: string, cwd: string, branch: string) => Promise<OpenPr>;
   mergeBaseError: (open: { url: string; base: string }) => string | null;
+  // Picks the shape of a handoff run (ADR 0031).
+  handoffShape: ReturnType<typeof createHandoffShape>;
   noteAtInit: (runId: string, text: string) => () => Promise<void>;
   // Starts the beats of the run, and returns their stop.
   beat: (runId: string) => () => void;
@@ -173,13 +177,25 @@ export function createClaim({
       const issue = await step(linear.getIssue(r.issue));
       // Linear derives the branch name from the title, so a new title after the dev run gives another name. The
       // branch of the newest run of the watch that has one wins: the dev run made it, and its PR is on it.
-      const branch = (await step(client.watches.get(r.watchId))).runs.findLast((run) => run.branch)?.branch ?? issue.branch;
+      const watch = await step(client.watches.get(r.watchId));
+      const branch = watch.runs.findLast((run) => run.branch)?.branch ?? issue.branch;
       if (r.kind === "handoff") {
         // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
         // The runner fetches origin for it: step 0 of /handoff-pr compares origin/main with origin/<base>.
         const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
-        const { url: prUrl } = await step(watchPr(r.watchId, cwd, branch));
+        const { url: prUrl, base } = await step(watchPr(r.watchId, cwd, branch));
         await step(fetchOrigin(cwd));
+        // The runner picks the shape once (ADR 0031). A run that has its shape keeps it, and Jev gets no second call.
+        if (!r.handoffShape) {
+          const input = { fullHandoff: watch.fullHandoff, worktree: cwd, base: `origin/${base}`, title: issue.title, description: issue.description };
+          const shape = await step(handoffShape(r.id, input, signal));
+          // The error names the failed write (ADR 0031). A stop stays as it is, so that the catch below sees it.
+          await step(client.runs.update(r.id, { handoffShape: shape })).catch((err: unknown) => {
+            if (signal.aborted || isStopped(err)) throw err;
+            throw new Error(`the write of the handoff shape failed: ${message(err)}`);
+          });
+          log(`run ${r.id}: the handoff shape is ${shape.proof} (${shape.proofReason}) and ${shape.review} (${shape.reviewReason})`);
+        }
         const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);
         await startRun(r, { kind: "handoff", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
         return;
