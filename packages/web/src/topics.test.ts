@@ -30,6 +30,11 @@ describe("READS", () => {
     expect(READS.done).not.toContain("run_stacks");
   });
 
+  // GET /stacks reads the snapshot and joins each stack to its run and the watch of the run (ADR 0031).
+  it("gives the snapshot, the runs and the watches for the stacks", () => {
+    expect(READS.stacks).toEqual(expect.arrayContaining(["stacks_report", "runs", "watches"]));
+  });
+
   // GET /done reads the tag of a release and the message count of a watch. The publish of a release writes only
   // releases, after the watch is done.
   it("gives releases and messages for the done list", () => {

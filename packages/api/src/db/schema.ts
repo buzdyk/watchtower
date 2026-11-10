@@ -46,6 +46,7 @@ import type {
   RunDocumentAction,
   RunKind,
   RunStackService,
+  StackReport,
   RunStatus,
   SearchInjection,
   SearchSource,
@@ -718,6 +719,16 @@ export const diskReport = pgTable("disk_report", {
   minFree: bigint("min_free", { mode: "number" }).notNull(),
   disks: jsonb("disks").$type<DiskSpace[]>().notNull(),
   held: boolean("held").notNull(),
+  reportedAt: timestamptz("reported_at").notNull(),
+});
+
+// One row: the last snapshot of the worktree stacks of the host (ADR 0031), as the checkout report. A new snapshot
+// replaces the row. stacks is null when docker compose ls failed, and error says why. The run ids are checked on
+// the write: an id that is not a run is stored as null.
+export const stacksReport = pgTable("stacks_report", {
+  id: integer("id").primaryKey(),
+  stacks: jsonb("stacks").$type<StackReport[]>(),
+  error: text("error"),
   reportedAt: timestamptz("reported_at").notNull(),
 });
 

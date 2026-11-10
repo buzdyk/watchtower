@@ -120,6 +120,16 @@ describe("GET /events", () => {
     expect(topics).toEqual(["searches", "issue_sync"]);
   });
 
+  it("sends the change of the stacks snapshot from PUT /stacks", async () => {
+    const { app, db, client } = await setup();
+    const stream = await connect(app);
+    expect(await stream.next()).toEqual([ready]);
+    await client.stacks.put({ stacks: null, error: "docker compose ls failed" });
+    await client.stacks.put({ stacks: [], error: null });
+    await mark(db);
+    expect(await stream.next(3)).toEqual([change("stacks_report"), change("stacks_report"), change("issue_sync")]);
+  });
+
   it("sends one change for each table of a transaction", async () => {
     const { app, db } = await setup();
     const stream = await connect(app);
