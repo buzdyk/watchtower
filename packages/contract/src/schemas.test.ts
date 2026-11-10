@@ -724,13 +724,49 @@ describe("handoff shapes", () => {
     pLight: 0.95,
   };
 
-  it("takes each value of each axis and each reason, and a shape with no Jev answer", () => {
-    for (const proof of ["shots", "output"]) expect(HandoffShape.safeParse({ ...shape, proof }).success).toBe(true);
-    for (const review of ["light", "full"]) expect(HandoffShape.safeParse({ ...shape, review }).success).toBe(true);
-    for (const reason of ["jev", "jev-unsure", "no-jev", "hold-path", "user"]) {
-      expect(HandoffShape.safeParse({ ...shape, proofReason: reason, reviewReason: reason }).success).toBe(true);
+  const noJev = { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null };
+  const jev = { model: "jev-latest@1.14.0", pOutput: 0.5, pLight: 0.5 };
+
+  it("takes each shape that the rules of the pick can give", () => {
+    expect(HandoffShape.safeParse(shape).success).toBe(true);
+    expect(HandoffShape.safeParse(noJev).success).toBe(true);
+    expect(HandoffShape.safeParse({ ...noJev, proofReason: "user", reviewReason: "user" }).success).toBe(true);
+    for (const [proof, proofReason] of [["output", "jev"], ["shots", "jev-unsure"]]) {
+      for (const [review, reviewReason] of [["light", "jev"], ["full", "jev-unsure"], ["full", "hold-path"]]) {
+        expect(HandoffShape.safeParse({ ...jev, proof, proofReason, review, reviewReason }).success).toBe(true);
+      }
     }
-    expect(HandoffShape.safeParse({ ...shape, model: null, pOutput: null, pLight: null }).success).toBe(true);
+  });
+
+  it("refuses a shape that the rules of the pick cannot give", () => {
+    for (const bad of [
+      // user and no-jev give the safe value, with no Jev answer, on both axes.
+      { ...noJev, proof: "output" },
+      { ...noJev, review: "light" },
+      { ...noJev, proof: "output", proofReason: "user", reviewReason: "user" },
+      { ...noJev, model: "jev-latest@1.14.0" },
+      { ...noJev, pOutput: 0.9 },
+      { ...noJev, pLight: 0.9 },
+      { ...noJev, proofReason: "user" },
+      { ...shape, proofReason: "user" },
+      { ...shape, proof: "shots", proofReason: "user" },
+      { ...noJev, reviewReason: "jev-unsure", ...jev },
+      // A Jev answer has the model and both probabilities.
+      { ...shape, model: null },
+      { ...shape, pOutput: null },
+      { ...shape, pLight: null },
+      { ...shape, model: "" },
+      // jev gives the cheap value, jev-unsure the safe value.
+      { ...shape, proof: "shots" },
+      { ...shape, proof: "output", proofReason: "jev-unsure" },
+      { ...shape, review: "full", reviewReason: "jev" },
+      { ...shape, review: "light", reviewReason: "jev-unsure" },
+      // hold-path is only on the review, and gives full.
+      { ...shape, proof: "shots", proofReason: "hold-path" },
+      { ...shape, review: "light" },
+    ]) {
+      expect(HandoffShape.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
   });
 
   it("refuses another value, a probability out of 0 to 1, and a missing key", () => {

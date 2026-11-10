@@ -6,7 +6,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useState } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, STOPPED_BY_USER, type Run } from "@watchtower/contract";
+import {
+  ApiRequestError,
+  STOPPED_BY_USER,
+  ShapeReason as ShapeReasonSchema,
+  type HandoffShape,
+  type Run,
+  type ShapeReason,
+} from "@watchtower/contract";
 import { ClientProvider } from "../client.tsx";
 import { Time } from "../components/Time.tsx";
 import { IssueTitlesProvider } from "../issueTitles.tsx";
@@ -32,6 +39,96 @@ function card(r: Run) {
   );
   return screen.getByRole("article");
 }
+
+describe("handoff shape", () => {
+  const shape = (overrides: Partial<HandoffShape> = {}): HandoffShape => ({
+    proof: "shots",
+    proofReason: "no-jev",
+    review: "full",
+    reviewReason: "no-jev",
+    model: null,
+    pOutput: null,
+    pLight: null,
+    ...overrides,
+  });
+  const handoff = (handoffShape: HandoffShape | null) => card(run({ kind: "handoff", issue: "WT-1", handoffShape }));
+
+  const jev = { model: "jev-latest@1.14.0", pOutput: 0.91, pLight: 0.42 };
+  const cases: { reason: ShapeReason; shape: HandoffShape; text: string[] }[] = [
+    {
+      reason: "jev",
+      shape: shape({ ...jev, proof: "output", proofReason: "jev", reviewReason: "jev-unsure" }),
+      text: ["Proof output, Jev was sure, 91% that output proof is enough"],
+    },
+    {
+      reason: "jev-unsure",
+      shape: shape({ ...jev, proof: "output", proofReason: "jev", reviewReason: "jev-unsure" }),
+      text: ["Review full, Jev was not sure, 42% that light review is enough"],
+    },
+    {
+      reason: "no-jev",
+      shape: shape(),
+      text: ["Proof shots, no Jev answer", "Review full, no Jev answer"],
+    },
+    {
+      reason: "hold-path",
+      shape: shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.5, pLight: 0.95, reviewReason: "hold-path" }),
+      text: ["Review full, merge hold path, 95% that light review is enough"],
+    },
+    {
+      reason: "user",
+      shape: shape({ proofReason: "user", reviewReason: "user" }),
+      text: ["Proof shots, Full handoff on the watch", "Review full, Full handoff on the watch"],
+    },
+  ];
+
+  it("has a case for each reason", () => {
+    expect(cases.map((c) => c.reason)).toEqual(ShapeReasonSchema.options);
+  });
+
+  it.for(cases)("shows the reason $reason", ({ shape: s, text }) => {
+    const row = handoff(s);
+    for (const t of text) expect(row).toHaveTextContent(t);
+  });
+
+  it("shows no probability when Jev did not answer, and names the Jev model when it did", () => {
+    const none = handoff(shape());
+    expect(none).not.toHaveTextContent("%");
+    expect(none).not.toHaveTextContent("Jev model");
+    cleanup();
+    expect(within(handoff(cases[0]!.shape)).getByText("Jev model jev-latest@1.14.0")).toBeVisible();
+  });
+
+  it("rounds a probability down, so a value under the threshold of 0.8 never shows 80%", () => {
+    const close = handoff(
+      shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.7999996, reviewReason: "jev-unsure", pLight: 0.79 }),
+    );
+    expect(close).toHaveTextContent("Proof shots, Jev was not sure, 79% that output proof is enough");
+    cleanup();
+    const unsure = handoff(
+      shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.795, reviewReason: "jev-unsure", pLight: 0.799 }),
+    );
+    expect(unsure).toHaveTextContent("Proof shots, Jev was not sure, 79% that output proof is enough");
+    expect(unsure).toHaveTextContent("Review full, Jev was not sure, 79% that light review is enough");
+    cleanup();
+    const sure = handoff(
+      shape({ ...jev, proof: "output", proofReason: "jev", pOutput: 0.8, reviewReason: "jev-unsure", pLight: 0.57 }),
+    );
+    expect(sure).toHaveTextContent("Proof output, Jev was sure, 80% that output proof is enough");
+    expect(sure).toHaveTextContent("Review full, Jev was not sure, 57% that light review is enough");
+  });
+
+  it("shows the percent of a jev-unsure axis at the threshold or more, and does not limit it to 79%", () => {
+    const row = handoff(shape({ ...jev, proofReason: "jev-unsure", pOutput: 0.85, reviewReason: "jev-unsure" }));
+    expect(row).toHaveTextContent("Proof shots, Jev was not sure, 85% that output proof is enough");
+  });
+
+  it("shows no shape for a run with handoffShape null", () => {
+    const row = handoff(null);
+    expect(row).not.toHaveTextContent("Proof");
+    expect(row).not.toHaveTextContent("Review");
+  });
+});
 
 describe("run card", () => {
   it("shows a queued run with its time and only the issue link: the card is on the watch page", () => {

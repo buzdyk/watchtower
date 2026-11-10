@@ -433,7 +433,7 @@ async function setPr(store: Store, id: string, prUrl: string, openedAt?: string)
 }
 
 // Sets or clears the fullHandoff flag of the watch (ADR 0031). A done watch takes it too: the flag starts no run.
-// The same value again writes nothing.
+// The same value again writes nothing, so it sends no change event.
 async function setFullHandoff(store: Store, id: string, fullHandoff: boolean): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (watch.fullHandoff === fullHandoff) return watch;

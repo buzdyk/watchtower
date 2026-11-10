@@ -4166,6 +4166,125 @@ describe("merge main", () => {
   });
 });
 
+describe("full handoff", () => {
+  const box = (v: View) => actions(v).getByRole("checkbox", { name: "Full handoff" });
+  const ended = run({ kind: "implementation", status: "done" });
+
+  it("sets the flag of the watch through the route, and shows the value that the API gives back", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      getWatch: async () => withRuns(ended),
+      setFullHandoff: async (_id, { fullHandoff }) => watch({ fullHandoff }),
+    });
+    const v = view(client, "/watches/w1");
+    await openActions(user, v);
+    await waitFor(() => expect(box(v)).not.toBeChecked());
+    expect(box(v)).toHaveAccessibleDescription(
+      "Each next handoff run gets screenshots and the full review, with no Jev call.",
+    );
+    await user.click(box(v));
+    expect(client.watches.setFullHandoff).toHaveBeenCalledWith("w1", { fullHandoff: true });
+    await waitFor(() => expect(box(v)).toBeChecked());
+    await user.click(box(v));
+    expect(client.watches.setFullHandoff).toHaveBeenLastCalledWith("w1", { fullHandoff: false });
+    await waitFor(() => expect(box(v)).not.toBeChecked());
+  });
+
+  it("keeps the old value and shows the error when the API refuses", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      getWatch: async () => withRuns(ended),
+      setFullHandoff: async () => {
+        throw new ApiRequestError(404, { error: "watch not found" });
+      },
+    });
+    const v = view(client, "/watches/w1");
+    await openActions(user, v);
+    await waitFor(() => expect(box(v)).toBeEnabled());
+    await user.click(box(v));
+    expect(await actions(v).findByRole("alert")).toHaveTextContent(/^Could not set Full handoff: watch not found$/);
+    expect(box(v)).not.toBeChecked();
+  });
+
+  it("shows the value that the API gives back, not the value of the click", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      getWatch: async () => withRuns(ended),
+      setFullHandoff: async () => watch({ fullHandoff: false }),
+    });
+    const v = view(client, "/watches/w1");
+    await openActions(user, v);
+    await waitFor(() => expect(box(v)).toBeEnabled());
+    await user.click(box(v));
+    expect(client.watches.setFullHandoff).toHaveBeenCalledWith("w1", { fullHandoff: true });
+    await waitFor(() => expect(box(v)).toBeEnabled());
+    expect(box(v)).not.toBeChecked();
+  });
+
+  it("disables the run buttons while the write of the box is in flight", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      getWatch: async () => withRuns(ended),
+      setFullHandoff: () => new Promise<never>(() => {}),
+    });
+    const v = view(client, "/watches/w1");
+    await openActions(user, v);
+    await waitFor(() => expect(box(v)).toBeEnabled());
+    await user.click(box(v));
+    expect(box(v)).toBeDisabled();
+    for (const name of [/^Hand off/, /^Merge main/, /^Answer review/])
+      expect(actions(v).getByRole("button", { name })).toBeDisabled();
+  });
+
+  it("disables the box while the start of a run is in flight", async ({ signal }) => {
+    const user = setupUser(signal);
+    const client = fakeClient({
+      getWatch: async () => withRuns(ended),
+      createRun: () => new Promise<never>(() => {}),
+    });
+    const v = view(client, "/watches/w1");
+    await openActions(user, v);
+    await waitFor(() => expect(box(v)).toBeEnabled());
+    await user.click(actions(v).getByRole("button", { name: /^Hand off/ }));
+    expect(box(v)).toBeDisabled();
+  });
+
+  it("disables Run again while the write of the box is in flight", async ({ signal }) => {
+    const user = setupUser(signal);
+    const failed = run({ kind: "handoff", prompt: "Hand it off", status: "failed" });
+    const client = fakeClient({
+      getWatch: async () => ({ ...withRuns(failed), messageWaits: true, answerWaits: false, latestRunUnstarted: true }),
+      setFullHandoff: () => new Promise<never>(() => {}),
+    });
+    const v = view(client, "/watches/w1");
+    await openActions(user, v);
+    const again = await actions(v).findByRole("button", { name: "Run again" });
+    await waitFor(() => expect(box(v)).toBeEnabled());
+    await user.click(box(v));
+    expect(again).toBeDisabled();
+  });
+});
+
+describe("handoff shape", () => {
+  it("shows the shape on the handoff run in the Runs tab", async ({ signal }) => {
+    const user = setupUser(signal);
+    const handoffShape = {
+      proof: "shots" as const,
+      proofReason: "user" as const,
+      review: "full" as const,
+      reviewReason: "user" as const,
+      model: null,
+      pOutput: null,
+      pLight: null,
+    };
+    const v = view(fakeClient({ getWatch: async () => withRuns(run({ kind: "handoff", status: "done", handoffShape })) }), "/watches/w1");
+    await openRuns(user, v);
+    const row = await v.findByRole("article", { name: "WT-12 handoff" });
+    expect(row).toHaveTextContent("Proof shots, Full handoff on the watch");
+    expect(row).toHaveTextContent("Review full, Full handoff on the watch");
+  });
+});
+
 describe("answer review", () => {
   const answer = (v: View) => actions(v).getByRole("button", { name: /^Answer review/ });
   const handOff = (v: View) => actions(v).getByRole("button", { name: /^Hand off/ });
