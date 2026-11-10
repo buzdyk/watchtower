@@ -74,7 +74,7 @@ export function RepliesPanel({ round, running, onChange }: Props) {
           <span className={`badge badge-${round.status}`}>{round.status}</span>
           <code title={round.headSha}>{round.headSha.slice(0, 7)}</code>
         </h2>
-        <CopyButton text={round.headSha} label="Copy SHA" quiet />
+        <CopyButton text={round.headSha} label="Copy SHA" quiet size={14} />
       </div>
       <div role="status">
         <span className="visually-hidden">The round is {round.status}.</span>

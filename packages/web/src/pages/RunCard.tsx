@@ -67,16 +67,16 @@ function RunIds({ run }: { run: Run }) {
   return (
     <p className="card-meta">
       <span>
-        Run <CopyValue value={run.id} short={run.id.slice(0, 8)} label="Copy run ID" />
+        Run <CopyValue value={run.id} short={run.id.slice(0, 8)} label="Copy run ID" size={14} />
       </span>
       {run.branch && (
         <span>
-          Branch <CopyValue value={run.branch} label="Copy branch" />
+          Branch <CopyValue value={run.branch} label="Copy branch" size={14} />
         </span>
       )}
       {run.baseSha && (
         <span>
-          Base <CopySha sha={run.baseSha} label="Copy base SHA" />
+          Base <CopySha sha={run.baseSha} label="Copy base SHA" size={14} />
         </span>
       )}
     </p>

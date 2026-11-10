@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BoxToggle } from "./components/ChatBox.tsx";
 import { CopyButton } from "./components/CopyButton.tsx";
 import { IssueIconLink, PrIconLink } from "./components/IconLinks.tsx";
+import { MergeVerdict } from "./components/MergeVerdict.tsx";
 import { RUN_STATUS_ICONS, RunStatusIcon } from "./components/RunStatusIcon.tsx";
-import { RunHeartbeat } from "./pages/RunCard.tsx";
+import { RunHeartbeat, WaitsForCheck } from "./pages/RunCard.tsx";
 import { run } from "./test/fixtures.ts";
 
 const sources = (dir: string): string[] =>
@@ -32,6 +33,8 @@ const iconTags = (text: string) => {
 
 // The files whose icons go next to --text-xs: the run count and the heartbeat of a row header.
 const SMALL = ["components/RunStatusIcon.tsx", "pages/RunCard.tsx"];
+// The files whose icon takes its size from a prop: the caller sets 14 next to --text-xs.
+const BY_PROP = ["components/CopyButton.tsx"];
 
 describe("icon size and stroke", () => {
   const files = sources(import.meta.dirname).map((file) => ({
@@ -56,7 +59,7 @@ describe("icon size and stroke", () => {
 
   it("gives each icon 14 px next to --text-xs and 16 px in the other rows", () => {
     for (const { file, text } of withIcons) {
-      const size = SMALL.includes(file) ? 14 : 16;
+      const size = BY_PROP.includes(file) ? "size" : SMALL.includes(file) ? 14 : 16;
       for (const { tag, props } of iconTags(text)) expect(props, `${file}: <${tag}>`).toContain(`size={${size}}`);
     }
   });
@@ -99,6 +102,31 @@ describe("run status icon", () => {
   ] as const)("shows the %s status with the %s icon", (status, icon) => {
     const { container } = render(<RunStatusIcon status={status} />);
     expect(container.querySelector("svg")).toHaveClass(icon);
+  });
+});
+
+describe("copy button size", () => {
+  const sha = "1a2b3c4".padEnd(40, "0");
+
+  it("gives the copy icon 14 px in a .card-meta row, next to --text-xs", () => {
+    const watch = { prUrl: "https://github.com/o/r/pull/3", prMergedAt: null, doneAt: null };
+    const mergeVerdict = { decision: "merge" as const, reasons: [], headSha: sha, at: "2026-10-25T11:00:00Z" };
+    render(<MergeVerdict watch={{ ...watch, mergeVerdict }} running={false} />);
+    const button = screen.getByRole("button", { name: "Copy SHA" });
+    expect(button.closest(".card-meta")).not.toBeNull();
+    expect(button.querySelector("svg")).toHaveAttribute("width", "14");
+  });
+
+  it("gives the copy icon 16 px in a row at --text-sm", () => {
+    const waitsForCheck = { runId: "r0", watchId: "w0", release: { id: "rel1", sha } };
+    render(
+      <MemoryRouter>
+        <WaitsForCheck run={run({ kind: "check", issue: null, waitsForCheck })} />
+      </MemoryRouter>,
+    );
+    const button = screen.getByRole("button", { name: "Copy SHA" });
+    expect(button.closest(".run-held")).not.toBeNull();
+    expect(button.querySelector("svg")).toHaveAttribute("width", "16");
   });
 });
 

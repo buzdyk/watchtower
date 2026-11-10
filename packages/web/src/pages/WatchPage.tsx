@@ -380,7 +380,7 @@ function WatchChat({ watchId }: { watchId: string }) {
   const branchLine = branch && (
     <p className="card-meta">
       <span>
-        Branch <CopyValue value={branch} label="Copy branch" />
+        Branch <CopyValue value={branch} label="Copy branch" size={14} />
       </span>
     </p>
   );
@@ -1493,7 +1493,7 @@ function UserMessage({ text, createdAt, withdrawn = false }: { text: string; cre
         <span>You</span>
         <Time at={createdAt} />
         {withdrawn && <span className="badge">withdrawn</span>}
-        <CopyButton text={text.trim()} />
+        <CopyButton text={text.trim()} size={14} />
       </p>
       <p className="message-text">{text.trim()}</p>
     </article>
@@ -1637,7 +1637,7 @@ function AgentMessage({ message, box }: { message: Message; box: Box }) {
           <p className="card-meta">
             <span>{label}</span>
             <Time at={message.createdAt} />
-            <CopyButton text={message.text} />
+            <CopyButton text={message.text} size={14} />
           </p>
         ) : (
           <p className="card-meta box-line">
@@ -1645,7 +1645,7 @@ function AgentMessage({ message, box }: { message: Message; box: Box }) {
             <span id={lineId} className="box-line-text">
               {line}
             </span>
-            <CopyButton text={message.text} />
+            <CopyButton text={message.text} size={14} />
           </p>
         )}
         <BoxToggle open={open} controls={bodyId} describedBy={open ? bodyId : lineId} onToggle={toggle} />

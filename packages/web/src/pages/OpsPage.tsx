@@ -322,7 +322,7 @@ function ReleaseLine({ release }: { release: Release }) {
             <code id={`${id}-sha`} title={release.sha}>
               {release.sha.slice(0, 7)}
             </code>
-            <CopyButton text={release.sha} label="Copy SHA" quiet />
+            <CopyButton text={release.sha} label="Copy SHA" quiet size={14} />
           </span>
         ) : (
           <span id={`${id}-sha`}>No SHA</span>
@@ -364,7 +364,7 @@ function ReleaseRow({ release }: { release: Release }) {
             </span>
           )}
         </span>
-        {release.sha && <CopyButton text={release.sha} label="Copy SHA" quiet />}
+        {release.sha && <CopyButton text={release.sha} label="Copy SHA" quiet size={14} />}
       </p>
       {release.status === "done" && <ReleasePublish release={release} />}
       {release.failedStep && <p className="run-error">Failed step: {release.failedStep}</p>}

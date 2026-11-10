@@ -577,7 +577,7 @@ function ExtractionCard({ extraction: e, fixable, open, onChange, links, onEdit,
         {e.status === "filed" && e.startedWatchId && (
           <Link to={`/watches/${encodeURIComponent(e.startedWatchId)}`}>Open the watch of {e.issue}</Link>
         )}
-        {e.status === "fixed" && e.sha && <CopySha sha={e.sha} />}
+        {e.status === "fixed" && e.sha && <CopySha sha={e.sha} size={14} />}
         <Time at={at} />
       </p>
       <h2 id={`${id}-title`} ref={heading} className="card-title" tabIndex={-1}>
