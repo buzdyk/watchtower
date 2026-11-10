@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import type { CheckoutReport, RunnerReport } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ask, extraction, inProgressWatch, question, run, sighting } from "../test/fixtures.ts";
+import { ask, extraction, inProgressWatch, question, run, sighting, watch } from "../test/fixtures.ts";
 import { watchAdditions, watchChanges } from "../test/a11y.ts";
 import { fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
 import { expectQuietButtonsInRows, mockClipboard } from "../test/clipboard.ts";
@@ -524,10 +524,22 @@ describe("the scene of the live work", () => {
     expect(await v.findByRole("heading", { level: 1, name: title })).toBeInTheDocument();
     expect(v.queryByRole("heading", { level: 1, name: "Dashboard" })).not.toBeInTheDocument();
   };
-  // A click on a figure of a watch moves to the page of the watch, which loads it.
-  const clickToWatch = async (user: ReturnType<typeof setupUser>, v: View, client: ReturnType<typeof fakeClient>, link: HTMLElement) => {
+  // The watch w1 on its page, with its newest run.
+  const getWatch = async () => ({
+    ...watch(),
+    messageWaits: false,
+    answerWaits: false,
+    latestRunUnstarted: false,
+    draftWaitRunId: null,
+    issueStatus: null as string | null,
+    suggestions: [],
+    searches: [],
+    runs: [run()],
+  });
+  // A click on a figure of a watch moves to the page of the watch, with the issue as its title.
+  const clickToWatch = async (user: ReturnType<typeof setupUser>, v: View, link: HTMLElement) => {
     await user.click(link);
-    await waitFor(() => expect(client.watches.get).toHaveBeenCalledWith("w1"));
+    expect(await v.findByRole("heading", { level: 1, name: "WT-12" })).toBeInTheDocument();
     expect(v.queryByRole("heading", { level: 1, name: "Dashboard" })).not.toBeInTheDocument();
   };
 
@@ -563,14 +575,13 @@ describe("the scene of the live work", () => {
 
   it("shows a watch in scoping as scouts with a map in the far zone, with a link to the watch", async ({ signal }) => {
     const user = setupUser(signal);
-    const client = fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "scoping", status: "running" }) })] });
-    const v = view(client);
+    const v = view(fakeClient({ getWatch, inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "scoping", status: "running" }) })] }));
     await figure(v, "WT-12 · scoping run · running");
     const party = inPlace(v, "Scoping", "WT-12 · scoping run · running");
     expect(party.querySelector(".scene-picture-scouts")).not.toBeNull();
     expect(party).toHaveTextContent("WT-12");
     expect(party).toHaveAttribute("href", "/watches/w1");
-    await clickToWatch(user, v, client, party);
+    await clickToWatch(user, v, party);
   });
 
   it("shows a watch in dev as a work party in the middle zone", async () => {
@@ -694,26 +705,24 @@ describe("the scene of the live work", () => {
 
   it("shows an interrupted newest run as a storm cloud over the party, with a link to the watch", async ({ signal }) => {
     const user = setupUser(signal);
-    const client = fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "implementation", status: "interrupted" }) })] });
-    const v = view(client);
+    const v = view(fakeClient({ getWatch, inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "implementation", status: "interrupted" }) })] }));
     expect(await figure(v, "WT-12 · implementation run · interrupted")).toBeInTheDocument();
     const storm = await figure(v, "WT-12 · newest run interrupted · implementation run");
     expect(storm.querySelector(".scene-cloud")).not.toBeNull();
     expect(storm.closest(".scene-party")).not.toBeNull();
     expect(storm).toHaveAttribute("href", "/watches/w1");
-    await clickToWatch(user, v, client, storm);
+    await clickToWatch(user, v, storm);
   });
 
   it("shows a failed newest run as a fallen flag on the party, with a link to the watch", async ({ signal }) => {
     const user = setupUser(signal);
-    const client = fakeClient({ inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "merge", status: "failed" }) })] });
-    const v = view(client);
+    const v = view(fakeClient({ getWatch, inProgress: async () => [inProgressWatch({ latestRun: run({ kind: "merge", status: "failed" }) })] }));
     expect(await figure(v, "WT-12 · merge run · failed")).toBeInTheDocument();
     const flag = await figure(v, "WT-12 · newest run failed · merge run");
     expect(flag.querySelector(".scene-fallen")).not.toBeNull();
     expect(flag.closest(".scene-party")).not.toBeNull();
     expect(flag).toHaveAttribute("href", "/watches/w1");
-    await clickToWatch(user, v, client, flag);
+    await clickToWatch(user, v, flag);
   });
 
   it("shows an empty field and the text No live work when nothing is live", async () => {
