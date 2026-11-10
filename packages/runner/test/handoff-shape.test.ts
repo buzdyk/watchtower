@@ -255,6 +255,13 @@ describe("the Jev handoff call", () => {
     expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "light", reviewReason: "jev" });
   });
 
+  // With no reflog of stack, git finds no fork point, and the files start at the merge base, the commit of main.
+  it("a stacked base that was amended after the branch, with no fork point: only the paths that differ from the base", async () => {
+    const dir = stackedRepo();
+    execFileSync("git", ["reflog", "expire", "--expire=now", "--all"], { cwd: dir, stdio: "pipe" });
+    expect(await branchLineCounts(dir, "stack")).toEqual({ files: [{ path: "feat.ts", added: 1, removed: 0 }], paths: ["feat.ts"] });
+  });
+
   // The paths keep the migration: the branch has a version of it that differs from the base. Rule 4 holds the
   // review then, so the error is on the safe side.
   it("a stacked base that was amended with a change of its files after the branch: only the files of the branch go to Jev", async () => {
