@@ -181,23 +181,29 @@ export function createClaim({
       const branch = watch.runs.findLast((run) => run.branch)?.branch ?? issue.branch;
       if (r.kind === "handoff") {
         // The run works on the PR of the watch, in the worktree of the issue. The issue stays in its status.
-        // The runner fetches origin for it: step 0 of /handoff-pr compares origin/main with origin/<base>.
+        // The runner fetches origin for it: step 0 of its steps compares origin/main with origin/<base>.
         const cwd = await step(ensureWorktree({ key: issue.key, branch: branch }));
         const { url: prUrl, base } = await step(watchPr(r.watchId, cwd, branch));
         await step(fetchOrigin(cwd));
         // The runner picks the shape once (ADR 0031). A run that has its shape keeps it, and Jev gets no second call.
-        if (!r.handoffShape) {
+        let shape = r.handoffShape;
+        if (!shape) {
           const input = { fullHandoff: watch.fullHandoff, worktree: cwd, base: `origin/${base}`, title: issue.title, description: issue.description };
-          const shape = await step(handoffShape(r.id, input, signal));
+          const picked = await step(handoffShape(r.id, input, signal));
           // The error names the failed write (ADR 0031). A stop stays as it is, so that the catch below sees it.
-          await step(client.runs.update(r.id, { handoffShape: shape })).catch((err: unknown) => {
+          await step(client.runs.update(r.id, { handoffShape: picked })).catch((err: unknown) => {
             if (signal.aborted || isStopped(err)) throw err;
             throw new Error(`the write of the handoff shape failed: ${message(err)}`);
           });
-          log(`run ${r.id}: the handoff shape is ${shape.proof} (${shape.proofReason}) and ${shape.review} (${shape.reviewReason})`);
+          log(`run ${r.id}: the handoff shape is ${picked.proof} (${picked.proofReason}) and ${picked.review} (${picked.reviewReason})`);
+          shape = picked;
         }
-        const prompt = withUserMessage(handoffPrompt(prNumber(prUrl)), r.prompt);
-        await startRun(r, { kind: "handoff", prompt, cwd, branch: branch, worktree: cwd, prUrl }, stopBeats);
+        // The shape gives the steps of the first message, and the turn gives the skills and the lines of the shape. The
+        // claimed run has no shape on a first start: the run gets the picked shape, so that the blocks and the stored
+        // shape agree.
+        const prompt = withUserMessage(handoffPrompt(prNumber(prUrl), shape), r.prompt);
+        const input = { kind: "handoff", prompt, cwd, branch: branch, worktree: cwd, prUrl } as const;
+        await startRun({ ...r, handoffShape: shape }, input, stopBeats);
         return;
       }
       if (r.kind === "answer") {

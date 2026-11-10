@@ -4,6 +4,9 @@ import { ApiRequestError, type Client, type HandoffShape, RUN_IS_STOPPED, type R
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { createClaim } from "../src/claim.ts";
 import type { GitHubPort } from "../src/github.ts";
+import { BLOCKS } from "../src/handoff/blocks.ts";
+import { createHandoffShape } from "../src/handoff-shape.ts";
+import type { JevPort } from "../src/jev.ts";
 import type { LinearPort } from "../src/linear.ts";
 import type { createOrder } from "../src/order.ts";
 import { createSlots } from "../src/slots.ts";
@@ -19,7 +22,9 @@ function unreadableRun(runId: string | null): UnreadableRunError {
 
 const SHAPE: HandoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.85 };
 
-function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2, watch = watchWithRuns() as WatchWithRuns } = {}) {
+type PickShape = ReturnType<typeof createHandoffShape>;
+
+function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2, watch = watchWithRuns() as WatchWithRuns, pick = (async () => SHAPE) as PickShape } = {}) {
   const client = {
     watches: { get: vi.fn(async () => watch) },
     health: vi.fn(async () => ({ contract: CONTRACT_VERSION })),
@@ -38,7 +43,7 @@ function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2, watch = w
   };
   const slots = createSlots({ maxRuns, wake: () => {} });
   const startRun = vi.fn(async () => "done" as const);
-  const handoffShape = vi.fn(async (_runId: string, _input: unknown, _signal?: AbortSignal) => SHAPE);
+  const handoffShape = vi.fn(pick);
   const lines: string[] = [];
   const clock = { now: T0 };
   const claim = createClaim({
@@ -166,12 +171,34 @@ describe("createClaim", () => {
       expect(lines).toContain(`run ${claimed.id}: the handoff shape is output (jev) and light (jev)`);
     });
 
+    // The claimed run has no shape on a first start.
+    it("starts a first start with the blocks of the shape that Jev picked, the shape that it stores", async () => {
+      const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9 })) } satisfies JevPort;
+      const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: 3, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
+      const pick = createHandoffShape({ jev, holdPaths: ["docs/adrs/**"], lineCounts, log: () => {} });
+      const claimed = run({ kind: "handoff", handoffShape: null });
+      const out = claimOf({ claims: [claimed], pick });
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      const stored = out.client.runs.update.mock.calls.find(([, patch]) => "handoffShape" in patch)![1].handoffShape as HandoffShape;
+      expect(stored).toMatchObject({ proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", pOutput: 0.9, pLight: 0.9 });
+      const [started, input] = out.startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
+      expect(started.handoffShape).toEqual(stored);
+      expect(input.prompt).not.toContain("/handoff-pr 9");
+      expect(input.prompt).toContain("proof output, review light");
+      expect(input.prompt).toContain(BLOCKS.lightReview.replaceAll("{{pr}}", "9"));
+      expect(input.prompt).toContain(BLOCKS.outputProof.replaceAll("{{pr}}", "9"));
+      expect(input.prompt).not.toContain(BLOCKS.fullReview.replaceAll("{{pr}}", "9"));
+      expect(input.prompt).not.toContain(BLOCKS.shotsProof.replaceAll("{{pr}}", "9"));
+    });
+
     it("keeps the shape that a run stored: no second pick and no second write", async () => {
       const claimed = run({ kind: "handoff", handoffShape: SHAPE });
       const { client, startRun, handoffShape } = await claimRun(claimed);
       expect(handoffShape).not.toHaveBeenCalled();
       expect(client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ handoffShape: expect.anything() }));
-      expect(startRun).toHaveBeenCalledWith(claimed, expect.objectContaining({ kind: "handoff" }), expect.any(Function));
+      expect(startRun).toHaveBeenCalledWith(claimed, expect.objectContaining({ kind: "handoff", prompt: expect.stringContaining("proof output, review light") }), expect.any(Function));
     });
 
     it("fails the run with an error that names the write when the write of the shape fails, and starts no turn", async () => {

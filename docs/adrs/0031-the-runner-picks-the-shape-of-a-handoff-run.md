@@ -23,10 +23,11 @@ A handoff run has a shape on two axes:
 - Proof: `shots` (the proof of `/proof-pr`: screenshots for a web change, video only when timing
   matters, and commands and their output for an api or runner change) or `output` (commands and
   their output only, no stack in a browser).
-- Review: `full` (steps 1 to 4 of `/handoff-pr`: the slice grill agents, the reviewer's seat, the
-  re-grill and the outstanding items) or `light` (one reviewer subagent runs `/grill-pr-review`
-  and posts the round, the main agent fixes and answers, and a new reviewer subagent gives the
-  verdicts).
+- Review: `full` (steps 1 to 3 of `/handoff-pr`: the slice grill agents, the reviewer's seat and
+  the re-grill) or `light` (one reviewer subagent runs `/grill-pr-review` and posts the round,
+  the main agent fixes and answers, and a new reviewer subagent re-grills the fixes with the
+  review lens and gives the verdicts). Step 4 (the outstanding items) is the same for both
+  values.
 
 The safe value of the proof is `shots`, and the safe value of the review is `full`. The other
 value of each axis is its cheap value. The proof axis changes the proof only for a PR with a web
@@ -76,18 +77,19 @@ It goes through the request path and the filter of [ADR 0015](0015-the-text-that
 ### The instructions of a handoff run
 
 The runner package (`packages/runner`) holds the instruction blocks of a handoff run. Each value
-of each axis has one block. One more block goes to each run: step 0 (merge the base) and step 6
-(close the records and close the round) of `/handoff-pr`. The runner builds the first message of
-a handoff run from the blocks of its shape. The first message is not `/handoff-pr <PR number>`.
+of each axis has one block. Three more blocks go to each run: step 0 (merge the base), step 4
+(the outstanding items) and step 6 (close the records and close the round) of `/handoff-pr`.
+The runner builds the first message of each handoff run from the blocks of its shape, in the order
+of the steps. The first message is not `/handoff-pr <PR number>`.
 
 The instructions come from the runner, not from the repo of the PR. The skills that the blocks
 call (`grill-pr`, `grill-pr-review` and `proof-pr`) and the review lens still come from the repo
 until WT-111 moves them into the runner. The session of a handoff run with a shape lists only
 the skills that the blocks of its shape call. It does not list `handoff-pr`.
 
-A handoff run whose first message is `/handoff-pr <PR number>` has no shape. The runner does not
-pick a shape for it, and on each resume its session keeps the skill list of ADR 0009,
-`handoff-pr` included.
+A handoff run that started with `/handoff-pr <PR number>`, before the runner picked shapes, has no
+shape. The runner does not pick a shape for it, and on each resume its session keeps the skill
+list of ADR 0009, `handoff-pr` included.
 
 A session that a user starts still runs `/handoff-pr` from the repo, with the full process.
 

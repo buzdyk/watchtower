@@ -11,7 +11,8 @@ import { textHash } from "../src/publish.ts";
 import { CONTRACT_STOP } from "../src/claim.ts";
 import { createRunner, linearNote, type RunnerDeps } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
-import { chatReplyPrompt } from "../src/prompts.ts";
+import { chatReplyPrompt, handoffPrompt } from "../src/prompts.ts";
+import { handoffSkills } from "../src/handoff/blocks.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import type { ExecFn } from "../src/worktree.ts";
 import {
@@ -42,6 +43,9 @@ import {
   watchWithRuns,
   type Script,
 } from "./fakes.ts";
+
+// The first message of a handoff run that starts with no Jev: the blocks of the safe shape (ADR 0031).
+const SAFE_PROMPT = handoffPrompt(9, { proof: "shots", review: "full" });
 
 // An implementation run ends done only with a PR, so it opens one. A scoping run has no open_pr.
 const done: Script = async function* ({ tools, call }) {
@@ -2901,7 +2905,7 @@ describe("handoff runs that the runner queues", () => {
     fake.runs.claim.mockResolvedValueOnce(run({ id: "run9", kind: "handoff" }));
     await runner.claim();
     await runner.idle();
-    expect(calls[1]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[1]!.prompt).toBe(SAFE_PROMPT);
     expect(calls[1]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     expect(runUpdates()).toContainEqual(["run9", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
   });
@@ -3424,7 +3428,7 @@ describe("handoff runs", () => {
     ({ hook_event_name: "PreToolUse", tool_name, tool_input, agent_id }) as never;
   const signal = { signal: new AbortController().signal };
 
-  it("run /handoff-pr on the PR of the watch in the worktree of the issue", async () => {
+  it("run the blocks of the safe shape on the PR of the watch in the worktree of the issue, for a run with no shape", async () => {
     const { fake, runner, calls, linear, worktrees, github, runUpdates } = setup({
       queue: [handoffRun()],
       found: inReview,
@@ -3434,7 +3438,7 @@ describe("handoff runs", () => {
     await runner.idle();
     expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
-    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     // A subagent of the handoff runs in the foreground, so the end of the main turn does not cancel it.
     expect(calls[0]!.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
@@ -3453,13 +3457,13 @@ describe("handoff runs", () => {
     expect(github.findOpenPr).toHaveBeenCalledTimes(1);
   });
 
-  it("run /handoff-pr on a stacked PR, whose base is not main", async () => {
+  it("run the blocks of the safe shape on a stacked PR, whose base is not main", async () => {
     const { fake, runner, calls, github, runUpdates } = setup({ queue: [handoffRun()], found: inReview });
     withPr(fake);
     github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11", createdAt: PR_OPENED_AT });
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
@@ -3472,7 +3476,7 @@ describe("handoff runs", () => {
     expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeGreaterThan(github.findOpenPr.mock.invocationCallOrder[0]!);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
-    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
   });
 
   it("fail with the error of git when the fetch fails, and start no agent", async () => {
@@ -3490,7 +3494,7 @@ describe("handoff runs", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT });
-    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
   });
 
   it("send to setPr the time that the PR opened on GitHub, not the time of the run, for a watch with no PR", async () => {
@@ -3536,7 +3540,7 @@ describe("handoff runs", () => {
     github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "main", createdAt: PR_OPENED_AT });
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
     expect(github.setPrBody).toHaveBeenCalledWith(expect.objectContaining({ url: prUrl }));
     expect(fake.watches.setPr).not.toHaveBeenCalled();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
@@ -3574,14 +3578,40 @@ describe("handoff runs", () => {
     expect(runUpdates()).toEqual([["run1", { status: "failed", error: "A handoff run needs a watch with an issue.", runner: RUNNER_ID }]]);
   });
 
-  it("get Agent, Skill, only the skills of /handoff-pr, the runner tools, no open_pr and no hand_back", async () => {
+  it("run the steps and get the skills and the lines of the stored shape (ADR 0031)", async () => {
+    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9 } as const;
+    const { fake, runner, calls } = setup({ queue: [handoffRun({ handoffShape: shape })], found: inReview });
+    withPr(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "light" }));
+    expect(calls[0]!.prompt).toContain("`/proof-pr 9 output`");
+    // A light review runs no /grill-pr agent, and the steps replace handoff-pr.
+    expect(calls[0]!.options.skills).toEqual(handoffSkills(shape));
+    expect(calls[0]!.options.skills).toEqual(["grill-pr-review", "proof-pr"]);
+    expect((calls[0]!.options.systemPrompt as { append: string }).append).toContain("Follow the steps in your first message");
+  });
+
+  it("start a run with no shape with the blocks, the skills and the lines of the shape that it picks, not /handoff-pr (ADR 0031)", async () => {
+    const { fake, runner, calls } = setup({ queue: [handoffRun({ handoffShape: null })], found: inReview });
+    withPr(fake);
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
+    expect(calls[0]!.options.skills).toEqual(handoffSkills({ proof: "shots", review: "full" }));
+    const append = (calls[0]!.options.systemPrompt as { append: string }).append;
+    expect(append).toContain("Follow the steps in your first message");
+    expect(append).toContain("close_review, as the steps say.");
+  });
+
+  it("get Agent, Skill, only the skills of the safe shape, the runner tools, no open_pr and no hand_back", async () => {
     const { runner, calls } = setup({ queue: [handoffRun()], found: inReview });
     await runner.claim();
     await runner.idle();
     const { options } = calls[0]!;
     expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent", "Skill"]);
-    expect(options.skills).toEqual(["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"]);
-    // No agents definition: its skills field would preload the four skills into each subagent.
+    expect(options.skills).toEqual(["grill-pr", "grill-pr-review", "proof-pr"]);
+    // No agents definition: its skills field would preload the skills into each subagent.
     expect(options.agents).toBeUndefined();
     expect(options.permissionMode).toBe("bypassPermissions");
     expect(options.allowedTools).toEqual(
@@ -3721,6 +3751,27 @@ describe("handoff runs", () => {
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/wt", branch: "greg/wt-12" });
     expect(fake.watches.get).toHaveBeenCalledWith("w1");
     expect(calls[0]!.options.allowedTools).toContain("mcp__watchtower__update_pr");
+  });
+
+  it("keep handoff-pr and the lines of /handoff-pr on a resume of a run with no shape (ADR 0031)", async () => {
+    const { runner, calls } = resumeHandoff({ handoffShape: null });
+    await runner.poll();
+    await runner.idle();
+    expect(calls[0]!.options.skills).toEqual(["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"]);
+    const append = (calls[0]!.options.systemPrompt as { append: string }).append;
+    expect(append).not.toContain("Follow the steps in your first message");
+    expect(append).toContain("close_review, as /handoff-pr says.");
+  });
+
+  it("keep the skills and the lines of the stored shape on a resume (ADR 0031)", async () => {
+    const shape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev@1", pOutput: 0.9, pLight: 0.9 } as const;
+    const { runner, calls } = resumeHandoff({ handoffShape: shape });
+    await runner.poll();
+    await runner.idle();
+    expect(calls[0]!.options.skills).toEqual(["grill-pr-review", "proof-pr"]);
+    const append = (calls[0]!.options.systemPrompt as { append: string }).append;
+    expect(append).toContain("Follow the steps in your first message");
+    expect(append).toContain("close_review, as the steps say.");
   });
 
   it("resume a handoff run with the shape that it stored, and ask Jev no second time (ADR 0031)", async () => {

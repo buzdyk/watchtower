@@ -667,8 +667,8 @@ export const OpsFollowUp = OpsAction.extract(["runner", "up"]);
 
 // The proof of a handoff run (ADR 0031). shots: the proof of /proof-pr. output: commands and their output only.
 export const HandoffProof = z.enum(["shots", "output"]);
-// The review of a handoff run (ADR 0031). light: one reviewer subagent and its verdicts. full: steps 1 to 4 of
-// /handoff-pr.
+// The review of a handoff run (ADR 0031). light: one reviewer subagent, the fixes of the main agent and the verdicts
+// of a new reviewer subagent. full: steps 1 to 3 of /handoff-pr.
 export const HandoffReview = z.enum(["light", "full"]);
 // Why an axis of the shape took its value: Jev was sure, Jev was not sure, no Jev answer, a merge hold path, or the
 // fullHandoff flag of the watch.
@@ -719,7 +719,8 @@ export const HandoffShape = z
 
 // A run is one agent conversation inside a watch, from the claim to its end, and each resume after it.
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
-// handoff: /handoff-pr on the PR of the watch, which must be the open PR of the branch of the issue (ADR 0009).
+// handoff: the steps of the shape that the runner picks, on the PR of the watch, which must be the open PR of the
+// branch of the issue (ADR 0009, ADR 0031).
 // merge: merges the base into the PR of the watch, and pushes it (ADR 0013).
 // answer: /answer-pr on the PR of the watch, as a handoff run. It saves the draft replies as a reply round, and
 // pushes and posts nothing (ADR 0025).
