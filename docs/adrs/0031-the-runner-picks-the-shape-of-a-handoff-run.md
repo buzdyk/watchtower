@@ -55,7 +55,8 @@ rules apply in this order:
    ([ADR 0021](0021-the-runner-merges-a-pr-that-passes-the-merge-rule.md)), the review is `full`
    with the reason `hold-path`. This rule reads each path of the branch, also the paths that do
    not go to Jev. This rule wins over the answer of Jev. The proof axis stays as rules 2 and 3
-   give it.
+   give it. Rule 4 reads the paths at the pick. A hold path that a fix of the run adds does not
+   change the shape. The merge rule of ADR 0021 still holds that PR for a person.
 
 A resume of the same handoff run keeps the shape that it stored. The runner does not pick again.
 
@@ -75,8 +76,12 @@ a handoff run from the blocks of its shape. The first message is not `/handoff-p
 
 The instructions come from the runner, not from the repo of the PR. The skills that the blocks
 call (`grill-pr`, `grill-pr-review` and `proof-pr`) and the review lens still come from the repo
-until WT-111 moves them into the runner. The session of a handoff run lists only the skills that
-the blocks of its shape call. It does not list `handoff-pr`.
+until WT-111 moves them into the runner. The session of a handoff run with a shape lists only
+the skills that the blocks of its shape call. It does not list `handoff-pr`.
+
+A handoff run whose first message is `/handoff-pr <PR number>` has no shape. The runner does not
+pick a shape for it, and on each resume its session keeps the skill list of ADR 0009,
+`handoff-pr` included.
 
 A session that a user starts still runs `/handoff-pr` from the repo, with the full process.
 
@@ -94,7 +99,9 @@ A session that a user starts still runs `/handoff-pr` from the repo, with the fu
 
 - A small runner PR gets `output` proof and `light` review when Jev is sure. When Jev is not
   sure, fails or has no token, the run gets the full process of `/handoff-pr`.
-- A PR that touches a hold path always gets `full` review, also when Jev is sure.
+- A PR that touches a hold path at the pick gets `full` review, also when Jev is sure. A hold
+  path that a fix adds after the pick does not change the review, but the PR still waits for a
+  person to merge it.
 - The watch page shows the shape and the reason for each axis.
 - `scripts/handoff-stats` gives the hours, the subagents, the tool calls and the misses of the
   handoff runs for each shape.
