@@ -20,7 +20,7 @@ import {
 } from "../src/prompts.ts";
 import { issue } from "./fakes.ts";
 
-// Each bundle of a team must hold each file that a prompt names, also bundle light (WT-430).
+// Each bundle of a team needs each file that a prompt names (WT-430).
 
 const BUNDLE = "/bundle";
 const KINDS: RunKind[] = ["scoping", "implementation", "review", "handoff", "merge", "answer", "chat", "ops", "check"];
@@ -79,7 +79,7 @@ describe("PROMPT_BUNDLE_PATHS", () => {
     expect(named.filter((path) => !PROMPT_BUNDLE_PATHS.includes(path))).toEqual([]);
   });
 
-  it("has each skill, docs/agents/ path and scripts/ path in the source of the prompts and of the handoff blocks, also of a branch that no text above takes", () => {
+  it("has each skill, docs/agents/ path and scripts/ path in the source of the prompts, of the answer tools, of the gate and of the handoff blocks, also in a branch that promptTexts does not render", () => {
     const source = ["prompts.ts", "answer-tools.ts", "gate.ts"]
       .map((file) => readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"))
       .join("\n");
