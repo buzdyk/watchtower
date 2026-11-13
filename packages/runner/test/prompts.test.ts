@@ -150,9 +150,29 @@ describe("suggest_issues in the prompts", () => {
 });
 
 describe("handoff prompts", () => {
-  it("start the run with /wt:handoff-pr of the bundle and the PR number", () => {
-    expect(handoffPrompt(prNumber("https://github.com/buzdyk/watchtower/pull/42"))).toBe("/wt:handoff-pr 42");
+  it("start the run with the steps of its shape on the PR, not with /handoff-pr (ADR 0031)", () => {
+    const prompt = handoffPrompt(prNumber("https://github.com/buzdyk/watchtower/pull/42"), { proof: "shots", review: "full" });
+    expect(prompt).toMatch(/^Get PR #42 ready for review: proof shots, review full\. Do the steps below in order\./);
+    expect(prompt).not.toContain("/handoff-pr");
+    expect(prompt).not.toContain("{{pr}}");
+    expect(prompt).toContain("scripts/open-threads 42");
     expect(() => prNumber("https://github.com/buzdyk/watchtower")).toThrow("is not the URL of a GitHub PR");
+  });
+
+  it("tell a handoff run with a shape to follow the steps of its first message", () => {
+    expect(systemAppend(true, true, { pr: 42, shape: { proof: "shots", review: "full" } })).toContain(
+      "This is a handoff run on PR #42. Follow the steps in your first message, in order. They replace /handoff-pr of the repo in this run.",
+    );
+  });
+
+  it("keep the handoff lines of /handoff-pr for a run with no shape (ADR 0031)", () => {
+    for (const append of [systemAppend(true, true, { pr: 42 }), systemAppend(true, true, { pr: 42, shape: null })]) {
+      expect(append).toContain(
+        "This is a handoff run on PR #42. You and each subagent write to GitHub and Linear only through the runner tools: push_branch, update_pr, upload_proof and save_issue_document.",
+      );
+      expect(append).not.toContain("Follow the steps in your first message");
+      expect(append).toContain("close_review, as /wt:handoff-pr says.");
+    }
   });
 
   it("add the handoff lines only to a handoff run", () => {
@@ -168,8 +188,8 @@ describe("handoff prompts", () => {
 
   it("tell only a handoff run that it writes a review round, with the review and verdict tools", () => {
     const line =
-      /^This run is the author and the reviewer of a review round of the PR\. You and each subagent write the round with open_review, post_finding, answer_finding, resolve_finding and close_review, as \/wt:handoff-pr says\. Different agents hold the two seats\.$/m;
-    expect(systemAppend(true, true, { pr: 42 })).toMatch(line);
+      /^This run is the author and the reviewer of a review round of the PR\. You and each subagent write the round with open_review, post_finding, answer_finding, resolve_finding and close_review, as the steps say\. Different agents hold the two seats\.$/m;
+    expect(systemAppend(true, true, { pr: 42, shape: { proof: "output", review: "light" } })).toMatch(line);
     expect(systemAppend(true, true, { pr: 42, merge: true })).not.toMatch(line);
     expect(systemAppend(true, true)).not.toMatch(line);
   });
@@ -217,7 +237,7 @@ describe("bundle lines", () => {
   const dir = "/tmp/watchtower-bundles/abc/run1-t1";
 
   it("name the plugin directory in the system prompt of each session, and say how its paths and skill names read", () => {
-    const line = `The skills, the bindings and the scripts of this run are in the plugin directory ${dir}. In a skill, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /wt:<name>.`;
+    const line = `The skills, the bindings and the scripts of this run are in the plugin directory ${dir}. In a skill and in the steps of your first message, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /wt:<name>.`;
     const sessions = [
       systemAppend(true, true, undefined, false, null, true, false, dir),
       systemAppend(true, true, { pr: 42 }, false, null, true, false, dir),

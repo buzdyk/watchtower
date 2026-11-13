@@ -96,7 +96,7 @@ export function isLivePath(path: string): boolean {
 
 export type Client = ReturnType<typeof createClient>;
 
-// The request functions of a client: createClient and createBundleWriter share them.
+// The request functions of a client.
 function createTransport({ baseUrl, token, fetch: doFetch = fetch, timeoutMs: defaultTimeoutMs = DEFAULT_TIMEOUT_MS }: ClientOptions) {
   const base = baseUrl.replace(/\/$/, "");
 
@@ -164,8 +164,7 @@ function createTransport({ baseUrl, token, fetch: doFetch = fetch, timeoutMs: de
   return { request, call, query, id };
 }
 
-// The writes of the bundles (ADR 0034). Only the web app uses it: a person writes a bundle. createClient, which the
-// runner uses, has only the reads, so a run cannot write a bundle or set the bundle of a team.
+// The writes of the bundles (ADR 0034): a person writes a bundle. createClient has only the reads, so a run cannot write a bundle or set the bundle of a team.
 export function createBundleWriter(options: ClientOptions) {
   const { call, id } = createTransport(options);
   return {
@@ -245,6 +244,10 @@ export function createClient(options: ClientOptions) {
       // of the call. A new PR also sets prMergedAt and mergeDoneAt back to null. A new URL of the same PR, and
       // the same URL again, keep them.
       setPr: (watchId: string, input: s.SetWatchPr) => call("POST", `/watches/${id(watchId)}/pr`, s.Watch, input),
+      // Sets or clears the fullHandoff flag of the watch (ADR 0031). A done watch takes it too. The same value again
+      // writes nothing.
+      setFullHandoff: (watchId: string, input: s.SetFullHandoff) =>
+        call("POST", `/watches/${id(watchId)}/full-handoff`, s.Watch, input),
       // The runner saw the merge of the PR at prUrl. Sets prMergedAt, and marks the watch done after the
       // checks of Mark done. blocked: the check that failed. The merge marks a watch done only once. When
       // prUrl is not the PR of the watch, the call writes nothing.
@@ -400,7 +403,10 @@ export function createClient(options: ClientOptions) {
       // not running, for example interrupted or done. On a waiting run, it changes nothing: a retry gets 200. A
       // change to waiting, done or failed with a runner gets 409 when the turn of the run is of another runner,
       // or when the run is interrupted. On a stopped run, a body with status or error gets 409 RUN_IS_STOPPED,
-      // before the check of the runner.
+      // before the check of the runner. A body with handoffShape gets 409 on a run that is not a handoff run, on
+      // a run that has another shape, on a run that is stopped or is not running, also a waiting run, and, with
+      // a runner, on a run whose turn is of another runner. The same shape again is a retry: 200, and the shape
+      // does not change.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The bundle version that the running turn of the runner loaded (ADR 0034), before its query starts. 409

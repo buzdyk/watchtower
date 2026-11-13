@@ -150,6 +150,8 @@ function WatchChat({ watchId }: { watchId: string }) {
   const [draftFailed, setDraftFailed] = useState(false);
   // The question that the user answered last. Its row gets the focus.
   const [focusId, setFocusId] = useState<string | null>(null);
+  // True while a write of the Full handoff box is in flight. Run again waits for it, as Hand off does.
+  const [fullHandoffSending, setFullHandoffSending] = useState(false);
   // The minimized or open state of each action box of the messages.
   const boxes = useChatBoxes();
   // An answer can make Mark done wait for the run. The watch tells if it does, as after a sent message.
@@ -541,7 +543,13 @@ function WatchChat({ watchId }: { watchId: string }) {
             <div className="watch-actions">
               {/* A new IssueRuns when the watch goes done or opens again, so the error of an old start
                   does not come back after Resume. */}
-              <IssueRuns key={state.data.watch.doneAt ? "done" : "open"} watch={state.data.watch} onStarted={handedOff} />
+              <IssueRuns
+                key={state.data.watch.doneAt ? "done" : "open"}
+                watch={state.data.watch}
+                onStarted={handedOff}
+                onChange={changeWatch}
+                onFullHandoffSending={setFullHandoffSending}
+              />
               <MarkDone
                 watch={state.data.watch}
                 openQuestion={openQuestion?.kind === "question" ? openQuestion.question.id : null}
@@ -554,6 +562,7 @@ function WatchChat({ watchId }: { watchId: string }) {
                 doneLine={`${id}-done`}
                 onChange={changeWatch}
                 onStarted={runStarted}
+                fullHandoffSending={fullHandoffSending}
                 watchLoad={state.data.watchLoad}
                 latestLoad={() => watchLoads.current}
               />
@@ -825,7 +834,7 @@ const isActive = (r: Run) =>
 // A branch with no open PR, or with an open PR that is not the PR of the watch, fails the run, and the run
 // row shows why.
 const ISSUE_RUNS = [
-  // handoff: /handoff-pr on the PR (ADR 0009).
+  // handoff: the steps of the shape that the runner picks, on the PR (ADR 0009, ADR 0031).
   { kind: "handoff", label: "Hand off", noun: "the handoff" },
   // merge: merges main into the branch of the PR, and pushes it (ADR 0013).
   { kind: "merge", label: "Merge main", noun: "the merge" },
@@ -833,10 +842,30 @@ const ISSUE_RUNS = [
   { kind: "answer", label: "Answer review", noun: "the answer" },
 ] as const satisfies readonly { kind: StartKind; label: string; noun: string }[];
 
-function IssueRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run: Run) => void }) {
+// The write that IssueRuns has in flight: the start of a run of a kind, or the Full handoff box.
+type Sending = StartKind | "full-handoff" | null;
+
+// IssueRuns keeps one sending state for the run starts and the Full handoff box. While one write is in flight,
+// the run buttons, the dev run form and the box are disabled. So a run does not start before the flag that
+// it reads is set. The box keeps its focus during its own write: it is aria-disabled then, not disabled.
+function IssueRuns({
+  watch,
+  onStarted,
+  onChange,
+  onFullHandoffSending,
+}: {
+  watch: WatchWithRuns;
+  onStarted: (run: Run) => void;
+  onChange: (watch: Watch) => void;
+  onFullHandoffSending: (sending: boolean) => void;
+}) {
   const client = useClient();
   const id = useId();
-  const [sending, setSending] = useState<StartKind | null>(null);
+  const [sending, setSendingState] = useState<Sending>(null);
+  const setSending = (next: Sending) => {
+    setSendingState(next);
+    onFullHandoffSending(next === "full-handoff");
+  };
   const [error, setError] = useState<{ noun: string; message: string } | null>(null);
   // A chat takes only chat runs (ADR 0011), also after it got an issue.
   if (!watch.issue || watch.doneAt || isChat(watch)) return null;
@@ -877,6 +906,7 @@ function IssueRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run
             {sending === kind ? "Starting…" : label}
           </button>
         ))}
+        <FullHandoff watch={watch} sending={sending} onSending={setSending} onChange={onChange} />
         {error && (
           <p className="state-error" role="alert">
             Could not start {error.noun}: {error.message}
@@ -887,10 +917,66 @@ function IssueRuns({ watch, onStarted }: { watch: WatchWithRuns; onStarted: (run
   );
 }
 
+// The fullHandoff flag of the watch (ADR 0031): each next handoff run gets shots and full, with no Jev call. A change
+// does not touch a run that has its shape.
+function FullHandoff({
+  watch,
+  sending,
+  onSending,
+  onChange,
+}: {
+  watch: Watch;
+  sending: Sending;
+  onSending: (sending: Sending) => void;
+  onChange: (watch: Watch) => void;
+}) {
+  const client = useClient();
+  const id = useId();
+  const [error, setError] = useState<string | null>(null);
+
+  const set = async (fullHandoff: boolean) => {
+    onSending("full-handoff");
+    setError(null);
+    try {
+      onChange(await client.watches.setFullHandoff(watch.id, { fullHandoff }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      onSending(null);
+    }
+  };
+
+  return (
+    <>
+      <label className="full-handoff">
+        <input
+          type="checkbox"
+          checked={watch.fullHandoff}
+          disabled={sending !== null && sending !== "full-handoff"}
+          aria-disabled={sending !== null || undefined}
+          aria-describedby={`${id}-hint`}
+          onChange={(e) => {
+            if (sending === null) void set(e.target.checked);
+          }}
+        />
+        Full handoff
+      </label>
+      <p id={`${id}-hint`} className="full-handoff-hint">
+        Each next handoff run gets the full proof and the full review, with no Jev call.
+      </p>
+      {error && (
+        <p className="state-error" role="alert">
+          Could not set Full handoff: {error}
+        </p>
+      )}
+    </>
+  );
+}
+
 // An implementation run on the issue, after the scoping run or a failed dev run: the issue is in DEV_STATUSES
 // and no run of the watch is active. The message is optional: it is the first user message of the run. The
-// new run hides the form. IssueRuns keeps the sending state, so a start of any run disables the form and the
-// run buttons.
+// new run hides the form. IssueRuns keeps the sending state, so a start of any run or a write of the Full handoff
+// box disables the form and the run buttons.
 function StartDevRun({
   watchId,
   sending,
@@ -898,8 +984,8 @@ function StartDevRun({
   onStarted,
 }: {
   watchId: string;
-  sending: StartKind | null;
-  onSending: (kind: StartKind | null) => void;
+  sending: Sending;
+  onSending: (sending: Sending) => void;
   onStarted: (run: Run) => void;
 }) {
   const client = useClient();
@@ -961,6 +1047,8 @@ type MarkDoneProps = {
   doneLine: string;
   onChange: (watch: Watch) => void;
   onStarted: (run: Run) => void;
+  // True while a write of the Full handoff box is in flight. Run again is disabled until it ends.
+  fullHandoffSending: boolean;
   // The number of the load that gave the watch, and the number of the newest load that started.
   watchLoad: number;
   latestLoad: () => number;
@@ -995,6 +1083,7 @@ function MarkDone({
   doneLine,
   onChange,
   onStarted,
+  fullHandoffSending,
   watchLoad,
   latestLoad,
 }: MarkDoneProps) {
@@ -1193,6 +1282,7 @@ function MarkDone({
         <RunAgain
           watch={watch}
           kind={again}
+          blocked={fullHandoffSending}
           onStarted={(run) => {
             // The button goes away when the run shows, so the reasons get the focus.
             focusNext.current = "reason";
@@ -1250,8 +1340,19 @@ function startKind(run: Run | undefined): StartKind | null {
 
 // The latest run ended before its agent started, so no agent reads the message that waits. A new run of
 // the same kind, with the same prompt, reads it when its agent gets a session. A watch with no issue has
-// no other page that starts a run.
-function RunAgain({ watch, kind, onStarted }: { watch: WatchWithRuns; kind: StartKind; onStarted: (run: Run) => void }) {
+// no other page that starts a run. The button is disabled while a write of the Full handoff box is in flight, so
+// a handoff run does not start before the flag that it reads is set.
+function RunAgain({
+  watch,
+  kind,
+  blocked,
+  onStarted,
+}: {
+  watch: WatchWithRuns;
+  kind: StartKind;
+  blocked: boolean;
+  onStarted: (run: Run) => void;
+}) {
   const client = useClient();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1271,7 +1372,7 @@ function RunAgain({ watch, kind, onStarted }: { watch: WatchWithRuns; kind: Star
 
   return (
     <>
-      <button type="button" className="secondary" disabled={sending} onClick={start}>
+      <button type="button" className="secondary" disabled={sending || blocked} onClick={start}>
         {sending ? "Starting…" : "Run again"}
       </button>
       {error && (

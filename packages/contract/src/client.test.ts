@@ -25,6 +25,8 @@ const run = {
   fromSighting: false,
   stoppedAt: null,
   bundleVersionId: null,
+  bundleVersion: null,
+  handoffShape: null,
   error: null,
   chatBefore: null,
   sdkSessionId: null,
@@ -190,7 +192,7 @@ describe("runs.failUnreadable", () => {
 
 describe("watches.create", () => {
   const started = {
-    watch: { id: "w1", issue: "WT-12", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null },
+    watch: { id: "w1", issue: "WT-12", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false },
     run: { ...run, status: "queued", claimedAt: null },
   };
   const input = { prompt: "Look into it", issue: "WT-12" };
@@ -463,6 +465,18 @@ describe("watches.list", () => {
     const c = client(200, []);
     expect(await c.api.watches.list({ issues: [] })).toEqual([]);
     expect(url(c)).toBe("http://api/watches");
+  });
+});
+
+describe("watches.setFullHandoff", () => {
+  it("posts the flag to /watches/:id/full-handoff and parses the watch", async () => {
+    const watch = { id: "w1", issue: "WT-12", createdAt: run.createdAt, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: true };
+    const c = client(200, watch);
+    expect(await c.api.watches.setFullHandoff("w1", { fullHandoff: true })).toEqual(watch);
+    const [url, init] = c.fetch.mock.calls[0]!;
+    expect(url).toBe("http://api/watches/w1/full-handoff");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({ fullHandoff: true });
   });
 });
 

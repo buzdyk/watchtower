@@ -10,6 +10,7 @@ import { ApiRequestError, type ChatBefore, type Client, type Run, samePr, STOPPE
 import { type Bundles, NoBundleError, pluginSkill, type TurnBundle } from "./bundle.ts";
 import { message } from "./errors.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
+import { handoffSkills } from "./handoff/blocks.ts";
 import type { GitHubPort, OpenPr } from "./github.ts";
 import { HAND_BACK, SAVE_ISSUE_DOCUMENT } from "./issue-tools.ts";
 import { LEASE_LAPSED } from "./lease.ts";
@@ -94,10 +95,12 @@ const SERVER = "watchtower";
 export const NO_TURN = new Set<string>(["scoping-complete", "file-extraction", "send-replies", "run-stopped"]);
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
 const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
-// A handoff run starts subagents and runs the skills of /wt:handoff-pr (ADR 0009). The names are of skills of the
-// bundle (ADR 0034).
+// A handoff run starts subagents and runs the skills that the steps of its shape call (ADR 0009, ADR 0031). The names
+// are of skills of the bundle (ADR 0034).
 const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
-const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
+// The skills of a handoff run with no stored shape: it started with /handoff-pr before the runner picked shapes, and
+// keeps them on each resume (ADR 0009, ADR 0031).
+const HANDOFF_PR_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
 // An answer run has the tools of a handoff run, and only the skills of /wt:answer-pr (ADR 0025).
 const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
 // A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list is a second check on the tools list.
@@ -364,9 +367,12 @@ export function createAgentTurn({
         await onStart?.();
         throw new TurnError(err instanceof NoBundleError ? err.message : `The runner could not record the bundle version of the turn: ${message(err)}`);
       }
-      // The skills of the session, by their names in the plugin. A handoff and an answer run list only the skills of
-      // their first skill. The skill gate denies the other skills, also in a subagent.
-      const skills = (r.kind === "handoff" ? HANDOFF_SKILLS : r.kind === "answer" ? ANSWER_SKILLS : bundle.skills).map(pluginSkill);
+      // The skills of the session, by their names in the plugin. A handoff run lists only the skills that the steps of
+      // its shape use, and a run with no shape, from before the runner picked shapes, the skills of /handoff-pr. An
+      // answer run lists only the skills of /answer-pr. The skill gate denies the other skills, also in a subagent.
+      const runSkills =
+        r.kind === "handoff" ? (r.handoffShape ? handoffSkills(r.handoffShape) : HANDOFF_PR_SKILLS) : r.kind === "answer" ? ANSWER_SKILLS : bundle.skills;
+      const skills = runSkills.map(pluginSkill);
       const plugin = { plugins: [{ type: "local" as const, path: bundle.dir }], skills };
       const gateSkills = { matcher: "Skill", hooks: [activity.gate(skillGate(skills))] };
       // A handoff, a merge and an answer run write to their worktree as an implementation run does.
@@ -444,7 +450,7 @@ export function createAgentTurn({
                 : systemAppend(
                     withLinear,
                     r.issue !== null,
-                    handoff && { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer },
+                    handoff && { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer, shape: r.handoffShape },
                     false,
                     null,
                     checks,

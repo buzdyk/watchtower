@@ -28,6 +28,7 @@ import type {
   ExtractionAction,
   ExtractionDecider,
   ExtractionStatus,
+  HandoffShape,
   FileThen,
   Finding,
   Watch,
@@ -338,6 +339,8 @@ export const watches = pgTable(
     mergeVerdict: jsonb("merge_verdict").$type<NonNullable<Watch["mergeVerdict"]>>(),
     // Who started the watch. Null for a watch from before the column: the migration does not fill it in.
     startedBy: text("started_by").$type<Actor>(),
+    // True: each handoff run of the watch gets the full shape (Watch.fullHandoff). False for a watch from before the column.
+    fullHandoff: boolean("full_handoff").notNull().default(false),
   },
   (t) => [
     index("watches_issue_idx").on(t.issue),
@@ -407,8 +410,12 @@ export const runs = pgTable(
     // When the user stopped the run. The lock of the stop: no later change of status, heartbeat or wakeup makes
     // the run active again.
     stoppedAt: timestamptz("stopped_at"),
-    // The bundle version that the last turn loaded (ADR 0034). Each change to running sets it.
+    // The bundle version that the turn loaded (ADR 0034). The claim sets it null. The change to running of a
+    // turn sets it, or a write of the runner of the turn on the running run after a claim.
     bundleVersionId: text("bundle_version_id").references((): AnyPgColumn => bundleVersions.id),
+    // The shape of a handoff run (Run.handoffShape). The runner sets it once. Null for the other kinds, and for a
+    // run from before the column.
+    handoffShape: jsonb("handoff_shape").$type<HandoffShape>(),
   },
   (t) => [
     index("runs_status_idx").on(t.status),
@@ -857,6 +864,7 @@ export const draftDocs = pgTable(
 // The instructions of the runs (ADR 0034). A bundle is a named set of files. Each write makes a new version, and
 // a version does not change: the api has no update and no delete of a version or of its files.
 export const bundles = pgTable("bundles", {
+  seq,
   name: text("name").primaryKey(),
   createdAt: timestamptz("created_at").notNull(),
 });
@@ -865,6 +873,7 @@ export const bundles = pgTable("bundles", {
 export const bundleVersions = pgTable(
   "bundle_versions",
   {
+    seq,
     id: text("id").primaryKey(),
     bundle: text("bundle")
       .notNull()
