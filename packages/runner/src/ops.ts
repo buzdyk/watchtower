@@ -33,7 +33,7 @@ const LOCAL_COMMITS_STEPS: readonly Step[] = [step(FETCH_STEP), step(MERGE_STEP)
 // The fixed command of each ops action (ADR 0017, ADR 0023), as steps. A step runs only when the step before it
 // exits 0, as with && in a shell. No input of the agent or of a route goes into a step. release: the steps of pull,
 // then the steps of the follow-up that pullFollowUp names for the files since the previous release, when it names one.
-// pull and release: the steps of a checkout with no local commits. pullSteps gives the steps for each checkout.
+// pull and release: the steps of a checkout with no local commits. actionSteps gives the steps for each checkout.
 export const OPS_COMMANDS: Record<OpsAction, readonly Step[]> = {
   runner: [["make", "runner"]],
   pull: PULL_STEPS,
