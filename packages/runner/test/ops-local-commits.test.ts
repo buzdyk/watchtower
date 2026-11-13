@@ -13,6 +13,7 @@ import { callTool, type ExecState, fakeExec, isRead, opsSetup } from "./ops-fake
 
 const FETCH = FETCH_STEP;
 const ABORT = "git merge --abort";
+const CONFLICTS = "git -c core.quotePath=false diff --name-only -z --diff-filter=U";
 const HEAD = "a".repeat(40);
 const MERGED = "d".repeat(40);
 const PREV = "c".repeat(40);
@@ -148,7 +149,7 @@ for (const action of ACTIONS) {
       expect(res.json.outputTail).toContain(`$ ${ABORT}`);
       expect(actions(exec)).toEqual([FETCH, FETCH, MERGE_STEP, ABORT]);
       // The files come before the abort: after it, git has no conflicts to give.
-      expect(exec.lines().indexOf("git -c core.quotePath=false diff --name-only -z --diff-filter=U")).toBeLessThan(exec.lines().indexOf(ABORT));
+      expect(exec.lines().indexOf(CONFLICTS)).toBeLessThan(exec.lines().indexOf(ABORT));
       expect(exec.state).toMatchObject({ head: HEAD, mergeInProgress: false, ahead: 1 });
       expect(exec.lines().some((l) => /reset|stash|--force|checkout|rebase/.test(l))).toBe(false);
       expect((await call(OP_FINISH, { status: "done", summary: "Done." })).error).toBe(true);
@@ -187,6 +188,20 @@ for (const action of ACTIONS) {
       expect(res.json.outputTail).toContain("git merge --abort exited with 128.");
       await finish(call, action, "failed", "The merge has a conflict.");
       expect(tools.finished()!.summary).toContain("`git merge --abort` failed, so the merge stays in progress. Nothing was pushed. A person ends the merge before the next pull or release.");
+    });
+
+    it("a merge in progress whose files with a conflict git cannot read: gives no conflicts, aborts, and says that the files are not known", async () => {
+      const { call, exec, tools } = await setup(action, { ahead: 1, behind: 2, conflicts: ["docs/x.md"] });
+      exec.state.fail[CONFLICTS] = { exitCode: 128, output: "fatal: index file corrupt\n" };
+      const res = await call(OP_EXECUTE);
+      expect(res.json).toMatchObject({ failedStep: MERGE_STEP, aborted: true });
+      expect(res.json).not.toHaveProperty("conflicts");
+      expect(res.json.outputTail).toContain(`$ ${CONFLICTS}\nfatal: index file corrupt`);
+      expect(exec.state.mergeInProgress).toBe(false);
+      await finish(call, action, "failed", "The merge stopped.");
+      expect(tools.finished()!.summary).toContain(
+        "stopped with a merge in progress. git cannot read the files with a conflict. The supervisor ran `git merge --abort`, so HEAD and the work tree did not move. Nothing was pushed. A person merges origin/main into main, resolves the conflict and pushes main.",
+      );
     });
 
     it("a merge that fails with no merge in progress: aborts nothing, and fails at the merge step", async () => {

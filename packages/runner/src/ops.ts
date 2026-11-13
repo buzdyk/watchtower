@@ -122,11 +122,12 @@ export type ExecuteResult = {
   // merge origin/main into them and push main (ADR 0035).
   localCommits?: number;
   // pull and release: the files with a conflict of a merge that stopped with a merge in progress (MERGE_HEAD), as git
-  // gave them before git merge --abort. None when no merge was in progress after the merge, or when MERGE_HEAD existed
-  // before the merge step or git cannot read it then: the supervisor aborts only the merge of the run.
+  // gave them before git merge --abort. None when git cannot read them: then aborted is set, and the files are not
+  // known. None also when the supervisor ran no git merge --abort, as for aborted.
   conflicts?: string[];
   // pull and release: true when git merge --abort of a merge in progress exited 0, false when it failed. None when the
-  // supervisor ran no git merge --abort, as for conflicts.
+  // supervisor ran no git merge --abort: no merge was in progress after the merge, or MERGE_HEAD existed before the
+  // merge step or git cannot read it then. The supervisor aborts only the merge of the run.
   aborted?: boolean;
   // release: the previous SHA, the SHA of the newest done release. Null for the first release.
   prevSha?: string | null;
@@ -287,17 +288,17 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     };
 
     // With a merge in progress (MERGE_HEAD), reads the files with a conflict, then runs git merge --abort. Each
-    // command goes in the output. No merge in progress: nothing to abort. A conflict list that git cannot read is
-    // empty: the abort runs all the same.
+    // command goes in the output. No merge in progress: nothing to abort. When git cannot read the files, conflicts is
+    // none, and the abort runs all the same.
     async function abortMerge(): Promise<Pick<ExecuteResult, "conflicts" | "aborted">> {
       const inProgress = await run("git", "rev-parse", "-q", "--verify", "MERGE_HEAD");
       if (inProgress.exitCode !== 0) return {};
       const unmerged = await exec("git", CONFLICTS_READ, { ...options, whole: true });
       if (unmerged.exitCode !== 0) output += `$ git ${CONFLICTS_READ.join(" ")}\n${unmerged.output}`;
-      const conflicts = unmerged.exitCode === 0 ? unmerged.output.split("\0").filter((f) => f !== "") : [];
+      const conflicts = unmerged.exitCode === 0 ? { conflicts: unmerged.output.split("\0").filter((f) => f !== "") } : {};
       const abort = await run("git", "merge", "--abort");
       output += `$ git merge --abort\n${abort.output}${abort.exitCode !== 0 ? `git merge --abort exited with ${abort.exitCode}.\n` : ""}`;
-      return { conflicts, aborted: abort.exitCode === 0 };
+      return { ...conflicts, aborted: abort.exitCode === 0 };
     }
 
     async function pulled(): Promise<Pick<ExecuteResult, "changedFiles" | "headMoved">> {

@@ -608,13 +608,18 @@ function localLine(n: number): string {
 }
 
 // The line of a merge of origin/main into local commits that stopped with a merge in progress (ADR 0035). The ops
-// agent resolves no conflict: a person does.
+// agent resolves no conflict: a person does. No conflicts: git cannot read the files with a conflict, so the merge can
+// have one.
 function stoppedMergeLine(e: ExecuteResult): string {
-  const files = e.conflicts?.length ? ` The merge has a conflict in: ${e.conflicts.join(", ")}.` : "";
+  const files = !e.conflicts
+    ? " git cannot read the files with a conflict."
+    : e.conflicts.length
+      ? ` The merge has a conflict in: ${e.conflicts.join(", ")}.`
+      : "";
   if (!e.aborted) {
     return `The merge of origin/main into the local commits stopped with a merge in progress.${files} \`git merge --abort\` failed, so the merge stays in progress. Nothing was pushed. A person ends the merge before the next pull or release.`;
   }
-  const resolve = e.conflicts?.length ? " A person merges origin/main into main, resolves the conflict and pushes main. Then the next pull or release runs as usual." : "";
+  const resolve = !e.conflicts || e.conflicts.length ? " A person merges origin/main into main, resolves the conflict and pushes main. Then the next pull or release runs as usual." : "";
   return `The merge of origin/main into the local commits stopped with a merge in progress.${files} The supervisor ran \`git merge --abort\`, so HEAD and the work tree did not move. Nothing was pushed.${resolve}`;
 }
 
