@@ -327,10 +327,18 @@ export function createSupervisor({
       throw err;
     }
     // The change to running comes first: it is the lock of the run, and the api refuses a change with a runner of an
-    // interrupted run. The run fails, so each answer of the run is acked: no later turn reads it.
+    // interrupted run. The run fails, so each answer of the run is acked: no later turn reads it. A failed ack does
+    // not stop the other acks.
     if (notOfTeam(action.data)) {
       await failNotOfTeam(found.id, action.data);
-      for (const x of new Set([...wakeups, ...others])) await client.wakeups.ack(x.id);
+      const failed = [...new Set([...wakeups, ...others])];
+      const acks = await Promise.allSettled(failed.map((x) => client.wakeups.ack(x.id)));
+      acks.forEach((ack, i) => {
+        if (ack.status === "fulfilled") return;
+        const x = failed[i]!;
+        delivered.add(x.id);
+        log(`ack ${x.reason} ${x.refId}: ${ack.reason}. A later tick acks it.`);
+      });
       return;
     }
     // Only a running run can wait.

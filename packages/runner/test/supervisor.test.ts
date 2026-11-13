@@ -1919,6 +1919,25 @@ describe("the supervisor of a team", () => {
     expect(pending).toEqual([]);
   });
 
+  it("acks each answer of a run that it fails with NOT_WT_ACTION when an ack fails, and logs the failure", async () => {
+    const s = await setup([], { team: "NS" });
+    s.fake.wakeups.pending.mockResolvedValue([
+      wakeup({ id: "wk1", runId: "ops1", refId: "q1" }),
+      wakeup({ id: "wk2", runId: "ops1", refId: "q2" }),
+    ]);
+    s.fake.wakeups.ack.mockImplementation(async (id: string) => {
+      if (id === "wk1") throw new Error("api down");
+      return wakeup({ id });
+    });
+    s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "pull", status: "waiting", sdkSessionId: "sdk-ops" }));
+    s.fake.questions.list.mockResolvedValue([]);
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(0);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", { status: "failed", error: NOT_WT_ACTION, summary: NOT_WT_ACTION, runner: SUPERVISOR_ID });
+    expect(s.fake.wakeups.ack.mock.calls.map(([id]) => id)).toEqual(["wk1", "wk2"]);
+    expect(s.log).toHaveBeenCalledWith("ack question-answered q1: Error: api down. A later tick acks it.");
+  });
+
   it("starts the turn of a claimed runner run", async () => {
     const s = await setup(
       [
