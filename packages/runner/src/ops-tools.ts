@@ -367,9 +367,9 @@ export function createOpsTools({
   type ReleaseEnd = { put: PutRelease | null; errors: string[] };
 
   // The end of the release for PUT /runs/:id/release (ADR 0023): the sha of HEAD, the failed step, and the PRs and
-  // the commits with no PR of the main line from the sha of the release before. The main line goes to HEAD, or to
-  // origin/main when origin/main does not have HEAD: so each commit of the list is on GitHub. A PR list that the
-  // supervisor cannot read has no PRs and no commits, with the reason in the summary and in prsError, masked as the
+  // the commits with no PR of the main line from the sha of the release before. The main line goes to the merge-base
+  // of HEAD and origin/main, which is HEAD when origin/main has HEAD: so each commit of the list is on GitHub and in
+  // HEAD. A PR list that the supervisor cannot read has no PRs and no commits, with the reason in the summary and in prsError, masked as the
   // summary. With no sha of HEAD there is no report, and the api ends the release failed at the end of the run.
   async function releaseEnd(status: OpsFinish["status"]): Promise<ReleaseEnd> {
     const sha = await ops.head().catch((err: Error) => err);
