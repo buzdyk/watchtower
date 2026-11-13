@@ -2190,6 +2190,29 @@ describe("the runner action of a project", () => {
     expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
   });
 
+  // stopOnSignals: stop() first, then the abort of the signal of serve. The run ends between the two.
+  it("exits with 0 when the stop of the user comes after op_finish and before the end of the turn", async () => {
+    const finished = deferred();
+    const s = await project([
+      async function* ({ call, options }) {
+        yield init("sdk-ops");
+        await call(OP_FINISH, { status: "failed", summary: "Stop." });
+        finished.resolve();
+        await new Promise((resolve) => options.abortController!.signal.addEventListener("abort", resolve));
+        throw new Error("aborted");
+      },
+    ]);
+    const ctl = new AbortController();
+    const exit = vi.fn();
+    const serving = superviseThenExit(s.supervisor, ctl.signal, exit);
+    await finished.promise;
+    void s.supervisor.stop().then(() => ctl.abort());
+    await serving;
+    expect(exit.mock.calls).toEqual([[0]]);
+    expect(statusUpdates(s).at(-1)).toEqual(["ops1", expect.objectContaining({ status: "failed" })]);
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
+  });
+
   it("logs the line of the runner action for another contract of the api, and claims", async () => {
     const s = await setup([], { team: "NS" });
     s.fake.health.mockResolvedValue({ ok: true, contract: "other" });

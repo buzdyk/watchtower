@@ -116,6 +116,8 @@ export function createSupervisor({
   // The controller of each turn in progress, with the ops tools of the turn.
   const controllers = new Map<AbortController, OpsToolset>();
   let stopped = false;
+  // True after a call of stop(): a stop of the user. serve then gives "stopped", also after the end of a runner run.
+  let stopCalled = false;
   const mask = (text: string) => masked(text, env);
   // The claimed runs that the supervisor cannot read and did not fail yet: the ID and the error.
   const unfailed = new Map<string, string>();
@@ -369,6 +371,9 @@ export function createSupervisor({
   async function turn(r: OpsRun, prompt: string, resumeId: string | null, onStart?: () => Promise<void>): Promise<void> {
     const ended = await runTurn(r, prompt, resumeId, onStart);
     if (!ended || !isProject(team) || r.opsAction !== "runner") return;
+    // A stop that came before the end of the turn wins: the start script must not start a supervisor that the user
+    // stopped.
+    if (stopped) return;
     // No tick claims or resumes a run after this: stopped is set before the turn returns.
     stopped = true;
     log(SUPERVISOR_RESTARTS);
@@ -570,20 +575,27 @@ export function createSupervisor({
       await sleep(pollMs, until);
     }
     await reporting;
-    // A stop by the signal wins: the start script must not start a supervisor that the user stopped.
-    if (signal.aborted || !restart.signal.aborted) return "stopped";
-    await stop();
-    return "restart";
+    // A stop of the user wins: the start script must not start a supervisor that the user stopped.
+    const userStop = () => signal.aborted || stopCalled;
+    if (userStop() || !restart.signal.aborted) return "stopped";
+    await halt();
+    return userStop() ? "stopped" : "restart";
   }
 
   async function idle(): Promise<void> {
     while (busy) await busy;
   }
 
+  // The stop of the user, as halt. serve then gives "stopped".
+  async function stop(): Promise<void> {
+    stopCalled = true;
+    await halt();
+  }
+
   // Stops the turn in progress. Its run is interrupted, and the next supervisor resumes it. An op_execute in
   // progress ends first: an abort does not stop its command, and a SIGKILL of the supervisor can stop make up
   // between the stop and the start of the runner. The heartbeat goes on until the abort.
-  async function stop(): Promise<void> {
+  async function halt(): Promise<void> {
     stopped = true;
     await Promise.all([...controllers.values()].map((tools) => tools.executing()));
     for (const c of controllers.keys()) c.abort();

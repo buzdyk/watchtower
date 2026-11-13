@@ -43,7 +43,7 @@ In a project devcontainer (a team other than `WT`), `runner` installs the runner
 - `op_health` is healthy when the api answers `GET /health` and a new runner holds the runner lease of the team. It reads no compose services. After `op_execute` it waits up to 1 minute.
 - The summary of the run says that the supervisor starts again on the new package.
 
-After the run ends, `done` or `failed`, the supervisor posts the end of the run, stops cleanly and exits with code 75 (`SUPERVISOR_RESTART_EXIT`). The start script of the runner package then starts the supervisor again on the new package. A run that waits for an answer gives no exit with 75. A stop of the supervisor interrupts the run, as in `WT`, and the supervisor exits with 0.
+After the run ends, `done` or `failed`, the supervisor posts the end of the run, stops cleanly and exits with code 75 (`SUPERVISOR_RESTART_EXIT`). The start script of the runner package then starts the supervisor again on the new package. A run that waits for an answer gives no exit with 75. A stop of the supervisor interrupts the run, as in `WT`, and the supervisor exits with 0. It also exits with 0 when the run ends after the stop.
 
 In `WT`, `runner` is `make runner`, and the supervisor does not exit after the run.
 
