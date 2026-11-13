@@ -161,7 +161,7 @@ describe("handoff prompts", () => {
 
   it("tell a handoff run with a shape to follow the steps of its first message", () => {
     expect(systemAppend(true, true, { pr: 42, shape: { proof: "shots", review: "full" } })).toContain(
-      "This is a handoff run on PR #42. Follow the steps in your first message, in order. They replace /handoff-pr of the repo in this run.",
+      "This is a handoff run on PR #42. Follow the steps in your first message, in order. They replace /wt:handoff-pr in this run.",
     );
   });
 
