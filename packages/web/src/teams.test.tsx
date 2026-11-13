@@ -551,3 +551,29 @@ describe("the stacks of done watches on the Done page", () => {
     expect(await v.findByRole("link", { name: "1 stack of done watches of WT still up" })).toBeInTheDocument();
   });
 });
+
+describe("a failed load of the teams on Scoping, Chats and Done", () => {
+  it.each(["/watches/scoping", "/watches/chats"])("says on %s that only the checkout of WT shows", async (path) => {
+    const v = view(fakeClient(twoTeams({ runners: down })), path);
+    expect(await v.findByText(/^Could not load the teams/)).toHaveTextContent("Could not load the teams: only the checkout of WT shows.");
+    expect(v.getByText(/^Could not load the teams/)).toHaveAttribute("role", "status");
+    const list = v.getByRole("list", { name: "Checkouts" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it("says on the Done page that only the stacks of WT show", async () => {
+    const v = view(fakeClient(twoTeams({ runners: down })), "/watches/done");
+    expect(await v.findByText(/^Could not load the teams/)).toHaveTextContent("Could not load the teams: only the stacks of WT show.");
+    expect(v.getByText(/^Could not load the teams/)).toHaveAttribute("role", "status");
+  });
+
+  it.each(["/watches/scoping", "/watches/done"])("says nothing on %s when the teams load", async (path) => {
+    const client = fakeClient(twoTeams());
+    const v = view(client, path);
+    await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
+    await act(async () => {
+      await client.runners.list.mock.results[0]!.value;
+    });
+    expect(v.queryByText(/^Could not load the teams/)).not.toBeInTheDocument();
+  });
+});

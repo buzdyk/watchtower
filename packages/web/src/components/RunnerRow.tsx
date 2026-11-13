@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { Link } from "react-router";
-import { MAIN_TEAM, useRunners, useTeams } from "../runners.tsx";
+import { MAIN_TEAM, useRunners, useTeams, useTeamsFailed } from "../runners.tsx";
 import { useNow } from "../useLive.ts";
 import { CheckoutLine } from "./CheckoutLine.tsx";
 import { ClaimLine } from "./ClaimLine.tsx";
@@ -104,20 +104,29 @@ function RunnerHead({ id, team }: { id: string; team: string }) {
 }
 
 // The checkout part of each runner row: the team, the repo and the line of its checkout. Scoping runs and chats read
-// the primary checkout of the runner of their team.
+// the primary checkout of the runner of their team. After a failed first load of the teams, only WT shows, and a
+// status says why.
 export function TeamCheckouts() {
   const teams = useTeams();
+  const failed = useTeamsFailed();
   return (
-    <ul className="runner-rows" aria-label="Checkouts">
-      {teams.map((team) => (
-        <li key={team}>
-          <p className="card-meta runner-head">
-            <span className="runner-team">{team}</span>
-            <RepoOf team={team} />
-          </p>
-          <CheckoutLine team={team} />
-        </li>
-      ))}
-    </ul>
+    <>
+      {failed && (
+        <p className="card-meta" role="status">
+          Could not load the teams: only the checkout of WT shows.
+        </p>
+      )}
+      <ul className="runner-rows" aria-label="Checkouts">
+        {teams.map((team) => (
+          <li key={team}>
+            <p className="card-meta runner-head">
+              <span className="runner-team">{team}</span>
+              <RepoOf team={team} />
+            </p>
+            <CheckoutLine team={team} />
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }

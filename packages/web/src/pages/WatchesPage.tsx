@@ -19,7 +19,7 @@ import { PrLink } from "../components/PrLink.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { RunStatusIcon } from "../components/RunStatusIcon.tsx";
 import { TeamCheckouts } from "../components/RunnerRow.tsx";
-import { MAIN_TEAM, useTeams } from "../runners.tsx";
+import { MAIN_TEAM, useTeams, useTeamsFailed } from "../runners.tsx";
 import { formatDate, formatDuration } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { useLive, useNow } from "../useLive.ts";
@@ -256,10 +256,23 @@ export function DonePage() {
 }
 
 // One line for each team of the runners, each from the stacks report of the runner of its team (ADR 0033). With two
-// teams or more, each line names its team.
+// teams or more, each line names its team. After a failed first load of the teams, only WT shows, and a status says
+// why.
 function TeamStacksStillUp() {
   const teams = useTeams();
-  return teams.map((team) => <TeamStacks key={team} team={team} named={teams.length > 1} />);
+  const failed = useTeamsFailed();
+  return (
+    <>
+      {failed && (
+        <p className="card-meta" role="status">
+          Could not load the teams: only the stacks of WT show.
+        </p>
+      )}
+      {teams.map((team) => (
+        <TeamStacks key={team} team={team} named={teams.length > 1} />
+      ))}
+    </>
+  );
 }
 
 function TeamStacks({ team, named }: { team: string; named: boolean }) {
