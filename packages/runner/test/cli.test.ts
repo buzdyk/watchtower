@@ -110,6 +110,13 @@ describe("cli serve", () => {
     });
   }, 60_000);
 
+  it("fails on a WATCHTOWER_TEAM that is not a team of the contract", async () => {
+    expect(await serve({ WATCHTOWER_RUN: "", LINEAR_TOKEN: "x", WATCHTOWER_TEAM: "wt" })).toMatchObject({
+      code: 1,
+      stderr: 'WATCHTOWER_TEAM must be one of NS, WT, not "wt".\n',
+    });
+  }, 60_000);
+
   it("fails on --max-runs 0", async () => {
     expect(await serve({ WATCHTOWER_RUN: "", LINEAR_TOKEN: "x" }, ["--max-runs", "0"])).toMatchObject({
       code: 1,

@@ -2,6 +2,7 @@ import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { PutRunStack, PutStacks, Run } from "@watchtower/contract";
+import { readMakeTargets, stackMode } from "./makefile.ts";
 import { commandEnv, type Exec, parseComposePs, runnerPidOf, spawnExec } from "./ops.ts";
 import { masked } from "./run-env.ts";
 import { COMPOSE_LS_TIMEOUT_MS, composeProject, envProject, parseComposeLs, realDir } from "./stacks.ts";
@@ -11,7 +12,7 @@ import { worktreeOf } from "./worktree.ts";
 // the target repo, and sends it to the newest run of that worktree. So a stack that stays up after its run ends still
 // shows. Each pass also sends one snapshot of all the worktree stacks of the host to PUT /stacks (ADR 0032), also of a
 // stack with no run. The report only reads Docker: the sweep of ADR 0022 is the only part that stops a stack or removes
-// a worktree.
+// a worktree. A repo with no stack (docs/target-repo.md) gets the snapshot, and no report to a run.
 export type StackReportPort = {
   // One pass over the worktrees. An abort of the signal kills the docker command that runs, and sends no more PUT.
   report: (signal: AbortSignal) => Promise<void>;
@@ -183,7 +184,17 @@ export function createStackReport({
     if (signal.aborted) return;
     const listed = await listProjects(signal);
     if (signal.aborted) return;
-    if (perRun) await reportRuns(newest, dirs, kept, signal);
+    // Only a repo in stack mode gets a report to a run (docs/target-repo.md). When the Makefile does not read, the pass
+    // sends no report to a run. The snapshot does not change.
+    let stackRepo = false;
+    try {
+      stackRepo = stackMode(await readMakeTargets(repo)).mode === "stack";
+      logged.delete("makefile");
+    } catch (err) {
+      if (!signal.aborted) once("makefile", `${err instanceof Error ? err.message : String(err)}: the pass sends no report to a run`);
+    }
+    if (signal.aborted) return;
+    if (perRun && stackRepo) await reportRuns(newest, dirs, kept, signal);
     if (signal.aborted) return;
     await sendSnapshot(listed, newest, dirs, kept, signal);
   }

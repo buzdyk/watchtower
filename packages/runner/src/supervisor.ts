@@ -507,7 +507,9 @@ export function createSupervisor({
   async function reportRelease(runId: string, release: PutRelease): Promise<{ line: string | null; notDone: boolean }> {
     try {
       const done = await retryPost((o) => client.releases.finish(runId, release, o));
-      log(`ops run ${runId}: release ${done.status} at ${done.sha}, ${done.prs.length} PRs`);
+      const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+      const commits = done.commits.length ? `, ${count(done.commits.length, "commit")} with no PR` : "";
+      log(`ops run ${runId}: release ${done.status} at ${done.sha}, ${count(done.prs.length, "PR")}${commits}`);
       return { line: null, notDone: done.status !== "done" };
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 409 && err.message.startsWith(RELEASE_IS)) {

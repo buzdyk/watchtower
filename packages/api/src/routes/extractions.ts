@@ -471,8 +471,9 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         if (input.leftover) requireUnfiled(extraction);
         else requireFileable(extraction);
         requireNotDone(await requireWatch(tx, extraction.watchId));
-        // Only the runner of the team of the extraction files it (ADR 0033).
-        if (input.team !== undefined) await requireRunnerTeam(tx, input.team, "team");
+        // Only the runner of the team of the extraction files it (ADR 0033). Without a team in the input, the
+        // extraction keeps its team, and that team needs a runner too: else no runner lists the wakeup.
+        await requireRunnerTeam(tx, input.team ?? extraction.team, "team");
         await fileExtraction(tx, extraction, input, input.leftover ? "watchtower" : "user");
         return requireExtraction(tx, extraction.id);
       });
