@@ -1221,7 +1221,7 @@ describe("the file lists of git in a checkout, longer than EXEC_OUTPUT_MAX", () 
   it("pull: the files of the fast-forward keep the migration", async () => {
     const { files, migration, ops } = await longPull();
     const res = await ops.execute("pull");
-    expect(res).toMatchObject({ exitCode: 0, fastForwarded: true });
+    expect(res).toMatchObject({ exitCode: 0, headMoved: true });
     expect(res.changedFiles).toContain(migration);
     expect(res.changedFiles).toHaveLength(files.length);
   });
