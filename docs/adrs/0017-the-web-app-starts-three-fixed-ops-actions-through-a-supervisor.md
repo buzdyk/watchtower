@@ -43,11 +43,12 @@ runner never claims an ops run or its wakeups, and its stale-heartbeat check ski
 supervisor runs the stale-heartbeat check for ops runs, as the runner does for the other runs.
 
 `make up`, `make down` and `make runner` do not stop the supervisor. `make up` starts it when it
-does not run, with the conditions under which it starts the runner. The supervisor runs in a loop
-of the Makefile. `make supervisor` stops the loop and starts a new one. A supervisor that a
-Makefile without the loop started gets a handover: `make runner` and `make up` start a detached
-process that waits for the end of the ops run and then runs `make supervisor`. The supervisor
-reports to the api each minute. When no current report exists, the web app disables the buttons.
+does not run, with the conditions under which it starts the runner. The supervisor runs in the
+loop of `scripts/supervisor-loop`. `make supervisor` stops the loop and starts a new one. A
+supervisor that a Makefile without the loop started gets a handover: `make runner` and `make up`
+start a detached process that waits for the end of the ops run and then runs `make supervisor`.
+The supervisor reports to the api each minute. When no current report exists, the web app
+disables the buttons.
 
 After a run that changed the code of the supervisor ends, and when its `make install` exited 0,
 the supervisor stops and exits with 75. The loop then starts it again on the new code. When
@@ -127,10 +128,10 @@ Rejected:
   The pull installs the dependencies of the runner, and they take effect after the `runner` or the
   `up` action. A change to `watchtower.yaml` takes effect after the `runner` action. A change to
   the supervisor (`packages/runner/src`, `packages/contract`, `packages/runner/package.json`,
-  `packages/runner/tsconfig.json`, `pnpm-lock.yaml`) takes effect after the run of the pull, when
-  its `make install` exited 0: the supervisor exits with 75 and the loop starts it again. A change
-  to `scripts/supervisor-loop` or the `Makefile` takes effect only after `make supervisor`: the
-  summary says so. Other pulls and releases need no command in a shell.
+  `packages/runner/tsconfig.json`, `pnpm-lock.yaml`, `scripts/supervisor-loop`) takes effect after
+  the run of the pull, when its `make install` exited 0: the supervisor exits with 75, and the loop
+  runs the new `scripts/supervisor-loop` and starts the supervisor again. Each `make` command reads
+  the `Makefile` again. A pull or a release needs no command in a shell.
 - A new action, or a change to the tools of the ops agent, needs a new ADR.
 
 ## Related

@@ -16,17 +16,16 @@ The supervisor reports `PUT /supervisor` with its pid each minute. The web app d
 
 ## The restart after a change to the supervisor
 
-The supervisor loads the code of `packages/runner/src`, `packages/contract`, `packages/runner/package.json`, `packages/runner/tsconfig.json` and `pnpm-lock.yaml` at its start (`changesSupervisor` in `src/ops.ts`). A pull or a release can change them. When its `make install` exits 0, the summary of the run says "The supervisor starts again on the new code after this run." When the files of the pull or of the release are not known, the summary says it too. A release whose follow-up fails ran `make install` before the follow-up, so it counts.
+The supervisor loads the code of `packages/runner/src`, `packages/contract`, `packages/runner/package.json`, `packages/runner/tsconfig.json` and `pnpm-lock.yaml` at its start, and the loop reads `scripts/supervisor-loop` again at a new start (`changesSupervisor` in `src/ops.ts`). Each `make` command reads the `Makefile` again, so a change to it needs no new start. A pull or a release can change them. When its `make install` exits 0, the summary of the run says "The supervisor starts again on the new code after this run." When the files of the pull or of the release are not known, the summary says it too. A release whose follow-up fails ran `make install` before the follow-up, so it counts.
 
 When `make install` fails or does not run, the supervisor keeps its old code: a new start on the new code with the old dependencies can fail, and then the loop ends with no supervisor. The summary says that the supervisor starts again after a pull or a release whose `make install` succeeds. The supervisor keeps that restart pending. The next pull or release whose `make install` exits 0 then restarts it, also when it changes no file.
 
-After that run ends, `done` or `failed`, and after the report of a release, the supervisor claims no other run. It stops as `make supervisor` stops it, and exits with 75 (`SUPERVISOR_RESTART_EXIT`). The loop then starts the supervisor again in the same session, on the new code. The new supervisor appends to `.data/supervisor.log`.
+After that run ends, `done` or `failed`, and after the report of a release, the supervisor claims no other run. It stops as `make supervisor` stops it, and exits with 75 (`SUPERVISOR_RESTART_EXIT`). The loop then runs `scripts/supervisor-loop` again with `exec`: the same pid, the same session and the same pid file. The new script starts the supervisor again, on the new code. The new supervisor appends to `.data/supervisor.log`.
 
 - A run that waits for an answer does not end, so the supervisor does not exit. The exit comes when the run ends after the answer.
-- A run with no `op_execute`, or with files that do not change the supervisor, gives no exit, unless a restart is pending.
+- A run with no `op_execute`, a `runner` or `up` run, or a pull or a release whose files do not change the supervisor gives no exit. When a restart is pending, a pull or a release whose `make install` exits 0 gives the exit.
 - When the query of the agent stops while `op_execute` runs, the supervisor waits for the command before the end of the run. A change to the supervisor by that command then gives the exit too.
 - A supervisor out of the loop (no `SUPERVISOR_LOOP=1`, for example `pnpm --filter @watchtower/runner start supervise`) does not exit. The summary says to run `make supervisor` to load the new supervisor.
-- A pull or a release that changes `scripts/supervisor-loop` or the `Makefile` gives a line in the summary: run `make supervisor` to load the new loop. The loop and the command of the supervisor do not change at a new start of the supervisor.
 - The supervisor exits with another code, or a signal stops it: the loop ends, and no supervisor runs, as after a crash. Run `make supervisor` or `make up`.
 - `make supervisor` stops the loop and the supervisor. The loop does not start a supervisor again. Then one new loop starts.
 
