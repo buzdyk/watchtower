@@ -9,8 +9,9 @@ import {
 } from "@watchtower/contract";
 import { useClient, type WebClient } from "../client.tsx";
 import { useScrollBox } from "../components/scrollBox.ts";
-import { lineDiff } from "../diff.ts";
+import { lineDiff, type DiffLine } from "../diff.ts";
 import { Time } from "../components/Time.tsx";
+import { Markdown } from "../components/Markdown.tsx";
 
 // The draft of the epic of a watch, and the open questions of its issue from all runs. Null: the
 // issue has no draft yet.
@@ -249,16 +250,23 @@ function DocCard({ doc }: { doc: DraftDoc }) {
 }
 
 // The diff from the markdown before the first save of the last turn. A new doc, or a doc with no
-// changed line, shows its markdown.
+// changed line, shows its markdown rendered. Its headings start below the card title (h3).
 function Spec({ doc }: { doc: DraftDoc }) {
-  const id = useId();
   const diff = doc.previous === null ? [] : lineDiff(doc.previous, doc.markdown);
-  const same = diff.every((line) => line.kind === "same");
-  // .spec wraps its lines, so only a long word, for example a URL, makes the box scroll to the side.
-  const box = useScrollBox<HTMLPreElement>(same ? "Markdown" : "Changes");
-  if (same) {
-    return <pre className="spec" {...box}>{doc.markdown}</pre>;
+  if (diff.every((line) => line.kind === "same")) {
+    return (
+      <div className="spec-markdown">
+        <Markdown text={doc.markdown} top={4} />
+      </div>
+    );
   }
+  return <SpecDiff diff={diff} />;
+}
+
+function SpecDiff({ diff }: { diff: DiffLine[] }) {
+  const id = useId();
+  // .spec wraps its lines, so only a long word, for example a URL, makes the box scroll to the side.
+  const box = useScrollBox<HTMLPreElement>("Changes");
   return (
     <figure className="diff-figure" aria-labelledby={`${id}-caption`}>
       <figcaption id={`${id}-caption`} className="diff-caption">Changes in the last turn</figcaption>
