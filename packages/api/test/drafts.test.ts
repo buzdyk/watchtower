@@ -787,6 +787,24 @@ describe("draft publish", () => {
     expect(end.status).toBe(409);
   });
 
+  it("fails the publish of a done run of the watch when the issue leaves its team", async () => {
+    const { client, run, rooted } = await opened();
+    await rooted();
+    await client.runs.update(run.id, { status: "done" });
+    await client.drafts.complete("WT-1");
+    expect((await client.wakeups.pending()).map((w) => w.reason)).toEqual(["scoping-complete"]);
+    await client.issues.upsert([
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-1"], updatedAt: "2026-10-30T00:00:00.000Z" }),
+    ]);
+
+    expect(await client.drafts.get("WT-1")).toMatchObject({
+      publishing: false,
+      publishFailure: { step: "check", ref: null, error: PUBLISH_ISSUE_LEFT_TEAM, changed: [] },
+    });
+    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.runs.get(run.id)).toMatchObject({ status: "done" });
+  });
+
   it("gives 409 for a publish step after the publish ended", async () => {
     const { call, client, run, save, rooted } = await opened();
     await rooted();
