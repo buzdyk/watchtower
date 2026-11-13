@@ -38,6 +38,23 @@ describe("readMakeTargets", () => {
     });
   });
 
+  // GNU make has no rule for a target-specific variable (down: FLAGS := -v) or for a line in a define block.
+  it("reads no rule from a target-specific variable or from a line in a define block", async () => {
+    const targets = await readMakeTargets(repoWith("worktree:\ndefine HELP\nup: start\nendef\ndown: FLAGS := -v\n"));
+    expect(targets).toEqual({ makefile: true, worktree: true, up: false, down: false, install: false });
+    expect(stackMode(targets)).toEqual({ mode: "no-stack" });
+    for (const line of ["down: FLAGS = x", "down: export FOO=1", "down: override X += 1", "down: private Y ?= 1", "down:: Z != date"]) {
+      expect((await readMakeTargets(repoWith(`${line}\n`))).down, line).toBe(false);
+    }
+    const defines = "export define A :=\nup:\nendef\noverride define B =\ndefine C\ndown:\nendef\ninstall:\nendef\n";
+    expect(await readMakeTargets(repoWith(defines))).toEqual({ makefile: true, worktree: false, up: false, down: false, install: false });
+  });
+
+  it("reads a rule with prerequisites, an order-only prerequisite or a recipe on its line, and after a recipe line define", async () => {
+    const repo = repoWith("worktree: install\n\tdefine X\nup: | dir\ndown: ; @echo FOO=1\ninstall::\n");
+    expect(await readMakeTargets(repo)).toEqual({ makefile: true, worktree: true, up: true, down: true, install: true });
+  });
+
   it("gives no target and no Makefile for a repo with no Makefile", async () => {
     expect(await readMakeTargets(repoWith(null))).toEqual({ makefile: false, worktree: false, up: false, down: false, install: false });
   });
