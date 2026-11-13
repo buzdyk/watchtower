@@ -45,6 +45,26 @@ describe("checkout", () => {
     expect(await client.checkout.get()).toEqual(first);
   });
 
+  it("keeps one report for each team, and reads WT with no team", async () => {
+    const { client } = await setup();
+    const current = { status: "current" as const, base: "main", commit: "fed4321", behind: 0, reason: null };
+    const ns = await client.checkout.report(current, { team: "NS" });
+    const wt = await client.checkout.report(skipped);
+    expect(await client.checkout.get({ team: "NS" })).toEqual(ns);
+    expect(ns.report).toMatchObject(current);
+    expect(await client.checkout.get({ team: "WT" })).toEqual(wt);
+    expect(await client.checkout.get()).toEqual(wt);
+    expect(await client.checkout.get({ team: "OPS" })).toEqual({ report: null });
+  });
+
+  it("answers 400 for a team that is not a team key", async () => {
+    const { call } = await setup();
+    for (const team of ["wt", "1W", ""]) {
+      expect((await call("GET", `/checkout?team=${team}`)).status).toBe(400);
+      expect((await call("PUT", `/checkout?team=${team}`, skipped)).status).toBe(400);
+    }
+  });
+
   it("needs the token", async () => {
     const { call } = await setup();
     expect((await call("GET", "/checkout", undefined, null)).status).toBe(401);

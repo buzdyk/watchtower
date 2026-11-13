@@ -11,6 +11,7 @@ import {
   CreateRun,
   CreateWatch,
   HandoffShape,
+  IssueKey,
   OpsState,
   PutPublish,
   PutRelease,
@@ -37,6 +38,7 @@ import {
   SaveDraftDoc,
   SuggestIssues,
   Timestamp,
+  Team,
   UpdateQuestion,
   UpdateRun,
   Watch,
@@ -63,6 +65,15 @@ describe("Timestamp", () => {
     for (const at of ["0001-01-01T00:00:00Z", "2026-10-29T06:00:00.000Z", "9999-12-31T23:59:59.999Z"]) {
       expect(Timestamp.safeParse(at).success).toBe(true);
     }
+  });
+});
+
+describe("Team and IssueKey", () => {
+  it("take a team key with a digit after its first letter, as Linear gives", () => {
+    for (const team of ["WT", "AB2", "A1B"]) expect(Team.safeParse(team).success).toBe(true);
+    for (const team of ["", "wt", "2B", "W-T", "W T"]) expect(Team.safeParse(team).success).toBe(false);
+    for (const key of ["WT-12", "AB2-3"]) expect(IssueKey.safeParse(key).success).toBe(true);
+    for (const key of ["2B-3", "ab2-3", "AB2", "AB2-", "AB2-x"]) expect(IssueKey.safeParse(key).success).toBe(false);
   });
 });
 
@@ -547,9 +558,10 @@ describe("ops follow-up", () => {
 
 describe("releases", () => {
   const ok = { status: "done", sha: "a".repeat(40), failedStep: null, prs: [{ number: 3, title: "t", url: "https://github.com/o/r/pull/3" }] };
+  const commit = { sha: "d".repeat(40), subject: "docs: a typo", url: `https://github.com/o/r/commit/${"d".repeat(40)}` };
 
   it("takes the end of a release, and no other field in it or in a PR", () => {
-    expect(PutRelease.parse(ok)).toEqual({ ...ok, prsError: null });
+    expect(PutRelease.parse(ok)).toEqual({ ...ok, commits: [], prsError: null });
     expect(PutRelease.safeParse({ ...ok, finishedAt: "2026-11-01T00:00:00.000Z" }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, prs: [{ ...ok.prs[0], issue: "WT-1" }] }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, status: "running" }).success).toBe(false);
@@ -588,8 +600,18 @@ describe("releases", () => {
     expect(PutRelease.parse({ ...none, prsError: "The release has no PR list." }).prsError).toBe("The release has no PR list.");
     const withPr = PutRelease.safeParse({ ...ok, prsError: "The release has no PR list." });
     expect(withPr.success).toBe(false);
-    expect(withPr.error?.issues).toMatchObject([{ path: ["prsError"], message: "a release with prsError has no PRs" }]);
+    expect(withPr.error?.issues).toMatchObject([{ path: ["prsError"], message: "a release with prsError has no PRs and no commits" }]);
+    const withCommit = PutRelease.safeParse({ ...none, commits: [commit], prsError: "The release has no PR list." });
+    expect(withCommit.success).toBe(false);
+    expect(withCommit.error?.issues).toMatchObject([{ path: ["prsError"], message: "a release with prsError has no PRs and no commits" }]);
     expect(PutRelease.safeParse({ ...none, prsError: "" }).success).toBe(false);
+  });
+
+  it("takes the commits with no PR, and no other field in a commit", () => {
+    expect(PutRelease.parse({ ...ok, commits: [commit] }).commits).toEqual([commit]);
+    expect(PutRelease.safeParse({ ...ok, commits: [{ ...commit, issue: "WT-1" }] }).success).toBe(false);
+    expect(PutRelease.safeParse({ ...ok, commits: [{ ...commit, sha: "abc" }] }).success).toBe(false);
+    expect(PutRelease.safeParse({ ...ok, commits: [{ ...commit, url: "not a url" }] }).success).toBe(false);
   });
 
   describe("PutPublish", () => {

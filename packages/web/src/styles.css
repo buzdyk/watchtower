@@ -828,6 +828,17 @@ a {
   font-size: var(--text-sm);
 }
 
+.release-list-label {
+  margin: var(--space-3) 0 0;
+  color: var(--gray-11);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.release-list-label + .release-prs {
+  margin-top: var(--space-1);
+}
+
 .checkout-state.checkout-warn {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius);

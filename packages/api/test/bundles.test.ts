@@ -299,10 +299,11 @@ describe("the bundle of a team", () => {
     expect((await call("PUT", "/teams/WT/bundle", { bundle: "nope" })).status).toBe(404);
   });
 
-  it("an unknown team gives 400", async () => {
+  it("a team key that is not valid gives 400, and a team with no bundle gives 404", async () => {
     const { call } = await setup();
-    expect((await call("GET", "/teams/XX/bundle")).status).toBe(400);
-    expect((await call("PUT", "/teams/XX/bundle", { bundle: "wt" })).status).toBe(400);
+    expect((await call("GET", "/teams/wt/bundle")).status).toBe(400);
+    expect((await call("PUT", "/teams/wt/bundle", { bundle: "wt" })).status).toBe(400);
+    expect((await call("GET", "/teams/AB2/bundle")).status).toBe(404);
   });
 
   it("PUT /teams/:team/bundle again moves the team to the new bundle, and the next read gets its current version", async () => {

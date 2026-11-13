@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import {
   LEASE_TTL_MS,
   ReleaseLease,
@@ -8,46 +8,60 @@ import {
   type RunnerState,
   ReportRunner,
   TakeLease,
+  type Team,
 } from "@watchtower/contract";
 import { type Api, first } from "../db/index.ts";
 import { runnerReport } from "../db/schema.ts";
-import { now, readBody } from "../http.ts";
+import { now, readBody, teamOf } from "../http.ts";
 
-// The last report of the state of the claim of the runner, and of its pause at a usage limit. A new report
-// replaces it.
-// The runner lease is on the same row: one runner process works at a time (WT-436).
-export function runnerRoutes(db: Api) {
-  const state = async (): Promise<RunnerState> => {
-    const row = await first(db.select().from(runnerReport).limit(1));
-    // A lease with no expiry is not a lease that a runner holds: the next take gets it.
-    const lease = row?.leaseRunner && row.leasePid !== null && row.leaseExpiresAt ? leaseOf(row) : null;
-    // A row that only the lease made has no report.
-    if (!row?.reportedAt) return { report: null, lease };
-    const { claimStopReason: reason, claimStopSince: since, claimRetryAt: retryAt, reportedAt } = row;
-    const claimStop = reason !== null && since !== null && retryAt !== null ? { reason, since, retryAt } : null;
-    const { usageLimitSince, usageLimitResetsAt: resetsAt, usageLimitType: limit } = row;
-    const usageLimit =
-      usageLimitSince !== null && resetsAt !== null ? { since: usageLimitSince, resetsAt, limit } : null;
-    return { report: { claimStop, usageLimit, reportedAt } satisfies RunnerReport, lease };
-  };
+type LeaseRow = { leaseRunner: string | null; leasePid: number | null; leaseExpiresAt: string | null };
+const leaseOf = (row: LeaseRow): RunnerLease => ({
+  runner: row.leaseRunner!,
+  pid: row.leasePid!,
+  expiresAt: row.leaseExpiresAt!,
+});
+const leaseColumns = {
+  leaseRunner: runnerReport.leaseRunner,
+  leasePid: runnerReport.leasePid,
+  leaseExpiresAt: runnerReport.leaseExpiresAt,
+};
 
-  type LeaseRow = { leaseRunner: string | null; leasePid: number | null; leaseExpiresAt: string | null };
-  const leaseOf = (row: LeaseRow): RunnerLease => ({
-    runner: row.leaseRunner!,
-    pid: row.leasePid!,
-    expiresAt: row.leaseExpiresAt!,
+// The state of the runner of the team from its row. No row: no report and no lease.
+function stateOf(team: Team, row: typeof runnerReport.$inferSelect | undefined): RunnerState {
+  // A lease with no expiry is not a lease that a runner holds: the next take gets it.
+  const lease = row?.leaseRunner && row.leasePid !== null && row.leaseExpiresAt ? leaseOf(row) : null;
+  // A row that only the lease made has no report.
+  if (!row?.reportedAt) return { team, report: null, lease };
+  const { claimStopReason: reason, claimStopSince: since, claimRetryAt: retryAt, reportedAt, repo, contract } = row;
+  const claimStop = reason !== null && since !== null && retryAt !== null ? { reason, since, retryAt } : null;
+  const { usageLimitSince, usageLimitResetsAt: resetsAt, usageLimitType: limit } = row;
+  const usageLimit = usageLimitSince !== null && resetsAt !== null ? { since: usageLimitSince, resetsAt, limit } : null;
+  return { team, report: { claimStop, usageLimit, repo, contract, reportedAt } satisfies RunnerReport, lease };
+}
+
+// GET /runners: the runner of each team that has a runner report, in the order of team. The teams of the api are
+// these teams (ADR 0033). A team with only a lease is not in the list.
+export function runnersRoutes(db: Api) {
+  return new Hono().get("/", async (c) => {
+    const rows = await db.select().from(runnerReport).where(isNotNull(runnerReport.reportedAt)).orderBy(asc(runnerReport.team));
+    return c.json(rows.map((row) => stateOf(row.team, row)) satisfies RunnerState[]);
   });
-  const leaseColumns = {
-    leaseRunner: runnerReport.leaseRunner,
-    leasePid: runnerReport.leasePid,
-    leaseExpiresAt: runnerReport.leaseExpiresAt,
-  };
+}
+
+// The last report of the state of the claim of the runner of each team, and of its pause at a usage limit. A new
+// report of the team replaces it.
+// The runner lease of the team is on the same row: one runner process of each team works at a time (WT-436,
+// ADR 0033).
+export function runnerRoutes(db: Api) {
+  const state = async (team: Team): Promise<RunnerState> =>
+    stateOf(team, await first(db.select().from(runnerReport).where(eq(runnerReport.team, team)).limit(1)));
 
   return (
     new Hono()
       // The API stamps the time with its own clock, as it does for the report of the checkout.
       .put("/", async (c) => {
-        const { claimStop, usageLimit } = await readBody(c, ReportRunner);
+        const team = teamOf(c);
+        const { claimStop, usageLimit, repo, contract } = await readBody(c, ReportRunner);
         const row = {
           claimStopReason: claimStop?.reason ?? null,
           claimStopSince: claimStop?.since ?? null,
@@ -55,25 +69,29 @@ export function runnerRoutes(db: Api) {
           usageLimitSince: usageLimit?.since ?? null,
           usageLimitResetsAt: usageLimit?.resetsAt ?? null,
           usageLimitType: usageLimit?.limit ?? null,
+          repo,
+          contract,
           reportedAt: now(),
         };
         await db.write((tx) =>
           tx
             .insert(runnerReport)
-            .values({ id: 1, ...row })
-            .onConflictDoUpdate({ target: runnerReport.id, set: row }),
+            .values({ team, ...row })
+            .onConflictDoUpdate({ target: runnerReport.team, set: row }),
         );
-        return c.json(await state());
+        return c.json(await state(team));
       })
-      .get("/", async (c) => c.json(await state()))
+      .get("/", async (c) => c.json(await state(teamOf(c))))
       // One conditional upsert: the caller takes the lease when no runner holds it, when it expired or has no
       // expiry, or when the caller holds it. Else the update changes no row, and the API answers 409 with the holder. The
       // upsert and the read of the holder run in one write (ADR 0014), so two takes run one at a time, and the
       // condition of the second sees the lease of the first.
+      // The lease of one team does not stop the take of the lease of another team.
       // Each take writes the runner_report row, so the trigger notifies runner_report at each renew (each
       // LEASE_RENEW_MS of the runner). Each web client then reads GET /runner again, and that read is small.
       // A runner that waits for the lease wakes on the same notify, so it takes a released lease at once.
       .put("/lease", async (c) => {
+        const team = teamOf(c);
         const { runner, pid } = await readBody(c, TakeLease);
         // The lease can expire between the upsert and the check of the holder. Then the take runs again.
         for (;;) {
@@ -83,16 +101,19 @@ export function runnerRoutes(db: Api) {
             const taken = await first(
               tx
                 .insert(runnerReport)
-                .values({ id: 1, ...set })
+                .values({ team, ...set })
                 .onConflictDoUpdate({
-                  target: runnerReport.id,
+                  target: runnerReport.team,
                   set,
                   setWhere: sql`${runnerReport.leaseRunner} is null or ${runnerReport.leaseExpiresAt} is null or ${runnerReport.leaseExpiresAt} <= ${at.toISOString()} or ${runnerReport.leaseRunner} = ${runner}`,
                 })
                 .returning(leaseColumns),
             );
             if (taken) return { taken, holder: undefined };
-            return { taken, holder: await first(tx.select(leaseColumns).from(runnerReport).limit(1)) };
+            return {
+              taken,
+              holder: await first(tx.select(leaseColumns).from(runnerReport).where(eq(runnerReport.team, team)).limit(1)),
+            };
           });
           if (taken) return c.json(leaseOf(taken));
           if (holder?.leaseRunner && Date.parse(holder.leaseExpiresAt!) > Date.now()) return c.json(leaseOf(holder), 409);
@@ -101,12 +122,13 @@ export function runnerRoutes(db: Api) {
       // Removes the lease only when the caller holds it, so that a runner that lost the lease does not
       // remove the lease of the next one.
       .delete("/lease", async (c) => {
+        const team = teamOf(c);
         const { runner } = await readBody(c, ReleaseLease);
         await db.write((tx) =>
           tx
             .update(runnerReport)
             .set({ leaseRunner: null, leasePid: null, leaseExpiresAt: null })
-            .where(sql`${runnerReport.leaseRunner} = ${runner}`),
+            .where(and(eq(runnerReport.team, team), eq(runnerReport.leaseRunner, runner))),
         );
         return c.body(null, 204);
       })

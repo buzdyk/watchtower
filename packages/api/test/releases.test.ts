@@ -7,6 +7,7 @@ const SHA2 = "2".repeat(40);
 const SHA3 = "3".repeat(40);
 const PR = (n: number) => `https://github.com/buzdyk/watchtower/pull/${n}`;
 const pr = (n: number) => ({ number: n, title: `PR ${n}`, url: PR(n) });
+const commit = (c: string) => ({ sha: c.repeat(40), subject: `Commit ${c}`, url: `https://github.com/buzdyk/watchtower/commit/${c.repeat(40)}` });
 const TAG_URL = (n: number) => `https://github.com/buzdyk/watchtower/releases/tag/release-${n}`;
 
 // A release run that the supervisor claimed, with its release.
@@ -46,6 +47,7 @@ describe("releases", () => {
         prevSha: null,
         failedStep: null,
         prs: [],
+        commits: [],
         prsError: null,
         startedAt: run.createdAt,
         finishedAt: null,
@@ -107,11 +109,55 @@ describe("releases", () => {
       sha: SHA2,
       failedStep: "make up",
       prs: [{ ...pr(7), issue: null }],
+      commits: [],
       prsError: null,
       finishedAt: "2026-11-01T10:01:00.000Z",
     });
     expect(release.startedAt).toBe("2026-11-01T10:00:00.000Z");
     expect(await client.releases.get(release.id)).toEqual(done);
+  });
+
+  it("stores the commits with no PR in their order, and none when the body has no field", async () => {
+    const { call, client } = await setup();
+    const first = await startRelease(client);
+    const withCommits = await client.releases.finish(first.run.id, { status: "done", sha: SHA1, failedStep: null, prs: [pr(7)], commits: [commit("b"), commit("a")] });
+    expect(withCommits).toMatchObject({ prs: [{ ...pr(7), issue: null }], commits: [commit("b"), commit("a")] });
+    expect(await client.releases.get(withCommits.id)).toEqual(withCommits);
+    await client.runs.update(first.run.id, { status: "done" });
+    // A supervisor from before the field sends no commits.
+    const old = await startRelease(client);
+    const res = await call("PUT", `/runs/${old.run.id}/release`, { status: "done", sha: SHA2, failedStep: null, prs: [] });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ prs: [], commits: [] });
+  });
+
+  it("gives 400 for prsError with commits, and keeps the release running", async () => {
+    const { call, client } = await setup();
+    const { run, release } = await startRelease(client);
+    const res = await call("PUT", `/runs/${run.id}/release`, { status: "done", sha: SHA1, failedStep: null, prs: [], commits: [commit("a")], prsError: "A." });
+    expect(res.status).toBe(400);
+    expect(await client.releases.get(release.id)).toMatchObject({ status: "running", commits: [] });
+  });
+
+  it("gives the stored release on a retry with the same commits, and 409 when the commits differ", async () => {
+    const { call, client } = await setup();
+    const { run } = await startRelease(client);
+    const body: PutRelease = { status: "done", sha: SHA2, failedStep: null, prs: [], commits: [commit("a"), commit("b")] };
+    const ended = await client.releases.finish(run.id, body);
+    expect(await call("PUT", `/runs/${run.id}/release`, body)).toEqual({ status: 200, body: ended });
+    const { commits: _, ...noField } = body;
+    for (const other of [
+      { ...body, commits: [commit("b"), commit("a")] },
+      { ...body, commits: [commit("a")] },
+      { ...body, commits: [{ ...commit("a"), subject: "Other" }, commit("b")] },
+      noField,
+    ]) {
+      expect(await call("PUT", `/runs/${run.id}/release`, other), JSON.stringify(other)).toEqual({
+        status: 409,
+        body: { error: releaseIs("done") },
+      });
+    }
+    expect(await client.releases.get(ended.id)).toEqual(ended);
   });
 
   it("stores prsError, the reason why the supervisor could not read the PR list, and null when the body has null or no field", async () => {

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, max, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, max, min, notInArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   Issue,
@@ -10,12 +10,13 @@ import {
   type IssueTitle,
   RemoveIssues,
   SetIssueBlockers,
+  type Team,
   UpsertIssues,
   UpsertIssuesQuery,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issueBlockers, issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
-import { notFound, now, readBody, validate } from "../http.ts";
+import { notFound, now, readBody, teamOf, teamOrAll, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
 import { active } from "./runs.ts";
 import { sight } from "./sightings.ts";
@@ -43,14 +44,23 @@ const issueColumns = { ...stored, blockers: blockersOf(issues.key) };
 // The order of GET /issues and GET /issues/titles: the newest update first, and the key breaks a tie.
 const listOrder = [desc(issues.updatedAt), desc(issues.key)] as const;
 
-// When the first sync started. The first call sets it to the earlier of fetchStartedAt and at.
-async function firstSync(store: Store, at: string, fetchStartedAt: string | undefined): Promise<string> {
-  const row = await first(store.select().from(issueSync).limit(1));
+// When the first sync of the team started. The first call for the team sets it to the earlier of fetchStartedAt
+// and at. With no fetchStartedAt, the first call sets it to the earliest first sync of the other teams, when there
+// is one: the runner of today syncs all its teams with no team, and sends fetchStartedAt only when the cursor of
+// the store is null.
+async function firstSync(store: Store, team: Team, at: string, fetchStartedAt: string | undefined): Promise<string> {
+  const row = await first(store.select().from(issueSync).where(eq(issueSync.team, team)).limit(1));
   if (row) return row.firstSyncAt;
-  const start = fetchStartedAt && iso(fetchStartedAt) < at ? iso(fetchStartedAt) : at;
-  await store.insert(issueSync).values({ id: 1, firstSyncAt: start });
+  const earliest = fetchStartedAt
+    ? undefined
+    : (await first(store.select({ at: min(issueSync.firstSyncAt) }).from(issueSync)))?.at;
+  const start = earliest ?? (fetchStartedAt && iso(fetchStartedAt) < at ? iso(fetchStartedAt) : at);
+  await store.insert(issueSync).values({ team, firstSyncAt: start });
   return start;
 }
+
+// The team of an issue key: the part before the "-".
+const teamOfKey = (key: string) => key.slice(0, key.indexOf("-"));
 
 export function issueRoutes(db: Api) {
   return new Hono()
@@ -62,9 +72,15 @@ export function issueRoutes(db: Api) {
       const input = await readBody(c, UpsertIssues);
       const at = now();
       const written = await db.write(async (tx) => {
-        const firstSyncAt = await firstSync(tx, at, fetchStartedAt);
+        // The first sync of each team of the input. The sightable rule of an issue reads the first sync of its team.
+        const firstSyncs = new Map<Team, string>();
         const written: Issue[] = [];
         for (const { previousKeys, createdAt, movedIn, ...issue } of input) {
+          let firstSyncAt = firstSyncs.get(issue.team);
+          if (firstSyncAt === undefined) {
+            firstSyncAt = await firstSync(tx, issue.team, at, fetchStartedAt);
+            firstSyncs.set(issue.team, firstSyncAt);
+          }
           // An issue that moved back has its key in previousKeys too.
           const gone = previousKeys.filter((k) => k !== issue.key);
           const goneRows = gone.length
@@ -126,11 +142,11 @@ export function issueRoutes(db: Api) {
             syncedAt: at,
           };
           const { key: _key, ...changes } = row;
-          // A new issue is sightable when Linear created it after the first sync started. An issue that moved in
-          // from a team that Watch Tower does not store keeps its old createdAt, so it is sightable when Linear
-          // changed it after the first sync started. A stored or moved issue becomes sightable when a change after
-          // the first sync gives it another status, and never stops being sightable. A moved issue keeps the flag
-          // of its previous rows.
+          // A new issue is sightable when Linear created it after the first sync of its team started. An issue that
+          // moved in from a team that Watch Tower does not store keeps its old createdAt, so it is sightable when
+          // Linear changed it after the first sync of its new team started. A stored or moved issue becomes sightable
+          // when a change after the first sync of its team gives it another status, and never stops being sightable.
+          // A moved issue keeps the flag of its previous rows.
           const sightable = goneRows.length
             ? goneRows.some((r) => r.sightable) ||
               (row.updatedAt > firstSyncAt && goneRows.every((r) => r.status !== row.status))
@@ -161,10 +177,13 @@ export function issueRoutes(db: Api) {
       });
       return c.json(written satisfies Issue[]);
     })
-    // Replaces all the stored "blocks" relations, so a relation that is not in the input goes. Only the
-    // difference with the stored rows is written: a set with no change writes no row, so GET /events sends no
-    // change of issue_blockers.
+    // Replaces the stored "blocks" relations, so a relation that is not in the input goes. With no team, it replaces
+    // all the stored relations: the runner of today sends the relations of all its teams with no team (WT-427).
+    // With a team, it replaces only the relations whose blocked issue is of the team. A relation of the input to an
+    // issue of another team is written too. Only the difference with the stored rows is written: a set with no
+    // change writes no row, so GET /events sends no change of issue_blockers.
     .put("/blockers", async (c) => {
+      const team = teamOrAll(c);
       const input = await readBody(c, SetIssueBlockers);
       // A relation that comes twice is stored once, with its first value.
       const wanted = new Map<string, typeof issueBlockers.$inferInsert>();
@@ -180,8 +199,8 @@ export function issueRoutes(db: Api) {
         for (const row of await tx.select().from(issueBlockers)) {
           const key = relation(row.issue, row.blocker);
           const next = wanted.get(key);
-          if (!next) gone.push(row);
-          else if (next.status !== row.status || (next.closedAt ?? null) !== row.closedAt) changed.push(next);
+          if (!next && (team === undefined || teamOfKey(row.issue) === team)) gone.push(row);
+          else if (next && (next.status !== row.status || (next.closedAt ?? null) !== row.closedAt)) changed.push(next);
           wanted.delete(key);
         }
         const added = [...wanted.values()];
@@ -229,26 +248,40 @@ export function issueRoutes(db: Api) {
       });
       return c.json(removed.sort() satisfies string[]);
     })
+    // The cursor of the issues of the team. With no team, the cursor of all the issues: the runner of today syncs
+    // all its teams with no team (WT-427).
     .get("/cursor", async (c) => {
-      const at = (await first(db.select({ at: max(issues.updatedAt) }).from(issues)))?.at ?? null;
+      const team = teamOrAll(c);
+      const ofTeam = team === undefined ? undefined : eq(issues.team, team);
+      const at = (await first(db.select({ at: max(issues.updatedAt) }).from(issues).where(ofTeam)))?.at ?? null;
       const keys = at
-        ? (await db.select({ key: issues.key }).from(issues).where(eq(issues.updatedAt, at)).orderBy(asc(issues.key))).map((r) => r.key)
+        ? (
+            await db
+              .select({ key: issues.key })
+              .from(issues)
+              .where(and(ofTeam, eq(issues.updatedAt, at)))
+              .orderBy(asc(issues.key))
+          ).map((r) => r.key)
         : [];
       return c.json({ at, keys } satisfies IssueCursor);
     })
     // The API stamps the time with its own clock, as it does for syncedAt.
+    // One sync status for each team.
     .post("/sync", async (c) => {
+      const team = teamOf(c);
       const lastSyncAt = now();
       await db.write((tx) =>
         tx
           .insert(issueSyncStatus)
-          .values({ id: 1, lastSyncAt })
-          .onConflictDoUpdate({ target: issueSyncStatus.id, set: { lastSyncAt } }),
+          .values({ team, lastSyncAt })
+          .onConflictDoUpdate({ target: issueSyncStatus.team, set: { lastSyncAt } }),
       );
       return c.json({ lastSyncAt } satisfies IssueSyncStatus);
     })
     .get("/sync", async (c) => {
-      const lastSyncAt = (await first(db.select().from(issueSyncStatus).limit(1)))?.lastSyncAt ?? null;
+      const team = teamOf(c);
+      const lastSyncAt =
+        (await first(db.select().from(issueSyncStatus).where(eq(issueSyncStatus.team, team)).limit(1)))?.lastSyncAt ?? null;
       return c.json({ lastSyncAt } satisfies IssueSyncStatus);
     })
     // Only the key and the title of each synced issue, in the order of GET /issues. Before "/:key", so that
