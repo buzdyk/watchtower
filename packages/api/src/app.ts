@@ -5,6 +5,7 @@ import type { ChangeFeed } from "./changes.ts";
 import { api, type Db } from "./db/index.ts";
 import { HttpError, uniqueConflict } from "./http.ts";
 import { askRoutes } from "./routes/asks.ts";
+import { bundleRoutes, teamRoutes } from "./routes/bundles.ts";
 import { checkRoutes } from "./routes/checks.ts";
 import { checkoutRoutes } from "./routes/checkout.ts";
 import { diskRoutes } from "./routes/disk.ts";
@@ -85,6 +86,8 @@ export function createApp({ db: store, changes, token, activityRetentionDays, ev
   app.route("/ops", opsRoutes(db));
   app.route("/releases", releaseRoutes(db));
   app.route("/supervisor", supervisorRoutes(db));
+  app.route("/bundles", bundleRoutes(db));
+  app.route("/teams", teamRoutes(db));
 
   app.notFound((c) => c.json({ error: "not found" }, 404));
   app.onError((err, c) => {

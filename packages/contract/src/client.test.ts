@@ -24,6 +24,7 @@ const run = {
   waitsForCheck: null,
   fromSighting: false,
   stoppedAt: null,
+  bundleVersionId: null,
   error: null,
   chatBefore: null,
   sdkSessionId: null,

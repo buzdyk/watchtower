@@ -96,7 +96,8 @@ export function isLivePath(path: string): boolean {
 
 export type Client = ReturnType<typeof createClient>;
 
-export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs: defaultTimeoutMs = DEFAULT_TIMEOUT_MS }: ClientOptions) {
+// The request functions of a client: createClient and createBundleWriter share them.
+function createTransport({ baseUrl, token, fetch: doFetch = fetch, timeoutMs: defaultTimeoutMs = DEFAULT_TIMEOUT_MS }: ClientOptions) {
   const base = baseUrl.replace(/\/$/, "");
 
   // Returns the parsed JSON body, or undefined for a 204 response. With read false, a 2xx body is not read
@@ -159,6 +160,30 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
   };
 
   const id = (value: string) => encodeURIComponent(value);
+
+  return { request, call, query, id };
+}
+
+// The writes of the bundles (ADR 0034). Only the web app uses it: a person writes a bundle. createClient, which the
+// runner uses, has only the reads, so a run cannot write a bundle or set the bundle of a team.
+export function createBundleWriter(options: ClientOptions) {
+  const { call, id } = createTransport(options);
+  return {
+    // A bundle with no version. 409 when the name exists.
+    create: (input: s.CreateBundle) => call("POST", "/bundles", s.Bundle, input),
+    // A new version with exactly the files of the input. 409 when base is not the number of the current version,
+    // and when the files are equal to the files of the current version. 413 above BUNDLE_FILE_MAX_BYTES or
+    // BUNDLE_VERSION_MAX_BYTES.
+    write: (name: string, input: s.WriteBundleVersion) => call("POST", `/bundles/${id(name)}/versions`, s.BundleVersion, input),
+    // The team moves to the bundle. 404 when the bundle does not exist.
+    setTeam: (team: s.Team, input: s.SetTeamBundle) => call("PUT", `/teams/${id(team)}/bundle`, s.Bundle, input),
+  };
+}
+
+export type BundleWriter = ReturnType<typeof createBundleWriter>;
+
+export function createClient(options: ClientOptions) {
+  const { request, call, query, id } = createTransport(options);
 
   return {
     // GET /health answers when the api runs. contract is the CONTRACT_VERSION of the api. It is optional, so
@@ -529,6 +554,18 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // is not the same as the stored publish; and when the tag or the GitHub URL is not release-<number>.
       publish: (releaseId: string, input: s.PutPublish, options?: RequestOptions) =>
         call("PUT", `/releases/${id(releaseId)}/publish`, s.Release, input, options),
+    },
+    // The reads of the bundles (ADR 0034). The writes are in createBundleWriter.
+    bundles: {
+      list: () => call("GET", "/bundles", z.array(s.Bundle)),
+      // Newest first.
+      versions: (name: string) => call("GET", `/bundles/${id(name)}/versions`, z.array(s.BundleVersionSummary)),
+      version: (name: string, number: number) => call("GET", `/bundles/${id(name)}/versions/${number}`, s.BundleVersion),
+    },
+    teams: {
+      // The current version of the bundle of the team. 404 when the team has no bundle, or its bundle has no version.
+      bundle: (team: s.Team, options?: RequestOptions) =>
+        call("GET", `/teams/${id(team)}/bundle`, s.BundleVersion, undefined, options),
     },
     supervisor: {
       // The API keeps only the last report of the supervisor, and stamps the time.

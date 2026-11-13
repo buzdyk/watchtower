@@ -812,6 +812,9 @@ export const Run = z.object({
   // When the user stopped the run (POST /runs/:id/stop). A stopped run is failed, and no later write makes it
   // active again. Null: the user did not stop the run.
   stoppedAt: Timestamp.nullable(),
+  // The bundle version that the last turn of the run loaded (ADR 0034). The change to running of each turn sets
+  // it. Null: the turn loaded no bundle.
+  bundleVersionId: Id.nullable(),
 });
 
 export const CreateRun = z
@@ -965,6 +968,9 @@ export const UpdateRun = z
     // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
     // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
     wakeupId: Id,
+    // The bundle version that the turn loaded (ADR 0034). Only with the change to running. A change to running
+    // without it sets it null. The API refuses a version that does not exist.
+    bundleVersionId: Id.nullable(),
     // The process that sends the change: the runner of its lease, or the ID of the supervisor. A change to
     // running with it makes the turn of the run the turn of this process. A second runner that read the same
     // wakeup is not a retry: it gets 409 RUN_IS_RUNNING. A change to waiting, done or failed with it gets 409
@@ -976,6 +982,10 @@ export const UpdateRun = z
   .refine((input) => input.wakeupId === undefined || input.status === "running", {
     message: "wakeupId needs status running",
     path: ["wakeupId"],
+  })
+  .refine((input) => input.bundleVersionId === undefined || input.status === "running", {
+    message: "bundleVersionId needs status running",
+    path: ["bundleVersionId"],
   });
 
 // The runner stopped before the turn of a running run ended. reason: why, for the error of the run.
@@ -1310,6 +1320,81 @@ export const OpsState = z.object({
   // The newest ops run of each action. Null when the action has no run.
   last: z.record(OpsAction, Run.nullable()),
 });
+
+// --- Bundles -----------------------------------------------------------------
+
+// The instructions of the runs (ADR 0034). A bundle is a named set of files: skills, bindings and scripts, at the
+// paths that the skills use. Each write makes a new version, and a version does not change. Each team has one bundle.
+
+export const BundleName = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lower-case words with - between them, for example wt");
+
+// A relative path with "/" between its segments: no leading or trailing "/", no empty segment, no "." or ".."
+// segment and no "\".
+export const BundlePath = z
+  .string()
+  .min(1)
+  .refine((path) => !path.includes("\\") && path.split("/").every((s) => s !== "" && s !== "." && s !== ".."), {
+    message: 'a relative path with "/" between its segments, with no "..", "." or empty segment',
+  });
+
+// executable: the file has the mode 755 when a run loads it, for example a script.
+export const BundleFile = z.object({ path: BundlePath, content: z.string(), executable: z.boolean() });
+
+// The largest content of a file, and of all the files of a version, in UTF-8 bytes. A write above it gets 413.
+export const BUNDLE_FILE_MAX_BYTES = 1024 * 1024;
+export const BUNDLE_VERSION_MAX_BYTES = 8 * 1024 * 1024;
+
+// number: 1 for the first version of the bundle, then 2, 3... files: in path order.
+export const BundleVersion = z.object({
+  id: Id,
+  bundle: BundleName,
+  number: z.number().int().min(1),
+  note: z.string(),
+  createdAt: Timestamp,
+  files: z.array(BundleFile),
+});
+
+export const BundleVersionSummary = BundleVersion.omit({ files: true });
+
+// current: the newest version, null for a bundle with no version. teams: the teams whose bundle it is.
+export const Bundle = z.object({ name: BundleName, current: BundleVersionSummary.nullable(), teams: z.array(Team) });
+
+export const CreateBundle = z.object({ name: BundleName });
+
+// The paths of the files that make a write a 400: two files of one path, or a file at the path of a directory
+// of another file.
+function clashingPaths(files: { path: string }[]): string[] {
+  const paths = new Set(files.map((f) => f.path));
+  const seen = new Set<string>();
+  const clashes = new Set<string>();
+  for (const { path } of files) {
+    if (seen.has(path)) clashes.add(path);
+    seen.add(path);
+    const segments = path.split("/");
+    for (let i = 1; i < segments.length; i++) {
+      const dir = segments.slice(0, i).join("/");
+      if (paths.has(dir)) clashes.add(dir);
+    }
+  }
+  return [...clashes];
+}
+
+// base: the number of the current version, null for the first version. A write with another base gets 409, so a
+// write does not overwrite a version that the writer did not read.
+export const WriteBundleVersion = z
+  .object({
+    base: z.number().int().min(1).nullable(),
+    note: z.string(),
+    files: z.array(BundleFile).min(1),
+  })
+  .superRefine((input, ctx) => {
+    const clashes = clashingPaths(input.files);
+    if (clashes.length) {
+      ctx.addIssue({ code: "custom", path: ["files"], message: `two files of one path, or a file at the path of a directory: ${clashes.join(", ")}` });
+    }
+  });
+
+export const SetTeamBundle = z.object({ bundle: BundleName });
 
 // --- Releases ----------------------------------------------------------------
 
@@ -2292,3 +2377,12 @@ export type MarkDraftDoc = z.input<typeof MarkDraftDoc>;
 export type FailPublish = z.input<typeof FailPublish>;
 export type FinishPublish = z.input<typeof FinishPublish>;
 export type ApiError = z.infer<typeof ApiError>;
+export type BundleName = z.infer<typeof BundleName>;
+export type BundlePath = z.infer<typeof BundlePath>;
+export type BundleFile = z.infer<typeof BundleFile>;
+export type BundleVersion = z.infer<typeof BundleVersion>;
+export type BundleVersionSummary = z.infer<typeof BundleVersionSummary>;
+export type Bundle = z.infer<typeof Bundle>;
+export type CreateBundle = z.input<typeof CreateBundle>;
+export type WriteBundleVersion = z.input<typeof WriteBundleVersion>;
+export type SetTeamBundle = z.input<typeof SetTeamBundle>;

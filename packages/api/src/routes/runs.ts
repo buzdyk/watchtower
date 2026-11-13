@@ -35,6 +35,7 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { activeRunStatuses, checks, fields, releases, type Row, runStacks, runs, wakeups, watches } from "../db/schema.ts";
 import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate, watchHasActiveRun } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, insertActivity, listRunActivity } from "./activity.ts";
+import { findBundleVersion } from "./bundles.ts";
 import { endChecks } from "./checks.ts";
 import { giveBackMessage, insertMessage, wakeForWaitingMessages } from "./messages.ts";
 import { failRunningRelease, finishRelease } from "./releases.ts";
@@ -387,6 +388,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // that the user stopped does not overwrite the stop. A write with neither, for example of sdkSessionId,
         // goes on.
         if (input.status || input.error !== undefined) requireNotStopped(run);
+        if (input.bundleVersionId && !(await findBundleVersion(tx, input.bundleVersionId))) {
+          throw new HttpError(400, { error: `bundle version ${input.bundleVersionId} not found` });
+        }
         if (input.status && turnEnds.has(input.status)) requireTurnRunner(run, input.runner);
         const { wakeupId, runner = null } = input;
         // The change to running with a wakeup is the lock of the turn of that wakeup: a runner that read the
@@ -427,13 +431,14 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // The change to running also sets the heartbeat. A waiting run keeps the heartbeat of its last turn,
         // and the heartbeat check of another runner must not find the new turn stale before its first beat.
         // It also sets chatBefore for the new turn, null when the input has none, so that the status of an
-        // earlier chat turn does not stay. Only a change to running sets chatBefore.
+        // earlier chat turn does not stay. Only a change to running sets chatBefore. The same for bundleVersionId:
+        // the bundle version of the new turn replaces that of the turn before.
         // Only an ops run has a summary and a follow-up. The API drops them on the other kinds, as it drops each key
         // that it does not know.
-        const { chatBefore = null, summary, opsFollowUp, wakeupId: _wakeup, runner: _runner, ...other } = input;
+        const { chatBefore = null, bundleVersionId = null, summary, opsFollowUp, wakeupId: _wakeup, runner: _runner, ...other } = input;
         const set = run.kind === "ops" ? { ...other, summary, opsFollowUp } : other;
         const at = now();
-        const turn = input.status === "running" ? { lastHeartbeatAt: at, chatBefore } : {};
+        const turn = input.status === "running" ? { lastHeartbeatAt: at, chatBefore, bundleVersionId } : {};
         // A change of status here sets turnWakeupId: that of a change to running, else null. A change to running
         // sets turnRunner, also without a wakeup, and a change to queued clears it. A change to waiting, done or
         // failed keeps turnRunner, so that a late end of an earlier turn of another runner gets 409.
