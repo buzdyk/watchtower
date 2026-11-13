@@ -163,6 +163,7 @@ function NewBundle({ bundles }: { bundles: Bundle[] }) {
     }
     setNameError(null);
     const from = sources.find((b) => b.name === picked)?.current;
+    // This check is only for safety: Create is disabled while no bundle has a version.
     if (!from) {
       setError("No bundle has a version to give the files.");
       return;

@@ -29,8 +29,8 @@ export function BundleDiffRoute() {
 }
 
 // The files that changed from one version to the other: added, removed, or changed with the line diff of the content
-// and the change of the executable flag and of the newline at the end. A file with no change does not show. Two versions do not change, so the
-// page loads once.
+// and the change of the executable flag and of the newline at the end. A file with no change does not show. Two
+// versions do not change, so the page loads once.
 function BundleDiffPage({ name, from, to }: { name: string; from: number; to: number }) {
   const client = useClient();
   const state = useLive(async () => {
