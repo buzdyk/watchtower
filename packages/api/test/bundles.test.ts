@@ -426,7 +426,6 @@ describe("the bundle version of a run", () => {
     expect((await client.runs.get(claimed.id)).bundleVersionId).toBe(v1);
   });
 
-  // The runner records the version of a claimed turn through the setBundle client, a write of it alone (WT-790).
   it("setBundle of the client records the bundle version of the running turn, and the run stays running", async () => {
     const { call, client } = await setup();
     const { v1, v2 } = await versionIds(call);
