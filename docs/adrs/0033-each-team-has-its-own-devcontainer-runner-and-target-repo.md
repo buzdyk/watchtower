@@ -58,8 +58,8 @@ Rejected:
    Claim, wakeups and stale check by team. At most one active ops run for each team. A chat
    starts with a team. The file-extraction wakeup goes to the runner of `extraction.team`, and
    `record_extraction` offers only the teams that have a runner report. When an issue moves to
-   another team, its open watch ends and its active run stops. Today `routes/issues.ts` moves
-   the open watch and its runs to the new key.
+   another team, its open watch ends and its active run stops. The watch and its runs keep the
+   previous key.
 3. WT-427, rewrite: the runner works only for its team (`WATCHTOWER_TEAM`): claim, sync, hints,
    PR flow, reports and the filing of the extractions of its team. The release checks, the check
    runs and the publish check run only in the runner of the `WT` team, by `WATCHTOWER_TEAM`. This
