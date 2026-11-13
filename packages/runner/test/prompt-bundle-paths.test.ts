@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { RunKind } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { ANSWER_SKILLS, HANDOFF_PR_SKILLS } from "../src/agent-turn.ts";
@@ -29,6 +29,11 @@ const SHAPES: Shape[] = (["shots", "output"] as const).flatMap((proof) =>
 );
 // A skill of the steps of a handoff run, /<name> in backticks: the bundle line makes it /${PLUGIN}:<name>.
 const STEP_SKILL = /`\/([a-z][\w-]*)[`\s]/g;
+// A skill of the steps with no backticks, as /proof-pr. Only the text of the blocks takes it: prompts.ts names
+// /handoff-pr of the repo, and a path or a regex of a source has a slash before a word too.
+const BARE_SKILL = /(?<![\w/.:$<>{])\/([a-z][\w-]*)\b/g;
+// A name of a skill of the repo. A bare match such as /tmp is a path, not a skill.
+const isRepoSkill = (name: string) => existsSync(new URL(`../../../docs/skills/${name}/SKILL.md`, import.meta.url));
 
 // The text of each prompt, with and without a plugin directory.
 function promptTexts(): string[] {
@@ -55,10 +60,12 @@ function promptTexts(): string[] {
   ];
 }
 
-// Each skill, docs/agents/ path and scripts/ path that the text names, as a path of the bundle.
-function namedPaths(text: string, skill: RegExp): string[] {
+// Each skill, docs/agents/ path and scripts/ path that the text names, as a path of the bundle. keep: the names of the
+// skill matches to take.
+function namedPaths(text: string, skill: RegExp, keep: (name: string) => boolean = () => true): string[] {
   const found = new Set<string>();
-  for (const re of [skill, STEP_SKILL]) for (const m of text.matchAll(re)) found.add(`docs/skills/${m[1]}/SKILL.md`);
+  for (const m of text.matchAll(skill)) if (keep(m[1]!)) found.add(`docs/skills/${m[1]}/SKILL.md`);
+  for (const m of text.matchAll(STEP_SKILL)) found.add(`docs/skills/${m[1]}/SKILL.md`);
   for (const m of text.matchAll(/docs\/skills\/[\w-]+\/SKILL\.md/g)) found.add(m[0]);
   for (const m of text.matchAll(/docs\/agents\/[\w.-]+\.md/g)) found.add(m[0]);
   for (const m of text.matchAll(/scripts\/\w[\w.-]*/g)) found.add(m[0].replace(/\.+$/, ""));
@@ -77,8 +84,16 @@ describe("PROMPT_BUNDLE_PATHS", () => {
       .map((file) => readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"))
       .join("\n");
     const blocks = Object.values(BLOCKS).join("\n");
-    const named = namedPaths(`${source.replace(/^\s*\/\/.*$/gm, "")}\n${blocks}`, /\/\$\{PLUGIN\}:([\w-]+)/g);
+    const named = [
+      ...namedPaths(source.replace(/^\s*\/\/.*$/gm, ""), /\/\$\{PLUGIN\}:([\w-]+)/g),
+      ...namedPaths(blocks, BARE_SKILL, isRepoSkill),
+    ];
     expect(named.filter((path) => !PROMPT_BUNDLE_PATHS.includes(path))).toEqual([]);
+  });
+
+  it("reads a skill with no backticks in the text of a block, and no path or and/or as a skill", () => {
+    const text = "An agent runs /proof-pr 12. Fix and/or file it. Merge origin/main, write to /tmp and to <base>/docs.";
+    expect(namedPaths(text, BARE_SKILL, isRepoSkill)).toEqual(["docs/skills/proof-pr/SKILL.md"]);
   });
 
   it("has the SKILL.md of each skill that the runner loads into a session", () => {
