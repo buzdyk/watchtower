@@ -2129,8 +2129,11 @@ describe("the runner action of a project", () => {
       "the api does not answer",
       (s: Awaited<ReturnType<typeof setup>>) => {
         newRunner(s);
-        // The read of the contract of op_execute answers. The reads of op_health do not.
-        s.fake.health.mockResolvedValueOnce({ ok: true, contract: CONTRACT_VERSION }).mockRejectedValue(new TypeError("fetch failed"));
+        // The reads of the contract of the tick and of op_execute answer. The reads of op_health do not.
+        s.fake.health
+          .mockResolvedValueOnce({ ok: true, contract: CONTRACT_VERSION })
+          .mockResolvedValueOnce({ ok: true, contract: CONTRACT_VERSION })
+          .mockRejectedValue(new TypeError("fetch failed"));
       },
       "The api does not answer GET /health.",
     ],
@@ -2145,7 +2148,7 @@ describe("the runner action of a project", () => {
   ] as const) {
     it(`op_health is not healthy when ${name}, and done is refused`, async () => {
       let health: any;
-      let done: { error: boolean } | undefined;
+      let done: { error: boolean; text: string } | undefined;
       const s = await project([
         async function* ({ call }) {
           await call(OP_EXECUTE);
@@ -2159,7 +2162,10 @@ describe("the runner action of a project", () => {
       await tickAndWait(s.supervisor);
       expect(health).toMatchObject({ healthy: false, problem });
       expect(health).not.toHaveProperty("services");
+      // op_execute ran, so done is refused for the health.
+      expect(s.exec.lines()).toEqual(steps);
       expect(done!.error).toBe(true);
+      expect(done!.text).toBe(`done needs a healthy op_health. ${problem} Use status failed.`);
     });
   }
 
