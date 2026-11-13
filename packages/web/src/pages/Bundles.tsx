@@ -133,7 +133,8 @@ function TeamPicker({ team, bundles, onMoved }: { team: Team; bundles: Bundle[];
   );
 }
 
-// POST /bundles, then version 1 with the files of the current version of the source.
+// POST /bundles, then version 1 with the files of the current version of the source. A 409 on a bundle with no version
+// is the bundle of a create whose write of version 1 failed: a new Create writes version 1 of it.
 function NewBundle({ bundles }: { bundles: Bundle[] }) {
   const client = useClient();
   const navigate = useNavigate();
@@ -165,17 +166,21 @@ function NewBundle({ bundles }: { bundles: Bundle[] }) {
     try {
       await client.bundles.create({ name: parsed.data });
     } catch (err) {
-      if (err instanceof ApiRequestError && err.status === 409) setNameError(`A bundle with the name ${parsed.data} exists.`);
-      else setError(`Could not create the bundle: ${errorText(err)}`);
-      setSending(false);
-      return;
+      const exists = err instanceof ApiRequestError && err.status === 409;
+      const empty = exists && (await hasNoVersion(client, parsed.data));
+      if (!empty) {
+        if (exists) setNameError(`A bundle with the name ${parsed.data} exists.`);
+        else setError(`Could not create the bundle: ${errorText(err)}`);
+        setSending(false);
+        return;
+      }
     }
     try {
       const { files } = await client.bundles.version(picked, from.number);
       const version = await client.bundles.write(parsed.data, { base: null, note: `From ${picked} v${from.number}`, files });
       navigate(versionPath(parsed.data, version.number));
     } catch (err) {
-      setError(`The bundle ${parsed.data} exists, but could not write its version 1: ${errorText(err)}`);
+      setError(`The bundle ${parsed.data} exists, but could not write its version 1: ${errorText(err)}. Create it again to write version 1.`);
       setSending(false);
     }
   };
@@ -227,6 +232,15 @@ function NewBundle({ bundles }: { bundles: Bundle[] }) {
       </form>
     </section>
   );
+}
+
+// True when the bundle has no version. False when it has one, or when the read fails.
+async function hasNoVersion(client: ReturnType<typeof useClient>, name: string): Promise<boolean> {
+  try {
+    return (await client.bundles.versions(name)).length === 0;
+  } catch {
+    return false;
+  }
 }
 
 // /bundles/:name goes to the current version. A bundle with no version shows that, with a link to the editor.

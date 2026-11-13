@@ -126,6 +126,31 @@ describe("bundles page", () => {
     await main(v).findByRole("heading", { level: 1, name: "light v1" });
   });
 
+  it("a new bundle whose write of version 1 failed: a second Create gets 409 for the bundle with no version, and writes version 1", async ({ signal }) => {
+    const user = setupUser(signal);
+    let made = false;
+    const createBundle = vi.fn(async () => {
+      if (made) throw new ApiRequestError(409, { error: "bundle light exists" });
+      made = true;
+      return bundle({ name: "light", current: null, teams: [] });
+    });
+    const writeBundle = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiRequestError(500, { error: "internal error" }))
+      .mockResolvedValueOnce(bundleVersion({ bundle: "light", number: 1, note: "From wt v2" }));
+    const bundleVersions = async (name: string) => (name === "light" ? [] : summaries());
+    const v = view(wt({ createBundle, writeBundle, bundleVersions }), "/bundles");
+    const form = await main(v).findByRole("form", { name: "New bundle" });
+    await user.type(within(form).getByRole("textbox", { name: "Name" }), "light");
+    await user.click(within(form).getByRole("button", { name: "Create bundle" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent("The bundle light exists, but could not write its version 1");
+    await user.click(within(form).getByRole("button", { name: "Create bundle" }));
+    await main(v).findByRole("heading", { level: 1, name: "light v1" });
+    expect(createBundle).toHaveBeenCalledTimes(2);
+    expect(writeBundle).toHaveBeenCalledTimes(2);
+    expect(writeBundle).toHaveBeenNthCalledWith(2, "light", { base: null, note: "From wt v2", files: v2.files });
+  });
+
   it("a new bundle with a name that exists shows the 409 on the form, and writes no version", async ({ signal }) => {
     const user = setupUser(signal);
     const createBundle = vi.fn(async () => {
