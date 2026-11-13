@@ -559,6 +559,8 @@ describe("a failed load of the teams on Scoping, Chats and Done", () => {
     expect(v.getByText(/^Could not load the teams/)).toHaveAttribute("role", "status");
     const list = v.getByRole("list", { name: "Checkouts" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    // The list stays right after the title, as the spacing rule of the page (.page h1 + .runner-rows) needs.
+    expect(v.getByRole("heading", { level: 1 }).nextElementSibling).toBe(list);
   });
 
   it("says on the Done page that only the stacks of WT show", async () => {

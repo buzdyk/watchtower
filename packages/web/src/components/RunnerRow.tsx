@@ -105,17 +105,12 @@ function RunnerHead({ id, team }: { id: string; team: string }) {
 
 // The checkout part of each runner row: the team, the repo and the line of its checkout. Scoping runs and chats read
 // the primary checkout of the runner of their team. After a failed first load of the teams, only WT shows, and a
-// status says why.
+// status after the list says why. The list stays next to the title, so the spacing of the page does not change.
 export function TeamCheckouts() {
   const teams = useTeams();
   const failed = useTeamsFailed();
   return (
     <>
-      {failed && (
-        <p className="card-meta" role="status">
-          Could not load the teams: only the checkout of WT shows.
-        </p>
-      )}
       <ul className="runner-rows" aria-label="Checkouts">
         {teams.map((team) => (
           <li key={team}>
@@ -127,6 +122,11 @@ export function TeamCheckouts() {
           </li>
         ))}
       </ul>
+      {failed && (
+        <p className="card-meta" role="status">
+          Could not load the teams: only the checkout of WT shows.
+        </p>
+      )}
     </>
   );
 }
