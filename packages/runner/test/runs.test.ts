@@ -4327,7 +4327,7 @@ describe("merge runs", () => {
     const { options } = calls[0]!;
     expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash"]);
     // The skills of the bundle, as each run kind other than a handoff and an answer run. The run has no Skill tool.
-    expect(options.skills).toEqual(["wt:grill-pr", "wt:handoff-pr"]);
+    expect(options.skills).toEqual(["wt:answer-pr", "wt:grill-pr", "wt:grill-pr-review", "wt:handoff-pr", "wt:proof-pr"]);
     expect(options.permissionMode).toBe("bypassPermissions");
     expect(options.allowedTools).toEqual(
       expect.arrayContaining(["mcp__watchtower__push_branch", "mcp__watchtower__ask_question", "mcp__watchtower__record_extraction"]),

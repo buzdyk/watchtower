@@ -76,11 +76,14 @@ import { createToolset, type Toolset } from "../src/tools.ts";
 
 const now = "2026-10-23T10:00:00.000Z";
 
-// The bundle files of a version: two skills, a binding and a script.
+// The bundle files of a version: the skills of the handoff and the answer runs, a binding and a script.
 export const BUNDLE_FILES: BundleFile[] = [
   { path: "docs/agents/runner-tools.md", content: "# Runner tools\n", executable: false },
+  { path: "docs/skills/answer-pr/SKILL.md", content: "---\nname: answer-pr\n---\nAnswer.\n", executable: false },
   { path: "docs/skills/grill-pr/SKILL.md", content: "---\nname: grill-pr\n---\nGrill.\n", executable: false },
+  { path: "docs/skills/grill-pr-review/SKILL.md", content: "---\nname: grill-pr-review\n---\nReview.\n", executable: false },
   { path: "docs/skills/handoff-pr/SKILL.md", content: "---\nname: handoff-pr\n---\nHand off.\n", executable: false },
+  { path: "docs/skills/proof-pr/SKILL.md", content: "---\nname: proof-pr\n---\nProve.\n", executable: false },
   { path: "scripts/open-threads", content: "#!/bin/sh\n", executable: true },
 ];
 

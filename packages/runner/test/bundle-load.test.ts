@@ -37,7 +37,7 @@ import {
 
 const ROOT = "/bundles";
 const PR = "https://github.com/buzdyk/watchtower/pull/9";
-const WT_SKILLS = ["wt:grill-pr", "wt:handoff-pr"];
+const WT_SKILLS = ["wt:answer-pr", "wt:grill-pr", "wt:grill-pr-review", "wt:handoff-pr", "wt:proof-pr"];
 
 // What the session saw when the query started: the files of the plugin directory and the records of the version.
 type Seen = { files: Map<string, { content: string; mode: number }>; setBundleCalls: number };
@@ -269,6 +269,19 @@ describe("a turn with no bundle", () => {
     expect(fake.wakeups.ack).toHaveBeenCalled();
   });
 
+  it("fails an answer run whose version has no answer-pr, and starts no agent", async () => {
+    const { fake, runner, calls, fs, statusWrites } = setup({ queue: [run({ kind: "answer" })], found: inReview });
+    fake.teams.bundle.mockResolvedValueOnce(
+      bundleVersion({ number: 3, files: BUNDLE_FILES.filter((f) => !f.path.startsWith("docs/skills/answer-pr/")) }),
+    );
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.runs.setBundle).not.toHaveBeenCalled();
+    expect(statusWrites().at(-1)).toEqual(["run1", { status: "failed", error: "No instruction bundle for team WT: version 3 has no skill answer-pr.", runner: RUNNER_ID }]);
+    expect(fs.dirs(ROOT)).toEqual([]);
+  });
+
   it("fails the first turn when the version cannot be recorded on the run, and removes the directory", async () => {
     const { fake, runner, calls, fs, statusWrites } = setup({ queue: [run({ kind: "implementation" })] });
     fake.runs.setBundle.mockRejectedValueOnce(new ApiRequestError(409, { error: "the turn of the run is of another runner" }));
@@ -466,7 +479,7 @@ describe("createBundles on disk", () => {
     const bundles = createBundles({ client, team: "WT", root, log: () => {} });
     const turn = await bundles.load("run1");
     expect(readdirSync(root)).toEqual([turn.dir.slice(root.length + 1)]);
-    expect(turn.skills).toEqual(["grill-pr", "handoff-pr"]);
+    expect(turn.skills).toEqual(["answer-pr", "grill-pr", "grill-pr-review", "handoff-pr", "proof-pr"]);
     expect(statSync(join(turn.dir, "scripts/open-threads")).mode & 0o777).toBe(0o755);
     expect(statSync(join(turn.dir, "docs/skills/grill-pr/SKILL.md")).mode & 0o777).toBe(0o644);
     expect(readFileSync(join(turn.dir, ".claude-plugin/plugin.json"), "utf8")).toBe('{"name":"wt","skills":"./docs/skills/"}\n');

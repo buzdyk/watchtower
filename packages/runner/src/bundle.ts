@@ -32,6 +32,8 @@ export function pluginSkill(name: string): string {
 // The bundle of a turn, written to its plugin directory.
 export type TurnBundle = {
   versionId: string;
+  // The number of the version in its bundle.
+  number: number;
   dir: string;
   // The name of each skill directory of the version: docs/skills/<name>/SKILL.md.
   skills: string[];
@@ -113,7 +115,7 @@ export function createBundles({
       await remove();
       throw fail(err);
     }
-    return { versionId: version.id, dir, skills: skillsOf(version.files), remove };
+    return { versionId: version.id, number: version.number, dir, skills: skillsOf(version.files), remove };
   }
 
   async function clearRoot(): Promise<void> {

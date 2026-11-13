@@ -357,9 +357,18 @@ export function createAgentTurn({
       }
       // The instructions of the turn (ADR 0034). With no bundle, the agent does not start, and the runner does not
       // fall back to the files of the checkout. The run records the version before the query starts.
+      // The skills of the session, by their names in the bundle. A handoff run lists only the skills that the steps of
+      // its shape use, and a run with no shape, from before the runner picked shapes, the skills of /handoff-pr. An
+      // answer run lists only the skills of /answer-pr. Each other run lists the skills of the version.
+      const listed = r.kind === "handoff" ? (r.handoffShape ? handoffSkills(r.handoffShape) : HANDOFF_PR_SKILLS) : r.kind === "answer" ? ANSWER_SKILLS : null;
+      let runSkills: readonly string[];
       try {
         bundle = await bundles.load(r.id);
-        const versionId = bundle.versionId;
+        const { versionId, number } = bundle;
+        runSkills = listed ?? bundle.skills;
+        // A version with no skill of the list cannot run the steps of the run.
+        const missing = runSkills.find((name) => !bundle!.skills.includes(name));
+        if (missing) throw new NoBundleError(`No instruction bundle for team ${bundles.team}: version ${number} has no skill ${missing}.`);
         await retryPost((o) => client.runs.setBundle(r.id, { bundleVersionId: versionId, runner }, o));
       } catch (err) {
         if (abortController.signal.aborted) throw new Error(STOPPED);
@@ -367,11 +376,8 @@ export function createAgentTurn({
         await onStart?.();
         throw new TurnError(err instanceof NoBundleError ? err.message : `The runner could not record the bundle version of the turn: ${message(err)}`);
       }
-      // The skills of the session, by their names in the plugin. A handoff run lists only the skills that the steps of
-      // its shape use, and a run with no shape, from before the runner picked shapes, the skills of /handoff-pr. An
-      // answer run lists only the skills of /answer-pr. The skill gate denies the other skills, also in a subagent.
-      const runSkills =
-        r.kind === "handoff" ? (r.handoffShape ? handoffSkills(r.handoffShape) : HANDOFF_PR_SKILLS) : r.kind === "answer" ? ANSWER_SKILLS : bundle.skills;
+      // The skills of the session, by their names in the plugin. The skill gate denies the other skills, also in a
+      // subagent.
       const skills = runSkills.map(pluginSkill);
       const plugin = { plugins: [{ type: "local" as const, path: bundle.dir }], skills };
       const gateSkills = { matcher: "Skill", hooks: [activity.gate(skillGate(skills))] };
