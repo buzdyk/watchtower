@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
-import { commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
+import { commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, release, run, serveRuns } from "./fakes.ts";
 import { callTool, type ExecState, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
@@ -1157,6 +1157,60 @@ describe("mergedPrs: the main line of a release in a git repo", () => {
     const prev = commit("base");
     git("remote", "set-url", "origin", "https://gitlab.com/o/r.git");
     await expect(ops.mergedPrs(prev)).rejects.toThrow("the origin of the checkout is not a GitHub repo");
+  });
+});
+
+// A checkout at base, with an origin one commit ahead of it. The commit adds a migration and 400 files of the web
+// app with long paths, so that the list of its files is longer than EXEC_OUTPUT_MAX and the migration comes first.
+async function longPull() {
+  const root = await mkdtemp(join(tmpdir(), "long-pull-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@x" };
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd, env, encoding: "utf8" }).trim();
+  const origin = join(root, "origin");
+  const cwd = join(root, "checkout");
+  await mkdir(origin);
+  git(origin, "init", "-q", "-b", "main");
+  git(origin, "commit", "-q", "--allow-empty", "-m", "base");
+  const base = git(origin, "rev-parse", "HEAD");
+  git(root, "clone", "-q", origin, cwd);
+  const migration = "packages/api/migrations/0001_x.sql";
+  const files = [migration, ...Array.from({ length: 400 }, (_, i) => `packages/web/src/${"x".repeat(60)}-${i}.tsx`)];
+  await mkdir(join(origin, "packages/api/migrations"), { recursive: true });
+  await mkdir(join(origin, "packages/web/src"), { recursive: true });
+  for (const f of files) await writeFile(join(origin, f), "a\n");
+  git(origin, "add", "-A");
+  git(origin, "commit", "-q", "-m", "many files");
+  expect(files.join("\n").length).toBeGreaterThan(EXEC_OUTPUT_MAX);
+  // Real git, and no make: the steps of make exit 0.
+  const exec: Exec = (file, args, options) => (file === "make" ? Promise.resolve({ exitCode: 0, output: "" }) : spawnExec(file, args, options));
+  return { base, cwd, files, migration, ops: createOps({ exec, cwd, env: process.env }) };
+}
+
+describe("the file lists of git in a checkout, longer than EXEC_OUTPUT_MAX", () => {
+  it("release: the files since the previous SHA keep the migration, so the follow-up is up", async () => {
+    const { base, files, migration, ops } = await longPull();
+    const res = await ops.execute("release", base);
+    expect(res).toMatchObject({ exitCode: 0, followUp: "up" });
+    expect(res.changedFiles).toContain(migration);
+    expect(res.changedFiles).toHaveLength(files.length);
+  });
+
+  it("pull: the files of the fast-forward keep the migration", async () => {
+    const { files, migration, ops } = await longPull();
+    const res = await ops.execute("pull");
+    expect(res).toMatchObject({ exitCode: 0, fastForwarded: true });
+    expect(res.changedFiles).toContain(migration);
+    expect(res.changedFiles).toHaveLength(files.length);
+  });
+
+  it("checkout: the changed tracked files keep the first file", async () => {
+    const { cwd, files, migration, ops } = await longPull();
+    await ops.execute("pull");
+    for (const f of files) await writeFile(join(cwd, f), "b\n");
+    const facts = await ops.checkout();
+    expect(facts.changedFiles).toContain(migration);
+    expect(facts.changedFiles).toHaveLength(files.length);
   });
 });
 

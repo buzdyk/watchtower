@@ -116,17 +116,13 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
   const options = { cwd, env: commandEnv(env) };
   const run = (file: string, ...args: string[]) => exec(file, args, options);
 
-  // The output of a git read, trimmed. Throws with the output when git fails. raw keeps the leading spaces of
-  // git status --porcelain.
+  // The output of a git read, trimmed. Throws with the output when git fails.
   async function git(...args: string[]): Promise<string> {
-    return (await gitRaw(...args)).trim();
+    return (await gitOutput(args)).trim();
   }
 
-  async function gitRaw(...args: string[]): Promise<string> {
-    return gitOutput(args);
-  }
-
-  // whole: the output keeps all of the lines, for a read that parses each line.
+  // The output of a git read, not trimmed: git status --porcelain starts a line with a space. whole: the output
+  // keeps all of the lines, for a read that parses each line.
   async function gitOutput(args: string[], whole = false): Promise<string> {
     const { exitCode, output } = await exec("git", args, { ...options, ...(whole ? { whole } : {}) });
     if (exitCode !== 0) throw new Error(`git ${args.join(" ")} exited with ${exitCode}: ${tail(output.trim(), 500) || "no output"}`);
@@ -142,7 +138,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
 
   async function checkout(): Promise<CheckoutFacts> {
     const branch = await git("rev-parse", "--abbrev-ref", "HEAD");
-    const changedFiles = lines(await gitRaw("status", "--porcelain", "--untracked-files=no")).map((l) => l.slice(3));
+    const changedFiles = lines(await gitOutput(["status", "--porcelain", "--untracked-files=no"], true)).map((l) => l.slice(3));
     const [ahead = 0, behind = 0] = (await git("rev-list", "--left-right", "--count", "HEAD...origin/main")).split(/\s+/).map(Number);
     return { branch, changedFiles, ahead, behind };
   }
@@ -235,7 +231,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       // A release takes its files from the previous SHA, not from the fast-forward.
       if (action === "release") return { fastForwarded: before !== after };
       // An error of git goes in the output, as for HEAD. Then the files are not known.
-      const diff = before === after ? "" : await git("diff", "--name-only", before, after).catch((err: Error) => {
+      const diff = before === after ? "" : await gitOutput(["diff", "--name-only", before, after], true).catch((err: Error) => {
         output += `${err.message}\n`;
         return null;
       });
@@ -246,7 +242,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     // no-op. None when the merge failed, or when the previous SHA is null. An error of git goes in the output.
     async function sinceRelease(): Promise<Pick<ExecuteResult, "changedFiles">> {
       if (!merged || prevSha === null) return {};
-      const result = await run("git", "diff", "--name-only", prevSha, "HEAD");
+      const result = await exec("git", ["diff", "--name-only", prevSha, "HEAD"], { ...options, whole: true });
       if (result.exitCode === 0) return { changedFiles: lines(result.output) };
       output += `$ git diff --name-only ${prevSha} HEAD\n${result.output}git exited with ${result.exitCode}, so the follow-up is up.\n`;
       return {};
