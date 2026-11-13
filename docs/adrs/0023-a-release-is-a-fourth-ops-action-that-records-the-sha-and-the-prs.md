@@ -122,7 +122,7 @@ Rejected:
 - A release does not run `make supervisor`. When the previous SHA is null, or the files between
   the previous SHA and HEAD change the code of the supervisor (`packages/runner/src`,
   `packages/contract`, `packages/runner/package.json`, `packages/runner/tsconfig.json`,
-  `pnpm-lock.yaml`, `scripts/supervisor-loop`), and `make install` exited 0, the summary says that
+  `tsconfig.base.json`, `pnpm-lock.yaml`, `scripts/supervisor-loop`), and `make install` exited 0, the summary says that
   the supervisor starts again on the new code after the run, as for a pull. After the report and the end of the run, the
   supervisor exits with 75, and the loop (`scripts/supervisor-loop`) starts it again
   ([ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). A release

@@ -128,7 +128,7 @@ Rejected:
   The pull installs the dependencies of the runner, and they take effect after the `runner` or the
   `up` action. A change to `watchtower.yaml` takes effect after the `runner` action. A change to
   the supervisor (`packages/runner/src`, `packages/contract`, `packages/runner/package.json`,
-  `packages/runner/tsconfig.json`, `pnpm-lock.yaml`, `scripts/supervisor-loop`) takes effect after
+  `packages/runner/tsconfig.json`, `tsconfig.base.json`, `pnpm-lock.yaml`, `scripts/supervisor-loop`) takes effect after
   the run of the pull, when its `make install` exited 0: the supervisor exits with 75, and the loop
   runs the new `scripts/supervisor-loop` and starts the supervisor again. Each `make` command reads
   the `Makefile` again. A pull or a release needs no command in a shell.
