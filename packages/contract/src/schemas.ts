@@ -968,8 +968,9 @@ export const UpdateRun = z
     // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
     // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
     wakeupId: Id,
-    // The bundle version that the turn loaded (ADR 0034). Only with the change to running. A change to running
-    // without it sets it null. The API refuses a version that does not exist.
+    // The bundle version that the turn loaded (ADR 0034). With the change to running, or with no status and the
+    // runner of the running turn: a first turn of a claimed run is already running. A change to running without it
+    // sets it null. The API refuses a version that does not exist.
     bundleVersionId: Id.nullable(),
     // The process that sends the change: the runner of its lease, or the ID of the supervisor. A change to
     // running with it makes the turn of the run the turn of this process. A second runner that read the same
@@ -983,10 +984,11 @@ export const UpdateRun = z
     message: "wakeupId needs status running",
     path: ["wakeupId"],
   })
-  .refine((input) => input.bundleVersionId === undefined || input.status === "running", {
-    message: "bundleVersionId needs status running",
-    path: ["bundleVersionId"],
-  });
+  .refine(
+    (input) =>
+      input.bundleVersionId === undefined || input.status === "running" || (input.status === undefined && input.runner !== undefined),
+    { message: "bundleVersionId needs status running, or no status and a runner", path: ["bundleVersionId"] },
+  );
 
 // The runner stopped before the turn of a running run ended. reason: why, for the error of the run.
 // resumeAt: the turn ended at a Claude usage limit. The wakeup is usage-limit, due at resumeAt. It is not

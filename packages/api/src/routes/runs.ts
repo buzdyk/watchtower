@@ -392,6 +392,12 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           throw new HttpError(400, { error: `bundle version ${input.bundleVersionId} not found` });
         }
         if (input.status && turnEnds.has(input.status)) requireTurnRunner(run, input.runner);
+        // The bundle version of a turn with no change of status: the first turn of a claimed run, which the claim set
+        // running. Only the running turn of the runner records it.
+        if (input.bundleVersionId !== undefined && input.status === undefined) {
+          if (run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
+          if (run.turnRunner !== input.runner) throw conflict(RUN_TURN_OF_OTHER_RUNNER);
+        }
         const { wakeupId, runner = null } = input;
         // The change to running with a wakeup is the lock of the turn of that wakeup: a runner that read the
         // wakeup before another runner ended its turn gets 409. The global write lock (ADR 0014) keeps the
@@ -438,7 +444,12 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         const { chatBefore = null, bundleVersionId = null, summary, opsFollowUp, wakeupId: _wakeup, runner: _runner, ...other } = input;
         const set = run.kind === "ops" ? { ...other, summary, opsFollowUp } : other;
         const at = now();
-        const turn = input.status === "running" ? { lastHeartbeatAt: at, chatBefore, bundleVersionId } : {};
+        const turn =
+          input.status === "running"
+            ? { lastHeartbeatAt: at, chatBefore, bundleVersionId }
+            : input.bundleVersionId !== undefined
+              ? { bundleVersionId }
+              : {};
         // A change of status here sets turnWakeupId: that of a change to running, else null. A change to running
         // sets turnRunner, also without a wakeup, and a change to queued clears it. A change to waiting, done or
         // failed keeps turnRunner, so that a late end of an earlier turn of another runner gets 409.

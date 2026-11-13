@@ -3,9 +3,19 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { BUNDLE_FILE_MAX_BYTES, BUNDLE_VERSION_MAX_BYTES, createBundleWriter, createClient } from "@watchtower/contract";
+import {
+  BUNDLE_FILE_MAX_BYTES,
+  BUNDLE_VERSION_MAX_BYTES,
+  createBundleWriter,
+  createClient,
+  RUN_IS_NOT_RUNNING,
+  RUN_TURN_OF_OTHER_RUNNER,
+} from "@watchtower/contract";
 import { readSeedFiles, seedBundle } from "../src/bundle-seed.ts";
 import { agentRun, setup, TOKEN } from "./helpers.ts";
+
+const RUNNER = "11111111-1111-4111-8111-111111111111";
+const OTHER = "22222222-2222-4222-8222-222222222222";
 
 const files = [
   { path: "docs/skills/adr/SKILL.md", content: "# ADR\n", executable: false },
@@ -237,6 +247,40 @@ describe("the bundle version of a run", () => {
     const run = await agentRun(client, "WT-1");
     expect((await call("PATCH", `/runs/${run.id}`, { status: "waiting", bundleVersionId: v2!.id })).status).toBe(400);
     expect((await call("PATCH", `/runs/${run.id}`, { bundleVersionId: v2!.id })).status).toBe(400);
+  });
+
+  // The claim sets the first turn running with no body, so the runner records the version of that turn with no
+  // change of status (WT-790).
+  it("the running turn of the runner records bundleVersionId with no status, and the run stays as it is", async () => {
+    const { call, client } = await setup();
+    await twoVersions(call);
+    const [v2, v1] = (await call("GET", "/bundles/wt/versions")).body as { id: string }[];
+    const { run } = await client.watches.create({ issue: "WT-1" });
+    const claimed = (await client.runs.claim({ runner: RUNNER }))!;
+    expect(claimed).toMatchObject({ id: run.id, status: "running", bundleVersionId: null });
+    const set = await client.runs.setBundle(run.id, { bundleVersionId: v1!.id, runner: RUNNER });
+    expect(set).toMatchObject({ status: "running", bundleVersionId: v1!.id });
+    expect(await client.runs.get(run.id)).toMatchObject({ status: "running", bundleVersionId: v1!.id });
+    // A second record of the same turn replaces it.
+    expect((await client.runs.setBundle(run.id, { bundleVersionId: v2!.id, runner: RUNNER })).bundleVersionId).toBe(v2!.id);
+  });
+
+  it("a record with no status gets 409 for another runner and for a run that is not running, and 400 for an unknown version", async () => {
+    const { call, client } = await setup();
+    await twoVersions(call);
+    const [v2] = (await call("GET", "/bundles/wt/versions")).body as { id: string }[];
+    const { run } = await client.watches.create({ issue: "WT-1" });
+    await client.runs.claim({ runner: RUNNER });
+    const other = await call("PATCH", `/runs/${run.id}`, { bundleVersionId: v2!.id, runner: OTHER });
+    expect(other.status).toBe(409);
+    expect(other.body.error).toBe(RUN_TURN_OF_OTHER_RUNNER);
+    const unknown = await call("PATCH", `/runs/${run.id}`, { bundleVersionId: "nope", runner: RUNNER });
+    expect(unknown.status).toBe(400);
+    await client.runs.update(run.id, { status: "waiting", runner: RUNNER });
+    const waiting = await call("PATCH", `/runs/${run.id}`, { bundleVersionId: v2!.id, runner: RUNNER });
+    expect(waiting.status).toBe(409);
+    expect(waiting.body.error).toBe(RUN_IS_NOT_RUNNING);
+    expect(await client.runs.get(run.id)).toMatchObject({ status: "waiting", bundleVersionId: null });
   });
 });
 
