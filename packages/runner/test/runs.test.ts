@@ -13,7 +13,7 @@ import { createRunner, linearNote, type RunnerDeps } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { chatReplyPrompt } from "../src/prompts.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
-import type { ExecFn } from "../src/worktree.ts";
+import { createWorktrees, type ExecFn } from "../src/worktree.ts";
 import {
   assistant,
   check as checkOf,
@@ -73,6 +73,7 @@ function setup({
   webSearch,
   pollMs,
   changes,
+  worktreePort,
 }: {
   script?: Script;
   found?: LinearIssue;
@@ -97,6 +98,8 @@ function setup({
   webSearch?: RunnerDeps["webSearch"];
   pollMs?: number;
   changes?: ChangeStream;
+  // A real worktree port, in place of the fake one.
+  worktreePort?: RunnerDeps["worktrees"];
 } = {}) {
   const { fake, client } = shared ?? fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
@@ -111,7 +114,7 @@ function setup({
     toolset: q.toolset,
     linear,
     github,
-    worktrees,
+    worktrees: worktreePort ?? worktrees,
     maxRuns,
     env,
     linearToken,
@@ -171,6 +174,72 @@ describe("claim", () => {
     await runner.idle();
     expect(calls[0]!.options.tools).toEqual(["Read", "Glob", "Grep"]);
     expect(linear.setStatus).not.toHaveBeenCalled();
+  });
+
+  // The contract of a target repo (docs/target-repo.md): a real worktree port reads a fake Makefile, and a fake exec
+  // stands in for make worktree.
+  describe("the targets of the target repo", () => {
+    function repoWithMakefile(makefile: string | null) {
+      const repo = mkdtempSync(join(tmpdir(), "runner-targets-"));
+      if (makefile !== null) writeFileSync(join(repo, "Makefile"), makefile);
+      const make = vi.fn<ExecFn>(async (_file, _args, { env }) => {
+        const path = join(repo, ".worktrees", env.NAME!);
+        mkdirSync(path, { recursive: true });
+        return { stdout: `WORKTREE=${path}\n`, stderr: "" };
+      });
+      return { repo, make, worktreePort: createWorktrees({ repo, base: "origin/main", exec: make, log: () => {} }) };
+    }
+
+    it("works a dev run in a repo in stack mode, with make install in the prompt", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile("worktree:\nup:\ndown:\ninstall:\n");
+      const { runner, calls } = setup({ worktreePort });
+      await runner.claim();
+      await runner.idle();
+      expect(make).toHaveBeenCalledOnce();
+      expect(calls[0]!.options.cwd).toBe(join(repo, ".worktrees", "wt-12"));
+      expect(calls[0]!.prompt).toContain("run `make install` in the worktree root");
+    });
+
+    it("works a dev run in a repo with no stack, and names no make install in the prompt", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile("worktree:\n\tscripts/worktree\n");
+      const { runner, calls } = setup({ worktreePort });
+      await runner.claim();
+      await runner.idle();
+      expect(make).toHaveBeenCalledOnce();
+      expect(calls[0]!.options.cwd).toBe(join(repo, ".worktrees", "wt-12"));
+      expect(calls[0]!.prompt).not.toContain("run `make install`");
+      expect(calls[0]!.prompt).toContain("The repo has no `make install`");
+    });
+
+    it.each([
+      ["only up", "worktree:\nup:\n", "down", "The Makefile of"],
+      ["only down", "worktree:\ndown:\n", "up", "The Makefile of"],
+      ["no worktree", "up:\ndown:\n", "worktree", "The Makefile of"],
+      ["no Makefile", null, "worktree", "has no Makefile"],
+    ])("fails a dev run before make worktree in a repo with %s, and names the missing targets", async (_name, makefile, missing, where) => {
+      const { make, worktreePort } = repoWithMakefile(makefile);
+      const { fake, runner, calls } = setup({ worktreePort });
+      await runner.claim();
+      await runner.idle();
+      expect(make).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+      const failed = fake.runs.update.mock.calls.find(([, set]) => (set as { status?: string }).status === "failed");
+      const error = (failed![1] as { error: string }).error;
+      expect(error).toContain(where);
+      expect(error).toContain(`misses the make targets ${missing}.`);
+      expect(error).toContain("See docs/target-repo.md");
+    });
+
+    it("starts a scoping run in a repo with a partial set of targets", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile("worktree:\nup:\n");
+      const { fake, runner, calls } = setup({ worktreePort, queue: [run({ kind: "scoping" })], found: issue({ status: "Scoping" }) });
+      await runner.claim();
+      await runner.idle();
+      expect(make).not.toHaveBeenCalled();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.options.cwd).toBe(repo);
+      expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "failed" }));
+    });
   });
 
   // The store of the api can be one sync old: the live issue decides.

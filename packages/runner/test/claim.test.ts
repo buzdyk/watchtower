@@ -7,7 +7,7 @@ import type { GitHubPort } from "../src/github.ts";
 import type { LinearPort } from "../src/linear.ts";
 import type { createOrder } from "../src/order.ts";
 import { createSlots } from "../src/slots.ts";
-import { fakeGitHub, fakeLinear, run, settled, wakeup } from "./fakes.ts";
+import { fakeGitHub, fakeLinear, run, settled, STACK_TARGETS, wakeup } from "./fakes.ts";
 
 const T0 = Date.parse("2026-10-28T10:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -53,6 +53,7 @@ function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2 } = {}) {
     updateCheckout: async () => {},
     fetchOrigin: async () => {},
     ensureWorktree: async () => "/repo/.worktrees/wt-12",
+    targets: async () => STACK_TARGETS,
     watchPr: async () => ({ url: "https://github.com/buzdyk/watchtower/pull/9", base: "main", createdAt: iso(T0) }) as never,
     mergeBaseError: () => null,
     noteAtInit: () => async () => {},

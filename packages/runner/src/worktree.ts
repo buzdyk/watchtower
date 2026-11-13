@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { type MakeTargets, partialError, readMakeTargets, stackMode } from "./makefile.ts";
 
 export type ExecFn = (
   file: string,
@@ -28,6 +29,8 @@ export type WorktreePort = {
   // wait for a make worktree of another worktree. A path in .worktrees/ of the repo, also through a symlink of the repo
   // or of .worktrees, is the worktree of its name. A resume waits for the slot of the sweep before it calls present.
   present: (path: string) => Promise<boolean>;
+  // The make targets of the Makefile of the repo, read again on each call (docs/target-repo.md).
+  targets: () => Promise<MakeTargets>;
 };
 
 const execFileAsync: ExecFn = promisify(execFile);
@@ -90,11 +93,14 @@ export function createWorktrees({
   exec = execFileAsync,
   exists = existsSync,
   log = console.error,
+  targets = () => readMakeTargets(repo),
 }: {
   repo: string;
   base: string;
   exec?: ExecFn;
   exists?: (path: string) => boolean;
+  // The read of the make targets of the repo. By default it reads the Makefile of the repo.
+  targets?: () => Promise<MakeTargets>;
   // The runner log. It gets each WARN line of a make worktree that succeeds.
   log?: (message: string) => void;
 }): WorktreePort {
@@ -123,6 +129,10 @@ export function createWorktrees({
   };
 
   async function runMake(name: string, path: string, branch: string, from: string, fetched: boolean): Promise<string> {
+    // A repo with a partial set of targets fails the run before make worktree (docs/target-repo.md).
+    const read = await targets();
+    const mode = stackMode(read);
+    if (mode.mode === "partial") throw new Error(partialError(repo, read, mode.missing));
     let stdout: string;
     let stderr: string;
     try {
@@ -159,5 +169,6 @@ export function createWorktrees({
       await pending.get(keyOf(path));
       return exists(path);
     },
+    targets,
   };
 }

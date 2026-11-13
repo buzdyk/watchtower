@@ -345,6 +345,7 @@ export function createRunner({
     updateCheckout,
     fetchOrigin,
     ensureWorktree,
+    targets: worktrees.targets,
     watchPr: agentTurn.watchPr,
     mergeBaseError: agentTurn.mergeBaseError,
     noteAtInit: notes.noteAtInit,

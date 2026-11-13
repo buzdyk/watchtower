@@ -46,10 +46,13 @@ async function temp(): Promise<string> {
   return dir;
 }
 
-// A repo with a Makefile and a worktree for each name, each with its own compose project.
-async function repoWith(names: string[], { down = true, mainProject = "main" } = {}) {
+// A repo with a Makefile and a worktree for each name, each with its own compose project. By default the Makefile has
+// worktree, up and down, or worktree and up with down: false.
+// makefile: the Makefile of the repo in place of the default, or null for no Makefile.
+async function repoWith(names: string[], { down = true, mainProject = "main", makefile }: { down?: boolean; mainProject?: string; makefile?: string | null } = {}) {
   const repo = await temp();
-  await writeFile(join(repo, "Makefile"), `up:\n\techo up\n${down ? "down:\n\techo down\n" : ""}`);
+  const text = makefile === undefined ? `worktree:\n\techo worktree\nup:\n\techo up\n${down ? "down:\n\techo down\n" : ""}` : makefile;
+  if (text !== null) await writeFile(join(repo, "Makefile"), text);
   await writeFile(join(repo, ".env"), `COMPOSE_PROJECT_NAME=${mainProject}\n`);
   for (const name of names) {
     await mkdir(join(repo, ".worktrees", name), { recursive: true });
@@ -320,7 +323,7 @@ describe("createStackSweep", () => {
     // The stacks run: only the missing down target skips them.
     const { exec, lines } = fakeExec(results, lsOf(repo, ["wt-1", "wt-2"]));
     const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
-    const NO_DOWN = `stacks: ${repo} has no down target in its Makefile: the sweep runs no make down in its worktrees, and removes a worktree when the checks pass`;
+    const NO_DOWN = `stacks: ${repo} is not in stack mode (worktree, up and down in its Makefile): the sweep runs no make down in its worktrees, and removes a worktree when the checks pass`;
     // A worktree with an untracked file stays.
     await sweep.sweep();
     expect(dirs.map((d) => existsSync(d))).toEqual([true, true]);
@@ -330,6 +333,23 @@ describe("createStackSweep", () => {
     expect(dirs.map((d) => existsSync(d))).toEqual([false, false]);
     expect(log.mock.calls.filter(([m]) => m === NO_DOWN)).toHaveLength(1);
     for (const d of dirs) expect(log).toHaveBeenCalledWith(`stacks: remove ${d}: done`);
+  });
+
+  // The contract of a target repo (docs/target-repo.md): only a repo in stack mode gets make down.
+  it.each([
+    ["worktree only", "worktree:\n"],
+    ["only down", "worktree:\ndown:\n"],
+    ["no worktree", "up:\ndown:\n"],
+    ["no Makefile", null],
+  ])("runs no make down for a repo with %s, and removes the worktree when the checks pass", async (_name, makefile) => {
+    const repo = await repoWith(["wt-1"], { makefile });
+    const dir = join(repo, ".worktrees", "wt-1");
+    const { exec, lines } = fakeExec({}, lsOf(repo, ["wt-1"]));
+    const { sweep, log } = sweepWith(repo, [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })], [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    expect(lines().filter((l) => l.startsWith("make"))).toEqual([]);
+    expect(existsSync(dir)).toBe(false);
+    expect(log).toHaveBeenCalledWith(`stacks: remove ${dir}: done`);
   });
 
   it("does nothing, and logs it once, for the project of the main checkout or of the stack of the runner", async () => {

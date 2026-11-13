@@ -32,6 +32,7 @@ import {
   RUNNER_ID,
   serveRuns,
   settled,
+  STACK_TARGETS,
   TEST_LEASE,
   wakeup,
   watchWithRuns,
@@ -3179,7 +3180,7 @@ describe("restarts", () => {
       await new Promise<void>((r) => (release = r));
       return { stdout: "WORKTREE=/repo/.worktrees/wt-2\n", stderr: "" };
     });
-    const worktrees = createWorktrees({ repo: "/repo", base: "origin/main", exec: make, exists: () => true, log: () => {} });
+    const worktrees = createWorktrees({ repo: "/repo", base: "origin/main", exec: make, exists: () => true, log: () => {}, targets: async () => STACK_TARGETS });
     const making = worktrees.ensureWorktree({ key: "WT-2", branch: "b2" });
     await vi.waitFor(() => expect(make).toHaveBeenCalled());
     // No slot of the sweep runs.

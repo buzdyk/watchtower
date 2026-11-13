@@ -1,0 +1,61 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { readMakeTargets, stackMode, stackModeLine } from "../src/makefile.ts";
+
+function repoWith(makefile: string | null): string {
+  const repo = mkdtempSync(join(tmpdir(), "makefile-"));
+  if (makefile !== null) writeFileSync(join(repo, "Makefile"), makefile);
+  return repo;
+}
+
+describe("readMakeTargets", () => {
+  it("reads the explicit rules of the targets", async () => {
+    const repo = repoWith(".PHONY: worktree up down install\nworktree :\n\tscripts/worktree\nup: deps\n\tdocker compose up\ndown:\n\tdocker compose down\ninstall:\n\tpnpm install\n");
+    expect(await readMakeTargets(repo)).toEqual({ makefile: true, worktree: true, up: true, down: true, install: true });
+  });
+
+  it("reads no rule from a .PHONY line, an indented line, an assignment or a longer name", async () => {
+    const repo = repoWith(".PHONY: up down\nup := 1\n\tdown:\nworktree-runner:\ninstaller:\n");
+    expect(await readMakeTargets(repo)).toEqual({ makefile: true, worktree: false, up: false, down: false, install: false });
+  });
+
+  it("gives no target and no Makefile for a repo with no Makefile", async () => {
+    expect(await readMakeTargets(repoWith(null))).toEqual({ makefile: false, worktree: false, up: false, down: false, install: false });
+  });
+});
+
+describe("stackMode", () => {
+  const t = (worktree: boolean, up: boolean, down: boolean) => ({ makefile: true, worktree, up, down, install: false });
+
+  it.each([
+    ["worktree, up and down", t(true, true, true), { mode: "stack" }],
+    ["worktree only", t(true, false, false), { mode: "no-stack" }],
+    ["worktree and up", t(true, true, false), { mode: "partial", missing: ["down"] }],
+    ["worktree and down", t(true, false, true), { mode: "partial", missing: ["up"] }],
+    ["up and down", t(false, true, true), { mode: "partial", missing: ["worktree"] }],
+    ["only up", t(false, true, false), { mode: "partial", missing: ["worktree", "down"] }],
+    ["no target", t(false, false, false), { mode: "partial", missing: ["worktree"] }],
+  ])("gives the mode of a repo with %s", (_name, targets, mode) => {
+    expect(stackMode(targets)).toEqual(mode);
+  });
+});
+
+describe("stackModeLine", () => {
+  it("gives the stack mode, the no-stack mode, or the error of a partial set", async () => {
+    const stack = repoWith("worktree:\nup:\ndown:\n");
+    expect(stackModeLine(stack, await readMakeTargets(stack))).toBe(`target repo: ${stack} is in stack mode: make worktree, up and down.`);
+    const none = repoWith("worktree:\n");
+    expect(stackModeLine(none, await readMakeTargets(none))).toBe(
+      `target repo: ${none} is in no-stack mode: make worktree only. The runner reports no stack to a run, and the sweep runs no make down.`,
+    );
+    const partial = repoWith("worktree:\nup:\n");
+    expect(stackModeLine(partial, await readMakeTargets(partial))).toBe(
+      `target repo: The Makefile of ${partial} misses the make targets down. A target repo has worktree, up and down, or worktree only. ` +
+        "See docs/target-repo.md of Watch Tower. Each run in a worktree fails before make worktree. A scoping run and a chat run start.",
+    );
+    const empty = repoWith(null);
+    expect(stackModeLine(empty, await readMakeTargets(empty))).toContain(`${empty} has no Makefile, so it misses the make targets worktree.`);
+  });
+});

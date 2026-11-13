@@ -3,6 +3,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Run, Watch } from "@watchtower/contract";
+import { readMakeTargets, stackMode } from "./makefile.ts";
 import { commandEnv, composeJson, type Exec, spawnExec, tail } from "./ops.ts";
 import { worktreeName, worktreeOf } from "./worktree.ts";
 import { checkWorktree, emptyTrash, type Kept, pruneWorktrees, removalLine, removeWorktree, TRASH } from "./worktree-removal.ts";
@@ -304,9 +305,9 @@ export function createStackSweep({
     const worktrees = dirs.filter((d) => d.isDirectory() && !d.name.startsWith(".")).map((d) => join(root, d.name));
     let removed = 0;
     if (worktrees.length === 0) return removed;
-    const makefile = await readFile(join(repo, "Makefile"), "utf8").catch(() => "");
-    // With no down target, the sweep skips the stacks, and removes the worktrees when the checks pass.
-    const noDown = !/^down\s*:/m.test(makefile);
+    // Only a repo in stack mode gets make down. With no down target, or with a partial set of targets, the sweep skips
+    // the stacks, and removes the worktrees when the checks pass (docs/target-repo.md).
+    const noDown = stackMode(await readMakeTargets(repo)).mode !== "stack";
     const first = await readRuns();
     if (!first) return removed;
     for (const dir of worktrees) {
@@ -333,7 +334,7 @@ export function createStackSweep({
           continue;
         }
       }
-      if (noDown) once(`no-down:${repo}`, `${repo} has no down target in its Makefile: the sweep runs no make down in its worktrees, and removes a worktree when the checks pass`);
+      if (noDown) once(`no-down:${repo}`, `${repo} is not in stack mode (worktree, up and down in its Makefile): the sweep runs no make down in its worktrees, and removes a worktree when the checks pass`);
       // With no down target, or when docker compose ls has no container of the project, the sweep skips the stack.
       const stack = !noDown && (!listed || listed.has(project));
       await inSlot(async () => {

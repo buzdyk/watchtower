@@ -259,12 +259,12 @@ export function chatPrompt(message: string): string {
   return message.trim() || "The user started this run with no message. Ask what to do.";
 }
 
-// What a scoping prompt on an issue gets besides the issue. `children` are the sub-issues of the
-// issue, one level.
-export type ScopingContext = { children?: LinearIssue[] };
+// What a prompt on an issue gets besides the issue. `children` are the sub-issues of the issue, one level, for a
+// scoping prompt. `install` is false when the target repo has no make install (docs/target-repo.md), for a dev prompt.
+export type ScopingContext = { children?: LinearIssue[]; install?: boolean };
 
 export function issuePrompt(kind: RunKind, issue: LinearIssue, context: ScopingContext = {}): string {
-  return kind === "implementation" ? implementationPrompt(issue) : scopingPrompt(issue, context);
+  return kind === "implementation" ? implementationPrompt(issue, context.install ?? true) : scopingPrompt(issue, context);
 }
 
 // The spec template. save_draft checks for the four sections other than Contract.
@@ -319,7 +319,7 @@ function scopingPrompt(issue: LinearIssue, { children = [] }: ScopingContext): s
   ].join("\n");
 }
 
-function implementationPrompt(issue: LinearIssue): string {
+function implementationPrompt(issue: LinearIssue, install: boolean): string {
   return [
     "Implement this issue in this worktree. Keep to the spec.",
     "",
@@ -330,7 +330,9 @@ function implementationPrompt(issue: LinearIssue): string {
     "2. Call ask_question only when a decision stops you: it changes what you build, and the spec, the code and the conventions do not settle it. For other choices, take the conventional option and go on.",
     `   ${RECORD_BAR}`,
     "   If the spec does not cover the work at all, call hand_back. Say what is missing.",
-    "3. `make worktree` installed the dependencies when it created this worktree. If they are missing, run `make install` in the worktree root.",
+    install
+      ? "3. `make worktree` installed the dependencies when it created this worktree. If they are missing, run `make install` in the worktree root."
+      : "3. `make worktree` made this worktree. The repo has no `make install`: if the dependencies are missing, install them as the docs of the repo say.",
     "4. Make the change. Add tests for it. Do not build work outside the spec: call record_extraction for each piece of it.",
     "5. Run the tests. Fix what fails.",
     "6. Commit on the current branch with a clear message. Do not push. Do not change the branch.",
