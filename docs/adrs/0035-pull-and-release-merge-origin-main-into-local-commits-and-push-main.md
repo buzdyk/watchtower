@@ -67,6 +67,9 @@ Rejected:
 - A release that fails at the fetch, the merge or the push with local commits leaves HEAD with
   commits that `origin/main` does not have. Its record lists the main line to `origin/main`, not to
   HEAD, so GitHub has a page for each commit. The `sha` of the record stays the sha of HEAD.
+  `git merge-base --is-ancestor HEAD origin/main` tells which end the range has: HEAD when it
+  exits 0, `origin/main` when it exits 1. So a release with no local commits always lists the main
+  line to HEAD, also when it failed before `op_execute` after `op_check` fetched `origin/main`.
 - `main` on `origin` gets merge commits and direct commits from the checkout of the supervisor.
   When branch protection on `main` rejects the push, the run fails at the push step.
 - The note of `op_execute` names the steps that run. A later turn finds the note of either command.
