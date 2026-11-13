@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ApiRequestError, ApiTimeoutError, type BundleFile, type Client, createBundleWriter, createClient } from "@watchtower/contract";
 import { exportVersion, fetchBundle, SKILLS_MANIFEST, skillsReport, writeSkills } from "../src/bundle-export.ts";
-import { readSeedFile, readSeedFiles, readSeedSource, SEED_FILE, seedBundle } from "../src/bundle-seed.ts";
+import { readSeedFile, readSeedSource, SEED_FILE, seedBundle } from "../src/bundle-seed.ts";
 import { setup, TOKEN } from "./helpers.ts";
 
 // The top of the checkout of this test: its .gitignore and the pinned commit.
@@ -266,8 +266,8 @@ describe("make bundle-export and bundle:seed", () => {
     expect(readSeedSource(dir, join(dir, "other/wt.json")).files).toEqual(v1Files);
   });
 
-  it("reads the pinned commit when the file does not exist", () => {
-    expect(readSeedSource(checkout, ".bundles/no-such-export.json")).toEqual(readSeedFiles(checkout));
+  it("fails when BUNDLE_SEED_FILE names a file that does not exist", () => {
+    expect(() => readSeedSource(checkout, ".bundles/no-such-export.json")).toThrow(`${join(checkout, ".bundles/no-such-export.json")} does not exist`);
   });
 
   it("refuses a file that is not JSON or not a bundle version", () => {

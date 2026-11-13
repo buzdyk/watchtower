@@ -15,7 +15,7 @@ import {
   RUN_IS_NOT_RUNNING,
   RUN_TURN_OF_OTHER_RUNNER,
 } from "@watchtower/contract";
-import { readSeedFile, readSeedFiles, readSeedSource, SEED_COMMIT, seedBundle, waitForApi } from "../src/bundle-seed.ts";
+import { readSeedFile, readSeedFiles, readSeedSource, SEED_COMMIT, SEED_FILE, seedBundle, waitForApi } from "../src/bundle-seed.ts";
 import { WRITE_BODY_MAX_BYTES } from "../src/routes/bundles.ts";
 import { agentRun, setup, TOKEN } from "./helpers.ts";
 
@@ -552,7 +552,26 @@ describe("bundle:seed", () => {
 
   it("fails with a clear message when the checkout has no origin/main", () => {
     const dir = repo({ origin: false });
-    expect(() => readSeedFiles(dir, "origin/main")).toThrow(`the checkout at ${realpathSync(dir)} has no origin/main: run git fetch origin, then run the seed again`);
+    expect(() => readSeedFiles(dir, "origin/main")).toThrow(
+      `the checkout at ${realpathSync(dir)} has no origin/main: run git fetch --unshallow origin in a shallow clone, else git fetch origin, then run the seed again`,
+    );
+  });
+
+  it("names git fetch --unshallow when a shallow clone has no commit of the ref", () => {
+    const dir = repo();
+    const first = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir }).toString().trim();
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "second"], { cwd: dir });
+    const clone = tempDir();
+    execFileSync("git", ["clone", "-q", "--depth", "1", `file://${dir}`, clone], { stdio: "pipe" });
+    expect(() => readSeedFiles(clone, first)).toThrow(`has no ${first}: run git fetch --unshallow origin in a shallow clone`);
+  });
+
+  it("with no BUNDLE_SEED_FILE and no export file, reads the pinned commit; with BUNDLE_SEED_FILE, fails when the file does not exist", () => {
+    const dir = realpathSync(repo());
+    // The temp repo has no pinned commit: the error shows that the seed reads it.
+    for (const file of [undefined, ""]) expect(() => readSeedSource(dir, file)).toThrow(`the checkout at ${dir} has no ${SEED_COMMIT}`);
+    expect(() => readSeedSource(dir, "/typo.json")).toThrow("/typo.json does not exist");
+    expect(() => readSeedSource(dir, SEED_FILE)).toThrow(`${join(dir, SEED_FILE)} does not exist`);
   });
 
   it("fails when origin/main has none of the files", () => {
@@ -576,6 +595,8 @@ describe("bundle:seed", () => {
     const paths = source.files.map((f) => f.path);
     expect(paths).toEqual(expect.arrayContaining(["docs/skills/handoff-pr/SKILL.md", "docs/agents/runner-tools.md", "scripts/open-threads", "scripts/prose-lint"]));
     for (const prefix of ["docs/skills/", "docs/agents/", "scripts/prose-lint.d/"]) expect(paths.some((p) => p.startsWith(prefix)), prefix).toBe(true);
+    // WT-793 moved it to docs/host-services.md in git.
+    expect(paths).not.toContain("docs/agents/host-services.md");
   });
 
   it("seeds each file that a seeded script reads under its own directory", () => {

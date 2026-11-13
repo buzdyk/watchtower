@@ -25,6 +25,8 @@ export const SEED_COMMIT = "727fe6848f6aa24c20002262b56090a4456c5499";
 export const SEED_FILE = ".bundles/wt.json";
 // The skills, the bindings, the scripts that the skills run, and the files that the scripts read.
 export const SEED_PATHS = ["docs/skills", "docs/agents", "scripts/prose-lint", "scripts/prose-lint.d", "scripts/open-threads"];
+// The files under SEED_PATHS at the pinned commit that are not in the bundle: WT-793 moved them to another path in git.
+export const SEED_EXCLUDED = ["docs/agents/host-services.md"];
 
 const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, maxBuffer: 64 * 1024 * 1024 });
 
@@ -34,7 +36,8 @@ export type SeedSource = { from: string; files: BundleFile[] };
 // The top of the git checkout at cwd.
 export const checkoutTop = (cwd: string) => git(cwd, ["rev-parse", "--show-toplevel"]).toString().trim();
 
-// The files under the paths at the ref of the git checkout at cwd, with the git file mode: 100755 is executable.
+// The files under the paths at the ref of the git checkout at cwd, with the git file mode: 100755 is executable. The
+// files of SEED_EXCLUDED are not in it.
 // An error when the checkout does not have the ref, for a file with another mode, for example a symlink, and for a
 // file that is not UTF-8 text. The paths are from the top of the checkout, also when cwd is a directory in it.
 export function readSeedFiles(cwd: string, ref = SEED_COMMIT, paths = SEED_PATHS): SeedSource {
@@ -43,12 +46,12 @@ export function readSeedFiles(cwd: string, ref = SEED_COMMIT, paths = SEED_PATHS
   try {
     sha = git(top, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).toString().trim();
   } catch {
-    throw new Error(`the checkout at ${top} has no ${ref}: run git fetch origin, then run the seed again`);
+    throw new Error(`the checkout at ${top} has no ${ref}: run git fetch --unshallow origin in a shallow clone, else git fetch origin, then run the seed again`);
   }
   const entries = git(top, ["ls-tree", "-r", "-z", sha, "--", ...paths])
     .toString()
     .split("\0")
-    .filter(Boolean);
+    .filter((entry) => entry && !SEED_EXCLUDED.includes(entry.slice(entry.indexOf("\t") + 1)));
   if (entries.length === 0) throw new Error(`${ref} has no file in ${paths.join(", ")}`);
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const files = entries.map((entry) => {
@@ -81,17 +84,21 @@ export function readSeedFile(file: string, cwd = process.cwd()): SeedSource {
   return { from: `${name}, version ${version.number} of bundle ${version.bundle}`, files: version.files };
 }
 
-// The path of the export file: BUNDLE_SEED_FILE, from the top of the checkout when it is relative, else SEED_FILE.
+// The path of the export file: BUNDLE_SEED_FILE, from the top of the checkout when it is relative. SEED_FILE when
+// BUNDLE_SEED_FILE is not set or is empty.
 export const seedFilePath = (top: string, env: string | undefined) => {
   const file = env || SEED_FILE;
   return isAbsolute(file) ? file : join(top, file);
 };
 
-// The source of the seed: the export file when it exists, else the pinned commit. root is the top of the checkout.
+// The source of the seed. With no BUNDLE_SEED_FILE (file is undefined or empty): SEED_FILE when it exists, else the
+// pinned commit. With BUNDLE_SEED_FILE: that file, and an error when it does not exist. root is in the checkout.
 export function readSeedSource(root: string, file: string | undefined): SeedSource {
   const top = checkoutTop(root);
   const path = seedFilePath(top, file);
-  return existsSync(path) ? readSeedFile(path, top) : readSeedFiles(top);
+  if (existsSync(path)) return readSeedFile(path, top);
+  if (file) throw new Error(`${path} does not exist`);
+  return readSeedFiles(top);
 }
 
 export type SeedResult = "seeded" | "exists";

@@ -65,8 +65,9 @@ SEED ?= pnpm --filter @watchtower/api bundle:seed
 # so that a failure prints only its reason. The test points BUNDLE_ROOT at a temp checkout.
 BUNDLE_EXPORT ?= packages/api/node_modules/.bin/tsx packages/api/src/bundle-export.ts
 BUNDLE_ROOT ?= $(CURDIR)
-# The export file of make bundle-export, from the top of the checkout. bundle:seed reads it when it exists.
-BUNDLE_SEED_FILE ?= .bundles/wt.json
+# The export file of make bundle-export, from the top of the checkout. Empty: .bundles/wt.json, and bundle:seed reads it
+# when it exists, else the pinned commit. Set: bundle:seed reads that file, and fails when it does not exist.
+BUNDLE_SEED_FILE ?=
 # The recipes give these to the command in its env, not with export: the env of the runner does not get them.
 BUNDLE_ENV = BUNDLE_ROOT='$(BUNDLE_ROOT)' BUNDLE_SEED_FILE='$(BUNDLE_SEED_FILE)'
 # The devcontainer CLI. Set DEVCONTAINER=devcontainer to use an installed binary in place of npx.
