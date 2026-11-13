@@ -67,7 +67,8 @@ export const nodeBundleFs: BundleFs = {
   list: (dir) => readdir(dir).catch(() => []),
 };
 
-// The error of a turn whose bundle the runner could not read or write. The agent does not start.
+// The error of a turn whose bundle the runner could not read or write, or whose version has no skill of the run. The
+// agent does not start.
 export class NoBundleError extends Error {}
 
 export function createBundles({
@@ -93,12 +94,12 @@ export function createBundles({
   // Reads the current version of the bundle of the team and writes it to a new directory for the turn. Throws
   // NoBundleError on a 404, an error or no answer of the api, and on a failed write.
   async function load(runId: string): Promise<TurnBundle> {
-    const fail = (err: unknown) => new NoBundleError(`No instruction bundle for team ${team}: ${message(err).replace(/\.+$/, "")}.`);
+    const reason = (err: unknown) => message(err).replace(/\.+$/, "");
     let version: Awaited<ReturnType<Client["teams"]["bundle"]>>;
     try {
       version = await client.teams.bundle(team);
     } catch (err) {
-      throw fail(err);
+      throw new NoBundleError(`No instruction bundle for team ${team}: ${reason(err)}.`);
     }
     await clear();
     const dir = join(root, `${runId}-${randomUUID()}`);
@@ -121,7 +122,8 @@ export function createBundles({
       await fs.write(join(dir, MANIFEST), MANIFEST_JSON, 0o644);
     } catch (err) {
       await remove();
-      throw fail(err);
+      // The bundle exists: the write failed.
+      throw new NoBundleError(`The runner could not write the instruction bundle of team ${team}: ${reason(err)}.`);
     }
     return { versionId: version.id, number: version.number, dir, skills: skillsOf(version.files, log), remove };
   }

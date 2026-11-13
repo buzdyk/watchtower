@@ -356,6 +356,26 @@ describe("a turn with no bundle", () => {
     expect(fs.dirs(ROOT)).toEqual([]);
   });
 
+  it("fails a first turn whose bundle the runner cannot write, and removes the directory", async () => {
+    const { fake, runner, calls, fs, statusWrites } = setup({ queue: [run({ kind: "implementation" })] });
+    const write = fs.write;
+    let writes = 0;
+    fs.write = async (path, content, mode) => {
+      writes += 1;
+      if (writes === 2) throw new Error("ENOSPC: no space left on device");
+      await write(path, content, mode);
+    };
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.runs.setBundle).not.toHaveBeenCalled();
+    expect(statusWrites().at(-1)).toEqual([
+      "run1",
+      { status: "failed", error: "The runner could not write the instruction bundle of team WT: ENOSPC: no space left on device.", runner: RUNNER_ID },
+    ]);
+    expect(fs.dirs(ROOT)).toEqual([]);
+  });
+
   it("fails the first turn when the version cannot be recorded on the run, and removes the directory", async () => {
     const { fake, runner, calls, fs, statusWrites } = setup({ queue: [run({ kind: "implementation" })] });
     fake.runs.setBundle.mockRejectedValueOnce(new ApiRequestError(409, { error: "the turn of the run is of another runner" }));
