@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { executeNote, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH } from "../src/ops-tools.ts";
-import { actionSteps, commandText, createOps, type Exec, FETCH_STEP, FF_MERGE_STEP, MERGE_STEP, MERGE_TIMEOUT_MS, PUSH_STEP, PUSH_TIMEOUT_MS, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
+import { actionSteps, commandsText, commandText, createOps, type Exec, FETCH_STEP, FF_MERGE_STEP, MERGE_STEP, MERGE_TIMEOUT_MS, PUSH_STEP, PUSH_TIMEOUT_MS, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
 import { message, release } from "./fakes.ts";
 import { callTool, type ExecState, fakeExec, isRead, opsSetup } from "./ops-fakes.ts";
 
@@ -69,6 +69,17 @@ for (const action of ACTIONS) {
       expect(json.pullBlockers).toEqual([]);
       expect(json.command).toBe(commandText(action, 2));
       expect(json.command).toContain(`${MERGE_STEP} && ${PUSH_STEP} && make install`);
+    });
+
+    it("op_check gives both commands when the fetch fails, as the ahead count is not known", async () => {
+      const { call, tools } = await setup(action, { ahead: 1, fail: { [FETCH]: { exitCode: 128, output: "fatal: Could not resolve host: github.com\n" } } });
+      const { json } = await call(OP_CHECK);
+      expect(json.command).toBe(commandsText(action));
+      expect(json.command).toContain(commandText(action, 0));
+      expect(json.command).toContain(commandText(action, 1));
+      const description = tools.tools.find((t) => t.name === OP_EXECUTE)!.description;
+      expect(description).toContain(commandText(action, 0));
+      expect(description).toContain(commandText(action, 1));
     });
 
     it("with local commits, still refuses another branch, changes to tracked files and a failed fetch, and runs nothing", async () => {
