@@ -256,13 +256,8 @@ const tabs: Record<string, Record<State, (panel: HTMLElement) => Promise<unknown
     data: (p) => within(p).findByRole("region", { name: /^Replies/ }),
     error: (p) => within(p).findAllByRole("alert"),
   },
-  Extractions: {
-    empty: (p) => within(p).findByText(/^No /),
-    data: (p) => within(p).findAllByRole("article"),
-    error: (p) => within(p).findAllByRole("alert"),
-  },
-  Asks: {
-    empty: (p) => within(p).findByText(/^No /),
+  Inbox: {
+    empty: (p) => within(p).findByText("No asks yet."),
     data: (p) => within(p).findAllByRole("article"),
     error: (p) => within(p).findAllByRole("alert"),
   },
@@ -296,9 +291,9 @@ const tabs: Record<string, Record<State, (panel: HTMLElement) => Promise<unknown
 // The tabs of the watch page in each state. The data state has each tab. A watch with no items has no Checks
 // and no Searches tab. A watch that does not load has no Draft tab, and a Checks tab with the error.
 const tabsOf: Record<State, string[]> = {
-  empty: ["Messages", "Runs", "Extractions", "Asks", "Activity", "Draft", "Actions"],
+  empty: ["Messages", "Runs", "Inbox", "Activity", "Draft", "Actions"],
   data: Object.keys(tabs),
-  error: ["Messages", "Runs", "Extractions", "Asks", "Checks", "Activity", "Actions"],
+  error: ["Messages", "Runs", "Inbox", "Checks", "Activity", "Actions"],
 };
 
 // A .stack has no gap, so each of its items is a row: the item has the padding and the rule of a row, or holds an
