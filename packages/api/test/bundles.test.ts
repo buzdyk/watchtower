@@ -246,6 +246,22 @@ describe("the bundle version of a run", () => {
     expect((await client.runs.update(loaded.id, { status: "running" })).bundleVersion).toBeNull();
   });
 
+  it("the ops reads join bundleVersion too: the last run of GET /ops, and the active run of the 409 of POST /ops", async () => {
+    const { call, client } = await setup();
+    await twoVersions(call);
+    const [, v1] = (await call("GET", "/bundles/wt/versions")).body as { id: string }[];
+    const { run } = await client.ops.start({ action: "runner" });
+    await client.runs.claim({ kind: "ops" });
+    await client.runs.update(run.id, { status: "waiting" });
+    await client.runs.update(run.id, { status: "running", bundleVersionId: v1!.id });
+    const version = { bundle: "wt", number: 1 };
+    const ops = await call("GET", "/ops");
+    expect(ops.body).toMatchObject({ last: { runner: { id: run.id, bundleVersion: version }, pull: null } });
+    const busy = await call("POST", "/ops", { action: "up" });
+    expect(busy.status).toBe(409);
+    expect(busy.body).toMatchObject({ id: run.id, bundleVersion: version });
+  });
+
   it("bundleVersionId of a version that does not exist gives 400, and the run does not change", async () => {
     const { call, client } = await setup();
     const run = await agentRun(client, "WT-1");
