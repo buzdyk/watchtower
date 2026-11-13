@@ -38,7 +38,7 @@ exposes to the tailnet points to the web app of the watchtower devcontainer.
 | Target repo | It has `make worktree` (with `NAME`, `BRANCH`, `BASE`). `make up` and `make down` are optional. A repo with no `up` has no stack and no stack report. WT-429 writes the full contract. |
 | Process profile | The `profile` key, `full` or `light`, in `watchtower.yaml` at the `/workspace` of the devcontainer of the runner, as for the other settings ([ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md)). The profile is a setting of the project. The shape of a handoff run is a pick of the runner for each run ([ADR 0031](0031-the-runner-picks-the-shape-of-a-handoff-run.md), handoff shapes). WT-430 picks the steps of `light`. |
 | Tokens | The `.env` of each devcontainer has a `GH_TOKEN` for its one repo and a `LINEAR_TOKEN` for its one team. A Linear API key can be limited to some teams ([Linear docs](https://linear.app/docs/api-and-webhooks)). All devcontainers share one `WATCHTOWER_TOKEN`. |
-| New team with no runner | Nothing syncs its issues, so it has no sightings and no watches. The chat picker does not list it. To add the team, make a devcontainer for it. |
+| New team with no runner | Nothing syncs its issues, so it has no sightings and no watches. The start of a watch of the team gives 400, also for a watch with an issue, while the team has no runner report. The chat picker does not list it. To add the team, make a devcontainer for it. |
 
 Rejected:
 
