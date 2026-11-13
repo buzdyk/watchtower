@@ -21,9 +21,9 @@
 
 ## make prune
 
-`make prune [PRUNE_AGE=<N>h|<N>m|<N>s]` frees the space of the docker-in-docker. It removes the containers that stopped more than `PRUNE_AGE` ago (default 72h), the build cache older than `PRUNE_AGE`, and the anonymous volumes that no container uses. It removes a container that never started when it was made more than `PRUNE_AGE` ago. It does not touch a running container, a named volume, an image, a network or a bind mount.
+`make prune [PRUNE_AGE=<N>h|<N>m|<N>s]` frees the space of the docker-in-docker. It calls `packages/runner/bin/prune`, the prune script of the runner package, which a runner from the package also runs. It removes the containers that stopped more than `PRUNE_AGE` ago (default 72h), the build cache older than `PRUNE_AGE`, and the anonymous volumes that no container uses. It removes a container that never started when it was made more than `PRUNE_AGE` ago. It does not touch a running container, a named volume, an image, a network or a bind mount.
 
-The container step prints the name of each container that it removes, and their number. The other steps print the space that Docker freed. When a step fails, it warns and the next step runs, and then `make prune` exits with a non-zero code. A person runs it, and the runner runs it when `/var/lib/docker` falls below `WATCHTOWER_DISK_MIN_FREE_GIB` (see the disk hold in `docs/runner.md`). The process of the runner has no `WATCHTOWER_RUN`, and the runner removes it from the env of the prune. In a run of the runner (`WATCHTOWER_RUN` is set), it fails and does no step: an agent must not remove the data of other stacks.
+The container step prints the name of each container that it removes, and their number. The other steps print the space that Docker freed. When a step fails, it warns and the next step runs, and then `make prune` exits with a non-zero code. A person runs it, and the runner runs the script when `/var/lib/docker` falls below `WATCHTOWER_DISK_MIN_FREE_GIB` (see the disk hold in `docs/runner.md`). The process of the runner has no `WATCHTOWER_RUN`, and the runner removes it from the env of the prune. In a run of the runner (`WATCHTOWER_RUN` is set), it fails and does no step: an agent must not remove the data of other stacks.
 
 ## Browser
 

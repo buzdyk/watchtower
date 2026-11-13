@@ -95,6 +95,7 @@ function setup({
   );
   const q = fakeQuery(done);
   const runner = createRunner({
+    team: "WT",
     bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
     client,

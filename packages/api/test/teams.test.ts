@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { sql } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
-import { type Client, EXTRACTION_QUESTION } from "@watchtower/contract";
+import { eq, sql } from "drizzle-orm";
+import { describe, expect, it, vi } from "vitest";
+import { type Client, EXTRACTION_QUESTION, SUPERVISOR_STALE_MS } from "@watchtower/contract";
+import { watches } from "../src/db/schema.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
 
 // The team of a watch, and the claim, the wakeups, the run list and the pending hints by team (ADR 0033).
@@ -62,10 +63,13 @@ describe("the team of a watch", () => {
     expect((await client.watches.create({ prompt: "Look into the logs", team: "WT" })).watch).toMatchObject({ team: "WT" });
   });
 
-  it("is WT for an ops watch", async () => {
+  it("is the team of the ops run for an ops watch, WT with no team", async () => {
     const { client } = await setup();
     const { run } = await client.ops.start({ action: "pull" });
     expect(await client.watches.get(run.watchId)).toMatchObject({ team: "WT" });
+    await client.supervisor.report({ pid: 42 }, { team: "NS" });
+    const { run: ns } = await client.ops.start({ action: "runner", team: "NS" });
+    expect(await client.watches.get(ns.watchId)).toMatchObject({ team: "NS" });
   });
 
   it("takes no issue of another team: 409", async () => {
@@ -207,5 +211,153 @@ describe("the extractions by team", () => {
     expect(await client.extractions.get(e.id)).toMatchObject({ team: "NS", filing: false });
     expect(await client.wakeups.pending({ team: "NS" })).toEqual([]);
     expect(await client.extractions.file(e.id, { team: "WT" })).toMatchObject({ team: "WT", filing: true });
+  });
+});
+
+describe("the ops runs by team", () => {
+  it("gives 400 for pull, up and release of a team other than WT, and makes no run", async () => {
+    const { call, client } = await setup();
+    await report(client, "NS");
+    await client.supervisor.report({ pid: 42 }, { team: "NS" });
+    for (const action of ["pull", "up", "release"]) {
+      const error = `${action} is only of team WT`;
+      expect(await call("POST", "/ops", { action, team: "NS" }), action).toEqual({
+        status: 400,
+        body: { error, issues: [{ path: "action", message: error }] },
+      });
+    }
+    expect(await client.runs.list()).toEqual([]);
+    expect(await client.watches.list()).toEqual([]);
+  });
+
+  it("gives 400 for a team other than WT with no supervisor report, also with a runner report, and makes no run", async () => {
+    const { call, client } = await setup();
+    const error = "team NS has no current supervisor report";
+    expect(await call("POST", "/ops", { action: "runner", team: "NS" })).toEqual({
+      status: 400,
+      body: { error, issues: [{ path: "team", message: error }] },
+    });
+    // Only a supervisor claims an ops run: a runner report does not count.
+    await report(client, "NS");
+    expect(await call("POST", "/ops", { action: "runner", team: "NS" })).toEqual({
+      status: 400,
+      body: { error, issues: [{ path: "team", message: error }] },
+    });
+    // A report of another team does not count.
+    await client.supervisor.report({ pid: 42 }, { team: "AB" });
+    expect((await call("POST", "/ops", { action: "runner", team: "NS" })).status).toBe(400);
+    expect((await call("POST", "/ops", { action: "runner", team: "ns" })).status).toBe(400);
+    expect(await client.runs.list()).toEqual([]);
+    expect(await client.watches.list()).toEqual([]);
+  });
+
+  // Only a supervisor claims an ops run, and an ops run cannot be stopped: with a stopped supervisor, the run stays
+  // queued and each later POST /ops of the team gets 409.
+  it("gives 400 for a team other than WT whose supervisor report is older than the limit of the web app", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-11-13T09:00:00.000Z"));
+      const { call, client } = await setup();
+      await client.supervisor.report({ pid: 42 }, { team: "NS" });
+      vi.setSystemTime(new Date("2026-11-13T09:00:00.000Z").getTime() + SUPERVISOR_STALE_MS + 1);
+      const error = "team NS has no current supervisor report";
+      expect(await call("POST", "/ops", { action: "runner", team: "NS" })).toEqual({
+        status: 400,
+        body: { error, issues: [{ path: "team", message: error }] },
+      });
+      expect(await client.runs.list()).toEqual([]);
+      vi.setSystemTime(new Date("2026-11-13T09:00:00.000Z").getTime() + SUPERVISOR_STALE_MS);
+      expect((await call("POST", "/ops", { action: "runner", team: "NS" })).status).toBe(201);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts an ops run of a team with a supervisor report", async () => {
+    const { call, client } = await setup();
+    await client.supervisor.report({ pid: 42 }, { team: "AB" });
+    const ab = await call("POST", "/ops", { action: "runner", team: "AB" });
+    expect(ab).toMatchObject({ status: 201, body: { kind: "ops", opsAction: "runner", status: "queued" } });
+    expect(await client.watches.get((ab.body as { watchId: string }).watchId)).toMatchObject({ team: "AB" });
+  });
+
+  it("gives 409 with the active ops run of the same team, and 201 while only an ops run of another team is active", async () => {
+    const { call, client } = await setup();
+    await client.supervisor.report({ pid: 42 }, { team: "NS" });
+    const wt = await call("POST", "/ops", { action: "pull" });
+    expect(wt.status).toBe(201);
+    const ns = await call("POST", "/ops", { action: "runner", team: "NS" });
+    expect(ns.status).toBe(201);
+    expect(await call("POST", "/ops", { action: "runner", team: "WT" })).toEqual({ status: 409, body: wt.body });
+    expect(await call("POST", "/ops", { action: "runner", team: "NS" })).toEqual({ status: 409, body: ns.body });
+  });
+
+  it("does not resume a done ops run of a team while another ops run of the team is active, whatever the other teams", async () => {
+    const { call, client, db } = await setup();
+    await client.supervisor.report({ pid: 42 }, { team: "NS" });
+    const { run: a } = await client.ops.start({ action: "runner", team: "NS" });
+    await client.runs.update(a.id, { status: "done" });
+    await db.update(watches).set({ doneAt: null }).where(eq(watches.id, a.watchId));
+    await client.ops.start({ action: "pull" });
+    expect(await client.runs.update(a.id, { status: "queued" })).toMatchObject({ id: a.id, status: "queued" });
+    await client.runs.update(a.id, { status: "done" });
+    await db.update(watches).set({ doneAt: null }).where(eq(watches.id, a.watchId));
+    const { run: b } = await client.ops.start({ action: "runner", team: "NS" });
+    expect(await call("PATCH", `/runs/${a.id}`, { status: "queued" })).toMatchObject({
+      status: 409,
+      body: { error: `another ops run is active: ${b.id}` },
+    });
+  });
+
+  it("claims for the supervisor only the ops runs of its team", async () => {
+    const { client } = await setup();
+    await client.supervisor.report({ pid: 42 }, { team: "NS" });
+    const { run: wt } = await client.ops.start({ action: "pull" });
+    const { run: ns } = await client.ops.start({ action: "runner", team: "NS" });
+    expect(await client.runs.claim({ kind: "ops", team: "NS" })).toMatchObject({ id: ns.id, status: "running" });
+    expect(await client.runs.claim({ kind: "ops", team: "NS" })).toBeNull();
+    expect(await client.runs.claim({ kind: "ops" })).toMatchObject({ id: wt.id, status: "running" });
+  });
+
+  it("keeps one supervisor report for each team: a report replaces only the report of its team", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-11-13T09:00:00.000Z"));
+      const { call, client } = await setup();
+      const wt = await client.supervisor.report({ pid: 42 });
+      expect(await call("PUT", "/supervisor?team=NS", { pid: 43 })).toEqual({
+        status: 200,
+        body: { pid: 43, reportedAt: "2026-11-13T09:00:00.000Z" },
+      });
+      vi.setSystemTime(new Date("2026-11-13T09:01:00.000Z"));
+      const ns = await client.supervisor.report({ pid: 44 }, { team: "NS" });
+      expect(ns).toEqual({ pid: 44, reportedAt: "2026-11-13T09:01:00.000Z" });
+      expect((await client.ops.get()).supervisor).toEqual(wt);
+      expect((await client.ops.get({ team: "WT" })).supervisor).toEqual(wt);
+      expect((await client.ops.get({ team: "NS" })).supervisor).toEqual(ns);
+      expect((await client.ops.get({ team: "AB" })).supervisor).toBeNull();
+      expect((await call("PUT", "/supervisor?team=ns", { pid: 45 })).status).toBe(400);
+      expect((await call("GET", "/ops?team=ns")).status).toBe(400);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives in GET /ops the newest ops run of the team for each action", async () => {
+    const { client } = await setup();
+    await client.supervisor.report({ pid: 42 }, { team: "NS" });
+    const { run: pull } = await client.ops.start({ action: "pull" });
+    await client.runs.update(pull.id, { status: "done" });
+    const { run: ns1 } = await client.ops.start({ action: "runner", team: "NS" });
+    await client.runs.update(ns1.id, { status: "done" });
+    const { run: ns2 } = await client.ops.start({ action: "runner", team: "NS" });
+    expect((await client.ops.get({ team: "NS" })).last).toEqual({
+      runner: await client.runs.get(ns2.id),
+      pull: null,
+      up: null,
+      release: null,
+    });
+    expect((await client.ops.get()).last).toEqual({ runner: null, pull: await client.runs.get(pull.id), up: null, release: null });
+    expect((await client.ops.get({ team: "AB" })).last).toEqual({ runner: null, pull: null, up: null, release: null });
   });
 });

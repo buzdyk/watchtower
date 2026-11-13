@@ -21,6 +21,7 @@ function prFlowOf({
   };
   let stopped = false;
   const flow = createPrFlow({
+    team: "WT",
     client: client as unknown as Client,
     github: github as unknown as GitHubPort,
     linear: fakeLinear() as unknown as LinearPort,

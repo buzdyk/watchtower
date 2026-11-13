@@ -39,18 +39,22 @@ function stateOf(team: Team, row: typeof runnerReport.$inferSelect | undefined):
   return { team, report: { claimStop, usageLimit, repo, contract, reportedAt } satisfies RunnerReport, lease };
 }
 
+// The team has a runner report. A row that only the lease made is not a report.
+const hasRunnerReport = async (store: Reader, team: Team) =>
+  Boolean(
+    await first(
+      store
+        .select({ team: runnerReport.team })
+        .from(runnerReport)
+        .where(and(eq(runnerReport.team, team), isNotNull(runnerReport.reportedAt)))
+        .limit(1),
+    ),
+  );
+
 // Throws 400 on path when the team is not WT and has no runner report: no runner works for it (ADR 0033). WT has
 // a runner also before its first report.
 export async function requireRunnerTeam(store: Reader, team: Team, path: string) {
-  if (team === "WT") return;
-  const row = await first(
-    store
-      .select({ team: runnerReport.team })
-      .from(runnerReport)
-      .where(and(eq(runnerReport.team, team), isNotNull(runnerReport.reportedAt)))
-      .limit(1),
-  );
-  if (row) return;
+  if (team === "WT" || (await hasRunnerReport(store, team))) return;
   const error = `team ${team} has no runner`;
   throw new HttpError(400, { error, issues: [{ path, message: error }] });
 }

@@ -1393,6 +1393,7 @@ describe("parseComposeLs", () => {
 describe("the sweep in the runner", () => {
   function runnerWith(stacks: StackSweepPort | undefined, clock: { t: number }, log: (line: string) => void = () => {}) {
     return createRunner({
+      team: "WT",
       bundleFs: memoryBundleFs(),
       client: fakeClient().client,
       query: () => (async function* () {})(),
@@ -1522,6 +1523,7 @@ describe("the sweep in the runner", () => {
       yield result();
     });
     const runner = createRunner({
+      team: "WT",
       bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,

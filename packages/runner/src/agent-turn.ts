@@ -6,7 +6,7 @@ import {
   type SDKMessage,
   type SDKRateLimitInfo,
 } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, type ChatBefore, type Client, type Run, samePr, STOPPED_BY_USER } from "@watchtower/contract";
+import { ApiRequestError, type ChatBefore, type Client, type Run, samePr, STOPPED_BY_USER, type Team } from "@watchtower/contract";
 import { type Bundles, NoBundleError, pluginSkill, type TurnBundle } from "./bundle.ts";
 import { message } from "./errors.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
@@ -103,9 +103,9 @@ const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 // The skills of a handoff run with no stored shape: it started with /handoff-pr before the runner picked shapes, and
 // keeps them on each resume (ADR 0009, ADR 0031). The names in the lists of skills are of skills of the bundle
 // (ADR 0034).
-const HANDOFF_PR_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
+export const HANDOFF_PR_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
 // An answer run has the tools of a handoff run, and only the skills of /wt:answer-pr (ADR 0025).
-const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
+export const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
 // A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list is a second check on the tools list.
 const CHAT_TOOLS = BASE_TOOLS;
 // A chat reads the web only through search_web (ADR 0030).
@@ -136,6 +136,7 @@ export function skillGate(skills: readonly string[]): HookCallback {
 // It owns the controllers of the turns, and the documents that each run created.
 export function createAgentTurn({
   client,
+  team,
   query,
   linear,
   github,
@@ -161,6 +162,8 @@ export function createAgentTurn({
   log,
 }: {
   client: Client;
+  // The team of the runner. record_extraction takes it also when GET /runners fails.
+  team: Team;
   query: (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
   linear: LinearPort;
   github: GitHubPort;
@@ -222,6 +225,19 @@ export function createAgentTurn({
       base: () => prBaseOf(r),
       created: createdOf(r.id),
     };
+  }
+
+  // The teams of record_extraction: each team with a runner report (GET /runners, ADR 0033), and the team of this
+  // runner, also when the list fails. The toolset keeps the ones that are in ExtractionTeam.
+  async function runnerTeams(runId: string): Promise<Team[]> {
+    const listed = await client.runner.list().then(
+      (runners) => runners.map((r) => r.team),
+      (err) => {
+        log(`run ${runId}: the runner cannot list the runners, so record_extraction takes only ${team}: ${err}`);
+        return [];
+      },
+    );
+    return [...new Set([...listed, team])].sort();
   }
 
   // The base of the PR of a run: the base of a dev run when origin has that branch, else prBase.
@@ -300,6 +316,7 @@ export function createAgentTurn({
       : undefined;
     const withLinear = linearServer !== undefined;
     const drafting = scoping && r.issue !== null && (await holdsDraft(r.issue, r.id));
+    const teams = await runnerTeams(r.id);
     const tools = toolset({
       client,
       runId: r.id,
@@ -313,6 +330,7 @@ export function createAgentTurn({
       mask: (text) => masked(text, env),
       kind: r.kind,
       checks,
+      teams,
       // Only a check run gets the test tools (ADR 0027). The runner posts with its own token, in the primary checkout.
       ...(checkRun && testPr ? { test: { ...testPr, github, cwd: root } } : {}),
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.

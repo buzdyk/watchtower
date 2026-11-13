@@ -161,6 +161,7 @@ function setup(start: ScopingDraft = drafted(), env: NodeJS.ProcessEnv = {}, ove
     return structuredClone(state.draft);
   });
   const runner = createRunner({
+    team: "WT",
     bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
     client,

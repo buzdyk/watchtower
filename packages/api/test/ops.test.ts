@@ -75,7 +75,7 @@ describe("ops", () => {
 
   // Each ops run has its own watch and no issue, so the check of the watch and of the issue does not see B.
   // The done run ends its watch, so the test opens the watch again, as a watch that the user opened again.
-  it("does not resume a done ops run while another ops run is active", async () => {
+  it("does not resume a done ops run while another ops run of its team is active", async () => {
     const { call, client, db } = await setup();
     const { run: a } = await client.ops.start({ action: "pull" });
     await client.runs.claim({ kind: "ops" });

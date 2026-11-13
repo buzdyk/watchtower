@@ -12,7 +12,7 @@ Its pid is in `.data/supervisor.pid`, and its log is `.data/supervisor.log`. `ma
 
 `make supervisor` shows the time that it waits. A second `SIGINT` or `SIGTERM` during the wait does not kill the supervisor: the supervisor logs a line and continues to wait.
 
-The supervisor reports `PUT /supervisor` with its pid each minute. The web app disables the ops buttons when it has no current report.
+The supervisor reports `PUT /supervisor` with its pid each minute. The web app disables the ops buttons when it has no current report. `POST /ops` gives 400 for a team other than `WT` with no current supervisor report of that team. A report is current for 2 minutes (`SUPERVISOR_STALE_MS`), in the api and in the web app. Only a supervisor claims an ops run: with no supervisor, the run stays queued.
 
 ## The actions
 

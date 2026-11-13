@@ -10,7 +10,7 @@ import { type BundleFs, createBundles } from "./bundle.ts";
 import { createLease, LEASE_LAPSED, LEASE_RENEW_MS, LEASE_TIMEOUT_MS } from "./lease.ts";
 import type { CheckoutPort } from "./checkout.ts";
 import { createCheckoutJob } from "./checkout-job.ts";
-import { type AutoMerge, DEFAULT_CONFIG, type DevAfterScoping, type HandoffAfterDev, type MergeMain, teamFromEnv } from "./config.ts";
+import { type AutoMerge, DEFAULT_CONFIG, type DevAfterScoping, type HandoffAfterDev, type MergeMain } from "./config.ts";
 import { createClaim } from "./claim.ts";
 import type { DiskPort } from "./disk.ts";
 import { createDiskJob } from "./disk-job.ts";
@@ -28,7 +28,7 @@ import { createPoll } from "./poll.ts";
 import { createPrFlow } from "./pr-flow.ts";
 import { createProcessPort, type ProcessPort } from "./processes.ts";
 import { branchFilesOf, createOrder } from "./order.ts";
-import { recordsChecks, type RunnerRepos } from "./repos.ts";
+import type { RunnerRepos } from "./repos.ts";
 import { createRunWorktree } from "./run-worktree.ts";
 import { createSyncJob } from "./sync-job.ts";
 import { createWebSearch, type WebSearch } from "./search.ts";
@@ -37,6 +37,7 @@ import type { StackReportPort } from "./stack-report.ts";
 import type { StackSweepPort } from "./stacks.ts";
 import { createSlots } from "./slots.ts";
 import { createStacksJob } from "./stacks-job.ts";
+import { isChecksTeam, teamClient } from "./team.ts";
 import { createTurns } from "./turns.ts";
 import { createWakeupActions } from "./wakeup-actions.ts";
 import type { WorktreePort } from "./worktree.ts";
@@ -52,6 +53,11 @@ export type QueryFn = (params: { prompt: string; options: Options }) => AsyncIte
 
 export type RunnerDeps = {
   client: Client;
+  // The Linear team of the runner (ADR 0033), from teamFromEnv. The runner claims, syncs, hints and runs the PR flow
+  // only for this team, and sends it on each route that keeps one state for each team (teamClient). Only the WT
+  // runner records release checks, starts check runs and runs the publish check. Each turn loads the bundle of this
+  // team (ADR 0034).
+  team: Team;
   query: QueryFn;
   linear: LinearPort;
   github: GitHubPort;
@@ -66,9 +72,9 @@ export type RunnerDeps = {
   linearMcp?: typeof createLinearMcp;
   // The most agent turns at a time: the claimed runs and the resume turns of the poll.
   maxRuns?: number;
-  // The repo of Watch Tower and the target repo (ADR 0024). A run gets record_check only when the two are the same
-  // repo, and the merged-PR poll drops the waiting checks of a PR in another repo than Watch Tower. Without it, each
-  // run gets record_check and the poll drops no check of another repo.
+  // The GitHub repo of WATCHTOWER_REPO. The runner report sends it, and the merged-PR poll of the WT runner drops the
+  // waiting checks of a PR in another repo. Without it, the report has no repo and the poll drops no check of another
+  // repo.
   repos?: RunnerRepos;
   toolset?: typeof createToolset;
   // The search sessions of search_web in a scoping run or a chat (ADR 0030). Without it, the runner makes one with
@@ -147,8 +153,6 @@ export type RunnerDeps = {
   lease?: { runner: string; pid: number };
   // Kills the processes of a run that the user stopped, by the env marker of the run. Without it, the port on /proc.
   processes?: ProcessPort;
-  // The team of the runner: each turn loads the bundle of this team (ADR 0034). Without it, teamFromEnv of env.
-  team?: Team;
   // The bundle root: the plugin directory of each turn goes in it, and the runner removes each directory that is left in
   // it when it first holds the lease. Without it, a new directory under the OS temp directory for this runner.
   bundleRoot?: string;
@@ -167,7 +171,8 @@ const LEASE_CLAIM_AGE_MS = LEASE_TTL_MS - LEASE_TIMEOUT_MS;
 export const WAKE_TOPICS: ReadonlySet<string> = new Set(["runs", "wakeups"]);
 
 export function createRunner({
-  client,
+  client: apiClient,
+  team,
   query,
   linear,
   github,
@@ -209,30 +214,24 @@ export function createRunner({
   log = console.error,
   lease = { runner: randomUUID(), pid: process.pid },
   processes = createProcessPort(),
-  team = teamFromEnv(env),
   bundleRoot = join(tmpdir(), "watchtower-bundles", `runner-${lease.runner}`),
   bundleFs,
 }: RunnerDeps) {
-  // True when the runs get record_check: the target repo is the repo of Watch Tower (ADR 0024).
-  const checks = !repos || recordsChecks(repos);
+  // Each call of the runner to a route of one team sends the team of the runner.
+  const client = teamClient(apiClient, team);
+  // True when the runs get record_check and the runner runs the checks and the publish (ADR 0033).
+  const checks = isChecksTeam(team);
   const search = webSearch ?? createWebSearch({ query, client, env, log, jev });
-  if (repos && (repos.watchtower === null || repos.target === null)) {
-    const which =
-      repos.watchtower === null
-        ? repos.target === null
-          ? "the cli checkout and WATCHTOWER_REPO"
-          : "the cli checkout"
-        : "WATCHTOWER_REPO";
-    // Without the repo of Watch Tower, the merged-PR poll cannot compare a PR with it, and drops no check for its repo.
-    const poll = repos.watchtower === null ? ", and the poll drops no check of another repo" : "";
-    const reasons = [repos.why?.watchtower, repos.why?.target].filter(Boolean).join("; ");
-    const because = reasons ? ` (${reasons})` : "";
-    log(`release checks: the runner cannot read the GitHub repo of the origin of ${which}${because}, so no run gets record_check${poll}`);
+  if (repos && repos.target === null) {
+    // Without the repo, the report has no repo, and the merged-PR poll cannot compare a PR with it.
+    const because = repos.why ? ` (${repos.why})` : "";
+    const poll = checks ? ", and the poll drops no check of another repo" : "";
+    log(`repo: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO${because}, so the runner report has no repo${poll}`);
   }
   // The test PR of the check runs, in the target repo (ADR 0027). Without the target repo, the gate cannot tell the
   // test PR from a PR of another repo, so a check run gets no test tools.
-  const testPr = releaseTestPr !== null && repos?.target ? { pr: releaseTestPr, repo: repos.target } : null;
-  if (releaseTestPr !== null && !testPr) {
+  const testPr = checks && releaseTestPr !== null && repos?.target ? { pr: releaseTestPr, repo: repos.target } : null;
+  if (checks && releaseTestPr !== null && !testPr) {
     log(`release_test_pr: the runner cannot read the GitHub repo of the origin of WATCHTOWER_REPO, so no check run gets the test tools of PR #${releaseTestPr}`);
   }
   // True after stop(). A resume turn that begins later is aborted at once: stop() came during an await of its
@@ -265,7 +264,7 @@ export function createRunner({
     ? createHints({ client, jev, branchFiles: branchFilesOf(createBranchFiles({ base: `origin/${prBase}`, log }), order, prBase), log })
     : undefined;
   // The sync of the Linear issues with its resync, and the Jev hints.
-  const syncing = createSyncJob({ client, linear, syncMs, hints, hintMs, log });
+  const syncing = createSyncJob({ client, team, linear, syncMs, hints, hintMs, log });
   // The fetches and pushes of the runner and the updates and checks of the checkout, one at a time.
   const fetchQueue = createFetchQueue(github);
   const { inFetchQueue, fetchOrigin, queuedGithub } = fetchQueue;
@@ -278,6 +277,7 @@ export function createRunner({
   // The PR flow (pr-flow.ts).
   const prFlow = createPrFlow({
     client,
+    team,
     github,
     linear,
     root: worktrees.root,
@@ -290,7 +290,8 @@ export function createRunner({
     autoMerge,
     mergeHoldPaths,
     releaseTestPr,
-    publishCwd,
+    // Only the WT runner publishes (ADR 0033).
+    publishCwd: checks ? publishCwd : undefined,
     stopped: () => runnerStopped,
     leaseGone: () => leasing.lapsed() || leasing.lost(),
     now,
@@ -308,6 +309,7 @@ export function createRunner({
   // The agent turn of a run, with the controllers of the turns.
   const agentTurn = createAgentTurn({
     client,
+    team,
     query,
     linear,
     github,
@@ -358,6 +360,7 @@ export function createRunner({
     prBase,
     env,
     runner: lease.runner,
+    repo: repos?.target ?? null,
     claimRetryMs,
     leaseGone: () => leasing.lapsed() || leasing.lost(),
     diskHeld,
