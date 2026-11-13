@@ -16,7 +16,7 @@ The supervisor reports `PUT /supervisor` with its pid each minute. The web app d
 
 ## The team
 
-Each supervisor works for one team ([ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), Ops). It reads the team from `WATCHTOWER_TEAM`, and the team is `WT` when it is not set. A value that is not the key of a Linear team (`^[A-Z][A-Z0-9]*$`) stops `cli.ts supervise` with exit 1 and a log line. The start line of the log has the team.
+Each supervisor works for one team ([ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), Ops). It reads the team from `WATCHTOWER_TEAM` through `teamFromEnv` of `packages/runner/src/team.ts`, as the runner does, and sends it on each call to a route of one team (`teamClient`). The supervisor itself has no default: when `WATCHTOWER_TEAM` is not set or is empty, or is not the key of a Linear team, `cli.ts supervise` stops with exit 1 and a log line. `make supervisor` and `make up` give it `WT` when the shell and the command line have no `WATCHTOWER_TEAM`. The start line of the log has the team.
 
 The supervisor sends the team on each api call that has a team:
 
