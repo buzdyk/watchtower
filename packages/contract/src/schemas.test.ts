@@ -10,6 +10,8 @@ import {
   CreateSightingHint,
   CreateRun,
   CreateWatch,
+  HandoffShape,
+  IssueKey,
   OpsState,
   PutPublish,
   PutRelease,
@@ -31,11 +33,15 @@ import {
   OpenDraft,
   Question,
   RecordDecision,
+  Run,
+  SetFullHandoff,
   SaveDraftDoc,
   SuggestIssues,
   Timestamp,
+  Team,
   UpdateQuestion,
   UpdateRun,
+  Watch,
   isUnfiledBlock,
   unfiledBlock,
 } from "./schemas.ts";
@@ -59,6 +65,15 @@ describe("Timestamp", () => {
     for (const at of ["0001-01-01T00:00:00Z", "2026-10-29T06:00:00.000Z", "9999-12-31T23:59:59.999Z"]) {
       expect(Timestamp.safeParse(at).success).toBe(true);
     }
+  });
+});
+
+describe("Team and IssueKey", () => {
+  it("take a team key with a digit after its first letter, as Linear gives", () => {
+    for (const team of ["WT", "AB2", "A1B"]) expect(Team.safeParse(team).success).toBe(true);
+    for (const team of ["", "wt", "2B", "W-T", "W T"]) expect(Team.safeParse(team).success).toBe(false);
+    for (const key of ["WT-12", "AB2-3"]) expect(IssueKey.safeParse(key).success).toBe(true);
+    for (const key of ["2B-3", "ab2-3", "AB2", "AB2-", "AB2-x"]) expect(IssueKey.safeParse(key).success).toBe(false);
   });
 });
 
@@ -462,6 +477,7 @@ describe("the watch rows", () => {
     mergeDoneAt: null,
     mergeVerdict: null,
     startedBy: null,
+    fullHandoff: false,
   };
   const inProgress = {
     ...watch,
@@ -705,5 +721,85 @@ describe("record check result", () => {
       expect(RecordCheckResult.safeParse({ ...result, url }).success).toBe(false);
     }
     expect(RecordCheckResult.safeParse({ ...result, urlLabel: "Release" }).success).toBe(false);
+  });
+});
+
+describe("handoff shapes", () => {
+  const shape = {
+    proof: "output",
+    proofReason: "jev",
+    review: "full",
+    reviewReason: "hold-path",
+    model: "jev-latest@1.14.0",
+    pOutput: 0.9,
+    pLight: 0.95,
+  };
+
+  const noJev = { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null };
+  const jev = { model: "jev-latest@1.14.0", pOutput: 0.5, pLight: 0.5 };
+
+  it("takes each shape that the rules of the pick can give", () => {
+    expect(HandoffShape.safeParse(shape).success).toBe(true);
+    expect(HandoffShape.safeParse(noJev).success).toBe(true);
+    expect(HandoffShape.safeParse({ ...noJev, proofReason: "user", reviewReason: "user" }).success).toBe(true);
+    for (const [proof, proofReason] of [["output", "jev"], ["shots", "jev-unsure"]]) {
+      for (const [review, reviewReason] of [["light", "jev"], ["full", "jev-unsure"], ["full", "hold-path"]]) {
+        expect(HandoffShape.safeParse({ ...jev, proof, proofReason, review, reviewReason }).success).toBe(true);
+      }
+    }
+  });
+
+  it("refuses a shape that the rules of the pick cannot give", () => {
+    for (const bad of [
+      // user and no-jev give the safe value, with no Jev answer, on both axes.
+      { ...noJev, proof: "output" },
+      { ...noJev, review: "light" },
+      { ...noJev, proof: "output", proofReason: "user", reviewReason: "user" },
+      { ...noJev, model: "jev-latest@1.14.0" },
+      { ...noJev, pOutput: 0.9 },
+      { ...noJev, pLight: 0.9 },
+      { ...noJev, proofReason: "user" },
+      { ...shape, proofReason: "user" },
+      { ...shape, proof: "shots", proofReason: "user" },
+      { ...noJev, reviewReason: "jev-unsure", ...jev },
+      // A Jev answer has the model and both probabilities.
+      { ...shape, model: null },
+      { ...shape, pOutput: null },
+      { ...shape, pLight: null },
+      { ...shape, model: "" },
+      // jev gives the cheap value, jev-unsure the safe value.
+      { ...shape, proof: "shots" },
+      { ...shape, proof: "output", proofReason: "jev-unsure" },
+      { ...shape, review: "full", reviewReason: "jev" },
+      { ...shape, review: "light", reviewReason: "jev-unsure" },
+      // hold-path is only on the review, and gives full.
+      { ...shape, proof: "shots", proofReason: "hold-path" },
+      { ...shape, review: "light" },
+    ]) {
+      expect(HandoffShape.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it("refuses another value, a probability out of 0 to 1, and a missing key", () => {
+    expect(HandoffShape.safeParse({ ...shape, proof: "video" }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, review: "none" }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, proofReason: "guess" }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, pOutput: 1.1 }).success).toBe(false);
+    expect(HandoffShape.safeParse({ ...shape, pLight: -0.1 }).success).toBe(false);
+    const { model: _, ...noModel } = shape;
+    expect(HandoffShape.safeParse(noModel).success).toBe(false);
+  });
+
+  it("UpdateRun takes a shape but not null, and Run takes null", () => {
+    expect(UpdateRun.parse({ handoffShape: shape })).toEqual({ handoffShape: shape });
+    expect(UpdateRun.safeParse({ handoffShape: null }).success).toBe(false);
+    expect(Run.shape.handoffShape.safeParse(null).success).toBe(true);
+  });
+
+  it("Watch.fullHandoff and the body of POST /watches/:id/full-handoff are a boolean", () => {
+    expect(Watch.shape.fullHandoff.safeParse(false).success).toBe(true);
+    expect(Watch.shape.fullHandoff.safeParse(null).success).toBe(false);
+    expect(SetFullHandoff.parse({ fullHandoff: true })).toEqual({ fullHandoff: true });
+    expect(SetFullHandoff.safeParse({}).success).toBe(false);
   });
 });

@@ -81,6 +81,10 @@ export const DEFAULT_TIMEOUT_MS = 30_000;
 // timeoutMs stops the request when the API does not answer in time. It replaces the default timeout of the client.
 export type RequestOptions = { timeoutMs?: number };
 
+// The team of a route that keeps one state for each team. With no team, the api reads WT, but the issue cursor and the
+// blockers act on all teams.
+export type TeamOption = { team?: s.Team };
+
 // The time that live.get waits for the api.
 export const LIVE_GET_TIMEOUT_MS = 10_000;
 
@@ -96,7 +100,8 @@ export function isLivePath(path: string): boolean {
 
 export type Client = ReturnType<typeof createClient>;
 
-export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs: defaultTimeoutMs = DEFAULT_TIMEOUT_MS }: ClientOptions) {
+// The request functions of a client.
+function createTransport({ baseUrl, token, fetch: doFetch = fetch, timeoutMs: defaultTimeoutMs = DEFAULT_TIMEOUT_MS }: ClientOptions) {
   const base = baseUrl.replace(/\/$/, "");
 
   // Returns the parsed JSON body, or undefined for a 204 response. With read false, a 2xx body is not read
@@ -160,6 +165,29 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
 
   const id = (value: string) => encodeURIComponent(value);
 
+  return { request, call, query, id };
+}
+
+// The writes of the bundles (ADR 0034): a person writes a bundle. createClient has only the reads, so a run cannot write a bundle or set the bundle of a team.
+export function createBundleWriter(options: ClientOptions) {
+  const { call, id } = createTransport(options);
+  return {
+    // A bundle with no version. 409 when the name exists.
+    create: (input: s.CreateBundle) => call("POST", "/bundles", s.Bundle, input),
+    // A new version with exactly the files of the input. 409 when base is not the number of the current version,
+    // and when the files are equal to the files of the current version. 413 above BUNDLE_FILE_MAX_BYTES or
+    // BUNDLE_VERSION_MAX_BYTES.
+    write: (name: string, input: s.WriteBundleVersion) => call("POST", `/bundles/${id(name)}/versions`, s.BundleVersion, input),
+    // The team moves to the bundle. 404 when the bundle does not exist.
+    setTeam: (team: s.Team, input: s.SetTeamBundle) => call("PUT", `/teams/${id(team)}/bundle`, s.Bundle, input),
+  };
+}
+
+export type BundleWriter = ReturnType<typeof createBundleWriter>;
+
+export function createClient(options: ClientOptions) {
+  const { request, call, query, id } = createTransport(options);
+
   return {
     // GET /health answers when the api runs. contract is the CONTRACT_VERSION of the api. It is optional, so
     // that a client can read an api that does not send it.
@@ -220,6 +248,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // of the call. A new PR also sets prMergedAt and mergeDoneAt back to null. A new URL of the same PR, and
       // the same URL again, keep them.
       setPr: (watchId: string, input: s.SetWatchPr) => call("POST", `/watches/${id(watchId)}/pr`, s.Watch, input),
+      // Sets or clears the fullHandoff flag of the watch (ADR 0031). A done watch takes it too. The same value again
+      // writes nothing.
+      setFullHandoff: (watchId: string, input: s.SetFullHandoff) =>
+        call("POST", `/watches/${id(watchId)}/full-handoff`, s.Watch, input),
       // The runner saw the merge of the PR at prUrl. Sets prMergedAt, and marks the watch done after the
       // checks of Mark done. blocked: the check that failed. The merge marks a watch done only once. When
       // prUrl is not the PR of the watch, the call writes nothing.
@@ -375,7 +407,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // not running, for example interrupted or done. On a waiting run, it changes nothing: a retry gets 200. A
       // change to waiting, done or failed with a runner gets 409 when the turn of the run is of another runner,
       // or when the run is interrupted. On a stopped run, a body with status or error gets 409 RUN_IS_STOPPED,
-      // before the check of the runner.
+      // before the check of the runner. A body with handoffShape gets 409 on a run that is not a handoff run, on
+      // a run that has another shape, on a run that is stopped or is not running, also a waiting run, and, with
+      // a runner, on a run whose turn is of another runner. The same shape again is a retry: 200, and the shape
+      // does not change.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
@@ -452,51 +487,58 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // One synced issue. The key is an IssueKey: a key that is not valid gives 400. 404 when the store
       // has no row for the key.
       get: (key: string) => call("GET", `/issues/${id(key)}`, s.Issue),
-      // Replaces all the stored "blocks" relations with these, and returns the stored ones.
-      setBlockers: (blockings: s.IssueBlocking[]) =>
-        call("PUT", "/issues/blockers", z.array(s.IssueBlocking), blockings),
-      // Only the cursor of the sync, so that the runner does not get every row on each sync.
-      cursor: () => call("GET", "/issues/cursor", s.IssueCursor),
-      // Records a sync that ended with no error. The API stamps the time.
-      synced: () => call("POST", "/issues/sync", s.IssueSyncStatus),
-      syncStatus: () => call("GET", "/issues/sync", s.IssueSyncStatus),
+      // Replaces the stored "blocks" relations to the issues of the team with these, and returns all the stored
+      // ones. With no team, it replaces all the stored relations.
+      setBlockers: (blockings: s.IssueBlocking[], { team }: TeamOption = {}) =>
+        call("PUT", `/issues/blockers${query({ team })}`, z.array(s.IssueBlocking), blockings),
+      // Only the cursor of the sync of the team, so that the runner does not get every row on each sync. With no
+      // team, the cursor of all the issues.
+      cursor: ({ team }: TeamOption = {}) => call("GET", `/issues/cursor${query({ team })}`, s.IssueCursor),
+      // Records a sync of the team that ended with no error. The API stamps the time.
+      synced: ({ team }: TeamOption = {}) => call("POST", `/issues/sync${query({ team })}`, s.IssueSyncStatus),
+      syncStatus: ({ team }: TeamOption = {}) => call("GET", `/issues/sync${query({ team })}`, s.IssueSyncStatus),
     },
     checkout: {
       // The runner reports the result of each update of its primary checkout. The API keeps only the
-      // last report, and stamps the time.
-      report: (input: s.ReportCheckout) => call("PUT", "/checkout", s.CheckoutState, input),
-      get: () => call("GET", "/checkout", s.CheckoutState),
+      // last report of each team, and stamps the time.
+      report: (input: s.ReportCheckout, { team }: TeamOption = {}) =>
+        call("PUT", `/checkout${query({ team })}`, s.CheckoutState, input),
+      get: ({ team }: TeamOption = {}) => call("GET", `/checkout${query({ team })}`, s.CheckoutState),
     },
     disk: {
       // The runner reports its disks on a change, else once each minute. The API keeps only the last report,
-      // and stamps the time.
-      report: (input: s.ReportDisk) => call("PUT", "/disk", s.DiskState, input),
-      get: () => call("GET", "/disk", s.DiskState),
+      // of each team, and stamps the time.
+      report: (input: s.ReportDisk, { team }: TeamOption = {}) => call("PUT", `/disk${query({ team })}`, s.DiskState, input),
+      get: ({ team }: TeamOption = {}) => call("GET", `/disk${query({ team })}`, s.DiskState),
     },
     stacks: {
       // The runner sends a snapshot of all the worktree stacks of the host (ADR 0032). The API keeps only the
-      // last snapshot, and stamps the time.
-      put: (input: s.PutStacks) => call("PUT", "/stacks", s.Stacks, input),
-      get: () => call("GET", "/stacks", s.Stacks),
+      // last snapshot of each team, and stamps the time.
+      put: (input: s.PutStacks, { team }: TeamOption = {}) => call("PUT", `/stacks${query({ team })}`, s.Stacks, input),
+      get: ({ team }: TeamOption = {}) => call("GET", `/stacks${query({ team })}`, s.Stacks),
     },
     runner: {
       // The runner reports the state of its claim when it starts and when the state changes. The API keeps
-      // only the last report, and stamps the time.
-      report: (input: s.ReportRunner) => call("PUT", "/runner", s.RunnerState, input),
-      get: (options?: RequestOptions) => call("GET", "/runner", s.RunnerState, undefined, options),
-      // Takes or renews the runner lease. A 409 is no error: the result has held false and the holder.
-      lease: async (input: s.TakeLease, options?: RequestOptions): Promise<s.LeaseResult> => {
+      // only the last report of each team, and stamps the time.
+      report: (input: s.ReportRunner, { team }: TeamOption = {}) =>
+        call("PUT", `/runner${query({ team })}`, s.RunnerState, input),
+      get: ({ team, ...options }: RequestOptions & TeamOption = {}) =>
+        call("GET", `/runner${query({ team })}`, s.RunnerState, undefined, options),
+      // The runner of each team that has a runner report, in the order of team.
+      list: () => call("GET", "/runners", z.array(s.RunnerState)),
+      // Takes or renews the runner lease of the team. A 409 is no error: the result has held false and the holder.
+      lease: async (input: s.TakeLease, { team, ...options }: RequestOptions & TeamOption = {}): Promise<s.LeaseResult> => {
         try {
-          return { held: true, lease: await call("PUT", "/runner/lease", s.RunnerLease, input, options) };
+          return { held: true, lease: await call("PUT", `/runner/lease${query({ team })}`, s.RunnerLease, input, options) };
         } catch (err) {
           const holder = err instanceof ApiRequestError && err.status === 409 ? s.RunnerLease.safeParse(err.raw) : null;
           if (holder?.success) return { held: false, lease: holder.data };
           throw err;
         }
       },
-      // Removes the lease when input.runner holds it. Else the lease stays.
-      release: async (input: s.ReleaseLease, options?: RequestOptions): Promise<void> => {
-        await request("DELETE", "/runner/lease", input, options);
+      // Removes the lease of the team when input.runner holds it. Else the lease stays.
+      release: async (input: s.ReleaseLease, { team, ...options }: RequestOptions & TeamOption = {}): Promise<void> => {
+        await request("DELETE", `/runner/lease${query({ team })}`, input, options);
       },
     },
     ops: {
@@ -529,6 +571,18 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // is not the same as the stored publish; and when the tag or the GitHub URL is not release-<number>.
       publish: (releaseId: string, input: s.PutPublish, options?: RequestOptions) =>
         call("PUT", `/releases/${id(releaseId)}/publish`, s.Release, input, options),
+    },
+    // The reads of the bundles (ADR 0034). The writes are in createBundleWriter.
+    bundles: {
+      list: () => call("GET", "/bundles", z.array(s.Bundle)),
+      // Newest first.
+      versions: (name: string) => call("GET", `/bundles/${id(name)}/versions`, z.array(s.BundleVersionSummary)),
+      version: (name: string, number: number) => call("GET", `/bundles/${id(name)}/versions/${number}`, s.BundleVersion),
+    },
+    teams: {
+      // The current version of the bundle of the team. 404 when the team has no bundle, or its bundle has no version.
+      bundle: (team: s.Team, options?: RequestOptions) =>
+        call("GET", `/teams/${id(team)}/bundle`, s.BundleVersion, undefined, options),
     },
     supervisor: {
       // The API keeps only the last report of the supervisor, and stamps the time.

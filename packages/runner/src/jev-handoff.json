@@ -1,0 +1,25 @@
+{
+  "decision": "handoff",
+  "variant": "v1",
+  "cases": "eval/handoff/cases.jsonl",
+  "context": "You read the pull requests of Watch Tower, an agent layer over a monorepo. A handoff run gets a pull request ready for a person to merge: agents review it, fix it and prove that it works. The process of the run has two parts. The proof shows that the change works: screenshots of the web app, or commands and their output. The review finds the defects: a light review is one reviewer, a full review is several reviewers over slices of the change, with a second pass over the fixes. Judge only the issue of the pull request and the list of the files that it changes, with the count of added and removed lines of each file.",
+  "questions": {
+    "proof": {
+      "type": "choice",
+      "instructions": "Which proof does this pull request need?",
+      "criteria": {
+        "shots": "The change shows in the web app: a page, a component, a style or a text that a person sees. Or a person must see the app to tell that it works.",
+        "output": "The change does not show in the web app: the api, the runner, scripts, tests, docs or specs. Commands and their output show that it works."
+      }
+    },
+    "review": {
+      "type": "choice",
+      "instructions": "Which review does this pull request need?",
+      "criteria": {
+        "light": "The change is small and local: few files and few lines, one part of the system, a clear spec, and a defect in it does little harm.",
+        "full": "The change is large, crosses parts of the system, moves much code, or touches a part where a defect does much harm: the store and its migrations, the merge, the security of the agents, the infrastructure or the ground rules."
+      }
+    }
+  },
+  "safe": ["shots", "full"]
+}
