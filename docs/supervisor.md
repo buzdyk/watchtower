@@ -23,7 +23,7 @@ The supervisor line, the buttons, the active-op check and the Stacks tab read th
 - `WT`: the tabs Releases, Commands and Stacks. Commands has the actions `runner`, `pull` and `up` (Restart the runner, Pull main, Docker up). With no current report, the line says "Supervisor not running: run make supervisor."
 - Another team: the tabs Commands and Stacks, and only the action `runner` (Restart the runner). With no current report, the line says "Supervisor of NS not running: start its devcontainer again.", because the supervisor of a project devcontainer starts with the devcontainer.
 
-A report can be old because the api does not answer. So when the load of the ops fails, the line of each team says "The buttons stay off until the supervisor report refreshes." and does not blame the supervisor.
+A report can be old because the api does not answer. So when a refresh of the ops fails and the last report is not current, the line of each team says "The buttons stay off until the supervisor report refreshes." and does not blame the supervisor. After a failed first load, the page shows the error and no supervisor line.
 
 ## The actions
 
