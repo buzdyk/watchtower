@@ -23,7 +23,7 @@ The supervisor sends the team on each api call that has a team:
 - `PUT /supervisor?team`: the report of its team only.
 - `POST /runs/claim` and `GET /wakeups`: only the ops runs of its team and their wakeups.
 - `GET /runs?status=running&team`: the stale check interrupts only a stale ops run of its team. `op_check` and the `go-on` check of `op_execute` list only the running runs of its team.
-- `GET /runner?team`: `op_execute` and `op_health` read the runner lease of its team.
+- `GET /runner?team`: `op_execute` and `op_health` read the runner lease of its team. In a project, `op_health` also reads the contract version in the report of the runner of its team.
 
 Only the supervisor of `WT` runs `pull`, `up` and `release`. `POST /ops` makes such a run only for `WT`. When a supervisor of another team claims or resumes one, the run fails with "Only the supervisor of WT runs pull, up and release." (`NOT_WT_ACTION`), and no turn starts.
 
@@ -40,7 +40,7 @@ In a project devcontainer (a team other than `WT`), `runner` installs the runner
 
 - `op_check` reads the running runs of the team, the runner pid, the contract version of the api and the contract version of the supervisor. It reads no git and no compose services. The contract version of the api is null when the api gives none, and the error when the read fails.
 - `op_execute` refuses when the api gives no contract version, or a value that is not 64 lowercase hex characters (`^[0-9a-f]{64}$`). It also refuses when the read of the contract version of the api fails. Then nothing runs. It refuses while runs of the team are running, unless the user answered `go-on`, as in `WT`.
-- `op_health` is healthy when the api answers `GET /health` and a new runner holds the runner lease of the team. It reads no compose services. After `op_execute` it waits up to 1 minute.
+- `op_health` is healthy when the api answers `GET /health`, a new runner holds the runner lease of the team, and the runner reports the contract version that `op_execute` installed in this turn. A runner that reports no contract version is not healthy. It reads no compose services. After `op_execute` it waits up to 1 minute. Before `op_execute`, the turn has no installed contract version to compare, and the read does not count for `op_finish`.
 - When no stop of the supervisor came before the end of the turn, the summary of the run says that the supervisor starts again. It says "on the new package" only when `watchtower install` exited 0 in this process of the supervisor.
 
 After the run ends, `done` or `failed`, the supervisor posts the end of the run, stops cleanly and exits with code 75 (`SUPERVISOR_RESTART_EXIT`). The start script of the runner package then starts the supervisor again, on the new package when `watchtower install` exited 0. The log line before the exit says the same. A run that waits for an answer gives no exit with 75. A stop of the supervisor interrupts the run, as in `WT`, and the supervisor exits with 0. It also exits with 0 when the run ends after the stop.
