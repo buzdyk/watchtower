@@ -97,6 +97,8 @@ export const STEP_TIMEOUTS: Readonly<Record<string, number>> = {
 // The read of the files with a conflict of a merge in progress. With -z, git gives each path as it is, with no quotes,
 // also a path with a character that is not ASCII. core.quotePath=false also stops these quotes.
 export const CONFLICTS_READ = ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--diff-filter=U"];
+// The read of MERGE_HEAD: exit 0 when a merge is in progress, 1 when it is not.
+const MERGE_HEAD_READ = ["rev-parse", "-q", "--verify", "MERGE_HEAD"];
 // The env of the push: git asks for no user name or password. The push uses the git credentials of the checkout.
 const PUSH_ENV = { GIT_TERMINAL_PROMPT: "0" };
 
@@ -126,9 +128,12 @@ export type ExecuteResult = {
   // known. None also when the supervisor ran no git merge --abort, as for aborted.
   conflicts?: string[];
   // pull and release: true when git merge --abort of a merge in progress exited 0, false when it failed. None when the
-  // supervisor ran no git merge --abort: no merge was in progress after the merge, or MERGE_HEAD existed before the
-  // merge step or git cannot read it then. The supervisor aborts only the merge of the run.
+  // supervisor ran no git merge --abort: no merge was in progress after the merge, MERGE_HEAD existed before the
+  // merge step, or the merge did not run. The supervisor aborts only the merge of the run.
   aborted?: boolean;
+  // pull and release: true when git cannot read MERGE_HEAD before the merge step. Then the merge did not run, the
+  // merge step failed with the exit code of the read, and the output has the read.
+  mergeNotRun?: true;
   // release: the previous SHA, the SHA of the newest done release. Null for the first release.
   prevSha?: string | null;
   // release: the follow-up of the files since the previous SHA, up when the files are not known, null for none. It
@@ -190,10 +195,10 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
   // True when MERGE_HEAD exists. git rev-parse -q --verify exits 1 when it does not exist. Throws on each other exit
   // code: then git cannot read the checkout.
   async function mergeHead(): Promise<boolean> {
-    const { exitCode, output } = await run("git", "rev-parse", "-q", "--verify", "MERGE_HEAD");
+    const { exitCode, output } = await run("git", ...MERGE_HEAD_READ);
     if (exitCode === 0) return true;
     if (exitCode === 1) return false;
-    throw new Error(`git rev-parse -q --verify MERGE_HEAD exited with ${exitCode}: ${tail(output.trim(), 500) || "no output"}`);
+    throw new Error(`git ${MERGE_HEAD_READ.join(" ")} exited with ${exitCode}: ${tail(output.trim(), 500) || "no output"}`);
   }
 
   // The project name of .env wins over the shell, as in the Makefile.
@@ -247,11 +252,23 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     // True when MERGE_HEAD did not exist before the merge step. Only then is a merge in progress after a failed merge
     // the merge of this run, which the supervisor aborts. A merge of a person stays.
     let mergeOfRun = false;
+    // True when git cannot read MERGE_HEAD before the merge step: then the merge did not run.
+    let mergeNotRun = false;
     const steps = async (list: readonly Step[]): Promise<ExecResult & { step: string | null }> => {
       for (const [file, ...args] of list) {
         const step = [file, ...args].join(" ");
         const env = step === PUSH_STEP ? { ...options.env, ...PUSH_ENV } : options.env;
-        if (pulls && step === MERGE_STEP) mergeOfRun = await mergeHead().then((exists) => !exists, () => false);
+        if (pulls && step === MERGE_STEP) {
+          // git rev-parse -q --verify exits 1 when MERGE_HEAD does not exist. Each other exit code that is not 0: git
+          // cannot read the checkout. Then the merge does not run, and the merge step fails with the output of the read.
+          const read = await run("git", ...MERGE_HEAD_READ);
+          if (read.exitCode !== 0 && read.exitCode !== 1) {
+            output += `$ git ${MERGE_HEAD_READ.join(" ")}\n${read.output}git ${MERGE_HEAD_READ.join(" ")} exited with ${read.exitCode}, so ${MERGE_STEP} did not run.\n`;
+            mergeNotRun = true;
+            return { exitCode: read.exitCode, output: read.output, step };
+          }
+          mergeOfRun = read.exitCode === 1;
+        }
         const result = await exec(file, args, { ...options, env, timeout: STEP_TIMEOUTS[step] });
         output += `$ ${step}\n${result.output}`;
         if (pulls && (step === FF_MERGE_STEP || step === MERGE_STEP)) {
@@ -272,7 +289,11 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       return { exitCode: 0, output: "", step: null };
     };
     let end = await steps(pulls ? actionSteps(action, ahead) : OPS_COMMANDS[action]);
-    const { changedFiles: mergeFiles, ...facts } = { ...(await pulled()), ...(pulls ? { localCommits: ahead, ...stopped } : {}) };
+    const { changedFiles: mergeFiles, ...facts } = {
+      ...(await pulled()),
+      ...(pulls ? { localCommits: ahead, ...stopped } : {}),
+      ...(mergeNotRun ? { mergeNotRun } : {}),
+    };
     const release = action === "release" ? await sinceRelease() : {};
     if (action === "release" && end.exitCode === 0) {
       // No files: the previous SHA is null, or git cannot read the diff. Then up, which also restarts the runner.
@@ -291,7 +312,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     // command goes in the output. No merge in progress: nothing to abort. When git cannot read the files, conflicts is
     // none, and the abort runs all the same.
     async function abortMerge(): Promise<Pick<ExecuteResult, "conflicts" | "aborted">> {
-      const inProgress = await run("git", "rev-parse", "-q", "--verify", "MERGE_HEAD");
+      const inProgress = await run("git", ...MERGE_HEAD_READ);
       if (inProgress.exitCode !== 0) return {};
       const unmerged = await exec("git", CONFLICTS_READ, { ...options, whole: true });
       if (unmerged.exitCode !== 0) output += `$ git ${CONFLICTS_READ.join(" ")}\n${unmerged.output}`;

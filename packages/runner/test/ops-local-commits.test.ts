@@ -13,6 +13,7 @@ import { callTool, type ExecState, fakeExec, isRead, opsSetup } from "./ops-fake
 
 const FETCH = FETCH_STEP;
 const ABORT = "git merge --abort";
+const MERGE_HEAD = "git rev-parse -q --verify MERGE_HEAD";
 const CONFLICTS = "git -c core.quotePath=false diff --name-only -z --diff-filter=U";
 const HEAD = "a".repeat(40);
 const MERGED = "d".repeat(40);
@@ -226,6 +227,32 @@ for (const action of ACTIONS) {
       expect(actions(exec)).toEqual([FETCH, FETCH, MERGE_STEP]);
       await finish(call, action, "failed", "The merge failed.");
       expect(tools.finished()!.summary).toContain("Nothing was reset, stashed or forced.");
+    });
+
+    it("a read of MERGE_HEAD before the merge that git cannot do: fails the merge step with the output of the read, and runs no merge and no abort", async () => {
+      const { call, exec, tools } = await setup(action, { ahead: 1, behind: 2 });
+      const fake = exec.exec.getMockImplementation()!;
+      let reads = 0;
+      // The first read is the one of the checkout in op_execute. The second is the read just before the merge step.
+      exec.exec.mockImplementation(async (file, args, options) => {
+        if ([file, ...args].join(" ") === MERGE_HEAD && ++reads === 2) return { exitCode: 128, output: "fatal: index file corrupt\n" };
+        return fake(file, args, options);
+      });
+      const res = await call(OP_EXECUTE);
+      expect(res.json).toMatchObject({ exitCode: 128, failedStep: MERGE_STEP, mergeNotRun: true, headMoved: false, localCommits: 1 });
+      expect(res.json.aborted).toBeUndefined();
+      expect(res.json.outputTail).toContain(`$ ${MERGE_HEAD}\nfatal: index file corrupt\n${MERGE_HEAD} exited with 128, so ${MERGE_STEP} did not run.`);
+      expect(exec.lines()).not.toContain(MERGE_STEP);
+      expect(exec.lines()).not.toContain(ABORT);
+      expect(actions(exec)).toEqual([FETCH, FETCH]);
+      await finish(call, action, "failed", "The merge step failed.");
+      const { summary, release: put } = tools.finished()!;
+      expect(summary).toContain(
+        `git cannot read MERGE_HEAD before \`${MERGE_STEP}\`: \`${MERGE_HEAD}\` exited with 128. So the merge did not run, and nothing was pushed. Nothing was reset, stashed or forced.`,
+      );
+      expect(summary).not.toContain(`\`${MERGE_STEP}\` exited with`);
+      expect(summary).not.toMatch(/merge (commit|of origin\/main) .*(stays|happened)|git merge --abort/);
+      if (action === "release") expect(put).toMatchObject({ status: "failed", failedStep: MERGE_STEP });
     });
 
     it("refuses a checkout with a merge in progress, and runs nothing", async () => {

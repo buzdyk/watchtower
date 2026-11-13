@@ -451,7 +451,8 @@ export function createOpsTools({
       return out;
     }
     if (executed.exitCode !== 0) {
-      out.push(`\`${executed.failedStep}\` exited with ${executed.exitCode}.`);
+      // A merge step that failed before the merge ran: the read of MERGE_HEAD failed, so no command of the step exited.
+      if (!executed.mergeNotRun) out.push(`\`${executed.failedStep}\` exited with ${executed.exitCode}.`);
       const local = !!executed.localCommits;
       const mergeStep = local ? MERGE_STEP : FF_MERGE_STEP;
       // The merge, as the summary names it.
@@ -461,7 +462,11 @@ export function createOpsTools({
       const leftChanges = `When the stopped merge left changes to tracked files, the new ${action} refuses until a person cleans them.`;
       // The steps of a new pull or release after a merge that moved HEAD: with local commits, main is not pushed yet.
       const again = local ? `A new ${action} pushes main and runs make install.` : `A new ${action} runs make install.`;
-      if (pulls && executed.failedStep === MERGE_STEP && executed.aborted !== undefined) {
+      if (pulls && executed.mergeNotRun) {
+        out.push(
+          `git cannot read MERGE_HEAD before \`${MERGE_STEP}\`: \`git rev-parse -q --verify MERGE_HEAD\` exited with ${executed.exitCode}. So the merge did not run, and nothing was pushed. Nothing was reset, stashed or forced.`,
+        );
+      } else if (pulls && executed.failedStep === MERGE_STEP && executed.aborted !== undefined) {
         // A merge in progress that the supervisor aborted, or tried to abort (ADR 0035).
         out.push(stoppedMergeLine(executed));
       } else if (pulls && executed.failedStep === mergeStep && executed.headMoved !== false) {
