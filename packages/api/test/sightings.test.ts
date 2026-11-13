@@ -422,7 +422,8 @@ describe("sightings", () => {
     expect(await client.sightings.list()).toMatchObject([{ issue: "NS-9", status: "dismissed" }]);
   });
 
-  it("opens no sighting for a watched issue that moved to another team", async () => {
+  // The watch ends when its issue leaves its team (ADR 0033): the new team sees the issue as a new issue.
+  it("opens a sighting for a watched issue that moved to another team: its watch ended", async () => {
     const { client } = await synced();
     await client.issues.upsert([issueInput({ key: "WT-2", status: "In Progress", updatedAt: after(1) })]);
     await client.watches.create({ issue: "WT-2" });
@@ -430,7 +431,7 @@ describe("sightings", () => {
     await client.issues.upsert([
       issueInput({ key: "NS-9", team: "NS", status: "Todo", previousKeys: ["WT-2"], updatedAt: after(2) }),
     ]);
-    expect(await client.sightings.list()).toEqual([]);
+    expect(await client.sightings.list()).toMatchObject([{ issue: "NS-9", status: "open", watchId: null }]);
   });
 
   it("opens no sighting for an old issue that moved to another team and kept its status", async () => {

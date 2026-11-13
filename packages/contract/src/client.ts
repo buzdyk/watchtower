@@ -328,9 +328,9 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // The agent pushed the fix. The extraction is then fixed, with the commit.
       fixed: (extractionId: string, input: s.FixedExtraction) =>
         call("POST", `/extractions/${id(extractionId)}/fixed`, s.Extraction, input),
-      // The unfiled extractions with no hint for the question, oldest first.
-      pendingHints: (question: string) =>
-        call("GET", `/extractions/hints/pending${query({ question })}`, z.array(s.PendingExtractionHint)),
+      // The unfiled extractions of the team with no hint for the question, oldest first. Without team: WT.
+      pendingHints: (question: string, team?: s.Team) =>
+        call("GET", `/extractions/hints/pending${query({ question, team })}`, z.array(s.PendingExtractionHint)),
       addHint: (extractionId: string, input: s.CreateExtractionHint) =>
         call("POST", `/extractions/${id(extractionId)}/hints`, s.ExtractionHint, input),
     },
@@ -338,13 +338,13 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // A new run in the watch. 409 when the watch is done, when the watch or its issue has an active run, and for
       // an implementation run when its issue is not in Todo or In Progress.
       create: (input: s.CreateRun) => call("POST", "/runs", s.Run, input),
-      // Newest first.
-      list: (params: { issue?: string; status?: s.RunStatus } = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
+      // Newest first. With team: only the runs of the watches of the team.
+      list: (params: s.RunListQuery = {}) => call("GET", `/runs${query(params)}`, z.array(s.Run)),
       // The same list, read one run at a time: a run that does not parse goes into unreadable, and the other
       // runs stay in runs, in the order of the API. For a caller that must go on past a run that a newer
       // contract wrote.
       listReadable: async (
-        params: { issue?: string; status?: s.RunStatus } = {},
+        params: s.RunListQuery = {},
       ): Promise<{ runs: s.Run[]; unreadable: UnreadableRunError[] }> => {
         const rows = z.array(z.unknown()).parse(await request("GET", `/runs${query(params)}`));
         const runs: s.Run[] = [];
@@ -360,7 +360,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       get: async (runId: string): Promise<s.Run> => readRunOrThrow(await request("GET", `/runs/${id(runId)}`)),
       // The oldest queued run, now running. Null on a 204: no run is queued. UnreadableRunError when the run does
       // not parse. UnreadableBodyError when the body is not JSON. Without kind: never an ops run (the runner).
-      // kind ops: only an ops run (the supervisor). runner: the turn of the claimed run is of this process.
+      // kind ops: only an ops run (the supervisor). runner: the turn of the claimed run is of this process. team:
+      // only a run of a watch of the team, WT without it.
       claim: async (params: s.ClaimQuery = {}): Promise<s.Run | null> => {
         const json = await request("POST", `/runs/claim${query(params)}`);
         if (json === undefined) return null;

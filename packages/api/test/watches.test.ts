@@ -287,6 +287,7 @@ describe("mark a watch done", () => {
 
   it("returns 409 while the watch has unfiled extractions, also one that the runner files", async () => {
     const { client, watch, run } = await withRun();
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
     const first = await client.extractions.record({ runId: run.id, title: "First", team: "WT" });
     const second = await client.extractions.record({ runId: run.id, title: "Second", team: "NS" });
     await client.runs.update(run.id, { status: "done" });

@@ -111,10 +111,12 @@ describe("extractions", () => {
 
   it("files with the changes of the user: a file-extraction wakeup, and no run starts", async () => {
     const { client, run } = await running();
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
     const e = await client.extractions.record({ runId: run.id, ...extraction });
     const filed = await client.extractions.file(e.id, { title: "Retry the sync", team: "NS" });
     expect(filed).toMatchObject({ title: "Retry the sync", body: extraction.body, team: "NS", status: "unfiled" });
-    const wakeups = await client.wakeups.pending();
+    // The runner of the team of the extraction files it.
+    const wakeups = await client.wakeups.pending({ team: "NS" });
     expect(wakeups).toEqual([expect.objectContaining({ reason: "file-extraction", runId: run.id, refId: e.id })]);
     expect(await client.runs.list()).toEqual([expect.objectContaining({ id: run.id })]);
   });
@@ -239,8 +241,9 @@ describe("extractions", () => {
       expect.objectContaining({ id: other.id, filing: true, error: null }),
     ]);
     // File again: a new filing clears the error.
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
     expect(await client.extractions.file(e.id, { team: "NS" })).toMatchObject({ team: "NS", filing: true, error: null });
-    const w2 = (await client.wakeups.pending()).find((w) => w.refId === e.id)!.id;
+    const w2 = (await client.wakeups.pending({ team: "NS" })).find((w) => w.refId === e.id)!.id;
     await client.extractions.fail(e.id, { wakeupId: w2, error: "Linear is down." });
     // Drop clears the error.
     expect(await client.extractions.drop(e.id)).toMatchObject({ status: "dropped", error: null });
@@ -488,7 +491,7 @@ describe("scope and dev", () => {
   // runs_active_issue_unique. A rival with id "NEW.id" and issue "NULL" breaks only runs_pkey.
   async function race({ id = "'rival'", issue = "NEW.issue" } = {}) {
     const t = await running();
-    await t.db.execute(sql`INSERT INTO watches (id, issue, created_at) VALUES ('w2', NULL, '2026-01-01T00:00:00.000Z')`);
+    await t.db.execute(sql`INSERT INTO watches (id, issue, team, created_at) VALUES ('w2', NULL, 'WT', '2026-01-01T00:00:00.000Z')`);
     await t.db.execute(
       sql.raw(`CREATE FUNCTION rival() RETURNS trigger AS $$ BEGIN
         INSERT INTO runs (id, watch_id, issue, kind, prompt, status, created_at, updated_at)

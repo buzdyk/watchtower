@@ -120,7 +120,7 @@ describe("release checks", () => {
     expect(checkRuns).toHaveLength(1);
     const checkRun = checkRuns[0]!;
     expect(checkRun).toMatchObject({ status: "queued", issue: null, prompt: "" });
-    expect((await client.watches.get(checkRun.watchId)).issue).toBeNull();
+    expect(await client.watches.get(checkRun.watchId)).toMatchObject({ issue: null, team: "WT" });
     const list = await client.watches.checks(checkRun.watchId);
     expect(list.map((x) => x.id)).toEqual([a.id, b.id, c.id]);
     for (const x of list) expect(x).toMatchObject({ status: "running", releaseId: rel.id, checkRunId: checkRun.id });

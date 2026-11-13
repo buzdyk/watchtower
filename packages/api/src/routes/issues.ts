@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, max, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, max, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   Issue,
@@ -7,6 +7,7 @@ import {
   IssueKey,
   IssueListQuery,
   IssueSyncStatus,
+  ISSUE_LEFT_TEAM,
   type IssueTitle,
   RemoveIssues,
   SetIssueBlockers,
@@ -15,10 +16,10 @@ import {
   UpsertIssuesQuery,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
-import { fields, issueBlockers, issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
-import { notFound, now, readBody, teamOf, validate } from "../http.ts";
+import { fields, issueBlockers, issues, issueSync, issueSyncStatus, runs, sightings, suggestions, watches } from "../db/schema.ts";
+import { notFound, now, readBody, teamOf, teamOfKey, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
-import { active } from "./runs.ts";
+import { active, stopRun } from "./runs.ts";
 import { sight } from "./sightings.ts";
 
 // The millisecond precision of toISOString(), so a time that a route reads back is equal to the stored time.
@@ -54,14 +55,26 @@ async function firstSync(store: Store, team: Team, at: string, fetchStartedAt: s
   return start;
 }
 
-// The team of an issue key: the part before the "-".
-const teamOfKey = (key: string) => key.slice(0, key.indexOf("-"));
+// The issue of each key left its team (ADR 0033): the runner of the team cannot read or write it in Linear. The open
+// watch of the key ends: it gets doneAt, and its active run stops with ISSUE_LEFT_TEAM, as in a stop of the user
+// (stopRun). The watch, its runs and its questions keep the key. A later move back to the team does not open the
+// watch again: the user starts a new watch.
+async function endWatchesOf(tx: Store, keys: string[]) {
+  if (!keys.length) return;
+  const open = await tx.select({ id: watches.id }).from(watches).where(and(inArray(watches.issue, keys), isNull(watches.doneAt)));
+  for (const watch of open) {
+    const busy = await tx.select(fields(runs)).from(runs).where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)));
+    for (const run of busy) await stopRun(tx, run, ISSUE_LEFT_TEAM);
+    await tx.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id));
+  }
+}
 
 export function issueRoutes(db: Api) {
   return new Hono()
     // Writes an issue only when it is new or its updatedAt is newer than the stored one.
-    // An issue that moved to another team gets a new key. The rows of its previous keys go, and
-    // their children, watches, runs, questions and the items of the issue lists point to the new key.
+    // An issue that moved to another team gets a new key. The rows of its previous keys go, and their children,
+    // sightings and the items of the issue lists point to the new key. The open watch of a previous key ends
+    // (endWatchesOf). The watches, runs and questions keep the previous key.
     .put("/", async (c) => {
       const { fetchStartedAt } = validate(UpsertIssuesQuery, c.req.query());
       const input = await readBody(c, UpsertIssues);
@@ -102,16 +115,7 @@ export function issueRoutes(db: Api) {
               await tx.update(sightings).set({ issue: issue.key }).where(eq(sightings.id, moved.id));
             }
             await tx.delete(sightings).where(and(inArray(sightings.issue, gone), eq(sightings.status, "open")));
-            await tx.update(questions).set({ issue: issue.key }).where(inArray(questions.issue, gone));
-            // An issue has one watch that is not done at most, so only one such watch moves to the new key.
-            await tx.update(watches).set({ issue: issue.key }).where(and(inArray(watches.issue, gone), isNotNull(watches.doneAt)));
-            const open = await first(
-              tx.select({ id: watches.id }).from(watches).where(and(eq(watches.issue, issue.key), isNull(watches.doneAt))).limit(1),
-            );
-            const opened = await first(
-              tx.select({ id: watches.id }).from(watches).where(and(inArray(watches.issue, gone), isNull(watches.doneAt))).limit(1),
-            );
-            if (!open && opened) await tx.update(watches).set({ issue: issue.key }).where(eq(watches.id, opened.id));
+            await endWatchesOf(tx, gone);
             const listed = await tx
               .select({ id: suggestions.id, items: suggestions.items })
               .from(suggestions)
@@ -120,15 +124,6 @@ export function issueRoutes(db: Api) {
               const moved = items.map((item) => (gone.includes(item.issue) ? { ...item, issue: issue.key } : item));
               await tx.update(suggestions).set({ items: moved }).where(eq(suggestions.id, id));
             }
-            // An issue has one active run at most, so only one such run moves to the new key.
-            await tx.update(runs).set({ issue: issue.key }).where(and(inArray(runs.issue, gone), notInArray(runs.status, active)));
-            const busy = await first(
-              tx.select({ id: runs.id }).from(runs).where(and(eq(runs.issue, issue.key), inArray(runs.status, active))).limit(1),
-            );
-            const running = await first(
-              tx.select({ id: runs.id }).from(runs).where(and(inArray(runs.issue, gone), inArray(runs.status, active))).limit(1),
-            );
-            if (!busy && running) await tx.update(runs).set({ issue: issue.key }).where(eq(runs.id, running.id));
           }
           const row = {
             ...issue,
@@ -230,11 +225,13 @@ export function issueRoutes(db: Api) {
     })
     // Deletes the rows of the issues that Linear deleted or moved out of the teams. Their children lose the
     // parent, and their open sightings go with their hints. Their decided sightings, watches, runs and
-    // questions stay. Returns the keys of the rows it deleted.
+    // questions stay. The open watch of each key ends, also when the store has no row of the key (endWatchesOf).
+    // Returns the keys of the rows it deleted.
     .post("/remove", async (c) => {
       const keys = await readBody(c, RemoveIssues);
       if (!keys.length) return c.json([] satisfies string[]);
       const removed = await db.write(async (tx) => {
+        await endWatchesOf(tx, keys);
         const removed = (await tx.delete(issues).where(inArray(issues.key, keys)).returning({ key: issues.key })).map((r) => r.key);
         if (!removed.length) return removed;
         await tx.update(issues).set({ parent: null }).where(inArray(issues.parent, removed));

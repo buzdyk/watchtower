@@ -454,6 +454,7 @@ describe("the watch rows", () => {
   const watch = {
     id: "00000000-0000-4000-8000-000000000001",
     issue: null,
+    team: "WT",
     createdAt: "2026-10-20T10:00:00.000Z",
     doneAt: "2026-10-20T12:00:00.000Z",
     prUrl: null,

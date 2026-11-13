@@ -13,6 +13,7 @@ import {
   PutRunDocument,
   PutRunStack,
   Run,
+  RunListQuery,
   RUN_IS_NOT_RUNNING,
   RUN_IS_RUNNING,
   RUN_IS_STOPPED,
@@ -26,6 +27,7 @@ import {
   type RunDocument,
   type RunStack,
   type StartKind,
+  type Team,
   type WakeupReason,
   type Watch,
   PutRelease,
@@ -54,8 +56,6 @@ import {
 
 // The statuses of an active run. See activeRunStatuses.
 export const active = activeRunStatuses;
-
-const ListQuery = Run.pick({ issue: true, status: true }).partial();
 
 type RunRow = Row<typeof runs>;
 
@@ -236,6 +236,10 @@ async function interruptsInARow(store: Reader, runId: string): Promise<number> {
 export const ofClaimer = (kind: "ops" | undefined) =>
   kind === "ops" ? eq(runs.kind, "ops") : sql`${runs.kind} is distinct from 'ops'`;
 
+// The runs of the watches of the team (ADR 0033).
+export const ofTeam = (team: Team) =>
+  sql`exists (select 1 from ${watches} where ${watches.id} = ${runs.watchId} and ${watches.team} = ${team})`;
+
 // The active ops run, other than exceptId, or undefined. At most one ops run is active at a time (ADR 0017).
 // Each ops run has its own watch and no issue, so requireNoActiveRun does not see the other ops runs. Run it in
 // the write that makes a run active, so a second write sees the run of the first.
@@ -303,6 +307,27 @@ export async function insertRun(
   return toRun({ run: row!, stack: null }, null);
 }
 
+// Stops the run with the error: the run fails and gets stoppedAt, the lock against each write that makes it active
+// again. Each pending wakeup of the run that starts a turn gets an ack with delivered false: no agent got it. A
+// chat-reply message goes to a later run of the watch. The runner gets a run-stopped wakeup.
+export async function stopRun(tx: Store, run: RunRow, error: string): Promise<RunRow> {
+  const at = now();
+  const [row] = await tx
+    .update(runs)
+    .set({ status: "failed", error, stoppedAt: at, turnWakeupId: null, updatedAt: at })
+    .where(eq(runs.id, run.id))
+    .returning(fields(runs));
+  const acked = await tx
+    .update(wakeups)
+    .set({ ackedAt: at, delivered: false })
+    .where(and(eq(wakeups.runId, run.id), isNull(wakeups.ackedAt), notInArray(wakeups.reason, keptOnStop)))
+    .returning(fields(wakeups));
+  for (const wakeup of acked) if (wakeup.reason === "chat-reply") await giveBackMessage(tx, wakeup, wakeup.refId);
+  await addWakeup(tx, { reason: "run-stopped", runId: run.id, refId: run.id });
+  await endOpsWatch(tx, run, row!);
+  return row!;
+}
+
 export type RunRouteOptions = {
   // The API lists an activity row for this many days, and deletes it after that.
   activityRetentionDays?: number;
@@ -325,11 +350,10 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
       });
       return c.json(row satisfies Run, 201);
     })
-    // The runs, newest first. With an issue: each run on the issue, and each run whose watch is on the issue. A
-    // move of an issue keeps an active run on its previous key when the new key has an active run, also when its
-    // watch moves to the new key.
+    // The runs, newest first. With an issue: each run on the issue, and each run whose watch is on the issue. With
+    // a team: only the runs of the watches of the team.
     .get("/", async (c) => {
-      const { issue, status } = validate(ListQuery, c.req.query());
+      const { issue, status, team } = validate(RunListQuery, c.req.query());
       const onIssue = (key: string) =>
         or(
           eq(runs.issue, key),
@@ -341,7 +365,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           ),
         );
       const rows = await selectRuns(db)
-        .where(and(issue ? onIssue(issue) : undefined, status ? eq(runs.status, status) : undefined))
+        .where(and(issue ? onIssue(issue) : undefined, status ? eq(runs.status, status) : undefined, team ? ofTeam(team) : undefined))
         .orderBy(desc(runs.createdAt), desc(runs.seq));
       return c.json((await toRuns(db, rows)) satisfies Run[]);
     })
@@ -349,9 +373,9 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // The WHERE also checks that the run is still queued, as a second check on the claim. A held run waits for
     // its blockers: the claim skips it until the runner clears heldBy. A queued check run waits while another
     // check run is running, waiting or interrupted: the check runs share the one test watch (ADR 0027). The claim
-    // gives the turn to the runner of the query.
+    // gives the turn to the runner of the query. Only a run of a watch of the team of the query (ADR 0033).
     .post("/claim", async (c) => {
-      const { kind, runner = null } = validate(ClaimQuery, c.req.query());
+      const { kind, runner = null, team } = validate(ClaimQuery, c.req.query());
       const run = await db.write(async (tx) => {
         const at = now();
         const checkBusy = await activeCheckRun(tx);
@@ -363,6 +387,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
               eq(runs.status, "queued"),
               sql`${runs.heldBy} = '[]'::jsonb`,
               ofClaimer(kind),
+              ofTeam(team),
               checkBusy ? sql`${runs.kind} is distinct from 'check'` : undefined,
             ),
           )
@@ -524,21 +549,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
             .limit(1),
         );
         if (publish) throw conflict("a publish of the draft waits for the runner");
-        const at = now();
-        const [row] = await tx
-          .update(runs)
-          .set({ status: "failed", error: STOPPED_BY_USER, stoppedAt: at, turnWakeupId: null, updatedAt: at })
-          .where(eq(runs.id, run.id))
-          .returning(fields(runs));
-        const acked = await tx
-          .update(wakeups)
-          .set({ ackedAt: at, delivered: false })
-          .where(and(eq(wakeups.runId, run.id), isNull(wakeups.ackedAt), notInArray(wakeups.reason, keptOnStop)))
-          .returning(fields(wakeups));
-        for (const wakeup of acked) if (wakeup.reason === "chat-reply") await giveBackMessage(tx, wakeup, wakeup.refId);
-        await addWakeup(tx, { reason: "run-stopped", runId: run.id, refId: run.id });
-        await endOpsWatch(tx, run, row!);
-        return withStack(tx, row!);
+        return withStack(tx, await stopRun(tx, run, STOPPED_BY_USER));
       });
       return c.json(row satisfies Run);
     })

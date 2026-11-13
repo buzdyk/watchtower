@@ -32,6 +32,7 @@ import {
   type StartKind,
   type StartedWatch,
   type Suggestion,
+  type Team,
   type WatchWithRuns,
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
@@ -48,7 +49,7 @@ import {
   wakeups,
   watches,
 } from "../db/schema.ts";
-import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, validate } from "../http.ts";
+import { conflict, HttpError, issueHasActiveRun, notFound, now, readBody, teamOfKey, validate } from "../http.ts";
 import { ACTIVITY_RETENTION_DAYS, listWatchActivity } from "./activity.ts";
 import { listAsks } from "./asks.ts";
 import { dropChecks, dropChecksOfPr, listChecks } from "./checks.ts";
@@ -58,6 +59,7 @@ import { listReplyRounds } from "./reply-rounds.ts";
 import { listWatchDocuments } from "./run-documents.ts";
 import { active, insertRun, requireChatFits, selectRuns, toRuns } from "./runs.ts";
 import { listSearches } from "./searches.ts";
+import { requireRunnerTeam } from "./runner.ts";
 import { addSuggestion, listSuggestions } from "./suggestions.ts";
 
 export async function requireWatch(store: Reader, id: string): Promise<Watch> {
@@ -126,17 +128,25 @@ async function hasRunOfKind(store: Reader, watchId: string, kind: "chat" | "ops"
 
 // Starts the watch and its first run. startedBy: who starts it. An open sighting of the issue becomes watched, with the
 // prompt as its message. More than one chat can be open (ADR 0019). A scoping run needs an issue that is
-// not closed in the store (requireOpenIssue).
+// not closed in the store (requireOpenIssue). The team of a watch with an issue is the team of the issue, and another
+// team gives 400. A watch without an issue takes the team of the input, WT without it, and 400 for a team with no
+// runner (ADR 0033).
 export async function startWatch(
   store: Store,
-  input: { issue: string | null; kind: StartKind; prompt: string; fromSighting: boolean; startedBy: Actor },
+  input: { issue: string | null; kind: StartKind; prompt: string; fromSighting: boolean; startedBy: Actor; team?: Team },
 ): Promise<StartedWatch> {
+  const team = input.issue ? teamOfKey(input.issue) : (input.team ?? "WT");
+  if (input.team !== undefined && input.team !== team) {
+    const error = "the team of a watch with an issue is the team of the issue";
+    throw new HttpError(400, { error, issues: [{ path: "team", message: error }] });
+  }
+  if (!input.issue) await requireRunnerTeam(store, team, "team");
   if (input.issue && input.kind === "scoping") await requireOpenIssue(store, input.issue);
   if (input.issue) await requireNoOpenWatch(store, input.issue);
   const at = now();
   const [watch] = await store
     .insert(watches)
-    .values({ id: randomUUID(), issue: input.issue, createdAt: at, startedBy: input.startedBy })
+    .values({ id: randomUUID(), issue: input.issue, team, createdAt: at, startedBy: input.startedBy })
     .returning(fields(watches));
   const run = await insertRun(store, watch!, input.kind, input.prompt, { fromSighting: input.fromSighting });
   if (input.issue) {
@@ -378,7 +388,7 @@ async function startRun(store: Store, id: string, input: { kind: StartKind; prom
 // The runs of the watch and its questions without an issue take the issue. An open sighting of the
 // issue becomes watched, as in startWatch. The same issue again gives the watch as it is, also when
 // the issue closed after the link: the request writes nothing. The issue must be in the issue store
-// and not closed.
+// and not closed, and of the team of the watch (ADR 0033).
 // The lock comes first: a question that a create inserts in the watch during the link gets the issue. A create
 // of a question also locks the watch before it writes the run, so the two requests do not deadlock.
 async function linkIssue(store: Store, id: string, issue: string): Promise<Watch> {
@@ -388,6 +398,7 @@ async function linkIssue(store: Store, id: string, issue: string): Promise<Watch
   if (await isOps(store, watch.id)) throw conflict("an ops watch takes no issue");
   if (await isCheck(store, watch.id)) throw conflict("a check watch takes no issue");
   requireNotDone(watch);
+  if (teamOfKey(issue) !== watch.team) throw conflict(`issue ${issue} is not of the team of the watch, ${watch.team}`);
   const row = await first(store.select().from(issues).where(eq(issues.key, issue)).limit(1));
   if (!row) throw new HttpError(404, { error: `issue ${issue} is not synced or does not exist` });
   if (isClosed(row)) throw conflict(`issue ${issue} is closed`);

@@ -324,6 +324,8 @@ export const watches = pgTable(
     seq,
     id: text("id").primaryKey(),
     issue: text("issue"),
+    // The team of the watch (ADR 0033). The claim, the wakeups and the run list filter by it.
+    team: text("team").$type<Team>().notNull(),
     createdAt: timestamptz("created_at").notNull(),
     // Set when the user marks the watch done, or when the merge of its PR does.
     doneAt: timestamptz("done_at"),

@@ -11,6 +11,7 @@ const at = "2026-10-23T10:00:00.000Z";
 const watchRow = (over: Partial<InProgressWatch> = {}): InProgressWatch => ({
   id: "w1",
   issue: "WT-12",
+  team: "WT",
   createdAt: run().createdAt,
   doneAt: null,
   prUrl,
@@ -119,6 +120,7 @@ describe("the merge check", () => {
     fake.watches.mergeVerdict.mockImplementationOnce(async (id) => ({
       id,
       issue: "WT-12",
+      team: "WT",
       createdAt: at,
       doneAt: null,
       prUrl: other,

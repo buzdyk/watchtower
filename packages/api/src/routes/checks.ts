@@ -76,7 +76,7 @@ export async function startChecks(tx: Store, release: Release): Promise<void> {
   const ids = waiting.filter(brings).map((c) => c.id);
   if (ids.length === 0) return;
   const at = now();
-  const [watch] = await tx.insert(watches).values({ id: randomUUID(), issue: null, createdAt: at, startedBy: "watchtower" }).returning(fields(watches));
+  const [watch] = await tx.insert(watches).values({ id: randomUUID(), issue: null, team: "WT", createdAt: at, startedBy: "watchtower" }).returning(fields(watches));
   const [run] = await tx
     .insert(runs)
     .values({ id: randomUUID(), watchId: watch!.id, issue: null, kind: "check", prompt: "", status: "queued", createdAt: at, updatedAt: at })

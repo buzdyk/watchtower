@@ -240,7 +240,7 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
     expect((await call(apps.one, "POST", "/watches", { issue })).status).toBe(201);
     // No route breaks the index under the write lock, so a raw insert of a second open watch breaks it.
     const err = await api(two)
-      .write((tx) => tx.insert(schema.watches).values({ id: randomUUID(), issue, createdAt: new Date().toISOString() }))
+      .write((tx) => tx.insert(schema.watches).values({ id: randomUUID(), issue, team: "WT", createdAt: new Date().toISOString() }))
       .catch((e: unknown) => e);
     expect(uniqueConflict(err)).toMatchObject({
       status: 409,
