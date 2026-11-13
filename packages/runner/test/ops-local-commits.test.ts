@@ -253,9 +253,16 @@ for (const action of ACTIONS) {
         expect(exec.lines().some((l) => /reset|stash|--force|abort/.test(l))).toBe(false);
         await finish(call, action, "failed", "The push failed.");
         const finished = tools.finished()!;
-        expect(finished.summary).toContain(
-          "The merge commit of origin/main stays on main. `git push origin main` failed, so origin/main does not have the local commits. Nothing was reset. The next pull or release merges and pushes again.",
-        );
+        if (failed.exitCode === 124) {
+          expect(finished.summary).toContain(
+            "The merge commit of origin/main stays on main. `git push origin main` timed out, so origin/main can have the local commits. Nothing was reset. The next pull or release fetches origin/main and pushes what it does not have.",
+          );
+          expect(finished.summary).not.toContain("does not have the local commits");
+        } else {
+          expect(finished.summary).toContain(
+            "The merge commit of origin/main stays on main. `git push origin main` failed, so origin/main does not have the local commits. Nothing was reset. The next pull or release merges and pushes again.",
+          );
+        }
         if (action === "pull") {
           // A pull names the follow-up of the merged files, as after a failed make install.
           expect(res.json).toMatchObject({ changedFiles: files, followUp: "up" });

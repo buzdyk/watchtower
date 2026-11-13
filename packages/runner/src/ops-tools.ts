@@ -479,7 +479,12 @@ export function createOpsTools({
             : executed.headMoved
               ? "The merge commit of origin/main stays on main."
               : "The merge of origin/main exited 0, and git cannot read HEAD after it.";
-        out.push(`${done} \`${PUSH_STEP}\` failed, so origin/main does not have the local commits. Nothing was reset. The next pull or release merges and pushes again.`);
+        // A push that timed out can have sent the commits before it stopped: then origin/main has them.
+        out.push(
+          executed.exitCode === 124
+            ? `${done} \`${PUSH_STEP}\` timed out, so origin/main can have the local commits. Nothing was reset. The next pull or release fetches origin/main and pushes what it does not have.`
+            : `${done} \`${PUSH_STEP}\` failed, so origin/main does not have the local commits. Nothing was reset. The next pull or release merges and pushes again.`,
+        );
         if (action === "pull" && followUp) out.push(`After the push and the install succeed, run ${followUp}. ${executed.changedFiles ? FOLLOW_UP_WHY[followUp] : PULL_FILES_UNKNOWN}`);
         out.push(...maybe(supervisorLine()));
       } else if (action === "pull" && executed.headMoved !== false) {
