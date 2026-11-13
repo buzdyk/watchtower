@@ -568,8 +568,22 @@ describe("ops prompts", () => {
   it("pull: a missing headMoved says that the merge can have moved HEAD only after a merge that failed", () => {
     const prompt = opsPrompt("pull");
     expect(prompt).toContain(
-      "When the merge failed and op_execute gives no headMoved, git cannot read HEAD after the merge: say that the merge can have moved HEAD. When the merge exited 0, the merge happened.",
+      "When the merge failed and op_execute gives no headMoved, git cannot read HEAD after the merge: say that the merge can have moved HEAD.",
     );
+    expect(prompt).toContain("When the merge exited 0 and op_execute gives no headMoved, do not say that the merge can have moved HEAD: the merge ended.");
     expect(prompt).not.toContain("When op_execute gives no headMoved");
+  });
+
+  // The supervisor aborts only the merge of the run, and git merge --abort can fail (ADR 0035).
+  it("pull and release: the conflict line reads aborted", () => {
+    for (const action of ["pull", "release"] as const) {
+      const prompt = opsPrompt(action);
+      expect(prompt).toContain("When op_execute gives aborted, list the files in conflicts. With no conflicts field, git cannot read the files with a conflict: say so.");
+      expect(prompt).toContain(
+        "When aborted is true, the supervisor aborted the merge, so HEAD did not move. When aborted is false, say that the merge stays in progress and that a person ends it.",
+      );
+      expect(prompt).toContain("Do not resolve a conflict: a person does.");
+      expect(prompt).not.toContain("When op_execute gives conflicts, list the files. The supervisor aborted the merge");
+    }
   });
 });
