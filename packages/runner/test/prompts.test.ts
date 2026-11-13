@@ -586,4 +586,13 @@ describe("ops prompts", () => {
       expect(prompt).not.toContain("When op_execute gives conflicts, list the files. The supervisor aborted the merge");
     }
   });
+
+  // When git cannot read MERGE_HEAD before the merge step, the merge step fails with no merge and no abort (ADR 0035).
+  it("pull and release: the conflict lines read mergeNotRun", () => {
+    for (const action of ["pull", "release"] as const) {
+      expect(opsPrompt(action)).toContain(
+        "When op_execute gives mergeNotRun, git could not read MERGE_HEAD, so the merge did not run and nothing was pushed: say so.",
+      );
+    }
+  });
 });
