@@ -1,7 +1,7 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import { type Client, type OpsAction, type OpsFollowUp, type PutRelease, type Run, type RunnerLease, type RunStackService, type UnreadableRunError } from "@watchtower/contract";
 import { z } from "zod";
-import { changesSupervisor, commandText, type CheckoutFacts, type ExecuteResult, type MainLine, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
+import { changesSupervisor, commandsText, commandText, FETCH_STEP, FF_MERGE_STEP, MERGE_STEP, PUSH_STEP, type CheckoutFacts, type ExecuteResult, type MainLine, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
 import { unreadableLine } from "./errors.ts";
 import { maskStrings } from "./run-env.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
@@ -29,8 +29,9 @@ const PROBE_TIMEOUT_MS = 5_000;
 
 // The message that the supervisor posts before it runs the command. A later turn of the run finds it, so the
 // command runs at most once in a run, also after a restart of the supervisor. Only the whole text counts: a text
-// of the agent can start with the same words.
-export const executeNote = (action: OpsAction) => `The supervisor runs \`${commandText(action)}\`.`;
+// of the agent can start with the same words. ahead: the commits of main that origin/main does not have, after the
+// fetch: the note names the steps that run.
+export const executeNote = (action: OpsAction, ahead = 0) => `The supervisor runs \`${commandText(action, ahead)}\`.`;
 
 // release: the end of the release, for PUT /runs/:id/release. Null when the supervisor cannot read the sha of HEAD.
 export type OpsFinish = { status: "done" | "failed"; summary: string; followUp: OpsFollowUp | null; release?: PutRelease | null };
@@ -148,27 +149,26 @@ export function createOpsTools({
     return [...readable, ...others.map(rawRunning)];
   };
 
-  // Why the pull must not run: another branch, changed tracked files, or commits that origin/main does not have.
-  // fetched false: the fetch failed, so ahead counts against an old origin/main, and no blocker comes from it.
+  // Why the pull must not run: another branch, or changed tracked files. Commits that origin/main does not have are
+  // no blocker: the pull merges origin/main into them and pushes main (ADR 0035).
   const pulls = action === "pull" || action === "release";
-  const pullBlockers = (c: CheckoutFacts, fetched = true): string[] => [
+  const pullBlockers = (c: CheckoutFacts): string[] => [
     ...(c.branch !== "main" ? [`The checkout is on ${c.branch}, not on main.`] : []),
     ...(c.changedFiles.length ? [`The checkout has changes to tracked files: ${c.changedFiles.join(", ")}.`] : []),
-    ...(fetched && c.ahead > 0 ? [`The checkout has ${c.ahead} commits that origin/main does not have.`] : []),
   ];
 
   // True when the user answered GO_ON to a question of this run.
   const approved = async () =>
     (await client.questions.list({ runId: r.id, status: "answered" })).some((q) => q.runId === r.id && q.answer?.optionKey === GO_ON);
 
-  // True when a turn of this run posted the note of the command.
-  const ranBefore = async () =>
-    (await client.watches.messages(r.watchId)).some((m) => m.runId === r.id && m.text === executeNote(action));
+  // True when a turn of this run posted the note of the command, with or without local commits.
+  const notes = [executeNote(action), executeNote(action, 1)];
+  const ranBefore = async () => (await client.watches.messages(r.watchId)).some((m) => m.runId === r.id && notes.includes(m.text));
 
   const check = tool(
     OP_CHECK,
     pulls
-      ? `Fetch origin main, then read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes no file.`
+      ? `Fetch origin main, then read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes no file. command is the command that op_execute runs for this checkout.`
       : `Read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes nothing.`,
     {},
     async () => {
@@ -181,13 +181,14 @@ export function createOpsTools({
         pulls
           ? [
               ...(fetchError !== null ? [fetchReason(fetchError)] : []),
-              ...("error" in checkout ? [checkoutReason(checkout.error)] : pullBlockers(checkout, fetchError === null)),
+              ...("error" in checkout ? [checkoutReason(checkout.error)] : pullBlockers(checkout)),
             ]
           : [];
       lastCheck = { blockers };
       return ok({
         action,
-        command: commandText(action),
+        // The commits ahead count against an old origin/main when the fetch failed, so the command is not known then.
+        command: pulls ? (fetchError === null && !("error" in checkout) ? commandText(action, checkout.ahead) : commandsText(action)) : commandText(action),
         runningRuns: running,
         checkout,
         services,
@@ -199,7 +200,7 @@ export function createOpsTools({
 
   const execute = tool(
     OP_EXECUTE,
-    `Run the one fixed command of the ${action} action: ${commandText(action)}. It runs once in a run. It checks the conditions of the action again, and refuses when one fails.`,
+    `Run the one fixed command of the ${action} action: ${commandsText(action)}. It runs once in a run. It checks the conditions of the action again, and refuses when one fails.`,
     {},
     async () => {
       // executing is set before the first await, so a concurrent call refuses too.
@@ -207,6 +208,8 @@ export function createOpsTools({
       if (executed) return refuse(ONCE);
       let done!: () => void;
       executing = new Promise((resolve) => (done = resolve));
+      // The commits of main that origin/main does not have, after the fetch of this call.
+      let ahead = 0;
       try {
         if (await ranBefore()) return refuse(ONCE);
         // A release has the conditions of pull, then those of runner and up.
@@ -228,13 +231,14 @@ export function createOpsTools({
             lastCheck = { blockers };
             return refuse(`${name} does not run. ${blockers.join(" ")} Nothing ran.`);
           }
+          ahead = checkout.ahead;
         }
         if (action !== "pull") {
           const running = await runningRuns();
           if (running.length && !(await approved())) {
             const list = running.map((x) => `${x.id ?? "a run without an ID"} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"}${x.unreadable ? ", unreadable" : ""})`).join(", ");
             return refuse(
-              `${commandText(action)} does not run: these runs are running: ${list}. Ask the user with the options ${GO_ON} and ${STOP} first. Nothing ran.`,
+              `${commandText(action, ahead)} does not run: these runs are running: ${list}. Ask the user with the options ${GO_ON} and ${STOP} first. Nothing ran.`,
             );
           }
           if (action === "runner" || action === "release") leaseBefore = (await client.runner.get()).lease;
@@ -252,8 +256,8 @@ export function createOpsTools({
           }
           releaseRow = { prevSha: row.prevSha };
         }
-        await client.runs.addMessage(r.id, { text: executeNote(action) });
-        executed = await ops.execute(action, releaseRow?.prevSha ?? null);
+        await client.runs.addMessage(r.id, { text: executeNote(action, ahead) });
+        executed = await ops.execute(action, releaseRow?.prevSha ?? null, ahead);
       } finally {
         executing = null;
         done();
@@ -335,7 +339,7 @@ export function createOpsTools({
         if (!lastHealth) return refuse("Each step exited 0. Call op_health before failed: a failed release after the steps needs a health that is not healthy.");
         if (lastHealth.healthy === true) return refuse("Each step exited 0 and op_health is healthy, so the release succeeded. Call op_finish with status done.");
       }
-      // Only a pull names a follow-up, from the files of its fast-forward (ADR 0017, ADR 0023).
+      // Only a pull names a follow-up, from the files of its merge (ADR 0017, ADR 0023).
       const followUp = finishFollowUp();
       const release = action === "release" ? await releaseEnd(status) : undefined;
       // A done release has a sha (ADR 0023). With no sha of HEAD there is no report, and the api ends the release
@@ -348,10 +352,10 @@ export function createOpsTools({
     },
   );
 
-  // pull: the follow-up of the files of the fast-forward. When git cannot read the files after the merge, whatever
-  // its exit code, the follow-up is up, as for a release (ADR 0017). Null when no fast-forward happened.
+  // pull: the follow-up of the files of the merge. When git cannot read the files after the merge, whatever its exit
+  // code, the follow-up is up, as for a release (ADR 0017). Null when the merge did not move HEAD.
   function finishFollowUp(): OpsFollowUp | null {
-    if (action !== "pull" || !executed || !(executed.exitCode === 0 || executed.fastForwarded !== false)) return null;
+    if (action !== "pull" || !executed || !(executed.exitCode === 0 || executed.headMoved !== false)) return null;
     return executed.changedFiles ? pullFollowUp(executed.changedFiles) : "up";
   }
 
@@ -426,9 +430,11 @@ export function createOpsTools({
     const out: string[] = [];
     if (status === "done") {
       // When git cannot read the files of the pull, the line of the follow-up says so.
+      if (pulls && executed?.localCommits) out.push(localLine(executed.localCommits));
       if (action === "pull" && executed?.changedFiles) {
         const n = executed.changedFiles.length;
-        out.push(n ? `The fast-forward changed ${n} files.` : "The checkout was at origin/main already.");
+        const local = !!executed.localCommits;
+        out.push(n ? `The ${local ? "merge" : "fast-forward"} changed ${n} files.` : local ? "origin/main had no commits that main did not have, so the merge was a no-op." : "The checkout was at origin/main already.");
       }
       if (action === "release" && executed) out.push(releaseFilesLine(executed));
       if (action === "release" && executed?.followUp) out.push(`The release ran ${executed.followUp}, the follow-up of these files.`);
@@ -442,41 +448,71 @@ export function createOpsTools({
     }
     if (executed.exitCode !== 0) {
       out.push(`\`${executed.failedStep}\` exited with ${executed.exitCode}.`);
-      // git merge --ff-only updates the index and the work tree before it moves HEAD. So a merge that timed out can
-      // leave changes to tracked files, also when HEAD did not move (ADR 0017).
+      const local = !!executed.localCommits;
+      const mergeStep = local ? MERGE_STEP : FF_MERGE_STEP;
+      // The merge, as the summary names it.
+      const merge = local ? "merge of origin/main into the local commits" : "fast-forward to origin/main";
+      // git merge updates the index and the work tree before it moves HEAD. So a merge that timed out can leave
+      // changes to tracked files, also when HEAD did not move (ADR 0017).
       const leftChanges = `When the stopped merge left changes to tracked files, the new ${action} refuses until a person cleans them.`;
-      if (pulls && executed.failedStep === MERGE && executed.fastForwarded !== false) {
+      // The steps of a new pull or release after a merge that moved HEAD: with local commits, main is not pushed yet.
+      const again = local ? `A new ${action} pushes main and runs make install.` : `A new ${action} runs make install.`;
+      if (pulls && executed.failedStep === MERGE_STEP && executed.aborted !== undefined) {
+        // A merge in progress that the supervisor aborted, or tried to abort (ADR 0035).
+        out.push(stoppedMergeLine(executed));
+      } else if (pulls && executed.failedStep === mergeStep && executed.headMoved !== false) {
         // A merge that timed out can have moved HEAD (ADR 0017). Then git can fail to read HEAD or the diff after it.
         out.push(
-          executed.fastForwarded === undefined
-            ? `git cannot read HEAD after \`${MERGE}\` stopped, so the fast-forward to origin/main can have happened. Nothing was reset. A new ${action} runs make install. ${leftChanges}`
-            : `The fast-forward to origin/main happened before \`${MERGE}\` stopped. Nothing was reset. A new ${action} runs make install. ${leftChanges}`,
+          executed.headMoved === undefined
+            ? `git cannot read HEAD after \`${mergeStep}\` stopped, so the ${merge} can have happened. Nothing was reset. ${again} ${leftChanges}`
+            : `The ${merge} happened before \`${mergeStep}\` stopped. Nothing was reset. ${again} ${leftChanges}`,
         );
         if (action === "pull" && followUp) out.push(`After the install succeeds, run ${followUp}. ${executed.changedFiles ? FOLLOW_UP_WHY[followUp] : PULL_FILES_UNKNOWN}`);
         out.push(...maybe(supervisorLine()));
-      } else if (action === "pull" && executed.fastForwarded !== false) {
-        // The merge exited 0, so the fast-forward happened, also when git cannot read HEAD after it.
-        out.push("The fast-forward to origin/main happened, and make install failed. Nothing was reset. A new pull runs the install again.");
+      } else if (pulls && executed.failedStep === PUSH_STEP) {
+        // The merge exited 0. Its commit stays: nothing resets it (ADR 0035).
+        const done =
+          executed.headMoved === false
+            ? "origin/main had no commits that main did not have, so the merge was a no-op."
+            : executed.headMoved
+              ? "The merge commit of origin/main stays on main."
+              : "The merge of origin/main exited 0, and git cannot read HEAD after it.";
+        out.push(`${done} \`${PUSH_STEP}\` failed, so origin/main does not have the local commits. Nothing was reset. The next pull or release merges and pushes again.`);
+        if (action === "pull" && followUp) out.push(`After the push and the install succeed, run ${followUp}. ${executed.changedFiles ? FOLLOW_UP_WHY[followUp] : PULL_FILES_UNKNOWN}`);
+        out.push(...maybe(supervisorLine()));
+      } else if (action === "pull" && executed.headMoved !== false) {
+        // The merge exited 0, so HEAD moved, also when git cannot read HEAD after it.
+        out.push(
+          local
+            ? "The merge of origin/main into the local commits and the push of main happened, and make install failed. Nothing was reset. A new pull runs the install again."
+            : "The fast-forward to origin/main happened, and make install failed. Nothing was reset. A new pull runs the install again.",
+        );
         if (followUp) out.push(`After the install succeeds, run ${followUp}. ${executed.changedFiles ? FOLLOW_UP_WHY[followUp] : PULL_FILES_UNKNOWN}`);
         out.push(...maybe(supervisorLine()));
+      } else if (action === "pull" && local && executed.failedStep === "make install") {
+        // The merge was a no-op, and the push happened: the install failed.
+        out.push("The push of main happened, and make install failed. Nothing was reset. A new pull runs the install again.");
       } else if (action === "release" && merged(executed)) {
         const followUpFailed = !!executed.followUp && executed.failedStep === commandText(executed.followUp);
-        // fastForwarded is none when git cannot read HEAD after the merge. The merge exited 0, so HEAD is at origin/main.
-        const pull =
-          executed.fastForwarded === undefined
+        // headMoved is none when git cannot read HEAD after the merge. The merge exited 0, so HEAD is at origin/main.
+        const pull = local
+          ? "The merge of origin/main into the local commits, the push of main"
+          : executed.headMoved === undefined
             ? "The merge to origin/main"
-            : executed.fastForwarded
+            : executed.headMoved
               ? "The fast-forward to origin/main"
               : "The merge, a no-op at origin/main,";
+        // The push failed in the branch before this one: here the push of local commits happened.
+        const steps = local ? (followUpFailed ? `${pull} and make install` : "The merge of origin/main into the local commits and the push of main") : followUpFailed ? `${pull} and make install` : pull;
         out.push(
           followUpFailed
-            ? `${pull} and make install happened, and the follow-up ${executed.followUp} failed. Nothing was reset or rolled back.`
-            : `${pull} happened, and make install failed. Nothing was reset or rolled back.`,
+            ? `${steps} happened, and the follow-up ${executed.followUp} failed. Nothing was reset or rolled back.`
+            : `${steps} happened, and make install failed. Nothing was reset or rolled back.`,
         );
         out.push(...maybe(supervisorLine()));
       } else if (pulls) {
         out.push("Nothing was reset, stashed or forced.");
-        if (executed.failedStep === MERGE && executed.exitCode === 124) out.push(leftChanges);
+        if (executed.failedStep === mergeStep && executed.exitCode === 124) out.push(leftChanges);
       }
       if (action === "release") out.push(NEW_RELEASE_LINE);
       out.push(block("The end of the output", executed.outputTail));
@@ -491,19 +527,19 @@ export function createOpsTools({
     return out;
   }
 
-  // The line that says to run make supervisor, or null. pull: when the fast-forward of this run changed the code
+  // The line that says to run make supervisor, or null. pull: when the merge of this run changed the code
   // that the supervisor loads, or when its files are not known after the merge. release: when the files since the
   // previous SHA change it, or when they are not known after the merge.
   function supervisorLine(): string | null {
     if (action === "pull") {
-      if (!executed || executed.fastForwarded === false) return null;
+      if (!executed || executed.headMoved === false) return null;
       if (!executed.changedFiles) return PULL_SUPERVISOR_UNKNOWN;
       return changesSupervisor(executed.changedFiles) ? SUPERVISOR_LINE : null;
     }
     if (action !== "release" || !executed) return null;
     // A merge that failed after it moved HEAD, or that can have moved HEAD: the files since the previous SHA are not
     // read, so they are not known.
-    if (executed.failedStep === MERGE && executed.fastForwarded !== false) return RELEASE_SUPERVISOR_UNKNOWN;
+    if (isMerge(executed.failedStep) && executed.headMoved !== false) return RELEASE_SUPERVISOR_UNKNOWN;
     if (!merged(executed)) return null;
     if (!executed.changedFiles) return RELEASE_SUPERVISOR_UNKNOWN;
     return changesSupervisor(executed.changedFiles) ? RELEASE_SUPERVISOR_LINE : null;
@@ -545,7 +581,7 @@ const NEW_RELEASE_LINE = "After the fix, start a new release. It takes its follo
 const NO_SHA_FAILED = "The run ends failed, not done: a done release needs the sha of HEAD.";
 const RELEASE_SUPERVISOR_UNKNOWN = "The files since the previous release are not known. Run `make supervisor` to load the new supervisor.";
 const PULL_SUPERVISOR_UNKNOWN = "The files of the pull are not known. Run `make supervisor` to load the new supervisor.";
-const PULL_FILES_UNKNOWN = "git cannot read the files of the fast-forward, so the follow-up is up.";
+const PULL_FILES_UNKNOWN = "git cannot read the files of the merge, so the follow-up is up.";
 
 const FOLLOW_UP_WHY: Record<OpsFollowUp, string> = {
   up: "The pull changed the dependencies or the image of the stack. They take effect after up.",
@@ -556,11 +592,28 @@ function block(title: string, text: string): string {
   return `${title}:\n\`\`\`\n${text.replaceAll("```", "'''")}\n\`\`\``;
 }
 
-const MERGE = "git merge --ff-only origin/main";
+// True for the merge step of a pull or a release: the fast-forward, or the merge into local commits (ADR 0035).
+const isMerge = (step: string | null) => step === FF_MERGE_STEP || step === MERGE_STEP;
 
 // True when the merge of a pull or a release exited 0: no step before it or at it failed.
 function merged(e: ExecuteResult): boolean {
-  return e.failedStep !== "git fetch origin main" && e.failedStep !== MERGE;
+  return e.failedStep !== FETCH_STEP && !isMerge(e.failedStep);
+}
+
+// The line of a pull or a release with commits of main that origin/main did not have.
+function localLine(n: number): string {
+  return `main had ${n} commits that origin/main did not have. The ${n === 1 ? "commit is" : "commits are"} on origin/main now: the run merged origin/main into main and pushed main.`;
+}
+
+// The line of a merge of origin/main into local commits that stopped with a merge in progress (ADR 0035). The ops
+// agent resolves no conflict: a person does.
+function stoppedMergeLine(e: ExecuteResult): string {
+  const files = e.conflicts?.length ? ` The merge has a conflict in: ${e.conflicts.join(", ")}.` : "";
+  if (!e.aborted) {
+    return `The merge of origin/main into the local commits stopped with a merge in progress.${files} \`git merge --abort\` failed, so the merge stays in progress. Nothing was pushed. A person ends the merge before the next pull or release.`;
+  }
+  const resolve = e.conflicts?.length ? " A person merges origin/main into main, resolves the conflict and pushes main. Then the next pull or release runs as usual." : "";
+  return `The merge of origin/main into the local commits stopped with a merge in progress.${files} The supervisor ran \`git merge --abort\`, so HEAD and the work tree did not move. Nothing was pushed.${resolve}`;
 }
 
 // The line in a list, or an empty list for null.

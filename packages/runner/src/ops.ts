@@ -18,15 +18,22 @@ export type Exec = (
 
 type Step = readonly [string, ...string[]];
 
-const PULL_STEPS: readonly Step[] = [
-  ["git", "fetch", "origin", "main"],
-  ["git", "merge", "--ff-only", "origin/main"],
-  ["make", "install"],
-];
+export const FETCH_STEP = "git fetch origin main";
+export const FF_MERGE_STEP = "git merge --ff-only origin/main";
+export const MERGE_STEP = "git merge --no-edit origin/main";
+export const PUSH_STEP = "git push origin main";
+
+const step = (line: string) => line.split(" ") as unknown as Step;
+
+const PULL_STEPS: readonly Step[] = [step(FETCH_STEP), step(FF_MERGE_STEP), ["make", "install"]];
+// The steps of pull and release when main has commits that origin/main does not have (ADR 0035): a merge of
+// origin/main into these commits, then the push of main.
+const LOCAL_COMMITS_STEPS: readonly Step[] = [step(FETCH_STEP), step(MERGE_STEP), step(PUSH_STEP), ["make", "install"]];
 
 // The fixed command of each ops action (ADR 0017, ADR 0023), as steps. A step runs only when the step before it
 // exits 0, as with && in a shell. No input of the agent or of a route goes into a step. release: the steps of pull,
 // then the steps of the follow-up that pullFollowUp names for the files since the previous release, when it names one.
+// pull and release: the steps of a checkout with no local commits. pullSteps gives the steps for each checkout.
 export const OPS_COMMANDS: Record<OpsAction, readonly Step[]> = {
   runner: [["make", "runner"]],
   pull: PULL_STEPS,
@@ -34,14 +41,28 @@ export const OPS_COMMANDS: Record<OpsAction, readonly Step[]> = {
   release: PULL_STEPS,
 };
 
+// The steps of the action for a checkout with ahead commits that origin/main does not have, after the fetch. Only
+// pull and release have other steps when ahead is more than 0 (ADR 0035).
+export function actionSteps(action: OpsAction, ahead = 0): readonly Step[] {
+  return (action === "pull" || action === "release") && ahead > 0 ? LOCAL_COMMITS_STEPS : OPS_COMMANDS[action];
+}
+
 const stepsText = (steps: readonly Step[]) => steps.map((step) => step.join(" ")).join(" && ");
 
-// The command of the action as one line, for the prompt and the messages.
-export function commandText(action: OpsAction): string {
-  const text = stepsText(OPS_COMMANDS[action]);
+// The command of the action as one line, for the prompt and the messages. ahead: the commits of main that
+// origin/main does not have, after the fetch.
+export function commandText(action: OpsAction, ahead = 0): string {
+  const text = stepsText(actionSteps(action, ahead));
   return action === "release"
     ? `${text}, then ${stepsText(OPS_COMMANDS.up)} or ${stepsText(OPS_COMMANDS.runner)} when the files since the previous release name it as the follow-up`
     : text;
+}
+
+// The commands of the action as one line: for pull and release, the command with no local commits and the command
+// with local commits. For the tools of the ops agent, before the agent reads the checkout.
+export function commandsText(action: OpsAction): string {
+  if (action !== "pull" && action !== "release") return commandText(action);
+  return `${commandText(action)}. When main has commits that origin/main does not have: ${commandText(action, 1)}`;
 }
 
 // The services of the stack, as SERVICES of the Makefile.
@@ -58,17 +79,23 @@ const LOG_LINES = 40;
 export const KILL_GRACE_MS = 2_000;
 // The most time that git fetch origin main of op_check and op_execute runs, as the fetches of checkout.ts and github.ts.
 export const FETCH_TIMEOUT_MS = 60_000;
-// The most time that git merge --ff-only origin/main of a pull runs.
+// The most time that the merge of a pull runs: git merge --ff-only origin/main, or git merge --no-edit origin/main.
 export const MERGE_TIMEOUT_MS = 60_000;
+// The most time that git push origin main of a pull runs.
+export const PUSH_TIMEOUT_MS = 120_000;
 // The most time that make install of a pull runs.
 export const INSTALL_TIMEOUT_MS = 10 * 60_000;
-// The timeout of each step of a pull (ADR 0017), by its line. A step that runs longer exits 124, and the steps after
-// it do not run. make up and make runner have no timeout.
+// The timeout of each step of a pull (ADR 0017, ADR 0035), by its line. A step that runs longer exits 124, and the
+// steps after it do not run. make up and make runner have no timeout.
 export const STEP_TIMEOUTS: Readonly<Record<string, number>> = {
-  "git fetch origin main": FETCH_TIMEOUT_MS,
-  "git merge --ff-only origin/main": MERGE_TIMEOUT_MS,
+  [FETCH_STEP]: FETCH_TIMEOUT_MS,
+  [FF_MERGE_STEP]: MERGE_TIMEOUT_MS,
+  [MERGE_STEP]: MERGE_TIMEOUT_MS,
+  [PUSH_STEP]: PUSH_TIMEOUT_MS,
   "make install": INSTALL_TIMEOUT_MS,
 };
+// The env of the push: git asks for no user name or password. The push uses the git credentials of the checkout.
+const PUSH_ENV = { GIT_TERMINAL_PROMPT: "0" };
 
 export type CheckoutFacts = { branch: string; changedFiles: string[]; ahead: number; behind: number };
 
@@ -77,14 +104,24 @@ export type ExecuteResult = {
   outputTail: string;
   // The step that failed, as one line. Null when each step exited 0.
   failedStep: string | null;
-  // pull: the files that the fast-forward changed. Empty for a fast-forward that was a no-op. None when git cannot
-  // read HEAD or the diff after the merge, also after a merge that exited 0: then the files are not known. release:
-  // the files that changed between the previous SHA and HEAD after the pull (ADR 0023). A release has none when the
-  // previous SHA is null, when git cannot read the diff, or when the merge failed.
+  // pull: the files that the merge changed: the fast-forward, or the merge commit of origin/main into the local
+  // commits. Empty for a merge that was a no-op. None when git cannot read HEAD or the diff after the merge, also
+  // after a merge that exited 0: then the files are not known. release: the files that changed between the previous
+  // SHA and HEAD after the pull (ADR 0023). A release has none when the previous SHA is null, when git cannot read
+  // the diff, or when the merge failed.
   changedFiles?: string[];
   // pull and release: true when the merge moved HEAD, also when the merge then timed out. None when git cannot read
   // HEAD after the merge: then the merge can have moved HEAD.
-  fastForwarded?: boolean;
+  headMoved?: boolean;
+  // pull and release: the commits of main that origin/main did not have after the fetch. More than 0: the steps
+  // merge origin/main into them and push main (ADR 0035).
+  localCommits?: number;
+  // pull and release: the files with a conflict of a merge that stopped with a merge in progress (MERGE_HEAD), as git
+  // gave them before git merge --abort. None when no merge was in progress after the merge.
+  conflicts?: string[];
+  // pull and release: true when git merge --abort of a merge in progress exited 0, false when it failed. None when no
+  // merge was in progress after the merge.
+  aborted?: boolean;
   // release: the previous SHA, the SHA of the newest done release. Null for the first release.
   prevSha?: string | null;
   // release: the follow-up of the files since the previous SHA, up when the files are not known, null for none. It
@@ -181,7 +218,9 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
 
   // Runs the fixed command of the action, step by step. Only pull and release read git around their steps. A
   // release runs the steps of the follow-up after the steps of the pull. prevSha: the previous SHA of a release.
-  async function execute(action: OpsAction, prevSha: string | null = null): Promise<ExecuteResult> {
+  // ahead: the commits of main that origin/main does not have, after the fetch. With more than 0, the steps merge
+  // origin/main into them and push main (ADR 0035).
+  async function execute(action: OpsAction, prevSha: string | null = null, ahead = 0): Promise<ExecuteResult> {
     const pulls = action === "pull" || action === "release";
     const before = pulls ? await git("rev-parse", "HEAD") : null;
     let output = "";
@@ -192,13 +231,18 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     // True when git cannot read HEAD after the merge.
     let headUnknown = false;
     let followUp: OpsFollowUp | null = null;
+    let stopped: Pick<ExecuteResult, "conflicts" | "aborted"> = {};
     const steps = async (list: readonly Step[]): Promise<ExecResult & { step: string | null }> => {
       for (const [file, ...args] of list) {
         const step = [file, ...args].join(" ");
-        const result = await exec(file, args, { ...options, timeout: STEP_TIMEOUTS[step] });
+        const env = step === PUSH_STEP ? { ...options.env, ...PUSH_ENV } : options.env;
+        const result = await exec(file, args, { ...options, env, timeout: STEP_TIMEOUTS[step] });
         output += `$ ${step}\n${result.output}`;
-        if (pulls && step === "git merge --ff-only origin/main") {
+        if (pulls && (step === FF_MERGE_STEP || step === MERGE_STEP)) {
           merged = result.exitCode === 0;
+          // A merge of origin/main into local commits that fails or times out can leave a merge in progress. The
+          // supervisor aborts it: HEAD and the work tree go back to where they were (ADR 0035).
+          if (step === MERGE_STEP && !merged) stopped = await abortMerge();
           // An error of git does not hide the exit code of the merge, and does not stop the steps: it goes in the
           // output. Then the facts of the pull are not known (ADR 0017).
           after = await git("rev-parse", "HEAD").catch((err: Error) => {
@@ -211,8 +255,8 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       }
       return { exitCode: 0, output: "", step: null };
     };
-    let end = await steps(OPS_COMMANDS[action]);
-    const facts = await pulled();
+    let end = await steps(pulls ? actionSteps(action, ahead) : OPS_COMMANDS[action]);
+    const { changedFiles: mergeFiles, ...facts } = { ...(await pulled()), ...(pulls ? { localCommits: ahead, ...stopped } : {}) };
     const release = action === "release" ? await sinceRelease() : {};
     if (action === "release" && end.exitCode === 0) {
       // No files: the previous SHA is null, or git cannot read the diff. Then up, which also restarts the runner.
@@ -223,26 +267,40 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       exitCode: end.exitCode,
       outputTail: tail(output),
       failedStep: end.step,
-      // A release keeps the fast-forward facts only for fastForwarded: its files are the files since prevSha.
-      ...(action === "release" ? { fastForwarded: facts.fastForwarded, ...release, prevSha, followUp } : facts),
+      // The files of a release are the files since prevSha, not the files of the merge.
+      ...(action === "release" ? { ...facts, ...release, prevSha, followUp } : { ...facts, ...(mergeFiles ? { changedFiles: mergeFiles } : {}) }),
     };
 
-    async function pulled(): Promise<Pick<ExecuteResult, "changedFiles" | "fastForwarded">> {
+    // With a merge in progress (MERGE_HEAD), reads the files with a conflict, then runs git merge --abort. Each
+    // command goes in the output. No merge in progress: nothing to abort. A conflict list that git cannot read is
+    // empty: the abort runs all the same.
+    async function abortMerge(): Promise<Pick<ExecuteResult, "conflicts" | "aborted">> {
+      const inProgress = await run("git", "rev-parse", "-q", "--verify", "MERGE_HEAD");
+      if (inProgress.exitCode !== 0) return {};
+      const unmerged = await run("git", "diff", "--name-only", "--diff-filter=U");
+      if (unmerged.exitCode !== 0) output += `$ git diff --name-only --diff-filter=U\n${unmerged.output}`;
+      const conflicts = unmerged.exitCode === 0 ? lines(unmerged.output) : [];
+      const abort = await run("git", "merge", "--abort");
+      output += `$ git merge --abort\n${abort.output}${abort.exitCode !== 0 ? `git merge --abort exited with ${abort.exitCode}.\n` : ""}`;
+      return { conflicts, aborted: abort.exitCode === 0 };
+    }
+
+    async function pulled(): Promise<Pick<ExecuteResult, "changedFiles" | "headMoved">> {
       if (before === null) return {};
-      // The merge can have moved HEAD, so neither the fast-forward nor its files are known.
+      // The merge can have moved HEAD, so neither the move nor its files are known.
       if (headUnknown) return {};
-      if (after === null) return { changedFiles: [], fastForwarded: false };
-      // A release takes its files from the previous SHA, not from the fast-forward.
-      if (action === "release") return { fastForwarded: before !== after };
+      if (after === null) return { changedFiles: [], headMoved: false };
+      // A release takes its files from the previous SHA, not from the merge.
+      if (action === "release") return { headMoved: before !== after };
       // An error of git goes in the output, as for HEAD. Then the files are not known.
       const diff = before === after ? "" : await git("diff", "--name-only", before, after).catch((err: Error) => {
         output += `${err.message}\n`;
         return null;
       });
-      return { ...(diff !== null ? { changedFiles: lines(diff) } : {}), fastForwarded: before !== after };
+      return { ...(diff !== null ? { changedFiles: lines(diff) } : {}), headMoved: before !== after };
     }
 
-    // The files between the previous SHA and HEAD after the pull (ADR 0023), also when the fast-forward was a
+    // The files between the previous SHA and HEAD after the pull (ADR 0023), also when the merge was a
     // no-op. None when the merge failed, or when the previous SHA is null. An error of git goes in the output.
     async function sinceRelease(): Promise<Pick<ExecuteResult, "changedFiles">> {
       if (!merged || prevSha === null) return {};

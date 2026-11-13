@@ -558,12 +558,12 @@ describe("review prompt", () => {
 });
 
 describe("ops prompts", () => {
-  // A merge that exited 0 fast-forwarded, also when git cannot read HEAD after it (ADR 0017).
-  it("pull: a missing fastForwarded says that the fast-forward can have happened only after a merge that failed", () => {
+  // A merge that exited 0 happened, also when git cannot read HEAD after it (ADR 0017).
+  it("pull: a missing headMoved says that the merge can have moved HEAD only after a merge that failed", () => {
     const prompt = opsPrompt("pull");
     expect(prompt).toContain(
-      "When the merge failed and op_execute gives no fastForwarded, git cannot read HEAD after the merge: say that the fast-forward can have happened. When the merge exited 0, the fast-forward happened.",
+      "When the merge failed and op_execute gives no headMoved, git cannot read HEAD after the merge: say that the merge can have moved HEAD. When the merge exited 0, the merge happened.",
     );
-    expect(prompt).not.toContain("When op_execute gives no fastForwarded");
+    expect(prompt).not.toContain("When op_execute gives no headMoved");
   });
 });

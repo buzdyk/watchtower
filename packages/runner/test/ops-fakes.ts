@@ -13,7 +13,8 @@ export const HEALTHY: RunStackService[] = SERVICES.map((name) => ({
   health: name === "watchtower-browser" ? null : "healthy",
 }));
 
-// The checkout and the stack as a fake exec gives them. merge moves head to origin/main when the checkout is behind.
+// The checkout and the stack as a fake exec gives them. merge moves head to origin/main when the checkout is behind:
+// a fast-forward, or with ahead a merge commit. The push of main sets ahead to 0.
 export type ExecState = {
   branch: string;
   changed: string[];
@@ -33,6 +34,13 @@ export type ExecState = {
   log: string;
   // The state that git fetch origin main gives, as origin/main moves: for example ahead 0 after the fetch.
   fetched: Partial<Omit<ExecState, "fetched" | "fail">>;
+  // The files with a conflict of git merge --no-edit origin/main. With files, the merge exits 1 and leaves a merge in
+  // progress.
+  conflicts: string[];
+  // True while a merge is in progress: MERGE_HEAD exists. git merge --abort ends it.
+  mergeInProgress: boolean;
+  // The env of each git push origin main.
+  pushEnv: NodeJS.ProcessEnv[];
 };
 
 // A stand-in for the commands. It records each command line with its cwd and env.
@@ -50,6 +58,9 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     origin: "git@github.com:buzdyk/watchtower.git",
     log: "",
     fetched: {},
+    conflicts: [],
+    mergeInProgress: false,
+    pushEnv: [],
     ...over,
   };
   const calls: { line: string; cwd: string; env: NodeJS.ProcessEnv }[] = [];
@@ -59,6 +70,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
   const exec = vi.fn<Exec>(async (file, args, { cwd, env }) => {
     const line = [file, ...args].join(" ");
     calls.push({ line, cwd, env });
+    if (line === "git push origin main") state.pushEnv.push(env);
     const failed = state.fail[line];
     if (failed) return failed;
     if (line === "git rev-parse --abbrev-ref HEAD") return out(`${state.branch}\n`);
@@ -75,6 +87,29 @@ export function fakeExec(over: Partial<ExecState> = {}) {
       state.head = "b".repeat(40);
       state.behind = 0;
       return out("Fast-forward\n");
+    }
+    if (line === "git merge --no-edit origin/main") {
+      if (state.conflicts.length) {
+        state.mergeInProgress = true;
+        return { exitCode: 1, output: `${state.conflicts.map((f) => `CONFLICT (content): Merge conflict in ${f}\n`).join("")}Automatic merge failed; fix conflicts and then commit the result.\n` };
+      }
+      if (state.behind === 0) return out("Already up to date.\n");
+      fastForward = `${state.head}..${"d".repeat(40)}`;
+      state.head = "d".repeat(40);
+      state.ahead += 1;
+      state.behind = 0;
+      return out("Merge made by the 'ort' strategy.\n");
+    }
+    if (line === "git rev-parse -q --verify MERGE_HEAD") return state.mergeInProgress ? out(`${"e".repeat(40)}\n`) : { exitCode: 1, output: "" };
+    if (line === "git diff --name-only --diff-filter=U") return out(state.conflicts.map((f) => `${f}\n`).join(""));
+    if (line === "git merge --abort") {
+      if (!state.mergeInProgress) return { exitCode: 128, output: "fatal: There is no merge to abort (MERGE_HEAD missing).\n" };
+      state.mergeInProgress = false;
+      return out("");
+    }
+    if (line === "git push origin main") {
+      state.ahead = 0;
+      return out("To github.com:buzdyk/watchtower.git\n   aaaaaaa..ddddddd  main -> main\n");
     }
     if (line === "git remote get-url origin") return out(`${state.origin}\n`);
     if (line.startsWith("git log --date-order ")) return out(state.log);
@@ -100,6 +135,7 @@ export const READS = [
   "git rev-list --left-right --count HEAD...origin/main",
   "git rev-parse HEAD",
   "git remote get-url origin",
+  "git rev-parse -q --verify MERGE_HEAD",
 ];
 export const isRead = (line: string) =>
   READS.includes(line) || line.startsWith("git diff --name-only ") || line.startsWith("git log --date-order ") || line.startsWith("docker compose ps ");
