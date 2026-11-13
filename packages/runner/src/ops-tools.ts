@@ -502,15 +502,20 @@ export function createOpsTools({
       } else if (action === "release" && merged(executed)) {
         const followUpFailed = !!executed.followUp && executed.failedStep === commandText(executed.followUp);
         // headMoved is none when git cannot read HEAD after the merge. The merge exited 0, so HEAD is at origin/main.
-        const pull = local
-          ? "The merge of origin/main into the local commits, the push of main"
-          : executed.headMoved === undefined
+        const pull =
+          executed.headMoved === undefined
             ? "The merge to origin/main"
             : executed.headMoved
               ? "The fast-forward to origin/main"
               : "The merge, a no-op at origin/main,";
-        // The push failed in the branch before this one: here the push of local commits happened.
-        const steps = local ? (followUpFailed ? `${pull} and make install` : "The merge of origin/main into the local commits and the push of main") : followUpFailed ? `${pull} and make install` : pull;
+        // The push failed in the branch before this one: here the push of local commits happened. A merge that was a
+        // no-op made no merge commit, so only the push happened.
+        const localSteps = [...(executed.headMoved === false ? [] : ["The merge of origin/main into the local commits"]), "the push of main", ...(followUpFailed ? ["make install"] : [])];
+        const steps = local
+          ? sentenceList(localSteps).replace(/^the/, "The")
+          : followUpFailed
+            ? `${pull} and make install`
+            : pull;
         out.push(
           followUpFailed
             ? `${steps} happened, and the follow-up ${executed.followUp} failed. Nothing was reset or rolled back.`
@@ -626,6 +631,11 @@ function stoppedMergeLine(e: ExecuteResult): string {
   }
   const resolve = !e.conflicts || e.conflicts.length ? " A person merges origin/main into main, resolves the conflict and pushes main. Then the next pull or release runs as usual." : "";
   return `The merge of origin/main into the local commits stopped with a merge in progress.${files} The supervisor ran \`git merge --abort\`, so HEAD and the work tree did not move. Nothing was pushed.${resolve}`;
+}
+
+// The items as a list in a sentence: "a", "a and b", or "a, b and c".
+function sentenceList(items: string[]): string {
+  return items.length < 3 ? items.join(" and ") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
 
 // The line in a list, or an empty list for null.

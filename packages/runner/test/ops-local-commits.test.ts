@@ -316,6 +316,90 @@ for (const action of ACTIONS) {
   });
 }
 
+// The summary of a failed step after the merge of origin/main into local commits: each branch of the summary.
+describe("the summary of a step that fails after the merge into local commits", () => {
+  const installFails = { "make install": { exitCode: 2, output: "make: *** [install] Error 1\n" } };
+
+  async function failedSummary(action: Action, over: Partial<ExecState>, before?: (exec: ReturnType<typeof fakeExec>) => void) {
+    const { call, exec, tools } = await setup(action, over);
+    before?.(exec);
+    await call(OP_EXECUTE);
+    await finish(call, action, "failed", "A step failed.");
+    return tools.finished()!.summary;
+  }
+
+  it("a pull with a merge commit whose install fails says that the merge and the push happened", async () => {
+    const summary = await failedSummary("pull", { ahead: 1, behind: 2, fail: installFails });
+    expect(summary).toContain(
+      "The merge of origin/main into the local commits and the push of main happened, and make install failed. Nothing was reset. A new pull runs the install again.",
+    );
+  });
+
+  it("a pull with a no-op merge whose install fails says that the push happened, not a merge", async () => {
+    const summary = await failedSummary("pull", { ahead: 1, behind: 0, fail: installFails });
+    expect(summary).toContain("The push of main happened, and make install failed. Nothing was reset. A new pull runs the install again.");
+    expect(summary).not.toContain("The merge of origin/main into the local commits and the push");
+  });
+
+  for (const action of ACTIONS) {
+    it(`${action}: a merge that makes its commit and then times out says that the merge happened, and that a new ${action} pushes main`, async () => {
+      const summary = await failedSummary(action, { ahead: 1, behind: 2 }, (exec) => mergesThenStops(exec));
+      expect(summary).toContain(
+        `The merge of origin/main into the local commits happened before \`${MERGE_STEP}\` stopped. Nothing was reset. A new ${action} pushes main and runs make install.`,
+      );
+    });
+
+    it(`${action}: a merge that times out with HEAD that git cannot read after it says that the merge can have happened`, async () => {
+      const summary = await failedSummary(action, { ahead: 1, behind: 2 }, (exec) => mergesThenStops(exec, true));
+      expect(summary).toContain(
+        `git cannot read HEAD after \`${MERGE_STEP}\` stopped, so the merge of origin/main into the local commits can have happened. Nothing was reset. A new ${action} pushes main and runs make install.`,
+      );
+    });
+
+    it(`${action}: a push that fails after a no-op merge says that the merge was a no-op`, async () => {
+      const summary = await failedSummary(action, { ahead: 1, behind: 0, fail: { [PUSH_STEP]: { exitCode: 1, output: "rejected\n" } } });
+      expect(summary).toContain(
+        "origin/main had no commits that main did not have, so the merge was a no-op. `git push origin main` failed, so origin/main does not have the local commits.",
+      );
+    });
+  }
+
+  it("a release with a merge commit whose install fails says that the merge and the push happened", async () => {
+    const summary = await failedSummary("release", { ahead: 1, behind: 2, fail: installFails });
+    expect(summary).toContain("The merge of origin/main into the local commits and the push of main happened, and make install failed. Nothing was reset or rolled back.");
+  });
+
+  it("a release with a merge commit whose follow-up fails says that the merge, the push and the install happened", async () => {
+    const summary = await failedSummary("release", { ahead: 1, behind: 2, fail: { "make up": { exitCode: 2, output: "up failed\n" } } });
+    expect(summary).toContain(
+      "The merge of origin/main into the local commits, the push of main and make install happened, and the follow-up up failed. Nothing was reset or rolled back.",
+    );
+  });
+
+  it("a release with local commits and a no-op merge whose install fails says that the push happened, not a merge", async () => {
+    const summary = await failedSummary("release", { ahead: 1, behind: 0, fail: installFails });
+    expect(summary).toContain("The push of main happened, and make install failed. Nothing was reset or rolled back.");
+    expect(summary).not.toContain("The merge of origin/main into the local commits");
+  });
+
+  it("a release with local commits and a no-op merge whose follow-up fails says that the push and the install happened", async () => {
+    const summary = await failedSummary("release", { ahead: 1, behind: 0, fail: { "make up": { exitCode: 2, output: "up failed\n" } } });
+    expect(summary).toContain("The push of main and make install happened, and the follow-up up failed. Nothing was reset or rolled back.");
+  });
+});
+
+// A merge that makes its merge commit, then exits 124 as a timeout, with no merge in progress. headUnknown: git then
+// cannot read HEAD.
+function mergesThenStops(exec: ReturnType<typeof fakeExec>, headUnknown = false) {
+  const fake = exec.exec.getMockImplementation()!;
+  exec.exec.mockImplementation(async (file, args, options) => {
+    const out = await fake(file, args, options);
+    if ([file, ...args].join(" ") !== MERGE_STEP) return out;
+    if (headUnknown) exec.state.fail["git rev-parse HEAD"] = { exitCode: 128, output: "fatal: bad object HEAD\n" };
+    return { exitCode: 124, output: `${MERGE_STEP} timed out after 60 s\n` };
+  });
+}
+
 // A merge that stops with the result and a merge in progress.
 function stopsInMerge(exec: { exec: ReturnType<typeof vi.fn<Exec>>; state: ExecState }, result: { exitCode: number; output: string }) {
   exec.state.fail[MERGE_STEP] = result;
