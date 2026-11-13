@@ -285,6 +285,21 @@ for (const action of ACTIONS) {
       expect(exec.state.ahead).toBe(0);
       expect(exec.lines().filter((l) => l === PUSH_STEP)).toHaveLength(2);
     });
+
+    it("the next run after a rejected push, with origin/main moved: merges origin/main again, and pushes again", async () => {
+      const { call, exec, make } = await setup(action, { ahead: 1, behind: 2, fail: { [PUSH_STEP]: { exitCode: 1, output: "rejected\n" } } });
+      await call(OP_EXECUTE);
+      expect(exec.state.head).toBe(MERGED);
+      delete (exec.state.fail as Record<string, unknown>)[PUSH_STEP];
+      // The push was rejected because origin/main moved: the next fetch brings a new commit.
+      exec.state.fetched = { behind: 1 };
+      const again = await callTool(make(), OP_EXECUTE);
+      expect(again.json).toMatchObject({ exitCode: 0, failedStep: null, headMoved: true, localCommits: 2 });
+      expect(exec.state.head).not.toBe(MERGED);
+      expect(exec.state.ahead).toBe(0);
+      expect(exec.lines().filter((l) => l === MERGE_STEP)).toHaveLength(2);
+      expect(exec.lines().filter((l) => l === PUSH_STEP)).toHaveLength(2);
+    });
   });
 }
 

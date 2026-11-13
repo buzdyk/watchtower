@@ -66,6 +66,8 @@ export function fakeExec(over: Partial<ExecState> = {}) {
   const calls: { line: string; cwd: string; env: NodeJS.ProcessEnv }[] = [];
   // The range of the fast-forward, after a merge that moved head.
   let fastForward: string | null = null;
+  // The count of the merge commits of git merge --no-edit origin/main.
+  let merges = 0;
   const out = (output: string): ExecResult => ({ exitCode: 0, output });
   const exec = vi.fn<Exec>(async (file, args, { cwd, env }) => {
     const line = [file, ...args].join(" ");
@@ -94,8 +96,10 @@ export function fakeExec(over: Partial<ExecState> = {}) {
         return { exitCode: 1, output: `${state.conflicts.map((f) => `CONFLICT (content): Merge conflict in ${f}\n`).join("")}Automatic merge failed; fix conflicts and then commit the result.\n` };
       }
       if (state.behind === 0) return out("Already up to date.\n");
-      fastForward = `${state.head}..${"d".repeat(40)}`;
-      state.head = "d".repeat(40);
+      // The first merge commit is d…d. Each later merge commit has its count at the end, so that it is a new sha.
+      const commit = merges++ === 0 ? "d".repeat(40) : String(merges).padStart(40, "d");
+      fastForward = `${state.head}..${commit}`;
+      state.head = commit;
       state.ahead += 1;
       state.behind = 0;
       return out("Merge made by the 'ort' strategy.\n");
