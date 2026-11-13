@@ -1,7 +1,7 @@
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { watchAdditions, watchChanges } from "../test/a11y.ts";
-import { extraction, extractionHint, run, runnerState, watch } from "../test/fixtures.ts";
+import { extraction, extractionHint, run, watch } from "../test/fixtures.ts";
 import { percentText } from "./Extractions.tsx";
 import { formatRelative } from "../time.ts";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
@@ -282,81 +282,6 @@ describe("extractions page", () => {
     expect(v.getByRole("main")).not.toHaveFocus();
     fireEvent.click(within(card).getByRole("button", { name: "Drop" }));
     await waitFor(() => expect(within(card).getByRole("heading", { name: "Retry the Linear sync" })).toHaveFocus());
-  });
-
-  describe("the teams of the file form", () => {
-    const options = async (v: View, user: ReturnType<typeof setupUser>, name: string) => {
-      const card = await within(page(v)).findByRole("article", { name });
-      await user.click(within(card).getByRole("button", { name: "File" }));
-      return within(card).getAllByRole("option").map((o) => o.textContent);
-    };
-
-    it("lists only the teams of GET /runners that an extraction takes", async ({ signal }) => {
-      const user = setupUser(signal);
-      const client = fakeClient({
-        allExtractions: async () => [extraction()],
-        watches: async () => [watch()],
-        runners: async () => [runnerState("AB"), runnerState("WT")],
-      });
-      const v = view(client, "/inbox/extractions");
-      // The list of the runners has AB: the form leaves it out after that load ends.
-      await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
-      await act(async () => {
-        await client.runners.list.mock.results[0]!.value;
-      });
-      expect(await options(v, user, "Retry the Linear sync")).toEqual(["WT"]);
-    });
-
-    it("lists NS when GET /runners has it", async ({ signal }) => {
-      const user = setupUser(signal);
-      const client = fakeClient({
-        allExtractions: async () => [extraction()],
-        watches: async () => [watch()],
-        runners: async () => [runnerState("AB"), runnerState("NS"), runnerState("WT")],
-      });
-      const v = view(client, "/inbox/extractions");
-      await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
-      await act(async () => {
-        await client.runners.list.mock.results[0]!.value;
-      });
-      expect(await options(v, user, "Retry the Linear sync")).toEqual(["NS", "WT"]);
-    });
-
-    it("keeps the picked team in the list until the user picks another, when its runner has no report", async ({ signal }) => {
-      const user = setupUser(signal);
-      const client = fakeClient({
-        allExtractions: async () => [extraction({ team: "NS" })],
-        watches: async () => [watch()],
-        runners: async () => [runnerState("AB"), runnerState("WT")],
-      });
-      const v = view(client, "/inbox/extractions");
-      await waitFor(() => expect(client.runners.list).toHaveBeenCalled());
-      await act(async () => {
-        await client.runners.list.mock.results[0]!.value;
-      });
-      expect(await options(v, user, "Retry the Linear sync")).toEqual(["WT", "NS"]);
-      const select = within(page(v)).getByLabelText("Team");
-      expect(select).toHaveValue("NS");
-      await user.selectOptions(select, "WT");
-      expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["WT"]);
-      expect(within(page(v)).queryByText(/^Could not load the teams/)).not.toBeInTheDocument();
-    });
-
-    it("says why the list has only WT and the picked team when the runners do not load", async ({ signal }) => {
-      const user = setupUser(signal);
-      const client = fakeClient({
-        allExtractions: async () => [extraction({ team: "NS" })],
-        watches: async () => [watch()],
-        runners: async () => {
-          throw new Error("down");
-        },
-      });
-      const v = view(client, "/inbox/extractions");
-      expect(await options(v, user, "Retry the Linear sync")).toEqual(["WT", "NS"]);
-      expect(await within(page(v)).findByText(/^Could not load the teams/)).toHaveTextContent(
-        "Could not load the teams: the list has only WT and the picked team.",
-      );
-    });
   });
 
   describe("the focus after a load takes out the dropped card", () => {
@@ -676,8 +601,6 @@ describe("extractions page", () => {
       await user.clear(within(c).getByLabelText("Title"));
       await user.type(within(c).getByLabelText("Title"), title);
       await user.type(within(c).getByLabelText("Body"), " more");
-      // The teams come from GET /runners, so NS shows when that load ends.
-      await within(c).findByRole("option", { name: "NS" });
       await user.selectOptions(within(c).getByLabelText("Team"), "NS");
     };
     const roundTrip = async (v: View, user: User) => {
@@ -689,8 +612,6 @@ describe("extractions page", () => {
       const client = fakeClient({
         listExtractions: async ({ status } = {}) => ({ items: rows().filter((e) => !status || status.includes(e.status)), next: null }),
         watches: async () => [watch()],
-        // NS is a team of the api, so the form lists it.
-        runners: async () => [runnerState("NS"), runnerState("WT")],
         ...more,
       });
       return { client, v: view(client, "/inbox/extractions") };
@@ -715,7 +636,6 @@ describe("extractions page", () => {
             ? { items: [extraction({ id: "e1", title: "e1" })], next: "c1" }
             : { items: [extraction({ id: "e2", title: "e2" })], next: null },
         watches: async () => [watch()],
-        runners: async () => [runnerState("NS"), runnerState("WT")],
       });
       const v = view(client, "/inbox/extractions");
       await edit(user, await card(v, "e1"), "Dev", "My draft");
