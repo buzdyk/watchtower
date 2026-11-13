@@ -2041,7 +2041,7 @@ describe("the runner action of a project", () => {
     expect(s.fake.runs.addMessage).not.toHaveBeenCalledWith("ops1", { text: executeNote("runner", "NS") });
   });
 
-  it("op_execute refuses while runs of the team are running, and runs after the answer go-on", async () => {
+  it("op_execute refuses while runs of the team are running, and runs after the answer go-on, and serve gives restart", async () => {
     let refused: { error: boolean; text: string } | undefined;
     const s = await project([
       async function* ({ call }) {
@@ -2066,10 +2066,12 @@ describe("the runner action of a project", () => {
     s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(GO_ON)]));
     s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
     s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "runner", status: "waiting", sdkSessionId: "sdk-ops" }));
-    await tickAndWait(s.supervisor);
+    // The resumed run ends, and the supervisor stops to start again, as after a claimed run.
+    expect(await s.supervisor.serve(new AbortController().signal)).toBe("restart");
     expect(s.exec.lines()).toEqual(steps);
     expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: executeNote("runner", "NS") });
     expect(statusUpdates(s).at(-1)).toEqual(["ops1", expect.objectContaining({ status: "done" })]);
+    expect(s.log).toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
   });
 
   it("runs watchtower install at the contract of the api, then watchtower runner, in the checkout", async () => {
