@@ -1224,12 +1224,13 @@ describe("the file lists of git in a checkout, longer than EXEC_OUTPUT_MAX", () 
 });
 
 describe("parseMainLine and githubRepo", () => {
-  it("walks each other parent of a merge that is not a PR merge, also of an octopus merge, and lists each commit once", () => {
-    const [a, b, c, d] = ["a", "b", "c", "d"].map((x) => x.repeat(40)) as [string, string, string, string];
+  it("walks each other parent of a merge that is not a PR merge, also the third parent of an octopus merge", () => {
+    const [a, b, c, d, e, f] = ["a", "b", "c", "d", "e", "f"].map((x) => x.repeat(40)) as [string, string, string, string, string, string];
     const prev = "0".repeat(40);
     const entry = (sha: string, parents: string[], subject: string) => `${sha}\x1f${parents.join(" ")}\x1f${subject}\x1f\x1e\n`;
-    const log = entry(a, [prev], "A") + entry(b, [prev], "B") + entry(c, [a, b], "Merge x") + entry(d, [c, b, a], "Merge y");
-    expect(parseMainLine(log, "o/r")).toEqual({ prs: [], commits: [commitOf(a, "A"), commitOf(b, "B")] });
+    // Only the octopus merge f reaches e.
+    const log = entry(a, [prev], "A") + entry(b, [prev], "B") + entry(e, [prev], "E") + entry(c, [a, b], "Merge x") + entry(f, [c, b, e], "Merge y");
+    expect(parseMainLine(log, "o/r")).toEqual({ prs: [], commits: [commitOf(a, "A"), commitOf(b, "B"), commitOf(e, "E")] });
     expect(parseMainLine("", "o/r")).toEqual({ prs: [], commits: [] });
   });
 
