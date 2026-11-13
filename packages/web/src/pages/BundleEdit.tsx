@@ -55,6 +55,9 @@ function Editor({ name, start }: { name: string; start: Start }) {
   const [note, setNote] = useState(start.note);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
+  // The key of the file that Add file made, so that its path gets the focus.
+  const added = useRef<number | null>(null);
   // The number of the version that is current after a save got 409 for its base.
   const [conflict, setConflict] = useState<number | null>(null);
 
@@ -70,14 +73,21 @@ function Editor({ name, start }: { name: string; start: Start }) {
 
   const open = files.find((f) => f.key === selected) ?? null;
   const change = (key: number, edit: Partial<BundleFile>) => setFiles((list) => list.map((f) => (f.key === key ? { ...f, ...edit } : f)));
+  const select = (key: number | null) => {
+    added.current = null;
+    setSelected(key);
+  };
   const add = () => {
     const key = nextKey.current++;
     setFiles((list) => [...list, { key, path: "", content: "", executable: false }]);
-    setSelected(key);
+    select(key);
+    added.current = key;
   };
+  // The fields of the file go away, so the focus goes to Add file and not to the body.
   const remove = (key: number) => {
     setFiles((list) => list.filter((f) => f.key !== key));
-    setSelected(null);
+    select(null);
+    addRef.current?.focus();
   };
 
   const save = async (event: FormEvent) => {
@@ -110,7 +120,7 @@ function Editor({ name, start }: { name: string; start: Start }) {
         <ul className="stack" aria-label="Files">
           {files.map((f, i) => (
             <li key={f.key} className="row bundle-file-row">
-              <button type="button" className="link-button mono" aria-pressed={f.key === selected} onClick={() => setSelected(f.key)}>
+              <button type="button" className="link-button mono" aria-pressed={f.key === selected} onClick={() => select(f.key)}>
                 {f.path || "(no path)"}
               </button>
               {f.executable && <span className="badge">executable</span>}
@@ -119,7 +129,7 @@ function Editor({ name, start }: { name: string; start: Start }) {
           ))}
         </ul>
         <div className="actions">
-          <button type="button" className="secondary" onClick={add} disabled={sending}>
+          <button ref={addRef} type="button" className="secondary" onClick={add} disabled={sending}>
             Add file
           </button>
         </div>
@@ -129,6 +139,7 @@ function Editor({ name, start }: { name: string; start: Start }) {
             file={open}
             error={errors[files.indexOf(open)] ?? null}
             disabled={sending}
+            focusPath={open.key === added.current}
             onChange={(edit) => change(open.key, edit)}
             onRemove={() => remove(open.key)}
           />
@@ -198,27 +209,35 @@ async function currentNumber(client: ReturnType<typeof useClient>, name: string)
   }
 }
 
-// disabled: on while Save is in flight, so that no edit comes after the files that the save sends.
+// disabled: on while Save is in flight, so that no edit comes after the files that the save sends. focusPath: the
+// path gets the focus when the fields show.
 function FileFields({
   file,
   error,
   disabled,
+  focusPath,
   onChange,
   onRemove,
 }: {
   file: BundleFile;
   error: string | null;
   disabled: boolean;
+  focusPath: boolean;
   onChange: (edit: Partial<BundleFile>) => void;
   onRemove: () => void;
 }) {
   const id = useId();
+  const pathRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (focusPath) pathRef.current?.focus();
+  }, [focusPath]);
   return (
     <fieldset className="watch-fields bundle-file-fields" disabled={disabled}>
       <legend className="visually-hidden">File {file.path}</legend>
       <div className="field">
         <label htmlFor={`${id}-path`}>Path</label>
         <input
+          ref={pathRef}
           id={`${id}-path`}
           className="mono"
           value={file.path}

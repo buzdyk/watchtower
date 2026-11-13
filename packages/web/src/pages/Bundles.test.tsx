@@ -227,6 +227,18 @@ describe("the editor", () => {
     });
   });
 
+  it("Add file puts the focus on the path of the new file, and Remove file puts it on Add file", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(wt(), "/bundles/wt/edit");
+    await editor(v);
+    await user.click(main(v).getByRole("button", { name: "Add file" }));
+    expect(main(v).getByRole("textbox", { name: "Path" })).toHaveFocus();
+    await user.click(fileButton(v, "scripts/prose-lint"));
+    await user.click(main(v).getByRole("button", { name: "Remove file" }));
+    expect(main(v).queryByRole("textbox", { name: "Path" })).not.toBeInTheDocument();
+    expect(main(v).getByRole("button", { name: "Add file" })).toHaveFocus();
+  });
+
   it("Save is disabled with no change from the base, also after an edit that goes back, or a change of the note only", async ({ signal }) => {
     const user = setupUser(signal);
     const v = view(wt(), "/bundles/wt/edit");
