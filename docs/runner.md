@@ -72,6 +72,18 @@ The change to running also carries the first wakeup of the batch (WT-468). After
 
 The runner gets its env from the shell, and `serve` needs `LINEAR_TOKEN`. The compose project name and the API port come from `.env`, also when the shell sets them, so a worktree stack does not take over the primary one. The token of the shell wins over the token of `.env`, as it does for compose.
 
+## The instruction bundle
+
+Each turn loads the skills, the bindings and the scripts of its run from the store, not from the checkout ([ADR 0034](adrs/0034-the-store-holds-the-instructions-of-the-runs.md)). `WATCHTOWER_TEAM` gives the team of the runner: `WT` (the default) or `NS`. Another value stops the start of `serve`. The start log names the team.
+
+Before the agent starts, the turn reads the current version of the bundle of the team (`GET /teams/:team/bundle`), writes it to a new directory, and records the version on the run. The directory is the plugin `wt` of the session, so `/<name>` of a skill of the bundle is `/wt:<name>`. The turn writes only the files of `docs/skills/`, `docs/agents/` and `scripts/`. It skips each other file, for example `hooks/hooks.json` or `.mcp.json`, and logs it: Claude Code loads such a file as a part of the plugin. The runner writes its own `.claude-plugin/plugin.json`.
+
+The directories are in the bundle root: `<tmpdir>/watchtower-bundles/<hash of the checkout of the runner cli>`. Each turn has its own directory, and the end of the turn removes it. The runners of one checkout share the root. When a runner first holds the lease, it removes each directory that is left in the root, for example after a crash. A runner that waits for the lease removes nothing. Each turn waits for that removal before it writes.
+
+When the runner cannot read or write the bundle, the agent does not start. The run fails with the error, and a turn that keeps the run waiting leaves it waiting. A handoff run or an answer run also fails when the version does not have a skill of the run. The runner does not use the files of the checkout instead.
+
+The session lists only `wt:` skills. A handoff run lists the skills of its shape, an answer run `answer-pr` and `grill-pr`, and each other run each skill of the version. The skill gate denies each other Skill call, also a skill of the target repo with the same name, in the main agent and in each subagent.
+
 ## The update of the primary checkout
 
 The runner fast-forwards its primary checkout to `origin/main` once each minute, and before a run that starts there ([ADR 0013](adrs/0013-merge-runs-and-the-update-of-the-primary-checkout.md)). It skips the update when the checkout:
