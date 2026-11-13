@@ -78,7 +78,7 @@ describe("op_check", () => {
     const { call, fake } = await opsSetup("up", { behind: 3 });
     fake.runs.list.mockResolvedValue([...running, run({ id: "ops1", kind: "ops", status: "running" })]);
     const { json } = await call(OP_CHECK);
-    expect(fake.runs.list).toHaveBeenCalledWith({ status: "running", team: "WT" });
+    expect(fake.runs.list).toHaveBeenCalledWith({ status: "running" });
     expect(json).toEqual({
       action: "up",
       command: "make up",
@@ -178,6 +178,26 @@ describe("the team of the supervisor", () => {
     expect(fake.runner.get.mock.calls[0]).toEqual([{ team: "NS" }]);
     expect(fake.runner.get.mock.calls.slice(1).every(([o]) => (o as { team?: string }).team === "NS")).toBe(true);
     expect(fake.runner.get.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  // up and release restart the api that the runner of each team uses.
+  for (const action of ["up", "release"] as const) {
+    it(`op_check and the go-on check of op_execute of ${action} list the running runs of each team`, async () => {
+      const { call, fake, exec } = await opsSetup(action);
+      fake.runs.list.mockResolvedValue([run({ id: "ns1", kind: "implementation", issue: "NS-3", status: "running" })]);
+      expect((await call(OP_CHECK)).json.runningRuns).toEqual([{ id: "ns1", kind: "implementation", issue: "NS-3", watchId: "w1" }]);
+      const res = await call(OP_EXECUTE);
+      expect(res.error).toBe(true);
+      expect(res.text).toContain("these runs are running: ns1 (implementation, NS-3)");
+      expect(exec.lines().filter((l) => !isRead(l))).toEqual(fetches(action).concat(fetches(action)));
+      expect(fake.runs.list.mock.calls).toEqual([[{ status: "running" }], [{ status: "running" }]]);
+    });
+  }
+
+  it("op_check of pull lists only the running runs of the team", async () => {
+    const { call, fake } = await opsSetup("pull");
+    await call(OP_CHECK);
+    expect(fake.runs.list.mock.calls).toEqual([[{ status: "running", team: "WT" }]]);
   });
 
   it("is WT by default", async () => {

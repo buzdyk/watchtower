@@ -138,9 +138,12 @@ export function createOpsTools({
   const logUnreadable = logOnce(log);
 
   // The running runs other than this one. A run that the contract cannot read stays in the list with the raw
-  // fields that it has, so that op_execute still refuses while it runs: a newer runner can run it.
+  // fields that it has, so that op_execute still refuses while it runs: a newer runner can run it. up and release
+  // restart the api that the runner of each team uses, so they list the runs of each team. pull and runner list
+  // only the runs of the team of the supervisor.
+  const everyTeam = action === "up" || action === "release";
   const runningRuns = async (): Promise<RunningRun[]> => {
-    const { runs, unreadable } = await client.runs.listReadable({ status: "running", team });
+    const { runs, unreadable } = await client.runs.listReadable({ status: "running", ...(everyTeam ? {} : { team }) });
     const readable = runs
       .filter((x) => x.id !== r.id && x.status === "running")
       .map((x) => ({ id: x.id, kind: x.kind, issue: x.issue, watchId: x.watchId }));
