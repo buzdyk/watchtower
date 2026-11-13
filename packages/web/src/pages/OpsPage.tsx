@@ -73,8 +73,10 @@ export function OpsPage() {
   const teams = useTeams();
   const team = teamOf(params, teams);
   // A team in the URL can be in the list that is not loaded yet. The page waits for the list, so that it does not
-  // load the ops of WT first. A failed load opens WT.
-  const waiting = (params.get("team") ?? MAIN_TEAM) !== MAIN_TEAM && !live.data && !live.error;
+  // load the ops of WT first. After a failed first load, the page does not know the team, so it shows no ops: the
+  // buttons of WT must not show for a team in the URL. Only a list that loaded and does not have the team opens WT.
+  const named = params.get("team") ?? MAIN_TEAM;
+  const unknown = named !== MAIN_TEAM && !live.data;
   const pick = (next: string) =>
     setParams(
       (was) => {
@@ -103,7 +105,11 @@ export function OpsPage() {
           </select>
         </div>
       )}
-      {waiting ? (
+      {unknown && live.error ? (
+        <p className="state state-error" role="alert">
+          Could not load the teams. The ops of {named} do not show.
+        </p>
+      ) : unknown ? (
         <p className="state" role="status">
           Loading…
         </p>

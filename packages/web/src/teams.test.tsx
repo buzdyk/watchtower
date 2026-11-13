@@ -1,8 +1,12 @@
-import { act, waitFor, within } from "@testing-library/react";
+import { act, render, waitFor, within } from "@testing-library/react";
 import type { CheckoutReport, DiskReport, RunnerState } from "@watchtower/contract";
+import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App.tsx";
+import { ChangesProvider } from "./changes.tsx";
+import { ClientProvider } from "./client.tsx";
 import { run, sighting, stacks, stackRow, watch } from "./test/fixtures.ts";
-import { fakeClient, reload, setupUser, type View, view } from "./test/render.tsx";
+import { changes, fakeClient, reload, setupUser, type View, view } from "./test/render.tsx";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -261,6 +265,61 @@ describe("the team of the Ops page", () => {
     expect(await within(list).findByText("running")).toBeInTheDocument();
     expect(within(list).getByRole("button", { name: "Restart the runner" })).toBeDisabled();
     expect(client.ops.get).toHaveBeenCalledWith({ team: "NS" });
+  });
+
+  it("writes the picked team in the URL, and takes it out for WT", async ({ signal }) => {
+    const user = setupUser(signal);
+    let at = "";
+    const Probe = () => {
+      const location = useLocation();
+      at = location.pathname + location.search;
+      return null;
+    };
+    const v = within(
+      render(
+        <ClientProvider client={fakeClient(twoTeams({ ops: async () => ops }))}>
+          <ChangesProvider source={changes}>
+            <MemoryRouter initialEntries={["/ops"]}>
+              <App />
+              <Probe />
+            </MemoryRouter>
+          </ChangesProvider>
+        </ClientProvider>,
+      ).container,
+    );
+    await waitFor(() => expect(picker(v)).toHaveValue("WT"));
+    expect(at).toBe("/ops");
+    await user.selectOptions(picker(v)!, "NS");
+    expect(at).toBe("/ops?team=NS");
+    await user.selectOptions(picker(v)!, "WT");
+    expect(at).toBe("/ops");
+  });
+
+  it("shows no ops when the URL has NS and the runners do not load, and does not read or start the ops of WT", async () => {
+    const client = fakeClient(twoTeams({ runners: down, ops: async () => ops }));
+    const v = view(client, "/ops?team=NS&tab=commands");
+    expect(await v.findByText(/^Could not load the teams/)).toHaveTextContent("Could not load the teams. The ops of NS do not show.");
+    expect(v.getByText(/^Could not load the teams/)).toHaveAttribute("role", "alert");
+    await act(async () => {});
+    expect(v.queryByRole("list", { name: "Ops actions" })).toBeNull();
+    expect(v.queryByRole("button", { name: "Restart the runner" })).toBeNull();
+    expect(client.ops.get).not.toHaveBeenCalledWith({ team: "WT" });
+    expect(client.ops.start).not.toHaveBeenCalled();
+  });
+
+  it("opens WT when the URL has NS and the list loaded with no NS", async () => {
+    const client = fakeClient(twoTeams({ runners: async () => [runner("AB"), runner("WT")], ops: async () => ops }));
+    const v = view(client, "/ops?team=NS");
+    expect(await v.findByRole("tab", { name: "Releases" })).toBeInTheDocument();
+    expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" });
+    expect(client.ops.get).not.toHaveBeenCalledWith({ team: "NS" });
+  });
+
+  it("opens the Commands tab of NS for a Releases tab in the URL", async () => {
+    const v = view(fakeClient(twoTeams({ ops: async () => ops })), "/ops?team=NS&tab=releases");
+    expect(await v.findByRole("list", { name: "Ops actions" })).toBeInTheDocument();
+    expect(tabs(v)).toEqual(["Commands", "Stacks"]);
+    expect(v.getByRole("tab", { name: "Commands" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("tells to start the devcontainer of a team other than WT again when its supervisor is stale", async () => {
