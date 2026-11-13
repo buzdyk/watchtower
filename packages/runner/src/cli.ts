@@ -10,17 +10,18 @@ import { createGitHub } from "./github.ts";
 import { jevFromEnv } from "./jev.ts";
 import { publishCwdFromCheckout } from "./publish-check.ts";
 import { createLinear } from "./linear.ts";
-import { createOps, spawnExec } from "./ops.ts";
+import { createOps, spawnExec, SUPERVISOR_RESTART_EXIT } from "./ops.ts";
 import { runnerRepos } from "./repos.ts";
 import { createRunner, serveThenExit } from "./runner.ts";
 import { stackReportFromEnv } from "./stack-report.ts";
 import { stackSweepFromEnv } from "./stacks.ts";
-import { createSupervisor, patientClient, stopOnSignals } from "./supervisor.ts";
+import { createSupervisor, patientClient, stopOnSignals, WAIT_OPS_IDLE_MS, waitOpsIdle } from "./supervisor.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
   cli serve [--max-runs 5]
   cli supervise
+  cli wait-ops-idle
   cli run [WT-12] [--kind scoping|implementation|handoff|merge|answer|chat] [--prompt "text"]
   A run without an issue starts a chat.`;
 
@@ -40,6 +41,8 @@ const { positionals, values } = parseArgs({
     kind: { type: "string" },
     prompt: { type: "string" },
     "max-runs": { type: "string" },
+    // wait-ops-idle: the time between two reads, in ms. For the tests.
+    "poll-ms": { type: "string" },
   },
 });
 
@@ -50,6 +53,13 @@ switch (positionals[0]) {
   case "supervise":
     await supervise();
     break;
+  case "wait-ops-idle": {
+    const pollMs = values["poll-ms"] === undefined ? WAIT_OPS_IDLE_MS : Number(values["poll-ms"]);
+    if (!Number.isInteger(pollMs) || pollMs <= 0) fail("--poll-ms must be a whole number of 1 or more.");
+    await waitOpsIdle({ client, pollMs });
+    console.error("wait-ops-idle: no ops run is running.");
+    break;
+  }
   case "run": {
     const input = CreateWatch.safeParse({ issue: positionals[1] ?? null, prompt: values.prompt, kind: values.kind });
     if (!input.success) fail(usage);
@@ -152,6 +162,11 @@ async function supervise(): Promise<void> {
   stopOnSignals(process, () => void supervisor.stop().then(() => shutdown.abort()));
   console.error(`supervisor: pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
   await supervisor.serve(shutdown.signal);
+  // The loop of the Makefile starts the supervisor again on this exit code only.
+  if (supervisor.restarting()) {
+    console.error(`supervisor: exits with ${SUPERVISOR_RESTART_EXIT}, to start again on the new code`);
+    process.exit(SUPERVISOR_RESTART_EXIT);
+  }
 }
 
 function fail(message: string): never {

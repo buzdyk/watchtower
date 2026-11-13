@@ -59,9 +59,9 @@ describe("the ops tools", () => {
 
 describe("commandEnv", () => {
   // A supervisor in a worktree has WORKTREE_RUNNER=1. Its make up must start the worktree runner again.
-  it("keeps WORKTREE_RUNNER, and drops WATCHTOWER_RUN and the state of make", () => {
+  it("keeps WORKTREE_RUNNER, and drops WATCHTOWER_RUN, the marker of the supervisor loop and the state of make", () => {
     const make = ["MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "MAKE_TERMOUT", "MAKE_TERMERR", "WORKTREE", "DATA", "ENV_FILE", "PRIMARY_ENV_FILE"];
-    const env = commandEnv({ PATH: "/usr/bin", WORKTREE_RUNNER: "1", WATCHTOWER_RUN: "1", ...Object.fromEntries(make.map((key) => [key, "1"])) });
+    const env = commandEnv({ PATH: "/usr/bin", WORKTREE_RUNNER: "1", WATCHTOWER_RUN: "1", SUPERVISOR_LOOP: "1", ...Object.fromEntries(make.map((key) => [key, "1"])) });
     expect(env).toEqual({ PATH: "/usr/bin", WORKTREE_RUNNER: "1" });
   });
 
@@ -335,10 +335,10 @@ describe("the timeouts of the pull steps", () => {
     expect(finished.summary).not.toContain("runs the install again");
     expect(finished.summary).not.toContain("make install failed");
     expect(finished.summary).toContain("After the install succeeds, run runner.");
-    expect(finished.summary).toContain("Run `make supervisor`");
+    expect(finished.summary).toContain("The supervisor starts again on the new code after this run.");
   });
 
-  // The files are not known, so the follow-up is up and the summary says to run make supervisor (ADR 0017).
+  // The files are not known, so the follow-up is up and the summary says that the supervisor starts again (ADR 0017).
   it("pull: a merge that timed out keeps exit 124 when git cannot read HEAD after it, and the follow-up is up", async () => {
     const { call, exec, tools } = await opsSetup("pull", { files: ["pnpm-lock.yaml"] });
     movesAndTimesOut(exec.exec, "rev-parse");
@@ -353,7 +353,7 @@ describe("the timeouts of the pull steps", () => {
     expect(finished.followUp).toBe("up");
     expect(finished.summary).toContain(`git cannot read HEAD after \`${MERGE}\` stopped, so the fast-forward to origin/main can have happened.`);
     expect(finished.summary).toContain("After the install succeeds, run up.");
-    expect(finished.summary).toContain("Run `make supervisor`");
+    expect(finished.summary).toContain("The supervisor starts again on the new code after this run.");
   });
 
   it("pull: a merge that moved HEAD and timed out keeps exit 124 when git cannot read the diff after it, and the follow-up is up", async () => {
@@ -368,7 +368,7 @@ describe("the timeouts of the pull steps", () => {
     const finished = tools.finished()!;
     expect(finished.followUp).toBe("up");
     expect(finished.summary).toContain("After the install succeeds, run up. git cannot read the files of the fast-forward, so the follow-up is up.");
-    expect(finished.summary).toContain("Run `make supervisor`");
+    expect(finished.summary).toContain("The supervisor starts again on the new code after this run.");
   });
 
   // The files of a release come from a merge that exited 0 only (ADR 0023).
@@ -388,7 +388,7 @@ describe("the timeouts of the pull steps", () => {
     expect(summary).toContain(
       `The fast-forward to origin/main happened before \`${MERGE}\` stopped. Nothing was reset. A new release runs make install. When the stopped merge left changes to tracked files, the new release refuses until a person cleans them.`,
     );
-    expect(summary).toContain("The files since the previous release are not known. Run `make supervisor` to load the new supervisor.");
+    expect(summary).toContain("The files since the previous release are not known. The supervisor starts again on the new code after this run.");
     expect(summary).not.toContain("Nothing was reset, stashed or forced.");
   });
 
@@ -405,11 +405,11 @@ describe("the timeouts of the pull steps", () => {
     await call(OP_FINISH, { status: "failed", summary: "The merge timed out." });
     const { summary } = tools.finished()!;
     expect(summary).toContain(`git cannot read HEAD after \`${MERGE}\` stopped, so the fast-forward to origin/main can have happened.`);
-    expect(summary).toContain("Run `make supervisor`");
+    expect(summary).toContain("The supervisor starts again on the new code after this run.");
   });
 
   // A merge that exited 0 and a read of git after it that fails: the steps go on, and the exit code stays 0. The
-  // files are not known, so the follow-up is up and the summary says to run make supervisor (ADR 0017).
+  // files are not known, so the follow-up is up and the summary says that the supervisor starts again (ADR 0017).
   it("pull: a merge that exited 0 keeps exit 0 when git cannot read the diff after it, and the follow-up is up", async () => {
     const { call, exec, tools } = await opsSetup("pull", { files: ["docs/x.md"] });
     movesAndExits(exec.exec, 0, "diff");
@@ -424,7 +424,7 @@ describe("the timeouts of the pull steps", () => {
     expect(finished).toMatchObject({ status: "done", followUp: "up" });
     expect(finished.summary).toContain("Follow-up: up. git cannot read the files of the fast-forward, so the follow-up is up.");
     expect(finished.summary).not.toContain("The checkout was at origin/main already.");
-    expect(finished.summary).toContain("Run `make supervisor`");
+    expect(finished.summary).toContain("The supervisor starts again on the new code after this run.");
   });
 
   it("pull: a merge that exited 0 keeps exit 0 when git cannot read HEAD after it, and the follow-up is up", async () => {
@@ -440,7 +440,7 @@ describe("the timeouts of the pull steps", () => {
     await call(OP_FINISH, { status: "done", summary: "Pulled." });
     const finished = tools.finished()!;
     expect(finished).toMatchObject({ status: "done", followUp: "up" });
-    expect(finished.summary).toContain("Run `make supervisor`");
+    expect(finished.summary).toContain("The supervisor starts again on the new code after this run.");
   });
 
   // The merge exited 0, so the fast-forward happened, also when git cannot read HEAD after it.
@@ -457,7 +457,7 @@ describe("the timeouts of the pull steps", () => {
     expect(finished.summary).toContain("The fast-forward to origin/main happened, and make install failed.");
     expect(finished.summary).not.toContain("can have happened");
     expect(finished.summary).toContain("After the install succeeds, run up. git cannot read the files of the fast-forward, so the follow-up is up.");
-    expect(finished.summary).toContain("Run `make supervisor`");
+    expect(finished.summary).toContain("The supervisor starts again on the new code after this run.");
   });
 
   // The files of a release come from the previous SHA, so only fastForwarded is not known.
@@ -626,6 +626,15 @@ describe("the follow-up of a pull", () => {
     expect(pullFollowUp(["packages/contract/src/schemas.ts"])).toBe("runner");
   });
 
+  // The runner reads watchtower.yaml only at its start.
+  it("is runner when watchtower.yaml changed and no up rule matches, and up with a file of the up rule", () => {
+    expect(pullFollowUp(["watchtower.yaml"])).toBe("runner");
+    expect(pullFollowUp(["watchtower.yaml", "packages/api/src/app.ts", "docs/runner.md"])).toBe("runner");
+    expect(pullFollowUp(["watchtower.yaml", "compose.yaml"])).toBe("up");
+    expect(pullFollowUp(["watchtower.yaml", "pnpm-lock.yaml"])).toBe("up");
+    expect(pullFollowUp(["docs/watchtower.yaml"])).toBeNull();
+  });
+
   it("is none for changes that the api and the web app reload", () => {
     expect(pullFollowUp(["packages/api/src/app.ts", "packages/web/src/App.tsx", "docs/stack.md"])).toBeNull();
     expect(pullFollowUp([])).toBeNull();
@@ -638,15 +647,15 @@ describe("the follow-up of a pull", () => {
     expect(tools.finished()).toEqual({
       status: "done",
       followUp: "up",
-      summary: "Pulled 2 files.\n\nThe fast-forward changed 2 files.\n\nFollow-up: up. The pull changed the dependencies or the image of the stack. They take effect after up.\n\nThe pull changed the supervisor. Run `make supervisor` to load the new supervisor.",
+      summary: "Pulled 2 files.\n\nThe fast-forward changed 2 files.\n\nFollow-up: up. The pull changed the dependencies or the image of the stack. They take effect after up.\n\nThe pull changed the supervisor. The supervisor starts again on the new code after this run.",
     });
   });
 });
 
 describe("a pull that changes the supervisor", () => {
-  const fact = "The pull changed the supervisor. Run `make supervisor` to load the new supervisor.";
+  const fact = "The pull changed the supervisor. The supervisor starts again on the new code after this run.";
 
-  it("says in the summary to run make supervisor, for each file of the code of the runner package and for the contract", async () => {
+  it("says in the summary that the supervisor starts again, for each file of the code of the runner package, its dependencies and the contract", async () => {
     for (const f of [
       "packages/runner/src/supervisor.ts",
       "packages/runner/src/ops.ts",
@@ -656,14 +665,25 @@ describe("a pull that changes the supervisor", () => {
       "packages/runner/src/contract-check.ts",
       "packages/runner/src/disk.ts",
       "packages/contract/src/schemas.ts",
+      "packages/runner/package.json",
     ]) {
       const { call, tools } = await opsSetup("pull", { files: [f, "docs/stack.md"] });
       await call(OP_EXECUTE);
       await call(OP_FINISH, { status: "done", summary: "Pulled." });
       expect(tools.finished()!.summary, f).toContain(fact);
-      // make supervisor is not an ops action, so it is no follow-up.
+      expect(tools.finished()!.summary, f).not.toContain("make supervisor");
+      expect(tools.restartsSupervisor(), f).toBe(true);
+      // The restart of the supervisor is not an ops action, so it is no follow-up.
       expect(tools.finished()!.followUp, f).toBe("runner");
     }
+  });
+
+  it("says it for a change to the lockfile, with the follow-up up", async () => {
+    const { call, tools } = await opsSetup("pull", { files: ["pnpm-lock.yaml"] });
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "done", summary: "Pulled." });
+    expect(tools.finished()).toMatchObject({ followUp: "up", summary: expect.stringContaining(fact) });
+    expect(tools.restartsSupervisor()).toBe(true);
   });
 
   it("says it also when make install fails after the fast-forward", async () => {
@@ -674,10 +694,27 @@ describe("a pull that changes the supervisor", () => {
   });
 
   it("does not say it when the pull changed no file that the supervisor loads", async () => {
-    const { call, tools } = await opsSetup("pull", { files: ["packages/runner/test/runs.test.ts", "packages/runner/eval/extraction/run.ts", "packages/api/src/app.ts"] });
+    const { call, tools } = await opsSetup("pull", { files: ["packages/runner/test/runs.test.ts", "packages/runner/eval/extraction/run.ts", "packages/api/src/app.ts", "watchtower.yaml"] });
     await call(OP_EXECUTE);
     await call(OP_FINISH, { status: "done", summary: "Pulled." });
     expect(tools.finished()!.summary).not.toContain("make supervisor");
+    expect(tools.finished()!.summary).not.toContain("The supervisor starts again");
+    expect(tools.restartsSupervisor()).toBe(false);
+  });
+
+  it("does not say it, and restarts nothing, when op_execute did not run", async () => {
+    const { call, tools } = await opsSetup("pull", { branch: "feature", files: ["packages/runner/src/ops.ts"] });
+    await call(OP_FINISH, { status: "failed", summary: "The pull cannot run." });
+    expect(tools.finished()!.summary).not.toContain("The supervisor starts again");
+    expect(tools.restartsSupervisor()).toBe(false);
+  });
+
+  // The supervisor gives supervisorChanged to the turn after an answer, when op_execute of an earlier turn changed it.
+  it("says it in a later turn of the run with no op_execute, when an earlier turn changed the supervisor", async () => {
+    const { call, tools } = await opsSetup("pull", {}, { supervisorChanged: true });
+    await call(OP_FINISH, { status: "failed", summary: "The user stopped it." });
+    expect(tools.finished()!.summary).toContain("The steps of this run changed the supervisor. The supervisor starts again on the new code after this run.");
+    expect(tools.restartsSupervisor()).toBe(true);
   });
 });
 
@@ -728,7 +765,7 @@ describe("a release", () => {
     await call(OP_FINISH, { status: "done", summary: "Released." });
     expect(tools.finished()!.summary).toContain("This is the first release: there is no previous SHA, so the follow-up is up.");
     // The files since the previous release are not known, so the supervisor can have changed.
-    expect(tools.finished()!.summary).toContain("Run `make supervisor` to load the new supervisor.");
+    expect(tools.finished()!.summary).toContain("The supervisor starts again on the new code after this run.");
   });
 
   it("runs make up when the fast-forward is a no-op and the files since the previous release change pnpm-lock.yaml", async () => {
@@ -742,18 +779,18 @@ describe("a release", () => {
   });
 
   for (const file of ["packages/runner/src/ops.ts", "packages/contract/src/schemas.ts"]) {
-    it(`runs make runner and says to run make supervisor when the files since the previous release change ${file}, also after a no-op fast-forward`, async () => {
+    it(`runs make runner and says that the supervisor starts again when the files since the previous release change ${file}, also after a no-op fast-forward`, async () => {
       const { call, exec, tools, lease, clock } = await since([file], { behind: 0 });
       expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, fastForwarded: false, followUp: "runner" });
       expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...PULL, "make runner"]);
       lease.holder = { runner: "1b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a02", pid: 11, expiresAt: new Date(clock.at + 60_000).toISOString() };
       await call(OP_HEALTH);
       await call(OP_FINISH, { status: "done", summary: "Released." });
-      expect(tools.finished()!.summary).toContain("The files since the previous release change the supervisor. Run `make supervisor` to load the new supervisor.");
+      expect(tools.finished()!.summary).toContain("The files since the previous release change the supervisor. The supervisor starts again on the new code after this run.");
     });
   }
 
-  it("runs make up, and says to run make supervisor, when git cannot read the files since the previous release", async () => {
+  it("runs make up, and says that the supervisor starts again, when git cannot read the files since the previous release", async () => {
     const { call, exec, fake, tools } = await opsSetup("release");
     fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
     const res = await call(OP_EXECUTE);
@@ -764,7 +801,7 @@ describe("a release", () => {
     await call(OP_HEALTH);
     await call(OP_FINISH, { status: "done", summary: "Released." });
     expect(tools.finished()!.summary).toContain("git cannot read the files since cccccccccccc, so the follow-up is up.");
-    expect(tools.finished()!.summary).toContain("The files since the previous release are not known. Run `make supervisor` to load the new supervisor.");
+    expect(tools.finished()!.summary).toContain("The files since the previous release are not known. The supervisor starts again on the new code after this run.");
   });
 
   it("refuses when the api has no release of the run or cannot give it, and runs nothing", async () => {
@@ -1015,10 +1052,11 @@ describe("a release", () => {
     expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true });
   });
 
-  it("says in the summary to run make supervisor when the steps change packages/runner/src or packages/contract", async () => {
+  it("says in the summary that the supervisor starts again when the steps change packages/runner/src, packages/contract or the dependencies of the runner", async () => {
     for (const [files, says] of [
       [["packages/runner/src/supervisor.ts"], true],
       [["packages/contract/src/schemas.ts"], true],
+      [["packages/runner/package.json"], true],
       [["packages/runner/test/supervisor.test.ts", "packages/api/src/app.ts"], false],
     ] as const) {
       const { call, tools, lease, clock } = await since([...files]);
@@ -1027,8 +1065,22 @@ describe("a release", () => {
       lease.holder = { runner: "1b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a02", pid: 11, expiresAt: new Date(clock.at + 60_000).toISOString() };
       await call(OP_HEALTH);
       await call(OP_FINISH, { status: "done", summary: "Released." });
-      expect(tools.finished()!.summary.includes("Run `make supervisor` to load the new supervisor."), files.join(", ")).toBe(says);
+      expect(tools.finished()!.summary.includes("The supervisor starts again on the new code after this run."), files.join(", ")).toBe(says);
+      expect(tools.finished()!.summary, files.join(", ")).not.toContain("make supervisor");
+      expect(tools.restartsSupervisor(), files.join(", ")).toBe(says);
     }
+  });
+
+  it("runs make runner when the files since the previous release change watchtower.yaml and no file of the up rule", async () => {
+    const { call, exec } = await since(["watchtower.yaml", "docs/runner.md"]);
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, followUp: "runner" });
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...PULL, "make runner"]);
+  });
+
+  it("runs make up when the files since the previous release change watchtower.yaml and a file of the up rule", async () => {
+    const { call, exec } = await since(["watchtower.yaml", "compose.yaml"]);
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, followUp: "up" });
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...PULL, "make up"]);
   });
 
   it("after a restart, refuses op_execute in the new turn, and op_finish failed reports the sha of HEAD with failedStep op_execute", async () => {

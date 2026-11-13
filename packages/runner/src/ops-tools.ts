@@ -60,6 +60,9 @@ export type OpsToolContext = {
   healthWaitMs?: Record<OpsAction, number>;
   healthPollMs?: number;
   log?: (line: string) => void;
+  // True when the op_execute of an earlier turn of this run, in this process, changed the supervisor. The summary
+  // then says that the supervisor starts again, and restartsSupervisor is true.
+  supervisorChanged?: boolean;
 };
 
 export type OpsToolset = {
@@ -72,6 +75,9 @@ export type OpsToolset = {
   // release: the failed report and its summary lines when a turn ends with no op_finish. release is null when the
   // sha of HEAD cannot be read.
   failedRelease: () => Promise<{ release: PutRelease | null; lines: string[] }>;
+  // True when the steps of this run changed the code that the supervisor loads, or when their files are not known:
+  // the supervisor then exits with SUPERVISOR_RESTART_EXIT after the end of the run.
+  restartsSupervisor: () => boolean;
 };
 
 // A running run as op_check shows it. unreadable: the contract cannot read the run, and the other fields are the
@@ -111,6 +117,7 @@ export function createOpsTools({
   healthWaitMs = HEALTH_WAIT_MS,
   healthPollMs = HEALTH_POLL_MS,
   log = console.error,
+  supervisorChanged = false,
 }: OpsToolContext): OpsToolset {
   const action = r.opsAction;
   let asked = false;
@@ -437,6 +444,7 @@ export function createOpsTools({
     }
     if (!executed) {
       if (pulls && lastCheck?.blockers.length) out.push(`The ${action} did not run. ${lastCheck.blockers.join(" ")}`);
+      out.push(...maybe(supervisorLine()));
       return out;
     }
     if (executed.exitCode !== 0) {
@@ -490,10 +498,12 @@ export function createOpsTools({
     return out;
   }
 
-  // The line that says to run make supervisor, or null. pull: when the fast-forward of this run changed the code
-  // that the supervisor loads, or when its files are not known after the merge. release: when the files since the
-  // previous SHA change it, or when they are not known after the merge.
+  // The line that says that the supervisor starts again on the new code after this run, or null. pull: when the
+  // fast-forward of this run changed the code that the supervisor loads, or when its files are not known after the
+  // merge. release: when the files since the previous SHA change it, or when they are not known after the merge.
+  // Without op_execute in this turn: when an earlier turn of the run changed it.
   function supervisorLine(): string | null {
+    if (!executed && supervisorChanged) return EARLIER_SUPERVISOR_LINE;
     if (action === "pull") {
       if (!executed || executed.fastForwarded === false) return null;
       if (!executed.changedFiles) return PULL_SUPERVISOR_UNKNOWN;
@@ -533,22 +543,26 @@ export function createOpsTools({
       const end = await releaseEnd("failed");
       return { release: end.put, lines: end.errors.map(mask) };
     },
+    restartsSupervisor: () => supervisorLine() !== null,
   };
 }
 
-// make supervisor is not an ops action: the supervisor cannot restart itself in a run. So it is a fact, not a follow-up.
-const SUPERVISOR_LINE = "The pull changed the supervisor. Run `make supervisor` to load the new supervisor.";
-const RELEASE_SUPERVISOR_LINE = "The files since the previous release change the supervisor. Run `make supervisor` to load the new supervisor.";
+// The supervisor cannot start again in a run: it exits after the end of the run, and the loop of the Makefile starts
+// it again. So it is a fact, not a follow-up.
+export const SUPERVISOR_RESTART = "The supervisor starts again on the new code after this run.";
+const SUPERVISOR_LINE = `The pull changed the supervisor. ${SUPERVISOR_RESTART}`;
+const RELEASE_SUPERVISOR_LINE = `The files since the previous release change the supervisor. ${SUPERVISOR_RESTART}`;
+const EARLIER_SUPERVISOR_LINE = `The steps of this run changed the supervisor. ${SUPERVISOR_RESTART}`;
 // A release names no follow-up (ADR 0023). The next release takes its follow-up from the newest done release.
 const NEW_RELEASE_LINE = "After the fix, start a new release. It takes its follow-up and its PRs from the newest done release.";
 const NO_SHA_FAILED = "The run ends failed, not done: a done release needs the sha of HEAD.";
-const RELEASE_SUPERVISOR_UNKNOWN = "The files since the previous release are not known. Run `make supervisor` to load the new supervisor.";
-const PULL_SUPERVISOR_UNKNOWN = "The files of the pull are not known. Run `make supervisor` to load the new supervisor.";
+const RELEASE_SUPERVISOR_UNKNOWN = `The files since the previous release are not known. ${SUPERVISOR_RESTART}`;
+const PULL_SUPERVISOR_UNKNOWN = `The files of the pull are not known. ${SUPERVISOR_RESTART}`;
 const PULL_FILES_UNKNOWN = "git cannot read the files of the fast-forward, so the follow-up is up.";
 
 const FOLLOW_UP_WHY: Record<OpsFollowUp, string> = {
   up: "The pull changed the dependencies or the image of the stack. They take effect after up.",
-  runner: "The pull changed the runner. The change and the new dependencies of the runner take effect after runner.",
+  runner: "The pull changed the runner or watchtower.yaml. The change and the new dependencies of the runner take effect after runner.",
 };
 
 function block(title: string, text: string): string {

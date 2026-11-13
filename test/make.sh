@@ -59,6 +59,10 @@ cleanup() {
   for pid in $(pgrep -f "^sh test/stub-supervisor.sh $tmp( |$)"); do
     pkill -KILL -s "$(ps -o sid= -p "$pid" | tr -d ' ')" 2>/dev/null; kill -KILL "$pid" 2>/dev/null
   done
+  # The loops and the handovers of the supervisor lead their own sessions.
+  for pid in $(pgrep -f "supervisor-loop sh test/stub-supervisor.sh $tmp( |$)") $(pgrep -f "$tmp/supervisor-handover.pid"); do
+    pkill -KILL -s "$pid" 2>/dev/null
+  done
   kill -KILL "$(cat "$tmp/sibling" 2>/dev/null)" 2>/dev/null
   for pid in $(cat "$tmp/standins" 2>/dev/null); do pkill -KILL -s "$pid" 2>/dev/null; done
   kill "$api" 2>/dev/null
@@ -845,6 +849,91 @@ check "supervisor with the pid of a process whose session has no supervisor: no 
   '[[ $out != *"supervisor: stopping $q"* ]] && intact && [ "$(cat "$tmp/supervisor.pid")" != "$q" ] && [ "$(sups)" -eq 1 ]'
 pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
 pkill -KILL -s "$q"; rm -f "$tmp/supervisor.pid"
+
+# The loop of the supervisor (scripts/supervisor-loop): an exit with 75 starts the supervisor again in the same
+# session. A stop of the loop and another exit code end it.
+# Waits up to 3 s for the shell text $1 to be true.
+within3() { for _ in $(seq 30); do eval "$1" && return 0; sleep 0.1; done; return 1; }
+# True when the process $1 has the marker of the loop in its env.
+inloop() { tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null | grep -qx SUPERVISOR_LOOP=1; }
+# The "cli.ts supervise" processes of the stub supervisors of this test.
+stub_child() {
+  for p in $(pgrep -f "cli.ts supervise$"); do [ "$(readlink "/proc/$p/cwd" 2>/dev/null)" = "$checkout/packages/runner" ] && echo "$p"; done
+}
+loops() { pgrep -f "supervisor-loop sh test/stub-supervisor.sh $tmp( |$)" | wc -l; }
+starts() { wc -l < "$tmp/supervisor-starts"; }
+rm -f "$tmp/supervisor-starts" "$tmp/supervisor-restarted"; : > "$tmp/supervisor-starts"; : > "$tmp/supervisor.log"
+# The second start of the stub waits on the hold file: no "cli.ts supervise" process runs while the loop starts the
+# supervisor again.
+: > "$tmp/supervisor-hold"
+once="sh test/stub-supervisor.sh $tmp restart-once"
+m supervisor SUPERVISOR="$once" >/dev/null
+loop=$(cat "$tmp/supervisor.pid")
+within3 '[ "$(starts)" -eq 2 ]'
+check "the loop leads the session of the supervisor, and the pid file has its pid" \
+  '[ "$(ps -o sid= -p "$loop" | tr -d " ")" = "$loop" ] && [[ "$(tr "\0" " " <"/proc/$loop/cmdline")" == *"scripts/supervisor-loop $once"* ]] && [ "$(loops)" -eq 1 ]'
+check "the supervisor exits with 75, and the loop starts it again in the same session" \
+  '[ "$(starts)" -eq 2 ] && [ "$(cut -d" " -f2 "$tmp/supervisor-starts" | sort -u)" = "$loop" ] && grep -q "^supervisor-loop: the supervisor exited with 75" "$tmp/supervisor.log"'
+out=$(m status 2>/dev/null)
+check "status counts the loop as the supervisor while the loop starts the supervisor again" '[ -z "$(stub_child)" ] && [[ $out == *"supervisor: $loop (pid file)"* ]]'
+out=$(m COMPOSE=true up SUPERVISOR="$once")
+check "up starts no second loop while the loop starts the supervisor again" \
+  '[[ $out == *"supervisor: $loop runs, not restarted"* ]] && [ "$(loops)" -eq 1 ] && [ "$(starts)" -eq 2 ] && [[ $out != *handover* ]]'
+rm -f "$tmp/supervisor-hold"
+within3 '[ -n "$(stub_child)" ]'
+child=$(stub_child)
+check "the new supervisor runs in the session of the loop, with the marker of the loop, and appends to the log" \
+  '[ "$(ps -o sid= -p "$child" | tr -d " ")" = "$loop" ] && inloop "$child" && grep -q "^stub supervisor .* exits with 75$" "$tmp/supervisor.log" && within3 "grep -q \"^stub supervisor .* api \" \"$tmp/supervisor.log\""'
+out=$(m COMPOSE=true up SUPERVISOR="$once")
+check "up starts no second loop, and no handover for a supervisor in the loop" \
+  '[[ $out == *"supervisor: $loop runs, not restarted"* ]] && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ] && [ "$(starts)" -eq 2 ] && [[ $out != *handover* ]]'
+rm -f "$tmp/supervisor-stop"
+out=$(m supervisor)
+new=$(cat "$tmp/supervisor.pid")
+within3 '[ "$(starts)" -eq 3 ]'
+check "supervisor stops the loop and its supervisor cleanly, the loop starts no supervisor again, and one new loop starts" \
+  '[[ $out == *"supervisor: stopping $loop"* ]] && [ "$(session_count "$loop")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && grep -q "^supervisor-loop: ends. A stop signal came." "$tmp/supervisor.log" && [ "$new" != "$loop" ] && alive "$new" && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ] && [ "$(starts)" -eq 3 ]'
+m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp fail" >/dev/null
+failed=$(cat "$tmp/supervisor.pid")
+within3 '[ "$(session_count "$failed")" -eq 0 ]'
+check "the loop ends when the supervisor exits with another code, and no supervisor runs" \
+  '[ "$(session_count "$failed")" -eq 0 ] && [ "$(sups)" -eq 0 ] && [ "$(starts)" -eq 4 ] && grep -q "^supervisor-loop: ends. The last exit code of the supervisor: 3.$" "$tmp/supervisor.log"'
+rm -f "$tmp/supervisor.pid"
+
+# The handover (handover_supervisor): the supervisor of the release that brings the loop runs outside it. The stub
+# of the old supervisor starts as the Makefile without the loop started it: the pid file has its own pid.
+rm -f "$tmp/wait-started" "$tmp/ops-idle" "$tmp/supervisor-stop" "$tmp/supervisor-handover.pid"
+setsid sh -c 'echo $$ > "$1/supervisor.pid"; exec sh test/stub-supervisor.sh "$1"' old "$tmp" </dev/null >>"$tmp/supervisor.log" 2>&1 &
+disown
+within3 '[ -n "$(stub_child)" ] && [ -s "$tmp/supervisor.pid" ]'
+old=$(cat "$tmp/supervisor.pid")
+wait_stub="sh test/stub-wait.sh $tmp"
+out=$(m runner WAIT_OPS_IDLE="$wait_stub")
+h=$(cat "$tmp/supervisor-handover.pid" 2>/dev/null)
+within3 '[ -s "$tmp/wait-started" ]'
+check "runner starts a handover in a session of its own for a supervisor outside the loop, and returns while the wait runs" \
+  '[[ $out == *"supervisor: not in the loop: $(stub_child). The handover $h waits for the end of the ops run"* ]] && alive "$h" && [ "$(ps -o sid= -p "$h" | tr -d " ")" = "$h" ] && [ "$(wc -l < "$tmp/wait-started")" -eq 1 ] && alive "$old" && [ "$(sups)" -eq 1 ]'
+out=$(m runner WAIT_OPS_IDLE="$wait_stub")
+check "a second runner starts no second handover" \
+  '[[ $out == *"supervisor: the handover $h runs, no second one"* ]] && [ "$(cat "$tmp/supervisor-handover.pid")" = "$h" ] && [ "$(wc -l < "$tmp/wait-started")" -eq 1 ] && alive "$old"'
+out=$(m COMPOSE=true up WAIT_OPS_IDLE="$wait_stub")
+check "up starts no second handover and no second supervisor while the handover waits" \
+  '[[ $out == *"supervisor: the handover $h runs, no second one"* ]] && [[ $out == *"supervisor: $old runs, not restarted"* ]] && [ "$(wc -l < "$tmp/wait-started")" -eq 1 ] && [ "$(sups)" -eq 1 ]'
+: > "$tmp/ops-idle"
+for _ in $(seq 100); do alive "$h" || break; sleep 0.1; done
+new=$(cat "$tmp/supervisor.pid")
+within3 '[ -n "$(stub_child)" ]'
+child=$(stub_child)
+check "after the wait, the handover stops the old supervisor cleanly and starts the loop in its place" \
+  '! alive "$h" && [ ! -e "$tmp/supervisor-handover.pid" ] && [ "$(session_count "$old")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && [ "$new" != "$old" ] && [[ "$(tr "\0" " " <"/proc/$new/cmdline")" == *scripts/supervisor-loop* ]] && inloop "$child" && [ "$(sups)" -eq 1 ] && [ "$(loops)" -eq 1 ]'
+rm -f "$tmp/wait-started"
+out=$(m runner WAIT_OPS_IDLE="$wait_stub")
+check "runner starts no handover for a supervisor in the loop" \
+  '[[ $out != *handover* ]] && [ ! -e "$tmp/wait-started" ] && [ "$(cat "$tmp/supervisor.pid")" = "$new" ] && alive "$new"'
+m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
+for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
+out=$(m runner WAIT_OPS_IDLE="$wait_stub")
+check "runner starts no handover when no supervisor runs" '[[ $out != *handover* ]] && [ ! -e "$tmp/wait-started" ] && [ "$(sups)" -eq 0 ]'
 
 # Make exports each variable of its command line to its commands. The runner and the supervisor get none
 # of them, also not one that the Makefile does not read (FOO), and no MAKE_ name of the state of make.

@@ -42,10 +42,20 @@ DATA ?= .data
 PG := $(DATA)/pg
 PID := $(DATA)/runner.pid
 LOG := $(DATA)/runner.log
-# The supervisor runs the ops runs (ADR 0017). The test points SUPERVISOR at a stub.
-SUPERVISOR ?= pnpm --filter @watchtower/runner start supervise
+# The supervisor runs the ops runs (ADR 0017), in the loop of scripts/supervisor-loop. tsx runs it in the runner
+# package, so the loop gets its exit code: pnpm --filter can change an exit code to 1. The test points SUPERVISOR
+# at a stub.
+SUPERVISOR ?= env -C $(CURDIR)/packages/runner node_modules/.bin/tsx src/cli.ts supervise
 SUPERVISOR_PID := $(DATA)/supervisor.pid
 SUPERVISOR_LOG := $(DATA)/supervisor.log
+# The handover from a supervisor outside the loop to the loop: its pid file, and its wait for the end of the ops
+# run of the old supervisor. The test points WAIT_OPS_IDLE at a stub.
+SUPERVISOR_HANDOVER_PID := $(DATA)/supervisor-handover.pid
+WAIT_OPS_IDLE ?= env -C $(CURDIR)/packages/runner node_modules/.bin/tsx src/cli.ts wait-ops-idle
+# The loop is a file of the repo of this Makefile, also when make runs with -C in another dir.
+SUPERVISOR_LOOP_SCRIPT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/scripts/supervisor-loop
+# The $$0 of the shell of the handover: supervisor_handover finds the handover by it in /proc/<pid>/cmdline.
+HANDOVER_MARK := watchtower-supervisor-handover
 # Seconds that make supervisor waits after SIGTERM, then SIGKILL. Longer than the longest ops command.
 SUPERVISOR_STOP_TIMEOUT ?= 600
 # Seconds that the stop of the runner waits after SIGTERM, then SIGKILL.
@@ -126,8 +136,8 @@ export WATCHTOWER_UID WATCHTOWER_GID
 ## The old runner stops first, so that it does not claim a run from a new api that it cannot read.
 ## With WATCHTOWER_RUN, the runner does not stop or start. In a worktree, no runner starts unless
 ## WORKTREE_RUNNER=1. The supervisor starts under the same conditions as the runner, and make up never
-## stops it: the supervisor runs make up for the up action (ADR 0017). See docs/stack.md for the
-## network prune, --renew-anon-volumes and the mkdir.
+## stops it: the supervisor runs make up for the up action (ADR 0017). A supervisor outside the loop gets a
+## handover (handover_supervisor). See docs/stack.md for the network prune, --renew-anon-volumes and the mkdir.
 up:
 ifneq ($(WATCHTOWER_RUN),)
 	@echo "runner: not stopped, WATCHTOWER_RUN is set: a run of the runner made this call."
@@ -139,6 +149,7 @@ endif
 	$(COMPOSE) up -d --build --renew-anon-volumes $(SERVICES)
 ifeq ($(UP_RUNNER),1)
 	@$(start_runner)
+	@$(handover_supervisor)
 	@$(start_supervisor_once)
 else ifneq ($(WATCHTOWER_RUN),)
 	@echo "runner: not started, WATCHTOWER_RUN is set: a run of the runner made this call."
@@ -159,17 +170,18 @@ else
 endif
 	$(COMPOSE) down -v
 
-## Restart the runner only. In a worktree too, against the api of the worktree.
-## With WATCHTOWER_RUN, it fails and does not stop or start a runner.
+## Restart the runner only. In a worktree too, against the api of the worktree. A supervisor outside the loop gets
+## a handover (handover_supervisor). With WATCHTOWER_RUN, it fails and does not stop or start a runner.
 runner:
 	@$(refuse_run)
 	@$(stop_runner)
 	@$(start_runner)
+	@$(handover_supervisor)
 
-## Restart the supervisor only: the process that runs the ops runs (ADR 0017). Only this target
-## stops the supervisor. make up, make down and make runner leave it alive: the supervisor runs make
+## Restart the supervisor only: the process that runs the ops runs (ADR 0017), in its loop. Only this target
+## and the handover stop the supervisor. make up, make down and make runner leave it alive: the supervisor runs make
 ## up and make runner for the ops actions. With WATCHTOWER_RUN, it fails and does not stop or start
-## a supervisor. The stop interrupts the ops run in a turn, and the new supervisor resumes it.
+## a supervisor. The stop ends the loop, and interrupts the ops run in a turn. The new supervisor resumes it.
 supervisor:
 	@if [ -n "$(WATCHTOWER_RUN)" ]; then \
 		echo "supervisor: not started, WATCHTOWER_RUN is set: a run of the runner never starts a supervisor." >&2; \
@@ -310,6 +322,8 @@ endef
 # UNSET_ENV in its env, and only against the api of this checkout. A command of an ops action runs in that session.
 # A runner that make up or make runner starts there leads its own session, so a stop of the supervisor
 # leaves it alive. In a worktree, the supervisor gets WORKTREE_RUNNER=1: its make up then starts a runner.
+# The session leader is scripts/supervisor-loop, and the pid file has its pid. The loop starts the supervisor
+# again in the session when it exits with 75, after a run that changed its code.
 define start_supervisor
 if [ -n "$(NO_RUNNER_PORT)" ]; then \
 	echo "supervisor: not started, $(ENV_FILE) has no WATCHTOWER_API_PORT. A worktree supervisor needs the port of the worktree api." >&2; \
@@ -321,7 +335,7 @@ if [ -n "$(PRIMARY_RUNNER_PORT)" ]; then \
 fi; \
 mkdir -p $(DATA); rm -f $(SUPERVISOR_PID); \
 env $(UNSET_ENV) \
-	$(if $(WORKTREE),WORKTREE_RUNNER=1) setsid sh -c 'echo $$$$ > $(SUPERVISOR_PID); exec nohup $(SUPERVISOR)' </dev/null >>$(SUPERVISOR_LOG) 2>&1 & \
+	$(if $(WORKTREE),WORKTREE_RUNNER=1) setsid sh -c 'echo $$$$ > $(SUPERVISOR_PID); exec sh $(SUPERVISOR_LOOP_SCRIPT) $(SUPERVISOR)' </dev/null >>$(SUPERVISOR_LOG) 2>&1 & \
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(SUPERVISOR_PID) ] && break; sleep 0.1; done; \
 echo "supervisor: $$(cat $(SUPERVISOR_PID)), log in $(SUPERVISOR_LOG)"
 endef
@@ -451,11 +465,42 @@ if [ -n "$$p" ] && [ -n "$$s" ] && kill -0 "$$p" 2>/dev/null && \
 	echo "$$p"; fi
 endef
 
-# The pid of the supervisor pid file, when that process is alive and its session has a "cli.ts supervise"
-# process. Else nothing: after an exit, the system can give the pid to a new process.
+# The pid of the supervisor pid file, when that process is alive, and it is the loop or its session has a
+# "cli.ts supervise" process. The loop counts also while it starts the supervisor again. Else nothing: after an exit,
+# the system can give the pid to a new process.
 define supervisor_pid_file
 p=$$(cat $(SUPERVISOR_PID) 2>/dev/null); \
-if [ -n "$$p" ] && kill -0 "$$p" 2>/dev/null && pgrep -s "$$p" -f "cli.ts supervise" >/dev/null; then echo "$$p"; fi
+if [ -n "$$p" ] && kill -0 "$$p" 2>/dev/null && { pgrep -s "$$p" -f "cli.ts supervise" >/dev/null || \
+	case "$$(tr '\0' ' ' <"/proc/$$p/cmdline" 2>/dev/null)" in *"$(SUPERVISOR_LOOP_SCRIPT) "*) true ;; *) false ;; esac; }; then echo "$$p"; fi
+endef
+
+# A supervisor that a Makefile without the loop started (the release that brings the loop) does not exit with 75.
+# make up and make runner then start a handover, detached in a session of its own: it waits for the end of the ops run
+# (WAIT_OPS_IDLE), then runs make supervisor, which stops the old supervisor and starts the loop. The ops run of
+# the old supervisor runs this make up or make runner, so the target goes on at once. A supervisor is in the loop when
+# SUPERVISOR_LOOP=1 is in its /proc/<pid>/environ. No handover when a handover runs, when no supervisor runs, or
+# when each supervisor is in the loop. The make supervisor of the handover gets the command-line variables of this
+# make through MAKEFLAGS.
+define handover_supervisor
+h=$$(cat $(SUPERVISOR_HANDOVER_PID) 2>/dev/null); \
+if [ -n "$$h" ] && kill -0 "$$h" 2>/dev/null && \
+	case "$$(tr '\0' ' ' <"/proc/$$h/cmdline" 2>/dev/null)" in *" $(HANDOVER_MARK)"*) true ;; *) false ;; esac; then \
+	echo "supervisor: the handover $$h runs, no second one"; \
+else \
+	outside=""; for p in $$($(supervisor_pids)); do \
+		tr '\0' '\n' <"/proc/$$p/environ" 2>/dev/null | grep -qx 'SUPERVISOR_LOOP=1' || outside="$$outside $$p"; \
+	done; \
+	if [ -n "$$outside" ]; then \
+		mkdir -p $(DATA); rm -f $(SUPERVISOR_HANDOVER_PID); \
+		setsid sh -c 'echo $$$$ > $(SUPERVISOR_HANDOVER_PID); \
+			echo "supervisor handover $$$$: waits for the end of the ops run"; \
+			if $(WAIT_OPS_IDLE); then $(MAKE) --no-print-directory -C $(CURDIR) supervisor; \
+			else echo "supervisor handover $$$$: the wait failed. The supervisor stays outside the loop."; fi; \
+			rm -f $(SUPERVISOR_HANDOVER_PID)' $(HANDOVER_MARK) </dev/null >>$(SUPERVISOR_LOG) 2>&1 & \
+		for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(SUPERVISOR_HANDOVER_PID) ] && break; sleep 0.1; done; \
+		echo "supervisor: not in the loop:$$outside. The handover $$(cat $(SUPERVISOR_HANDOVER_PID) 2>/dev/null) waits for the end of the ops run, then starts the supervisor again in the loop. Log in $(SUPERVISOR_LOG)"; \
+	fi; \
+fi
 endef
 
 # Stop each runner of the checkout (the pid file and runner_pids) and its session. SIGTERM goes to a

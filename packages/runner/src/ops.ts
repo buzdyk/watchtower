@@ -97,7 +97,8 @@ export type OpsPort = ReturnType<typeof createOps>;
 // The env of a command has no WATCHTOWER_RUN: with it, make up starts no runner and make runner fails. The
 // state of make (MAKE_STATE) goes too, as in the start of the runner by the Makefile. WORKTREE_RUNNER
 // stays: the Makefile gives it to a supervisor in a worktree, so that make up there starts a runner again.
-const NOT_IN_COMMAND_ENV = ["WATCHTOWER_RUN", "INIT_CWD", ...MAKE_STATE.filter((key) => key !== "WORKTREE_RUNNER")];
+// SUPERVISOR_LOOP marks a supervisor of scripts/supervisor-loop. It goes too: a runner is not in the loop.
+const NOT_IN_COMMAND_ENV = ["WATCHTOWER_RUN", "INIT_CWD", "SUPERVISOR_LOOP", ...MAKE_STATE.filter((key) => key !== "WORKTREE_RUNNER")];
 // The state of the pnpm script that started the supervisor goes too. With npm_lifecycle_event=start and
 // PNPM_SCRIPT_SRC_DIR of the runner package, the pnpm start of make runner skips that package as a
 // recursion: "None of the selected packages has a start script", and no runner starts.
@@ -297,8 +298,9 @@ function startSeconds(pid: number): number | null {
 
 // The follow-up of a pull from the files that it changed (ADR 0017). A change to the image or the
 // dependencies of the stack takes effect after up. A change to the runner (and the contract that it loads)
-// takes effect after runner: the pull installed the dependencies of the runner. The api and the web app reload
-// the rest on their own.
+// takes effect after runner: the pull installed the dependencies of the runner. The runner reads watchtower.yaml
+// only at its start, so a change to it takes effect after runner too. up also starts the runner again. The api and
+// the web app reload the rest on their own.
 export function pullFollowUp(files: string[]): OpsFollowUp | null {
   const up = (f: string) => {
     const base = f.split("/").at(-1)!;
@@ -309,15 +311,23 @@ export function pullFollowUp(files: string[]): OpsFollowUp | null {
     return ["pnpm-lock.yaml", "pnpm-workspace.yaml", "compose.yaml"].includes(f) || f.split("/").includes("drizzle");
   };
   if (files.some(up)) return "up";
-  if (files.some((f) => f.startsWith("packages/runner/") || f.startsWith("packages/contract/"))) return "runner";
+  const runner = (f: string) => f.startsWith("packages/runner/") || f.startsWith("packages/contract/") || f === "watchtower.yaml";
+  if (files.some(runner)) return "runner";
   return null;
 }
 
-// The supervisor loads the code of the runner package and the contract at its start. A change to them takes
-// effect only after make supervisor.
+// The supervisor loads the code of the runner package, the contract and their dependencies at its start. A change to
+// them takes effect after a new start of the supervisor: after a run that changes them, the supervisor exits with
+// SUPERVISOR_RESTART_EXIT, and the loop of the Makefile starts it again.
 export function changesSupervisor(files: string[]): boolean {
-  return files.some((f) => f.startsWith("packages/runner/src/") || f.startsWith("packages/contract/"));
+  return files.some(
+    (f) => f.startsWith("packages/runner/src/") || f.startsWith("packages/contract/") || f === "packages/runner/package.json" || f === "pnpm-lock.yaml",
+  );
 }
+
+// The exit code of a supervisor that ends to start again on new code. The loop around the supervisor starts it again
+// on this code only: another code ends the loop.
+export const SUPERVISOR_RESTART_EXIT = 75;
 
 // The subject of a merge commit of a GitHub PR. A squash commit does not count as a PR. The runner merges with
 // gh pr merge --merge.

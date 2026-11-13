@@ -120,6 +120,14 @@ export function createSupervisor({
   );
   // True after a read of another contract version, until a read of the same version. The line logs once.
   let otherContract = false;
+  // The IDs of the runs whose op_execute in this process changed the code that the supervisor loads. A run that waits
+  // for an answer keeps its ID here, and the later turn that ends the run gets supervisorChanged.
+  const changedSupervisor = new Set<string>();
+  // True after the end of a run that changed the supervisor: the supervisor claims no other run, serve returns, and
+  // the cli exits with SUPERVISOR_RESTART_EXIT.
+  let restart = false;
+  // Aborts at the restart, so that serve does not wait for its next poll.
+  const restartSignal = new AbortController();
 
   // One tick: the heartbeat check, then one wakeup or one claim when no run is in progress.
   // An error of the heartbeat check does not stop the wakeups and the claim.
@@ -328,7 +336,7 @@ export function createSupervisor({
   async function turn(r: OpsRun, prompt: string, resumeId: string | null, onStart?: () => Promise<void>): Promise<void> {
     const abortController = new AbortController();
     const beats = beat(r.id, abortController.signal);
-    const tools: OpsToolset = opsTools({ client, probe, run: r, ops, mask, log });
+    const tools: OpsToolset = opsTools({ client, probe, run: r, ops, mask, log, supervisorChanged: changedSupervisor.has(r.id) });
     controllers.set(abortController, tools);
     // A stop can come after the stop checks of tick and before the turn is in controllers. The turn then runs no
     // query, and its run is interrupted.
@@ -409,6 +417,7 @@ export function createSupervisor({
     const flushWait = new AbortController();
     await Promise.race([activity.flush(), sleep(ACTIVITY_FLUSH_MS, flushWait.signal)]);
     flushWait.abort();
+    if (tools.restartsSupervisor()) changedSupervisor.add(r.id);
     const finished = tools.finished();
     if (finished) {
       // The report of the release goes out once, at the end of the turn of op_finish, and before the end of the
@@ -427,6 +436,7 @@ export function createSupervisor({
         runner: id,
       });
       log(`ops run ${r.id}: ${r.opsAction} ${status}${finished.followUp ? `, follow-up ${finished.followUp}` : ""}`);
+      restartAfter(r.id);
       return;
     }
     // The run waits for the answer only after the turn, so an answer during the turn starts no second turn.
@@ -457,6 +467,17 @@ export function createSupervisor({
     }
     const reason = lines.join("\n\n");
     await client.runs.update(r.id, { status: "failed", error: reason, summary: reason, runner: id });
+    restartAfter(r.id);
+  }
+
+  // After the end of a run that changed the code that the supervisor loads: the supervisor claims no other run, and
+  // serve stops as stop() does and returns. A run that waits for an answer does not end, so it does not get here.
+  function restartAfter(runId: string): void {
+    if (!changedSupervisor.delete(runId) || stopped) return;
+    log(`ops run ${runId}: the run changed the supervisor. The supervisor stops and starts again on the new code.`);
+    stopped = true;
+    restart = true;
+    restartSignal.abort();
   }
 
   // PUT /runs/:id/release, with a timeout on each try (retryPost): the api answers a retry of a PUT that it wrote with
@@ -507,13 +528,17 @@ export function createSupervisor({
     }
   }
 
+  // Serves until the signal, or until the end of a run that changed the supervisor. After that run, it stops as
+  // stop() does, and restarting() is true.
   async function serve(signal: AbortSignal): Promise<void> {
-    const reporting = report(signal);
-    while (!signal.aborted) {
+    const until = AbortSignal.any([signal, restartSignal.signal]);
+    const reporting = report(until);
+    while (!until.aborted) {
       await tick().catch((err) => log(`tick: ${err}`));
-      await sleep(pollMs, signal);
+      await sleep(pollMs, until);
     }
     await reporting;
+    if (restart) await stop();
   }
 
   async function idle(): Promise<void> {
@@ -530,7 +555,7 @@ export function createSupervisor({
     await idle();
   }
 
-  return { tick, serve, idle, stop, interruptStale };
+  return { tick, serve, idle, stop, interruptStale, restarting: () => restart };
 }
 
 // The first SIGINT or SIGTERM calls stop. Each next signal only logs: with a listener, the signal does not get the
@@ -543,6 +568,41 @@ export function stopOnSignals(signals: Pick<NodeJS.EventEmitter, "on">, stop: ()
       stopping = true;
       stop();
     });
+  }
+}
+
+// The time between two reads of the running runs in waitOpsIdle.
+export const WAIT_OPS_IDLE_MS = 5_000;
+
+// Resolves when no ops run is running: a run of kind ops, or a run that the contract cannot read with the raw kind
+// ops. It reads GET /runs?status=running each pollMs. An api that does not answer, or that answers with an error,
+// gets a new read after pollMs. No time limit. The handover of the Makefile waits with it for the end of the ops run
+// of the old supervisor.
+export async function waitOpsIdle({
+  client,
+  pollMs = WAIT_OPS_IDLE_MS,
+  signal = new AbortController().signal,
+  log = console.error,
+}: { client: Client; pollMs?: number; signal?: AbortSignal; log?: (line: string) => void }): Promise<void> {
+  let last: string | null = null;
+  const say = (line: string) => {
+    if (line !== last) log(line);
+    last = line;
+  };
+  for (;;) {
+    signal.throwIfAborted();
+    try {
+      const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
+      const ops = [
+        ...runs.filter((r) => r.kind === "ops" && r.status === "running").map((r) => r.id),
+        ...unreadable.filter((err) => rawKind(err) === "ops").map((err) => err.runId ?? "without an ID"),
+      ];
+      if (ops.length === 0) return;
+      say(`wait-ops-idle: the ops run ${ops.join(", ")} is running. A new read each ${pollMs / 1000} s.`);
+    } catch (err) {
+      say(`wait-ops-idle: no list of the running runs (${err}). A new read each ${pollMs / 1000} s.`);
+    }
+    await sleep(pollMs, signal);
   }
 }
 

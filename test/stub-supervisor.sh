@@ -4,7 +4,19 @@
 # do. On SIGTERM the stub gives SIGTERM to the child, and the child writes its pid to $1/supervisor-stop and
 # exits. With the second argument stubborn, the child ignores SIGTERM, as a supervisor that waits for its ops
 # command. It writes its pid to $1/supervisor-stubborn after it sets SIGTERM to ignored, before a SIGTERM comes.
+# Each start appends a line with its pid and its session to $1/supervisor-starts.
+# With the second argument restart-once, the first start exits with 75 (SUPERVISOR_RESTART_EXIT), as a supervisor
+# after a run that changed its code. A later start waits while $1/supervisor-hold exists before it starts its child,
+# as a slow start of tsx. With the second argument fail, each start exits with 3.
 export STUB_DIR="$1"
+echo "$$ $(ps -o sid= -p $$ | tr -d ' ')" >> "$STUB_DIR/supervisor-starts"
+if [ "$2" = fail ]; then echo "stub supervisor $$ exits with 3"; exit 3; fi
+if [ "$2" = restart-once ] && [ ! -e "$STUB_DIR/supervisor-restarted" ]; then
+  : > "$STUB_DIR/supervisor-restarted"
+  echo "stub supervisor $$ exits with 75"
+  exit 75
+fi
+if [ "$2" = restart-once ]; then while [ -e "$STUB_DIR/supervisor-hold" ]; do sleep 0.1; done; fi
 if [ "$2" = stubborn ]; then
   on_term='trap "" TERM; echo $$ >> "$STUB_DIR/supervisor-stubborn"'
 else

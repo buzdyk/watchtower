@@ -245,3 +245,64 @@ describe("cli supervise", () => {
     expect(stderr).not.toContain("WATCHTOWER_RUN is set");
   }, 60_000);
 });
+
+// The handover of the Makefile runs cli wait-ops-idle before it stops a supervisor outside the loop.
+describe("cli wait-ops-idle", () => {
+  it("waits while an ops run is running and through an api error, then exits 0", async () => {
+    const answers = [
+      { status: 200, body: JSON.stringify([run({ id: "ops1", kind: "ops", status: "running" })]) },
+      { status: 500, body: JSON.stringify({ error: "boom" }) },
+      { status: 200, body: JSON.stringify([run({ id: "dev1", kind: "implementation", status: "running" })]) },
+    ];
+    const requests: string[] = [];
+    const server = createServer((req, res) => {
+      requests.push(`${req.method} ${req.url}`);
+      const answer = answers[Math.min(requests.length, answers.length) - 1]!;
+      res.writeHead(answer.status, { "content-type": "application/json" });
+      res.end(answer.body);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const { stderr } = await exec("node_modules/.bin/tsx", ["src/cli.ts", "wait-ops-idle", "--poll-ms", "100"], {
+        cwd: dir,
+        timeout: childMs,
+        env: { ...process.env, WATCHTOWER_API_URL: `http://127.0.0.1:${port}`, WATCHTOWER_TOKEN: "" },
+      });
+      expect(requests).toEqual(Array(3).fill("GET /runs?status=running"));
+      expect(stderr).toContain("wait-ops-idle: the ops run ops1 is running.");
+      expect(stderr).toContain("wait-ops-idle: no list of the running runs");
+      expect(stderr).toContain("wait-ops-idle: no ops run is running.");
+    } finally {
+      server.close();
+    }
+  }, 60_000);
+
+  it("waits while the api does not answer", async () => {
+    // A port with no listener first: the api is down. Then the api answers with no running run.
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end("[]");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    const child = spawn(join(dir, "node_modules/.bin/tsx"), ["src/cli.ts", "wait-ops-idle", "--poll-ms", "100"], {
+      cwd: dir,
+      stdio: ["ignore", "ignore", "pipe"],
+      env: { ...process.env, WATCHTOWER_API_URL: `http://127.0.0.1:${port}`, WATCHTOWER_TOKEN: "" },
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
+    try {
+      await vi.waitFor(() => expect(stderr).toContain("wait-ops-idle: no list of the running runs"), { timeout: childMs, interval: 50 });
+      expect(child.exitCode).toBeNull();
+      await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+      expect(await exited, stderr).toBe(0);
+    } finally {
+      child.kill("SIGKILL");
+      server.close();
+    }
+  }, 60_000);
+});
