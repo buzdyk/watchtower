@@ -22,7 +22,7 @@ The supervisor sends the team on each api call that has a team:
 
 - `PUT /supervisor?team`: the report of its team only.
 - `POST /runs/claim` and `GET /wakeups`: only the ops runs of its team and their wakeups.
-- `GET /runs?status=running&team`: the stale check interrupts only a stale ops run of its team. `op_check` and the `go-on` check of `op_execute` list only the running runs of its team.
+- `GET /runs?status=running&team`: the stale check interrupts only a stale ops run of its team. For `pull` and `runner`, `op_check` and the `go-on` check of `op_execute` list only the running runs of its team. For `up` and `release`, they send no team and list the running runs of each team: these actions restart the api that the runner of each team uses.
 - `GET /runner?team`: `op_execute` and `op_health` read the runner lease of its team.
 
 Only the supervisor of `WT` runs `pull`, `up` and `release`. `POST /ops` makes such a run only for `WT`. When a supervisor of another team claims or resumes one, the run fails with "Only the supervisor of WT runs pull, up and release." (`NOT_WT_ACTION`), and no turn starts.
