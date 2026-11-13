@@ -28,7 +28,7 @@ The runner stops the stack and removes the worktree of a done watch, in a sweep.
 | -- | -- |
 | Who acts | The runner, in a sweep. No route of the api or action of the web app acts on a stack. |
 | Trigger | The newest run of the worktree belongs to a done watch, and no run of that worktree is queued or running. |
-| Stack | `make down` in the worktree, with `WATCHTOWER_RUN=1` in its env. In Watch Tower, `make down` without `WATCHTOWER_RUN` also stops a runner of that checkout. With it, `make down` stops only the stack (`docker compose down -v`). The database in `.data/` stays until the worktree goes. When the target repo has no `down` target, the sweep skips the stack, logs it, and continues to the worktree. |
+| Stack | `make down` in the worktree, with `WATCHTOWER_RUN=1` in its env. In Watch Tower, `make down` without `WATCHTOWER_RUN` also stops a runner of that checkout. With it, `make down` stops only the stack (`docker compose down -v`). The database in `.data/` stays until the worktree goes. When the target repo is not in stack mode (`worktree`, `up` and `down`, see [docs/target-repo.md](../target-repo.md)), the sweep skips the stack, logs it, and continues to the worktree. |
 | Orphan stack | A compose project whose working directory is in `<repo>/.worktrees/` and is gone: `docker compose -p <project> down -v`. The runner can list projects only to find these. |
 | Worktree | Removed after its stack, or after the sweep skips the stack, only when it holds no work that is not pushed. Else it stays, and the runner logs the reason. The removal renames the worktree to `<repo>/.worktrees/.trash/<name>-<time>`, with its ignored files. After the removals of a sweep, `git worktree prune` runs once, and then the sweep deletes the trash. |
 | Never | The project of `<repo>`, the stack that the runner uses, the worktrees of `.worktrees/` in the checkout that runs the runner. When `<repo>` is the checkout that runs the runner, this rule wins: the sweep does nothing. A runner that runs from a git worktree does not sweep. Its checkout is a worktree as the test of `WORKTREE` in the Makefile finds it: its `.git` file points into a `worktrees/` directory, or its git dir is not the common git dir. |
@@ -77,7 +77,8 @@ Rejected:
   The runner log gives the reason.
 - A removed worktree gives back its host ports. `scripts/worktree` picks free ports and skips the
   ports in the `.env` of the other worktrees, so the ports of a removed worktree are free again.
-- In a target repo with no `down` target, the sweep removes the worktree but stops no stack.
+- When the target repo is not in stack mode (`worktree`, `up` and `down`, see [docs/target-repo.md](../target-repo.md)), the
+  sweep removes the worktree but stops no stack.
 - The pushed check fits merge commits. A target repo that squash-merges or rebase-merges, and
   deletes the branch on merge, keeps the worktrees of its merged watches: their commits are on no
   branch of `origin`. A person removes these worktrees.

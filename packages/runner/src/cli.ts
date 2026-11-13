@@ -10,6 +10,7 @@ import { createGitHub } from "./github.ts";
 import { jevFromEnv } from "./jev.ts";
 import { publishCwdFromCheckout } from "./publish-check.ts";
 import { createLinear } from "./linear.ts";
+import { targetRepoLine } from "./makefile.ts";
 import { createOps, spawnExec, SUPERVISOR_RESTART_EXIT } from "./ops.ts";
 import { runnerRepos } from "./repos.ts";
 import { createRunner, serveThenExit } from "./runner.ts";
@@ -93,6 +94,8 @@ async function serve(): Promise<void> {
   }
 
   const repo = await repoRoot();
+  // One line: the stack mode of the target repo, or the error of its Makefile (docs/target-repo.md).
+  console.error(await targetRepoLine(repo));
   const prBase = process.env.WATCHTOWER_PR_BASE || "main";
   const worktrees = createWorktrees({
     repo,
