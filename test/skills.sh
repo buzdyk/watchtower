@@ -42,7 +42,7 @@ git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m init
 # A failed command exits 1, and make then exits 2 with a line of its own after the reason.
 reason() { head -n 1 <<<"$1"; }
 
-# $(call) of a version: number, then path:executable:content triples.
+# Writes a version to $tmp/bundle.json: the number, then path:executable:content triples.
 bundle() {
   node -e '
 const [number, ...rest] = process.argv.slice(1);
@@ -55,13 +55,13 @@ m() {
 }
 snapshot() { (cd "$repo" && find . -path ./.git -prune -o -print | sort && cat .bundles/skills.json 2>/dev/null); }
 
-# No bundle, then no api: exit 1 with the reason, and no file changes.
+# No bundle, then no api: the command exits 1, make exits 2, and no file changes.
 before=$(snapshot)
 out=$(m skills 2>&1); rc=$?
-check "skills with no bundle exits 1 with the reason" '[ $rc -eq 2 ] && [ "$(reason "$out")" = "skills: team WT has no bundle, or its bundle has no version: make up seeds it" ]'
+check "skills with no bundle fails (make exits 2) with the reason" '[ $rc -eq 2 ] && [ "$(reason "$out")" = "skills: team WT has no bundle, or its bundle has no version: make up seeds it" ]'
 check "skills with no bundle changes no file" '[ "$(snapshot)" = "$before" ]'
 out=$(make --no-print-directory -s -f Makefile BUNDLE_ROOT="$repo" WATCHTOWER_API_URL="http://127.0.0.1:1" skills 2>&1); rc=$?
-check "skills with no api exits 1 with the reason" '[ $rc -eq 2 ] && [[ "$(reason "$out")" == "skills: the api at http://127.0.0.1:1 did not answer: "*"Start the stack with make up" ]]'
+check "skills with no api fails (make exits 2) with the reason" '[ $rc -eq 2 ] && [[ "$(reason "$out")" == "skills: the api at http://127.0.0.1:1 did not answer: "*"Start the stack with make up" ]]'
 check "skills with no api changes no file" '[ "$(snapshot)" = "$before" ]'
 
 bundle 1 "docs/skills/adr/SKILL.md:0:adr" "docs/skills/handoff-pr/SKILL.md:0:handoff" "docs/agents/prose.md:0:prose" \
@@ -92,7 +92,7 @@ check "bundle-export writes to BUNDLE_SEED_FILE from the top of the checkout" '[
 rm "$tmp/bundle.json"
 before=$(snapshot)
 out=$(m bundle-export 2>&1); rc=$?
-check "bundle-export with no bundle exits 1 with the reason, and keeps the old file" \
+check "bundle-export with no bundle fails (make exits 2) with the reason, and keeps the old file" \
   '[ $rc -eq 2 ] && [ "$(reason "$out")" = "bundle-export: team WT has no bundle, or its bundle has no version: make up seeds it" ] && [ "$(snapshot)" = "$before" ]'
 
 [ $fails -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
