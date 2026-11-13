@@ -101,6 +101,21 @@ async function requireNoOpenWatch(store: Reader, issue: string) {
   if (other) throw conflict(`issue ${issue} already has a watch that is not done: ${other.id}`);
 }
 
+// True when the issue store has a row of the issue. A move to another team and a delete in Linear delete the row
+// (ADR 0033), and the open watch of the key ends. The sync copies all the issues of the teams, so an issue that is
+// not synced yet gets its row at the next sync.
+async function inStore(store: Reader, issue: string): Promise<boolean> {
+  return Boolean(await first(store.select({ key: issues.key }).from(issues).where(eq(issues.key, issue)).limit(1)));
+}
+
+// Throws 409 when the issue store has no row of the issue (inStore): a done watch on an issue that left its team stays
+// done. After the next sync, the user can reopen a watch on an issue that was not synced yet.
+async function requireIssueInStore(store: Reader, issue: string) {
+  if (!(await inStore(store, issue))) {
+    throw conflict(`issue ${issue} is not in the issue store: it left its team, or it is not synced yet`);
+  }
+}
+
 // A watch with a chat run is a chat (ADR 0011).
 export async function isChat(store: Reader, watchId: string): Promise<boolean> {
   return hasRunOfKind(store, watchId, "chat");
@@ -129,9 +144,9 @@ async function hasRunOfKind(store: Reader, watchId: string, kind: "chat" | "ops"
 
 // Starts the watch and its first run. startedBy: who starts it. An open sighting of the issue becomes watched, with the
 // prompt as its message. More than one chat can be open (ADR 0019). A scoping run needs an issue that is
-// not closed in the store (requireOpenIssue). The team of a watch with an issue is the team of the issue: the refine of
-// CreateWatch gives 400 for another team in the body of POST /watches, the only caller that sends a team. A watch
-// without an issue takes the team of the input, WT without it, and 400 for a team with no runner (ADR 0033).
+// not closed in the store (requireOpenIssue). The team of a watch with an issue is the team of the issue (the refine
+// of CreateWatch gates it). A watch without an issue takes the team of the input, WT without it, and 400 for a team
+// with no runner (ADR 0033).
 export async function startWatch(
   store: Store,
   input: { issue: string | null; kind: StartKind; prompt: string; fromSighting: boolean; startedBy: Actor; team?: Team },
@@ -157,12 +172,13 @@ export async function startWatch(
 
 // A run of a done watch asked a question, so the watch is open again: the run waits for the answer,
 // and the page shows the question and Mark done. When another watch on the issue is not done, the watch
-// stays done, because an issue has one watch that is not done at most. The question is still stored and
-// shows on its watch and its issue.
+// stays done, because an issue has one watch that is not done at most. A watch on an issue that is not in the issue
+// store (inStore) stays done too: the issue left its team. The question is still stored and shows on its watch and
+// its issue.
 export async function reopenForRun(store: Store, run: { watchId: string }) {
   const watch = await requireWatch(store, run.watchId);
   if (!watch.doneAt) return;
-  if (watch.issue && (await openWatchOf(store, watch.issue))) return;
+  if (watch.issue && (!(await inStore(store, watch.issue)) || (await openWatchOf(store, watch.issue)))) return;
   await store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id));
 }
 
@@ -332,11 +348,15 @@ async function markMerged(store: Store, id: string, prUrl: string, mergedAt: str
 }
 
 // The user opens a done watch again, to start more runs or send more messages in it. The runs stay as
-// they are. An open watch stays as it is.
+// they are. An open watch stays as it is. A watch on an issue that is not in the issue store stays done
+// (requireIssueInStore).
 async function reopen(store: Store, id: string): Promise<Watch> {
   const watch = await requireWatch(store, id);
   if (!watch.doneAt) return watch;
-  if (watch.issue) await requireNoOpenWatch(store, watch.issue);
+  if (watch.issue) {
+    await requireIssueInStore(store, watch.issue);
+    await requireNoOpenWatch(store, watch.issue);
+  }
   const [row] = await store.update(watches).set({ doneAt: null }).where(eq(watches.id, watch.id)).returning(fields(watches));
   return row!;
 }

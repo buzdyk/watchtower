@@ -80,6 +80,8 @@ describe("questions", () => {
 
   it("reopens a done watch for a question of its running run", async () => {
     const { client, db, run } = await withRun();
+    // A watch on an issue that is not in the issue store stays done.
+    await client.issues.upsert([issueInput({ key: "WT-1" })]);
     await db.update(watches).set({ doneAt: "2026-10-21T12:00:00.000Z" }).where(eq(watches.id, run.watchId));
     await client.questions.create(questionInput(run.id));
     expect((await client.watches.get(run.watchId)).doneAt).toBeNull();

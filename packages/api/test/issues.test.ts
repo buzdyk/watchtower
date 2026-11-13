@@ -8,6 +8,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
+
 describe("issues", () => {
   // The pin has the testTimeout of the run, and it reads every test of the file, also a test
   // outside this describe.
@@ -189,6 +191,40 @@ describe("issues", () => {
     const { watch } = await client.watches.create({ issue: "WT-5" });
     expect(watch).toMatchObject({ issue: "WT-5", team: "WT", doneAt: null });
     expect((await client.watches.list({ issue: "WT-5" })).map((w) => w.id)).toEqual([watch.id, first.watchId]);
+  });
+
+  it("gives 409 for the reopen of a watch whose issue left its team", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-5" })]);
+    const run = await startRun(client, "WT-5");
+    await client.issues.upsert([
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+    const ended = await client.watches.get(run.watchId);
+
+    expect(await errorOf(client.watches.reopen(run.watchId))).toMatchObject({
+      status: 409,
+      body: { error: "issue WT-5 is not in the issue store: it left its team, or it is not synced yet" },
+    });
+    expect((await client.watches.get(run.watchId)).doneAt).toBe(ended.doneAt);
+    expect(await errorOf(client.runs.create({ watchId: run.watchId, kind: "scoping" }))).toMatchObject({ status: 409 });
+    expect(await client.runs.claim()).toBeNull();
+  });
+
+  it("keeps the watch of an issue that left its team done on a question of its run", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-5" })]);
+    const run = await startRun(client, "WT-5");
+    await client.runs.update(run.id, { status: "done" });
+    await client.issues.upsert([
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+    const ended = await client.watches.get(run.watchId);
+    expect(ended.doneAt).not.toBeNull();
+
+    const question = await client.questions.create(questionInput(run.id));
+    expect(question).toMatchObject({ status: "open", issue: "WT-5", watchId: run.watchId });
+    expect((await client.watches.get(run.watchId)).doneAt).toBe(ended.doneAt);
   });
 
   it("ends the open watch of a removed key and stops its active run, also when the store has no row of the key", async () => {
