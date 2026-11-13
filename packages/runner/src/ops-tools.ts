@@ -99,7 +99,26 @@ export type OpsToolContext = {
   healthWaitMs?: Record<OpsAction, number>;
   healthPollMs?: number;
   log?: (line: string) => void;
+  // True when the op_execute of an earlier turn of this run, in this process, changed the supervisor, and its make
+  // install succeeded, or a later make install succeeded. The summary then says that the supervisor starts again, and
+  // supervisorChange is installed, unless restartPending is true.
+  supervisorChanged?: boolean;
+  // True when the op_execute of an earlier turn of this run, in this process, changed the supervisor, and its make
+  // install did not succeed. The summary then says that the supervisor keeps its old code.
+  supervisorNotInstalled?: boolean;
+  // True when an earlier op_execute in this process changed the supervisor, and its make install did not succeed. A
+  // make install of this run that succeeds then gives installed, also when the steps change no file. Without
+  // op_execute in this turn, a supervisorChanged run then gives not-installed: the supervisor keeps its old code.
+  restartPending?: boolean;
+  // True when the supervisor runs in the loop of scripts/supervisor-loop. Only the loop starts the supervisor again
+  // after its exit with SUPERVISOR_RESTART_EXIT. Out of the loop, the summary says to run make supervisor.
+  inLoop?: boolean;
 };
+
+// installed: the code that the supervisor loads changed, and a make install succeeded after the change, so a new start
+// of the supervisor loads the new code. not-installed: the code changed, and make install did not succeed or did not
+// run, so a new start can fail on the old dependencies. null: no change.
+export type SupervisorChange = "installed" | "not-installed" | null;
 
 export type OpsToolset = {
   tools: SdkMcpToolDefinition<any>[];
@@ -113,6 +132,11 @@ export type OpsToolset = {
   // release: the failed report and its summary lines when a turn ends with no op_finish. release is null when the
   // sha of HEAD cannot be read.
   failedRelease: () => Promise<{ release: PutRelease | null; lines: string[] }>;
+  // The change to the code that the supervisor loads, by the steps of this run, by an earlier turn of the run, or by
+  // an earlier run whose make install did not succeed. Files that git cannot read count as a change.
+  supervisorChange: () => SupervisorChange;
+  // The summary lines about the supervisor and its loop, as the summary of op_finish has them.
+  supervisorLines: () => string[];
 };
 
 // A running run as op_check shows it. unreadable: the contract cannot read the run, and the other fields are the
@@ -136,6 +160,8 @@ const checkoutReason = (error: string) => sentence(`git cannot read the checkout
 const ONCE = "op_execute already ran in this run. It runs once. Nothing ran.";
 // A call while another call runs: the first call can still refuse, so this call does not say that it ran.
 const IN_PROGRESS = "Another op_execute call is in progress. Nothing ran.";
+const AFTER_FINISH = "op_finish already ran in this run, so op_execute does not run. Nothing ran.";
+const FINISH_WAITS = "op_execute is in progress. Wait for its result, then call op_finish.";
 
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 
@@ -156,6 +182,10 @@ export function createOpsTools({
   healthWaitMs = HEALTH_WAIT_MS,
   healthPollMs = HEALTH_POLL_MS,
   log = console.error,
+  supervisorChanged = false,
+  supervisorNotInstalled = false,
+  restartPending = false,
+  inLoop = false,
 }: OpsToolContext): OpsToolset {
   const client = teamClient(apiClient, team);
   const probe = teamClient(apiProbe, team);
@@ -166,6 +196,9 @@ export function createOpsTools({
   const command = projectRunner ? PROJECT_RUNNER_COMMAND : commandsText(action);
   let asked = false;
   let finished: OpsFinish | null = null;
+  // True from the last refusal of op_finish until it sets finished: op_finish of a release awaits the end of the
+  // release. In that time, op_execute and a second op_finish refuse as after op_finish.
+  let finishing = false;
   let lastCheck: { blockers: string[] } | null = null;
   // The result of op_execute in this process. A restart of the supervisor loses it: the command then has no
   // result that the agent can report as done.
@@ -289,6 +322,8 @@ export function createOpsTools({
       // executing is set before the first await, so a concurrent call refuses too.
       if (executing) return refuse(IN_PROGRESS);
       if (executed) return refuse(ONCE);
+      // The summary of op_finish has no result of steps after it.
+      if (finished || finishing) return refuse(AFTER_FINISH);
       let done!: () => void;
       executing = new Promise((resolve) => (done = resolve));
       // The commits of main that origin/main does not have, after the fetch of this call.
@@ -459,7 +494,9 @@ export function createOpsTools({
     async (args) => {
       const parsed = FinishInput.safeParse(args);
       if (!parsed.success) return refuse(`Invalid input. ${parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ")}`);
-      if (finished) return refuse("op_finish already ran in this run.");
+      if (finished || finishing) return refuse("op_finish already ran in this run.");
+      // The summary and the report of a release need the result of the steps.
+      if (executing) return refuse(FINISH_WAITS);
       const { status, summary } = parsed.data;
       if (status === "done") {
         if (!executed) return refuse("done needs a result of op_execute in this turn. Call op_finish with status failed and the reason.");
@@ -476,7 +513,15 @@ export function createOpsTools({
       }
       // Only a pull names a follow-up, from the files of its merge (ADR 0017, ADR 0023).
       const followUp = finishFollowUp();
-      const release = action === "release" ? await releaseEnd(status) : undefined;
+      finishing = true;
+      let release: ReleaseEnd | undefined;
+      try {
+        release = action === "release" ? await releaseEnd(status) : undefined;
+      } catch (err) {
+        // With no end of the release, op_finish did not run: a new call can end the run.
+        finishing = false;
+        throw err;
+      }
       // A done release has a sha (ADR 0023). With no sha of HEAD there is no report, and the api ends the release
       // failed, so the run ends failed too, with the facts of a failed release.
       const end = status === "done" && release?.put === null ? "failed" : status;
@@ -580,11 +625,12 @@ export function createOpsTools({
       if (action === "release" && executed) out.push(releaseFilesLine(executed));
       if (action === "release" && executed?.followUp) out.push(`The release ran ${executed.followUp}, the follow-up of these files.`);
       if (followUp) out.push(followUpLine(followUp));
-      out.push(...maybe(supervisorLine()));
+      out.push(...supervisorLines());
       return out;
     }
     if (!executed) {
       if (pulls && lastCheck?.blockers.length) out.push(`The ${action} did not run. ${lastCheck.blockers.join(" ")}`);
+      out.push(...supervisorLines());
       return out;
     }
     if (executed.exitCode !== 0) {
@@ -614,7 +660,7 @@ export function createOpsTools({
             : `The ${merge} happened before \`${mergeStep}\` stopped. Nothing was reset. ${again} ${leftChanges}`,
         );
         if (action === "pull" && followUp) out.push(`After the install succeeds, run ${followUp}. ${executed.changedFiles ? FOLLOW_UP_WHY[followUp] : PULL_FILES_UNKNOWN}`);
-        out.push(...maybe(supervisorLine()));
+        out.push(...supervisorLines());
       } else if (pulls && executed.failedStep === PUSH_STEP) {
         // The merge exited 0. Its commit stays: nothing resets it (ADR 0035).
         const done =
@@ -630,7 +676,7 @@ export function createOpsTools({
             : `${done} \`${PUSH_STEP}\` failed, so origin/main does not have the local commits. Nothing was reset. The next pull or release merges and pushes again.`,
         );
         if (action === "pull" && followUp) out.push(`After the push and the install succeed, run ${followUp}. ${executed.changedFiles ? FOLLOW_UP_WHY[followUp] : PULL_FILES_UNKNOWN}`);
-        out.push(...maybe(supervisorLine()));
+        out.push(...supervisorLines());
       } else if (action === "pull" && executed.headMoved !== false) {
         // The merge exited 0, so HEAD moved, also when git cannot read HEAD after it.
         out.push(
@@ -639,7 +685,7 @@ export function createOpsTools({
             : "The fast-forward to origin/main happened, and make install failed. Nothing was reset. A new pull runs the install again.",
         );
         if (followUp) out.push(`After the install succeeds, run ${followUp}. ${executed.changedFiles ? FOLLOW_UP_WHY[followUp] : PULL_FILES_UNKNOWN}`);
-        out.push(...maybe(supervisorLine()));
+        out.push(...supervisorLines());
       } else if (action === "pull" && local && executed.failedStep === "make install") {
         // The merge was a no-op, and the push happened: the install failed.
         out.push("The push of main happened, and make install failed. Nothing was reset. A new pull runs the install again.");
@@ -665,7 +711,7 @@ export function createOpsTools({
             ? `${steps} happened, and the follow-up ${executed.followUp} failed. Nothing was reset or rolled back.`
             : `${steps} happened, and make install failed. Nothing was reset or rolled back.`,
         );
-        out.push(...maybe(supervisorLine()));
+        out.push(...supervisorLines());
       } else if (pulls) {
         out.push("Nothing was reset, stashed or forced.");
         if (executed.failedStep === mergeStep && executed.exitCode === 124) out.push(leftChanges);
@@ -679,26 +725,59 @@ export function createOpsTools({
       if (lastHealth.runnerLogTail) out.push(block("The end of .data/runner.log", lastHealth.runnerLogTail));
     }
     if (followUp) out.push(followUpLine(followUp));
-    if (action === "release") out.push(...maybe(supervisorLine()), NEW_RELEASE_LINE);
+    out.push(...supervisorLines());
+    if (action === "release") out.push(NEW_RELEASE_LINE);
     return out;
   }
 
-  // The line that says to run make supervisor, or null. pull: when the merge of this run changed the code
-  // that the supervisor loads, or when its files are not known after the merge. release: when the files since the
-  // previous SHA change it, or when they are not known after the merge.
-  function supervisorLine(): string | null {
+  // Why the steps of this turn changed the code that the supervisor loads, or null. pull: the merge changed it,
+  // or its files are not known after the merge. release: the files since the previous SHA change it, or they are not
+  // known after the merge.
+  function changeReason(): string | null {
     if (action === "pull") {
       if (!executed || executed.headMoved === false) return null;
-      if (!executed.changedFiles) return PULL_SUPERVISOR_UNKNOWN;
-      return changesSupervisor(executed.changedFiles) ? SUPERVISOR_LINE : null;
+      if (!executed.changedFiles) return PULL_FILES_REASON;
+      return changesSupervisor(executed.changedFiles) ? PULL_REASON : null;
     }
     if (action !== "release" || !executed) return null;
     // A merge that failed after it moved HEAD, or that can have moved HEAD: the files since the previous SHA are not
     // read, so they are not known.
-    if (isMerge(executed.failedStep) && executed.headMoved !== false) return RELEASE_SUPERVISOR_UNKNOWN;
+    if (isMerge(executed.failedStep) && executed.headMoved !== false) return RELEASE_FILES_REASON;
     if (!merged(executed)) return null;
-    if (!executed.changedFiles) return RELEASE_SUPERVISOR_UNKNOWN;
-    return changesSupervisor(executed.changedFiles) ? RELEASE_SUPERVISOR_LINE : null;
+    if (!executed.changedFiles) return RELEASE_FILES_REASON;
+    return changesSupervisor(executed.changedFiles) ? RELEASE_REASON : null;
+  }
+
+  // True when make install of this turn exited 0: a pull that exited 0, or a release whose steps after make install
+  // failed or exited 0. A merge that timed out, or a push that failed, runs no make install.
+  function makeInstalled(): boolean {
+    if (!executed || !pulls) return false;
+    if (executed.exitCode === 0) return true;
+    return action === "release" && merged(executed) && executed.failedStep !== PUSH_STEP && executed.failedStep !== "make install";
+  }
+
+  // The change to the supervisor and its reason. Without op_execute in this turn: installed when an earlier turn of
+  // the run changed it with a make install that succeeded, and not-installed when an earlier turn of the run changed it
+  // with a make install that did not succeed, or with a make install that succeeded before the make install of another
+  // run that did not succeed (restartPending). A make install of this turn that succeeds also gives installed for a
+  // change of an earlier run (restartPending).
+  function change(): { state: Exclude<SupervisorChange, null>; reason: string } | null {
+    if (!executed) {
+      if (supervisorChanged) return restartPending ? { state: "not-installed", reason: LATER_FAILED_REASON } : { state: "installed", reason: EARLIER_REASON };
+      return supervisorNotInstalled ? { state: "not-installed", reason: EARLIER_REASON } : null;
+    }
+    const reason = changeReason();
+    if (!makeInstalled()) return reason ? { state: "not-installed", reason } : null;
+    if (reason) return { state: "installed", reason };
+    return restartPending ? { state: "installed", reason: PENDING_REASON } : null;
+  }
+
+  // The line about the new start of the supervisor.
+  function supervisorLines(): string[] {
+    const c = change();
+    if (!c) return [];
+    const end = c.state === "installed" ? (inLoop ? SUPERVISOR_RESTART : NOT_IN_LOOP) : inLoop ? NOT_INSTALLED : NOT_INSTALLED_NOT_IN_LOOP;
+    return [`${c.reason} ${end}`];
   }
 
   // release: the files since the previous SHA, and how they give the follow-up.
@@ -727,22 +806,35 @@ export function createOpsTools({
       const end = await releaseEnd("failed");
       return { release: end.put, lines: end.errors.map(mask) };
     },
+    supervisorChange: () => change()?.state ?? null,
+    supervisorLines,
   };
 }
 
-// make supervisor is not an ops action: the supervisor cannot restart itself in a run. So it is a fact, not a follow-up.
-const SUPERVISOR_LINE = "The pull changed the supervisor. Run `make supervisor` to load the new supervisor.";
-const RELEASE_SUPERVISOR_LINE = "The files since the previous release change the supervisor. Run `make supervisor` to load the new supervisor.";
+// The supervisor cannot start again in a run: it exits after the end of the run, and scripts/supervisor-loop starts
+// it again. So it is a fact, not a follow-up.
+export const SUPERVISOR_RESTART = "The supervisor starts again on the new code after this run.";
+// A new start on new code with the old dependencies can fail, and then the loop ends. So the old supervisor stays.
+export const NOT_INSTALLED =
+  "make install did not succeed, so the supervisor keeps its old code. It starts again on the new code after a pull or a release whose make install succeeds.";
+export const NOT_IN_LOOP = "The supervisor is not in the loop of `make supervisor`, so it does not start again. Run `make supervisor` to load the new supervisor.";
+const NOT_INSTALLED_NOT_IN_LOOP =
+  "make install did not succeed, so the supervisor keeps its old code. After a pull or a release whose make install succeeds, run `make supervisor` to load the new supervisor.";
+const PULL_REASON = "The pull changed the supervisor.";
+const RELEASE_REASON = "The files since the previous release change the supervisor.";
+const EARLIER_REASON = "The steps of this run changed the supervisor.";
+const LATER_FAILED_REASON = "The steps of this run changed the supervisor, and the make install of a later run did not succeed.";
+const PENDING_REASON = "An earlier pull or release changed the supervisor, and the make install of this run succeeded.";
+const PULL_FILES_REASON = "The files of the pull are not known.";
+const RELEASE_FILES_REASON = "The files since the previous release are not known.";
 // A release names no follow-up (ADR 0023). The next release takes its follow-up from the newest done release.
 const NEW_RELEASE_LINE = "After the fix, start a new release. It takes its follow-up and its PRs from the newest done release.";
 const NO_SHA_FAILED = "The run ends failed, not done: a done release needs the sha of HEAD.";
-const RELEASE_SUPERVISOR_UNKNOWN = "The files since the previous release are not known. Run `make supervisor` to load the new supervisor.";
-const PULL_SUPERVISOR_UNKNOWN = "The files of the pull are not known. Run `make supervisor` to load the new supervisor.";
 const PULL_FILES_UNKNOWN = "git cannot read the files of the merge, so the follow-up is up.";
 
 const FOLLOW_UP_WHY: Record<OpsFollowUp, string> = {
   up: "The pull changed the dependencies or the image of the stack. They take effect after up.",
-  runner: "The pull changed the runner. The change and the new dependencies of the runner take effect after runner.",
+  runner: "The pull changed the runner or watchtower.yaml. The change and the new dependencies of the runner take effect after runner.",
 };
 
 function block(title: string, text: string): string {
@@ -784,9 +876,4 @@ function stoppedMergeLine(e: ExecuteResult): string {
 // The items as a list in a sentence: "a", "a and b", or "a, b and c".
 function sentenceList(items: string[]): string {
   return items.length < 3 ? items.join(" and ") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
-}
-
-// The line in a list, or an empty list for null.
-function maybe(line: string | null): string[] {
-  return line ? [line] : [];
 }

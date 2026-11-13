@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { executeNote, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH } from "../src/ops-tools.ts";
+import { executeNote, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
 import { actionSteps, commandsText, commandText, createOps, type Exec, FETCH_STEP, FF_MERGE_STEP, MERGE_STEP, MERGE_TIMEOUT_MS, PUSH_STEP, PUSH_TIMEOUT_MS, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
 import { message, release } from "./fakes.ts";
 import { callTool, CONFLICTS, type ExecState, fakeExec, isRead, opsSetup } from "./ops-fakes.ts";
@@ -311,6 +311,10 @@ for (const action of ACTIONS) {
           expect(finished.followUp).toBeNull();
           expect(finished.release).toMatchObject({ status: "failed", sha: MERGED, failedStep: PUSH_STEP });
         }
+        // pnpm-lock.yaml changes the supervisor, and make install did not run after the push: the supervisor keeps its
+        // old code (WT-800).
+        expect(tools.supervisorChange()).toBe("not-installed");
+        expect(finished.summary).not.toContain(SUPERVISOR_RESTART);
       });
     }
 

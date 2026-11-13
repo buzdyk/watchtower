@@ -184,6 +184,8 @@ export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {},
       sleep: async (ms) => {
         clock.at += ms;
       },
+      // The supervisor of make supervisor runs in the loop.
+      inLoop: true,
       ...context,
     });
   const tools = make();

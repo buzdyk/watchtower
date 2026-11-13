@@ -17,7 +17,7 @@ import {
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
-import { createOpsTools, executeNote, GO_ON, PROJECT_RESTART_LINE, PROJECT_RESTART_SAME_LINE, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, type OpsToolset } from "../src/ops-tools.ts";
+import { createOpsTools, executeNote, GO_ON, PROJECT_RESTART_LINE, PROJECT_RESTART_SAME_LINE, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, SUPERVISOR_RESTART, type OpsToolset } from "../src/ops-tools.ts";
 import { createOps } from "../src/ops.ts";
 import { noAnswer, POST_TIMEOUT_MS, POST_WAITS_MS, retryPost } from "../src/post.ts";
 import { OPS_RESTART_PROMPT, opsPrompt } from "../src/prompts.ts";
@@ -37,7 +37,9 @@ import {
   SUPERVISOR_STOP_WAITS,
   SUPERVISOR_STOPPED,
   stopOnSignals,
+  superviseFromEnv,
   superviseThenExit,
+  waitOpsIdle,
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { assistant, deferred, fakeClient, init, question, release, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
@@ -74,7 +76,7 @@ const SUPERVISOR_ID = "00000000-0000-4000-8000-0000000000c3";
 
 async function setup(
   turns: Turn[],
-  over: { exec?: Parameters<typeof fakeExec>[0]; now?: () => number; probe?: Client; heartbeatMs?: number; wrap?: (c: Client) => Client; team?: string } = {},
+  over: { exec?: Parameters<typeof fakeExec>[0]; now?: () => number; probe?: Client; heartbeatMs?: number; wrap?: (c: Client) => Client; team?: string; inLoop?: boolean } = {},
 ) {
   const { fake, client, lease } = fakeClient();
   const exec = fakeExec(over.exec);
@@ -92,6 +94,8 @@ async function setup(
     id: SUPERVISOR_ID,
     opsTools: q.opsTools,
     log,
+    // The supervisor of make supervisor runs in the loop.
+    inLoop: over.inLoop ?? true,
     ...(over.now ? { now: over.now } : {}),
     ...(over.probe ? { probe: over.probe } : {}),
     ...(over.heartbeatMs ? { heartbeatMs: over.heartbeatMs } : {}),
@@ -351,13 +355,15 @@ describe("the supervisor", () => {
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", error: expect.stringContaining("watchtower-db is exited") }));
     });
 
-    it("says in the summary to run make supervisor when the files since the previous release change the contract", async () => {
+    it("says in the summary that the supervisor starts again when the files since the previous release change the contract, and restarts after the report", async () => {
       // The fast-forward is a no-op: the files come from the previous SHA, not from this pull.
       const s = await setup([releaseTurn("done", "Released.")], { exec: { behind: 0, diffs: { [`${PREV}..${"a".repeat(40)}`]: ["packages/contract/src/schemas.ts", "compose.yaml"] } } });
       s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
-      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.stringContaining("Run `make supervisor` to load the new supervisor.") }));
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.stringContaining("The supervisor starts again on the new code after this run.") }));
+      expect(s.fake.releases.finish).toHaveBeenCalledTimes(1);
+      expect(s.supervisor.restarting()).toBe(true);
     });
 
     it("resumes after a restart in the middle of a release, runs no step again, and reports the release once, at op_finish, with failedStep op_execute", async () => {
@@ -1813,6 +1819,396 @@ describe("the supervisor", () => {
       expect(s.fake.health).not.toHaveBeenCalled();
       expect(s.log).toHaveBeenCalledWith(SUPERVISOR_CONTRACT);
     });
+  });
+});
+
+// After the end of a run whose steps changed the code that the supervisor loads, the supervisor stops and cli.ts exits
+// with SUPERVISOR_RESTART_EXIT. The loop of the Makefile starts it again on the new code.
+describe("the restart of the supervisor after a run that changed it", () => {
+  const pullTurn = (status: "done" | "failed", summary: string): Turn =>
+    async function* ({ call }) {
+      await call(OP_EXECUTE);
+      await call(OP_FINISH, { status, summary });
+      yield result();
+    };
+
+  it("restarts after a done pull that changed the supervisor, and claims no other run first", async () => {
+    const s = await setup([pullTurn("done", "Pulled.")], { exec: { files: ["packages/runner/src/supervisor.ts"] } });
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.stringContaining("The supervisor starts again on the new code after this run.") }));
+    expect(s.supervisor.restarting()).toBe(true);
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(1);
+    expect(s.fake.wakeups.pending).toHaveBeenCalledTimes(1);
+  });
+
+  it("restarts after a failed pull that changed the supervisor, when its make install succeeded", async () => {
+    const s = await setup([pullTurn("failed", "The agent stopped.")], { exec: { files: ["packages/contract/src/client.ts"] } });
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
+    expect(s.supervisor.restarting()).toBe(true);
+  });
+
+  // A new start on the new code with the old node_modules can fail to import: the loop then ends with no supervisor.
+  it("does not restart after a pull whose make install fails, and restarts after the next pull whose make install succeeds, with no change", async () => {
+    const s = await setup([pullTurn("failed", "make install failed."), pullTurn("done", "Pulled again.")], {
+      exec: { files: ["packages/runner/src/x.ts", "pnpm-lock.yaml"] },
+    });
+    const real = s.exec.exec.getMockImplementation()!;
+    let installs = 0;
+    s.exec.exec.mockImplementation(async (file, args, o) => {
+      if ([file, ...args].join(" ") === "make install" && ++installs === 1) return { exitCode: 1, output: "ERR\n" };
+      return real(file, args, o);
+    });
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", summary: expect.stringContaining(NOT_INSTALLED) }));
+    expect(s.supervisor.restarting()).toBe(false);
+    // The second pull is a no-op: the checkout is at origin/main.
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ id: "ops2", watchId: "wops2", opsAction: "pull" }));
+    await tickAndWait(s.supervisor);
+    expect(installs).toBe(2);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith(
+      "ops2",
+      expect.objectContaining({ status: "done", summary: expect.stringContaining(`An earlier pull or release changed the supervisor, and the make install of this run succeeded. ${SUPERVISOR_RESTART}`) }),
+    );
+    expect(s.supervisor.restarting()).toBe(true);
+  });
+
+  // Out of the loop, an exit with SUPERVISOR_RESTART_EXIT starts no new supervisor.
+  it("does not restart out of the loop, says to run make supervisor, and claims the next run", async () => {
+    const s = await setup([pullTurn("done", "Pulled.")], { exec: { files: ["packages/runner/src/supervisor.ts"] }, inLoop: false });
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", summary: expect.stringContaining(`The pull changed the supervisor. ${NOT_IN_LOOP}`) }));
+    expect(s.supervisor.restarting()).toBe(false);
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+  });
+
+  // The steps change the supervisor after the query threw: the end of the run waits for them (WT-800).
+  for (const action of ["release", "pull"] as const) {
+    it(`restarts after a turn whose query throws while op_execute runs, when the steps change the supervisor: ${action}`, async () => {
+      const PREV = "c".repeat(40);
+      const s = await setup(
+        [
+          async function* ({ call }) {
+            void call(OP_EXECUTE);
+            await vi.waitFor(() => expect(finish).toBeDefined());
+            throw new Error("the SDK broke");
+          },
+        ],
+        { exec: action === "release" ? { diffs: { [`${PREV}..${"b".repeat(40)}`]: ["packages/runner/src/supervisor.ts"] } } : { files: ["packages/runner/src/supervisor.ts"] } },
+      );
+      const real = s.exec.exec.getMockImplementation()!;
+      let finish!: (r: { exitCode: number; output: string }) => void;
+      s.exec.exec.mockImplementation(async (file, args, o) => {
+        if ([file, ...args].join(" ") !== "make install") return real(file, args, o);
+        return new Promise((resolve) => (finish = resolve));
+      });
+      if (action === "release") s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+      s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: action }));
+      await s.supervisor.tick();
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      await settled();
+      expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ status: "failed" }));
+      finish({ exitCode: 0, output: "" });
+      await s.supervisor.idle();
+      expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", summary: expect.stringContaining(SUPERVISOR_RESTART) }));
+      expect(s.supervisor.restarting()).toBe(true);
+    });
+  }
+
+  it("restarts after a release that ends failed with no op_finish, after its report", async () => {
+    const PREV = "c".repeat(40);
+    const s = await setup(
+      [
+        async function* ({ call }) {
+          await call(OP_EXECUTE);
+          yield result({ subtype: "error_max_turns" });
+        },
+      ],
+      { exec: { diffs: { [`${PREV}..${"b".repeat(40)}`]: ["pnpm-lock.yaml"] } } },
+    );
+    s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
+    await tickAndWait(s.supervisor);
+    expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", expect.objectContaining({ status: "failed", failedStep: "op_finish" }), { timeoutMs: POST_TIMEOUT_MS });
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
+    expect(s.supervisor.restarting()).toBe(true);
+  });
+
+  it("does not restart after a run whose steps changed no file that the supervisor loads", async () => {
+    const s = await setup([pullTurn("done", "Pulled.")], { exec: { files: ["packages/api/src/app.ts", "watchtower.yaml"] } });
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", opsFollowUp: "runner" }));
+    expect(s.supervisor.restarting()).toBe(false);
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not restart after a run with no op_execute", async () => {
+    const s = await setup([
+      async function* ({ call }) {
+        await call(OP_FINISH, { status: "failed", summary: "Not now." });
+        yield result();
+      },
+    ]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
+    expect(s.supervisor.restarting()).toBe(false);
+  });
+
+  it("does not restart while the run waits for an answer, and restarts when the answer turn ends the run", async () => {
+    const s = await setup(
+      [
+        async function* ({ call }) {
+          yield init("sdk-ops");
+          await call(OP_EXECUTE);
+          await call(ASK_QUESTION, goOnQuestion);
+          yield result();
+        },
+        async function* ({ call }) {
+          await call(OP_FINISH, { status: "failed", summary: "Stopped on the answer." });
+          yield result();
+        },
+      ],
+      { exec: { files: ["packages/runner/src/ops.ts"] } },
+    );
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "waiting" }));
+    expect(s.supervisor.restarting()).toBe(false);
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
+    s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(STOP)]));
+    s.fake.questions.get.mockResolvedValue(answeredWith(STOP));
+    s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "pull", status: "waiting", sdkSessionId: "sdk-ops" }));
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith(
+      "ops1",
+      expect.objectContaining({ status: "failed", summary: expect.stringContaining("The steps of this run changed the supervisor. The supervisor starts again on the new code after this run.") }),
+    );
+    expect(s.supervisor.restarting()).toBe(true);
+  });
+
+  it("says that the supervisor keeps its old code in the answer turn that ends the run, when the make install of the first turn failed", async () => {
+    const s = await setup(
+      [
+        async function* ({ call }) {
+          yield init("sdk-ops");
+          await call(OP_EXECUTE);
+          await call(ASK_QUESTION, goOnQuestion);
+          yield result();
+        },
+        async function* ({ call }) {
+          await call(OP_FINISH, { status: "failed", summary: "Stopped on the answer." });
+          yield result();
+        },
+      ],
+      { exec: { files: ["packages/runner/src/ops.ts"], fail: { "make install": { exitCode: 1, output: "ERR\n" } } } },
+    );
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "waiting" }));
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
+    s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(STOP)]));
+    s.fake.questions.get.mockResolvedValue(answeredWith(STOP));
+    s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "pull", status: "waiting", sdkSessionId: "sdk-ops" }));
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith(
+      "ops1",
+      expect.objectContaining({ status: "failed", summary: expect.stringContaining(`The steps of this run changed the supervisor. ${NOT_INSTALLED}`) }),
+    );
+    expect(s.supervisor.restarting()).toBe(false);
+  });
+
+  // Two runs at a time: ops1 waits for an answer, and ops2 runs. ops1 asks after op_execute.
+  const executeAndAsk: Turn = async function* ({ call }) {
+    yield init("sdk-ops");
+    await call(OP_EXECUTE);
+    await call(ASK_QUESTION, goOnQuestion);
+    yield result();
+  };
+  const finishOnAnswer: Turn = async function* ({ call }) {
+    await call(OP_FINISH, { status: "failed", summary: "Stopped on the answer." });
+    yield result();
+  };
+
+  // The pulls fast-forward each time, with a file that the supervisor loads. The make install calls with a number in
+  // fails fail: 1 is the call of ops1, 2 the call of ops2.
+  async function twoRuns(turns: Turn[], fails: number[], inLoop: boolean) {
+    const s = await setup(turns, { exec: { files: ["packages/runner/src/ops.ts"] }, inLoop });
+    const real = s.exec.exec.getMockImplementation()!;
+    let installs = 0;
+    s.exec.exec.mockImplementation(async (file, args, o) => {
+      if ([file, ...args].join(" ") === "make install" && fails.includes(++installs)) return { exitCode: 1, output: "ERR\n" };
+      return real(file, args, o);
+    });
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "waiting" }));
+    // The pull of ops2 fast-forwards too, with the same files.
+    Object.assign(s.exec.state, { head: "a".repeat(40), behind: 2 });
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ id: "ops2", watchId: "wops2", opsAction: "pull" }));
+    await tickAndWait(s.supervisor);
+    const answer = async () => {
+      s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
+      s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(STOP)]));
+      s.fake.questions.get.mockResolvedValue(answeredWith(STOP));
+      s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "pull", status: "waiting", sdkSessionId: "sdk-ops" }));
+      await tickAndWait(s.supervisor);
+    };
+    return { ...s, answer };
+  }
+
+  // The make install of ops2 installed the change of ops1 too, but out of the loop nothing loads it (WT-800).
+  it("says to run make supervisor in the answer turn of a run whose make install failed, after the make install of another run succeeded, out of the loop", async () => {
+    const s = await twoRuns([executeAndAsk, pullTurn("done", "Pulled."), finishOnAnswer], [1], false);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops2", expect.objectContaining({ status: "done", summary: expect.stringContaining(`The pull changed the supervisor. ${NOT_IN_LOOP}`) }));
+    await s.answer();
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith(
+      "ops1",
+      expect.objectContaining({ status: "failed", summary: expect.stringContaining(`The steps of this run changed the supervisor. ${NOT_IN_LOOP}`) }),
+    );
+    expect(s.supervisor.restarting()).toBe(false);
+  });
+
+  it("restarts after the answer turn of a run whose make install failed, after the make install of a run that waits succeeded, in the loop", async () => {
+    const s = await twoRuns([executeAndAsk, executeAndAsk, finishOnAnswer], [1], true);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops2", expect.objectContaining({ status: "waiting" }));
+    expect(s.supervisor.restarting()).toBe(false);
+    await s.answer();
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith(
+      "ops1",
+      expect.objectContaining({ status: "failed", summary: expect.stringContaining(`The steps of this run changed the supervisor. ${SUPERVISOR_RESTART}`) }),
+    );
+    expect(s.supervisor.restarting()).toBe(true);
+  });
+
+  // The make install of ops2 failed after the make install of ops1 succeeded: a new start can fail on the
+  // dependencies of ops2 (WT-800).
+  it("does not restart after the answer turn of a run whose make install succeeded, when the make install of another run failed after it", async () => {
+    const s = await twoRuns([executeAndAsk, pullTurn("failed", "make install failed."), finishOnAnswer], [2], true);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops2", expect.objectContaining({ status: "failed", summary: expect.stringContaining(NOT_INSTALLED) }));
+    expect(s.supervisor.restarting()).toBe(false);
+    await s.answer();
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith(
+      "ops1",
+      expect.objectContaining({ status: "failed", summary: expect.stringContaining(`The steps of this run changed the supervisor, and the make install of a later run did not succeed. ${NOT_INSTALLED}`) }),
+    );
+    expect(s.fake.runs.update).not.toHaveBeenLastCalledWith("ops1", expect.objectContaining({ summary: expect.stringContaining(SUPERVISOR_RESTART) }));
+    expect(s.supervisor.restarting()).toBe(false);
+  });
+
+  it("serve returns after the run, with no stop signal", async () => {
+    const s = await setup([pullTurn("done", "Pulled.")], { exec: { files: ["packages/runner/src/ops.ts"] } });
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
+    await s.supervisor.serve(new AbortController().signal);
+    expect(s.supervisor.restarting()).toBe(true);
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(1);
+    expect(s.log).toHaveBeenCalledWith("ops run ops1: the run changed the supervisor. The supervisor stops and starts again on the new code.");
+  });
+
+  it("does not restart on a stop: the stop interrupts the run", async () => {
+    const started = deferred();
+    const s = await setup(
+      [
+        async function* ({ call, options }) {
+          await call(OP_EXECUTE);
+          started.resolve();
+          await new Promise((resolve) => options.abortController!.signal.addEventListener("abort", resolve));
+          yield result();
+        },
+      ],
+      { exec: { files: ["packages/runner/src/ops.ts"] } },
+    );
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
+    await s.supervisor.tick();
+    await started.promise;
+    await s.supervisor.stop();
+    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED, { runner: SUPERVISOR_ID });
+    expect(s.supervisor.restarting()).toBe(false);
+  });
+});
+
+describe("superviseFromEnv", () => {
+  // A supervisor whose serve resolves at once, as after the end of a run that changed it, and gives "restart" for the
+  // inLoop of its deps: in the loop, that run makes it restart.
+  const start = async (env: NodeJS.ProcessEnv) => {
+    const create = vi.fn((deps: { inLoop?: boolean }) => ({
+      serve: async () => (deps.inLoop === true ? ("restart" as const) : ("stopped" as const)),
+      stop: vi.fn(async () => {}),
+    }));
+    const exit = vi.fn();
+    const signals = new EventEmitter();
+    const shutdown = new AbortController();
+    const { client } = fakeClient();
+    await superviseFromEnv({ client, query: vi.fn() as unknown as QueryFn, ops: createOps({ exec: vi.fn(), cwd: "/x" }), cwd: "/x", team: "WT" }, shutdown, {
+      env,
+      signals,
+      create,
+      exit,
+      log: vi.fn(),
+    });
+    return { create, exit, signals, shutdown };
+  };
+
+  it("gives inLoop true with SUPERVISOR_LOOP=1, and exits with 75 after a restart", async () => {
+    const { create, exit } = await start({ SUPERVISOR_LOOP: "1" });
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ inLoop: true, cwd: "/x" }));
+    expect(exit.mock.calls).toEqual([[75]]);
+  });
+
+  it("gives inLoop false without SUPERVISOR_LOOP=1, and exits with 0", async () => {
+    for (const env of [{}, { SUPERVISOR_LOOP: "0" }]) {
+      const { create, exit } = await start(env);
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ inLoop: false }));
+      expect(exit.mock.calls).toEqual([[0]]);
+    }
+  });
+
+  it("stops the supervisor on SIGTERM, then aborts shutdown", async () => {
+    const { create, signals, shutdown } = await start({ SUPERVISOR_LOOP: "1" });
+    signals.emit("SIGTERM");
+    const supervisor = create.mock.results[0]!.value;
+    expect(supervisor.stop).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(shutdown.signal.aborted).toBe(true));
+  });
+});
+
+describe("waitOpsIdle", () => {
+  it("waits while an ops run is running and through an api error, then resolves", async () => {
+    const { fake, client } = fakeClient();
+    fake.runs.listReadable
+      .mockResolvedValueOnce({ runs: [run({ id: "ops1", kind: "ops", status: "running" })], unreadable: [] })
+      .mockRejectedValueOnce(new Error("fetch failed"))
+      .mockResolvedValueOnce({ runs: [run({ id: "dev1", kind: "implementation", status: "running" })], unreadable: [] });
+    const log = vi.fn();
+    await waitOpsIdle({ client, pollMs: 1, log });
+    expect(fake.runs.listReadable).toHaveBeenCalledTimes(3);
+    expect(fake.runs.listReadable).toHaveBeenCalledWith({ status: "running" });
+    expect(log.mock.calls.map(([line]) => line)).toEqual([
+      "wait-ops-idle: the ops run ops1 is running. A new read each 0.001 s.",
+      "wait-ops-idle: no list of the running runs (Error: fetch failed). A new read each 0.001 s.",
+    ]);
+  });
+
+  it("counts a running run that the contract cannot read with the raw kind ops, and no unreadable run of another kind", async () => {
+    const { fake, client } = fakeClient();
+    serveRuns(fake, [{ id: "x1", kind: "nope", status: "running" }]);
+    const other = await client.runs.listReadable({ status: "running" });
+    serveRuns(fake, [{ id: "ops9", kind: "ops", status: "running" }]);
+    const ops = await client.runs.listReadable({ status: "running" });
+    expect([other.unreadable.length, ops.unreadable.length]).toEqual([1, 1]);
+    fake.runs.listReadable.mockReset().mockResolvedValueOnce(ops).mockResolvedValueOnce(other);
+    const log = vi.fn();
+    await waitOpsIdle({ client, pollMs: 1, log });
+    expect(fake.runs.listReadable).toHaveBeenCalledTimes(2);
+    expect(log).toHaveBeenCalledWith("wait-ops-idle: the ops run ops9 is running. A new read each 0.001 s.");
   });
 });
 

@@ -257,7 +257,7 @@ A blocker in another team does not hold or stack a dev run: its code is in anoth
 
 ## watchtower.yaml
 
-`watchtower.yaml` is at the root of the checkout that runs the runner, not of `WATCHTOWER_REPO`. The runner reads the file when it starts. A key or a value that the runner does not know stops its start. The start log names each value and its source.
+`watchtower.yaml` is at the root of the checkout that runs the runner, not of `WATCHTOWER_REPO`. The runner reads the file only when it starts. A pull or a release that changes the file gives the follow-up `runner`, or `up` when a file of the `up` row changed too: see [supervisor.md](supervisor.md#the-follow-up-of-a-pull). A key or a value that the runner does not know stops its start. The start log names each value and its source.
 
 | Key | Values | Default |
 |---|---|---|

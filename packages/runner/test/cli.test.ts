@@ -213,9 +213,45 @@ describe("serveThenExit at the stop", () => {
   }, 60_000);
 });
 
+// A process that supervises with superviseThenExit. Its serve resolves at once, as after the end of a run that changed
+// the supervisor, and gives "restart" when RESTARTING=1. A timer holds the event loop, as a poll call in flight. The
+// tests of superviseFromEnv pin the read of SUPERVISOR_LOOP and the call of superviseThenExit with fakes, and this test
+// pins the exit code of a real process.
+const endedServe = `
+import { superviseThenExit } from "./src/supervisor.ts";
+setInterval(() => {}, 1000);
+void superviseThenExit({ serve: async () => (process.env.RESTARTING === "1" ? "restart" : "stopped") }, new AbortController().signal);
+`;
+
+describe("superviseThenExit in a process", () => {
+  for (const [restarting, code] of [
+    ["1", 75],
+    ["0", 0],
+  ] as const) {
+    it(`exits with ${code} when serve gives ${restarting === "1" ? "restart" : "stopped"}, also while a timer holds the event loop`, async () => {
+      const child = spawn(join(dir, "node_modules/.bin/tsx"), ["-e", endedServe], {
+        cwd: dir,
+        stdio: ["ignore", "ignore", "pipe"],
+        env: { ...process.env, RESTARTING: restarting },
+      });
+      let stderr = "";
+      child.stderr.on("data", (chunk) => (stderr += chunk));
+      try {
+        const exited = await Promise.race([
+          new Promise<number | null>((resolve) => child.on("exit", (c) => resolve(c))),
+          new Promise<string>((resolve) => setTimeout(() => resolve("no exit"), childMs)),
+        ]);
+        expect(exited, stderr).toBe(code);
+      } finally {
+        child.kill("SIGKILL");
+      }
+    }, 60_000);
+  }
+});
+
 // A process with the supervisor of NS on a stub api and a stub query that serves with superviseThenExit. The stub
 // api gives one runner run to the claim. The turn of the agent ends with no op_finish, so the run ends failed. Each
-// call of the stub api goes to stderr, as "call <path>". cli supervise calls superviseThenExit (src/cli.ts), and no
+// call of the stub api goes to stderr, as "call <path>". cli supervise calls superviseThenExit through superviseFromEnv (src/cli.ts), and no
 // test runs that call: a run of the runner does not start a supervisor.
 const projectSupervise = `
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
@@ -370,4 +406,65 @@ describe("cli supervise", () => {
       });
     }
   }, 120_000);
+});
+
+// The handover of the Makefile runs cli wait-ops-idle before it stops a supervisor outside the loop.
+describe("cli wait-ops-idle", () => {
+  it("waits while an ops run is running and through an api error, then exits 0", async () => {
+    const answers = [
+      { status: 200, body: JSON.stringify([run({ id: "ops1", kind: "ops", status: "running" })]) },
+      { status: 500, body: JSON.stringify({ error: "boom" }) },
+      { status: 200, body: JSON.stringify([run({ id: "dev1", kind: "implementation", status: "running" })]) },
+    ];
+    const requests: string[] = [];
+    const server = createServer((req, res) => {
+      requests.push(`${req.method} ${req.url}`);
+      const answer = answers[Math.min(requests.length, answers.length) - 1]!;
+      res.writeHead(answer.status, { "content-type": "application/json" });
+      res.end(answer.body);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const { stderr } = await exec("node_modules/.bin/tsx", ["src/cli.ts", "wait-ops-idle", "--poll-ms", "100"], {
+        cwd: dir,
+        timeout: childMs,
+        env: { ...process.env, WATCHTOWER_API_URL: `http://127.0.0.1:${port}`, WATCHTOWER_TOKEN: "" },
+      });
+      expect(requests).toEqual(Array(3).fill("GET /runs?status=running"));
+      expect(stderr).toContain("wait-ops-idle: the ops run ops1 is running.");
+      expect(stderr).toContain("wait-ops-idle: no list of the running runs");
+      expect(stderr).toContain("wait-ops-idle: no ops run is running.");
+    } finally {
+      server.close();
+    }
+  }, 60_000);
+
+  it("waits while the api does not answer", async () => {
+    // A port with no listener first: the api is down. Then the api answers with no running run.
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end("[]");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    const child = spawn(join(dir, "node_modules/.bin/tsx"), ["src/cli.ts", "wait-ops-idle", "--poll-ms", "100"], {
+      cwd: dir,
+      stdio: ["ignore", "ignore", "pipe"],
+      env: { ...process.env, WATCHTOWER_API_URL: `http://127.0.0.1:${port}`, WATCHTOWER_TOKEN: "" },
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
+    try {
+      await vi.waitFor(() => expect(stderr).toContain("wait-ops-idle: no list of the running runs"), { timeout: childMs, interval: 50 });
+      expect(child.exitCode).toBeNull();
+      await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+      expect(await exited, stderr).toBe(0);
+    } finally {
+      child.kill("SIGKILL");
+      server.close();
+    }
+  }, 60_000);
 });

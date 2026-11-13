@@ -17,13 +17,14 @@ import { runnerRepos } from "./repos.ts";
 import { createRunner, serveThenExit } from "./runner.ts";
 import { stackReportFromEnv } from "./stack-report.ts";
 import { stackSweepFromEnv } from "./stacks.ts";
-import { createSupervisor, patientClient, stopOnSignals, superviseThenExit } from "./supervisor.ts";
+import { patientClient, superviseFromEnv, WAIT_OPS_IDLE_MS, waitOpsIdle } from "./supervisor.ts";
 import { teamClient, teamFromEnv, teamIfSet } from "./team.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
   cli serve [--max-runs 5]
   cli supervise
+  cli wait-ops-idle
   cli run [WT-12] [--kind scoping|implementation|handoff|merge|answer|chat] [--prompt "text"]
   A run without an issue starts a chat, in the team of WATCHTOWER_TEAM when it is set.
   serve works for the team of WATCHTOWER_TEAM, for example WT.`;
@@ -44,6 +45,8 @@ const { positionals, values } = parseArgs({
     kind: { type: "string" },
     prompt: { type: "string" },
     "max-runs": { type: "string" },
+    // wait-ops-idle: the time between two reads, in ms. For the tests.
+    "poll-ms": { type: "string" },
   },
 });
 
@@ -54,6 +57,13 @@ switch (positionals[0]) {
   case "supervise":
     await supervise();
     break;
+  case "wait-ops-idle": {
+    const pollMs = values["poll-ms"] === undefined ? WAIT_OPS_IDLE_MS : Number(values["poll-ms"]);
+    if (!Number.isInteger(pollMs) || pollMs <= 0) fail("--poll-ms must be a whole number of 1 or more.");
+    await waitOpsIdle({ client, pollMs });
+    console.error("wait-ops-idle: no ops run is running.");
+    break;
+  }
   case "run": {
     const issue = positionals[1] ?? null;
     let team: string | undefined;
@@ -173,18 +183,20 @@ async function supervise(): Promise<void> {
   }
   const checkout = cliCheckout();
   const shutdown = new AbortController();
-  const supervisor = createSupervisor({
-    client: patientClient(client, { signal: shutdown.signal }),
-    probe: client,
-    query,
-    ops: createOps({ exec: spawnExec, cwd: checkout }),
-    cwd: checkout,
-    team,
-  });
-  stopOnSignals(process, () => void supervisor.stop().then(() => shutdown.abort()));
   console.error(`supervisor: team ${team}, pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
-  // Exits with SUPERVISOR_RESTART_EXIT after a runner run of a project, else with 0.
-  await superviseThenExit(supervisor, shutdown.signal);
+  // Exits with SUPERVISOR_RESTART_EXIT after a runner run of a project, or after a run that changed the supervisor in
+  // the loop, else with 0.
+  await superviseFromEnv(
+    {
+      client: patientClient(client, { signal: shutdown.signal }),
+      probe: client,
+      query,
+      ops: createOps({ exec: spawnExec, cwd: checkout }),
+      cwd: checkout,
+      team,
+    },
+    shutdown,
+  );
 }
 
 function fail(message: string): never {

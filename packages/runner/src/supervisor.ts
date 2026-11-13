@@ -51,8 +51,9 @@ export const SUPERVISOR_CONTRACT =
 // then starts again on it (ADR 0033, Runner package).
 export const PROJECT_SUPERVISOR_CONTRACT =
   "supervisor: the contract of this supervisor is not the contract of the api. Run the runner action of the Ops page: it installs the runner package of the api, and the supervisor starts again on it";
-// The exit code of a supervisor in a project after the end of a runner run. The start script of the runner package
-// starts the supervisor again only for this code (WT-794).
+// The exit code of a supervisor that ends to start again: in a project after the end of a runner run, and in the loop
+// of WT after the end of a run that changed the supervisor. The start script of the runner package, and
+// scripts/supervisor-loop, start the supervisor again only for this code (WT-794, WT-800).
 export const SUPERVISOR_RESTART_EXIT = 75;
 // The log line before that exit, after a watchtower install that exited 0 in this process.
 export const SUPERVISOR_RESTARTS = `supervisor: the runner action ended. The supervisor stops and exits with ${SUPERVISOR_RESTART_EXIT}, to start again on the new package`;
@@ -91,6 +92,9 @@ export type SupervisorDeps = {
   log?: (line: string) => void;
   // For the tests: the ops tools of each turn.
   opsTools?: typeof createOpsTools;
+  // True when scripts/supervisor-loop runs this supervisor (SUPERVISOR_LOOP=1). Only then does the supervisor stop
+  // after a run that changed it: out of the loop, nothing starts it again.
+  inLoop?: boolean;
 };
 
 type OpsRun = Run & { opsAction: OpsAction };
@@ -112,6 +116,7 @@ export function createSupervisor({
   now = Date.now,
   log = console.error,
   opsTools = createOpsTools,
+  inLoop = false,
 }: SupervisorDeps) {
   // Each call of the supervisor to a route of one team sends the team of the supervisor.
   const client = teamClient(apiClient, team);
@@ -147,7 +152,19 @@ export function createSupervisor({
   );
   // True after a read of another contract version, until a read of the same version. The line logs once.
   let otherContract = false;
-  // Aborts when a runner run of a project ended: serve then stops, and gives "restart".
+  // The IDs of the runs whose op_execute in this process changed the code that the supervisor loads, with a make
+  // install that succeeded. A run that waits for an answer keeps its ID here, and the later turn that ends the run
+  // gets supervisorChanged. A make install that succeeds moves the IDs of notInstalled here.
+  const changedSupervisor = new Set<string>();
+  // The IDs of the runs whose op_execute in this process changed the code that the supervisor loads, with a make
+  // install that did not succeed. The later turn that ends the run gets supervisorNotInstalled.
+  const notInstalled = new Set<string>();
+  // True after an op_execute that changed the code that the supervisor loads, and whose make install did not succeed.
+  // The supervisor keeps its old code: a new start on the old dependencies can fail. The next pull or release whose
+  // make install succeeds then gives installed, also when it changes no file.
+  let restartPending = false;
+  // Aborts after the end of a runner run of a project, or of a run that changed the supervisor in the loop: serve
+  // then stops, and gives "restart".
   const restart = new AbortController();
 
   // One tick: the heartbeat check, then one wakeup or one claim when no run is in progress.
@@ -401,7 +418,19 @@ export function createSupervisor({
   async function runTurn(r: OpsRun, prompt: string, resumeId: string | null, onStart?: () => Promise<void>): Promise<OpsToolset | null> {
     const abortController = new AbortController();
     const beats = beat(r.id, abortController.signal);
-    const tools: OpsToolset = opsTools({ client: apiClient, probe: apiProbe, run: r, team, ops, mask, log });
+    const tools: OpsToolset = opsTools({
+      client: apiClient,
+      probe: apiProbe,
+      run: r,
+      team,
+      ops,
+      mask,
+      log,
+      supervisorChanged: changedSupervisor.has(r.id),
+      supervisorNotInstalled: notInstalled.has(r.id),
+      restartPending,
+      inLoop,
+    });
     controllers.set(abortController, tools);
     // A stop can come after the stop checks of tick and before the turn is in controllers. The turn then runs no
     // query, and its run is interrupted.
@@ -482,6 +511,21 @@ export function createSupervisor({
     const flushWait = new AbortController();
     await Promise.race([activity.flush(), sleep(ACTIVITY_FLUSH_MS, flushWait.signal)]);
     flushWait.abort();
+    // A query that throws can leave op_execute running, and its steps can still change the supervisor. op_finish
+    // refuses while op_execute runs, and op_execute refuses after op_finish.
+    await tools.executing();
+    const change = tools.supervisorChange();
+    if (change === "installed") {
+      changedSupervisor.add(r.id);
+      restartPending = false;
+      // The make install that succeeded installed the code of the runs that wait with a make install that did not
+      // succeed, so their later turns get supervisorChanged.
+      for (const other of notInstalled) changedSupervisor.add(other);
+      notInstalled.clear();
+    } else if (change === "not-installed") {
+      notInstalled.add(r.id);
+      restartPending = true;
+    }
     // The restart line of a runner run of a project. turn() restarts the supervisor only when no stop came, so the
     // line goes in only when no stop came. A stop after this check still wins: the summary then has the line, and
     // the supervisor exits 0. When the change of the status fails after the message, turn() does not restart, and
@@ -506,6 +550,7 @@ export function createSupervisor({
         runner: id,
       });
       log(`ops run ${r.id}: ${r.opsAction} ${status}${finished.followUp ? `, follow-up ${finished.followUp}` : ""}`);
+      restartAfter(r.id);
       return tools;
     }
     // The run waits for the answer only after the turn, so an answer during the turn starts no second turn.
@@ -518,18 +563,14 @@ export function createSupervisor({
       return null;
     }
     const lines = [mask(error ? `${error.replace(/\.+$/, "")}. ${NO_FINISH}` : NO_FINISH)];
-    // A query that throws can leave op_execute running: the line waits for the result of the install.
-    if (isProject(team) && r.opsAction === "runner") {
-      await tools.executing();
-      const line = restartLine();
-      if (line) lines.push(line);
-    }
+    // The turn waited for the op_execute in progress above, so the line has the result of the install.
+    const line = restartLine();
+    if (line) lines.push(line);
     // A release that ends with no op_finish ends failed, so its report goes out now, once, before the end of the run.
-    // A query that throws can leave op_execute running: the report waits for the result of the steps, as stop() does.
+    // The turn waited for the op_execute in progress above, so the report has the result of the steps, as stop() does.
     // An error here does not hold the end of the run: the summary has it, and the run ends failed.
     if (r.opsAction === "release") {
       try {
-        await tools.executing();
         const end = await tools.failedRelease();
         lines.push(...end.lines);
         // The run ends failed here, so notDone changes nothing: only the line counts.
@@ -540,9 +581,25 @@ export function createSupervisor({
         lines.push(notRecorded(err));
       }
     }
+    lines.push(...tools.supervisorLines().map(mask));
     const reason = lines.join("\n\n");
     await client.runs.update(r.id, { status: "failed", error: reason, summary: reason, runner: id });
+    restartAfter(r.id);
     return tools;
+  }
+
+  // After the end of a run that changed the code that the supervisor loads, with a make install that succeeded: the
+  // supervisor in the loop claims no other run, and serve stops and gives "restart". A run that waits for an
+  // answer does not end, so it does not get here. Out of the loop, the supervisor goes on with its old code. After a
+  // make install that did not succeed (restartPending), it goes on with its old code too: a new start can fail on the
+  // dependencies of that install.
+  function restartAfter(runId: string): void {
+    // The run ends, so no later turn reads its ID.
+    notInstalled.delete(runId);
+    if (!changedSupervisor.delete(runId) || restartPending || stopped || !inLoop) return;
+    log(`ops run ${runId}: the run changed the supervisor. The supervisor stops and starts again on the new code.`);
+    stopped = true;
+    restart.abort();
   }
 
   // PUT /runs/:id/release, with a timeout on each try (retryPost): the api answers a retry of a PUT that it wrote with
@@ -595,8 +652,8 @@ export function createSupervisor({
     }
   }
 
-  // Serves until the signal, then gives "stopped". After the end of a runner run of a project, it stops the
-  // supervisor and gives "restart".
+  // Serves until the signal, then gives "stopped". After the end of a runner run of a project, or of a run that
+  // changed the supervisor in the loop, it stops the supervisor and gives "restart".
   async function serve(signal: AbortSignal): Promise<"stopped" | "restart"> {
     const until = AbortSignal.any([signal, restart.signal]);
     const reporting = report(until);
@@ -632,15 +689,16 @@ export function createSupervisor({
     await idle();
   }
 
-  return { tick, serve, idle, stop, interruptStale };
+  return { tick, serve, idle, stop, interruptStale, restarting: () => restart.signal.aborted };
 }
 
 // Serves until the signal, then exits: with SUPERVISOR_RESTART_EXIT when serve gives "restart", else with 0. The
-// start script of the runner package starts the supervisor again only after SUPERVISOR_RESTART_EXIT.
+// start script of the runner package, and scripts/supervisor-loop in WT, start the supervisor again only after
+// SUPERVISOR_RESTART_EXIT. A poll call can still be in flight, so the exit does not wait for the event loop.
 export async function superviseThenExit(
   supervisor: { serve: (signal: AbortSignal) => Promise<"stopped" | "restart"> },
   signal: AbortSignal,
-  exit: (code: number) => void = process.exit,
+  exit: (code: number) => void = (code) => process.exit(code),
 ): Promise<void> {
   const end = await supervisor.serve(signal);
   exit(end === "restart" ? SUPERVISOR_RESTART_EXIT : 0);
@@ -656,6 +714,67 @@ export function stopOnSignals(signals: Pick<NodeJS.EventEmitter, "on">, stop: ()
       stopping = true;
       stop();
     });
+  }
+}
+
+type SupervisorProcess = Pick<ReturnType<typeof createSupervisor>, "serve" | "stop">;
+
+// Creates the supervisor with inLoop from SUPERVISOR_LOOP of the env: scripts/supervisor-loop sets it to 1. Out of the
+// loop, no exit with SUPERVISOR_RESTART_EXIT: nothing starts the supervisor again. The first SIGINT or SIGTERM stops
+// the supervisor, then aborts shutdown. Then it serves with superviseThenExit.
+export async function superviseFromEnv(
+  deps: Omit<SupervisorDeps, "inLoop">,
+  shutdown: AbortController,
+  {
+    env = process.env,
+    signals = process,
+    create = createSupervisor,
+    exit,
+    log = console.error,
+  }: {
+    env?: NodeJS.ProcessEnv;
+    signals?: Pick<NodeJS.EventEmitter, "on">;
+    create?: (deps: SupervisorDeps) => SupervisorProcess;
+    exit?: (code: number) => void;
+    log?: (line: string) => void;
+  } = {},
+): Promise<void> {
+  const supervisor = create({ ...deps, inLoop: env.SUPERVISOR_LOOP === "1" });
+  stopOnSignals(signals, () => void supervisor.stop().then(() => shutdown.abort()), log);
+  await superviseThenExit(supervisor, shutdown.signal, exit);
+}
+
+// The time between two reads of the running runs in waitOpsIdle.
+export const WAIT_OPS_IDLE_MS = 5_000;
+
+// Resolves when no ops run is running: a run of kind ops, or a run that the contract cannot read with the raw kind
+// ops. It reads GET /runs?status=running each pollMs. An api that does not answer, or that answers with an error,
+// gets a new read after pollMs. No time limit.
+export async function waitOpsIdle({
+  client,
+  pollMs = WAIT_OPS_IDLE_MS,
+  signal = new AbortController().signal,
+  log = console.error,
+}: { client: Client; pollMs?: number; signal?: AbortSignal; log?: (line: string) => void }): Promise<void> {
+  let last: string | null = null;
+  const say = (line: string) => {
+    if (line !== last) log(line);
+    last = line;
+  };
+  for (;;) {
+    signal.throwIfAborted();
+    try {
+      const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
+      const ops = [
+        ...runs.filter((r) => r.kind === "ops" && r.status === "running").map((r) => r.id),
+        ...unreadable.filter((err) => rawKind(err) === "ops").map((err) => err.runId ?? "without an ID"),
+      ];
+      if (ops.length === 0) return;
+      say(`wait-ops-idle: the ops run ${ops.join(", ")} is running. A new read each ${pollMs / 1000} s.`);
+    } catch (err) {
+      say(`wait-ops-idle: no list of the running runs (${err}). A new read each ${pollMs / 1000} s.`);
+    }
+    await sleep(pollMs, signal);
   }
 }
 

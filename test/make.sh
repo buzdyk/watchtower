@@ -60,6 +60,10 @@ cleanup() {
   for pid in $(pgrep -f "^sh test/stub-supervisor.sh $tmp( |$)"); do
     pkill -KILL -s "$(ps -o sid= -p "$pid" | tr -d ' ')" 2>/dev/null; kill -KILL "$pid" 2>/dev/null
   done
+  # The loops and the handovers of the supervisor lead their own sessions.
+  for pid in $(pgrep -f "supervisor-loop sh test/stub-supervisor.sh $tmp( |$)") $(pgrep -f "$tmp/supervisor-handover.pid"); do
+    pkill -KILL -s "$pid" 2>/dev/null
+  done
   kill -KILL "$(cat "$tmp/sibling" 2>/dev/null)" 2>/dev/null
   for pid in $(cat "$tmp/standins" 2>/dev/null); do pkill -KILL -s "$pid" 2>/dev/null; done
   kill "$api" 2>/dev/null
@@ -733,7 +737,7 @@ check "make prune with the run marker fails, says why and makes no docker call" 
 out=$(d prune WATCHTOWER_RUN=1 2>&1); rc=$?
 check "make prune WATCHTOWER_RUN=1 on the command line fails too" '[ $rc -ne 0 ] && [[ $out == *"prune: not run, WATCHTOWER_RUN is set"* ]] && [ ! -s "$ds/calls" ]'
 
-# The supervisor (ADR 0017): only make supervisor stops it. make up starts it when it does not run.
+# The supervisor (ADR 0017): make up, make down and make runner do not stop it. make up starts it when it does not run.
 sups() { pgrep -f "^sh test/stub-supervisor.sh $tmp( |$)" | wc -l; }
 m supervisor >/dev/null
 out=$(m supervisor)
@@ -812,6 +816,154 @@ check "supervisor with the pid of a process whose session has no supervisor: no 
   '[[ $out != *"supervisor: stopping $q"* ]] && intact && [ "$(cat "$tmp/supervisor.pid")" != "$q" ] && [ "$(sups)" -eq 1 ]'
 pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
 pkill -KILL -s "$q"; rm -f "$tmp/supervisor.pid"
+
+# The loop of the supervisor (scripts/supervisor-loop): an exit with 75 starts the supervisor again in the same
+# session. A stop of the loop and another exit code end it.
+# Waits up to 3 s for the shell text $1 to be true.
+within3() { for _ in $(seq 30); do eval "$1" && return 0; sleep 0.1; done; return 1; }
+# True when the process $1 has the marker of the loop in its env.
+inloop() { tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null | grep -qx SUPERVISOR_LOOP=1; }
+# The "cli.ts supervise" processes of the stub supervisors of this test.
+stub_child() {
+  for p in $(pgrep -f "cli.ts supervise$"); do [ "$(readlink "/proc/$p/cwd" 2>/dev/null)" = "$checkout/packages/runner" ] && echo "$p"; done
+}
+loops() { pgrep -f "supervisor-loop sh test/stub-supervisor.sh $tmp( |$)" | wc -l; }
+starts() { wc -l < "$tmp/supervisor-starts"; }
+rm -f "$tmp/supervisor-starts" "$tmp/supervisor-restarted"; : > "$tmp/supervisor-starts"; : > "$tmp/supervisor.log"
+# The second start of the stub waits on the hold file: no "cli.ts supervise" process runs while the loop starts the
+# supervisor again.
+: > "$tmp/supervisor-hold"
+once="sh test/stub-supervisor.sh $tmp restart-once"
+m supervisor SUPERVISOR="$once" >/dev/null
+loop=$(cat "$tmp/supervisor.pid")
+within3 '[ "$(starts)" -eq 2 ]'
+check "the loop leads the session of the supervisor, and the pid file has its pid" \
+  '[ "$(ps -o sid= -p "$loop" | tr -d " ")" = "$loop" ] && [[ "$(tr "\0" " " <"/proc/$loop/cmdline")" == *"scripts/supervisor-loop $once"* ]] && [ "$(loops)" -eq 1 ]'
+check "the supervisor exits with 75, and the loop starts it again in the same session" \
+  '[ "$(starts)" -eq 2 ] && [ "$(cut -d" " -f2 "$tmp/supervisor-starts" | sort -u)" = "$loop" ] && grep -q "^supervisor-loop: the supervisor exited with 75" "$tmp/supervisor.log"'
+out=$(m status 2>/dev/null)
+check "status counts the loop as the supervisor while the loop starts the supervisor again" '[ -z "$(stub_child)" ] && [[ $out == *"supervisor: $loop (pid file)"* ]]'
+out=$(m COMPOSE=true up SUPERVISOR="$once")
+check "up starts no second loop while the loop starts the supervisor again" \
+  '[[ $out == *"supervisor: $loop runs, not restarted"* ]] && [ "$(loops)" -eq 1 ] && [ "$(starts)" -eq 2 ] && [[ $out != *handover* ]]'
+rm -f "$tmp/supervisor-hold"
+within3 '[ -n "$(stub_child)" ]'
+child=$(stub_child)
+check "the new supervisor runs in the session of the loop, with the marker of the loop, and appends to the log" \
+  '[ "$(ps -o sid= -p "$child" | tr -d " ")" = "$loop" ] && inloop "$child" && grep -q "^stub supervisor .* exits with 75$" "$tmp/supervisor.log" && within3 "grep -q \"^stub supervisor .* api \" \"$tmp/supervisor.log\""'
+out=$(m COMPOSE=true up SUPERVISOR="$once")
+check "up starts no second loop, and no handover for a supervisor in the loop" \
+  '[[ $out == *"supervisor: $loop runs, not restarted"* ]] && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ] && [ "$(starts)" -eq 2 ] && [[ $out != *handover* ]]'
+rm -f "$tmp/supervisor-stop"
+out=$(m supervisor)
+new=$(cat "$tmp/supervisor.pid")
+within3 '[ "$(starts)" -eq 3 ]'
+check "supervisor stops the loop and its supervisor cleanly, the loop starts no supervisor again, and one new loop starts" \
+  '[[ $out == *"supervisor: stopping $loop"* ]] && [ "$(session_count "$loop")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && grep -q "^supervisor-loop: ends. A stop signal came." "$tmp/supervisor.log" && [ "$new" != "$loop" ] && alive "$new" && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ] && [ "$(starts)" -eq 3 ]'
+m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp fail" >/dev/null
+failed=$(cat "$tmp/supervisor.pid")
+within3 '[ "$(session_count "$failed")" -eq 0 ]'
+check "the loop ends when the supervisor exits with another code, and no supervisor runs" \
+  '[ "$(session_count "$failed")" -eq 0 ] && [ "$(sups)" -eq 0 ] && [ "$(starts)" -eq 4 ] && grep -q "^supervisor-loop: ends. The last exit code of the supervisor: 3.$" "$tmp/supervisor.log"'
+rm -f "$tmp/supervisor.pid"
+# A supervisor that exits with 75 on the SIGTERM of make supervisor: the stop of the loop wins, and the loop starts
+# no supervisor again.
+m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp term-75" >/dev/null
+t75=$(cat "$tmp/supervisor.pid")
+within3 '[ -n "$(stub_child)" ]'
+before=$(starts)
+out=$(m supervisor)
+new=$(cat "$tmp/supervisor.pid")
+within3 '[ -n "$(stub_child)" ]'
+sleep 0.5
+check "supervisor stops a loop whose supervisor exits with 75 on SIGTERM: one new start, no start in the old loop" \
+  '[ "$before" -eq 5 ] && [ "$(starts)" -eq 6 ] && [ "$(session_count "$t75")" -eq 0 ] && grep -q "^supervisor-loop: ends. A stop signal came. The last exit code of the supervisor: 75.$" "$tmp/supervisor.log" && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ]'
+pkill -KILL -s "$new"; within3 '[ "$(sups)" -eq 0 ]'
+rm -f "$tmp/supervisor.pid"
+
+# The loop with the real form of SUPERVISOR: tsx in the runner package with env -C. tsx gives the exit code of the
+# script to the loop: 75 starts the script again, 0 ends the loop.
+cat > "$tmp/exit-75-once.mjs" <<'EOF2'
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+const dir = process.argv[2];
+appendFileSync(`${dir}/tsx-starts`, `${process.cwd()}\n`);
+if (!existsSync(`${dir}/tsx-restarted`)) {
+  writeFileSync(`${dir}/tsx-restarted`, "");
+  process.exit(75);
+}
+EOF2
+rm -f "$tmp/tsx-starts" "$tmp/tsx-restarted"
+out=$(timeout 60 sh scripts/supervisor-loop env -C "$PWD/packages/runner" node_modules/.bin/tsx "$tmp/exit-75-once.mjs" "$tmp" 2>&1); rc=$?
+check "the loop starts tsx again after its exit with 75, and ends after its exit with 0" \
+  '[ $rc -eq 0 ] && [ "$(wc -l < "$tmp/tsx-starts")" -eq 2 ] && [ "$(sort -u "$tmp/tsx-starts")" = "$PWD/packages/runner" ] && [[ $out == *"supervisor-loop: the supervisor exited with 75. It starts again on the new code."* ]] && [[ $out == *"supervisor-loop: ends. The last exit code of the supervisor: 0."* ]]'
+
+# A pull or a release can change scripts/supervisor-loop. After the exit with 75, the loop runs the new script with
+# exec: the same pid and the same session, and the new script starts the supervisor again. The test changes a copy of
+# the script as git does: a new file in its place.
+mkdir -p "$tmp/loop"; cp scripts/supervisor-loop "$tmp/loop/supervisor-loop"
+lp="SUPERVISOR_LOOP_SCRIPT=$tmp/loop/supervisor-loop"
+rm -f "$tmp/supervisor-restarted" "$tmp/supervisor-hold" "$tmp/supervisor-stop"; : > "$tmp/supervisor-starts"; : > "$tmp/supervisor-hold-first"; : > "$tmp/supervisor.log"
+m supervisor SUPERVISOR="$once" "$lp" >/dev/null
+loop=$(cat "$tmp/supervisor.pid")
+within3 '[ "$(starts)" -eq 1 ]'
+{ head -n 1 "$tmp/loop/supervisor-loop"; echo 'echo "supervisor-loop: the new script in $$"'; tail -n +2 "$tmp/loop/supervisor-loop"; } > "$tmp/loop/new"
+mv "$tmp/loop/new" "$tmp/loop/supervisor-loop"
+rm -f "$tmp/supervisor-hold-first"
+within3 '[ "$(starts)" -eq 2 ] && [ -n "$(stub_child)" ]'
+child=$(stub_child)
+check "the loop runs the new loop script after the exit with 75, with the same pid, session and pid file" \
+  '[ "$(starts)" -eq 2 ] && grep -qx "supervisor-loop: the new script in $loop" "$tmp/supervisor.log" && [ "$(cat "$tmp/supervisor.pid")" = "$loop" ] && [ "$(cut -d" " -f2 "$tmp/supervisor-starts" | sort -u)" = "$loop" ] && [ "$(ps -o sid= -p "$child" | tr -d " ")" = "$loop" ] && inloop "$child" && [ "$(loops)" -eq 1 ]'
+out=$(m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp fail" "$lp")
+check "supervisor stops the new loop script and its supervisor cleanly" \
+  '[[ $out == *"supervisor: stopping $loop"* ]] && [ "$(session_count "$loop")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && grep -q "^supervisor-loop: ends. A stop signal came." "$tmp/supervisor.log"'
+within3 '[ "$(sups)" -eq 0 ]'
+rm -f "$tmp/supervisor.pid"
+
+# The handover (handover_supervisor): the supervisor of the release that brings the loop runs outside it. The stub
+# of the old supervisor starts as the Makefile without the loop started it: the pid file has its own pid.
+rm -f "$tmp/wait-started" "$tmp/ops-idle" "$tmp/supervisor-stop" "$tmp/supervisor-handover.pid"
+setsid sh -c 'echo $$ > "$1/supervisor.pid"; exec sh test/stub-supervisor.sh "$1"' old "$tmp" </dev/null >>"$tmp/supervisor.log" 2>&1 &
+disown
+within3 '[ -n "$(stub_child)" ] && [ -s "$tmp/supervisor.pid" ]'
+old=$(cat "$tmp/supervisor.pid")
+wait_stub="sh test/stub-wait.sh $tmp"
+out=$(m runner WAIT_OPS_IDLE="$wait_stub")
+h=$(cat "$tmp/supervisor-handover.pid" 2>/dev/null)
+within3 '[ -s "$tmp/wait-started" ]'
+check "runner starts a handover in a session of its own for a supervisor outside the loop, and returns while the wait runs" \
+  '[[ $out == *"supervisor: not in the loop: $(stub_child). The handover $h waits for the end of the ops run"* ]] && alive "$h" && [ "$(ps -o sid= -p "$h" | tr -d " ")" = "$h" ] && [ "$(wc -l < "$tmp/wait-started")" -eq 1 ] && alive "$old" && [ "$(sups)" -eq 1 ]'
+out=$(m runner WAIT_OPS_IDLE="$wait_stub")
+check "a second runner starts no second handover" \
+  '[[ $out == *"supervisor: the handover $h runs, no second one"* ]] && [ "$(cat "$tmp/supervisor-handover.pid")" = "$h" ] && [ "$(wc -l < "$tmp/wait-started")" -eq 1 ] && alive "$old"'
+out=$(m COMPOSE=true up WAIT_OPS_IDLE="$wait_stub")
+check "up starts no second handover and no second supervisor while the handover waits" \
+  '[[ $out == *"supervisor: the handover $h runs, no second one"* ]] && [[ $out == *"supervisor: $old runs, not restarted"* ]] && [ "$(wc -l < "$tmp/wait-started")" -eq 1 ] && [ "$(sups)" -eq 1 ]'
+: > "$tmp/ops-idle"
+for _ in $(seq 100); do alive "$h" || break; sleep 0.1; done
+new=$(cat "$tmp/supervisor.pid")
+within3 '[ -n "$(stub_child)" ]'
+child=$(stub_child)
+check "after the wait, the handover stops the old supervisor cleanly and starts the loop in its place" \
+  '! alive "$h" && [ ! -e "$tmp/supervisor-handover.pid" ] && [ "$(session_count "$old")" -eq 0 ] && [ -s "$tmp/supervisor-stop" ] && [ "$new" != "$old" ] && [[ "$(tr "\0" " " <"/proc/$new/cmdline")" == *scripts/supervisor-loop* ]] && inloop "$child" && [ "$(sups)" -eq 1 ] && [ "$(loops)" -eq 1 ]'
+rm -f "$tmp/wait-started"
+out=$(m runner WAIT_OPS_IDLE="$wait_stub")
+check "runner starts no handover for a supervisor in the loop" \
+  '[[ $out != *handover* ]] && [ ! -e "$tmp/wait-started" ] && [ "$(cat "$tmp/supervisor.pid")" = "$new" ] && alive "$new"'
+m supervisor >/dev/null; pkill -KILL -s "$(cat "$tmp/supervisor.pid")"; rm -f "$tmp/supervisor.pid"
+for _ in $(seq 30); do [ "$(sups)" -eq 0 ] && break; sleep 0.1; done
+out=$(m runner WAIT_OPS_IDLE="$wait_stub")
+check "runner starts no handover when no supervisor runs" '[[ $out != *handover* ]] && [ ! -e "$tmp/wait-started" ] && [ "$(sups)" -eq 0 ]'
+# A supervisor that exits, for example with 75 in the loop, leaves an environ that cannot be read (201) or that is
+# empty (202) between the scan and the read. The fake proc dir has both. The handover does not count them.
+mkdir -p "$tmp/proc-sup/201" "$tmp/proc-sup/202"
+for p in 201 202; do
+  ln -s "$checkout/packages/runner" "$tmp/proc-sup/$p/cwd"
+  printf 'node\0cli.ts\0supervise\0' > "$tmp/proc-sup/$p/cmdline"
+done
+: > "$tmp/proc-sup/202/environ"
+out=$(m PROC="$tmp/proc-sup" WAIT_OPS_IDLE="$wait_stub" -f Makefile -f - hand <<<'hand: ; @$(supervisor_pids); $(handover_supervisor)' 2>"$tmp/hand.err")
+check "the handover does not count a supervisor whose environ cannot be read or is empty, and starts nothing" \
+  '[ "$out" = "$(printf "201\n202")" ] && [ ! -e "$tmp/supervisor-handover.pid" ] && [ ! -e "$tmp/wait-started" ] && [ ! -s "$tmp/hand.err" ]'
 
 # Make exports each variable of its command line to its commands. The runner and the supervisor get none
 # of them, also not one that the Makefile does not read (FOO), and no MAKE_ name of the state of make.
