@@ -151,7 +151,7 @@ describe("issues", () => {
     expect(watch).toMatchObject({ issue: "NS-12", team: "NS", doneAt: null });
   });
 
-  it("keeps a queued run on the previous key when the new key has a queued run too", async () => {
+  it("ends the open watch of the previous key and keeps the open watch of the new key, each with its queued run", async () => {
     const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-5" })]);
     const old = await startRun(client, "WT-5");
@@ -161,6 +161,10 @@ describe("issues", () => {
       issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
     ]);
     expect(written.map((i) => i.key)).toEqual(["NS-12"]);
+    expect(await client.runs.get(old.id)).toMatchObject({ status: "failed", error: ISSUE_LEFT_TEAM, stoppedAt: expect.any(String) });
+    expect(await client.runs.get(current.id)).toMatchObject({ status: "queued", stoppedAt: null });
+    expect(await client.watches.get(old.watchId)).toMatchObject({ doneAt: expect.any(String) });
+    expect(await client.watches.get(current.watchId)).toMatchObject({ doneAt: null });
     expect((await client.runs.list({ issue: "NS-12" })).map((r) => r.id)).toEqual([current.id]);
     expect((await client.runs.list({ issue: "WT-5" })).map((r) => r.id)).toEqual([old.id]);
     expect((await client.watches.list({ issue: "NS-12" })).map((w) => w.id)).toEqual([current.watchId]);
