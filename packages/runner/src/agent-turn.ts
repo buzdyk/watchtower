@@ -481,6 +481,7 @@ export function createAgentTurn({
                       pushGate(cwd, {
                         ...(handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer } } : {}),
                         documents: tools.tools.some((t) => t.name === SAVE_ISSUE_DOCUMENT),
+                        bundle: bundle.dir,
                       }),
                     ),
                   ],

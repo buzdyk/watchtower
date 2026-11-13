@@ -244,6 +244,29 @@ describe("the chat reply prompt", () => {
   });
 });
 
+describe("the push gate of a turn", () => {
+  it("names open-threads with its path in the plugin directory of the turn when an answer run reads the threads with GraphQL", async () => {
+    const { runner, calls } = setup({ queue: [run({ kind: "answer" })], found: inReview });
+    await runner.claim();
+    await runner.idle();
+    const { options } = calls[0]!;
+    const gate = preToolUse(options).find((h) => h.matcher === undefined)!;
+    const input = {
+      hook_event_name: "PreToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "gh api graphql -f query='query { viewer { login } }'" },
+      tool_use_id: "t1",
+      session_id: "s",
+      transcript_path: "",
+      cwd: "/repo",
+    } as HookInput;
+    const out = (await (gate.hooks[0] as HookCallback)(input, "t1", { signal: new AbortController().signal })) as {
+      hookSpecificOutput?: { permissionDecisionReason?: string };
+    };
+    expect(out.hookSpecificOutput?.permissionDecisionReason).toContain(`Read the threads with ${options.plugins![0]!.path}/scripts/open-threads,`);
+  });
+});
+
 describe("the skills of the target repo", () => {
   // The SDK filter holds for the main agent only. The skill gate denies a skill that is not listed, also a repo skill
   // with the name of a skill of the bundle, in the main agent and in a subagent.
