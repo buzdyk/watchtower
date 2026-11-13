@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
 import { ChangesProvider } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
-import { run, sighting, stacks, stackRow, watch } from "./test/fixtures.ts";
+import { run, sighting, stacks, stackRow, stackRun, watch } from "./test/fixtures.ts";
 import { changes, fakeClient, reload, setupUser, type View, view } from "./test/render.tsx";
 
 afterEach(() => {
@@ -518,5 +518,36 @@ describe.each(["/watches/scoping", "/watches/chats"])("the checkouts on %s", (pa
     expect(parts(items[1]!.querySelector(".runner-head"))).toEqual(["WT", "acme/watchtower"]);
     expect(await within(items[0]!).findByText(/^No report from the runner\.$/)).toBeInTheDocument();
     expect(await within(items[1]!).findByText(/Checkout at/)).toHaveTextContent("Checkout at abc1234, current with origin/main.");
+  });
+});
+
+describe("the stacks of done watches on the Done page", () => {
+  const doneUp = (project: string) => stackRow({ project, run: stackRun({ watchDone: true, status: "done" }) });
+
+  it("shows one line for each team, with the team in the line and a link to the Stacks tab of the team", async () => {
+    const client = fakeClient(
+      twoTeams({
+        stacks: async ({ team } = {}) => stacks({ stacks: team === "NS" ? [doneUp("ns-1"), doneUp("ns-2")] : [doneUp("wt-1")] }),
+      }),
+    );
+    const v = view(client, "/watches/done");
+    const ns = await v.findByRole("link", { name: "2 stacks of done watches of NS still up" });
+    expect(ns).toHaveAttribute("href", "/ops?team=NS&tab=stacks");
+    const wt = await v.findByRole("link", { name: "1 stack of done watches of WT still up" });
+    expect(wt).toHaveAttribute("href", "/ops?tab=stacks");
+    // The order of GET /runners: NS, then WT.
+    expect(ns.compareDocumentPosition(wt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(client.stacks.get).toHaveBeenCalledWith({ team: "NS" });
+    expect(client.stacks.get).toHaveBeenCalledWith({ team: "WT" });
+  });
+
+  it("says that it could not read the stacks of one team, and keeps the line of the other team", async () => {
+    const client = fakeClient(
+      twoTeams({ stacks: async ({ team } = {}) => (team === "NS" ? down() : stacks({ stacks: [doneUp("wt-1")] })) }),
+    );
+    const v = view(client, "/watches/done");
+    const ns = await v.findByRole("link", { name: "Could not read the stacks of NS" });
+    expect(ns).toHaveAttribute("href", "/ops?team=NS&tab=stacks");
+    expect(await v.findByRole("link", { name: "1 stack of done watches of WT still up" })).toBeInTheDocument();
   });
 });
