@@ -766,6 +766,24 @@ describe("the first sync", () => {
     ]);
     expect((await client.sightings.list()).map((s) => s.issue)).toEqual(["NS-1"]);
   });
+
+  it("starts the first sync of a new team at the earliest of the first syncs of two teams when the PUT has no fetchStartedAt", async () => {
+    const { client, db } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" })], { fetchStartedAt: FIRST_SYNC });
+    vi.setSystemTime(LATER_SYNC);
+    await client.issues.upsert([issueInput({ key: "NS-1", team: "NS" })], { fetchStartedAt: LATER_SYNC });
+    // The first issue of OPS, created between the first sync of WT and the first sync of NS.
+    await client.issues.upsert([issueInput({ key: "OPS-1", team: "OPS", status: "Todo", createdAt: after(), updatedAt: after() })]);
+
+    expect(await firstSyncAt(db, "OPS")).toEqual([FIRST_SYNC]);
+    const rows = await db.select({ key: issues.key, sightable: issues.sightable }).from(issues).orderBy(issues.key);
+    expect(rows).toEqual([
+      { key: "NS-1", sightable: false },
+      { key: "OPS-1", sightable: true },
+      { key: "WT-1", sightable: false },
+    ]);
+    expect((await client.sightings.list()).map((s) => s.issue)).toEqual(["OPS-1"]);
+  });
 });
 
 describe("sighting hints", () => {
