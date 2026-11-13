@@ -652,6 +652,9 @@ export const Watch = z.object({
     .nullable(),
   // Who started the watch. Null for a watch from before the store recorded it.
   startedBy: Actor.nullable(),
+  // True: each handoff run of the watch gets the shape shots and full, each with the reason user, and the runner
+  // does not call Jev (ADR 0031). POST /watches/:id/full-handoff sets it. False for a watch from before the flag.
+  fullHandoff: z.boolean(),
 });
 
 // --- Runs --------------------------------------------------------------------
@@ -662,9 +665,66 @@ export const OpsAction = z.enum(["runner", "pull", "up", "release"]);
 // in its own run and names none (ADR 0023).
 export const OpsFollowUp = OpsAction.extract(["runner", "up"]);
 
+// The proof of a handoff run (ADR 0031). shots: the proof of /proof-pr. output: commands and their output only.
+export const HandoffProof = z.enum(["shots", "output"]);
+// The review of a handoff run (ADR 0031). light: one reviewer subagent, the fixes of the main agent and the verdicts
+// of a new reviewer subagent. full: steps 1 to 3 of /handoff-pr.
+export const HandoffReview = z.enum(["light", "full"]);
+// Why an axis of the shape took its value: Jev was sure, Jev was not sure, no Jev answer, a merge hold path, or the
+// fullHandoff flag of the watch.
+export const ShapeReason = z.enum(["jev", "jev-unsure", "no-jev", "hold-path", "user"]);
+// The reasons that end the pick (ADR 0031, rules 1 and 2): both axes have the same one, and no Jev answer.
+const pickEnds: ReadonlySet<string> = new Set(["user", "no-jev"]);
+// The threshold of each axis (ADR 0031, rule 3): at or above it, the axis takes its cheap value. The eval of
+// packages/runner/eval/handoff tunes them. A change goes to ADR 0031 too.
+export const HANDOFF_OUTPUT_THRESHOLD = 0.8;
+export const HANDOFF_LIGHT_THRESHOLD = 0.8;
+// The shape of a handoff run (ADR 0031). The safe side is shots and full. The refine accepts only a shape that the
+// rules of the pick can give. It does not check the threshold.
+export const HandoffShape = z
+  .object({
+    proof: HandoffProof,
+    proofReason: ShapeReason,
+    review: HandoffReview,
+    reviewReason: ShapeReason,
+    // The Jev model that answered, for example "jev-latest@1.14.0". Null when no Jev answer.
+    model: z.string().min(1).nullable(),
+    // The probability that output proof is enough. Null when no Jev answer.
+    pOutput: z.number().min(0).max(1).nullable(),
+    // The probability that light review is enough. Null when no Jev answer.
+    pLight: z.number().min(0).max(1).nullable(),
+  })
+  .superRefine((shape, ctx) => {
+    const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+    const axes = [
+      { key: "proof", value: shape.proof, reason: shape.proofReason, safe: "shots", cheap: "output" },
+      { key: "review", value: shape.review, reason: shape.reviewReason, safe: "full", cheap: "light" },
+    ] as const;
+    if (pickEnds.has(shape.proofReason) || pickEnds.has(shape.reviewReason)) {
+      // Rules 1 and 2: the pick ends with the safe value of each axis, the same reason on both, and no Jev answer.
+      if (shape.proofReason !== shape.reviewReason) fail("reviewReason", "user and no-jev apply to both axes");
+      for (const axis of axes) if (axis.value !== axis.safe) fail(axis.key, "user and no-jev give the safe value");
+      for (const key of ["model", "pOutput", "pLight"] as const) {
+        if (shape[key] !== null) fail(key, "a shape with no Jev answer has no Jev model and no probabilities");
+      }
+      return;
+    }
+    // Rules 3 and 4: Jev answered.
+    for (const key of ["model", "pOutput", "pLight"] as const) {
+      if (shape[key] === null) fail(key, "a shape with a Jev answer has the Jev model and the probabilities");
+    }
+    for (const axis of axes) {
+      if (axis.reason === "jev" && axis.value !== axis.cheap) fail(axis.key, "jev gives the cheap value");
+      if (axis.reason === "jev-unsure" && axis.value !== axis.safe) fail(axis.key, "jev-unsure gives the safe value");
+    }
+    if (shape.proofReason === "hold-path") fail("proofReason", "hold-path applies only to the review");
+    if (shape.reviewReason === "hold-path" && shape.review !== "full") fail("review", "hold-path gives the full review");
+  });
+
 // A run is one agent conversation inside a watch, from the claim to its end, and each resume after it.
 // The web app creates it. The runner claims it, starts the agent and reports back on the run.
-// handoff: /handoff-pr on the PR of the watch, which must be the open PR of the branch of the issue (ADR 0009).
+// handoff: the steps of the shape that the runner picks, on the PR of the watch, which must be the open PR of the
+// branch of the issue (ADR 0009, ADR 0031).
 // merge: merges the base into the PR of the watch, and pushes it (ADR 0013).
 // answer: /answer-pr on the PR of the watch, as a handoff run. It saves the draft replies as a reply round, and
 // pushes and posts nothing (ADR 0025).
@@ -820,6 +880,9 @@ export const Run = z.object({
   bundleVersionId: Id.nullable(),
   // The bundle and the number of bundleVersionId, joined on read. Null when bundleVersionId is null.
   bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
+  // The shape of a handoff run (ADR 0031). Null for a run that is not a handoff run, and null until the runner
+  // picks the shape.
+  handoffShape: HandoffShape.nullable(),
 });
 
 export const CreateRun = z
@@ -885,6 +948,9 @@ export const SetWatchPr = z.object({
   prUrl: z.string().regex(/^https:\/\/github\.com\/[^/\s?#]+\/[^/\s?#]+\/pull\/[1-9]\d*$/, "not a GitHub pull request URL"),
   openedAt: Timestamp.optional(),
 });
+
+// The body of POST /watches/:id/full-handoff: sets or clears the fullHandoff flag of the watch.
+export const SetFullHandoff = z.object({ fullHandoff: z.boolean() });
 
 // True when the two URLs name the same PR. The branch is in one repo, so the number names its PR: a rename
 // or a move of the repo changes the URL that gh gives, not the number.
@@ -970,6 +1036,9 @@ export const UpdateRun = z
     // Only on an ops run. The API drops them on the other kinds.
     summary: z.string().min(1).nullable(),
     opsFollowUp: OpsFollowUp.nullable(),
+    // Only on a running handoff run, and only once: the runner sets it with runner at the start of the run
+    // (ADR 0031). runs.update in client.ts gives the 409 answers.
+    handoffShape: HandoffShape,
     // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
     // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
     wakeupId: Id,
@@ -1024,6 +1093,10 @@ export const RUN_TURN_OF_OTHER_RUNNER = "the turn of the run is of another runne
 // status or an error, a heartbeat, a publish of the draft of the run, a question of the run, or a finding of a
 // review of the run.
 export const RUN_IS_STOPPED = "the run is stopped";
+// The error of the 409 of a PATCH with handoffShape on a run that is not a handoff run.
+export const NOT_A_HANDOFF_RUN = "the run is not a handoff run";
+// The error of the 409 of a PATCH with handoffShape on a run that has another shape: the runner sets it once.
+export const HANDOFF_SHAPE_IS_SET = "the run has a handoff shape";
 // The error of a run that the user stopped.
 export const STOPPED_BY_USER = "Stopped by the user.";
 
@@ -2247,6 +2320,7 @@ export type FeedPage = z.infer<typeof FeedPage>;
 export type CreateWatch = z.input<typeof CreateWatch>;
 export type LinkWatch = z.input<typeof LinkWatch>;
 export type SetWatchPr = z.input<typeof SetWatchPr>;
+export type SetFullHandoff = z.input<typeof SetFullHandoff>;
 export type WatchWithRuns = z.infer<typeof WatchWithRuns>;
 export type InProgressWatch = z.infer<typeof InProgressWatch>;
 export type DoneWatch = z.infer<typeof DoneWatch>;
@@ -2257,6 +2331,10 @@ export type MergedWatch = z.input<typeof MergedWatch>;
 export type MergedWatchResult = z.infer<typeof MergedWatchResult>;
 export type ChatBefore = z.infer<typeof ChatBefore>;
 export type Run = z.infer<typeof Run>;
+export type HandoffProof = z.infer<typeof HandoffProof>;
+export type HandoffReview = z.infer<typeof HandoffReview>;
+export type ShapeReason = z.infer<typeof ShapeReason>;
+export type HandoffShape = z.infer<typeof HandoffShape>;
 export type RunStackService = z.infer<typeof RunStackService>;
 export type RunStack = z.infer<typeof RunStack>;
 export type PutRunStack = z.input<typeof PutRunStack>;

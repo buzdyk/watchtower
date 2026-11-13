@@ -28,6 +28,7 @@ import type {
   ExtractionAction,
   ExtractionDecider,
   ExtractionStatus,
+  HandoffShape,
   FileThen,
   Finding,
   Watch,
@@ -338,6 +339,8 @@ export const watches = pgTable(
     mergeVerdict: jsonb("merge_verdict").$type<NonNullable<Watch["mergeVerdict"]>>(),
     // Who started the watch. Null for a watch from before the column: the migration does not fill it in.
     startedBy: text("started_by").$type<Actor>(),
+    // True: each handoff run of the watch gets the full shape (Watch.fullHandoff). False for a watch from before the column.
+    fullHandoff: boolean("full_handoff").notNull().default(false),
   },
   (t) => [
     index("watches_issue_idx").on(t.issue),
@@ -409,6 +412,9 @@ export const runs = pgTable(
     stoppedAt: timestamptz("stopped_at"),
     // The bundle version that the last turn loaded (ADR 0034). Each change to running sets it.
     bundleVersionId: text("bundle_version_id").references((): AnyPgColumn => bundleVersions.id),
+    // The shape of a handoff run (Run.handoffShape). The runner sets it once. Null for the other kinds, and for a
+    // run from before the column.
+    handoffShape: jsonb("handoff_shape").$type<HandoffShape>(),
   },
   (t) => [
     index("runs_status_idx").on(t.status),

@@ -30,6 +30,7 @@ import { WatchIconLink } from "../components/IconLinks.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { Time } from "../components/Time.tsx";
+import { floorPercent } from "../percent.ts";
 import { topicsOf } from "../topics.ts";
 import { useUnfiledExtractions, withChange } from "../unfiledExtractions.tsx";
 import { useLive } from "../useLive.ts";
@@ -396,10 +397,9 @@ const FILE_ACTIONS: { action: FileAction; label: string }[] = [
   { action: "file", label: "File" },
 ];
 
-// For example "94%", as the sighting hint shows its probability: it rounds down to a whole percent, after a round
-// to six decimals that removes the float error. An action that is not the answer never shows the cutoff.
+// For example "94%", rounded down to a whole percent. An action that is not the answer never shows the cutoff.
 export const percentText = (hint: ExtractionHint, action: ExtractionAction) => {
-  const shown = Math.floor(Math.round(hint.probabilities[action] * 1e6) / 1e4);
+  const shown = floorPercent(hint.probabilities[action]);
   return `${action === hint.answer ? shown : Math.min(shown, Math.round(DEV_CUTOFF * 100) - 1)}%`;
 };
 
