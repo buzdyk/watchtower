@@ -43,9 +43,13 @@ runner never claims an ops run or its wakeups, and its stale-heartbeat check ski
 supervisor runs the stale-heartbeat check for ops runs, as the runner does for the other runs.
 
 `make up`, `make down` and `make runner` do not stop the supervisor. `make up` starts it when it
-does not run, with the conditions under which it starts the runner. Only `make supervisor`
-restarts it. The supervisor reports to the api each minute. When no current report exists, the
-web app disables the buttons.
+does not run, with the conditions under which it starts the runner. The supervisor runs in a loop
+of the Makefile. `make supervisor` stops the loop and starts a new one. After a run that changed
+the code of the supervisor ends, the supervisor stops and exits with 75, and the loop starts it
+again on the new code. A supervisor that a Makefile without the loop started gets a handover:
+`make runner` and `make up` start a detached process that waits for the end of the ops run and then
+runs `make supervisor`. The supervisor reports to the api each minute. When no current report
+exists, the web app disables the buttons.
 
 The agent of an ops run has only fixed tools:
 
@@ -81,7 +85,9 @@ or has commits that `origin/main` does not have.
 action in an answer to a question of this ops run.
 
 An ops run does not start another action. A pull names the follow-up action from the files that it
-changed, and the user presses its button. `runner` and `up` name no follow-up.
+changed, and the user presses its button. A change to `watchtower.yaml` names `runner`: the runner
+reads it only at its start. `runner` and `up` name no follow-up. The restart of the supervisor is
+not an action: the supervisor does it after the run.
 
 Rejected:
 
@@ -115,11 +121,15 @@ Rejected:
   change to a `package.json`, the lockfile, `pnpm-workspace.yaml`, `drizzle/`,
   `packages/api/migrations/`, `compose.yaml` or a Dockerfile takes effect after the `up` action.
   The pull installs the dependencies of the runner, and they take effect after the `runner` or the
-  `up` action. A change to the supervisor takes effect only after `make supervisor`.
+  `up` action. A change to `watchtower.yaml` takes effect after the `runner` action. A change to
+  the supervisor (`packages/runner/src`, `packages/contract`, `packages/runner/package.json`,
+  `pnpm-lock.yaml`) takes effect after the run of the pull: the supervisor exits with 75 and the
+  loop starts it again. A pull or a release needs no command in a shell.
 - A new action, or a change to the tools of the ops agent, needs a new ADR.
 
 ## Related
 
 - ADRs: [0010](0010-the-runner-reports-the-stacks-of-its-runs.md),
   [0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md).
-- Issues: WT-466 (epic), WT-527 (ADR), WT-528 (api), WT-529 (supervisor), WT-530 (web), WT-32.
+- Issues: WT-466 (epic), WT-527 (ADR), WT-528 (api), WT-529 (supervisor), WT-530 (web), WT-32,
+  WT-800 (the restart of the supervisor).

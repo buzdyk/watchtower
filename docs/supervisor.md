@@ -4,9 +4,31 @@ The supervisor runs the ops runs: the fixed actions of the web app ([ADR 0017](a
 
 ## Start and stop
 
-`make up` starts the supervisor when no supervisor of the checkout runs. The conditions are the same as for the runner: no start with `WATCHTOWER_RUN`, and in a worktree only with `WORKTREE_RUNNER=1`. `make supervisor` restarts it. With `WATCHTOWER_RUN`, `make supervisor` and `cli.ts supervise` fail: see [worktrees.md](worktrees.md#a-run-of-the-runner). No other target stops it: `make up`, `make down` and `make runner` leave it alive, because the supervisor runs `make up` and `make runner` itself.
+`make up` starts the supervisor when no supervisor of the checkout runs. The devcontainer start runs `make up` (`.devcontainer/post-start.sh`). The conditions are the same as for the runner: no start with `WATCHTOWER_RUN`, and in a worktree only with `WORKTREE_RUNNER=1`. `make supervisor` restarts it. With `WATCHTOWER_RUN`, `make supervisor` and `cli.ts supervise` fail: see [worktrees.md](worktrees.md#a-run-of-the-runner). No other target stops it: `make up`, `make down` and `make runner` leave it alive, because the supervisor runs `make up` and `make runner` itself. Only the handover (see below) also stops it.
 
-Its pid is in `.data/supervisor.pid`, and its log is `.data/supervisor.log`. `make status` shows it. A change to the code of the supervisor takes effect only after `make supervisor`.
+The supervisor runs in a loop, `scripts/supervisor-loop`, detached in a session of its own. The loop runs `tsx src/cli.ts supervise` in `packages/runner` and reads its exit code. `pnpm --filter` can change an exit code to 1, so the loop does not use it. The pid of the loop is in `.data/supervisor.pid`, and the log of the loop and of each supervisor is `.data/supervisor.log`. `make status` shows the loop and the supervisor. The loop also counts as the running supervisor while it starts the supervisor again, so `make up` then starts no second loop.
+
+## The restart after a change to the supervisor
+
+The supervisor loads the code of `packages/runner/src`, `packages/contract`, `packages/runner/package.json` and `pnpm-lock.yaml` at its start (`changesSupervisor` in `src/ops.ts`). A pull or a release can change them. Then the summary of the run says "The supervisor starts again on the new code after this run." When the files of the pull or of the release are not known, the summary says it too.
+
+After that run ends, `done` or `failed`, and after the report of a release, the supervisor claims no other run. It stops as `make supervisor` stops it, and exits with 75 (`SUPERVISOR_RESTART_EXIT`). The loop then starts the supervisor again in the same session, on the new code. The new supervisor appends to `.data/supervisor.log`.
+
+- A run that waits for an answer does not end, so the supervisor does not exit. The exit comes when the run ends after the answer.
+- A run with no `op_execute`, or with files that do not change the supervisor, gives no exit.
+- The supervisor exits with another code, or a signal stops it: the loop ends, and no supervisor runs, as after a crash. Run `make supervisor` or `make up`.
+- `make supervisor` stops the loop and the supervisor. The loop does not start a supervisor again. Then one new loop starts.
+
+## The handover
+
+A supervisor that a Makefile without the loop started does not exit with 75. The release that brings the loop runs on such a supervisor. Its pull comes first, so its follow-up runs the new Makefile. The follow-up is `runner` or `up`, because the change touches `packages/runner/src`.
+
+`make runner` and `make up` (not with `WATCHTOWER_RUN`) look for a supervisor of the checkout that is not in the loop. Each supervisor of the loop has `SUPERVISOR_LOOP=1` in its env, and the Makefile reads `/proc/<pid>/environ`. When a supervisor has no marker and no handover runs, the target starts a handover, detached in a session of its own, and goes on at once. The handover:
+
+1. Runs `cli.ts wait-ops-idle`. It reads `GET /runs?status=running` each 5 s, and exits 0 when no ops run is running. An api that does not answer gets a new read. It has no time limit.
+2. Runs `make supervisor`: it stops the old supervisor and starts the loop.
+
+The old supervisor ends its run first: `op_health`, `op_finish` and the report of the release. The pid of the handover is in `.data/supervisor-handover.pid`, and its log is `.data/supervisor.log`. A second `make runner` or `make up` starts no second handover. A supervisor in the loop gets no handover, and no supervisor gives no handover. When the old supervisor claims a new ops run between the wait and the stop, the stop interrupts it, as `make supervisor` does, and the new supervisor resumes it.
 
 `make supervisor` during a command (`op_execute`) waits for the command, up to `SUPERVISOR_STOP_TIMEOUT` (600 s). The heartbeat of the run goes on. When the command ends, the supervisor stops the query of the agent, the run is interrupted, and the next supervisor resumes it. After `SUPERVISOR_STOP_TIMEOUT`, `SIGKILL` kills the supervisor and its command. A `make up` that is killed between the stop and the start of the runner can leave no runner. Then run the action again, or run `make up`.
 
@@ -23,7 +45,7 @@ The supervisor reports `PUT /supervisor` with its pid each minute. The web app d
 | `up` | `make up` |
 | `release` | `git fetch origin main && git merge --ff-only origin/main && make install`, then `make up` or `make runner` when the files since the previous release name it as the follow-up |
 
-The command runs in the checkout of the supervisor. Its env has no `WATCHTOWER_RUN` and none of the pnpm script variables (`npm_*`, `pnpm_*`, `PNPM_*`, `INIT_CWD`) of the `pnpm start` that started the supervisor: with them, the `pnpm start` of `make runner` skips the runner package as a recursion, and no runner starts. In a worktree, the Makefile gives `WORKTREE_RUNNER=1` to the supervisor, and the command keeps it: `make up` there starts a runner again.
+The command runs in the checkout of the supervisor. Its env has no `WATCHTOWER_RUN`, no `SUPERVISOR_LOOP` and none of the pnpm script variables (`npm_*`, `pnpm_*`, `PNPM_*`, `INIT_CWD`) of a `pnpm start` that started the supervisor: with them, the `pnpm start` of `make runner` skips the runner package as a recursion, and no runner starts. In a worktree, the Makefile gives `WORKTREE_RUNNER=1` to the supervisor, and the command keeps it: `make up` there starts a runner again.
 
 ## The ops agent
 
@@ -53,16 +75,16 @@ The supervisor reports the release of a release run with `reportRelease` in `src
 | The pull changed | Follow-up |
 | -- | -- |
 | A `package.json` outside `packages/runner`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `packages/api/migrations/`, a `drizzle/` directory, `compose.yaml` or a Dockerfile | `up` |
-| `packages/runner` or `packages/contract`, and no file of the `up` row | `runner` |
+| `packages/runner`, `packages/contract` or `watchtower.yaml`, and no file of the `up` row. The runner reads `watchtower.yaml` only at its start. | `runner` |
 | Other files: the api and the web app reload them | none |
 
 The supervisor sets the follow-up of a pull from these rules, not from the agent. A pull that fails before the fast-forward names no follow-up.
 
-When the fast-forward changes a file in `packages/runner/src` or in `packages/contract`, the summary says "The pull changed the supervisor. Run `make supervisor` to load the new supervisor." `make supervisor` is not an ops action, so it is not a follow-up.
+When the fast-forward changes a file of the supervisor, the summary says "The pull changed the supervisor. The supervisor starts again on the new code after this run." See [the restart](#the-restart-after-a-change-to-the-supervisor). The restart of the supervisor is not an ops action, so it is not a follow-up.
 
 The pull never resets, stashes or forces. When the fast-forward succeeds and `make install` fails, the run fails and says that the fast-forward happened. A new pull then runs the install again. The new pull changes no files and names no follow-up, so the failed run names it: in `opsFollowUp`, and in the summary as "After the install succeeds, run up."
 
-A merge that times out can move HEAD before it stops ([ADR 0017](adrs/0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). Then the failed run also says that the fast-forward happened, and names the follow-up of the files that the fast-forward changed. When git cannot read HEAD or the diff after the merge, the files are not known: the follow-up is `up`, and the summary says to run `make supervisor`. This is also true after a merge that exited 0. Then the git error is in the output, the steps go on, and the exit code stays 0. The merge changes the work tree before it moves HEAD, so a stopped merge can leave changes to tracked files, also when HEAD did not move. The summary then says that the next pull refuses until a person cleans them.
+A merge that times out can move HEAD before it stops ([ADR 0017](adrs/0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). Then the failed run also says that the fast-forward happened, and names the follow-up of the files that the fast-forward changed. When git cannot read HEAD or the diff after the merge, the files are not known: the follow-up is `up`, and the supervisor starts again after the run. This is also true after a merge that exited 0. Then the git error is in the output, the steps go on, and the exit code stays 0. The merge changes the work tree before it moves HEAD, so a stopped merge can leave changes to tracked files, also when HEAD did not move. The summary then says that the next pull refuses until a person cleans them.
 
 ## A release
 
@@ -93,11 +115,11 @@ The report goes out once: at `op_finish`, or when the turn ends with no `op_fini
 
 A report that fails does not hold the end of the run, and a report that gets no answer holds it for at most 3 tries. The summary then says "The supervisor could not record the release: <error>.", and `.data/supervisor.log` has the error. The api answers 409 for two causes. When the release has its report already ("the release is …", `RELEASE_IS` in the contract), for example from the supervisor before a restart, the supervisor does not count the 409 as a failure. When the status of that release is not the status of the report, the summary says "The release has its report already: it is <status>.", and the run ends `failed`. A `failed` report keeps the run `failed`, and a `done` report against a `failed` release ends the run `failed`. The 409 "the release is not running" (the race of the write in the api) adds no line. When the run ended already ("the run is …"), the 409 is a failure, and the summary has the line. A run that ends `done` has a `done` release. When the report of `op_finish done` fails, or gets the 409 of a `failed` release, the run ends `failed`. After the line of the report, the summary then says "The run ends failed, not done: the api did not record the done release." When the supervisor cannot read the sha of HEAD, it sends no report. The summary then says "The supervisor cannot record the release: it cannot read the sha of HEAD: <error>. The api ends the release failed, with no sha and no failed step." A done release needs a sha, so `op_finish done` then ends the run `failed`, and the summary also says "The run ends failed, not done: a done release needs the sha of HEAD." In a turn with no `op_finish`, an error while the supervisor reads the end of the release also gives the line "The supervisor could not record the release: <error>."
 
-A failed release stays where it stopped. Nothing resets, stashes, forces or rolls back. The summary gives the sha of HEAD. A release names no follow-up: the summary says to start a new release after the fix. The next release takes its follow-up and its PRs from the newest `done` release. When the files since the previous SHA change a file in `packages/runner/src` or in `packages/contract`, the summary says to run `make supervisor`, as for a pull. When these files are not known, the summary also says to run `make supervisor`. A merge that stopped after it moved HEAD, or after which git cannot read HEAD, gives no files since the previous SHA. So the summary then also says to run `make supervisor`.
+A failed release stays where it stopped. Nothing resets, stashes, forces or rolls back. The summary gives the sha of HEAD. A release names no follow-up: the summary says to start a new release after the fix. The next release takes its follow-up and its PRs from the newest `done` release. When the files since the previous SHA change a file of the supervisor, the supervisor starts again after the run, as for a pull. When these files are not known, the supervisor also starts again. A merge that stopped after it moved HEAD, or after which git cannot read HEAD, gives no files since the previous SHA. So the supervisor then also starts again.
 
 ## The contract version
 
-Before each claim of an ops run, the supervisor reads `GET /health`, as the runner does: see [runner.md](runner.md#the-claim-backoff). The api reloads the contract after a checkout update, and the supervisor does not. When the `contract` of the api is not the `CONTRACT_VERSION` of the supervisor, `.data/supervisor.log` says "supervisor: the contract of this supervisor is not the contract of the api. Restart the supervisor: make supervisor". The supervisor claims also then: the ops runs restart the stack, and a stop of the claims would block the Ops page. The `runner` action does not restart the supervisor, so run `make supervisor` in a shell.
+Before each claim of an ops run, the supervisor reads `GET /health`, as the runner does: see [runner.md](runner.md#the-claim-backoff). The api reloads the contract after a checkout update, and the supervisor does not. When the `contract` of the api is not the `CONTRACT_VERSION` of the supervisor, `.data/supervisor.log` says "supervisor: the contract of this supervisor is not the contract of the api. Restart the supervisor: make supervisor". The supervisor claims also then: the ops runs restart the stack, and a stop of the claims would block the Ops page. A pull or a release that changes the contract starts the supervisor again after the run. The `runner` action does not restart the supervisor. When the log line stays, run `make supervisor` in a shell.
 
 The log says this line once. It says the line again only after a read of the same version and then a read of another version. The read has no retries, and it waits up to 5 s. When the api does not answer, answers with an error, or sends no version, the supervisor claims with no check. The log says once that the supervisor cannot read the version, and says it again only after a read that succeeds.
 
