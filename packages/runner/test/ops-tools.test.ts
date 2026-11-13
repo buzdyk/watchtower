@@ -9,7 +9,7 @@ import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOO
 import { commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, release, run, serveRuns } from "./fakes.ts";
-import { ANCESTOR, callTool, DIFF, type ExecState, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
+import { callTool, DIFF, type ExecState, HEALTHY, isRead, MERGE_BASE, opsSetup } from "./ops-fakes.ts";
 
 const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
 const answered = (optionKey: string, runId = "ops1") =>
@@ -699,7 +699,8 @@ describe("a release", () => {
     `\n${C2}\x1f${M1}\x1fdocs: fix a typo\x1f\x1e`,
     `\n${M3}\x1f${C2} ${"5".repeat(40)}\x1fMerge pull request #282 from buzdyk/buzdykgregory/wt-617-y\x1f\nSend the replies from the web app\n\nMore text.\n\x1e\n`,
   ].join("");
-  const LOG_LINE = `git log --date-order --reverse ${MAIN_LINE_FORMAT} ${PREV}..HEAD`;
+  // The read of the main line to HEAD after the pull: origin/main has HEAD, so git merge-base gives HEAD.
+  const LOG_LINE = `git log --date-order --reverse ${MAIN_LINE_FORMAT} ${PREV}..${HEAD}`;
   // The diff of the files since the previous release, as the release runs it.
   const SINCE = `${DIFF} ${PREV} HEAD`;
 
@@ -888,27 +889,33 @@ describe("a release", () => {
     expect(tools.finished()!.summary).not.toContain("commits with no PR");
   });
 
-  it("reads the main line to origin/main when origin/main does not have HEAD", async () => {
-    const { call, exec, tools } = await since([], { log: LOG, headOnOrigin: false });
+  it("reads the main line to the commit that git merge-base HEAD origin/main gives, not to HEAD", async () => {
+    const base = "9".repeat(40);
+    const { call, exec, tools } = await since([], { log: LOG, mergeBase: base });
     await call(OP_EXECUTE);
     await call(OP_HEALTH);
     await call(OP_FINISH, { status: "done", summary: "Released." });
-    expect(exec.lines()).toContain(ANCESTOR);
-    expect(exec.lines()).toContain(`git log --date-order --reverse ${MAIN_LINE_FORMAT} ${PREV}..origin/main`);
+    expect(exec.lines()).toContain(MERGE_BASE);
+    expect(exec.lines()).toContain(`git log --date-order --reverse ${MAIN_LINE_FORMAT} ${PREV}..${base}`);
     expect(exec.lines()).not.toContain(LOG_LINE);
     expect(tools.finished()!.release!.prs).toHaveLength(2);
   });
 
-  it("has no PR list, and prsError has the output of git, when git cannot tell whether origin/main has HEAD", async () => {
-    const { call, exec, tools } = await since([], { log: LOG, fail: { [ANCESTOR]: { exitCode: 128, output: "fatal: Not a valid object name origin/main\n" } } });
-    await call(OP_EXECUTE);
-    await call(OP_HEALTH);
-    await call(OP_FINISH, { status: "done", summary: "Released." });
-    const error = `The release has no PR list: git cannot read the PRs since ${PREV.slice(0, 12)}: ${ANCESTOR} exited with 128: fatal: Not a valid object name origin/main.`;
-    expect(tools.finished()!.release).toMatchObject({ prs: [], commits: [], prsError: error });
-    expect(tools.finished()!.summary).toContain(error);
-    expect(exec.lines().some((l) => l.startsWith("git log --date-order "))).toBe(false);
-  });
+  for (const [exitCode, output] of [
+    [128, "fatal: Not a valid object name origin/main"],
+    [1, ""],
+  ] as const) {
+    it(`has no PR list, and prsError has the output of git, when git merge-base HEAD origin/main exits with ${exitCode}`, async () => {
+      const { call, exec, tools } = await since([], { log: LOG, fail: { [MERGE_BASE]: { exitCode, output: output ? `${output}\n` : "" } } });
+      await call(OP_EXECUTE);
+      await call(OP_HEALTH);
+      await call(OP_FINISH, { status: "done", summary: "Released." });
+      const error = `The release has no PR list: git cannot read the PRs since ${PREV.slice(0, 12)}: ${MERGE_BASE} exited with ${exitCode}: ${output || "no output"}.`;
+      expect(tools.finished()!.release).toMatchObject({ prs: [], commits: [], prsError: error });
+      expect(tools.finished()!.summary).toContain(error);
+      expect(exec.lines().some((l) => l.startsWith("git log --date-order "))).toBe(false);
+    });
+  }
 
   it("masks the secrets of prsError as those of the summary", async () => {
     const { call, fake, tools } = await opsSetup("release", { branch: "feature" }, { mask: (t) => t.replaceAll("s3cret", "[redacted]") });

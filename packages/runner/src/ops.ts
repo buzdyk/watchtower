@@ -99,8 +99,9 @@ export const STEP_TIMEOUTS: Readonly<Record<string, number>> = {
 const NO_QUOTES = ["-c", "core.quotePath=false"];
 // The read of the files that changed between two revisions: git diff --name-only -z <from> <to>.
 export const FILES_READ = [...NO_QUOTES, "diff", "--name-only", "-z"];
-// Exits 0 when origin/main has HEAD, 1 when it does not.
-export const ANCESTOR_READ = ["merge-base", "--is-ancestor", "HEAD", "origin/main"];
+// The read of the newest commit that both HEAD and origin/main have: the end of the range of the main line of a
+// release.
+export const MERGE_BASE_READ = ["merge-base", "HEAD", "origin/main"];
 // The read of the files with a conflict of a merge in progress.
 export const CONFLICTS_READ = [...FILES_READ, "--diff-filter=U"];
 // The read of the changed tracked files of the checkout.
@@ -363,8 +364,9 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
   }
 
   // The PRs and the commits with no PR of the main line from prevSha to the end of the range (ADR 0023), oldest
-  // first. The URLs are on the GitHub repo of origin. The end of the range is HEAD when origin/main has HEAD, else
-  // origin/main: HEAD then has commits that origin/main does not have, and GitHub has no page for them.
+  // first. The URLs are on the GitHub repo of origin. The end of the range is the newest commit that both HEAD and
+  // origin/main have: HEAD when origin/main has HEAD. So the list has no commit that only HEAD has (GitHub has no
+  // page for it), and no commit of origin/main that the release did not merge into HEAD.
   async function mergedPrs(prevSha: string): Promise<MainLine> {
     const repo = githubRepo(await git("remote", "get-url", "origin"));
     if (!repo) throw new Error("the origin of the checkout is not a GitHub repo");
@@ -372,13 +374,13 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     return parseMainLine(log, repo);
   }
 
-  // HEAD when HEAD is an ancestor of origin/main or is origin/main, origin/main when it is not. Throws on each other
-  // exit code of git, for example a checkout with no origin/main.
-  async function rangeEnd(): Promise<"HEAD" | "origin/main"> {
-    const { exitCode, output } = await exec("git", ANCESTOR_READ, options);
-    if (exitCode === 0) return "HEAD";
-    if (exitCode === 1) return "origin/main";
-    throw new Error(`git ${ANCESTOR_READ.join(" ")} exited with ${exitCode}: ${tail(output.trim(), 500) || "no output"}`);
+  // The full sha of the newest commit that both HEAD and origin/main have. Throws on each exit code of git other
+  // than 0, for example 1 when the two have no common commit, or 128 for a checkout with no origin/main.
+  async function rangeEnd(): Promise<string> {
+    const { exitCode, output } = await exec("git", MERGE_BASE_READ, options);
+    const sha = output.trim();
+    if (exitCode === 0 && FULL_SHA.test(sha)) return sha;
+    throw new Error(`git ${MERGE_BASE_READ.join(" ")} exited with ${exitCode}: ${tail(sha, 500) || "no output"}`);
   }
 
   return { fetch, checkout, services, runnerPid, runnerLogTail, execute, head, mergedPrs };
@@ -451,7 +453,7 @@ const FULL_SHA = /^[0-9a-f]{40}$/;
 // The format of the git log of mergedPrs: the sha, the parents, the subject and the body of each commit.
 export const MAIN_LINE_FORMAT = "--format=%H%x1f%P%x1f%s%x1f%b%x1e";
 
-// The main line of a git log --date-order --reverse with MAIN_LINE_FORMAT of prevSha..HEAD or prevSha..origin/main
+// The main line of a git log --date-order --reverse with MAIN_LINE_FORMAT of prevSha..<the end of the range>
 // (ADR 0023): the last entry is the end of the range. The walk follows first parents from the end of the range, and
 // also each other parent of a merge that is not a PR merge. A PR merge goes in prs, with the first line of its body
 // as the title (GitHub writes it there). A commit that is not a merge goes in commits. Throws on an entry with no

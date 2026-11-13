@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { OpsAction, RunStackService } from "@watchtower/contract";
 import { vi } from "vitest";
 import { createOpsTools, type OpsToolContext, type OpsToolset } from "../src/ops-tools.ts";
-import { ANCESTOR_READ, CONFLICTS_READ, createOps, type Exec, type ExecResult, FILES_READ, SERVICES, STATUS_READ } from "../src/ops.ts";
+import { CONFLICTS_READ, createOps, type Exec, type ExecResult, FILES_READ, MERGE_BASE_READ, SERVICES, STATUS_READ } from "../src/ops.ts";
 import { fakeClient, run } from "./fakes.ts";
 
 // The command lines of the file lists of git: the changed tracked files, the files with a conflict, and the start of
@@ -12,8 +12,9 @@ import { fakeClient, run } from "./fakes.ts";
 export const STATUS = `git ${STATUS_READ.join(" ")}`;
 export const CONFLICTS = `git ${CONFLICTS_READ.join(" ")}`;
 export const DIFF = `git ${FILES_READ.join(" ")}`;
-// The read of whether origin/main has HEAD, for the end of the range of the main line of a release.
-export const ANCESTOR = `git ${ANCESTOR_READ.join(" ")}`;
+// The read of the newest commit that both HEAD and origin/main have: the end of the range of the main line of a
+// release.
+export const MERGE_BASE = `git ${MERGE_BASE_READ.join(" ")}`;
 
 export const HEALTHY: RunStackService[] = SERVICES.map((name) => ({
   name,
@@ -49,8 +50,8 @@ export type ExecState = {
   mergeInProgress: boolean;
   // The env of each git push origin main.
   pushEnv: NodeJS.ProcessEnv[];
-  // True when origin/main has HEAD: git merge-base --is-ancestor HEAD origin/main exits 0, else 1.
-  headOnOrigin: boolean;
+  // The sha that git merge-base HEAD origin/main gives. Null gives head: origin/main has HEAD.
+  mergeBase: string | null;
 };
 
 // A stand-in for the commands. It records each command line with its cwd and env.
@@ -71,7 +72,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     conflicts: [],
     mergeInProgress: false,
     pushEnv: [],
-    headOnOrigin: true,
+    mergeBase: null,
     ...over,
   };
   const calls: { line: string; cwd: string; env: NodeJS.ProcessEnv }[] = [];
@@ -127,7 +128,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
       return out("To github.com:buzdyk/watchtower.git\n   aaaaaaa..ddddddd  main -> main\n");
     }
     if (line === "git remote get-url origin") return out(`${state.origin}\n`);
-    if (line === ANCESTOR) return state.headOnOrigin ? out("") : { exitCode: 1, output: "" };
+    if (line === MERGE_BASE) return out(`${state.mergeBase ?? state.head}\n`);
     if (line.startsWith("git log --date-order ")) return out(state.log);
     if (line.startsWith(`${DIFF} `)) {
       const [from, to] = args.slice(FILES_READ.length);
@@ -153,7 +154,7 @@ export const READS = [
   "git remote get-url origin",
   "git rev-parse -q --verify MERGE_HEAD",
   CONFLICTS,
-  ANCESTOR,
+  MERGE_BASE,
 ];
 export const isRead = (line: string) =>
   READS.includes(line) || line.startsWith(`${DIFF} `) || line.startsWith("git log --date-order ") || line.startsWith("docker compose ps ");

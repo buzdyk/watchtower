@@ -550,14 +550,16 @@ describe("a pull with local commits in a git repo", () => {
 });
 
 // A release whose fetch, merge or push failed leaves HEAD with commits that origin/main does not have. The record of
-// the release lists only commits of origin/main: GitHub has no page for the others.
+// the release lists only commits that both HEAD and origin/main have: GitHub has no page for a commit that only HEAD
+// has, and the release did not deploy a commit that only origin/main has.
 describe("the record of a failed release with local commits in a git repo", () => {
   // The ops of the checkout on real git. origin is a GitHub repo, and the push exits 1 when push fails. first: the
-  // tool that runs before op_finish failed, op_execute or only op_check.
-  async function failedRelease(push: "fails" | "runs", prepare: (o: Awaited<ReturnType<typeof gitOrigin>>) => Promise<void>, first = OP_EXECUTE) {
+  // tool that runs before op_finish failed, op_execute or only op_check. prepare can give the sha of the previous
+  // release, else it is the base commit.
+  async function failedRelease(push: "fails" | "runs", prepare: (o: Awaited<ReturnType<typeof gitOrigin>>) => Promise<string | void>, first = OP_EXECUTE) {
     const o = await gitOrigin();
     const base = o.git(o.checkout, "rev-parse", "HEAD");
-    await prepare(o);
+    const prev = (await prepare(o)) || base;
     const exec = vi.fn<Exec>((file, args, options) => {
       const line = [file, ...args].join(" ");
       if (line === "git remote get-url origin") return Promise.resolve({ exitCode: 0, output: "git@github.com:o/r.git\n" });
@@ -566,14 +568,16 @@ describe("the record of a failed release with local commits in a git repo", () =
     });
     const ops = createOps({ exec, cwd: o.checkout, env: o.env });
     const s = await opsSetup("release", {}, { ops });
-    s.fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: base }), release({ prevSha: base })]);
+    s.fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: prev }), release({ prevSha: prev })]);
     const res = await s.call(first);
     await s.call(OP_FINISH, { status: "failed", summary: "The release failed." });
     const onOrigin = new Set(o.git(o.origin, "rev-list", "main").split("\n"));
     const put = s.tools.finished()!.release!;
     // The sha of each commit with no PR in the record.
     const commits = (put.commits ?? []).map((c) => c.sha);
-    return { res, put, commits, onOrigin, base, head: o.git(o.checkout, "rev-parse", "HEAD") };
+    // The commits that HEAD has.
+    const inHead = new Set(o.git(o.checkout, "rev-list", "HEAD").split("\n"));
+    return { res, put, commits, onOrigin, inHead, base, head: o.git(o.checkout, "rev-parse", "HEAD") };
   }
 
   it("a push that exits 1 after the merge commit: the commits are those of origin/main, not the local commit", async () => {
@@ -594,7 +598,7 @@ describe("the record of a failed release with local commits in a git repo", () =
     expect(onOrigin.has(head)).toBe(false);
   });
 
-  it("a merge with a conflict that the supervisor aborts: the commits are those of origin/main, not the local commit", async () => {
+  it("a merge with a conflict that the supervisor aborts: the commits have neither the local commit nor the commit of origin/main that HEAD does not have", async () => {
     let remote = "";
     let local = "";
     const { res, put, commits, onOrigin, head } = await failedRelease("runs", async ({ git, commit, checkout, other }) => {
@@ -605,8 +609,39 @@ describe("the record of a failed release with local commits in a git repo", () =
     expect(res.json).toMatchObject({ failedStep: MERGE_STEP, aborted: true, localCommits: 1 });
     expect(head).toBe(local);
     expect(put).toMatchObject({ status: "failed", sha: local, failedStep: MERGE_STEP, prsError: null });
-    expect(commits).toEqual([remote]);
-    for (const sha of commits) expect(onOrigin.has(sha)).toBe(true);
+    // The merge did not run: the commit of origin/main was not deployed.
+    expect(commits).not.toContain(remote);
+    expect(commits).not.toContain(local);
+  });
+
+  it("a local commit and only op_check, which fetched a new origin/main: the commits have neither the local commit nor the commit of origin/main", async () => {
+    let remote = "";
+    let local = "";
+    const { res, put, commits, head } = await failedRelease("runs", async ({ git, commit, checkout, other }) => {
+      remote = await commit(other, "b.txt", "from origin\n");
+      git(other, "push", "-q", "origin", "main");
+      local = await commit(checkout, "c.txt", "local\n");
+    }, OP_CHECK);
+    expect(res.json.checkout).toMatchObject({ ahead: 1, behind: 1 });
+    expect(head).toBe(local);
+    expect(put).toMatchObject({ status: "failed", sha: local, failedStep: null, prsError: null });
+    expect(commits).not.toContain(remote);
+    expect(commits).not.toContain(local);
+  });
+
+  it("a second failed release whose previous sha is the local HEAD of the first: the commits are only commits that HEAD and origin/main have", async () => {
+    let remote = "";
+    const { put, commits, onOrigin, inHead } = await failedRelease("runs", async ({ git, commit, checkout, other }) => {
+      remote = await commit(other, "b.txt", "from origin\n");
+      git(other, "push", "-q", "origin", "main");
+      // The first failed release records this local commit as its sha.
+      const first = await commit(checkout, "c.txt", "local\n");
+      await commit(checkout, "d.txt", "more local\n");
+      return first;
+    }, OP_CHECK);
+    expect(put).toMatchObject({ status: "failed", failedStep: null, prsError: null });
+    expect(commits).not.toContain(remote);
+    for (const sha of commits) expect(inHead.has(sha) && onOrigin.has(sha)).toBe(true);
   });
 
   it("op_check fetched origin/main ahead of HEAD with no local commits, and no op_execute: the main line goes to HEAD", async () => {
