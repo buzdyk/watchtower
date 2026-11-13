@@ -18,8 +18,7 @@ export type Runners = {
   contract: string | undefined;
 };
 
-// One shared load of the runners and of the contract of the api, for the rows of the runners, the pickers of a team
-// and the repo of a team.
+// One shared load of the runners and of the contract of the api.
 const RunnersContext = createContext<Runners | null>(null);
 
 export function RunnersProvider({ children }: { children: ReactNode }) {
