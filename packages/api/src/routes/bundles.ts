@@ -21,8 +21,9 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { bundleFiles, bundles, bundleVersions, teamBundles } from "../db/schema.ts";
 import { conflict, HttpError, notFound, now, readBody, readExactBody, validate } from "../http.ts";
 
-// The instructions of the runs (ADR 0034). A person writes a bundle through the web app. The runner client and the
-// MCP tools of a run have only the reads, so a run cannot write a bundle or set the bundle of a team.
+// The instructions of the runs (ADR 0034). A person writes a bundle through the web app or bundle:seed. The
+// runner client and the MCP tools of a run have only the reads, so a run cannot write a bundle or set the bundle
+// of a team.
 
 const tooLarge = (error: string) => new HttpError(413, { error });
 

@@ -1,19 +1,21 @@
-import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  type Bundle,
   BUNDLE_FILE_MAX_BYTES,
   BUNDLE_FILES_MAX,
   BUNDLE_PATH_MAX,
   BUNDLE_VERSION_MAX_BYTES,
+  type Client,
   createBundleWriter,
   createClient,
   RUN_IS_NOT_RUNNING,
   RUN_TURN_OF_OTHER_RUNNER,
 } from "@watchtower/contract";
-import { readSeedFiles, seedBundle } from "../src/bundle-seed.ts";
+import { readSeedFiles, seedBundle, waitForApi } from "../src/bundle-seed.ts";
 import { WRITE_BODY_MAX_BYTES } from "../src/routes/bundles.ts";
 import { agentRun, setup, TOKEN } from "./helpers.ts";
 
@@ -446,11 +448,15 @@ describe("bundle:seed", () => {
   afterEach(() => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
-
-  // A git repo with a commit on main, and origin/main at it.
-  function repo(): string {
+  const tempDir = () => {
     const dir = mkdtempSync(join(tmpdir(), "bundle-seed-"));
     dirs.push(dir);
+    return dir;
+  };
+
+  // A git repo with a commit on main, and origin/main at it when origin is true.
+  function repo({ origin = true } = {}): string {
+    const dir = tempDir();
     const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
     git("init", "-q", "-b", "main");
     const write = (path: string, content: string, mode = 0o644) => {
@@ -462,28 +468,42 @@ describe("bundle:seed", () => {
     write("docs/agents/prose.md", "Prose é\n");
     write("docs/adrs/0001.md", "not in the bundle\n");
     write("scripts/prose-lint", "#!/bin/sh\n", 0o755);
+    write("scripts/prose-lint.d/patterns", "rule x ## hint\n");
     write("scripts/open-threads", "#!/bin/sh\necho threads\n", 0o755);
     write("scripts/worktree", "#!/bin/sh\n", 0o755);
     git("add", "-A");
     git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
-    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    if (origin) git("update-ref", "refs/remotes/origin/main", "HEAD");
     // A change after origin/main is not in the seed.
     write("docs/skills/adr/SKILL.md", "# Changed\n");
     return dir;
   }
 
+  // The top of the checkout of this test: the real instruction files.
+  const checkout = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: import.meta.dirname }).toString().trim();
+
   it("reads the instruction files of origin/main with the git file mode", () => {
-    expect(readSeedFiles(repo())).toEqual([
+    const dir = repo();
+    const source = readSeedFiles(dir);
+    expect(source.ref).toBe("origin/main");
+    expect(source.sha).toBe(execFileSync("git", ["rev-parse", "origin/main"], { cwd: dir }).toString().trim());
+    expect(source.files).toEqual([
       { path: "docs/agents/prose.md", content: "Prose é\n", executable: false },
       { path: "docs/skills/adr/SKILL.md", content: "# ADR\n", executable: false },
       { path: "scripts/open-threads", content: "#!/bin/sh\necho threads\n", executable: true },
       { path: "scripts/prose-lint", content: "#!/bin/sh\n", executable: true },
+      { path: "scripts/prose-lint.d/patterns", content: "rule x ## hint\n", executable: false },
     ]);
   });
 
   it("reads the paths from the top of the checkout when cwd is a directory in it", () => {
     const dir = repo();
     expect(readSeedFiles(join(dir, "scripts"))).toEqual(readSeedFiles(dir));
+  });
+
+  it("fails with a clear message when the checkout has no origin/main", () => {
+    const dir = repo({ origin: false });
+    expect(() => readSeedFiles(dir)).toThrow(`the checkout at ${realpathSync(dir)} has no origin/main: run git fetch origin, then run the seed again`);
   });
 
   it("fails when origin/main has none of the files", () => {
@@ -499,15 +519,55 @@ describe("bundle:seed", () => {
     expect(() => readSeedFiles(dir)).toThrow(/LINK\.md .* has the mode 120000/);
   });
 
+  // HEAD of this checkout: the files that origin/main gets with the merge.
+  it("seeds each file that a seeded script reads under its own directory", () => {
+    const { files: seeded } = readSeedFiles(checkout, "HEAD");
+    const paths = new Set(seeded.map((f) => f.path));
+    const scripts = seeded.filter((f) => f.executable);
+    expect(scripts.map((f) => f.path)).toEqual(expect.arrayContaining(["scripts/open-threads", "scripts/prose-lint"]));
+    const reads: string[] = [];
+    for (const script of scripts) {
+      const dir = script.path.slice(0, script.path.lastIndexOf("/"));
+      for (const [, rel] of script.content.matchAll(/\$here\/([\w.*\/-]+)/g)) reads.push(`${dir}/${rel}`);
+    }
+    expect(reads).toEqual(expect.arrayContaining(["scripts/prose-lint.d/patterns", "scripts/prose-lint.d/comments-ts.awk", "scripts/prose-lint.d/comments-sh.awk"]));
+    for (const path of reads) expect(paths.has(path), path).toBe(true);
+    // Each extractor of the comments-*.awk glob in the docs of prose-lint.
+    const awk = execFileSync("git", ["ls-tree", "-r", "--name-only", "HEAD", "--", "scripts/prose-lint.d"], { cwd: checkout })
+      .toString()
+      .split("\n")
+      .filter((p) => /^scripts\/prose-lint\.d\/comments-[^/]*\.awk$/.test(p));
+    expect(awk.length).toBeGreaterThan(0);
+    for (const path of awk) expect(paths.has(path), path).toBe(true);
+  });
+
+  it("gives a copy of scripts/prose-lint that runs from the seeded files only, and finds a hit", () => {
+    const { files: seeded } = readSeedFiles(checkout, "HEAD");
+    const dir = tempDir();
+    for (const file of seeded) {
+      mkdirSync(join(dir, file.path, ".."), { recursive: true });
+      writeFileSync(join(dir, file.path), file.content);
+      chmodSync(join(dir, file.path), file.executable ? 0o755 : 0o644);
+    }
+    writeFileSync(join(dir, "note.md"), "Speed is the point.\n");
+    writeFileSync(join(dir, "code.ts"), "// Speed is the point.\nconst a = 1;\n");
+    const run = spawnSync(join(dir, "scripts/prose-lint"), ["note.md", "code.ts"], { cwd: dir, encoding: "utf8" });
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain("note.md:1: is-the-point");
+    expect(run.stdout).toContain("code.ts:1: is-the-point");
+  });
+
   it("writes bundle wt version 1 and sets it as the bundle of WT; a second seed does nothing", async () => {
     const { client, app } = await setup();
     const writer = writerOf(app);
     const dir = repo();
-    const seed = () => seedBundle({ client, writer, files: () => readSeedFiles(dir), note: "seed" });
+    const seed = () => seedBundle({ client, writer, read: () => readSeedFiles(dir) });
     expect(await seed()).toBe("seeded");
     const version = await client.teams.bundle("WT");
-    expect(version).toMatchObject({ bundle: "wt", number: 1, note: "seed" });
-    expect(version.files).toEqual(readSeedFiles(dir));
+    const source = readSeedFiles(dir);
+    expect(version).toMatchObject({ bundle: "wt", number: 1, note: `Seed from origin/main ${source.sha}` });
+    expect(version.files).toEqual(source.files);
     expect(version.files.filter((f) => f.executable).map((f) => f.path)).toEqual(["scripts/open-threads", "scripts/prose-lint"]);
     expect(await seed()).toBe("exists");
     expect(await client.bundles.versions("wt")).toHaveLength(1);
@@ -518,12 +578,81 @@ describe("bundle:seed", () => {
     const writer = writerOf(app);
     await writer.create({ name: "wt" });
     const dir = repo();
-    expect(await seedBundle({ client, writer, files: () => readSeedFiles(dir), note: "seed" })).toBe("seeded");
+    expect(await seedBundle({ client, writer, read: () => readSeedFiles(dir) })).toBe("seeded");
     expect((await client.teams.bundle("WT")).number).toBe(1);
     await writer.create({ name: "light" });
     await writer.write("light", { base: null, note: "", files });
     await writer.setTeam("WT", { bundle: "light" });
-    expect(await seedBundle({ client, writer, files: () => readSeedFiles(dir), note: "seed" })).toBe("exists");
+    expect(await seedBundle({ client, writer, read: () => readSeedFiles(dir) })).toBe("exists");
     expect((await client.teams.bundle("WT")).bundle).toBe("light");
+  });
+
+  it("sets the team on a seed after a seed that stopped after the write, and keeps a team that has another bundle", async () => {
+    const { client, app, call } = await setup();
+    const writer = writerOf(app);
+    const dir = repo();
+    const broken = { ...writer, setTeam: () => Promise.reject(new Error("the seed stopped")) };
+    await expect(seedBundle({ client, writer: broken, read: () => readSeedFiles(dir) })).rejects.toThrow("the seed stopped");
+    expect((await call("GET", "/teams/WT/bundle")).status).toBe(404);
+    expect(await seedBundle({ client, writer, read: () => readSeedFiles(dir) })).toBe("exists");
+    expect(await client.teams.bundle("WT")).toMatchObject({ bundle: "wt", number: 1 });
+    expect(await client.bundles.versions("wt")).toHaveLength(1);
+    await writer.create({ name: "light" });
+    await writer.write("light", { base: null, note: "", files });
+    await writer.setTeam("WT", { bundle: "light" });
+    expect(await seedBundle({ client, writer, read: () => readSeedFiles(dir) })).toBe("exists");
+    expect((await client.teams.bundle("WT")).bundle).toBe("light");
+  });
+
+  // A client whose first list is from before another seed: the list does not show the bundle of that seed.
+  const staleFirstList = (client: Client, stale: Bundle[]) => {
+    let calls = 0;
+    return { bundles: { ...client.bundles, list: () => (calls++ === 0 ? Promise.resolve(stale) : client.bundles.list()) } };
+  };
+
+  it("goes on when another seed created the bundle after the list (create 409)", async () => {
+    const { client, app } = await setup();
+    const writer = writerOf(app);
+    await writer.create({ name: "wt" });
+    const dir = repo();
+    expect(await seedBundle({ client: staleFirstList(client, []), writer, read: () => readSeedFiles(dir) })).toBe("seeded");
+    expect(await client.teams.bundle("WT")).toMatchObject({ bundle: "wt", number: 1 });
+  });
+
+  it("writes no version when another seed wrote version 1 after the list (write 409), and sets the team", async () => {
+    const { client, app } = await setup();
+    const writer = writerOf(app);
+    await writer.create({ name: "wt" });
+    await writer.write("wt", { base: null, note: "other seed", files });
+    const dir = repo();
+    const stale = [{ name: "wt", current: null, teams: [] }];
+    expect(await seedBundle({ client: staleFirstList(client, stale), writer, read: () => readSeedFiles(dir) })).toBe("exists");
+    expect(await client.bundles.versions("wt")).toHaveLength(1);
+    expect(await client.teams.bundle("WT")).toMatchObject({ bundle: "wt", number: 1, note: "other seed" });
+  });
+
+  it("does not read the files when bundle wt has a version", async () => {
+    const { client, app } = await setup();
+    const writer = writerOf(app);
+    await writer.create({ name: "wt" });
+    await writer.write("wt", { base: null, note: "", files });
+    const read = () => {
+      throw new Error("the seed read the files");
+    };
+    expect(await seedBundle({ client, writer, read })).toBe("exists");
+  });
+});
+
+describe("waitForApi", () => {
+  it("waits until GET /health answers", async () => {
+    let calls = 0;
+    const health = () => (++calls < 3 ? Promise.reject(new Error("connection refused")) : Promise.resolve({ ok: true as const }));
+    await waitForApi({ health }, 1000, 1);
+    expect(calls).toBe(3);
+  });
+
+  it("fails after the timeout with the last error when GET /health does not answer", async () => {
+    const health = () => Promise.reject(new Error("connection refused"));
+    await expect(waitForApi({ health }, 20, 5)).rejects.toThrow("the api did not answer GET /health in 0.02 s: connection refused");
   });
 });

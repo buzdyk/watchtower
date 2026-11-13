@@ -164,8 +164,7 @@ function createTransport({ baseUrl, token, fetch: doFetch = fetch, timeoutMs: de
   return { request, call, query, id };
 }
 
-// The writes of the bundles (ADR 0034). Only the web app uses it: a person writes a bundle. createClient, which the
-// runner uses, has only the reads, so a run cannot write a bundle or set the bundle of a team.
+// The writes of the bundles (ADR 0034): a person writes a bundle. createClient has only the reads, so a run cannot write a bundle or set the bundle of a team.
 export function createBundleWriter(options: ClientOptions) {
   const { call, id } = createTransport(options);
   return {
