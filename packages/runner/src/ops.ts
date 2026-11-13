@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { open, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import type { OpsAction, OpsFollowUp, ReleasePr, RunStackService } from "@watchtower/contract";
+import type { OpsAction, OpsFollowUp, ReleaseCommit, ReleasePr, RunStackService } from "@watchtower/contract";
 import { MAKE_STATE } from "./run-env.ts";
 
 // The result of a command: its exit code, and its stdout and stderr in the order that they came.
@@ -116,14 +116,15 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
   const options = { cwd, env: commandEnv(env) };
   const run = (file: string, ...args: string[]) => exec(file, args, options);
 
-  // The output of a git read, trimmed. Throws with the output when git fails. raw keeps the leading spaces of
-  // git status --porcelain.
+  // The output of a git read, trimmed. Throws with the output when git fails.
   async function git(...args: string[]): Promise<string> {
-    return (await gitRaw(...args)).trim();
+    return (await gitOutput(args)).trim();
   }
 
-  async function gitRaw(...args: string[]): Promise<string> {
-    const { exitCode, output } = await run("git", ...args);
+  // The output of a git read, not trimmed: git status --porcelain starts a line with a space. whole: the output
+  // keeps all of the lines, for a read that parses each line.
+  async function gitOutput(args: string[], whole = false): Promise<string> {
+    const { exitCode, output } = await exec("git", args, { ...options, ...(whole ? { whole } : {}) });
     if (exitCode !== 0) throw new Error(`git ${args.join(" ")} exited with ${exitCode}: ${tail(output.trim(), 500) || "no output"}`);
     return output;
   }
@@ -137,7 +138,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
 
   async function checkout(): Promise<CheckoutFacts> {
     const branch = await git("rev-parse", "--abbrev-ref", "HEAD");
-    const changedFiles = lines(await gitRaw("status", "--porcelain", "--untracked-files=no")).map((l) => l.slice(3));
+    const changedFiles = lines(await gitOutput(["status", "--porcelain", "--untracked-files=no"], true)).map((l) => l.slice(3));
     const [ahead = 0, behind = 0] = (await git("rev-list", "--left-right", "--count", "HEAD...origin/main")).split(/\s+/).map(Number);
     return { branch, changedFiles, ahead, behind };
   }
@@ -230,7 +231,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
       // A release takes its files from the previous SHA, not from the fast-forward.
       if (action === "release") return { fastForwarded: before !== after };
       // An error of git goes in the output, as for HEAD. Then the files are not known.
-      const diff = before === after ? "" : await git("diff", "--name-only", before, after).catch((err: Error) => {
+      const diff = before === after ? "" : await gitOutput(["diff", "--name-only", before, after], true).catch((err: Error) => {
         output += `${err.message}\n`;
         return null;
       });
@@ -241,7 +242,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     // no-op. None when the merge failed, or when the previous SHA is null. An error of git goes in the output.
     async function sinceRelease(): Promise<Pick<ExecuteResult, "changedFiles">> {
       if (!merged || prevSha === null) return {};
-      const result = await run("git", "diff", "--name-only", prevSha, "HEAD");
+      const result = await exec("git", ["diff", "--name-only", prevSha, "HEAD"], { ...options, whole: true });
       if (result.exitCode === 0) return { changedFiles: lines(result.output) };
       output += `$ git diff --name-only ${prevSha} HEAD\n${result.output}git exited with ${result.exitCode}, so the follow-up is up.\n`;
       return {};
@@ -253,13 +254,13 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     return git("rev-parse", "HEAD");
   }
 
-  // The PRs that the first-parent history from prevSha to HEAD merged (ADR 0023), oldest first. The URL is on
-  // the GitHub repo of origin.
-  async function mergedPrs(prevSha: string): Promise<Omit<ReleasePr, "issue">[]> {
+  // The PRs and the commits with no PR of the main line from prevSha to HEAD (ADR 0023), oldest first. The URLs are
+  // on the GitHub repo of origin.
+  async function mergedPrs(prevSha: string): Promise<MainLine> {
     const repo = githubRepo(await git("remote", "get-url", "origin"));
     if (!repo) throw new Error("the origin of the checkout is not a GitHub repo");
-    const log = await gitRaw("log", "--first-parent", "--reverse", "--format=%s%x1f%b%x1e", `${prevSha}..HEAD`);
-    return parseMergedPrs(log, repo);
+    const log = await gitOutput(["log", "--date-order", "--reverse", MAIN_LINE_FORMAT, `${prevSha}..HEAD`], true);
+    return parseMainLine(log, repo);
   }
 
   return { fetch, checkout, services, runnerPid, runnerLogTail, execute, head, mergedPrs };
@@ -323,17 +324,49 @@ export function changesSupervisor(files: string[]): boolean {
 // gh pr merge --merge.
 const MERGE_SUBJECT = /^Merge pull request #(\d+) from \S/;
 
-// The PRs of the output of git log --format=%s%x1f%b%x1e. The title of a PR is the first line of the body of its
-// merge commit: GitHub writes it there.
-export function parseMergedPrs(log: string, repo: string): Omit<ReleasePr, "issue">[] {
-  return log.split("\x1e").flatMap((entry) => {
-    const [subject = "", body = ""] = entry.replace(/^\n+/, "").split("\x1f");
-    const match = MERGE_SUBJECT.exec(subject.trim());
-    if (!match) return [];
-    const number = Number(match[1]);
-    const title = body.split("\n").map((l) => l.trim()).find((l) => l !== "") ?? "";
-    return [{ number, title, url: `https://github.com/${repo}/pull/${number}` }];
+// The PRs and the commits with no PR of a release, each oldest first.
+export type MainLine = { prs: Omit<ReleasePr, "issue">[]; commits: ReleaseCommit[] };
+
+// A full sha of git, as the Sha of the contract.
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
+// The format of the git log of mergedPrs: the sha, the parents, the subject and the body of each commit.
+export const MAIN_LINE_FORMAT = "--format=%H%x1f%P%x1f%s%x1f%b%x1e";
+
+// The main line of a git log --date-order --reverse with MAIN_LINE_FORMAT of prevSha..HEAD (ADR 0023): the last
+// entry is HEAD. The walk follows first parents from HEAD, and also each other parent of a merge that is not a PR
+// merge. A PR merge goes in prs, with the first line of its body as the title (GitHub writes it there). A commit that
+// is not a merge goes in commits. Throws on an entry with no full sha, for example a warning of git on stderr.
+export function parseMainLine(log: string, repo: string): MainLine {
+  const entries = log.split("\x1e").flatMap((entry) => {
+    const text = entry.replace(/^\n+/, "");
+    if (text === "") return [];
+    const [sha = "", parents = "", subject = "", body = ""] = text.split("\x1f");
+    const shas = [sha.trim(), ...parents.split(" ").filter(Boolean)];
+    if (!shas.every((x) => FULL_SHA.test(x))) throw new Error(`git log gave an entry with no full sha: ${tail(`${sha} ${parents}`.trim(), 200)}`);
+    const pr = MERGE_SUBJECT.exec(subject.trim());
+    return [{ sha: shas[0]!, parents: shas.slice(1), subject: subject.trim(), body, pr: pr ? Number(pr[1]) : null }];
   });
+  const bySha = new Map(entries.map((e) => [e.sha, e]));
+  const onLine = new Set<string>();
+  const starts = entries.length ? [entries.at(-1)!.sha] : [];
+  while (starts.length) {
+    for (let e = bySha.get(starts.pop()!); e && !onLine.has(e.sha); e = bySha.get(e.parents[0] ?? "")) {
+      onLine.add(e.sha);
+      if (e.pr === null) starts.push(...e.parents.slice(1));
+    }
+  }
+  const line: MainLine = { prs: [], commits: [] };
+  for (const e of entries) {
+    if (!onLine.has(e.sha)) continue;
+    if (e.pr !== null) {
+      const title = e.body.split("\n").map((l) => l.trim()).find((l) => l !== "") ?? "";
+      line.prs.push({ number: e.pr, title, url: `https://github.com/${repo}/pull/${e.pr}` });
+    } else if (e.parents.length < 2) {
+      line.commits.push({ sha: e.sha, subject: e.subject, url: `https://github.com/${repo}/commit/${e.sha}` });
+    }
+  }
+  return line;
 }
 
 // owner/name of a GitHub remote URL (https, ssh or scp form), or null.

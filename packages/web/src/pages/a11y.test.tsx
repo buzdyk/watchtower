@@ -80,6 +80,7 @@ const release = (): Release => ({
   prevSha: null,
   failedStep: null,
   prs: [],
+  commits: [],
   prsError: null,
   startedAt: "2026-11-01T10:00:00.000Z",
   finishedAt: "2026-11-01T10:05:00.000Z",

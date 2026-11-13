@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
-import { commandEnv, composeJson, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, parseMergedPrs, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
+import { commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, release, run, serveRuns } from "./fakes.ts";
 import { callTool, type ExecState, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
@@ -685,12 +685,15 @@ describe("a release", () => {
   const PULL = ["git fetch origin main", "git merge --ff-only origin/main", "make install"];
   const HEAD = "b".repeat(40);
   const PREV = "c".repeat(40);
-  // The log of git log --first-parent --reverse --format=%s%x1f%b%x1e: two PR merges and a direct commit.
+  // The log of the main line, git log --date-order --reverse with MAIN_LINE_FORMAT: two PR merges and a direct
+  // commit.
+  const [M1, C2, M3] = ["1", "2", "3"].map((c) => c.repeat(40)) as [string, string, string];
   const LOG = [
-    "Merge pull request #281 from buzdyk/buzdykgregory/wt-616-x\x1fRunner: send the replies\n\x1e",
-    "\ndocs: fix a typo\x1f\x1e",
-    "\nMerge pull request #282 from buzdyk/buzdykgregory/wt-617-y\x1f\nSend the replies from the web app\n\nMore text.\n\x1e\n",
+    `${M1}\x1f${PREV} ${"4".repeat(40)}\x1fMerge pull request #281 from buzdyk/buzdykgregory/wt-616-x\x1fRunner: send the replies\n\x1e`,
+    `\n${C2}\x1f${M1}\x1fdocs: fix a typo\x1f\x1e`,
+    `\n${M3}\x1f${C2} ${"5".repeat(40)}\x1fMerge pull request #282 from buzdyk/buzdykgregory/wt-617-y\x1f\nSend the replies from the web app\n\nMore text.\n\x1e\n`,
   ].join("");
+  const LOG_LINE = `git log --date-order --reverse ${MAIN_LINE_FORMAT} ${PREV}..HEAD`;
   // The diff of the files since the previous release, as the release runs it.
   const SINCE = `git diff --name-only ${PREV} HEAD`;
 
@@ -821,7 +824,7 @@ describe("a release", () => {
       expect(fake.runs.addMessage).not.toHaveBeenCalled();
       await call(OP_FINISH, { status: "failed", summary: "The release cannot run." });
       expect(tools.finished()!.summary).toContain(`The release did not run. ${reason}`);
-      expect(tools.finished()!.release).toEqual({ status: "failed", sha: "a".repeat(40), failedStep: null, prs: [], prsError: null });
+      expect(tools.finished()!.release).toEqual({ status: "failed", sha: "a".repeat(40), failedStep: null, prs: [], commits: [], prsError: null });
     }
   });
 
@@ -831,27 +834,43 @@ describe("a release", () => {
     expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true, problem: null });
     expect((await call(OP_FINISH, { status: "done", summary: "Released." })).error).toBe(false);
     const finished = tools.finished()!;
-    expect(finished).toMatchObject({ status: "done", followUp: null, release: { status: "done", sha: HEAD, failedStep: null, prs: [], prsError: null } });
+    expect(finished).toMatchObject({ status: "done", followUp: null, release: { status: "done", sha: HEAD, failedStep: null, prs: [], commits: [], prsError: null } });
     expect(finished.summary).toContain("The release ran up, the follow-up of these files.");
     expect(finished.summary).toContain(`The release is at ${HEAD} with no PRs.`);
     // prevSha is null: no git log.
     expect(exec.lines().some((l) => l.startsWith("git log"))).toBe(false);
   });
 
-  it("lists the PR merges of git log --first-parent prevSha..HEAD, with number, title and URL", async () => {
+  it("lists the PR merges and the commits with no PR of the main line prevSha..HEAD, with number, title and URL", async () => {
     const { call, fake, exec, tools } = await since([], { log: LOG });
     await call(OP_EXECUTE);
     // op_finish takes prevSha from the read of op_execute.
     expect(fake.releases.list).toHaveBeenCalledTimes(1);
     await call(OP_HEALTH);
     await call(OP_FINISH, { status: "done", summary: "Released." });
-    expect(exec.lines()).toContain(`git log --first-parent --reverse --format=%s%x1f%b%x1e ${PREV}..HEAD`);
+    expect(exec.lines()).toContain(LOG_LINE);
     expect(tools.finished()!.release!.prs).toEqual([
       { number: 281, title: "Runner: send the replies", url: "https://github.com/buzdyk/watchtower/pull/281" },
       { number: 282, title: "Send the replies from the web app", url: "https://github.com/buzdyk/watchtower/pull/282" },
     ]);
+    expect(tools.finished()!.release!.commits).toEqual([{ sha: C2, subject: "docs: fix a typo", url: `https://github.com/buzdyk/watchtower/commit/${C2}` }]);
     expect(tools.finished()!.release!.prsError).toBeNull();
-    expect(tools.finished()!.summary).toContain(`The release is at ${HEAD} with 2 PRs: #281, #282.`);
+    expect(tools.finished()!.summary).toContain(`The release is at ${HEAD} with 2 PRs: #281, #282, and 1 commit with no PR: ${C2.slice(0, 12)}.`);
+  });
+
+  it("counts one PR and two commits with no PR in the summary", async () => {
+    const [D1, D2] = ["6", "7"].map((c) => c.repeat(40)) as [string, string];
+    const log = [
+      `${D1}\x1f${PREV}\x1fdocs: a\x1f\x1e\n`,
+      `${M3}\x1f${D1} ${"5".repeat(40)}\x1fMerge pull request #282 from buzdyk/buzdykgregory/wt-617-y\x1fSend the replies\n\x1e\n`,
+      `${D2}\x1f${M3}\x1fdocs: b\x1f\x1e\n`,
+    ].join("");
+    const { call, tools } = await since([], { log });
+    await call(OP_EXECUTE);
+    await call(OP_HEALTH);
+    await call(OP_FINISH, { status: "done", summary: "Released." });
+    const shas = [D1, D2].map((x) => x.slice(0, 12)).join(", ");
+    expect(tools.finished()!.summary).toContain(`The release is at ${HEAD} with 1 PR: #282, and 2 commits with no PR: ${shas}.`);
   });
 
   it("has no prsError when git reads the PRs since prevSha and there are none", async () => {
@@ -859,8 +878,9 @@ describe("a release", () => {
     await call(OP_EXECUTE);
     await call(OP_HEALTH);
     await call(OP_FINISH, { status: "done", summary: "Released." });
-    expect(tools.finished()!.release).toMatchObject({ status: "done", prs: [], prsError: null });
+    expect(tools.finished()!.release).toMatchObject({ status: "done", prs: [], commits: [], prsError: null });
     expect(tools.finished()!.summary).not.toContain("The release has no PR list");
+    expect(tools.finished()!.summary).not.toContain("commits with no PR");
   });
 
   it("masks the secrets of prsError as those of the summary", async () => {
@@ -896,12 +916,13 @@ describe("a release", () => {
   });
 
   it("lists the PRs of a failed release too, and gives an empty list with the reason when git cannot read them", async () => {
-    const { call, fake, tools } = await opsSetup("release", { log: LOG, fail: { [`git log --first-parent --reverse --format=%s%x1f%b%x1e ${PREV}..HEAD`]: { exitCode: 128, output: "fatal: bad revision\n" } } });
+    const { call, fake, tools } = await opsSetup("release", { log: LOG, fail: { [LOG_LINE]: { exitCode: 128, output: "fatal: bad revision\n" } } });
     fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
     await call(OP_EXECUTE);
     await call(OP_HEALTH);
     await call(OP_FINISH, { status: "done", summary: "Released." });
     expect(tools.finished()!.release!.prs).toEqual([]);
+    expect(tools.finished()!.release!.commits).toEqual([]);
     expect(tools.finished()!.summary).toContain("The release has no PR list: git cannot read the PRs since cccccccccccc");
     const prsError = tools.finished()!.release!.prsError!;
     expect(prsError).toMatch(/^The release has no PR list: git cannot read the PRs since cccccccccccc: .*fatal: bad revision\.$/);
@@ -914,7 +935,7 @@ describe("a release", () => {
     await call(OP_EXECUTE);
     expect((await call(OP_FINISH, { status: "failed", summary: "The release cannot run." })).error).toBe(false);
     const line = "The release has no PR list: the supervisor cannot read the release of the run: 400 bad.";
-    expect(tools.finished()!.release).toMatchObject({ status: "failed", prs: [], prsError: line });
+    expect(tools.finished()!.release).toMatchObject({ status: "failed", prs: [], commits: [], prsError: line });
     expect(tools.finished()!.summary).toContain(line);
   });
 
@@ -944,7 +965,7 @@ describe("a release", () => {
       expect((await call(OP_FINISH, { status: "done", summary: "Released." })).error).toBe(true);
       await call(OP_FINISH, { status: "failed", summary: `${step} failed.` });
       const finished = tools.finished()!;
-      expect(finished.release).toEqual({ status: "failed", sha: HEAD, failedStep: step, prs: [], prsError: null });
+      expect(finished.release).toEqual({ status: "failed", sha: HEAD, failedStep: step, prs: [], commits: [], prsError: null });
       // A release names no follow-up (ADR 0023).
       expect(finished.followUp).toBeNull();
       expect(finished.summary).toContain(`\`${step}\` exited with 2.`);
@@ -972,7 +993,7 @@ describe("a release", () => {
     expect(clock.at - start).toBeGreaterThanOrEqual(3 * 60_000);
     expect((await call(OP_FINISH, { status: "done", summary: "Released." })).text).toBe("done needs a healthy op_health. watchtower-api is exited Use status failed.");
     await call(OP_FINISH, { status: "failed", summary: "The api is down." });
-    expect(tools.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: "op_health", prs: [], prsError: null });
+    expect(tools.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: "op_health", prs: [], commits: [], prsError: null });
   });
 
   it("refuses failed after each step exited 0 until op_health ran, and after a healthy op_health", async () => {
@@ -1050,17 +1071,190 @@ describe("a release", () => {
     expect(after.finished()).toBeNull();
     await callTool(after, OP_FINISH, { status: "failed", summary: "The supervisor stopped during the release." });
     // The restart lost the result of the steps: the failed step is op_execute, not null.
-    expect(after.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: "op_execute", prs: [], prsError: null });
+    expect(after.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: "op_execute", prs: [], commits: [], prsError: null });
   });
 });
 
-describe("parseMergedPrs and githubRepo", () => {
-  it("keeps only the subjects Merge pull request #N from …, with the first line of the body as the title", () => {
-    const log = "Merge pull request #7 from a/b\x1fTitle\n\x1e\nMerge branch 'main' into x\x1f\x1e\nFix (#8)\x1f\x1e\nMerge pull request #9 from a/c\x1f\x1e";
-    expect(parseMergedPrs(log, "o/r")).toEqual([
-      { number: 7, title: "Title", url: "https://github.com/o/r/pull/7" },
-      { number: 9, title: "", url: "https://github.com/o/r/pull/9" },
-    ]);
+// A git repo on main with origin on GitHub, and the ops of the supervisor in it. Each commit is one minute after the
+// one before, so that the order of git log --date-order is fixed.
+async function gitRepo() {
+  const cwd = await mkdtemp(join(tmpdir(), "main-line-"));
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+  let minute = 0;
+  const git = (...args: string[]) => {
+    const at = `2026-11-10T10:${String(minute++).padStart(2, "0")}:00Z`;
+    const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@x", GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at };
+    return execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd, env, encoding: "utf8" }).trim();
+  };
+  git("init", "-q", "-b", "main");
+  git("remote", "add", "origin", "git@github.com:o/r.git");
+  const commit = (subject: string) => (git("commit", "-q", "--allow-empty", "-m", subject), git("rev-parse", "HEAD"));
+  // A merge of the branch into the branch of HEAD, with the subject and the body.
+  const merge = (branch: string, subject: string, body = "") => (git("merge", "-q", "--no-ff", "-m", subject, ...(body ? ["-m", body] : []), branch), git("rev-parse", "HEAD"));
+  const ops = createOps({ exec: spawnExec, cwd, env: process.env });
+  return { git, commit, merge, ops };
+}
+
+const commitOf = (sha: string, subject: string) => ({ sha, subject, url: `https://github.com/o/r/commit/${sha}` });
+const prOf = (number: number, title: string) => ({ number, title, url: `https://github.com/o/r/pull/${number}` });
+
+describe("mergedPrs: the main line of a release in a git repo", () => {
+  it("lists a PR merge in prs with the first line of its body as the title, and not the commits of its PR branch", async () => {
+    const { git, commit, merge, ops } = await gitRepo();
+    const prev = commit("base");
+    git("checkout", "-q", "-b", "feature");
+    commit("feature work");
+    git("checkout", "-q", "main");
+    merge("feature", "Merge pull request #7 from o/feature", "Feature title\n\nMore text.");
+    expect(await ops.mergedPrs(prev)).toEqual({ prs: [prOf(7, "Feature title")], commits: [] });
+  });
+
+  it("lists a direct commit and a squash commit in commits, oldest first", async () => {
+    const { commit, ops } = await gitRepo();
+    const prev = commit("base");
+    const direct = commit("docs: a typo");
+    const squash = commit("Fix the feed (#8)");
+    expect(await ops.mergedPrs(prev)).toEqual({ prs: [], commits: [commitOf(direct, "docs: a typo"), commitOf(squash, "Fix the feed (#8)")] });
+  });
+
+  it("does not list a merge that is not a PR merge, and counts the main line of its second parent", async () => {
+    const { git, commit, merge, ops } = await gitRepo();
+    const prev = commit("base");
+    git("checkout", "-q", "-b", "release");
+    const onRelease = commit("release fix");
+    git("checkout", "-q", "main");
+    const local = commit("local work");
+    merge("release", "Merge branch 'release'");
+    expect(await ops.mergedPrs(prev)).toEqual({ prs: [], commits: [commitOf(onRelease, "release fix"), commitOf(local, "local work")] });
+  });
+
+  it("lists the PRs on the second parent of a merge of origin/main into local commits (the shape of 2026-11-10)", async () => {
+    const { git, commit, merge, ops } = await gitRepo();
+    const prev = commit("base");
+    // origin/main: two PR merges and a direct commit after prev.
+    git("checkout", "-q", "-b", "upstream");
+    git("checkout", "-q", "-b", "pr-1");
+    commit("pr 1 work");
+    git("checkout", "-q", "upstream");
+    merge("pr-1", "Merge pull request #1 from o/pr-1", "PR one");
+    const direct = commit("direct on origin");
+    git("checkout", "-q", "-b", "pr-2");
+    commit("pr 2 work");
+    git("checkout", "-q", "upstream");
+    merge("pr-2", "Merge pull request #2 from o/pr-2", "PR two");
+    // main: local commits, then the merge of origin/main.
+    git("checkout", "-q", "main");
+    const l1 = commit("local 1");
+    const l2 = commit("local 2");
+    merge("upstream", "Merge remote-tracking branch 'origin/main'");
+    expect(await ops.mergedPrs(prev)).toEqual({
+      prs: [prOf(1, "PR one"), prOf(2, "PR two")],
+      commits: [commitOf(direct, "direct on origin"), commitOf(l1, "local 1"), commitOf(l2, "local 2")],
+    });
+    // The PRs are only on the second parent of the merge: a first-parent walk finds none.
+    expect(git("log", "--first-parent", "--format=%s", `${prev}..HEAD`)).not.toContain("Merge pull request");
+  });
+
+  it("reads each commit of a log longer than EXEC_OUTPUT_MAX, also after a body that long", async () => {
+    const { git, commit, ops } = await gitRepo();
+    const prev = commit("base");
+    git("commit", "-q", "--allow-empty", "-m", "long body", "-m", "x".repeat(EXEC_OUTPUT_MAX + 100));
+    const long = git("rev-parse", "HEAD");
+    const last = commit("after");
+    expect(await ops.mergedPrs(prev)).toEqual({ prs: [], commits: [commitOf(long, "long body"), commitOf(last, "after")] });
+  });
+
+  it("lists nothing when HEAD is prevSha", async () => {
+    const { commit, ops } = await gitRepo();
+    const prev = commit("base");
+    expect(await ops.mergedPrs(prev)).toEqual({ prs: [], commits: [] });
+  });
+
+  it("throws with the output of git when git cannot read the range, so that the release has prsError", async () => {
+    const { commit, ops } = await gitRepo();
+    commit("base");
+    await expect(ops.mergedPrs("c".repeat(40))).rejects.toThrow(/^git log --date-order --reverse .* exited with 128: fatal: Invalid revision range/s);
+  });
+
+  it("throws when origin is not a GitHub repo", async () => {
+    const { git, commit, ops } = await gitRepo();
+    const prev = commit("base");
+    git("remote", "set-url", "origin", "https://gitlab.com/o/r.git");
+    await expect(ops.mergedPrs(prev)).rejects.toThrow("the origin of the checkout is not a GitHub repo");
+  });
+});
+
+// A checkout at base, with an origin one commit ahead of it. The commit adds a migration and 400 files of the web
+// app with long paths, so that the list of its files is longer than EXEC_OUTPUT_MAX and the migration comes first.
+async function longPull() {
+  const root = await mkdtemp(join(tmpdir(), "long-pull-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@x" };
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd, env, encoding: "utf8" }).trim();
+  const origin = join(root, "origin");
+  const cwd = join(root, "checkout");
+  await mkdir(origin);
+  git(origin, "init", "-q", "-b", "main");
+  git(origin, "commit", "-q", "--allow-empty", "-m", "base");
+  const base = git(origin, "rev-parse", "HEAD");
+  git(root, "clone", "-q", origin, cwd);
+  const migration = "packages/api/migrations/0001_x.sql";
+  const files = [migration, ...Array.from({ length: 400 }, (_, i) => `packages/web/src/${"x".repeat(60)}-${i}.tsx`)];
+  await mkdir(join(origin, "packages/api/migrations"), { recursive: true });
+  await mkdir(join(origin, "packages/web/src"), { recursive: true });
+  for (const f of files) await writeFile(join(origin, f), "a\n");
+  git(origin, "add", "-A");
+  git(origin, "commit", "-q", "-m", "many files");
+  expect(files.join("\n").length).toBeGreaterThan(EXEC_OUTPUT_MAX);
+  // Real git, and no make: the steps of make exit 0.
+  const exec: Exec = (file, args, options) => (file === "make" ? Promise.resolve({ exitCode: 0, output: "" }) : spawnExec(file, args, options));
+  return { base, cwd, files, migration, ops: createOps({ exec, cwd, env: process.env }) };
+}
+
+describe("the file lists of git in a checkout, longer than EXEC_OUTPUT_MAX", () => {
+  it("release: the files since the previous SHA keep the migration, so the follow-up is up", async () => {
+    const { base, files, migration, ops } = await longPull();
+    const res = await ops.execute("release", base);
+    expect(res).toMatchObject({ exitCode: 0, followUp: "up" });
+    expect(res.changedFiles).toContain(migration);
+    expect(res.changedFiles).toHaveLength(files.length);
+  });
+
+  it("pull: the files of the fast-forward keep the migration", async () => {
+    const { files, migration, ops } = await longPull();
+    const res = await ops.execute("pull");
+    expect(res).toMatchObject({ exitCode: 0, fastForwarded: true });
+    expect(res.changedFiles).toContain(migration);
+    expect(res.changedFiles).toHaveLength(files.length);
+  });
+
+  it("checkout: the changed tracked files keep the first file", async () => {
+    const { cwd, files, migration, ops } = await longPull();
+    await ops.execute("pull");
+    for (const f of files) await writeFile(join(cwd, f), "b\n");
+    const facts = await ops.checkout();
+    expect(facts.changedFiles).toContain(migration);
+    expect(facts.changedFiles).toHaveLength(files.length);
+  });
+});
+
+describe("parseMainLine and githubRepo", () => {
+  it("walks each other parent of a merge that is not a PR merge, also the third parent of an octopus merge", () => {
+    const [a, b, c, d, e, f] = ["a", "b", "c", "d", "e", "f"].map((x) => x.repeat(40)) as [string, string, string, string, string, string];
+    const prev = "0".repeat(40);
+    const entry = (sha: string, parents: string[], subject: string) => `${sha}\x1f${parents.join(" ")}\x1f${subject}\x1f\x1e\n`;
+    // Only the octopus merge f reaches e.
+    const log = entry(a, [prev], "A") + entry(b, [prev], "B") + entry(e, [prev], "E") + entry(c, [a, b], "Merge x") + entry(f, [c, b, e], "Merge y");
+    expect(parseMainLine(log, "o/r")).toEqual({ prs: [], commits: [commitOf(a, "A"), commitOf(b, "B"), commitOf(e, "E")] });
+    expect(parseMainLine("", "o/r")).toEqual({ prs: [], commits: [] });
+  });
+
+  it("throws on a warning of git before the log, and on a parent that is not a full sha", () => {
+    const [a, b] = ["a", "b"].map((x) => x.repeat(40)) as [string, string];
+    const log = `${a}\x1f${"0".repeat(40)}\x1fA\x1f\x1e\n`;
+    expect(parseMainLine(log, "o/r").commits).toEqual([commitOf(a, "A")]);
+    expect(() => parseMainLine(`warning: x\n${log}`, "o/r")).toThrow(`git log gave an entry with no full sha: warning: x\n${a}`);
+    expect(() => parseMainLine(`${b}\x1fwarning: x\x1fB\x1f\x1e\n`, "o/r")).toThrow("git log gave an entry with no full sha");
   });
 
   it("reads owner/name from https, ssh and scp remote URLs", () => {
