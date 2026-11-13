@@ -3,6 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { type MakeTargets, partialError, readMakeTargets, stackMode, TargetRepoError } from "./makefile.ts";
+import { KILL_GRACE_MS, spawnStreams } from "./ops.ts";
 import { masked, withoutSecrets } from "./run-env.ts";
 
 export type ExecFn = (
@@ -11,6 +12,10 @@ export type ExecFn = (
   // timeout: the milliseconds after which the command stops and the call throws.
   options: { cwd: string; env: NodeJS.ProcessEnv; timeout?: number },
 ) => Promise<{ stdout: string; stderr: string }>;
+
+// The most time that make worktree gets. A make worktree here took 15 s to 63 s, with its pnpm install. The limit is
+// the limit of make install of a pull (INSTALL_TIMEOUT_MS): a hung make worktree must not block the queue.
+export const WORKTREE_TIMEOUT_MS = 10 * 60_000;
 
 export type WorktreePort = {
   // The main checkout. Scoping runs run here.
@@ -36,6 +41,16 @@ export type WorktreePort = {
 };
 
 const execFileAsync: ExecFn = promisify(execFile);
+
+// make worktree through spawnStreams. Its timeout kills the command and each child process of it, as for make down: SIGTERM,
+// then SIGKILL after KILL_GRACE_MS. A result that is not 0 throws, with stdout and stderr, as execFile does. The error
+// of a timeout has timedOut: true.
+const spawnMake: ExecFn = async (file, args, options) => {
+  const result = await spawnStreams(file, args, { ...options, whole: true });
+  if (result.exitCode === 0) return { stdout: result.stdout, stderr: result.stderr };
+  const { stdout, stderr, exitCode, timedOut } = result;
+  throw Object.assign(new Error(`Command failed: ${[file, ...args].join(" ")} exited with ${exitCode}`), { stdout, stderr, timedOut });
+};
 
 // scripts/worktree ends with WORKTREE=<path>: the worktree to use.
 function reportedPath(stdout: string): string | undefined {
@@ -92,15 +107,18 @@ export function worktreeOf(root: string, path: string): string | undefined {
 export function createWorktrees({
   repo,
   base,
-  exec = execFileAsync,
+  exec = spawnMake,
   exists = existsSync,
   log = console.error,
   targets = () => readMakeTargets(repo),
   env = process.env,
+  timeout = WORKTREE_TIMEOUT_MS,
 }: {
   repo: string;
   base: string;
   exec?: ExecFn;
+  // The most time that make worktree gets: WORKTREE_TIMEOUT_MS.
+  timeout?: number;
   exists?: (path: string) => boolean;
   targets?: () => Promise<MakeTargets>;
   // The runner log. It gets each WARN line of a make worktree that succeeds, masked.
@@ -133,6 +151,20 @@ export function createWorktrees({
     return next;
   };
 
+  const limit = timeout % 60_000 === 0 ? `${timeout / 60_000} min` : `${timeout / 1000} s`;
+  const timeoutError = (name: string) =>
+    `make worktree NAME=${name} did not end in ${limit} (WORKTREE_TIMEOUT_MS): the runner killed it, and the run fails.`;
+
+  // The exec kills make at the timeout, and ends after KILL_GRACE_MS at most. An exec that does not end then fails
+  // with timedOut, so the queue of make worktree goes on.
+  function guarded<T>(make: Promise<T>): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    const end = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(Object.assign(new Error("timed out"), { timedOut: true })), timeout + KILL_GRACE_MS + 1_000);
+    });
+    return Promise.race([make, end]).finally(() => clearTimeout(timer));
+  }
+
   async function runMake(name: string, path: string, branch: string, from: string, fetched: boolean): Promise<string> {
     // A repo with a partial set of targets fails the run before make worktree (docs/target-repo.md).
     const read = await targets();
@@ -143,11 +175,14 @@ export function createWorktrees({
     try {
       // WORKTREE_SKIP_FETCH comes only from fetched, not from the env of the runner.
       const { WORKTREE_SKIP_FETCH: _, ...makeEnv } = withoutSecrets(env);
-      ({ stdout, stderr } = await exec("make", ["worktree"], {
+      const make = exec("make", ["worktree"], {
         cwd: repo,
         env: { ...makeEnv, NAME: name, BRANCH: branch, BASE: from, ...(fetched ? { WORKTREE_SKIP_FETCH: "1" } : {}) },
-      }));
+        timeout,
+      });
+      ({ stdout, stderr } = await guarded(make));
     } catch (err) {
+      if ((err as { timedOut?: boolean }).timedOut) throw new Error(timeoutError(name));
       const stderr = (err as { stderr?: string }).stderr?.trim();
       throw new Error(masked(`make worktree NAME=${name} failed: ${stderr || String(err)}`, env));
     }

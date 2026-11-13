@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { createWorktrees, repoRoot, type ExecFn } from "../src/worktree.ts";
+import { KILL_GRACE_MS } from "../src/ops.ts";
+import { createWorktrees, repoRoot, type ExecFn, WORKTREE_TIMEOUT_MS } from "../src/worktree.ts";
 
 // A temp repo whose Makefile has the targets of a repo in stack mode.
 function tempRepo(makefile = "worktree:\nup:\ndown:\n"): string {
@@ -99,6 +100,42 @@ describe("ensureWorktree", () => {
     expect(text).toContain("make worktree NAME=wt-12: WARN: [redacted]");
     expect(text).toContain("make worktree NAME=wt-13 failed: scripts/worktree: [redacted]");
     for (const value of Object.values(tokens)) expect(text).not.toContain(value);
+  });
+
+  // A make worktree that hangs, for example in a side repo, must not block the serial queue.
+  it("fails a make worktree that does not end in WORKTREE_TIMEOUT_MS, and runs the next make in the queue", async () => {
+    vi.useFakeTimers();
+    try {
+      const repo = tempRepo();
+      const done = fakeMake(repo);
+      const make = vi.fn<ExecFn>((file, args, options) => (options.env.NAME === "wt-12" ? new Promise(() => {}) : done(file, args, options)));
+      const worktrees = createWorktrees({ repo, base: "origin/main", exec: make });
+      const hung = worktrees.ensureWorktree({ key: "WT-12", branch: "b" }).catch((err: Error) => err.message);
+      const next = worktrees.ensureWorktree({ key: "WT-13", branch: "c" });
+      // The read of the Makefile is real I/O: make starts after it.
+      await vi.waitFor(() => expect(make).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(WORKTREE_TIMEOUT_MS + KILL_GRACE_MS);
+      expect(make.mock.calls.map(([, , o]) => [o.env.NAME, o.timeout])).toEqual([["wt-12", WORKTREE_TIMEOUT_MS]]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await hung).toBe("make worktree NAME=wt-12 did not end in 10 min (WORKTREE_TIMEOUT_MS): the runner killed it, and the run fails.");
+      expect(await next).toBe(join(repo, ".worktrees", "wt-13"));
+      expect(make.mock.calls.map(([, , o]) => o.env.NAME)).toEqual(["wt-12", "wt-13"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // The default exec kills make and its child processes at the timeout, as the sweep kills make down.
+  it("kills a real make worktree and its child processes at the timeout", async () => {
+    const repo = tempRepo("worktree:\n\tsleep 30 & echo $$! > child.pid; wait\nup:\ndown:\n");
+    const worktrees = createWorktrees({ repo, base: "origin/main", timeout: 300 });
+    const started = Date.now();
+    await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b" })).rejects.toThrow(
+      "make worktree NAME=wt-12 did not end in 0.3 s (WORKTREE_TIMEOUT_MS): the runner killed it, and the run fails.",
+    );
+    expect(Date.now() - started).toBeLessThan(10_000);
+    const pid = Number(readFileSync(join(repo, "child.pid"), "utf8"));
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 5_000 });
   });
 
   it("fails with the bin message when make fails for a worktree that exists", async () => {
