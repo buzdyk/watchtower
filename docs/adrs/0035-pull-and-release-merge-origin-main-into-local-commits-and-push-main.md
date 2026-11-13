@@ -65,11 +65,14 @@ Rejected:
 - A release with local commits on `main` makes a merge commit that is not a PR merge. The release
   record lists the PRs of its second parent and the commits with no PR (ADR 0023).
 - A release that fails at the fetch, the merge or the push with local commits leaves HEAD with
-  commits that `origin/main` does not have. Its record lists the main line to `origin/main`, not to
-  HEAD, so GitHub has a page for each commit. The `sha` of the record stays the sha of HEAD.
-  `git merge-base --is-ancestor HEAD origin/main` tells which end the range has: HEAD when it
-  exits 0, `origin/main` when it exits 1. So a release with no local commits always lists the main
-  line to HEAD, also when it failed before `op_execute` after `op_check` fetched `origin/main`.
+  commits that `origin/main` does not have. Its record lists the main line to the end of the
+  range: `git merge-base HEAD origin/main`, the newest commit that both HEAD and `origin/main`
+  have. So GitHub has a page for each commit, and the list has no commit of `origin/main` that the
+  release did not merge into HEAD. The `sha` of the record stays the sha of HEAD. When
+  `origin/main` has HEAD, the end is HEAD. After a failed push that follows a merge, the end is
+  `origin/main`. After a failed fetch, an aborted merge or a release with no `op_execute`, the end
+  is the old base of the local commits. A release with no local commits lists the main line to
+  HEAD, also when it failed before `op_execute` after `op_check` fetched `origin/main`.
 - `main` on `origin` gets merge commits and direct commits from the checkout of the supervisor.
   When branch protection on `main` rejects the push, the run fails at the push step.
 - The note of `op_execute` names the steps that run. A later turn finds the note of either command.
