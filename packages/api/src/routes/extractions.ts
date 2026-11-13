@@ -17,6 +17,7 @@ import {
   LinkExtraction,
   PendingExtractionHint,
   RecordExtraction,
+  TeamQuery,
   Timestamp,
   type FileThen,
   type StartedWatch,
@@ -27,6 +28,7 @@ import { extractionHints, extractions, fields, issues, messages, type Row, runs,
 import { conflict, HttpError, notFound, now, readBody, uniqueConflict, validate } from "../http.ts";
 import { addUserMessage, latestRun } from "./messages.ts";
 import { active, requireRun } from "./runs.ts";
+import { requireRunnerTeam } from "./runner.ts";
 import { addWakeup } from "./wakeups.ts";
 import { closedInStore, requireNotDone, requireWatch, startWatch } from "./watches.ts";
 
@@ -82,7 +84,7 @@ function decodeCursor(cursor: string): SortKey {
 // The rows after the sort key, in the order of the sort key.
 const after = ({ r, t, seq }: SortKey) =>
   sql`(${rank} > ${r} OR (${rank} = ${r} AND (${sortTime} < ${t}::timestamptz OR (${sortTime} = ${t}::timestamptz AND ${extractions.seq} < ${seq}))))`;
-const PendingQuery = CreateExtractionHint.pick({ question: true });
+const PendingQuery = CreateExtractionHint.pick({ question: true }).extend(TeamQuery.shape);
 
 // How long an extraction waits for the issue of its watch to come in the store, after its createdAt. After that,
 // GET /extractions/hints/pending lists it with the issue key only.
@@ -369,10 +371,10 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
       const items = await toExtractions(db, page.map(({ seq: _s, ...row }) => row));
       return c.json({ items, next } satisfies ExtractionPage);
     })
-    // The unfiled extractions that are not filing, on watches that are not done, with no hint for the
-    // question. Oldest first.
+    // The unfiled extractions of the team that are not filing, on watches that are not done, with no hint for the
+    // question. Oldest first. The runner of the team of the extraction makes its hint (ADR 0033).
     .get("/hints/pending", async (c) => {
-      const { question } = validate(PendingQuery, c.req.query());
+      const { question, team } = validate(PendingQuery, c.req.query());
       const rows = await db
         .select(fields(extractions))
         .from(extractions)
@@ -385,6 +387,8 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         .where(
           and(
             eq(extractions.status, "unfiled"),
+            // The column holds only the teams of ExtractionTeam, and the query can hold any team.
+            eq(sql`${extractions.team}`, team),
             isNull(watches.doneAt),
             isNull(extractionHints.id),
             or(
@@ -436,6 +440,7 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         const run = await requireRun(tx, runId);
         // A new extraction would be unfiled, and a done watch has no unfiled extraction.
         requireNotDone(await requireWatch(tx, run.watchId));
+        await requireRunnerTeam(tx, input.team, "team");
         const [inserted] = await tx
           .insert(extractions)
           .values({
@@ -466,6 +471,9 @@ export function extractionRoutes(db: Api, { auto = false }: { auto?: boolean } =
         if (input.leftover) requireUnfiled(extraction);
         else requireFileable(extraction);
         requireNotDone(await requireWatch(tx, extraction.watchId));
+        // Only the runner of the team of the extraction files it (ADR 0033). Without a team in the input, the
+        // extraction keeps its team, and that team needs a runner too: else no runner lists the wakeup.
+        await requireRunnerTeam(tx, input.team ?? extraction.team, "team");
         await fileExtraction(tx, extraction, input, input.leftover ? "watchtower" : "user");
         return requireExtraction(tx, extraction.id);
       });

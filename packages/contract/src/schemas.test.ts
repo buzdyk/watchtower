@@ -3,6 +3,7 @@ import {
   ACTIVITY_NAME_MAX,
   ACTIVITY_SUMMARY_MAX,
   AnswerQuestion,
+  ClaimQuery,
   CreateActivity,
   CreateExtractionHint,
   CreateFindingAnswer,
@@ -34,11 +35,13 @@ import {
   Question,
   RecordDecision,
   Run,
+  RunListQuery,
   SetFullHandoff,
   SaveDraftDoc,
   SuggestIssues,
   Timestamp,
   Team,
+  TeamQuery,
   UpdateQuestion,
   UpdateRun,
   Watch,
@@ -74,6 +77,31 @@ describe("Team and IssueKey", () => {
     for (const team of ["", "wt", "2B", "W-T", "W T"]) expect(Team.safeParse(team).success).toBe(false);
     for (const key of ["WT-12", "AB2-3"]) expect(IssueKey.safeParse(key).success).toBe(true);
     for (const key of ["2B-3", "ab2-3", "AB2", "AB2-", "AB2-x"]) expect(IssueKey.safeParse(key).success).toBe(false);
+  });
+});
+
+describe("the team of a watch, a claim and a list", () => {
+  it("is WT for a watch with no team, for example from an older api", () => {
+    const watch = {
+      id: "00000000-0000-4000-8000-000000000001",
+      issue: null,
+      createdAt: "2026-10-20T10:00:00.000Z",
+      doneAt: null,
+      prUrl: null,
+      prOpenedAt: null,
+      prMergedAt: null,
+      mergeDoneAt: null,
+      mergeVerdict: null,
+      startedBy: null,
+      fullHandoff: false,
+    };
+    expect(Watch.parse(watch).team).toBe("WT");
+  });
+
+  it("is WT for a claim and a team query with no team, and no team for a run list with no team", () => {
+    expect(ClaimQuery.parse({}).team).toBe("WT");
+    expect(TeamQuery.parse({}).team).toBe("WT");
+    expect(RunListQuery.parse({}).team).toBeUndefined();
   });
 });
 
@@ -267,6 +295,16 @@ describe("CreateWatch", () => {
     expect(CreateWatch.parse({ issue: "WT-12", startedBy: "watchtower" }).startedBy).toBe("watchtower");
     expect(CreateWatch.parse({ issue: "WT-12", startedBy: "agent" }).startedBy).toBe("agent");
     expect(CreateWatch.safeParse({ issue: "WT-12", startedBy: "jev" }).success).toBe(false);
+  });
+
+  it("refuses a team that is not the team of the issue, and takes the team of the issue or a team for a chat", () => {
+    const result = CreateWatch.safeParse({ issue: "WT-4", team: "NS" });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues).toEqual([
+      expect.objectContaining({ path: ["team"], message: "the team of a watch with an issue is the team of the issue" }),
+    ]);
+    expect(CreateWatch.parse({ issue: "NS-4", team: "NS" }).team).toBe("NS");
+    expect(CreateWatch.parse({ prompt: "Look into the logs", team: "NS" }).team).toBe("NS");
   });
 });
 
@@ -469,6 +507,7 @@ describe("the watch rows", () => {
   const watch = {
     id: "00000000-0000-4000-8000-000000000001",
     issue: null,
+    team: "WT",
     createdAt: "2026-10-20T10:00:00.000Z",
     doneAt: "2026-10-20T12:00:00.000Z",
     prUrl: null,

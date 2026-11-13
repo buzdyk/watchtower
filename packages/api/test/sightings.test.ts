@@ -418,7 +418,9 @@ describe("sightings", () => {
     expect(await client.sightings.list()).toMatchObject([{ issue: "NS-9", status: "dismissed" }]);
   });
 
-  it("opens no sighting for a watched issue that moved to another team", async () => {
+  // The watch ends when its issue leaves its team (ADR 0033): the new team sees the issue as a new issue. Here the
+  // issue has a watch and no sighting.
+  it("opens a sighting for an issue with a watch that moved to another team: its watch ended", async () => {
     const { client } = await synced();
     await client.issues.upsert([issueInput({ key: "WT-2", status: "In Progress", updatedAt: after(1) })]);
     await client.watches.create({ issue: "WT-2" });
@@ -426,7 +428,34 @@ describe("sightings", () => {
     await client.issues.upsert([
       issueInput({ key: "NS-9", team: "NS", status: "Todo", previousKeys: ["WT-2"], updatedAt: after(2) }),
     ]);
-    expect(await client.sightings.list()).toEqual([]);
+    expect(await client.sightings.list()).toMatchObject([{ issue: "NS-9", status: "open", watchId: null }]);
+  });
+
+  // The watched sighting of the ended watch goes. It does not move to the new key.
+  it("opens a sighting for the new key of a watched issue whose watch ended in the move", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after(1) })]);
+    const [sighting] = await client.sightings.list();
+    await client.sightings.decide(sighting!.id, { action: "scope", message: "Go." });
+    expect(await client.sightings.list()).toMatchObject([{ issue: "WT-2", status: "watched", watchId: expect.any(String) }]);
+
+    await client.issues.upsert([issueInput({ key: "NS-9", team: "NS", previousKeys: ["WT-2"], updatedAt: after(2) })]);
+    expect(await client.sightings.list()).toMatchObject([{ issue: "NS-9", status: "open", watchId: null }]);
+  });
+
+  it("opens a sighting for the new key when the move ends a later watch and the sighting points to an earlier done watch", async () => {
+    const { client } = await synced();
+    await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after(1) })]);
+    const [sighting] = await client.sightings.list();
+    await client.sightings.decide(sighting!.id, { action: "scope", message: "Go." });
+    const first = (await client.sightings.list())[0]!.watchId!;
+    await client.runs.update((await client.runs.list({ issue: "WT-2" }))[0]!.id, { status: "done" });
+    await client.watches.done(first);
+    await client.watches.create({ issue: "WT-2" });
+    expect(await client.sightings.list()).toMatchObject([{ issue: "WT-2", status: "watched", watchId: first }]);
+
+    await client.issues.upsert([issueInput({ key: "NS-9", team: "NS", previousKeys: ["WT-2"], updatedAt: after(2) })]);
+    expect(await client.sightings.list()).toMatchObject([{ issue: "NS-9", status: "open", watchId: null }]);
   });
 
   it("opens no sighting for an old issue that moved to another team and kept its status", async () => {

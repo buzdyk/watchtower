@@ -212,6 +212,7 @@ export function watchWithRuns(over: Partial<WatchWithRuns> = {}): WatchWithRuns 
   return {
     id: "w1",
     issue: "WT-12",
+    team: "WT",
     createdAt: now,
     doneAt: null,
     prUrl: null,
@@ -668,6 +669,7 @@ export function fakeClient() {
       setPr: vi.fn(async (id: string, input: SetWatchPr) => ({
         id,
         issue: "WT-12",
+        team: "WT",
         createdAt: now,
         doneAt: null,
         prUrl: SetWatchPr.parse(input).prUrl,
@@ -684,6 +686,7 @@ export function fakeClient() {
           watch: {
             id,
             issue: "WT-12",
+            team: "WT",
             createdAt: now,
             doneAt: now,
             prUrl: input.prUrl,
@@ -701,6 +704,7 @@ export function fakeClient() {
       mergeVerdict: vi.fn(async (id: string, { prUrl, ...verdict }: PutMergeVerdict): Promise<Watch> => ({
         id,
         issue: "WT-12",
+        team: "WT",
         createdAt: now,
         doneAt: null,
         prUrl,

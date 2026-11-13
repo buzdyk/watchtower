@@ -11,6 +11,11 @@ export const Timestamp = z
   .refine((at) => !at.startsWith("0000-"), "a year from 0001 to 9999");
 // The key of a team can have a digit after its first letter, for example AB2-3.
 export const IssueKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "Linear issue key, for example WT-12");
+
+// The key of a Linear team. The teams of the api are the teams that have a runner report (ADR 0033), not a fixed
+// list. options lists the teams of the runner and the web app until they read the teams from the api (WT-427,
+// WT-431). It is not in the shape.
+export const Team = Object.assign(z.string().regex(/^[A-Z][A-Z0-9]*$/), { options: ["NS", "WT"] as const });
 // The key of a blocker. The blocker can be in a team that Watch Tower does not store.
 export const BlockerKey = IssueKey;
 // The largest value of an integer column of the store (a Postgres integer has 32 bits).
@@ -629,6 +634,10 @@ export const Actor = z.enum(["user", "agent", "watchtower"]);
 export const Watch = z.object({
   id: Id,
   issue: IssueKey.nullable(),
+  // The team of the watch (ADR 0033): the prefix of the key of its issue, the team that the user picked for a chat,
+  // and WT for an ops or a check watch. Only the runner of the team claims the runs of the watch. It does not change:
+  // when the issue leaves the team, the watch ends. WT when the body has none, for example from an older api.
+  team: Team.default("WT"),
   createdAt: Timestamp,
   // When the user marked the watch done, the merge of its PR did, or its ops run ended. Null while the watch is
   // open. Only the end of an ops run sets it from a run status. A new question of a run of the watch sets it back
@@ -886,6 +895,9 @@ export const Run = z.object({
   handoffShape: HandoffShape.nullable(),
 });
 
+// The query of GET /runs. team: only the runs of the watches of the team. Without it: the runs of all the teams.
+export const RunListQuery = z.object({ issue: IssueKey.optional(), status: RunStatus.optional(), team: Team.optional() });
+
 export const CreateRun = z
   .object({
     watchId: Id,
@@ -908,6 +920,13 @@ export const CreateWatch = z
     kind: StartKind.optional(),
     // Who starts the watch. Without it: the user.
     startedBy: Actor.default("user"),
+    // The team of the watch. With an issue: the prefix of its key, and another team gives 400. Without it: the team
+    // of the issue, else WT. A team other than WT with no runner report gives 400, also for a watch with an issue.
+    team: Team.optional(),
+  })
+  .refine((w) => w.team === undefined || w.issue === null || w.issue.startsWith(`${w.team}-`), {
+    message: "the team of a watch with an issue is the team of the issue",
+    path: ["team"],
   })
   .refine((w) => w.issue !== null || w.prompt.trim() !== "", {
     message: "write a prompt, or give an issue key",
@@ -1102,13 +1121,14 @@ export const NOT_A_HANDOFF_RUN = "the run is not a handoff run";
 export const HANDOFF_SHAPE_IS_SET = "the run has a handoff shape";
 // The error of a run that the user stopped.
 export const STOPPED_BY_USER = "Stopped by the user.";
+// The error of the active run of a watch whose issue left its team (ADR 0033): the issue moved to another team, or
+// Linear deleted it. The run stops as in a stop of the user, and the watch ends.
+export const ISSUE_LEFT_TEAM = "The issue left the team of the watch.";
+// The error of the publish failure of a draft whose publish waited for the runner when the issue of its watch left its
+// team (ADR 0033). The runner of the old team cannot write the issue, so the publish ends with this error.
+export const PUBLISH_ISSUE_LEFT_TEAM = "the issue left its team";
 
 // --- Issues ----------------------------------------------------------------
-
-// The key of a Linear team. The teams of the api are the teams that have a runner report (ADR 0033), not a fixed
-// list. options lists the teams of the runner and the web app until they read the teams from the api (WT-427,
-// WT-431). It is not in the shape.
-export const Team = Object.assign(z.string().regex(/^[A-Z][A-Z0-9]*$/), { options: ["NS", "WT"] as const });
 
 // The teams that record_extraction and the file of an extraction take, until they take only the teams that have a
 // runner report (ADR 0033).
@@ -1182,8 +1202,8 @@ export const isClosed = (issue: Pick<Issue, "status" | "closedAt">) =>
 export const UpsertIssue = Issue.omit({ syncedAt: true, blockers: true }).extend({
   // The createdAt of the issue in Linear. The API does not store it.
   createdAt: Timestamp,
-  // The keys the issue had before it moved to another team. The API deletes their rows and does not
-  // store these keys.
+  // The keys the issue had before it moved to another team. The API deletes their rows and stores these keys: a done
+  // watch on one of them stays done (ADR 0033).
   previousKeys: z.array(IssueKey).default([]),
   // True when the issue moved in from a team that Watch Tower does not store. Linear keeps the createdAt of
   // the issue after the move, so the API decides sightable by the updatedAt. The API does not store it.
@@ -1198,7 +1218,8 @@ export const UpsertIssues = z.array(UpsertIssue);
 // teams, or to the time of the PUT when no team has a first sync.
 export const UpsertIssuesQuery = z.object({ fetchStartedAt: Timestamp.optional() });
 
-// The keys of the issues that Linear deleted or moved out of the teams. The API deletes their rows.
+// The keys of the issues that Linear deleted or moved out of the teams. The API deletes their rows, and the open watch
+// of each key ends (ISSUE_LEFT_TEAM).
 export const RemoveIssues = z.array(IssueKey);
 
 // One "blocks" relation: blocker blocks issue.
@@ -1405,8 +1426,10 @@ export const RunnerState = z.object({ team: Team, report: RunnerReport.nullable(
 
 // The query of POST /runs/claim and GET /wakeups. kind=ops: only ops runs and their wakeups, for the
 // supervisor. Without kind: no ops run and no wakeup of an ops run, for the runner. runner: the process that
-// claims, as in UpdateRun. The claimed run gets its turn. GET /wakeups does not read it.
-export const ClaimQuery = z.object({ kind: z.literal("ops").optional(), runner: z.uuid().optional() });
+// claims, as in UpdateRun. The claimed run gets its turn. GET /wakeups does not read it. team: only the runs of the
+// watches of the team, and their wakeups (ADR 0033). A file-extraction wakeup goes by the team of its extraction,
+// not of its watch. WT when the query has none.
+export const ClaimQuery = z.object({ kind: z.literal("ops").optional(), runner: z.uuid().optional(), team: Team.default("WT") });
 
 // The body of POST /ops: only the action. Strict: any other field gives 400.
 export const StartOps = z.object({ action: OpsAction }).strict();
@@ -2401,6 +2424,7 @@ export type StartKind = z.infer<typeof StartKind>;
 export type OpsAction = z.infer<typeof OpsAction>;
 export type OpsFollowUp = z.infer<typeof OpsFollowUp>;
 export type ClaimQuery = z.input<typeof ClaimQuery>;
+export type RunListQuery = z.input<typeof RunListQuery>;
 export type StartOps = z.input<typeof StartOps>;
 export type PutSupervisor = z.input<typeof PutSupervisor>;
 export type SupervisorReport = z.infer<typeof SupervisorReport>;

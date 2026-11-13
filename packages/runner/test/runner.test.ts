@@ -1592,6 +1592,7 @@ describe("wakeups", () => {
     fake.watches.get.mockImplementationOnce(async (id: string) => ({
       id,
       issue: "WT-12",
+      team: "WT",
       createdAt: "2026-10-23T10:00:00.000Z",
       doneAt: "2026-10-23T11:00:00.000Z",
       prUrl: null,
@@ -1659,6 +1660,7 @@ describe("wakeups", () => {
     fake.watches.get.mockImplementationOnce(async (id: string) => ({
       id,
       issue: "WT-12",
+      team: "WT",
       createdAt: "2026-10-23T10:00:00.000Z",
       doneAt: null,
       prUrl: null,
@@ -1817,6 +1819,7 @@ describe("wakeups", () => {
     fake.watches.get.mockImplementationOnce(async (id: string) => ({
       id,
       issue: "WT-12",
+      team: "WT",
       createdAt: "2026-10-23T10:00:00.000Z",
       doneAt: "2026-10-23T11:00:00.000Z",
       prUrl: null,

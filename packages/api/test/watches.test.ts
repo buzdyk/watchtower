@@ -287,6 +287,7 @@ describe("mark a watch done", () => {
 
   it("returns 409 while the watch has unfiled extractions, also one that the runner files", async () => {
     const { client, watch, run } = await withRun();
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
     const first = await client.extractions.record({ runId: run.id, title: "First", team: "WT" });
     const second = await client.extractions.record({ runId: run.id, title: "Second", team: "NS" });
     await client.runs.update(run.id, { status: "done" });
@@ -388,6 +389,7 @@ describe("mark a watch done", () => {
 
   it("opens a done watch again when one of its runs asks a question", async () => {
     const { client, watch, run } = await withRun();
+    await syncTodo(client);
     await client.runs.update(run.id, { status: "done" });
     expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
 
@@ -416,6 +418,7 @@ describe("mark a watch done", () => {
 
   it("opens a done watch again on reopen, and the watch takes runs and messages again", async () => {
     const { client, watch, run } = await withRun();
+    await syncTodo(client);
     await client.runs.update(run.id, { status: "done" });
     expect((await client.watches.done(watch.id)).doneAt).not.toBeNull();
     expect(await errorOf(client.runs.create({ watchId: watch.id, kind: "handoff" }))).toMatchObject({ status: 409 });
@@ -442,8 +445,16 @@ describe("mark a watch done", () => {
     expect((await client.watches.create({ issue: "WT-1" })).watch.issue).toBe("WT-1");
   });
 
+  it("reopens a done watch on an issue that is not synced yet", async () => {
+    const { client, watch, run } = await withRun();
+    await client.runs.update(run.id, { status: "done" });
+    await client.watches.done(watch.id);
+    expect((await client.watches.reopen(watch.id)).doneAt).toBeNull();
+  });
+
   it("returns 409 on reopen while another watch on the issue is not done", async () => {
     const { client, watch, run } = await withRun();
+    await syncTodo(client);
     await client.runs.update(run.id, { status: "done" });
     await client.watches.done(watch.id);
     const other = await client.watches.create({ issue: "WT-1" });
@@ -585,6 +596,7 @@ describe("mark a watch done on the merge of its PR", () => {
 
   it("writes nothing when the merge marked the watch done once, also after the user reopened it", async () => {
     const { client, watch, run } = await withPr();
+    await syncTodo(client);
     await client.runs.update(run.id, { status: "done" });
     const done = (await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).watch;
     expect(await client.watches.merged(watch.id, { prUrl: pr, mergedAt: "2026-10-28T10:00:00.000Z" })).toEqual({ watch: done, blocked: null });
@@ -629,6 +641,7 @@ describe("mark a watch done on the merge of its PR", () => {
 
   it("clears prMergedAt and mergeDoneAt on a new PR, so the merge of the new PR can end the watch", async () => {
     const { client, watch, run } = await withPr();
+    await syncTodo(client);
     await client.runs.update(run.id, { status: "done" });
     await client.watches.merged(watch.id, { prUrl: pr, mergedAt });
     await client.watches.reopen(watch.id);
@@ -647,6 +660,7 @@ describe("mark a watch done on the merge of its PR", () => {
 
   it("keeps prMergedAt and mergeDoneAt on a new URL of the same PR", async () => {
     const { client, watch, run } = await withPr();
+    await syncTodo(client);
     await client.runs.update(run.id, { status: "done" });
     const done = (await client.watches.merged(watch.id, { prUrl: pr, mergedAt })).watch;
     await client.watches.reopen(watch.id);
