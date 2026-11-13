@@ -625,7 +625,7 @@ function merged(e: ExecuteResult): boolean {
 function localLine(n: number, moved: boolean): string {
   const one = n === 1;
   const steps = moved ? "the run merged origin/main into main and pushed main." : "the run pushed main.";
-  return `main had ${n} ${one ? "commit" : "commits"} that origin/main did not have. The ${one ? "commit is" : "commits are"} on origin/main now: ${steps}`;
+  return `main had ${count(n, "commit")} that origin/main did not have. The ${one ? "commit is" : "commits are"} on origin/main now: ${steps}`;
 }
 
 // The line of a merge of origin/main into local commits that stopped with a merge in progress (ADR 0035). The ops
