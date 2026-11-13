@@ -81,6 +81,7 @@ async function setup(
     query: q.query,
     ops: createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin" } }),
     cwd,
+    team: over.team ?? "WT",
     env: { PATH: "/usr/bin", WATCHTOWER_TOKEN: "s3cret" },
     pid: 4242,
     id: SUPERVISOR_ID,
@@ -89,7 +90,6 @@ async function setup(
     ...(over.now ? { now: over.now } : {}),
     ...(over.probe ? { probe: over.probe } : {}),
     ...(over.heartbeatMs ? { heartbeatMs: over.heartbeatMs } : {}),
-    ...(over.team ? { team: over.team } : {}),
   });
   return { fake, client, lease, exec, cwd, supervisor, calls: q.calls, log };
 }

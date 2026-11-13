@@ -4,6 +4,7 @@ import { z } from "zod";
 import { changesSupervisor, commandsText, commandText, FETCH_STEP, FF_MERGE_STEP, MERGE_STEP, PUSH_STEP, type CheckoutFacts, type ExecuteResult, type MainLine, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
 import { unreadableLine } from "./errors.ts";
 import { maskStrings } from "./run-env.ts";
+import { teamClient } from "./team.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
 import { logOnce } from "./unreadable.ts";
 
@@ -54,9 +55,9 @@ export type OpsToolContext = {
   // The same api with no retry: op_health reports an api that does not answer.
   probe: Client;
   run: Run & { opsAction: OpsAction };
-  // The team of the supervisor: the runner lease, and the running runs of pull and runner, are of this team. WT by
-  // default.
-  team?: Team;
+  // The team of the supervisor: the runner lease, and the running runs of pull and runner, are of this team. The
+  // tools send it on each call to a route of one team (teamClient).
+  team: Team;
   ops: OpsPort;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -108,10 +109,10 @@ const FinishInput = z.object({
 });
 
 export function createOpsTools({
-  client,
-  probe,
+  client: apiClient,
+  probe: apiProbe,
   run: r,
-  team = "WT",
+  team,
   ops,
   now = Date.now,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -120,6 +121,8 @@ export function createOpsTools({
   healthPollMs = HEALTH_POLL_MS,
   log = console.error,
 }: OpsToolContext): OpsToolset {
+  const client = teamClient(apiClient, team);
+  const probe = teamClient(apiProbe, team);
   const action = r.opsAction;
   let asked = false;
   let finished: OpsFinish | null = null;
@@ -145,10 +148,10 @@ export function createOpsTools({
   // The running runs other than this one. A run that the contract cannot read stays in the list with the raw
   // fields that it has, so that op_execute still refuses while it runs: a newer runner can run it. up and release
   // restart the api that the runner of each team uses, so they list the runs of each team. pull and runner list
-  // only the runs of the team of the supervisor.
+  // only the runs of the team of the supervisor. The list of each team goes through the client with no team.
   const everyTeam = action === "up" || action === "release";
   const runningRuns = async (): Promise<RunningRun[]> => {
-    const { runs, unreadable } = await client.runs.listReadable({ status: "running", ...(everyTeam ? {} : { team }) });
+    const { runs, unreadable } = await (everyTeam ? apiClient : client).runs.listReadable({ status: "running" });
     const readable = runs
       .filter((x) => x.id !== r.id && x.status === "running")
       .map((x) => ({ id: x.id, kind: x.kind, issue: x.issue, watchId: x.watchId }));
@@ -252,7 +255,7 @@ export function createOpsTools({
               `${commandText(action, ahead)} does not run: these runs are running: ${list}. Ask the user with the options ${GO_ON} and ${STOP} first. Nothing ran.`,
             );
           }
-          if (action === "runner" || action === "release") leaseBefore = (await client.runner.get({ team })).lease;
+          if (action === "runner" || action === "release") leaseBefore = (await client.runner.get()).lease;
         }
         // The follow-up of a release comes from the files since the previous SHA of its row (ADR 0023). A row that
         // the supervisor cannot read is not a first release: the follow-up and the PRs would then be wrong.
@@ -285,7 +288,7 @@ export function createOpsTools({
       () => "answers" as const,
       () => "does not answer" as const,
     );
-    const lease = await probe.runner.get({ team, timeoutMs: PROBE_TIMEOUT_MS }).then(
+    const lease = await probe.runner.get({ timeoutMs: PROBE_TIMEOUT_MS }).then(
       (s) => s.lease,
       () => null,
     );

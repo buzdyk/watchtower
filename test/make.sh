@@ -740,6 +740,14 @@ out=$(m supervisor)
 sup=$(cat "$tmp/supervisor.pid")
 check "supervisor starts, writes its pid and leads a new session" 'alive "$sup" && [[ $out == *"supervisor: $sup, log in $tmp/supervisor.log"* ]] && [ "$(ps -o sid= -p "$sup" | tr -d " ")" = "$sup" ] && [ "$(sups)" -eq 1 ]'
 check "the supervisor gets no state of make in its env" '! grep "^stub env " "$tmp/supervisor.log"'
+# The team of the supervisor (ADR 0033): as for the runner, the supervisor itself has no default.
+sup_team() { : > "$tmp/supervisor.log"; "$@" >/dev/null; for _ in $(seq 30); do grep -q "^stub team " "$tmp/supervisor.log" && break; sleep 0.1; done; grep "^stub team " "$tmp/supervisor.log"; }
+check "supervisor gives the supervisor the team WT when the shell and the command line have none" '[ "$(sup_team m supervisor)" = "stub team WT" ]'
+ns_sup() { WATCHTOWER_TEAM=NS m supervisor; }
+check "supervisor gives the supervisor the WATCHTOWER_TEAM of the shell" '[ "$(sup_team ns_sup)" = "stub team NS" ]'
+check "supervisor gives the supervisor the WATCHTOWER_TEAM of the command line" '[ "$(sup_team m supervisor WATCHTOWER_TEAM=NS)" = "stub team NS" ]'
+m supervisor >/dev/null
+sup=$(cat "$tmp/supervisor.pid")
 out=$(m COMPOSE=true up)
 check "up leaves the supervisor alive, and starts no second one" 'alive "$sup" && [ "$(cat "$tmp/supervisor.pid")" = "$sup" ] && [ "$(sups)" -eq 1 ] && [[ $out == *"supervisor: $sup runs, not restarted"* ]]'
 m COMPOSE=true down >/dev/null

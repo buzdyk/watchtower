@@ -163,7 +163,7 @@ export async function tempCheckout(): Promise<string> {
   return mkdtemp(join(tmpdir(), "ops-"));
 }
 
-// The ops tools of an ops run of the action, on a fake client and a fake exec, with a clock that sleep moves.
+// The ops tools of an ops run of the action of the supervisor of WT, on a fake client and a fake exec, with a clock that sleep moves.
 export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {}, context: Partial<OpsToolContext> = {}) {
   const { fake, client, lease } = fakeClient();
   const exec = fakeExec(over);
@@ -176,6 +176,7 @@ export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {},
       client,
       probe: client,
       run: { ...r, opsAction: action },
+      team: "WT",
       ops,
       now: () => clock.at,
       sleep: async (ms) => {

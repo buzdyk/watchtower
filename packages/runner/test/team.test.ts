@@ -61,6 +61,12 @@ describe("teamClient", () => {
     expect(stacks.put).toHaveBeenCalledWith({ stacks: [] }, NS);
   });
 
+  it("sends the team on the report of the supervisor, and keeps the other options", async () => {
+    const { fake, client } = fakeClient();
+    await teamClient(client, "NS").supervisor.report({ pid: 7 }, { team: "WT" });
+    expect(fake.supervisor.report).toHaveBeenCalledWith({ pid: 7 }, NS);
+  });
+
   it("sends the team on the claim, the wakeups and the run lists", async () => {
     const { fake, client } = fakeClient();
     const api = teamClient(client, "NS");
