@@ -198,7 +198,7 @@ export function createAgentTurn({
   }
 
   // The teams of record_extraction: each team with a runner report (GET /runners, ADR 0033), and the team of this
-  // runner. The toolset keeps the ones that are in ExtractionTeam. When the list fails, only the team of this runner, so the run still records extractions.
+  // runner, also when the list fails. The toolset keeps the ones that are in ExtractionTeam.
   async function runnerTeams(runId: string): Promise<Team[]> {
     const listed = await client.runner.list().then(
       (runners) => runners.map((r) => r.team),
