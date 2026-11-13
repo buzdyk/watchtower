@@ -1,9 +1,11 @@
 CREATE TABLE "bundles" (
+	"seq" bigint GENERATED ALWAYS AS IDENTITY (sequence name "bundles_seq_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"name" text PRIMARY KEY NOT NULL,
 	"created_at" timestamp with time zone NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "bundle_versions" (
+	"seq" bigint GENERATED ALWAYS AS IDENTITY (sequence name "bundle_versions_seq_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"id" text PRIMARY KEY NOT NULL,
 	"bundle" text NOT NULL,
 	"number" integer NOT NULL,

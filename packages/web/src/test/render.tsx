@@ -284,7 +284,7 @@ export function fakeClient(overrides: {
       get: vi.fn<WebClient["disk"]["get"]>(overrides.disk ?? (() => new Promise(() => {}))),
     },
     runner: {
-      get: vi.fn<WebClient["runner"]["get"]>(overrides.runner ?? (() => Promise.resolve({ report: null, lease: null }))),
+      get: vi.fn<WebClient["runner"]["get"]>(overrides.runner ?? (() => Promise.resolve({ team: "WT", report: null, lease: null }))),
     },
     ops: {
       get: vi.fn<WebClient["ops"]["get"]>(

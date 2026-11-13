@@ -3,7 +3,10 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Run, Watch } from "@watchtower/contract";
-import { commandEnv, composeJson, type Exec, spawnExec, tail } from "./ops.ts";
+import { message } from "./errors.ts";
+import { readMakeTargets, stackMode } from "./makefile.ts";
+import { commandEnv, composeJson, type Exec, EXEC_OUTPUT_MAX, spawnExec } from "./ops.ts";
+import { masked, withoutSecrets } from "./run-env.ts";
 import { worktreeName, worktreeOf } from "./worktree.ts";
 import { checkWorktree, emptyTrash, type Kept, pruneWorktrees, removalLine, removeWorktree, TRASH } from "./worktree-removal.ts";
 
@@ -139,8 +142,8 @@ export function createStackSweep({
   client,
   serial,
   exec = spawnExec,
-  env = process.env,
-  log = console.error,
+  env: runnerEnv = process.env,
+  log: write = console.error,
 }: {
   // The main checkout of the target repo. The sweep acts only on the stacks of <repo>/.worktrees/.
   repo: string;
@@ -155,6 +158,22 @@ export function createStackSweep({
   log?: (message: string) => void;
 }): StackSweepPort {
   const root = resolve(repo, ".worktrees");
+  // Each command of the sweep gets the env of the runner without its secrets: make down, docker, git and rm need no
+  // token (docs/target-repo.md). A line of the log is masked: make down can print the env, or a token from the .env of
+  // the worktree.
+  const env = withoutSecrets(runnerEnv);
+  const log = (line: string) => write(masked(line, runnerEnv));
+  // The end of the output of a command, for a line of the log. The mask runs before the cut: a cut after the mask
+  // can split a token, and its part then does not match. A cut output drops its text up to the first space, which
+  // can be the end of a token that the cut split. spawnExec also cuts at EXEC_OUTPUT_MAX, so a full output counts
+  // as cut.
+  const outputTail = (output: string) => {
+    const text = masked(output, runnerEnv).trim();
+    if (text.length <= OUTPUT_TAIL && output.length < EXEC_OUTPUT_MAX) return text || "no output";
+    const end = text.slice(-(OUTPUT_TAIL - 1));
+    const space = end.search(/\s/);
+    return `…${space === -1 ? "" : end.slice(space + 1)}`;
+  };
   // The env of each down has no compose file and no project of the shell. make down then takes the project of the
   // .env of the worktree, or the name of its directory, not the project of the runner. An orphan down names the
   // project with -p.
@@ -237,7 +256,7 @@ export function createStackSweep({
       logged.delete("ls");
       return projects;
     }
-    once("ls", `docker compose ls ${error}: ${tail(ls.output.trim(), OUTPUT_TAIL) || "no output"}. The sweep runs make down in each worktree of a done watch, and stops no orphan stack`);
+    once("ls", `docker compose ls ${error}: ${outputTail(ls.output)}. The sweep runs make down in each worktree of a done watch, and stops no orphan stack`);
     return undefined;
   }
 
@@ -279,7 +298,7 @@ export function createStackSweep({
     const result = await emptyTrash({ exec, repo, env, signal: stopped.signal });
     if (!result || stopped.signal.aborted) return;
     if (result.exitCode === 0) logged.delete("trash");
-    else once("trash", `rm -rf of the trash exited with ${result.exitCode}: ${tail(result.output.trim(), OUTPUT_TAIL) || "no output"}`);
+    else once("trash", `rm -rf of the trash exited with ${result.exitCode}: ${outputTail(result.output)}`);
   }
 
   async function stopDone(kept: Set<string>, listed: Set<string> | undefined): Promise<void> {
@@ -293,7 +312,7 @@ export function createStackSweep({
     const prune = await pruneWorktrees({ exec, repo, env, signal: stopped.signal });
     if (stopped.signal.aborted) return;
     if (prune.exitCode === 0) logged.delete("prune");
-    else once("prune", `git worktree prune exited with ${prune.exitCode}: ${tail(prune.output.trim(), OUTPUT_TAIL) || "no output"}`);
+    else once("prune", `git worktree prune exited with ${prune.exitCode}: ${outputTail(prune.output)}`);
     if (removed > 0) await clearTrash();
   }
 
@@ -304,9 +323,17 @@ export function createStackSweep({
     const worktrees = dirs.filter((d) => d.isDirectory() && !d.name.startsWith(".")).map((d) => join(root, d.name));
     let removed = 0;
     if (worktrees.length === 0) return removed;
-    const makefile = await readFile(join(repo, "Makefile"), "utf8").catch(() => "");
-    // With no down target, the sweep skips the stacks, and removes the worktrees when the checks pass.
-    const noDown = !/^down\s*:/m.test(makefile);
+    // Only a repo in stack mode gets make down. In another mode the sweep skips the stacks, and removes the worktrees
+    // when the checks pass (docs/target-repo.md). When the Makefile does not read, the sweep does not know the mode: it
+    // runs no make down and no removal in this pass.
+    let noDown: boolean;
+    try {
+      noDown = stackMode(await readMakeTargets(repo)).mode !== "stack";
+      logged.delete("makefile");
+    } catch (err) {
+      once("makefile", `${message(err)}: the sweep runs no make down and no removal in this pass`);
+      return removed;
+    }
     const first = await readRuns();
     if (!first) return removed;
     for (const dir of worktrees) {
@@ -333,8 +360,9 @@ export function createStackSweep({
           continue;
         }
       }
-      if (noDown) once(`no-down:${repo}`, `${repo} has no down target in its Makefile: the sweep runs no make down in its worktrees, and removes a worktree when the checks pass`);
-      // With no down target, or when docker compose ls has no container of the project, the sweep skips the stack.
+      if (noDown) once(`no-down:${repo}`, `${repo} is not in stack mode (worktree, up and down in its Makefile): the sweep runs no make down in its worktrees, and removes a worktree when the checks pass`);
+      // When the repo is not in stack mode, or when docker compose ls has no container of the project, the sweep skips
+      // the stack.
       const stack = !noDown && (!listed || listed.has(project));
       await inSlot(async () => {
         // A run can be claimed after the first read. The sweep reads again in the slot: the make worktree of a run
@@ -345,7 +373,7 @@ export function createStackSweep({
           if (stopped.signal.aborted) return;
           if (result.exitCode !== 0) {
             held.delete(dir);
-            once(`down:${dir}`, `make down in ${dir} (project ${project}) exited with ${result.exitCode}: ${tail(result.output.trim(), OUTPUT_TAIL) || "no output"}`);
+            once(`down:${dir}`, `make down in ${dir} (project ${project}) exited with ${result.exitCode}: ${outputTail(result.output)}`);
             return;
           }
           downNow.add(project);
@@ -412,7 +440,7 @@ export function createStackSweep({
           logged.delete(`orphan:${name}`);
           log(`stacks: docker compose -p ${name} down -v: done, ${dir} is gone`);
         } else {
-          once(`orphan:${name}`, `docker compose -p ${name} down -v exited with ${result.exitCode}: ${tail(result.output.trim(), OUTPUT_TAIL) || "no output"}`);
+          once(`orphan:${name}`, `docker compose -p ${name} down -v exited with ${result.exitCode}: ${outputTail(result.output)}`);
         }
       });
     }

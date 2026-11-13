@@ -71,6 +71,18 @@ export async function requireRun(store: Reader, id: string): Promise<RunRow> {
 
 type StackRow = typeof runStacks.$inferSelect;
 
+// The bundle and the number of the bundle version of a run (Run.bundleVersion).
+type VersionRef = Run["bundleVersion"];
+
+// The bundle and the number of the version with this id, or null for no id.
+async function versionRef(store: Reader, id: string | null): Promise<VersionRef> {
+  if (id === null) return null;
+  const row = await first(
+    store.select({ bundle: bundleVersions.bundle, number: bundleVersions.number }).from(bundleVersions).where(eq(bundleVersions.id, id)).limit(1),
+  );
+  return row ?? null;
+}
+
 // The condition of the update of a run on the status before: a change to running needs a run that is not
 // running, and a change to waiting needs a run that is running.
 const turnGate = (status: RunRow["status"] | undefined) =>
@@ -139,24 +151,18 @@ export type CheckWait = Run["waitsForCheck"];
 
 const isQueuedCheck = (run: { kind: RunRow["kind"]; status: RunRow["status"] }) => run.kind === "check" && run.status === "queued";
 
-// The bundle and the number of the bundle version of a run, or null (ADR 0034).
-type RunBundleVersion = Run["bundleVersion"];
-
-// The run with its last stack report, or with null when the run has no report, and with its bundle version.
+// The run with its last stack report, or with null when the run has no report, and with the bundle and the number
+// of its bundle version.
 // Only an ops run has a summary and a follow-up. An old row of another kind can have a summary: the API drops it.
 // Run does not show turnWakeupId and turnRunner: only the change to running and the runner checks read them.
 // Only a queued check run gets the wait, and not when the wait is the run itself: a claim can start the run between
 // the two reads.
 export function toRun(
-  {
-    run: { turnWakeupId: _wakeup, turnRunner: _runner, ...row },
-    stack,
-    bundleVersion,
-  }: { run: RunRow; stack: StackRow | null; bundleVersion: RunBundleVersion },
+  { run: { turnWakeupId: _wakeup, turnRunner: _runner, ...row }, stack, version }: { run: RunRow; stack: StackRow | null; version: VersionRef },
   wait: CheckWait,
 ): Run {
   const kind = row.kind === "ops" ? row : { ...row, summary: null, opsFollowUp: null };
-  const run = { ...kind, bundleVersion, waitsForCheck: isQueuedCheck(row) && wait?.runId !== row.id ? wait : null };
+  const run = { ...kind, bundleVersion: version, waitsForCheck: isQueuedCheck(row) && wait?.runId !== row.id ? wait : null };
   if (!stack) return { ...run, stack: null };
   const { runId: _, ...report } = stack;
   return { ...run, stack: report satisfies RunStack };
@@ -185,34 +191,26 @@ export async function activeCheckRun(store: Reader, exceptId?: string): Promise<
 }
 
 // The runs, each with its waitsForCheck. One read of the active check run, and only when a row is a queued check run.
-export async function toRuns(store: Reader, rows: { run: RunRow; stack: StackRow | null; bundleVersion: RunBundleVersion }[]): Promise<Run[]> {
+export async function toRuns(store: Reader, rows: { run: RunRow; stack: StackRow | null; version: VersionRef }[]): Promise<Run[]> {
   const wait = rows.some((r) => isQueuedCheck(r.run)) ? await activeCheckRun(store) : null;
   return rows.map((r) => toRun(r, wait));
 }
 
-// The runs, each with its last stack report and its bundle version in the same row. One join each, so the count of
-// runs has no limit.
+// The runs, each with its last stack report and the bundle and number of its bundle version in the same row. One
+// join for each, so the count of runs has no limit.
 export const selectRuns = (store: Reader) =>
   store
-    .select({ run: fields(runs), stack: runStacks, bundleVersion: { bundle: bundleVersions.bundle, number: bundleVersions.number } })
+    .select({ run: fields(runs), stack: runStacks, version: { bundle: bundleVersions.bundle, number: bundleVersions.number } })
     .from(runs)
     .leftJoin(runStacks, eq(runStacks.runId, runs.id))
     .leftJoin(bundleVersions, eq(bundleVersions.id, runs.bundleVersionId));
-
-// The bundle and the number of the version with this id, or null.
-const runBundleVersion = async (store: Reader, id: string | null): Promise<RunBundleVersion> =>
-  id
-    ? ((await first(
-        store.select({ bundle: bundleVersions.bundle, number: bundleVersions.number }).from(bundleVersions).where(eq(bundleVersions.id, id)).limit(1),
-      )) ?? null)
-    : null;
 
 export const withStack = async (store: Reader, row: RunRow): Promise<Run> =>
   toRun(
     {
       run: row,
       stack: (await first(store.select().from(runStacks).where(eq(runStacks.runId, row.id)).limit(1))) ?? null,
-      bundleVersion: await runBundleVersion(store, row.bundleVersionId),
+      version: await versionRef(store, row.bundleVersionId),
     },
     isQueuedCheck(row) ? await activeCheckRun(store) : null,
   );
@@ -328,7 +326,8 @@ export async function insertRun(
     .insert(runs)
     .values({ id: randomUUID(), ...run, kind, prompt, baseSha, fromSighting, status: "queued", createdAt: at, updatedAt: at })
     .returning(fields(runs));
-  return toRun({ run: row!, stack: null, bundleVersion: null }, null);
+  // A new run has no stack report and no bundle version.
+  return toRun({ run: row!, stack: null, version: null }, null);
 }
 
 export type RunRouteOptions = {
@@ -377,7 +376,8 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
     // The WHERE also checks that the run is still queued, as a second check on the claim. A held run waits for
     // its blockers: the claim skips it until the runner clears heldBy. A queued check run waits while another
     // check run is running, waiting or interrupted: the check runs share the one test watch (ADR 0027). The claim
-    // gives the turn to the runner of the query.
+    // gives the turn to the runner of the query. The claim clears the bundle version of an earlier turn: the runner
+    // of the turn sets the version that it loads with a write of bundleVersionId alone (ADR 0034).
     .post("/claim", async (c) => {
       const { kind, runner = null } = validate(ClaimQuery, c.req.query());
       const run = await db.write(async (tx) => {
@@ -398,7 +398,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
           .limit(1);
         const [row] = await tx
           .update(runs)
-          .set({ status: "running", claimedAt: at, updatedAt: at, turnWakeupId: null, turnRunner: runner })
+          .set({ status: "running", claimedAt: at, updatedAt: at, turnWakeupId: null, turnRunner: runner, bundleVersionId: null })
           .where(and(eq(runs.id, oldest), eq(runs.status, "queued")))
           .returning(fields(runs));
         return row && withStack(tx, row);
@@ -417,6 +417,13 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         if (input.status || input.error !== undefined) requireNotStopped(run);
         if (input.bundleVersionId && !(await findBundleVersion(tx, input.bundleVersionId))) {
           throw new HttpError(400, { error: `bundle version ${input.bundleVersionId} not found` });
+        }
+        // bundleVersionId without a status (ADR 0034): the turn that a claim started has no change to running, so
+        // the runner of the turn sets the version that it loaded with this write. Only on a running run, and only
+        // from the runner of its turn, so that another runner does not change the version of the turn.
+        if (input.bundleVersionId !== undefined && input.status === undefined) {
+          if (run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
+          requireTurnRunner(run, input.runner);
         }
         if (input.status && turnEnds.has(input.status)) requireTurnRunner(run, input.runner);
         // Only a running handoff run takes a shape, once, from the runner of the turn (ADR 0031). The check comes
@@ -470,14 +477,19 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // The change to running also sets the heartbeat. A waiting run keeps the heartbeat of its last turn,
         // and the heartbeat check of another runner must not find the new turn stale before its first beat.
         // It also sets chatBefore for the new turn, null when the input has none, so that the status of an
-        // earlier chat turn does not stay. Only a change to running sets chatBefore. The same for bundleVersionId:
-        // the bundle version of the new turn replaces that of the turn before.
+        // earlier chat turn does not stay. Only a change to running sets chatBefore. The change to running also
+        // sets bundleVersionId, null when the input has none.
         // Only an ops run has a summary and a follow-up. The API drops them on the other kinds, as it drops each key
         // that it does not know.
-        const { chatBefore = null, bundleVersionId = null, summary, opsFollowUp, wakeupId: _wakeup, runner: _runner, ...other } = input;
+        const { chatBefore = null, bundleVersionId, summary, opsFollowUp, wakeupId: _wakeup, runner: _runner, ...other } = input;
         const set = run.kind === "ops" ? { ...other, summary, opsFollowUp } : other;
         const at = now();
-        const turn = input.status === "running" ? { lastHeartbeatAt: at, chatBefore, bundleVersionId } : {};
+        const turn =
+          input.status === "running"
+            ? { lastHeartbeatAt: at, chatBefore, bundleVersionId: bundleVersionId ?? null }
+            : bundleVersionId !== undefined
+              ? { bundleVersionId }
+              : {};
         // A change of status here sets turnWakeupId: that of a change to running, else null. A change to running
         // sets turnRunner, also without a wakeup, and a change to queued clears it. A change to waiting, done or
         // failed keeps turnRunner, so that a late end of an earlier turn of another runner gets 409.

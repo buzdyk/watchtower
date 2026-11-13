@@ -64,10 +64,10 @@ const addWatch = (db: Pick<Db, "execute">, id: string, issue = "WT-1") =>
 // A change of another table: the events before it are all the events of the changes before it.
 const mark = (db: Db) =>
   db.execute(
-    sql`INSERT INTO issue_sync (id, first_sync_at) VALUES (1, ${at}) ON CONFLICT (id) DO UPDATE SET first_sync_at = excluded.first_sync_at`,
+    sql`INSERT INTO issue_sync (team, first_sync_at) VALUES ('WT', ${at}) ON CONFLICT (team) DO UPDATE SET first_sync_at = excluded.first_sync_at`,
   );
 const addReport = (db: Pick<Db, "execute">) =>
-  db.execute(sql`INSERT INTO checkout_report (id, status, base, reported_at) VALUES (1, 'updated', 'main', ${at})`);
+  db.execute(sql`INSERT INTO checkout_report (team, status, base, reported_at) VALUES ('WT', 'updated', 'main', ${at})`);
 
 describe("GET /events", () => {
   it("sends ready first, then a change after the commit of each insert, update and delete", async () => {
