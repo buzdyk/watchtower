@@ -77,8 +77,8 @@ The record of a release is a row in a `releases` table in the api. The row has:
 - the PRs;
 - the commits with no PR;
 - the PR list error: why the supervisor could not read the PR list, the line that the run summary
-  has. Then the release has no PRs and no commits. It is null when the supervisor read the list, for the first
-  release, and when the run ends with no report;
+  has. Then the release has no PRs and no commits. It is null when the supervisor read the list,
+  for the first release, and when the run ends with no report;
 - the start time and the end time.
 
 `POST /ops` with `release` writes the run and its release in one write. The previous SHA is the SHA
