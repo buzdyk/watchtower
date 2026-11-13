@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
-import { createClient } from "@watchtower/contract";
+import { createBundleWriter, createClient } from "@watchtower/contract";
 import { App } from "./App.tsx";
 import { ChangesProvider, pageChanges } from "./changes.tsx";
 import { ClientProvider } from "./client.tsx";
@@ -13,7 +13,9 @@ import "@fontsource-variable/jetbrains-mono";
 import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 import "./styles.css";
 
-const client = createClient({ baseUrl: "/api" });
+const api = createClient({ baseUrl: "/api" });
+// The web app is the only place that writes a bundle, so its client joins the reads and the writes of the bundles.
+const client = { ...api, bundles: { ...api.bundles, ...createBundleWriter({ baseUrl: "/api" }) } };
 // The views load again on the changes of the store, from one stream for all the tabs.
 const changes = pageChanges();
 const root = document.getElementById("root");
