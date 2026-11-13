@@ -172,8 +172,9 @@ describe("serveThenExit at the stop", () => {
 });
 
 // A process that supervises with superviseThenExit. Its serve resolves at once, as after the end of a run that changed
-// the supervisor, and restarting() is RESTARTING=1. A timer holds the event loop, as a poll call in flight. cli
-// supervise calls superviseThenExit (src/cli.ts), and no test runs a supervisor through a whole ops run.
+// the supervisor, and restarting() is RESTARTING=1. A timer holds the event loop, as a poll call in flight. The tests of
+// superviseFromEnv pin the read of SUPERVISOR_LOOP and the call of superviseThenExit with fakes, and this test pins
+// the exit code of a real process.
 const endedServe = `
 import { superviseThenExit } from "./src/supervisor.ts";
 setInterval(() => {}, 1000);

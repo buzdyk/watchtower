@@ -16,7 +16,7 @@ import { runnerRepos } from "./repos.ts";
 import { createRunner, serveThenExit } from "./runner.ts";
 import { stackReportFromEnv } from "./stack-report.ts";
 import { stackSweepFromEnv } from "./stacks.ts";
-import { createSupervisor, patientClient, stopOnSignals, superviseThenExit, WAIT_OPS_IDLE_MS, waitOpsIdle } from "./supervisor.ts";
+import { patientClient, superviseFromEnv, WAIT_OPS_IDLE_MS, waitOpsIdle } from "./supervisor.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
@@ -155,18 +155,17 @@ async function supervise(): Promise<void> {
   if (process.env.WATCHTOWER_RUN) fail("supervise: WATCHTOWER_RUN is set: a run of the runner never starts a supervisor.");
   const checkout = cliCheckout();
   const shutdown = new AbortController();
-  const supervisor = createSupervisor({
-    client: patientClient(client, { signal: shutdown.signal }),
-    probe: client,
-    query,
-    ops: createOps({ exec: spawnExec, cwd: checkout }),
-    cwd: checkout,
-    // scripts/supervisor-loop sets it. Out of the loop, no exit with SUPERVISOR_RESTART_EXIT: nothing starts it again.
-    inLoop: process.env.SUPERVISOR_LOOP === "1",
-  });
-  stopOnSignals(process, () => void supervisor.stop().then(() => shutdown.abort()));
   console.error(`supervisor: pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
-  await superviseThenExit(supervisor, shutdown.signal);
+  await superviseFromEnv(
+    {
+      client: patientClient(client, { signal: shutdown.signal }),
+      probe: client,
+      query,
+      ops: createOps({ exec: spawnExec, cwd: checkout }),
+      cwd: checkout,
+    },
+    shutdown,
+  );
 }
 
 function fail(message: string): never {

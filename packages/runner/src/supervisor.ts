@@ -611,6 +611,33 @@ export async function superviseThenExit(
   exit(SUPERVISOR_RESTART_EXIT);
 }
 
+type SupervisorProcess = Pick<ReturnType<typeof createSupervisor>, "serve" | "restarting" | "stop">;
+
+// Creates the supervisor with inLoop from SUPERVISOR_LOOP of the env: scripts/supervisor-loop sets it to 1. Out of the
+// loop, no exit with SUPERVISOR_RESTART_EXIT: nothing starts the supervisor again. The first SIGINT or SIGTERM stops
+// the supervisor, then aborts shutdown. Then it serves with superviseThenExit.
+export async function superviseFromEnv(
+  deps: Omit<SupervisorDeps, "inLoop">,
+  shutdown: AbortController,
+  {
+    env = process.env,
+    signals = process,
+    create = createSupervisor,
+    exit,
+    log = console.error,
+  }: {
+    env?: NodeJS.ProcessEnv;
+    signals?: Pick<NodeJS.EventEmitter, "on">;
+    create?: (deps: SupervisorDeps) => SupervisorProcess;
+    exit?: (code: number) => void;
+    log?: (line: string) => void;
+  } = {},
+): Promise<void> {
+  const supervisor = create({ ...deps, inLoop: env.SUPERVISOR_LOOP === "1" });
+  stopOnSignals(signals, () => void supervisor.stop().then(() => shutdown.abort()), log);
+  await superviseThenExit(supervisor, shutdown.signal, { exit, log });
+}
+
 // The time between two reads of the running runs in waitOpsIdle.
 export const WAIT_OPS_IDLE_MS = 5_000;
 

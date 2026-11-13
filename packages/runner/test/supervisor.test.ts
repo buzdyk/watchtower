@@ -32,6 +32,7 @@ import {
   SUPERVISOR_STOP_WAITS,
   SUPERVISOR_STOPPED,
   stopOnSignals,
+  superviseFromEnv,
   waitOpsIdle,
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
@@ -2012,6 +2013,48 @@ describe("the restart of the supervisor after a run that changed it", () => {
     await s.supervisor.stop();
     expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED, { runner: SUPERVISOR_ID });
     expect(s.supervisor.restarting()).toBe(false);
+  });
+});
+
+describe("superviseFromEnv", () => {
+  // A supervisor whose serve resolves at once, as after the end of a run that changed it, and whose restarting() is
+  // the inLoop of its deps: in the loop, that run makes it restart.
+  const start = async (env: NodeJS.ProcessEnv) => {
+    const create = vi.fn((deps: { inLoop?: boolean }) => ({ serve: async () => {}, restarting: () => deps.inLoop === true, stop: vi.fn(async () => {}) }));
+    const exit = vi.fn();
+    const signals = new EventEmitter();
+    const shutdown = new AbortController();
+    const { client } = fakeClient();
+    await superviseFromEnv({ client, query: vi.fn() as unknown as QueryFn, ops: createOps({ exec: vi.fn(), cwd: "/x" }), cwd: "/x" }, shutdown, {
+      env,
+      signals,
+      create,
+      exit,
+      log: vi.fn(),
+    });
+    return { create, exit, signals, shutdown };
+  };
+
+  it("gives inLoop true with SUPERVISOR_LOOP=1, and exits with 75 after a restart", async () => {
+    const { create, exit } = await start({ SUPERVISOR_LOOP: "1" });
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ inLoop: true, cwd: "/x" }));
+    expect(exit.mock.calls).toEqual([[75]]);
+  });
+
+  it("gives inLoop false without SUPERVISOR_LOOP=1, and exits with 0", async () => {
+    for (const env of [{}, { SUPERVISOR_LOOP: "0" }]) {
+      const { create, exit } = await start(env);
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ inLoop: false }));
+      expect(exit.mock.calls).toEqual([[0]]);
+    }
+  });
+
+  it("stops the supervisor on SIGTERM, then aborts shutdown", async () => {
+    const { create, signals, shutdown } = await start({ SUPERVISOR_LOOP: "1" });
+    signals.emit("SIGTERM");
+    const supervisor = create.mock.results[0]!.value;
+    expect(supervisor.stop).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(shutdown.signal.aborted).toBe(true));
   });
 });
 
