@@ -182,6 +182,8 @@ export function run(over: Partial<Run> = {}): Run {
     waitsForCheck: null,
     fromSighting: false,
     stoppedAt: null,
+    bundleVersionId: null,
+    bundleVersion: null,
     handoffShape: null,
     ...over,
   };
