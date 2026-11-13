@@ -44,4 +44,10 @@ describe("pathErrors", () => {
     expect(errors.slice(1, 8).every((e) => e?.startsWith("Give a relative path"))).toBe(true);
     expect(errors.slice(8)).toEqual([null, "Another file has this path.", "Another file has this path."]);
   });
+
+  it("marks the path of a file that is a directory of another file, as WriteBundleVersion refuses it", () => {
+    expect(pathErrors(["docs/a.md", "docs"])).toEqual([null, "This path is a directory of another file."]);
+    expect(pathErrors(["a/b/c.md", "a/b"])).toEqual([null, "This path is a directory of another file."]);
+    expect(pathErrors(["docs/a.md", "docs.md"])).toEqual([null, null]);
+  });
 });

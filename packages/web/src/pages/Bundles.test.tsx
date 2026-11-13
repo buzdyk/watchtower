@@ -277,12 +277,16 @@ describe("the editor", () => {
   });
 
   it.for([
-    [400, "files: two files of one path, or a file at the path of a directory: docs"],
-    [413, "the file docs/big.md has 2000000 bytes; the limit is 1048576"],
-  ] as const)("Save that gets %i shows the error and keeps the edits", async ([status, error], { signal }) => {
+    [
+      400,
+      { error: "validation failed", issues: [{ path: "files", message: "two files of one path, or a file at the path of a directory: docs" }] },
+      "files: two files of one path, or a file at the path of a directory: docs",
+    ],
+    [413, { error: "the file docs/big.md has 2000000 bytes; the limit is 1048576" }, "the file docs/big.md has 2000000 bytes; the limit is 1048576"],
+  ] as const)("Save that gets %i shows the error and keeps the edits", async ([status, body, error], { signal }) => {
     const user = setupUser(signal);
     const writeBundle = vi.fn(async () => {
-      throw new ApiRequestError(status, { error });
+      throw new ApiRequestError(status, { ...body, issues: "issues" in body ? [...body.issues] : undefined });
     });
     const v = view(wt({ writeBundle }), "/bundles/wt/edit");
     await editor(v);
@@ -299,6 +303,7 @@ describe("the editor", () => {
     ["a path with ..", "docs/../etc", /no "\.\."/],
     ["a leading /", "/docs/a.md", /no "\.\.", "\." or empty part/],
     ["a duplicate", "scripts/prose-lint", "Another file has this path."],
+    ["a file at the path of a directory", "docs", "This path is a directory of another file."],
   ])("marks %s and disables Save", async ([, path, message], { signal }) => {
     const user = setupUser(signal);
     const v = view(wt(), "/bundles/wt/edit");

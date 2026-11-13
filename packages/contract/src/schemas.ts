@@ -1438,8 +1438,8 @@ export const Bundle = z.object({ name: BundleName, current: BundleVersionSummary
 export const CreateBundle = z.object({ name: BundleName });
 
 // The paths of the files that make a write a 400: two files of one path, or a file at the path of a directory
-// of another file.
-function clashingPaths(files: { path: string }[]): string[] {
+// of another file. The web editor marks the same paths before a save.
+export function clashingPaths(files: { path: string }[]): string[] {
   const paths = new Set(files.map((f) => f.path));
   const seen = new Set<string>();
   const clashes = new Set<string>();

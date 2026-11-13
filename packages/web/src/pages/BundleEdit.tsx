@@ -89,7 +89,7 @@ function Editor({ name, start }: { name: string; start: Start }) {
       const version = await client.bundles.write(name, { base: start.base, note, files: plain });
       navigate(versionPath(name, version.number));
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errorMessage(err);
       const now = err instanceof ApiRequestError && err.status === 409 ? await currentNumber(client, name) : null;
       if (now !== null && now !== start.base) setConflict(now);
       else setError(message);
@@ -178,6 +178,14 @@ function Editor({ name, start }: { name: string; start: Start }) {
       </form>
     </>
   );
+}
+
+// The text of a failed save. A 400 gives each issue of the body with its path: the error of the body is only
+// "validation failed".
+function errorMessage(err: unknown): string {
+  const issues = err instanceof ApiRequestError && err.status === 400 ? (err.body?.issues ?? []) : [];
+  if (issues.length) return issues.map((i) => (i.path ? `${i.path}: ${i.message}` : i.message)).join("; ");
+  return err instanceof Error ? err.message : String(err);
 }
 
 // The number of the current version, or null when the read fails.

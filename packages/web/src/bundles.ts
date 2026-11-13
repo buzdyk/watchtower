@@ -1,4 +1,4 @@
-import { BundlePath, type BundleFile } from "@watchtower/contract";
+import { BundlePath, type BundleFile, clashingPaths } from "@watchtower/contract";
 import { type DiffLine, lineDiff } from "./diff.ts";
 
 // The change of one file from a version to another. A changed file has a change of its content, of its executable
@@ -30,14 +30,17 @@ export function diffFiles(before: BundleFile[], after: BundleFile[], withLines =
 }
 
 // The error of each path of the editor, or null for a valid path: an empty path, a path that BundlePath refuses (a
-// leading "/", a ".." or "." segment, an empty segment, a "\"), or a path of two files.
+// leading "/", a ".." or "." segment, an empty segment, a "\"), a path of two files, or the path of a file that is
+// also a directory of another file. The last two are the clashes that WriteBundleVersion refuses.
 export function pathErrors(paths: string[]): (string | null)[] {
   const counts = new Map<string, number>();
   for (const path of paths) counts.set(path, (counts.get(path) ?? 0) + 1);
+  const clashes = new Set(clashingPaths(paths.map((path) => ({ path }))));
   return paths.map((path) => {
     if (path === "") return "The path is empty.";
     if (!BundlePath.safeParse(path).success) return 'Give a relative path with "/" between its parts, with no "..", "." or empty part.';
     if (counts.get(path)! > 1) return "Another file has this path.";
+    if (clashes.has(path)) return "This path is a directory of another file.";
     return null;
   });
 }
