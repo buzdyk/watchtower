@@ -32,6 +32,7 @@ import type {
   ReportDisk,
   ReportRunner,
   RunnerLease,
+  RunnerReport,
   TakeLease,
   Message,
   PendingExtractionHint,
@@ -742,7 +743,7 @@ export function fakeClient() {
     },
     runner: {
       report: vi.fn(async (input: ReportRunner) => ({ report: { ...input, reportedAt: now }, lease: lease.holder })),
-      get: vi.fn(async (_options?: unknown) => ({ report: null, lease: lease.holder })),
+      get: vi.fn(async (_options?: unknown) => ({ report: null as RunnerReport | null, lease: lease.holder })),
       lease: vi.fn(async (input: TakeLease, _options?: unknown) => {
         const { holder } = lease;
         if (holder && holder.runner !== input.runner && Date.parse(holder.expiresAt) > Date.now()) {

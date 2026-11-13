@@ -1928,9 +1928,12 @@ describe("the runner action of a project", () => {
   const steps = [`watchtower install ${CONTRACT_VERSION}`, "watchtower runner"];
   const statusUpdates = (s: Awaited<ReturnType<typeof setup>>) => s.fake.runs.update.mock.calls.filter(([, u]) => "status" in (u as object));
 
-  // The lease before op_execute is the old runner, and each read after it the new runner.
-  const newRunner = (s: Awaited<ReturnType<typeof setup>>) => {
-    s.fake.runner.get.mockResolvedValueOnce({ report: null, lease: OLD_LEASE }).mockResolvedValue({ report: null, lease: NEW_LEASE });
+  // The report of a runner of the contract. op_execute installs CONTRACT_VERSION, the contract of the fake api.
+  const reportOf = (contract: string | null) => ({ claimStop: null, usageLimit: null, repo: null, contract, reportedAt: new Date().toISOString() });
+
+  // The lease before op_execute is the old runner, and each read after it the new runner, which reports the contract.
+  const newRunner = (s: Awaited<ReturnType<typeof setup>>, contract: string | null = CONTRACT_VERSION) => {
+    s.fake.runner.get.mockResolvedValueOnce({ report: null, lease: OLD_LEASE }).mockResolvedValue({ report: reportOf(contract), lease: NEW_LEASE });
   };
 
   const doneTurn: Turn = async function* ({ call }) {
@@ -2108,7 +2111,7 @@ describe("the runner action of a project", () => {
     expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
   });
 
-  it("op_health is healthy when the api answers and a new runner lease of the team is live, with no compose", async () => {
+  it("op_health is healthy when the api answers, a new runner lease of the team is live and the runner reports the installed contract, with no compose", async () => {
     let health: any;
     const s = await project([
       async function* ({ call }) {
@@ -2146,6 +2149,23 @@ describe("the runner action of a project", () => {
         s.fake.runner.get.mockResolvedValueOnce({ report: null, lease: OLD_LEASE }).mockRejectedValue(new ApiRequestError(500, null));
       },
       "The supervisor cannot read the runner lease: HTTP 500.",
+    ],
+    [
+      "the new runner runs another contract",
+      (s: Awaited<ReturnType<typeof setup>>) => newRunner(s, "d".repeat(64)),
+      `The new runner runs contract ${"d".repeat(64)}, not the installed contract ${CONTRACT_VERSION}.`,
+    ],
+    [
+      "the new runner reports no contract",
+      (s: Awaited<ReturnType<typeof setup>>) => newRunner(s, null),
+      `The new runner reports no contract, not the installed contract ${CONTRACT_VERSION}.`,
+    ],
+    [
+      "the new runner has no report",
+      (s: Awaited<ReturnType<typeof setup>>) => {
+        s.fake.runner.get.mockResolvedValueOnce({ report: null, lease: OLD_LEASE }).mockResolvedValue({ report: null, lease: NEW_LEASE });
+      },
+      `The new runner reports no contract, not the installed contract ${CONTRACT_VERSION}.`,
     ],
   ] as const) {
     it(`op_health is not healthy when ${name}, and done is refused`, async () => {
