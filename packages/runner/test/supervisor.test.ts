@@ -2016,6 +2016,69 @@ describe("the restart of the supervisor after a run that changed it", () => {
     expect(s.supervisor.restarting()).toBe(false);
   });
 
+  // Two runs at a time: ops1 waits for an answer, and ops2 runs. ops1 asks after op_execute.
+  const executeAndAsk: Turn = async function* ({ call }) {
+    yield init("sdk-ops");
+    await call(OP_EXECUTE);
+    await call(ASK_QUESTION, goOnQuestion);
+    yield result();
+  };
+  const finishOnAnswer: Turn = async function* ({ call }) {
+    await call(OP_FINISH, { status: "failed", summary: "Stopped on the answer." });
+    yield result();
+  };
+
+  // The pulls fast-forward each time, with a file that the supervisor loads. The make install calls with a number in
+  // fails fail: 1 is the call of ops1, 2 the call of ops2.
+  async function twoRuns(turns: Turn[], fails: number[], inLoop: boolean) {
+    const s = await setup(turns, { exec: { files: ["packages/runner/src/ops.ts"] }, inLoop });
+    const real = s.exec.exec.getMockImplementation()!;
+    let installs = 0;
+    s.exec.exec.mockImplementation(async (file, args, o) => {
+      if ([file, ...args].join(" ") === "make install" && fails.includes(++installs)) return { exitCode: 1, output: "ERR\n" };
+      return real(file, args, o);
+    });
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));
+    await tickAndWait(s.supervisor);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "waiting" }));
+    // The pull of ops2 fast-forwards too, with the same files.
+    Object.assign(s.exec.state, { head: "a".repeat(40), behind: 2 });
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ id: "ops2", watchId: "wops2", opsAction: "pull" }));
+    await tickAndWait(s.supervisor);
+    const answer = async () => {
+      s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
+      s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(STOP)]));
+      s.fake.questions.get.mockResolvedValue(answeredWith(STOP));
+      s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "pull", status: "waiting", sdkSessionId: "sdk-ops" }));
+      await tickAndWait(s.supervisor);
+    };
+    return { ...s, answer };
+  }
+
+  // The make install of ops2 installed the change of ops1 too, but out of the loop nothing loads it (WT-800).
+  it("says to run make supervisor in the answer turn of a run whose make install failed, after the make install of another run succeeded, out of the loop", async () => {
+    const s = await twoRuns([executeAndAsk, pullTurn("done", "Pulled."), finishOnAnswer], [1], false);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops2", expect.objectContaining({ status: "done", summary: expect.stringContaining(`The pull changed the supervisor. ${NOT_IN_LOOP}`) }));
+    await s.answer();
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith(
+      "ops1",
+      expect.objectContaining({ status: "failed", summary: expect.stringContaining(`The steps of this run changed the supervisor. ${NOT_IN_LOOP}`) }),
+    );
+    expect(s.supervisor.restarting()).toBe(false);
+  });
+
+  it("restarts after the answer turn of a run whose make install failed, after the make install of a run that waits succeeded, in the loop", async () => {
+    const s = await twoRuns([executeAndAsk, executeAndAsk, finishOnAnswer], [1], true);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops2", expect.objectContaining({ status: "waiting" }));
+    expect(s.supervisor.restarting()).toBe(false);
+    await s.answer();
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith(
+      "ops1",
+      expect.objectContaining({ status: "failed", summary: expect.stringContaining(`The steps of this run changed the supervisor. ${SUPERVISOR_RESTART}`) }),
+    );
+    expect(s.supervisor.restarting()).toBe(true);
+  });
+
   it("serve returns after the run, with no stop signal", async () => {
     const s = await setup([pullTurn("done", "Pulled.")], { exec: { files: ["packages/runner/src/ops.ts"] } });
     s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "pull" }));

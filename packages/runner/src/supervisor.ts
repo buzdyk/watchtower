@@ -126,7 +126,7 @@ export function createSupervisor({
   let otherContract = false;
   // The IDs of the runs whose op_execute in this process changed the code that the supervisor loads, with a make
   // install that succeeded. A run that waits for an answer keeps its ID here, and the later turn that ends the run
-  // gets supervisorChanged.
+  // gets supervisorChanged. A make install that succeeds moves the IDs of notInstalled here.
   const changedSupervisor = new Set<string>();
   // The IDs of the runs whose op_execute in this process changed the code that the supervisor loads, with a make
   // install that did not succeed. The later turn that ends the run gets supervisorNotInstalled.
@@ -447,7 +447,9 @@ export function createSupervisor({
     if (change === "installed") {
       changedSupervisor.add(r.id);
       restartPending = false;
-      // The make install that succeeded installed the code of the other runs too.
+      // The make install that succeeded installed the code of the runs that wait with a make install that did not
+      // succeed, so their later turns get supervisorChanged.
+      for (const other of notInstalled) changedSupervisor.add(other);
       notInstalled.clear();
     } else if (change === "not-installed") {
       notInstalled.add(r.id);
