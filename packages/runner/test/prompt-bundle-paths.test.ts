@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import type { RunKind } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
+import { ANSWER_SKILLS, HANDOFF_PR_SKILLS } from "../src/agent-turn.ts";
 import { PLUGIN } from "../src/bundle.ts";
-import { BLOCKS, type Shape } from "../src/handoff/blocks.ts";
+import { BLOCKS, type Shape, handoffSkills } from "../src/handoff/blocks.ts";
 import {
   OPS_RESTART_PROMPT,
   PROMPT_BUNDLE_PATHS,
@@ -72,10 +73,18 @@ describe("PROMPT_BUNDLE_PATHS", () => {
   });
 
   it("has each skill, docs/agents/ path and scripts/ path in the source of the prompts and of the handoff blocks, also of a branch that no text above takes", () => {
-    const source = readFileSync(new URL("../src/prompts.ts", import.meta.url), "utf8");
+    const source = ["prompts.ts", "answer-tools.ts", "gate.ts"]
+      .map((file) => readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"))
+      .join("\n");
     const blocks = Object.values(BLOCKS).join("\n");
     const named = namedPaths(`${source.replace(/^\s*\/\/.*$/gm, "")}\n${blocks}`, /\/\$\{PLUGIN\}:([\w-]+)/g);
     expect(named.filter((path) => !PROMPT_BUNDLE_PATHS.includes(path))).toEqual([]);
+  });
+
+  it("has the SKILL.md of each skill that the runner loads into a session", () => {
+    const skills = new Set([...SHAPES.flatMap(handoffSkills), ...HANDOFF_PR_SKILLS, ...ANSWER_SKILLS]);
+    const paths = [...skills].map((name) => `docs/skills/${name}/SKILL.md`);
+    expect(paths.filter((path) => !PROMPT_BUNDLE_PATHS.includes(path))).toEqual([]);
   });
 
   it("has only paths that a prompt names", () => {
