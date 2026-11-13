@@ -34,7 +34,7 @@ import type { StackReportPort } from "./stack-report.ts";
 import type { StackSweepPort } from "./stacks.ts";
 import { createSlots } from "./slots.ts";
 import { createStacksJob } from "./stacks-job.ts";
-import { recordsChecks, teamClient } from "./team.ts";
+import { isChecksTeam, teamClient } from "./team.ts";
 import { createTurns } from "./turns.ts";
 import { createWakeupActions } from "./wakeup-actions.ts";
 import type { WorktreePort } from "./worktree.ts";
@@ -209,7 +209,7 @@ export function createRunner({
   // Each call of the runner to a route of one team sends the team of the runner.
   const client = teamClient(apiClient, team);
   // True when the runs get record_check and the runner runs the checks and the publish (ADR 0033).
-  const checks = recordsChecks(team);
+  const checks = isChecksTeam(team);
   const search = webSearch ?? createWebSearch({ query, client, env, log, jev });
   if (repos && repos.target === null) {
     // Without the repo, the report has no repo, and the merged-PR poll cannot compare a PR with it.

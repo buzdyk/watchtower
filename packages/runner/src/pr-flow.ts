@@ -18,7 +18,7 @@ import { ACTIVE } from "./order.ts";
 import { periodic } from "./periodic.ts";
 import { createPublishCheck } from "./publish-check.ts";
 import { prRepo, type RunnerRepos } from "./repos.ts";
-import { recordsChecks } from "./team.ts";
+import { isChecksTeam } from "./team.ts";
 
 // The most base PRs that the merged check follows from the base of a stacked PR.
 const MAX_BASE_LEVELS = 5;
@@ -86,7 +86,7 @@ export function createPrFlow({
   log: (message: string) => void;
 }) {
   // True when the runner polls the waiting checks: only the WT runner (ADR 0033).
-  const checks = recordsChecks(team);
+  const checks = isChecksTeam(team);
   // The open watches of the team of the runner. The runner of another team owns the others.
   async function ownWatches(): Promise<InProgressWatch[]> {
     return (await client.inProgress.list()).filter((w) => w.team === team);

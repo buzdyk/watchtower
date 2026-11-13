@@ -82,6 +82,6 @@ function withCalls<T extends object>(target: T | undefined, calls: Partial<T>): 
 // release of Watch Tower runs a check, and the WT runner works in the Watch Tower repo.
 export const CHECKS_TEAM = "WT";
 
-export function recordsChecks(team: Team): boolean {
+export function isChecksTeam(team: Team): boolean {
   return team === CHECKS_TEAM;
 }

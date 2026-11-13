@@ -2,7 +2,7 @@ import { type Client, GithubReleaseUrl, type PutPublish, type Release, type Team
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import { isWorktreeCheckout } from "./stacks.ts";
-import { recordsChecks } from "./team.ts";
+import { isChecksTeam } from "./team.ts";
 
 // The checkout that gh of the publish check runs in, or undefined: no publish. Only the runner of WT publishes (ADR
 // 0033), and a runner of another team logs nothing. A WT runner that runs from a git worktree has its own database, so
@@ -12,7 +12,7 @@ export function publishCwdFromCheckout(
   team: Team,
   log: (message: string) => void = console.error,
 ): string | undefined {
-  if (!recordsChecks(team)) return undefined;
+  if (!isChecksTeam(team)) return undefined;
   if (!isWorktreeCheckout(checkout)) return checkout;
   log(`publish: the runner runs from the worktree ${checkout}: it publishes no release. Only the primary runner publishes.`);
   return undefined;
