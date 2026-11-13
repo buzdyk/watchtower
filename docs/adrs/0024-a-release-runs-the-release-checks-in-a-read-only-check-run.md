@@ -5,7 +5,7 @@ Date: 2026-11-01
 
 [ADR 0027](0027-a-check-run-writes-to-one-test-pr-through-the-runner.md) gives a check run test tools that write to one test PR, when `release_test_pr` is set. This permits a write that this ADR rejects: a handoff run, a review thread or a reply round. The writes go only to the test PR and its watch.
 
-[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner. Only the runner of the `WT` team records release checks and starts check runs.
+[ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own runner. Only the runner of the `WT` team records release checks and starts check runs. The team of the runner replaces the compare of the two origins in the Decision: each run of the `WT` runner that is not a chat, an ops run or a check run has `record_check`, also when the runner cannot read an origin, and a run of another runner has none. The `other-repo` drop compares the PR with the origin of `WATCHTOWER_REPO` in place of the origin of the cli checkout. When the runner cannot read that origin, the poll drops no check of another repo.
 
 ## Context
 
