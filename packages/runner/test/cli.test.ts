@@ -188,6 +188,8 @@ process.on("exit", () => groups.forEach(killGroup));
 // process group, so that no supervisor stays up. The cwd is outside the checkout: the Makefile counts a
 // "cli.ts supervise" process with the cwd RUNNER_CWD as the supervisor of the checkout.
 function supervise(env: Record<string, string>): Promise<{ code: number | null; stderr: string; cwd?: string }> {
+  // The team comes only from the env of the test: with none, the supervisor is of WT.
+  const { WATCHTOWER_TEAM: _team, ...parent } = process.env;
   const child = spawn(
     join(dir, "node_modules/.bin/tsx"),
     ["--tsconfig", join(dir, "tsconfig.json"), join(dir, "src/cli.ts"), "supervise"],
@@ -195,7 +197,7 @@ function supervise(env: Record<string, string>): Promise<{ code: number | null; 
       cwd: tmpdir(),
       detached: true,
       stdio: ["ignore", "ignore", "pipe"],
-      env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", ...env },
+      env: { ...parent, WATCHTOWER_API_URL: "http://127.0.0.1:1", ...env },
     },
   );
   const pid = child.pid!;
@@ -208,7 +210,7 @@ function supervise(env: Record<string, string>): Promise<{ code: number | null; 
     }, childMs);
     child.stderr.on("data", (chunk) => {
       stderr += chunk;
-      if (!stderr.includes("supervisor: pid ")) return;
+      if (!stderr.includes("supervisor: team ")) return;
       clearTimeout(timer);
       const cwd = readlinkSync(`/proc/${pid}/cwd`);
       killGroup(pid);
@@ -241,7 +243,23 @@ describe("cli supervise", () => {
     const { code, stderr, cwd } = await supervise({ WATCHTOWER_RUN: "" });
     expect(code).toBeNull();
     expect(cwd).toBe(tmpdir());
-    expect(stderr).toContain("supervisor: pid ");
+    expect(stderr).toContain("supervisor: team WT, pid ");
     expect(stderr).not.toContain("WATCHTOWER_RUN is set");
   }, 60_000);
+
+  // A supervisor of another team (ADR 0033). With no WATCHTOWER_TEAM it is the supervisor of WT, as above.
+  it("has the team of WATCHTOWER_TEAM in the start line", async () => {
+    const { code, stderr } = await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: "NS" });
+    expect(code).toBeNull();
+    expect(stderr).toContain("supervisor: team NS, pid ");
+  }, 60_000);
+
+  it("exits 1 with the reason for a WATCHTOWER_TEAM that is not the key of a team", async () => {
+    for (const team of ["ns", "N1", ""]) {
+      expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: team })).toEqual({
+        code: 1,
+        stderr: `supervise: WATCHTOWER_TEAM is ${JSON.stringify(team)}, not the key of a Linear team (^[A-Z]+$).\n`,
+      });
+    }
+  }, 120_000);
 });

@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { createClient, CreateWatch } from "@watchtower/contract";
+import { createClient, CreateWatch, Team } from "@watchtower/contract";
 import { createCheckout } from "./checkout.ts";
 import { cliCheckout } from "./cli-checkout.ts";
 import { CONFIG_PATH, type Config, configLog, loadConfig, withMaxRunsFlag } from "./config.ts";
@@ -140,6 +140,9 @@ async function supervise(): Promise<void> {
   // The same guard as the Makefile: a run of the runner never starts a second supervisor. Its ops commands
   // drop WATCHTOWER_RUN (commandEnv), so they could start a runner.
   if (process.env.WATCHTOWER_RUN) fail("supervise: WATCHTOWER_RUN is set: a run of the runner never starts a supervisor.");
+  // The team of the supervisor (ADR 0033): WT when it is not set.
+  const team = process.env.WATCHTOWER_TEAM ?? "WT";
+  if (!Team.safeParse(team).success) fail(`supervise: WATCHTOWER_TEAM is ${JSON.stringify(team)}, not the key of a Linear team (^[A-Z]+$).`);
   const checkout = cliCheckout();
   const shutdown = new AbortController();
   const supervisor = createSupervisor({
@@ -148,9 +151,10 @@ async function supervise(): Promise<void> {
     query,
     ops: createOps({ exec: spawnExec, cwd: checkout }),
     cwd: checkout,
+    team,
   });
   stopOnSignals(process, () => void supervisor.stop().then(() => shutdown.abort()));
-  console.error(`supervisor: pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
+  console.error(`supervisor: team ${team}, pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
   await supervisor.serve(shutdown.signal);
 }
 

@@ -8,6 +8,7 @@ import {
   type PutRelease,
   RELEASE_IS,
   type Run,
+  type Team,
   UnreadableRunError,
   type Wakeup,
   WAKEUP_NOT_PENDING,
@@ -35,6 +36,11 @@ const TOOL_TIMEOUT_MS = 60 * 60_000;
 export const SUPERVISOR_STOPPED = "The supervisor stopped before the turn ended.";
 export const SUPERVISOR_NO_HEARTBEAT = "No heartbeat. The supervisor stopped without a clean shutdown.";
 export const NO_FINISH = "The agent ended the turn without op_finish.";
+// The error of a pull, up or release run that a supervisor of a team other than WT claims (ADR 0033, Ops). The
+// api gives such a run only to WT, so this is the second wall.
+export const NOT_WT_ACTION = "Only the supervisor of WT runs pull, up and release.";
+// The ops actions that only the supervisor of WT runs.
+const WT_ACTIONS: readonly OpsAction[] = ["pull", "up", "release"];
 export const RELEASE_NOT_DONE = "The run ends failed, not done: the api did not record the done release.";
 // The log line when the contract of the supervisor is not the contract of the api. The runner action of the
 // Ops page does not restart the supervisor, so the supervisor claims the ops runs also with another contract.
@@ -58,6 +64,9 @@ export type SupervisorDeps = {
   ops: OpsPort;
   // The checkout of the stack. The agent runs there.
   cwd: string;
+  // The team of this supervisor (ADR 0033): it reports, claims, resumes and stale-checks only the ops runs of the
+  // team. WT by default.
+  team?: Team;
   env?: NodeJS.ProcessEnv;
   pid?: number;
   // The ID of this supervisor process, new for each process. The claim, the change to running, the end and the
@@ -81,6 +90,7 @@ export function createSupervisor({
   query,
   ops,
   cwd,
+  team = "WT",
   env = process.env,
   pid = process.pid,
   id = randomUUID(),
@@ -142,7 +152,7 @@ export function createSupervisor({
     if (stopped) return;
     let r: Run | null;
     try {
-      r = await client.runs.claim({ kind: "ops", runner: id });
+      r = await client.runs.claim({ kind: "ops", runner: id, team });
     } catch (err) {
       // The api set the run running, and the supervisor cannot read it. It fails the run by its ID, as the runner
       // does, so that the run does not block the ops runs. The next tick claims again.
@@ -180,7 +190,7 @@ export function createSupervisor({
   // with no sign of life, and its runner-restarted wakeup resumes it. stop() does not wait for the tick, so after
   // each await the check returns when the stop came: another supervisor can resume the run and run its turn.
   async function interruptStale(): Promise<void> {
-    const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
+    const { runs, unreadable } = await client.runs.listReadable({ status: "running", team });
     if (stopped) return;
     // The runner checks each run that is not an ops run, also a run of a kind that the supervisor does not know.
     // A run in unfailed is a run that the supervisor fails later. Neither logs.
@@ -207,7 +217,7 @@ export function createSupervisor({
   // question. A chat message goes back: the ops agent reads only its answers. The other reasons need no turn.
   // The wakeups of a run that the supervisor cannot read stay pending, and the next wakeup or the claim goes on.
   async function nextWakeup(): Promise<Wakeup | null> {
-    const all = await client.wakeups.pending({ kind: "ops" });
+    const all = await client.wakeups.pending({ kind: "ops", team });
     const ids = new Set(all.map((w) => w.id));
     for (const id of delivered) if (!ids.has(id)) delivered.delete(id);
     for (const w of all.filter((w) => delivered.has(w.id))) {
@@ -243,6 +253,12 @@ export function createSupervisor({
       await client.runs.update(claimed.id, { status: "failed", error: "The supervisor runs only ops runs with an action.", runner: id });
       return;
     }
+    // No turn: the run fails before the agent can run a command of WT.
+    if (team !== "WT" && WT_ACTIONS.includes(action.data)) {
+      await client.runs.update(claimed.id, { status: "failed", error: NOT_WT_ACTION, summary: NOT_WT_ACTION, runner: id });
+      log(`ops run ${claimed.id}: ${action.data} failed: ${NOT_WT_ACTION}`);
+      return;
+    }
     const r: OpsRun = { ...claimed, opsAction: action.data };
     await client.runs.heartbeat(r.id);
     await turn(r, opsPrompt(r.opsAction), null);
@@ -264,7 +280,7 @@ export function createSupervisor({
     // One turn gets each pending answer of the run, and at least the answer of this wakeup. A restart turn also
     // gets them: nextWakeup gives it first, and an answer can come while the run is running with no turn, for
     // example when the change to waiting failed.
-    const answers = (await client.wakeups.pending({ kind: "ops" })).filter(
+    const answers = (await client.wakeups.pending({ kind: "ops", team })).filter(
       (x) => x.runId === w.runId && x.reason === "question-answered" && !delivered.has(x.id),
     );
     const others = answers.filter((x) => x.id !== w.id);
@@ -328,7 +344,7 @@ export function createSupervisor({
   async function turn(r: OpsRun, prompt: string, resumeId: string | null, onStart?: () => Promise<void>): Promise<void> {
     const abortController = new AbortController();
     const beats = beat(r.id, abortController.signal);
-    const tools: OpsToolset = opsTools({ client, probe, run: r, ops, mask, log });
+    const tools: OpsToolset = opsTools({ client, probe, run: r, team, ops, mask, log });
     controllers.set(abortController, tools);
     // A stop can come after the stop checks of tick and before the turn is in controllers. The turn then runs no
     // query, and its run is interrupted.
@@ -502,7 +518,7 @@ export function createSupervisor({
   // PUT /supervisor at once, then each reportMs, until the signal.
   async function report(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
-      await client.supervisor.report({ pid }).catch((err) => log(`supervisor report: ${err}`));
+      await client.supervisor.report({ pid }, { team }).catch((err) => log(`supervisor report: ${err}`));
       await sleep(reportMs, signal);
     }
   }

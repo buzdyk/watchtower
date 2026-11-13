@@ -78,7 +78,7 @@ describe("op_check", () => {
     const { call, fake } = await opsSetup("up", { behind: 3 });
     fake.runs.list.mockResolvedValue([...running, run({ id: "ops1", kind: "ops", status: "running" })]);
     const { json } = await call(OP_CHECK);
-    expect(fake.runs.list).toHaveBeenCalledWith({ status: "running" });
+    expect(fake.runs.list).toHaveBeenCalledWith({ status: "running", team: "WT" });
     expect(json).toEqual({
       action: "up",
       command: "make up",
@@ -159,6 +159,34 @@ describe("op_execute of runner and up", () => {
       expect(exec.lines()).toContain(`make ${action}`);
     });
   }
+});
+
+// The supervisor of a team other than WT (ADR 0033, Ops): its checks read only the runs and the lease of its team.
+describe("the team of the supervisor", () => {
+  it("op_check and the go-on check of op_execute list only the running runs of the team", async () => {
+    const { call, fake } = await opsSetup("runner", {}, { team: "NS" });
+    fake.runs.list.mockResolvedValue([run({ id: "ns1", kind: "implementation", issue: "NS-3", status: "running" })]);
+    expect((await call(OP_CHECK)).json.runningRuns).toEqual([{ id: "ns1", kind: "implementation", issue: "NS-3", watchId: "w1" }]);
+    expect((await call(OP_EXECUTE)).text).toContain("these runs are running: ns1 (implementation, NS-3)");
+    expect(fake.runs.list.mock.calls).toEqual([[{ status: "running", team: "NS" }], [{ status: "running", team: "NS" }]]);
+  });
+
+  it("op_execute and op_health read the runner lease of the team", async () => {
+    const { call, fake } = await opsSetup("runner", {}, { team: "NS" });
+    expect((await call(OP_EXECUTE)).error).toBe(false);
+    await call(OP_HEALTH);
+    expect(fake.runner.get.mock.calls[0]).toEqual([{ team: "NS" }]);
+    expect(fake.runner.get.mock.calls.slice(1).every(([o]) => (o as { team?: string }).team === "NS")).toBe(true);
+    expect(fake.runner.get.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it("is WT by default", async () => {
+    const { call, fake } = await opsSetup("runner");
+    await call(OP_EXECUTE);
+    await call(OP_HEALTH);
+    expect(fake.runs.list).toHaveBeenCalledWith({ status: "running", team: "WT" });
+    expect(fake.runner.get.mock.calls.every(([o]) => (o as { team?: string }).team === "WT")).toBe(true);
+  });
 });
 
 describe("op_execute of pull", () => {

@@ -562,9 +562,9 @@ export function fakeClient() {
       })),
     },
     runs: {
-      list: vi.fn(async (_params?: { issue?: string; status?: string }): Promise<Run[]> => []),
+      list: vi.fn(async (_params?: { issue?: string; status?: string; team?: string }): Promise<Run[]> => []),
       // The same rows as list, all readable, unless a test serves raw rows with serveRuns.
-      listReadable: vi.fn(async (params?: { issue?: string; status?: RunStatus }) => ({
+      listReadable: vi.fn(async (params?: { issue?: string; status?: RunStatus; team?: string }) => ({
         runs: await fake.runs.list(params),
         unreadable: [] as UnreadableRunError[],
       })),
@@ -904,7 +904,7 @@ export function fakeClient() {
       })),
     },
     wakeups: {
-      pending: vi.fn(async (_params?: { kind?: "ops" }): Promise<Wakeup[]> => []),
+      pending: vi.fn(async (_params?: { kind?: "ops"; team?: string }): Promise<Wakeup[]> => []),
       ack: vi.fn(async (_id: string, _input?: { delivered?: boolean }) => ({ ...wakeup() })),
     },
   };

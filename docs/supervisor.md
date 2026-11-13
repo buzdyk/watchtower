@@ -14,6 +14,19 @@ Its pid is in `.data/supervisor.pid`, and its log is `.data/supervisor.log`. `ma
 
 The supervisor reports `PUT /supervisor` with its pid each minute. The web app disables the ops buttons when it has no current report.
 
+## The team
+
+Each supervisor works for one team ([ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), Ops). It reads the team from `WATCHTOWER_TEAM`, and the team is `WT` when it is not set. A value that is not the key of a Linear team (`^[A-Z]+$`) stops `cli.ts supervise` with exit 1 and a log line. The start line of the log has the team.
+
+The supervisor sends the team on each api call that has a team:
+
+- `PUT /supervisor?team`: the report of its team only.
+- `POST /runs/claim` and `GET /wakeups`: only the ops runs of its team and their wakeups.
+- `GET /runs?status=running&team`: the stale check interrupts only a stale ops run of its team. `op_check` and the `go-on` check of `op_execute` list only the running runs of its team.
+- `GET /runner?team`: `op_execute` and `op_health` read the runner lease of its team.
+
+Only the supervisor of `WT` runs `pull`, `up` and `release`. The api gives such a run only to `WT`. When a supervisor of another team claims one, the run fails with "Only the supervisor of WT runs pull, up and release." (`NOT_WT_ACTION`), and no turn starts.
+
 ## The actions
 
 | Action | Command |
