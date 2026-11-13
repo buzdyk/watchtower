@@ -2,9 +2,9 @@ import { mkdtempSync, readFileSync, rmSync, statSync, existsSync, mkdirSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HookCallback, HookInput, Options } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, type Run } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, type Run } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createBundles, skillsOf } from "../src/bundle.ts";
+import { bundleRootFor, createBundles, skillsOf } from "../src/bundle.ts";
 import { teamFromEnv } from "../src/config.ts";
 import { handoffPrompt } from "../src/prompts.ts";
 import { createRunner } from "../src/runner.ts";
@@ -289,7 +289,7 @@ describe("a turn with no bundle", () => {
   const failures: [string, () => unknown, string][] = [
     ["a 404", () => new ApiRequestError(404, { error: "team WT has no bundle" }), "No instruction bundle for team WT: team WT has no bundle."],
     ["an error", () => new ApiRequestError(500, null), "No instruction bundle for team WT: HTTP 500."],
-    ["no answer", () => new Error("The request timed out after 30000 ms."), "No instruction bundle for team WT: The request timed out after 30000 ms."],
+    ["no answer", () => new ApiTimeoutError(30_000), "No instruction bundle for team WT: the API did not answer in 30 s."],
   ];
   for (const [name, error, text] of failures) {
     it(`fails a first turn on ${name}, and starts no agent`, async () => {
@@ -571,6 +571,14 @@ describe("the clear of the bundle root", () => {
     runnerWith(fs, TEST_LEASE, async function* () {});
     await settled();
     expect(fs.dirs(ROOT)).toEqual(["old-run-t1"]);
+  });
+});
+
+describe("bundleRootFor", () => {
+  it("gives one root for each checkout, under the OS temp directory", () => {
+    expect(bundleRootFor("/workspace/repos/a")).toBe(bundleRootFor("/workspace/repos/a"));
+    expect(bundleRootFor("/workspace/repos/a")).not.toBe(bundleRootFor("/workspace/repos/b"));
+    expect(bundleRootFor("/workspace/repos/a")).toMatch(new RegExp(`^${tmpdir()}/watchtower-bundles/[0-9a-f]{12}$`));
   });
 });
 
