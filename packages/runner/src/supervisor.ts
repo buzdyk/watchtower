@@ -247,7 +247,7 @@ export function createSupervisor({
     return null;
   }
 
-  // True when the action is of WT only and this supervisor is of another team: the run fails and no turn starts.
+  // True when the action is of WT only and this supervisor is of another team.
   const notOfTeam = (action: OpsAction) => team !== "WT" && WT_ACTIONS.includes(action);
 
   async function failNotOfTeam(runId: string, action: OpsAction): Promise<void> {
