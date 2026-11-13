@@ -287,13 +287,21 @@ describe("the runner of each team", () => {
 
   it("answers 400 for a team that is not a team key", async () => {
     const { call } = await setup();
-    for (const team of ["wt", "W1", "W-T", ""]) {
+    for (const team of ["wt", "1W", "W-T", ""]) {
       const q = `team=${encodeURIComponent(team)}`;
       expect((await call("GET", `/runner?${q}`)).status).toBe(400);
       expect((await call("PUT", `/runner?${q}`, stopped)).status).toBe(400);
       expect((await call("PUT", `/runner/lease?${q}`, A)).status).toBe(400);
       expect((await call("DELETE", `/runner/lease?${q}`, { runner: A.runner })).status).toBe(400);
     }
+  });
+
+  it("keeps the state of a team whose key has a digit", async () => {
+    const { client } = await setup();
+    const ab2 = await client.runner.report(stopped, { team: "AB2" });
+    expect(ab2).toMatchObject({ team: "AB2" });
+    const { lease } = await client.runner.lease(A, { team: "AB2" });
+    expect(await client.runner.get({ team: "AB2" })).toEqual({ ...ab2, lease });
   });
 
   it("needs the token for GET /runners", async () => {

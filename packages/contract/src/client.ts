@@ -81,7 +81,8 @@ export const DEFAULT_TIMEOUT_MS = 30_000;
 // timeoutMs stops the request when the API does not answer in time. It replaces the default timeout of the client.
 export type RequestOptions = { timeoutMs?: number };
 
-// The team of a route that keeps one state for each team. The api reads WT when it is not set.
+// The team of a route that keeps one state for each team. With no team, the api reads WT, but the issue cursor and the
+// blockers act on all teams.
 export type TeamOption = { team?: s.Team };
 
 // The time that live.get waits for the api.
@@ -223,6 +224,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // of the call. A new PR also sets prMergedAt and mergeDoneAt back to null. A new URL of the same PR, and
       // the same URL again, keep them.
       setPr: (watchId: string, input: s.SetWatchPr) => call("POST", `/watches/${id(watchId)}/pr`, s.Watch, input),
+      // Sets or clears the fullHandoff flag of the watch (ADR 0031). A done watch takes it too. The same value again
+      // writes nothing.
+      setFullHandoff: (watchId: string, input: s.SetFullHandoff) =>
+        call("POST", `/watches/${id(watchId)}/full-handoff`, s.Watch, input),
       // The runner saw the merge of the PR at prUrl. Sets prMergedAt, and marks the watch done after the
       // checks of Mark done. blocked: the check that failed. The merge marks a watch done only once. When
       // prUrl is not the PR of the watch, the call writes nothing.
@@ -379,7 +384,10 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // not running, for example interrupted or done. On a waiting run, it changes nothing: a retry gets 200. A
       // change to waiting, done or failed with a runner gets 409 when the turn of the run is of another runner,
       // or when the run is interrupted. On a stopped run, a body with status or error gets 409 RUN_IS_STOPPED,
-      // before the check of the runner.
+      // before the check of the runner. A body with handoffShape gets 409 on a run that is not a handoff run, on
+      // a run that has another shape, on a run that is stopped or is not running, also a waiting run, and, with
+      // a runner, on a run whose turn is of another runner. The same shape again is a retry: 200, and the shape
+      // does not change.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
@@ -457,10 +465,11 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // has no row for the key.
       get: (key: string) => call("GET", `/issues/${id(key)}`, s.Issue),
       // Replaces the stored "blocks" relations to the issues of the team with these, and returns all the stored
-      // ones.
+      // ones. With no team, it replaces all the stored relations.
       setBlockers: (blockings: s.IssueBlocking[], { team }: TeamOption = {}) =>
         call("PUT", `/issues/blockers${query({ team })}`, z.array(s.IssueBlocking), blockings),
-      // Only the cursor of the sync of the team, so that the runner does not get every row on each sync.
+      // Only the cursor of the sync of the team, so that the runner does not get every row on each sync. With no
+      // team, the cursor of all the issues.
       cursor: ({ team }: TeamOption = {}) => call("GET", `/issues/cursor${query({ team })}`, s.IssueCursor),
       // Records a sync of the team that ended with no error. The API stamps the time.
       synced: ({ team }: TeamOption = {}) => call("POST", `/issues/sync${query({ team })}`, s.IssueSyncStatus),

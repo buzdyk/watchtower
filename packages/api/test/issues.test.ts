@@ -232,7 +232,7 @@ describe("issues", () => {
       issueInput({ key: "NS-2", team: "NS", updatedAt: "2026-10-05T00:00:00.000Z" }),
       issueInput({ key: "WT-3", updatedAt: "2026-10-04T23:59:59.999Z" }),
     ]);
-    expect(await client.issues.cursor()).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["WT-9"] });
+    expect(await client.issues.cursor()).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["NS-2", "WT-9"] });
   });
 
   it("gives no time of the last successful sync before the first one", async () => {
@@ -455,11 +455,17 @@ describe("issues", () => {
     for (const body of [
       [{ issue: "WT-1", blocker: { ...blocker, key: "2B-3" } }],
       [{ issue: "WT-1", blocker: { ...blocker, key: "ab-3" } }],
-      // The blocked issue is an issue of the teams, so it has an IssueKey.
-      [{ issue: "AB2-3", blocker }],
+      [{ issue: "2B-3", blocker }],
     ]) {
       expect((await call("PUT", "/issues/blockers", body)).status).toBe(400);
     }
+  });
+
+  it("stores an issue of a team whose key has a digit", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "AB2-3", team: "AB2", updatedAt: "2026-10-05T00:00:00.000Z" })]);
+    expect(await client.issues.get("AB2-3")).toMatchObject({ key: "AB2-3", team: "AB2" });
+    expect(await client.issues.cursor({ team: "AB2" })).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["AB2-3"] });
   });
 
   it("rejects an issue whose team is not a team key", async () => {
@@ -472,7 +478,7 @@ describe("issues", () => {
 describe("the issues of a team", () => {
   const blocker = { status: "Todo", closedAt: null };
 
-  it("gives the cursor of the issues of the team only, and of WT with no team", async () => {
+  it("gives the cursor of the issues of the team only", async () => {
     const { client } = await setup();
     await client.issues.upsert([
       issueInput({ key: "WT-1", updatedAt: "2026-10-05T00:00:00.000Z" }),
@@ -482,8 +488,17 @@ describe("the issues of a team", () => {
 
     expect(await client.issues.cursor({ team: "NS" })).toEqual({ at: "2026-10-03T00:00:00.000Z", keys: ["NS-2", "NS-3"] });
     expect(await client.issues.cursor({ team: "WT" })).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["WT-1"] });
-    expect(await client.issues.cursor()).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["WT-1"] });
     expect(await client.issues.cursor({ team: "OPS" })).toEqual({ at: null, keys: [] });
+  });
+
+  it("gives the cursor of the issues of all teams with no team", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([
+      issueInput({ key: "WT-1", updatedAt: "2026-10-01T00:00:00.000Z" }),
+      issueInput({ key: "NS-2", team: "NS", updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+
+    expect(await client.issues.cursor()).toEqual({ at: "2026-10-02T00:00:00.000Z", keys: ["NS-2"] });
   });
 
   it("keeps one time of the last successful sync for each team, and WT with no team", async () => {
@@ -499,7 +514,7 @@ describe("the issues of a team", () => {
     expect(await client.issues.syncStatus({ team: "OPS" })).toEqual({ lastSyncAt: null });
   });
 
-  it("replaces only the relations whose blocked issue is of the team, and of WT with no team", async () => {
+  it("replaces only the relations whose blocked issue is of the team, and all the relations with no team", async () => {
     const { client } = await setup();
     await client.issues.setBlockers(
       [
@@ -514,8 +529,18 @@ describe("the issues of a team", () => {
       { issue: "NS-3", blocker: { ...blocker, key: "WT-1" } },
       { issue: "WT-1", blocker: { ...blocker, key: "NS-1" } },
     ]);
-    // A set with no team replaces the relations of WT only.
-    expect(await client.issues.setBlockers([])).toEqual([{ issue: "NS-3", blocker: { ...blocker, key: "WT-1" } }]);
+    // A set with no team replaces the relations of all teams.
+    expect(await client.issues.setBlockers([])).toEqual([]);
+  });
+
+  it("removes a relation of NS that a set with no team does not send, and keeps it on a set of WT", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "NS-2", team: "NS" })]);
+    const ns = { issue: "NS-2", blocker: { ...blocker, key: "WT-1" } };
+    await client.issues.setBlockers([ns]);
+    expect(await client.issues.setBlockers([], { team: "WT" })).toEqual([ns]);
+    expect(await client.issues.setBlockers([])).toEqual([]);
+    expect((await client.issues.get("NS-2")).blockers).toEqual([]);
   });
 
   it("writes a relation of the input to an issue of another team, and updates it", async () => {
@@ -530,7 +555,7 @@ describe("the issues of a team", () => {
 
   it("answers 400 for a team that is not a team key", async () => {
     const { call } = await setup();
-    for (const team of ["wt", "W1", "W-T", ""]) {
+    for (const team of ["wt", "1W", "W-T", ""]) {
       const q = `team=${encodeURIComponent(team)}`;
       expect((await call("GET", `/issues/cursor?${q}`)).status).toBe(400);
       expect((await call("POST", `/issues/sync?${q}`)).status).toBe(400);

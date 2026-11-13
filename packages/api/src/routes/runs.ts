@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { and, asc, desc, eq, exists, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
@@ -8,8 +9,10 @@ import {
   CreateAgentMessage,
   CreateReplyRound,
   CreateRun,
+  HANDOFF_SHAPE_IS_SET,
   INTERRUPT_LIMIT,
   InterruptRun,
+  NOT_A_HANDOFF_RUN,
   PutRunDocument,
   PutRunStack,
   Run,
@@ -413,6 +416,18 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // goes on.
         if (input.status || input.error !== undefined) requireNotStopped(run);
         if (input.status && turnEnds.has(input.status)) requireTurnRunner(run, input.runner);
+        // Only a running handoff run takes a shape, once, from the runner of the turn (ADR 0031). The check comes
+        // before the early return of a waiting run, so that a waiting run does not drop the shape with 200. The
+        // same shape again is a retry. The compare ignores the key order, because jsonb can change it.
+        if (input.handoffShape !== undefined) {
+          if (run.kind !== "handoff") throw conflict(NOT_A_HANDOFF_RUN);
+          requireNotStopped(run);
+          if (run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
+          requireTurnRunner(run, input.runner);
+          if (run.handoffShape !== null && !isDeepStrictEqual(run.handoffShape, input.handoffShape)) {
+            throw conflict(HANDOFF_SHAPE_IS_SET);
+          }
+        }
         const { wakeupId, runner = null } = input;
         // The change to running with a wakeup is the lock of the turn of that wakeup: a runner that read the
         // wakeup before another runner ended its turn gets 409. The global write lock (ADR 0014) keeps the
