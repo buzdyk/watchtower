@@ -81,7 +81,8 @@ export const DEFAULT_TIMEOUT_MS = 30_000;
 // timeoutMs stops the request when the API does not answer in time. It replaces the default timeout of the client.
 export type RequestOptions = { timeoutMs?: number };
 
-// The team of a route that keeps one state for each team. The api reads WT when it is not set.
+// The team of a route that keeps one state for each team. With no team, the api reads WT, but the issue cursor and the
+// blockers act on all teams.
 export type TeamOption = { team?: s.Team };
 
 // The time that live.get waits for the api.

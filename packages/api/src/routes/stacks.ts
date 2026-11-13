@@ -6,7 +6,8 @@ import { runs, stacksReport, watches } from "../db/schema.ts";
 import { now, readBody, teamOf } from "../http.ts";
 
 // The last snapshot of the worktree stacks of the host of each team (ADR 0032, ADR 0033). A new snapshot of a team
-// replaces the snapshot of that team as a whole, so a stack that is not in the new snapshot is gone. The snapshot is only shown: no route acts on a stack.
+// replaces the snapshot of that team as a whole, so a stack that is not in the new snapshot is gone. The snapshot is
+// only shown: no route acts on a stack.
 export function stackRoutes(db: Api) {
   const state = async (team: Team): Promise<Stacks> => {
     const row = await first(db.select().from(stacksReport).where(eq(stacksReport.team, team)).limit(1));

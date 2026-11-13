@@ -1174,8 +1174,10 @@ export const UpsertIssue = Issue.omit({ syncedAt: true, blockers: true }).extend
 
 export const UpsertIssues = z.array(UpsertIssue);
 
-// The query of PUT /issues. fetchStartedAt: when the sync started to get all the issues from Linear. The first
-// PUT /issues sets the first sync to the earlier of fetchStartedAt and the time of the PUT.
+// The query of PUT /issues. fetchStartedAt: when the sync started to get all the issues from Linear. Each team has
+// its own first sync. The first PUT /issues with an issue of a team sets the first sync of the team to the earlier of
+// fetchStartedAt and the time of the PUT. With no fetchStartedAt, it sets it to the earliest first sync of the other
+// teams, or to the time of the PUT when no team has a first sync.
 export const UpsertIssuesQuery = z.object({ fetchStartedAt: Timestamp.optional() });
 
 // The keys of the issues that Linear deleted or moved out of the teams. The API deletes their rows.
@@ -1660,7 +1662,6 @@ export const Extraction = z.object({
   runId: Id,
   title: z.string(),
   body: z.string(),
-  // As in RecordExtraction and FileExtraction, the only writes of it.
   team: ExtractionTeam,
   status: ExtractionStatus,
   // The Linear issue of a filed extraction.
