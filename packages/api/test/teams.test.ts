@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { type Client, EXTRACTION_QUESTION } from "@watchtower/contract";
 import { agentRun, issueInput, setup } from "./helpers.ts";
@@ -168,6 +169,22 @@ describe("the extractions by team", () => {
     expect((await call("POST", `/extractions/${e.id}/file`, { team: "NS" })).status).toBe(400);
     expect(await client.extractions.get(e.id)).toMatchObject({ team: "WT", filing: false });
     expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.extractions.file(e.id, { team: "WT" })).toMatchObject({ team: "WT", filing: true });
+  });
+
+  it("gives 400 for a leftover File with no team when the team of the extraction has no runner report", async () => {
+    const { call, client, db } = await setup();
+    const run = await agentRun(client, "WT-4");
+    const e = await client.extractions.record({ runId: run.id, ...extraction, team: "WT" });
+    // An extraction of NS, and no runner report of NS.
+    await db.execute(sql`UPDATE extractions SET team = 'NS' WHERE id = ${e.id}`);
+    const refused = await call("POST", `/extractions/${e.id}/file`, { body: "Filed by Watch Tower.", leftover: true });
+    expect(refused).toEqual({
+      status: 400,
+      body: { error: "team NS has no runner", issues: [{ path: "team", message: "team NS has no runner" }] },
+    });
+    expect(await client.extractions.get(e.id)).toMatchObject({ team: "NS", filing: false });
+    expect(await client.wakeups.pending({ team: "NS" })).toEqual([]);
     expect(await client.extractions.file(e.id, { team: "WT" })).toMatchObject({ team: "WT", filing: true });
   });
 });
