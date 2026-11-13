@@ -23,6 +23,7 @@ const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
 const watch = (id: string, issue: string | null, doneAt: string | null) => ({
   id,
   issue,
+  team: "WT",
   createdAt: "2026-10-01T00:00:00.000Z",
   doneAt,
 });

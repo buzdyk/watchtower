@@ -1290,7 +1290,7 @@ describe("dev runs after a publish", () => {
     issues.set("WT-14", { ...issues.get("WT-14")!, status: "In Progress" });
     // new-b is WT-201 and has an open watch. new-a is WT-200 and has only a done watch.
     fake.watches.list.mockImplementation(async (params) => {
-      const w = { createdAt: later, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false };
+      const w = { team: "WT", createdAt: later, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false };
       if (params?.issue === "WT-201") return [{ ...w, id: "w-open", issue: "WT-201", doneAt: null }];
       if (params?.issue === "WT-200") return [{ ...w, id: "w-old", issue: "WT-200", doneAt: later }];
       return [];
@@ -1319,7 +1319,7 @@ describe("dev runs after a publish", () => {
     fake.runs.create.mockRejectedValueOnce(new ApiRequestError(409, { error: "issue WT-201 has an active run" }));
     fake.watches.list.mockImplementation(async (params) =>
       params?.issue === "WT-201"
-        ? [{ id: "w-open", issue: "WT-201", createdAt: later, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false }]
+        ? [{ id: "w-open", issue: "WT-201", team: "WT", createdAt: later, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false }]
         : [],
     );
     fake.watches.create.mockRejectedValueOnce(new Error("HTTP 503"));

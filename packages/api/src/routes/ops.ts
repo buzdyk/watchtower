@@ -43,7 +43,8 @@ export function opsRoutes(db: Api) {
         const busy = await activeOpsRun(tx);
         if (busy) return { run: busy, started: false };
         const at = now();
-        const [watch] = await tx.insert(watches).values({ id: randomUUID(), issue: null, createdAt: at, startedBy: "user" }).returning(fields(watches));
+        // An ops watch is of WT until POST /ops takes a team.
+        const [watch] = await tx.insert(watches).values({ id: randomUUID(), issue: null, team: "WT", createdAt: at, startedBy: "user" }).returning(fields(watches));
         const [row] = await tx
           .insert(runs)
           .values({

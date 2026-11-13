@@ -32,6 +32,7 @@ import {
   RUNNER_ID,
   serveRuns,
   settled,
+  STACK_TARGETS,
   TEST_LEASE,
   wakeup,
   watchWithRuns,
@@ -1591,6 +1592,7 @@ describe("wakeups", () => {
     fake.watches.get.mockImplementationOnce(async (id: string) => ({
       id,
       issue: "WT-12",
+      team: "WT",
       createdAt: "2026-10-23T10:00:00.000Z",
       doneAt: "2026-10-23T11:00:00.000Z",
       prUrl: null,
@@ -1658,6 +1660,7 @@ describe("wakeups", () => {
     fake.watches.get.mockImplementationOnce(async (id: string) => ({
       id,
       issue: "WT-12",
+      team: "WT",
       createdAt: "2026-10-23T10:00:00.000Z",
       doneAt: null,
       prUrl: null,
@@ -1816,6 +1819,7 @@ describe("wakeups", () => {
     fake.watches.get.mockImplementationOnce(async (id: string) => ({
       id,
       issue: "WT-12",
+      team: "WT",
       createdAt: "2026-10-23T10:00:00.000Z",
       doneAt: "2026-10-23T11:00:00.000Z",
       prUrl: null,
@@ -3186,7 +3190,7 @@ describe("restarts", () => {
       await new Promise<void>((r) => (release = r));
       return { stdout: "WORKTREE=/repo/.worktrees/wt-2\n", stderr: "" };
     });
-    const worktrees = createWorktrees({ repo: "/repo", base: "origin/main", exec: make, exists: () => true, log: () => {} });
+    const worktrees = createWorktrees({ repo: "/repo", base: "origin/main", exec: make, exists: () => true, log: () => {}, targets: async () => STACK_TARGETS });
     const making = worktrees.ensureWorktree({ key: "WT-2", branch: "b2" });
     await vi.waitFor(() => expect(make).toHaveBeenCalled());
     // No slot of the sweep runs.

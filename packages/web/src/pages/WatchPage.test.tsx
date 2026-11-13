@@ -2627,13 +2627,13 @@ describe("watch header", () => {
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["NS-5 closed", "NS-6 Shipped"]);
   });
 
-  it("shows a blocker with a digit in the team key as text with its status, with no link", async () => {
+  it("links a blocker with a digit in the team key to its issue page, with its status", async () => {
     const blockers = [{ key: "AB2-3", title: null, status: "In Progress", closedAt: null }];
     const client = fakeClient({ getWatch: async () => withRuns(started), getIssue: async () => issue({ key: "WT-12", blockers }) });
     const v = view(client, "/watches/w1");
     const list = await v.findByRole("list", { name: "Blocked by" });
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["AB2-3 open"]);
-    expect(within(list).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(list).getByRole("link", { name: "AB2-3" })).toHaveAttribute("href", "/issues/AB2-3");
   });
 
   it("shows no blockers line when the issue has no blocker", async () => {

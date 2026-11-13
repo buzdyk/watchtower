@@ -21,6 +21,12 @@ describe("record_extraction in the prompts", () => {
     expect(prompt).not.toContain("pnpm install");
   });
 
+  it("names no make install for a target repo that has no install target", () => {
+    const prompt = issuePrompt("implementation", issue(), { install: false });
+    expect(prompt).toMatch(/^3\. `make worktree` made this worktree\. The repo has no `make install`: if the dependencies are missing, install them as the docs of the repo say\.$/m);
+    expect(prompt).not.toContain("run `make install`");
+  });
+
   it("tells each run to file the issue of a skill as an extraction, not in Linear", () => {
     for (const append of [systemAppend(false, true), systemAppend(true, true), systemAppend(false, false)]) {
       expect(append).toMatch(/^When a skill says "file an issue", call record_extraction\. Do not create a Linear issue\.$/m);
@@ -615,12 +621,35 @@ describe("review prompt", () => {
 });
 
 describe("ops prompts", () => {
-  // A merge that exited 0 fast-forwarded, also when git cannot read HEAD after it (ADR 0017).
-  it("pull: a missing fastForwarded says that the fast-forward can have happened only after a merge that failed", () => {
+  // A merge that exited 0 happened, also when git cannot read HEAD after it (ADR 0017).
+  it("pull: a missing headMoved says that the merge can have moved HEAD only after a merge that failed", () => {
     const prompt = opsPrompt("pull");
     expect(prompt).toContain(
-      "When the merge failed and op_execute gives no fastForwarded, git cannot read HEAD after the merge: say that the fast-forward can have happened. When the merge exited 0, the fast-forward happened.",
+      "When the merge failed and op_execute gives no headMoved, git cannot read HEAD after the merge: say that the merge can have moved HEAD.",
     );
-    expect(prompt).not.toContain("When op_execute gives no fastForwarded");
+    expect(prompt).toContain("When the merge exited 0 and op_execute gives no headMoved, do not say that the merge can have moved HEAD: the merge ended.");
+    expect(prompt).not.toContain("When op_execute gives no headMoved");
+  });
+
+  // The supervisor aborts only the merge of the run, and git merge --abort can fail (ADR 0035).
+  it("pull and release: the conflict line reads aborted", () => {
+    for (const action of ["pull", "release"] as const) {
+      const prompt = opsPrompt(action);
+      expect(prompt).toContain("When op_execute gives aborted, list the files in conflicts. With no conflicts field, git cannot read the files with a conflict: say so.");
+      expect(prompt).toContain(
+        "When aborted is true, the supervisor aborted the merge, so HEAD did not move. When aborted is false, say that the merge stays in progress and that a person ends it.",
+      );
+      expect(prompt).toContain("Do not resolve a conflict: a person does.");
+      expect(prompt).not.toContain("When op_execute gives conflicts, list the files. The supervisor aborted the merge");
+    }
+  });
+
+  // When git cannot read MERGE_HEAD before the merge step, the merge step fails with no merge and no abort (ADR 0035).
+  it("pull and release: the conflict lines read mergeNotRun", () => {
+    for (const action of ["pull", "release"] as const) {
+      expect(opsPrompt(action)).toContain(
+        "When op_execute gives mergeNotRun, git could not read MERGE_HEAD, so the merge did not run and nothing was pushed: say so.",
+      );
+    }
   });
 });

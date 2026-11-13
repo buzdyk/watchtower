@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
@@ -15,7 +15,7 @@ import { chatReplyPrompt, handoffPrompt } from "../src/prompts.ts";
 import { handoffSkills } from "../src/handoff/blocks.ts";
 import { pluginSkill } from "../src/bundle.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
-import type { ExecFn } from "../src/worktree.ts";
+import { createWorktrees, type ExecFn } from "../src/worktree.ts";
 import {
   assistant,
   check as checkOf,
@@ -79,6 +79,7 @@ function setup({
   webSearch,
   pollMs,
   changes,
+  worktreePort,
   jev,
 }: {
   script?: Script;
@@ -104,6 +105,8 @@ function setup({
   webSearch?: RunnerDeps["webSearch"];
   pollMs?: number;
   changes?: ChangeStream;
+  // A real worktree port, in place of the fake one.
+  worktreePort?: RunnerDeps["worktrees"];
   jev?: RunnerDeps["jev"];
 } = {}) {
   const { fake, client } = shared ?? fakeClient();
@@ -120,7 +123,7 @@ function setup({
     toolset: q.toolset,
     linear,
     github,
-    worktrees,
+    worktrees: worktreePort ?? worktrees,
     maxRuns,
     env,
     linearToken,
@@ -181,6 +184,119 @@ describe("claim", () => {
     await runner.idle();
     expect(calls[0]!.options.tools).toEqual(["Read", "Glob", "Grep"]);
     expect(linear.setStatus).not.toHaveBeenCalled();
+  });
+
+  // The contract of a target repo (docs/target-repo.md): a real worktree port reads a fake Makefile, and a fake exec
+  // stands in for make worktree.
+  describe("the targets of the target repo", () => {
+    function repoWithMakefile(makefile: string | null) {
+      const repo = mkdtempSync(join(tmpdir(), "runner-targets-"));
+      if (makefile !== null) writeFileSync(join(repo, "Makefile"), makefile);
+      const make = vi.fn<ExecFn>(async (_file, _args, { env }) => {
+        const path = join(repo, ".worktrees", env.NAME!);
+        mkdirSync(path, { recursive: true });
+        return { stdout: `WORKTREE=${path}\n`, stderr: "" };
+      });
+      return { repo, make, worktreePort: createWorktrees({ repo, base: "origin/main", exec: make, log: () => {} }) };
+    }
+
+    it("works a dev run in a repo in stack mode, with make install in the prompt", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile("worktree:\nup:\ndown:\ninstall:\n");
+      const { runner, calls } = setup({ worktreePort });
+      await runner.claim();
+      await runner.idle();
+      expect(make).toHaveBeenCalledOnce();
+      expect(calls[0]!.options.cwd).toBe(join(repo, ".worktrees", "wt-12"));
+      expect(calls[0]!.prompt).toContain("run `make install` in the worktree root");
+    });
+
+    it("works a dev run in a repo with no stack, and names no make install in the prompt", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile("worktree:\n\tscripts/worktree\n");
+      const { runner, calls } = setup({ worktreePort });
+      await runner.claim();
+      await runner.idle();
+      expect(make).toHaveBeenCalledOnce();
+      expect(calls[0]!.options.cwd).toBe(join(repo, ".worktrees", "wt-12"));
+      expect(calls[0]!.prompt).not.toContain("run `make install`");
+      expect(calls[0]!.prompt).toContain("The repo has no `make install`");
+    });
+
+    it.each([
+      ["only up", "worktree:\nup:\n", "down", "The Makefile of"],
+      ["only down", "worktree:\ndown:\n", "up", "The Makefile of"],
+      ["no worktree", "up:\ndown:\n", "worktree", "The Makefile of"],
+      ["no Makefile", null, "worktree", "has no Makefile"],
+    ])("fails a dev run before make worktree in a repo with %s, and names the missing targets", async (_name, makefile, missing, where) => {
+      const { make, worktreePort } = repoWithMakefile(makefile);
+      const { fake, runner, calls } = setup({ worktreePort });
+      await runner.claim();
+      await runner.idle();
+      expect(make).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+      const failed = fake.runs.update.mock.calls.find(([, set]) => (set as { status?: string }).status === "failed");
+      const error = (failed![1] as { error: string }).error;
+      expect(error).toContain(where);
+      expect(error).toContain(`misses the make targets ${missing}.`);
+      expect(error).toContain("See docs/target-repo.md");
+    });
+
+    // The partial set is the cause, not the fetch: the error does not name the fetch.
+    it("fails a dev run with the error of a partial set alone when the fetch of origin also fails", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile("worktree:\nup:\n");
+      const { fake, runner, github } = setup({ worktreePort });
+      github.fetch.mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
+      await runner.claim();
+      await runner.idle();
+      expect(make).not.toHaveBeenCalled();
+      const failed = fake.runs.update.mock.calls.find(([, set]) => (set as { status?: string }).status === "failed");
+      expect((failed![1] as { error: string }).error).toBe(
+        `The Makefile of ${repo} misses the make targets down. A target repo has worktree, up and down, or worktree only. ` +
+          "See docs/target-repo.md of Watch Tower.",
+      );
+    });
+
+    // The claim reads the Makefile before the fetch. A Makefile that stops to read during the fetch fails the read of
+    // make worktree.
+    it("fails a dev run with the error of a Makefile that does not read alone when the fetch of origin also fails", async () => {
+      const { repo, worktreePort } = repoWithMakefile("worktree:\n");
+      const { fake, runner, github } = setup({ worktreePort });
+      github.fetch.mockImplementationOnce(async () => {
+        rmSync(join(repo, "Makefile"));
+        mkdirSync(join(repo, "Makefile"));
+        throw new Error("git fetch failed: fatal: unable to access");
+      });
+      await runner.claim();
+      await runner.idle();
+      const failed = fake.runs.update.mock.calls.find(([, set]) => (set as { status?: string }).status === "failed");
+      const error = (failed![1] as { error: string }).error;
+      expect(error).toMatch(new RegExp(`^The Makefile of ${repo} does not read: EISDIR`));
+      expect(error).not.toContain("git fetch origin failed");
+    });
+
+    it("fails a dev run before make worktree with the error of a Makefile that does not read", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile(null);
+      mkdirSync(join(repo, "Makefile"));
+      const { fake, runner, calls } = setup({ worktreePort });
+      await runner.claim();
+      await runner.idle();
+      expect(make).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+      const failed = fake.runs.update.mock.calls.find(([, set]) => (set as { status?: string }).status === "failed");
+      const error = (failed![1] as { error: string }).error;
+      expect(error).toContain(`The Makefile of ${repo} does not read: EISDIR`);
+      expect(error).not.toContain("has no Makefile");
+    });
+
+    it("starts a scoping run in a repo with a partial set of targets", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile("worktree:\nup:\n");
+      const { fake, runner, calls } = setup({ worktreePort, queue: [run({ kind: "scoping" })], found: issue({ status: "Scoping" }) });
+      await runner.claim();
+      await runner.idle();
+      expect(make).not.toHaveBeenCalled();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.options.cwd).toBe(repo);
+      expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "failed" }));
+    });
   });
 
   // The store of the api can be one sync old: the live issue decides.
@@ -4634,6 +4750,7 @@ describe("merge runs that the runner queues", () => {
   const watchRow = (over: Partial<InProgressWatch> = {}): InProgressWatch => ({
     id: "w1",
     issue: "WT-12",
+    team: "WT",
     createdAt: run().createdAt,
     doneAt: null,
     prOpenedAt: run().createdAt,
@@ -5251,6 +5368,7 @@ describe("watches that the merge of their PR ends", () => {
   const watchRow = (over: Partial<InProgressWatch> = {}): InProgressWatch => ({
     id: "w1",
     issue: "WT-12",
+    team: "WT",
     createdAt: run().createdAt,
     doneAt: null,
     prUrl,
@@ -6117,7 +6235,7 @@ describe("watches that the merge of their PR ends", () => {
       const { fake, runner, github, lines } = poll([waiting()]);
       github.prState.mockResolvedValue({ state: "MERGED", mergedAt, base: "main" });
       fake.watches.merged.mockImplementation(async (id, input) => ({
-        watch: { id, issue: "WT-12", createdAt: doneAt, doneAt, prUrl, prOpenedAt: doneAt, prMergedAt: input.mergedAt, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false },
+        watch: { id, issue: "WT-12", team: "WT", createdAt: doneAt, doneAt, prUrl, prOpenedAt: doneAt, prMergedAt: input.mergedAt, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false },
         blocked: null,
       }));
       await runner.checkMergedPrs();

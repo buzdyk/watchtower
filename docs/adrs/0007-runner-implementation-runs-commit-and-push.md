@@ -12,6 +12,8 @@
 
 [ADR 0028](0028-dev-runs-and-handoff-runs-save-documents-of-their-issue.md) gives a dev run `save_issue_document` and `upload_proof`, and ends a dev run done with a document of its issue and no PR.
 
+[ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md) lets the supervisor of an ops run merge `origin/main` into local commits of `main` and push `main`, with the git credentials of the checkout.
+
 Status: accepted
 Date: 2026-10-23
 
