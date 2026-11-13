@@ -786,7 +786,7 @@ reset other_default
 out=$(WATCHTOWER_RUN=1 d prune 2>&1); rc=$?
 check "prune with the run marker fails, says why and makes no docker call" '[ $rc -ne 0 ] && [[ $out == *"prune: not run, WATCHTOWER_RUN is set"* ]] && [ ! -s "$ds/calls" ]'
 
-# The supervisor (ADR 0017): only make supervisor stops it. make up starts it when it does not run.
+# The supervisor (ADR 0017): make up, make down and make runner do not stop it. make up starts it when it does not run.
 sups() { pgrep -f "^sh test/stub-supervisor.sh $tmp( |$)" | wc -l; }
 m supervisor >/dev/null
 out=$(m supervisor)
@@ -907,6 +907,21 @@ within3 '[ "$(session_count "$failed")" -eq 0 ]'
 check "the loop ends when the supervisor exits with another code, and no supervisor runs" \
   '[ "$(session_count "$failed")" -eq 0 ] && [ "$(sups)" -eq 0 ] && [ "$(starts)" -eq 4 ] && grep -q "^supervisor-loop: ends. The last exit code of the supervisor: 3.$" "$tmp/supervisor.log"'
 rm -f "$tmp/supervisor.pid"
+# A supervisor that exits with 75 on the SIGTERM of make supervisor: the stop of the loop wins, and the loop starts
+# no supervisor again.
+m supervisor SUPERVISOR="sh test/stub-supervisor.sh $tmp term-75" >/dev/null
+t75=$(cat "$tmp/supervisor.pid")
+within3 '[ -n "$(stub_child)" ]'
+before=$(starts)
+out=$(m supervisor)
+new=$(cat "$tmp/supervisor.pid")
+within3 '[ -n "$(stub_child)" ]'
+sleep 0.5
+check "supervisor stops a loop whose supervisor exits with 75 on SIGTERM: one new start, no start in the old loop" \
+  '[ "$before" -eq 5 ] && [ "$(starts)" -eq 6 ] && [ "$(session_count "$t75")" -eq 0 ] && grep -q "^supervisor-loop: ends. A stop signal came. The last exit code of the supervisor: 75.$" "$tmp/supervisor.log" && [ "$(loops)" -eq 1 ] && [ "$(sups)" -eq 1 ]'
+pkill -KILL -s "$new"; within3 '[ "$(sups)" -eq 0 ]'
+rm -f "$tmp/supervisor.pid"
+
 # The loop with the real form of SUPERVISOR: tsx in the runner package with env -C. tsx gives the exit code of the
 # script to the loop: 75 starts the script again, 0 ends the loop.
 cat > "$tmp/exit-75-once.mjs" <<'EOF2'
