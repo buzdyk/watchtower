@@ -111,6 +111,8 @@ const checkoutReason = (error: string) => sentence(`git cannot read the checkout
 const ONCE = "op_execute already ran in this run. It runs once. Nothing ran.";
 // A call while another call runs: the first call can still refuse, so this call does not say that it ran.
 const IN_PROGRESS = "Another op_execute call is in progress. Nothing ran.";
+const AFTER_FINISH = "op_finish already ran in this run, so op_execute does not run. Nothing ran.";
+const FINISH_WAITS = "op_execute is in progress. Wait for its result, then call op_finish.";
 
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 
@@ -227,6 +229,8 @@ export function createOpsTools({
       // executing is set before the first await, so a concurrent call refuses too.
       if (executing) return refuse(IN_PROGRESS);
       if (executed) return refuse(ONCE);
+      // The summary of op_finish has no result of steps after it.
+      if (finished) return refuse(AFTER_FINISH);
       let done!: () => void;
       executing = new Promise((resolve) => (done = resolve));
       try {
@@ -343,6 +347,8 @@ export function createOpsTools({
       const parsed = FinishInput.safeParse(args);
       if (!parsed.success) return refuse(`Invalid input. ${parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ")}`);
       if (finished) return refuse("op_finish already ran in this run.");
+      // The summary and the report of a release need the result of the steps.
+      if (executing) return refuse(FINISH_WAITS);
       const { status, summary } = parsed.data;
       if (status === "done") {
         if (!executed) return refuse("done needs a result of op_execute in this turn. Call op_finish with status failed and the reason.");

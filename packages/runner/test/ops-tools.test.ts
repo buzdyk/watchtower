@@ -8,7 +8,7 @@ import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, NOT_IN_LOOP, NOT_INSTALLED, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, SUPERVISOR_RESTART } from "../src/ops-tools.ts";
 import { changesSupervisor, commandEnv, composeJson, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, parseMergedPrs, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
-import { message, question, release, run, serveRuns } from "./fakes.ts";
+import { deferred, message, question, release, run, serveRuns } from "./fakes.ts";
 import { callTool, type ExecState, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
 
 const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
@@ -785,6 +785,44 @@ describe("a pull that changes the supervisor", () => {
     const { call, tools } = await opsSetup("pull", { branch: "feature", files: ["packages/runner/src/ops.ts"] });
     await call(OP_FINISH, { status: "failed", summary: "The pull cannot run." });
     expect(tools.finished()!.summary).not.toContain("The supervisor starts again");
+    expect(tools.supervisorChange()).toBeNull();
+  });
+
+  // A summary before the result of the steps would have no line about the supervisor, and the run would still restart it.
+  it("refuses op_finish while op_execute runs, and says it in the op_finish after the result", async () => {
+    for (const action of ["pull", "release"] as const) {
+      const { call, tools, exec } = await opsSetup(action, { files: ["packages/runner/src/ops.ts"] });
+      const install = deferred();
+      const installing = deferred();
+      const real = exec.exec.getMockImplementation()!;
+      exec.exec.mockImplementation(async (file, args, o) => {
+        if ([file, ...args].join(" ") === "make install") {
+          installing.resolve();
+          await install.promise;
+        }
+        return real(file, args, o);
+      });
+      const executing = call(OP_EXECUTE);
+      await installing.promise;
+      expect(await call(OP_FINISH, { status: "failed", summary: "Too soon." }), action).toEqual({
+        error: true,
+        text: "op_execute is in progress. Wait for its result, then call op_finish.",
+        json: null,
+      });
+      expect(tools.finished(), action).toBeNull();
+      install.resolve();
+      expect((await executing).error, action).toBe(false);
+      if (action === "release") await call(OP_HEALTH);
+      expect((await call(OP_FINISH, { status: "done", summary: "Done." })).error, action).toBe(false);
+      expect(tools.finished()!.summary, action).toContain(SUPERVISOR_RESTART);
+    }
+  });
+
+  it("refuses op_execute after op_finish, and runs no step", async () => {
+    const { call, tools, exec } = await opsSetup("pull", { files: ["packages/runner/src/ops.ts"] });
+    await call(OP_FINISH, { status: "failed", summary: "Stopped." });
+    expect(await call(OP_EXECUTE)).toMatchObject({ error: true, text: "op_finish already ran in this run, so op_execute does not run. Nothing ran." });
+    expect(exec.lines().filter((l) => !isRead(l))).toEqual([]);
     expect(tools.supervisorChange()).toBeNull();
   });
 

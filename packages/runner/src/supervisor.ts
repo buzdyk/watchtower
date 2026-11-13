@@ -436,7 +436,8 @@ export function createSupervisor({
     const flushWait = new AbortController();
     await Promise.race([activity.flush(), sleep(ACTIVITY_FLUSH_MS, flushWait.signal)]);
     flushWait.abort();
-    // A query that throws or an op_finish can leave op_execute running, and its steps can still change the supervisor.
+    // A query that throws can leave op_execute running, and its steps can still change the supervisor. op_finish
+    // refuses while op_execute runs, and op_execute refuses after op_finish.
     await tools.executing();
     const change = tools.supervisorChange();
     if (change === "installed") {
