@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import type { RunKind } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { PLUGIN } from "../src/bundle.ts";
+import { BLOCKS, type Shape } from "../src/handoff/blocks.ts";
 import {
   OPS_RESTART_PROMPT,
   PROMPT_BUNDLE_PATHS,
@@ -22,6 +23,11 @@ import { issue } from "./fakes.ts";
 
 const BUNDLE = "/bundle";
 const KINDS: RunKind[] = ["scoping", "implementation", "review", "handoff", "merge", "answer", "chat", "ops", "check"];
+const SHAPES: Shape[] = (["shots", "output"] as const).flatMap((proof) =>
+  (["full", "light"] as const).map((review) => ({ proof, review })),
+);
+// A skill of the steps of a handoff run, /<name> in backticks: the bundle line makes it /${PLUGIN}:<name>.
+const STEP_SKILL = /`\/([a-z][\w-]*)[`\s]/g;
 
 // The text of each prompt, with and without a plugin directory.
 function promptTexts(): string[] {
@@ -32,11 +38,12 @@ function promptTexts(): string[] {
       systemAppend(true, true, { pr: 12 }, false, null, true, false, bundle),
       systemAppend(true, true, { pr: 12, merge: true }, false, null, true, false, bundle),
       systemAppend(true, true, { pr: 12, answer: true }, false, null, true, false, bundle),
+      ...SHAPES.map((shape) => systemAppend(true, true, { pr: 12, shape }, false, null, true, false, bundle)),
       checkSystemAppend(true, null, bundle),
       checkSystemAppend(true, 12, bundle),
     ]),
     ...KINDS.map((kind) => issuePrompt(kind, issue())),
-    handoffPrompt(12),
+    ...SHAPES.map((shape) => handoffPrompt(12, shape)),
     answerPrompt(12),
     mergePrompt(12, "main"),
     opsSystemPrompt(),
@@ -50,7 +57,7 @@ function promptTexts(): string[] {
 // Each skill, docs/agents/ path and scripts/ path that the text names, as a path of the bundle.
 function namedPaths(text: string, skill: RegExp): string[] {
   const found = new Set<string>();
-  for (const m of text.matchAll(skill)) found.add(`docs/skills/${m[1]}/SKILL.md`);
+  for (const re of [skill, STEP_SKILL]) for (const m of text.matchAll(re)) found.add(`docs/skills/${m[1]}/SKILL.md`);
   for (const m of text.matchAll(/docs\/skills\/[\w-]+\/SKILL\.md/g)) found.add(m[0]);
   for (const m of text.matchAll(/docs\/agents\/[\w.-]+\.md/g)) found.add(m[0]);
   for (const m of text.matchAll(/scripts\/\w[\w.-]*/g)) found.add(m[0].replace(/\.+$/, ""));
@@ -64,9 +71,10 @@ describe("PROMPT_BUNDLE_PATHS", () => {
     expect(named.filter((path) => !PROMPT_BUNDLE_PATHS.includes(path))).toEqual([]);
   });
 
-  it("has each skill, docs/agents/ path and scripts/ path in the source of the prompts, also of a branch that no text above takes", () => {
+  it("has each skill, docs/agents/ path and scripts/ path in the source of the prompts and of the handoff blocks, also of a branch that no text above takes", () => {
     const source = readFileSync(new URL("../src/prompts.ts", import.meta.url), "utf8");
-    const named = namedPaths(source.replace(/^\s*\/\/.*$/gm, ""), /\/\$\{PLUGIN\}:([\w-]+)/g);
+    const blocks = Object.values(BLOCKS).join("\n");
+    const named = namedPaths(`${source.replace(/^\s*\/\/.*$/gm, "")}\n${blocks}`, /\/\$\{PLUGIN\}:([\w-]+)/g);
     expect(named.filter((path) => !PROMPT_BUNDLE_PATHS.includes(path))).toEqual([]);
   });
 
