@@ -361,11 +361,9 @@ export function createAgentTurn({
         await onStart?.();
         throw new TurnError(pr.error);
       }
-      // The instructions of the turn (ADR 0034). With no bundle, the agent does not start, and the runner does not
-      // fall back to the files of the checkout. The run records the version before the query starts.
-      // The skills of the session, by their names in the bundle. A handoff run lists only the skills that the steps of
-      // its shape use, and a run with no shape, from before the runner picked shapes, the skills of /handoff-pr. An
-      // answer run lists only the skills of /answer-pr. Each other run lists the skills of the version.
+      // The instructions of the turn (ADR 0034). With no bundle the agent does not start: no fallback to the checkout.
+      // A handoff run lists the skills of its shape, a run with no shape those of /wt:handoff-pr, an answer run those
+      // of /wt:answer-pr, each other run all skills.
       const listed = r.kind === "handoff" ? (r.handoffShape ? handoffSkills(r.handoffShape) : HANDOFF_PR_SKILLS) : r.kind === "answer" ? ANSWER_SKILLS : null;
       let runSkills: readonly string[];
       try {
