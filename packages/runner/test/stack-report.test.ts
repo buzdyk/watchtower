@@ -410,22 +410,13 @@ describe("the report and the targets of the repo", () => {
     ["only up", "worktree:\nup:\n"],
     ["no worktree", "up:\ndown:\n"],
     ["no Makefile", null],
-  ])("sends no report to a run, and the same snapshot, for a repo with %s", async (_name, makefile) => {
+  ])("sends no report to a run, and the same snapshot with the run of the stack, for a repo with %s", async (_name, makefile) => {
     const repo = await repoWith(["a"], makefile);
-    const { exec } = fakeExec();
+    const { exec } = fakeExec({ [LS_LINE]: { exitCode: 0, output: lsOutput({ "wt-a": wt(repo, "a") }) } });
     const { pass, puts, snapshots, client } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
     await pass();
     expect(puts).toEqual([]);
     expect(client.runs.putStack).not.toHaveBeenCalled();
-    expect(snapshots).toEqual([{ stacks: [], error: null }]);
-  });
-
-  it("keeps the run of a stack in the snapshot for a repo with worktree only", async () => {
-    const repo = await repoWith(["a"], "worktree:\n");
-    const { exec } = fakeExec({ [LS_LINE]: { exitCode: 0, output: lsOutput({ "wt-a": wt(repo, "a") }) } });
-    const { pass, puts, snapshots } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
-    await pass();
-    expect(puts).toEqual([]);
     expect(snapshots).toEqual([{ stacks: [{ project: "wt-a", worktree: wt(repo, "a"), runId: "r1", services: [], error: null }], error: null }]);
   });
 
