@@ -17,7 +17,7 @@ import {
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
-import { createOpsTools, executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, type OpsToolset } from "../src/ops-tools.ts";
+import { createOpsTools, executeNote, GO_ON, PROJECT_RESTART_LINE, PROJECT_RESTART_SAME_LINE, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP, type OpsToolset } from "../src/ops-tools.ts";
 import { createOps } from "../src/ops.ts";
 import { noAnswer, POST_TIMEOUT_MS, POST_WAITS_MS, retryPost } from "../src/post.ts";
 import { OPS_RESTART_PROMPT, opsPrompt } from "../src/prompts.ts";
@@ -28,11 +28,16 @@ import {
   NOT_WT_ACTION,
   OPS_TOOL_NAMES,
   patientClient,
+  PROJECT_SUPERVISOR_CONTRACT,
   SUPERVISOR_CONTRACT,
+  SUPERVISOR_RESTART_EXIT,
+  SUPERVISOR_RESTARTS,
+  SUPERVISOR_RESTARTS_SAME,
   SUPERVISOR_NO_HEARTBEAT,
   SUPERVISOR_STOP_WAITS,
   SUPERVISOR_STOPPED,
   stopOnSignals,
+  superviseThenExit,
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { assistant, deferred, fakeClient, init, question, release, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
@@ -1965,6 +1970,464 @@ describe("the supervisor of a team", () => {
     await tickAndWait(s.supervisor);
     expect(s.calls).toHaveLength(1);
     expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ error: NOT_WT_ACTION }));
+  });
+});
+
+// runner in a project devcontainer (ADR 0033, Ops and Runner package): the bin of the runner package installs the
+// package at the contract version of the api and starts the runner, and the supervisor then exits to start again.
+describe("the runner action of a project", () => {
+  const NEW_LEASE = { runner: "runner-new", pid: 5151, expiresAt: new Date(Date.now() + 10 * 60_000).toISOString() };
+  const OLD_LEASE = { runner: "runner-old", pid: 5150, expiresAt: new Date(Date.now() + 10 * 60_000).toISOString() };
+  const steps = [`watchtower install ${CONTRACT_VERSION}`, "watchtower runner"];
+  const statusUpdates = (s: Awaited<ReturnType<typeof setup>>) => s.fake.runs.update.mock.calls.filter(([, u]) => "status" in (u as object));
+
+  // The report of a runner of the contract. op_execute installs CONTRACT_VERSION, the contract of the fake api.
+  const reportOf = (contract: string | null) => ({ claimStop: null, usageLimit: null, repo: null, contract, reportedAt: new Date().toISOString() });
+
+  // The lease before op_execute is the old runner, and each read after it the new runner, which reports the contract.
+  const newRunner = (s: Awaited<ReturnType<typeof setup>>, contract: string | null = CONTRACT_VERSION) => {
+    s.fake.runner.get.mockResolvedValueOnce({ report: null, lease: OLD_LEASE }).mockResolvedValue({ report: reportOf(contract), lease: NEW_LEASE });
+  };
+
+  const doneTurn: Turn = async function* ({ call }) {
+    yield init("sdk-ops");
+    expect((await call(OP_CHECK)).json.runningRuns).toEqual([]);
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, failedStep: null });
+    expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true });
+    await call(OP_FINISH, { status: "done", summary: "The runner runs on the new package." });
+    yield result();
+  };
+
+  // A supervisor of NS that claims a runner run once.
+  async function project(turns: Turn[], over: Parameters<typeof setup>[1] = {}) {
+    const s = await setup(turns, { team: "NS", ...over });
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "runner" }));
+    return s;
+  }
+
+  it("starts the turn with the prompt of a project", async () => {
+    const s = await project([doneTurn]);
+    newRunner(s);
+    await tickAndWait(s.supervisor);
+    expect(s.calls[0]!.prompt).toBe(opsPrompt("runner", "NS"));
+    expect(s.calls[0]!.prompt).toContain("watchtower install <contract> && watchtower runner");
+    expect(s.calls[0]!.prompt).not.toContain("make runner");
+  });
+
+  it("op_check reads the running runs, the runner pid and the two contracts, with no git and no compose", async () => {
+    let check: any;
+    const s = await project([
+      async function* ({ call }) {
+        check = (await call(OP_CHECK)).json;
+        await call(OP_FINISH, { status: "failed", summary: "Stop." });
+        yield result();
+      },
+    ]);
+    s.fake.runs.list.mockResolvedValue(running);
+    s.fake.health.mockResolvedValue({ ok: true, contract: "c".repeat(64) });
+    await tickAndWait(s.supervisor);
+    expect(check).toEqual({
+      action: "runner",
+      command: "watchtower install <contract> && watchtower runner",
+      runningRuns: [{ id: "dev1", kind: "implementation", issue: "WT-7", watchId: running[0]!.watchId }],
+      runnerPid: null,
+      apiContract: "c".repeat(64),
+      supervisorContract: CONTRACT_VERSION,
+    });
+    expect(s.fake.runs.list).toHaveBeenCalledWith({ status: "running", team: "NS" });
+    expect(s.exec.lines()).toEqual([]);
+  });
+
+  for (const [name, arrange, apiContract] of [
+    ["gives no contract", (s: Awaited<ReturnType<typeof setup>>) => s.fake.health.mockResolvedValue({ ok: true }), null],
+    ["does not answer", (s: Awaited<ReturnType<typeof setup>>) => s.fake.health.mockRejectedValue(new TypeError("fetch failed")), { error: "fetch failed" }],
+  ] as const) {
+    it(`op_check gives apiContract ${JSON.stringify(apiContract)} when the api ${name}`, async () => {
+      let check: any;
+      const s = await project([
+        async function* ({ call }) {
+          check = (await call(OP_CHECK)).json;
+          await call(OP_FINISH, { status: "failed", summary: "Stop." });
+          yield result();
+        },
+      ]);
+      arrange(s);
+      await tickAndWait(s.supervisor);
+      expect(check.apiContract).toEqual(apiContract);
+    });
+  }
+
+  for (const [name, health] of [
+    ["no contract", { ok: true as const }],
+    ["a contract that is not 64 lowercase hex characters", { ok: true as const, contract: "C".repeat(64) }],
+  ] as const) {
+    it(`op_execute refuses when the api gives ${name}, and nothing runs`, async () => {
+      let refused: { error: boolean; text: string } | undefined;
+      const s = await project([
+        async function* ({ call }) {
+          refused = await call(OP_EXECUTE);
+          await call(OP_FINISH, { status: "failed", summary: "No contract." });
+          yield result();
+        },
+      ]);
+      s.fake.health.mockResolvedValue(health);
+      await tickAndWait(s.supervisor);
+      expect(refused!.error).toBe(true);
+      expect(refused!.text).toMatch(/Nothing ran\.$/);
+      expect(s.exec.lines()).toEqual([]);
+      expect(s.fake.runs.addMessage).not.toHaveBeenCalledWith("ops1", { text: executeNote("runner", 0, "NS") });
+    });
+  }
+
+  it("op_execute refuses when the read of the contract of the api fails, and nothing runs", async () => {
+    let refused: { error: boolean; text: string } | undefined;
+    const s = await project([
+      async function* ({ call }) {
+        refused = await call(OP_EXECUTE);
+        await call(OP_FINISH, { status: "failed", summary: "No contract." });
+        yield result();
+      },
+    ]);
+    // The read of the tick fails too: the tick then claims with no check.
+    s.fake.health.mockRejectedValue(new ApiRequestError(500, null));
+    await tickAndWait(s.supervisor);
+    expect(refused!.error).toBe(true);
+    expect(refused!.text).toBe("watchtower install <contract> && watchtower runner does not run: the supervisor cannot read the contract version of the api: HTTP 500. Nothing ran.");
+    expect(s.exec.lines()).toEqual([]);
+    expect(s.fake.runs.addMessage).not.toHaveBeenCalledWith("ops1", { text: executeNote("runner", 0, "NS") });
+  });
+
+  it("op_execute refuses while runs of the team are running, and runs after the answer go-on, and serve gives restart", async () => {
+    let refused: { error: boolean; text: string } | undefined;
+    const s = await project([
+      async function* ({ call }) {
+        refused = await call(OP_EXECUTE);
+        await call(ASK_QUESTION, goOnQuestion);
+        yield result();
+      },
+      async function* ({ call }) {
+        expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0 });
+        await call(OP_HEALTH);
+        await call(OP_FINISH, { status: "done", summary: "Done." });
+        yield result();
+      },
+    ]);
+    s.fake.runs.list.mockResolvedValue(running);
+    await tickAndWait(s.supervisor);
+    expect(refused!.error).toBe(true);
+    expect(refused!.text).toContain("these runs are running: dev1");
+    expect(s.exec.lines()).toEqual([]);
+    newRunner(s);
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
+    s.fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [] : [answeredWith(GO_ON)]));
+    s.fake.questions.get.mockResolvedValue(answeredWith(GO_ON));
+    s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "runner", status: "waiting", sdkSessionId: "sdk-ops" }));
+    // The resumed run ends, and the supervisor stops to start again, as after a claimed run.
+    expect(await s.supervisor.serve(new AbortController().signal)).toBe("restart");
+    expect(s.exec.lines()).toEqual(steps);
+    expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: executeNote("runner", 0, "NS") });
+    expect(statusUpdates(s).at(-1)).toEqual(["ops1", expect.objectContaining({ status: "done" })]);
+    expect(s.log).toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
+  });
+
+  it("runs watchtower install at the contract of the api, then watchtower runner, in the checkout", async () => {
+    const s = await project([doneTurn]);
+    newRunner(s);
+    await tickAndWait(s.supervisor);
+    expect(s.exec.lines()).toEqual(steps);
+    expect(s.exec.calls.every((c) => c.cwd === s.cwd && !("WATCHTOWER_RUN" in c.env))).toBe(true);
+    expect(s.fake.runner.get).toHaveBeenCalledWith({ team: "NS" });
+  });
+
+  it("does not run watchtower runner when watchtower install fails, and the run fails with the step and the output", async () => {
+    const s = await project(
+      [
+        async function* ({ call }) {
+          expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 1, failedStep: steps[0] });
+          await call(OP_FINISH, { status: "failed", summary: "The install failed." });
+          yield result();
+        },
+      ],
+      { exec: { fail: { [steps[0]!]: { exitCode: 1, output: "npm ERR! no package for this contract\n" } } } },
+    );
+    await tickAndWait(s.supervisor);
+    expect(s.exec.lines()).toEqual([steps[0]]);
+    const [, end] = statusUpdates(s).at(-1)!;
+    expect(end).toMatchObject({ status: "failed" });
+    const summary = (end as { summary: string }).summary;
+    expect(summary).toContain(`\`${steps[0]}\` exited with 1.`);
+    expect(summary).toContain("npm ERR! no package for this contract");
+    // No new package was installed.
+    expect(summary).toContain(PROJECT_RESTART_SAME_LINE);
+    expect(summary).not.toContain("new package");
+    expect(s.log).toHaveBeenCalledWith(SUPERVISOR_RESTARTS_SAME);
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
+  });
+
+  it("op_health is healthy when the api answers, a new runner lease of the team is live and the runner reports the installed contract, with no compose", async () => {
+    let health: any;
+    const s = await project([
+      async function* ({ call }) {
+        await call(OP_EXECUTE);
+        health = (await call(OP_HEALTH)).json;
+        await call(OP_FINISH, { status: "done", summary: "Done." });
+        yield result();
+      },
+    ]);
+    newRunner(s);
+    await tickAndWait(s.supervisor);
+    expect(health).toEqual({ healthy: true, problem: null, api: "answers", lease: NEW_LEASE, runnerPid: null });
+    expect(s.exec.lines().some((l) => l.startsWith("docker "))).toBe(false);
+    expect(s.fake.runner.get).toHaveBeenLastCalledWith({ team: "NS", timeoutMs: 5_000 });
+  });
+
+  for (const [name, arrange, problem] of [
+    ["the same runner holds the lease", (s: Awaited<ReturnType<typeof setup>>) => s.fake.runner.get.mockResolvedValue({ report: null, lease: OLD_LEASE }), "No new runner holds the runner lease."],
+    [
+      "the api does not answer",
+      (s: Awaited<ReturnType<typeof setup>>) => {
+        newRunner(s);
+        // The reads of the contract of the tick and of op_execute answer. The reads of op_health do not.
+        s.fake.health
+          .mockResolvedValueOnce({ ok: true, contract: CONTRACT_VERSION })
+          .mockResolvedValueOnce({ ok: true, contract: CONTRACT_VERSION })
+          .mockRejectedValue(new TypeError("fetch failed"));
+      },
+      "The api does not answer GET /health.",
+    ],
+    [
+      "the supervisor cannot read the runner lease",
+      (s: Awaited<ReturnType<typeof setup>>) => {
+        // The read of op_execute gives the lease before. The reads of op_health fail, and the api answers GET /health.
+        s.fake.runner.get.mockResolvedValueOnce({ report: null, lease: OLD_LEASE }).mockRejectedValue(new ApiRequestError(500, null));
+      },
+      "The supervisor cannot read the runner lease: HTTP 500.",
+    ],
+    [
+      "the new runner runs another contract",
+      (s: Awaited<ReturnType<typeof setup>>) => newRunner(s, "d".repeat(64)),
+      `The new runner runs contract ${"d".repeat(64)}, not the installed contract ${CONTRACT_VERSION}.`,
+    ],
+    [
+      "the new runner reports no contract",
+      (s: Awaited<ReturnType<typeof setup>>) => newRunner(s, null),
+      `The new runner reports no contract, not the installed contract ${CONTRACT_VERSION}.`,
+    ],
+    [
+      "the new runner has no report",
+      (s: Awaited<ReturnType<typeof setup>>) => {
+        s.fake.runner.get.mockResolvedValueOnce({ report: null, lease: OLD_LEASE }).mockResolvedValue({ report: null, lease: NEW_LEASE });
+      },
+      `The new runner reports no contract, not the installed contract ${CONTRACT_VERSION}.`,
+    ],
+  ] as const) {
+    it(`op_health is not healthy when ${name}, and done is refused`, async () => {
+      let health: any;
+      let done: { error: boolean; text: string } | undefined;
+      const s = await project([
+        async function* ({ call }) {
+          await call(OP_EXECUTE);
+          health = (await call(OP_HEALTH)).json;
+          done = await call(OP_FINISH, { status: "done", summary: "Done." });
+          await call(OP_FINISH, { status: "failed", summary: "Not healthy." });
+          yield result();
+        },
+      ]);
+      arrange(s);
+      await tickAndWait(s.supervisor);
+      expect(health).toMatchObject({ healthy: false, problem });
+      expect(health).not.toHaveProperty("services");
+      // op_execute ran, so done is refused for the health.
+      expect(s.exec.lines()).toEqual(steps);
+      expect(done!.error).toBe(true);
+      expect(done!.text).toBe(`done needs a healthy op_health. ${problem} Use status failed.`);
+    });
+  }
+
+  it("the summary of op_finish says that the supervisor starts again on the new package", async () => {
+    const s = await project([doneTurn]);
+    newRunner(s);
+    await tickAndWait(s.supervisor);
+    const summary = "The runner runs on the new package.\n\n" + PROJECT_RESTART_LINE;
+    expect(statusUpdates(s).at(-1)).toEqual(["ops1", { status: "done", summary, opsFollowUp: null, error: null, runner: SUPERVISOR_ID }]);
+    expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: summary }, { timeoutMs: POST_TIMEOUT_MS });
+  });
+
+  for (const status of ["done", "failed"] as const) {
+    it(`posts the end of a ${status} run, stops, and serve gives restart`, async () => {
+      const s = await project([
+        status === "done"
+          ? doneTurn
+          : async function* ({ call }) {
+              await call(OP_FINISH, { status: "failed", summary: "Stop." });
+              yield result();
+            },
+      ]);
+      newRunner(s);
+      expect(await s.supervisor.serve(new AbortController().signal)).toBe("restart");
+      expect(statusUpdates(s).at(-1)).toEqual(["ops1", expect.objectContaining({ status })]);
+      // The failed run ran no op_execute, so no new package was installed.
+      expect(s.log).toHaveBeenCalledWith(status === "done" ? SUPERVISOR_RESTARTS : SUPERVISOR_RESTARTS_SAME);
+      // The supervisor stopped: no claim after the run.
+      const claims = s.fake.runs.claim.mock.calls.length;
+      await s.supervisor.tick();
+      expect(s.fake.runs.claim).toHaveBeenCalledTimes(claims);
+    });
+  }
+
+  it("gives restart after a turn that ends with no op_finish, with the restart line of no install in the summary", async () => {
+    const s = await project([
+      async function* () {
+        yield init("sdk-ops");
+        yield result();
+      },
+    ]);
+    expect(await s.supervisor.serve(new AbortController().signal)).toBe("restart");
+    const [, end] = statusUpdates(s).at(-1)!;
+    expect(end).toMatchObject({ status: "failed", summary: `${NO_FINISH}\n\n${PROJECT_RESTART_SAME_LINE}` });
+  });
+
+  it("gives the restart line of the new package after a turn with an install that exited 0 and no op_finish", async () => {
+    const s = await project([
+      async function* ({ call }) {
+        yield init("sdk-ops");
+        expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0 });
+        yield result();
+      },
+    ]);
+    newRunner(s);
+    expect(await s.supervisor.serve(new AbortController().signal)).toBe("restart");
+    const [, end] = statusUpdates(s).at(-1)!;
+    expect(end).toMatchObject({ status: "failed", summary: `${NO_FINISH}\n\n${PROJECT_RESTART_LINE}` });
+    expect(s.log).toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
+  });
+
+  it("does not give restart while the run waits for an answer, and gives stopped at the stop", async () => {
+    const s = await project([
+      async function* ({ call }) {
+        await call(ASK_QUESTION, goOnQuestion);
+        yield result();
+      },
+    ]);
+    const stop = new AbortController();
+    const serving = s.supervisor.serve(stop.signal);
+    await vi.waitFor(() => expect(statusUpdates(s)).toEqual([["ops1", { status: "waiting", runner: SUPERVISOR_ID }]]));
+    stop.abort();
+    expect(await serving).toBe("stopped");
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS_SAME);
+  });
+
+  it("does not give restart when the stop interrupts the run", async () => {
+    const started = deferred();
+    const s = await project([
+      async function* ({ options }) {
+        yield init("sdk-ops");
+        started.resolve();
+        await new Promise((resolve) => options.abortController!.signal.addEventListener("abort", resolve));
+        throw new Error("aborted");
+      },
+    ]);
+    const stop = new AbortController();
+    const serving = s.supervisor.serve(stop.signal);
+    await started.promise;
+    await s.supervisor.stop();
+    stop.abort();
+    expect(await serving).toBe("stopped");
+    expect(s.fake.runs.interrupt).toHaveBeenCalledWith("ops1", SUPERVISOR_STOPPED, { runner: SUPERVISOR_ID });
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS_SAME);
+  });
+
+  // stopOnSignals: stop() first, then the abort of the signal of serve. The run ends between the two.
+  it("exits with 0 when the stop of the user comes after op_finish and before the end of the turn", async () => {
+    const finished = deferred();
+    const s = await project([
+      async function* ({ call, options }) {
+        yield init("sdk-ops");
+        await call(OP_FINISH, { status: "failed", summary: "Stop." });
+        finished.resolve();
+        await new Promise((resolve) => options.abortController!.signal.addEventListener("abort", resolve));
+        throw new Error("aborted");
+      },
+    ]);
+    const ctl = new AbortController();
+    const exit = vi.fn();
+    const serving = superviseThenExit(s.supervisor, ctl.signal, exit);
+    await finished.promise;
+    void s.supervisor.stop().then(() => ctl.abort());
+    await serving;
+    expect(exit.mock.calls).toEqual([[0]]);
+    expect(statusUpdates(s).at(-1)).toEqual(["ops1", expect.objectContaining({ status: "failed" })]);
+    // The summary has no restart line: the supervisor does not restart.
+    const summary = (statusUpdates(s).at(-1)![1] as { summary: string }).summary;
+    expect(summary).not.toContain(PROJECT_RESTART_LINE);
+    expect(summary).not.toContain(PROJECT_RESTART_SAME_LINE);
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS_SAME);
+  });
+
+  // stopOnSignals after the restart decision: stop() comes while serve stops the supervisor, and the abort of the
+  // signal of serve only after it. The stop of the user wins.
+  it("exits with 0 when the stop of the user comes after the restart decision of the turn", async () => {
+    const s = await project([
+      async function* ({ call }) {
+        yield init("sdk-ops");
+        await call(OP_FINISH, { status: "failed", summary: "Stop." });
+        yield result();
+      },
+    ]);
+    const ctl = new AbortController();
+    const exit = vi.fn();
+    s.log.mockImplementation((line: string) => {
+      if (line === SUPERVISOR_RESTARTS_SAME) void s.supervisor.stop().then(() => ctl.abort());
+    });
+    await superviseThenExit(s.supervisor, ctl.signal, exit);
+    expect(s.log).toHaveBeenCalledWith(SUPERVISOR_RESTARTS_SAME);
+    expect(exit.mock.calls).toEqual([[0]]);
+  });
+
+  it("logs the line of the runner action for another contract of the api, and claims", async () => {
+    const s = await setup([], { team: "NS" });
+    s.fake.health.mockResolvedValue({ ok: true, contract: "other" });
+    await tickAndWait(s.supervisor);
+    expect(s.log).toHaveBeenCalledWith(PROJECT_SUPERVISOR_CONTRACT);
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_CONTRACT);
+    expect(PROJECT_SUPERVISOR_CONTRACT).toContain("Run the runner action");
+    expect(PROJECT_SUPERVISOR_CONTRACT).not.toContain("make supervisor");
+    expect(s.fake.runs.claim).toHaveBeenCalledTimes(1);
+  });
+
+  it("in WT, runs make runner and does not give restart", async () => {
+    const s = await setup([
+      async function* ({ call }) {
+        await call(OP_EXECUTE);
+        await call(OP_HEALTH);
+        await call(OP_FINISH, { status: "done", summary: "The runner restarted." });
+        yield result();
+      },
+    ]);
+    s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "runner" }));
+    newRunner(s);
+    const stop = new AbortController();
+    const serving = s.supervisor.serve(stop.signal);
+    await vi.waitFor(() => expect(statusUpdates(s).at(-1)).toEqual(["ops1", expect.objectContaining({ status: "done" })]));
+    expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["make runner"]);
+    expect((statusUpdates(s).at(-1)![1] as { summary: string }).summary).not.toContain(PROJECT_RESTART_LINE);
+    expect(s.calls[0]!.prompt).toBe(opsPrompt("runner"));
+    stop.abort();
+    expect(await serving).toBe("stopped");
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
+    expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS_SAME);
+  });
+});
+
+describe("superviseThenExit", () => {
+  it(`exits with ${SUPERVISOR_RESTART_EXIT} when serve gives restart, and with 0 when it gives stopped`, async () => {
+    const exit = vi.fn();
+    await superviseThenExit({ serve: async () => "restart" }, new AbortController().signal, exit);
+    await superviseThenExit({ serve: async () => "stopped" }, new AbortController().signal, exit);
+    expect(exit.mock.calls).toEqual([[75], [0]]);
   });
 });
 

@@ -58,6 +58,21 @@ export function commandText(action: OpsAction, ahead = 0): string {
     : text;
 }
 
+// The contract version of the api, as GET /health gives it: the argument of watchtower install.
+export const CONTRACT_PATTERN = /^[0-9a-f]{64}$/;
+
+// The steps of runner in a project devcontainer, a team other than WT (ADR 0033, Ops and Runner package): the bin
+// of the runner package installs the package again at the contract version of the api, then starts the runner
+// again on it. No input of the agent goes into a step: the contract comes from the api and matches CONTRACT_PATTERN.
+export const projectRunnerSteps = (contract: string): readonly Step[] => [
+  ["watchtower", "install", contract],
+  ["watchtower", "runner"],
+];
+
+// The command of runner in a project as one line, with <contract> for the version: the prompt, the messages and the
+// note of op_execute have the same text for each version.
+export const PROJECT_RUNNER_COMMAND = stepsText(projectRunnerSteps("<contract>"));
+
 // The commands of the action as one line: for pull and release, the command with no local commits and the command
 // with local commits. For the tools of the ops agent, before the agent reads the checkout.
 export function commandsText(action: OpsAction): string {
@@ -83,7 +98,7 @@ export const FETCH_TIMEOUT_MS = 60_000;
 export const MERGE_TIMEOUT_MS = 60_000;
 // The most time that git push origin main of a pull runs.
 export const PUSH_TIMEOUT_MS = 120_000;
-// The most time that make install of a pull runs.
+// The most time that make install of a pull runs, and watchtower install of runner in a project.
 export const INSTALL_TIMEOUT_MS = 10 * 60_000;
 // The timeout of each step of a pull (ADR 0017, ADR 0035), by its line. A step that runs longer exits 124, and the
 // steps after it do not run. make up and make runner have no timeout.
@@ -358,6 +373,23 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     }
   }
 
+  // Runs the steps of runner in a project, step by step, as execute does. Throws, and runs nothing, for a contract
+  // that does not match CONTRACT_PATTERN.
+  async function executeProjectRunner(contract: string): Promise<ExecuteResult> {
+    if (!CONTRACT_PATTERN.test(contract)) throw new Error(`the contract version ${JSON.stringify(contract)} is not 64 lowercase hex characters`);
+    let output = "";
+    for (const [file, ...args] of projectRunnerSteps(contract)) {
+      const step = [file, ...args].join(" ");
+      // The line of the install has the contract, so STEP_TIMEOUTS has no key for it. watchtower runner has no
+      // timeout, as make runner.
+      const install = file === "watchtower" && args[0] === "install";
+      const result = await exec(file, args, install ? { ...options, timeout: INSTALL_TIMEOUT_MS } : options);
+      output += `$ ${step}\n${result.output}`;
+      if (result.exitCode !== 0) return { exitCode: result.exitCode, outputTail: tail(output), failedStep: step };
+    }
+    return { exitCode: 0, outputTail: tail(output), failedStep: null };
+  }
+
   // The full sha of HEAD.
   async function head(): Promise<string> {
     return git("rev-parse", "HEAD");
@@ -383,7 +415,7 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     throw new Error(`git ${MERGE_BASE_READ.join(" ")} exited with ${exitCode}: ${tail(sha, 500) || "no output"}`);
   }
 
-  return { fetch, checkout, services, runnerPid, runnerLogTail, execute, head, mergedPrs };
+  return { fetch, checkout, services, runnerPid, runnerLogTail, execute, executeProjectRunner, head, mergedPrs };
 }
 
 // The pid of <dir>/.data/runner.pid when that process is alive and started at or before the mtime of the file

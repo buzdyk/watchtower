@@ -23,15 +23,35 @@ The supervisor sends the team on each api call that has a team:
 - `PUT /supervisor?team`: the report of its team only.
 - `POST /runs/claim` and `GET /wakeups`: only the ops runs of its team and their wakeups.
 - `GET /runs?status=running&team`: the stale check interrupts only a stale ops run of its team. For `pull` and `runner`, `op_check` and the `go-on` check of `op_execute` list only the running runs of its team. For `up` and `release`, they send no team and list the running runs of each team: these actions restart the api that the runner of each team uses.
-- `GET /runner?team`: `op_execute` and `op_health` read the runner lease of its team.
+- `GET /runner?team`: `op_execute` and `op_health` read the runner lease of its team. In a project, `op_health` also reads the contract version in the report of the runner of its team.
 
 Only the supervisor of `WT` runs `pull`, `up` and `release`. `POST /ops` makes such a run only for `WT`. When a supervisor of another team claims or resumes one, the run fails with "Only the supervisor of WT runs pull, up and release." (`NOT_WT_ACTION`), and no turn starts.
+
+## The runner action of a project
+
+In a project devcontainer (a team other than `WT`), `runner` installs the runner package again at the contract version of the api, and starts the runner again on it ([ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), Ops and Runner package). The steps are fixed commands of the bin of the runner package:
+
+| Step | What it does |
+| -- | -- |
+| `watchtower install <contract>` | Installs the runner package of the contract version of the api. `<contract>` is the `contract` of `GET /health`. |
+| `watchtower runner` | Stops the runner and starts it on the installed package. It writes `.data/runner.pid` and `.data/runner.log` in the checkout of the supervisor. |
+
+`watchtower runner` runs only when `watchtower install` exits 0. `watchtower install` runs at most 10 minutes, as `make install` of a pull. After that time it exits with 124. No input of the agent goes into a step.
+
+- `op_check` reads the running runs of the team, the runner pid, the contract version of the api and the contract version of the supervisor. It reads no git and no compose services. The contract version of the api is null when the api gives none, and the error when the read fails.
+- `op_execute` refuses when the api gives no contract version, or a value that is not 64 lowercase hex characters (`^[0-9a-f]{64}$`). It also refuses when the read of the contract version of the api fails. Then nothing runs. It refuses while runs of the team are running, unless the user answered `go-on`, as in `WT`.
+- `op_health` is healthy when the api answers `GET /health`, a new runner holds the runner lease of the team, and the runner reports the contract version that `op_execute` installed in this turn. A runner that reports no contract version is not healthy. It reads no compose services. After `op_execute` it waits up to 1 minute. Before `op_execute`, the turn has no installed contract version to compare, and the read does not count for `op_finish`.
+- When no stop of the supervisor came before the end of the turn, the summary of the run says that the supervisor starts again. It says "on the new package" only when `watchtower install` exited 0 in this process of the supervisor.
+
+After the run ends, `done` or `failed`, the supervisor posts the end of the run, stops cleanly and exits with code 75 (`SUPERVISOR_RESTART_EXIT`). The start script of the runner package then starts the supervisor again, on the new package when `watchtower install` exited 0. The log line before the exit says the same. A run that waits for an answer gives no exit with 75. A stop of the supervisor interrupts the run, as in `WT`, and the supervisor exits with 0. It also exits with 0 when the run ends after the stop.
+
+In `WT`, `runner` is `make runner`, and the supervisor does not exit after the run.
 
 ## The actions
 
 | Action | Command |
 | -- | -- |
-| `runner` | `make runner` |
+| `runner` | `make runner`. In a project: `watchtower install <contract> && watchtower runner` (see [the runner action of a project](#the-runner-action-of-a-project)) |
 | `pull` | `git fetch origin main && git merge --ff-only origin/main && make install` |
 | `up` | `make up` |
 | `release` | `git fetch origin main && git merge --ff-only origin/main && make install`, then `make up` or `make runner` when the files since the previous release name it as the follow-up |
@@ -138,7 +158,7 @@ A failed release stays where it stopped. Nothing resets, stashes, forces or roll
 
 ## The contract version
 
-Before each claim of an ops run, the supervisor reads `GET /health`, as the runner does: see [runner.md](runner.md#the-claim-backoff). The api reloads the contract after a checkout update, and the supervisor does not. When the `contract` of the api is not the `CONTRACT_VERSION` of the supervisor, `.data/supervisor.log` says "supervisor: the contract of this supervisor is not the contract of the api. Restart the supervisor: make supervisor". The supervisor claims also then: the ops runs restart the stack, and a stop of the claims would block the Ops page. The `runner` action does not restart the supervisor, so run `make supervisor` in a shell.
+Before each claim of an ops run, the supervisor reads `GET /health`, as the runner does: see [runner.md](runner.md#the-claim-backoff). The api reloads the contract after a checkout update, and the supervisor does not. When the `contract` of the api is not the `CONTRACT_VERSION` of the supervisor, `.data/supervisor.log` says "supervisor: the contract of this supervisor is not the contract of the api. Restart the supervisor: make supervisor". The supervisor claims also then: the ops runs restart the stack, and a stop of the claims would block the Ops page. In `WT`, the `runner` action does not restart the supervisor, so run `make supervisor` in a shell. In a project, the line says "supervisor: the contract of this supervisor is not the contract of the api. Run the runner action of the Ops page: it installs the runner package of the api, and the supervisor starts again on it".
 
 The log says this line once. It says the line again only after a read of the same version and then a read of another version. The read has no retries, and it waits up to 5 s. When the api does not answer, answers with an error, or sends no version, the supervisor claims with no check. The log says once that the supervisor cannot read the version, and says it again only after a read that succeeds.
 

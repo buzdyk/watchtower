@@ -17,7 +17,7 @@ import { runnerRepos } from "./repos.ts";
 import { createRunner, serveThenExit } from "./runner.ts";
 import { stackReportFromEnv } from "./stack-report.ts";
 import { stackSweepFromEnv } from "./stacks.ts";
-import { createSupervisor, patientClient, stopOnSignals } from "./supervisor.ts";
+import { createSupervisor, patientClient, stopOnSignals, superviseThenExit } from "./supervisor.ts";
 import { teamClient, teamFromEnv, teamIfSet } from "./team.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
@@ -183,7 +183,8 @@ async function supervise(): Promise<void> {
   });
   stopOnSignals(process, () => void supervisor.stop().then(() => shutdown.abort()));
   console.error(`supervisor: team ${team}, pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
-  await supervisor.serve(shutdown.signal);
+  // Exits with SUPERVISOR_RESTART_EXIT after a runner run of a project, else with 0.
+  await superviseThenExit(supervisor, shutdown.signal);
 }
 
 function fail(message: string): never {
