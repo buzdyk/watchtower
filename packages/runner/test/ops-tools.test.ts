@@ -665,8 +665,8 @@ describe("the follow-up of a pull", () => {
 });
 
 describe("changesSupervisor", () => {
-  it("is true for the files that the supervisor loads: its code, the contract, its dependencies, the tsconfig.json of tsx and its loop", () => {
-    for (const f of ["packages/runner/src/ops.ts", "packages/contract/src/schemas.ts", "packages/runner/package.json", "packages/runner/tsconfig.json", "pnpm-lock.yaml"]) {
+  it("is true for the files that the supervisor loads: its code, the contract, its dependencies, the tsconfig files of tsx and its loop", () => {
+    for (const f of ["packages/runner/src/ops.ts", "packages/contract/src/schemas.ts", "packages/runner/package.json", "packages/runner/tsconfig.json", "tsconfig.base.json", "pnpm-lock.yaml"]) {
       expect(changesSupervisor([f]), f).toBe(true);
     }
     // The loop runs scripts/supervisor-loop again before it starts the supervisor again.
