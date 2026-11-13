@@ -210,30 +210,43 @@ export function QuestionsPage() {
   );
 }
 
+// The team of each loaded watch, or "failed" after a failed load of the watches.
+type WatchTeams = Map<string, string> | "failed";
+
 // The disk hold of each team that has an open question: an answer waits on the disks of the runner of the team of its
-// watch (ADR 0033). The key of a question gives its team. A question with no issue is in a chat, so the holds load the
-// watches for its team, only while such a question is open.
+// watch (ADR 0033). The key of a question gives its team. A question with no issue is in a chat, so the page loads the
+// watches for its team, only while such a question is open. The holds stay in one place, so the start or the end of the
+// watches load does not remove a line and show it again.
 function QuestionHolds({ shown }: { shown: OpenQuestion[] }) {
-  return shown.some((q) => !q.question.issue) ? <ChatQuestionHolds shown={shown} /> : <Holds shown={shown} teamOfWatch={() => MAIN_TEAM} />;
+  const [watchTeams, setWatchTeams] = useState<WatchTeams | null>(null);
+  const chats = shown.some((q) => !q.question.issue);
+  return (
+    <>
+      {chats && <ChatWatches onLoad={setWatchTeams} />}
+      <Holds shown={shown} watchTeams={watchTeams} />
+    </>
+  );
 }
 
-// Before the first load of the watches, a chat question has no team yet. After a failed load, or for a watch that is
-// not in the list, it counts as WT, the team of a chat with no team.
-function ChatQuestionHolds({ shown }: { shown: OpenQuestion[] }) {
+function ChatWatches({ onLoad }: { onLoad: (teams: WatchTeams) => void }) {
   const client = useClient();
-  const watches = useLive(() => client.watches.list(), topicsOf("watches"));
-  const teamOf = new Map(watches.data?.map((w) => [w.id, w.team] as const));
-  const loaded = watches.data !== undefined || watches.error !== undefined;
-  return <Holds shown={shown} teamOfWatch={(id) => (loaded ? (teamOf.get(id) ?? MAIN_TEAM) : null)} />;
+  const { data, error } = useLive(() => client.watches.list(), topicsOf("watches"));
+  useEffect(() => {
+    if (data) onLoad(new Map(data.map((w) => [w.id, w.team] as const)));
+    else if (error) onLoad("failed");
+  }, [data, error, onLoad]);
+  return null;
 }
 
-// The teams in the order of the teams of the runners.
-function Holds({ shown, teamOfWatch }: { shown: OpenQuestion[]; teamOfWatch: (watchId: string) => string | null }) {
+// The teams in the order of the teams of the runners. Before the first load of the watches, a chat question has no team
+// yet. After a failed load, or for a watch that is not in the list, it counts as WT, the team of a chat with no team.
+function Holds({ shown, watchTeams }: { shown: OpenQuestion[]; watchTeams: WatchTeams | null }) {
   const teams = useTeams();
   const of = new Set(
     shown.flatMap(({ question }) => {
-      const team = question.issue ? teamOfIssue(question.issue) : teamOfWatch(question.watchId);
-      return team ? [team] : [];
+      if (question.issue) return [teamOfIssue(question.issue)];
+      if (watchTeams === null) return [];
+      return [(watchTeams !== "failed" && watchTeams.get(question.watchId)) || MAIN_TEAM];
     }),
   );
   return [...teams.filter((t) => of.has(t)), ...[...of].filter((t) => !teams.includes(t))].map((team) => (

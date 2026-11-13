@@ -1254,7 +1254,11 @@ describe("the disk hold on the questions page", () => {
 
   it("shows one line for each team that has an open question and a held disk, WT first", async () => {
     const v = await page({
-      open: async () => [question(), question({ id: "q2", issue: "NS-4", watchId: "w2", runId: "r2", question: "Which port?" })],
+      // The NS question is newer, so it is first on the page. The lines keep the order of the teams.
+      open: async () => [
+        question(),
+        question({ id: "q2", issue: "NS-4", watchId: "w2", runId: "r2", question: "Which port?", createdAt: "2026-10-20T11:00:00.000Z" }),
+      ],
       disk: async () => held(),
     });
     await waitFor(() => expect(v.getAllByText(/^Disk space of/)).toHaveLength(2));
@@ -1281,6 +1285,26 @@ describe("the disk hold on the questions page", () => {
     const v = await page({ open: async () => [question({ issue: null, watchId: "w2", runId: "r2" })], watches, disk });
     expect(await v.findByText(/^Disk space of WT is low/)).toBeInTheDocument();
     expect(disk).toHaveBeenCalledWith({ team: "WT" });
+  });
+
+  it("keeps the line of a team when a chat question opens and the next disk load fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fail = false;
+    const disk = vi.fn(async () => {
+      if (fail) throw new Error("down");
+      return held();
+    });
+    let open = [question()];
+    const v = await page({ open: async () => open, watches: async () => [watch({ id: "w2", issue: null })], disk });
+    const line = (await v.findByText(/^Disk space of WT is low/)).closest("p")!;
+    const loads = disk.mock.calls.length;
+    fail = true;
+    open = [question(), question({ id: "q2", issue: null, watchId: "w2", runId: "r2", question: "Which port?" })];
+    await act(async () => changes.change("questions"));
+    await v.findByRole("article", { name: "Which port?" });
+    await act(async () => {});
+    expect(disk.mock.calls.length).toBe(loads);
+    expect(v.getByText(/^Disk space of WT is low/).closest("p")).toBe(line);
   });
 
   it("loads no watches when each open question has an issue", async () => {
