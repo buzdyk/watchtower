@@ -1,12 +1,12 @@
 import { act, render, within } from "@testing-library/react";
-import type { OpsState, Release, Run } from "@watchtower/contract";
+import { type OpsState, type Release, type Run, SUPERVISOR_STALE_MS } from "@watchtower/contract";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChangesProvider } from "../changes.tsx";
 import { ClientProvider } from "../client.tsx";
 import { run, stackRow, stackRun, stacks } from "../test/fixtures.ts";
 import { mockClipboard } from "../test/clipboard.ts";
-import { OpsPage, RELEASES_PAGE, SUPERVISOR_STALE_MS } from "./OpsPage.tsx";
+import { OpsPage, RELEASES_PAGE } from "./OpsPage.tsx";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 import { changes, fakeClient, reload, setupUser, view, type View } from "../test/render.tsx";
 import { formatRelative } from "../time.ts";

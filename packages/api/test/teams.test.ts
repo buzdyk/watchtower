@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
-import { type Client, EXTRACTION_QUESTION } from "@watchtower/contract";
+import { type Client, EXTRACTION_QUESTION, SUPERVISOR_STALE_MS } from "@watchtower/contract";
 import { watches } from "../src/db/schema.ts";
 import { agentRun, issueInput, setup } from "./helpers.ts";
 
@@ -195,7 +195,7 @@ describe("the ops runs by team", () => {
 
   it("gives 400 for a team other than WT with no supervisor report, also with a runner report, and makes no run", async () => {
     const { call, client } = await setup();
-    const error = "team NS has no supervisor report";
+    const error = "team NS has no current supervisor report";
     expect(await call("POST", "/ops", { action: "runner", team: "NS" })).toEqual({
       status: 400,
       body: { error, issues: [{ path: "team", message: error }] },
@@ -212,6 +212,28 @@ describe("the ops runs by team", () => {
     expect((await call("POST", "/ops", { action: "runner", team: "ns" })).status).toBe(400);
     expect(await client.runs.list()).toEqual([]);
     expect(await client.watches.list()).toEqual([]);
+  });
+
+  // Only a supervisor claims an ops run, and an ops run cannot be stopped: with a stopped supervisor, the run stays
+  // queued and each later POST /ops of the team gets 409.
+  it("gives 400 for a team other than WT whose supervisor report is older than the limit of the web app", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-11-13T09:00:00.000Z"));
+      const { call, client } = await setup();
+      await client.supervisor.report({ pid: 42 }, { team: "NS" });
+      vi.setSystemTime(new Date("2026-11-13T09:00:00.000Z").getTime() + SUPERVISOR_STALE_MS + 1);
+      const error = "team NS has no current supervisor report";
+      expect(await call("POST", "/ops", { action: "runner", team: "NS" })).toEqual({
+        status: 400,
+        body: { error, issues: [{ path: "team", message: error }] },
+      });
+      expect(await client.runs.list()).toEqual([]);
+      vi.setSystemTime(new Date("2026-11-13T09:00:00.000Z").getTime() + SUPERVISOR_STALE_MS);
+      expect((await call("POST", "/ops", { action: "runner", team: "NS" })).status).toBe(201);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("starts an ops run of a team with a supervisor report", async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useSearchParams } from "react-router";
-import type { OpsAction, OpsState, Release, Run, Stacks } from "@watchtower/contract";
+import { type OpsAction, type OpsState, type Release, type Run, type Stacks, SUPERVISOR_STALE_MS } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -10,8 +10,6 @@ import { Time } from "../components/Time.tsx";
 import { useLive, useNow } from "../useLive.ts";
 import { STACK_REPORT_LIMIT_MS } from "./RunCard.tsx";
 
-// The supervisor reports each minute (ADR 0017). A report older than this is not current: the supervisor stopped.
-export const SUPERVISOR_STALE_MS = 2 * 60_000;
 
 // The label of the button of each action.
 export const OPS_ACTIONS: Record<OpsAction, string> = {

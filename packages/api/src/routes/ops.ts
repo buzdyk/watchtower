@@ -7,6 +7,7 @@ import {
   PutSupervisor,
   type Run,
   StartOps,
+  SUPERVISOR_STALE_MS,
   type SupervisorReport,
   type Team,
 } from "@watchtower/contract";
@@ -39,12 +40,14 @@ const supervisor = async (store: Reader, team: Team): Promise<SupervisorReport |
 const badOps = (path: string, error: string) => new HttpError(400, { error, issues: [{ path, message: error }] });
 
 // Throws 400 when the team cannot run the action (ADR 0033). pull, up and release act on the stack and the release of
-// Watch Tower, so they are only of WT. A team other than WT needs a supervisor report of the team: only a supervisor
-// claims an ops run, so an ops run of a team with no supervisor stays queued.
+// Watch Tower, so they are only of WT. A team other than WT needs a current supervisor report of the team, with the
+// limit of the web app: only a supervisor claims an ops run, so an ops run of a team with no supervisor stays queued.
 async function requireOpsTeam(store: Reader, team: Team, action: OpsAction) {
   if (team === "WT") return;
   if (action !== "runner") throw badOps("action", `${action} is only of team WT`);
-  if (!(await supervisor(store, team))) throw badOps("team", `team ${team} has no supervisor report`);
+  const report = await supervisor(store, team);
+  if (!report || Date.parse(now()) - Date.parse(report.reportedAt) > SUPERVISOR_STALE_MS)
+    throw badOps("team", `team ${team} has no current supervisor report`);
 }
 
 // The ops actions (ADR 0017, ADR 0023). Each press of a button makes an ops run in a new watch without an issue. Only the
