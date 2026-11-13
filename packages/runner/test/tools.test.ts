@@ -132,9 +132,33 @@ describe("watchtower tools", () => {
     expect((res.content[0] as { text: string }).text).toContain("the watch is done");
   });
 
-  it("record_extraction rejects a team other than NS and WT", async () => {
+  // ADR 0033: the teams of record_extraction are the teams of GET /runners that are in ExtractionTeam, as the API takes.
+  it("record_extraction takes only the teams of the runners that are in ExtractionTeam, and lists them in its description", async () => {
+    const { fake, client } = fakeClient();
+    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: "WT-12", teams: ["AB", "WT"] });
+    const tool = toolset.tools.find((t) => t.name === "record_extraction")!;
+    expect(tool.description).toContain("the Linear team (WT).");
+    for (const team of ["NS", "AB"]) {
+      const res = await tool.handler({ title: "X", body: "", team }, {});
+      expect(res.isError).toBe(true);
+    }
+    expect(fake.extractions.record).not.toHaveBeenCalled();
+    await tool.handler({ title: "X", body: "", team: "WT" }, {});
+    expect(fake.extractions.record).toHaveBeenCalledWith(expect.objectContaining({ team: "WT" }));
+  });
+
+  it("record_extraction takes each team of ExtractionTeam when no runner team is in it", async () => {
+    const { fake, client } = fakeClient();
+    const toolset = createToolset({ client, runId: "run1", watchId: "w1", issue: "WT-12", teams: ["AB"] });
+    const tool = toolset.tools.find((t) => t.name === "record_extraction")!;
+    expect((await tool.handler({ title: "X", body: "", team: "AB" }, {})).isError).toBe(true);
+    await tool.handler({ title: "X", body: "", team: "NS" }, {});
+    expect(fake.extractions.record).toHaveBeenCalledWith(expect.objectContaining({ team: "NS" }));
+  });
+
+  it("record_extraction rejects a team that is not a team key", async () => {
     const { fake, call } = setup();
-    const res = await call("record_extraction", { title: "X", body: "", team: "AB" });
+    const res = await call("record_extraction", { title: "X", body: "", team: "wt" });
     expect(res.isError).toBe(true);
     expect(fake.extractions.record).not.toHaveBeenCalled();
   });

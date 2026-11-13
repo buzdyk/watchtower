@@ -43,6 +43,7 @@ function setup(
   const logs: string[] = [];
   const worktrees = fakeWorktrees(WORKTREE);
   const runner = createRunner({
+    team: "WT",
     bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
     client,

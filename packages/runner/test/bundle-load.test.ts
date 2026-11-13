@@ -2,10 +2,9 @@ import { mkdtempSync, readFileSync, rmSync, statSync, existsSync, mkdirSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HookCallback, HookInput, Options } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, ApiTimeoutError, type Run } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, type Run, type Team } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bundleRootFor, createBundles, nodeBundleFs, repoSkillsOf, skillsOf } from "../src/bundle.ts";
-import { teamFromEnv } from "../src/config.ts";
 import { handoffPrompt } from "../src/prompts.ts";
 import { createRunner } from "../src/runner.ts";
 import {
@@ -46,8 +45,8 @@ function setup({
   queue = [],
   script,
   found = issue(),
-  env = {},
-}: { queue?: Run[]; script?: Script; found?: ReturnType<typeof issue>; env?: NodeJS.ProcessEnv } = {}) {
+  team = "WT",
+}: { queue?: Run[]; script?: Script; found?: ReturnType<typeof issue>; team?: Team } = {}) {
   const { fake, client } = fakeClient();
   for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
   const fs = memoryBundleFs();
@@ -62,6 +61,7 @@ function setup({
   );
   const github = fakeGitHub(PR);
   const runner = createRunner({
+    team,
     bundleFs: fs,
     bundleRoot: ROOT,
     lease: TEST_LEASE,
@@ -71,7 +71,6 @@ function setup({
     linear: fakeLinear(found),
     github,
     worktrees: fakeWorktrees(),
-    env,
     log: () => {},
   });
   const statusWrites = () => fake.runs.update.mock.calls.filter(([, input]) => "status" in (input as object));
@@ -165,17 +164,8 @@ describe("the bundle of each turn", () => {
     expect(fs.dirs(ROOT)).toEqual([]);
   });
 
-  it("refuses a WATCHTOWER_TEAM that is not a team of the contract", () => {
-    expect(() => teamFromEnv({ WATCHTOWER_TEAM: "wt" })).toThrow('WATCHTOWER_TEAM must be one of NS, WT, not "wt".');
-    expect(() => createRunner({ client: fakeClient().client, query: fakeQuery(async function* () {}).query, linear: fakeLinear(), github: fakeGitHub(), worktrees: fakeWorktrees(), env: { WATCHTOWER_TEAM: "Ops" }, log: () => {} })).toThrow(
-      'WATCHTOWER_TEAM must be one of NS, WT, not "Ops".',
-    );
-  });
-
-  it("loads the bundle of WATCHTOWER_TEAM", async () => {
-    expect(teamFromEnv({})).toBe("WT");
-    expect(teamFromEnv({ WATCHTOWER_TEAM: "NS" })).toBe("NS");
-    const { fake, runner } = setup({ queue: [run({ kind: "scoping" })], env: { WATCHTOWER_TEAM: "NS" } });
+  it("loads the bundle of the team of the runner", async () => {
+    const { fake, runner } = setup({ queue: [run({ kind: "scoping" })], team: "NS" });
     await runner.claim();
     await runner.idle();
     expect(fake.teams.bundle).toHaveBeenCalledWith("NS");
@@ -538,7 +528,7 @@ describe("the clear of the bundle root", () => {
   function runnerWith(fs: ReturnType<typeof memoryBundleFs>, lease: { runner: string; pid: number }, script: Script) {
     const { fake, client, lease: apiLease } = fakeClient();
     const q = fakeQuery(script);
-    const runner = createRunner({ bundleFs: fs, bundleRoot: ROOT, lease, client, query: q.query, toolset: q.toolset, linear: fakeLinear(), github: fakeGitHub(), worktrees: fakeWorktrees(), pollMs: 5, log: () => {} });
+    const runner = createRunner({ team: "WT", bundleFs: fs, bundleRoot: ROOT, lease, client, query: q.query, toolset: q.toolset, linear: fakeLinear(), github: fakeGitHub(), worktrees: fakeWorktrees(), pollMs: 5, log: () => {} });
     return { fake, runner, apiLease, calls: q.calls };
   }
   async function serveUntil(runner: ReturnType<typeof createRunner>, done: () => void) {

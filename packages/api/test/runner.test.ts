@@ -12,7 +12,7 @@ const stopped = {
   usageLimit: null,
 };
 
-// No repo and no contract: the runner of today sends neither.
+// A report with no repo and no contract, as an older runner sends.
 const none = { repo: null, contract: null };
 
 const paused = {

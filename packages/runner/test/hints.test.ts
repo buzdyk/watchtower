@@ -262,6 +262,7 @@ describe("serve", () => {
     const { fake, client } = fakeClient();
     const logs: string[] = [];
     const runner = createRunner({
+      team: "WT",
       bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
