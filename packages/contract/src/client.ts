@@ -96,7 +96,7 @@ export function isLivePath(path: string): boolean {
 
 export type Client = ReturnType<typeof createClient>;
 
-// The request functions of a client: createClient and createBundleWriter share them.
+// The request functions of a client.
 function createTransport({ baseUrl, token, fetch: doFetch = fetch, timeoutMs: defaultTimeoutMs = DEFAULT_TIMEOUT_MS }: ClientOptions) {
   const base = baseUrl.replace(/\/$/, "");
 

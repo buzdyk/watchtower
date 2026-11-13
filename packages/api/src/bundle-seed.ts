@@ -2,9 +2,7 @@ import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { ApiRequestError, type BundleFile, type BundleWriter, type Client, createBundleWriter, createClient, type Team } from "@watchtower/contract";
 
-// The bundle:seed command (ADR 0034, Seed): the first version of the bundle of WT is a copy of the instruction files
-// of origin/main. `make up` runs it after the start of the api, so each new stack has a bundle. It writes through the
-// api with WATCHTOWER_TOKEN, as a person does in the web app.
+// The bundle:seed command (ADR 0034, Seed): writes the instruction files of origin/main as the first version of the bundle of WT, through the api with WATCHTOWER_TOKEN.
 
 export const SEED_BUNDLE = "wt";
 export const SEED_TEAM: Team = "WT";

@@ -420,7 +420,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         }
         // bundleVersionId without a status (ADR 0034): the turn that a claim started has no change to running, so
         // the runner of the turn sets the version that it loaded with this write. Only on a running run, and only
-        // from the runner of its turn, so a late write of an earlier turn does not change the version of a new turn.
+        // from the runner of its turn, so that another runner does not change the version of the turn.
         if (input.bundleVersionId !== undefined && input.status === undefined) {
           if (run.status !== "running") throw conflict(RUN_IS_NOT_RUNNING);
           requireTurnRunner(run, input.runner);
@@ -478,8 +478,7 @@ export function runRoutes(db: Api, { activityRetentionDays = ACTIVITY_RETENTION_
         // and the heartbeat check of another runner must not find the new turn stale before its first beat.
         // It also sets chatBefore for the new turn, null when the input has none, so that the status of an
         // earlier chat turn does not stay. Only a change to running sets chatBefore. The change to running also
-        // sets bundleVersionId, null when the input has none: the bundle version of the new turn replaces that of
-        // the turn before. A write of bundleVersionId alone sets it on the running turn.
+        // sets bundleVersionId, null when the input has none.
         // Only an ops run has a summary and a follow-up. The API drops them on the other kinds, as it drops each key
         // that it does not know.
         const { chatBefore = null, bundleVersionId, summary, opsFollowUp, wakeupId: _wakeup, runner: _runner, ...other } = input;
