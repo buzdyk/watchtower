@@ -185,7 +185,8 @@ export function issueRoutes(db: Api) {
               setWhere: sql`excluded.updated_at > ${issues.updatedAt}`,
             })
             .returning();
-          for (const { sightable, ...rest } of rows) {
+          // The response leaves out previousKeys, as GET /issues does.
+          for (const { sightable, previousKeys: _previousKeys, ...rest } of rows) {
             await sight(tx, { ...rest, sightable });
             const { blockers } = (await first(
               tx.select({ blockers: blockersOf(issues.key) }).from(issues).where(eq(issues.key, rest.key)).limit(1),

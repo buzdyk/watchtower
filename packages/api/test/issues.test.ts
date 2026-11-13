@@ -21,6 +21,18 @@ describe("issues", () => {
     ]);
   });
 
+  it("gives the rows of the PUT with the keys of the rows of GET /issues", async () => {
+    const { call } = await setup();
+    await call("PUT", "/issues", [issueInput({ key: "WT-5" })]);
+    const put = await call("PUT", "/issues", [
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+    const get = await call("GET", "/issues");
+    expect(put.status).toBe(200);
+    expect(Object.keys(put.body[0]).sort()).toEqual(Object.keys(get.body[0]).sort());
+    expect(put.body[0]).not.toHaveProperty("previousKeys");
+  });
+
   it("stores every issue, open or closed, and lists them by status", async () => {
     const { client } = await setup();
     const open = issueInput({ key: "WT-1" });
