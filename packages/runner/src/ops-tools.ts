@@ -367,7 +367,8 @@ export function createOpsTools({
   type ReleaseEnd = { put: PutRelease | null; errors: string[] };
 
   // The end of the release for PUT /runs/:id/release (ADR 0023): the sha of HEAD, the failed step, and the PRs and
-  // the commits with no PR of the main line from the sha of the release before. A PR list that the supervisor cannot
+  // the commits with no PR of the main line from the sha of the release before. The main line goes to HEAD, or to
+  // origin/main when HEAD can have commits that origin/main does not have: so each commit of the list is on GitHub. A PR list that the supervisor cannot
   // read has no PRs and no commits, with the reason in the summary and in prsError, masked as the summary. With no
   // sha of HEAD there is no report, and the api ends the release failed at the end of the run.
   async function releaseEnd(status: OpsFinish["status"]): Promise<ReleaseEnd> {
@@ -389,7 +390,7 @@ export function createOpsTools({
         );
     if (prevSha) {
       try {
-        line = await ops.mergedPrs(prevSha);
+        line = await ops.mergedPrs(prevSha, onOrigin() ? "HEAD" : "origin/main");
       } catch (err) {
         error = sentence(`The release has no PR list: git cannot read the PRs since ${prevSha.slice(0, 12)}: ${(err as Error).message}`);
       }
@@ -402,6 +403,15 @@ export function createOpsTools({
       if (step.error) errors.push(step.error);
     }
     return { put: { status, sha, failedStep, ...line, prsError: error ? mask(error) : null }, errors };
+  }
+
+  // True when HEAD has no commit that origin/main does not have: the checkout had no local commits, or the push of
+  // main exited 0 (ADR 0035). False after a fetch, a merge or a push that failed with local commits: then HEAD has the
+  // local commits, and the merge commit, that GitHub does not have. False also with no result of op_execute in this
+  // process: then the local commits are not known.
+  function onOrigin(): boolean {
+    if (!executed) return false;
+    return !executed.localCommits || ![FETCH_STEP, MERGE_STEP, PUSH_STEP].includes(executed.failedStep ?? "");
   }
 
   // The failed step of a failed release (ADR 0023): the step that did not exit 0. op_health: each step exited 0, and

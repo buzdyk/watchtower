@@ -360,12 +360,12 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     return git("rev-parse", "HEAD");
   }
 
-  // The PRs and the commits with no PR of the main line from prevSha to HEAD (ADR 0023), oldest first. The URLs are
-  // on the GitHub repo of origin.
-  async function mergedPrs(prevSha: string): Promise<MainLine> {
+  // The PRs and the commits with no PR of the main line from prevSha to `to` (ADR 0023), oldest first. The URLs are
+  // on the GitHub repo of origin. to: HEAD, or origin/main when HEAD can have commits that origin/main does not have.
+  async function mergedPrs(prevSha: string, to: "HEAD" | "origin/main" = "HEAD"): Promise<MainLine> {
     const repo = githubRepo(await git("remote", "get-url", "origin"));
     if (!repo) throw new Error("the origin of the checkout is not a GitHub repo");
-    const log = await gitOutput(["log", "--date-order", "--reverse", MAIN_LINE_FORMAT, `${prevSha}..HEAD`], true);
+    const log = await gitOutput(["log", "--date-order", "--reverse", MAIN_LINE_FORMAT, `${prevSha}..${to}`], true);
     return parseMainLine(log, repo);
   }
 
@@ -439,8 +439,8 @@ const FULL_SHA = /^[0-9a-f]{40}$/;
 // The format of the git log of mergedPrs: the sha, the parents, the subject and the body of each commit.
 export const MAIN_LINE_FORMAT = "--format=%H%x1f%P%x1f%s%x1f%b%x1e";
 
-// The main line of a git log --date-order --reverse with MAIN_LINE_FORMAT of prevSha..HEAD (ADR 0023): the last
-// entry is HEAD. The walk follows first parents from HEAD, and also each other parent of a merge that is not a PR
+// The main line of a git log --date-order --reverse with MAIN_LINE_FORMAT of prevSha..HEAD or prevSha..origin/main
+// (ADR 0023): the last entry is the end of the range. The walk follows first parents from HEAD, and also each other parent of a merge that is not a PR
 // merge. A PR merge goes in prs, with the first line of its body as the title (GitHub writes it there). A commit that
 // is not a merge goes in commits. Throws on an entry with no full sha, for example a warning of git on stderr.
 export function parseMainLine(log: string, repo: string): MainLine {

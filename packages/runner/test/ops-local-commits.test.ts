@@ -478,7 +478,7 @@ async function gitOrigin() {
     return git(cwd, "rev-parse", "HEAD");
   };
   const ops = createOps({ exec: spawnExec, cwd: checkout, env });
-  return { git, commit, ops, checkout, other, origin };
+  return { git, commit, ops, checkout, other, origin, env };
 }
 
 describe("a pull with local commits in a git repo", () => {
@@ -546,5 +546,65 @@ describe("a pull with local commits in a git repo", () => {
     expect(await call(OP_EXECUTE)).toMatchObject({ error: true, text: "The pull does not run. The checkout has a merge in progress. Nothing ran." });
     expect(exec.mock.calls.map(([file, args]) => [file, ...args].join(" "))).not.toContain(ABORT);
     expect(git(checkout, "rev-parse", "-q", "--verify", "MERGE_HEAD")).toBe(mergeHead);
+  });
+});
+
+// A release whose fetch, merge or push failed leaves HEAD with commits that origin/main does not have. The record of
+// the release lists only commits of origin/main: GitHub has no page for the others.
+describe("the record of a failed release with local commits in a git repo", () => {
+  // The ops of the checkout on real git. origin is a GitHub repo, and the push exits 1 when push fails.
+  async function failedRelease(push: "fails" | "runs", prepare: (o: Awaited<ReturnType<typeof gitOrigin>>) => Promise<void>) {
+    const o = await gitOrigin();
+    const base = o.git(o.checkout, "rev-parse", "HEAD");
+    await prepare(o);
+    const exec = vi.fn<Exec>((file, args, options) => {
+      const line = [file, ...args].join(" ");
+      if (line === "git remote get-url origin") return Promise.resolve({ exitCode: 0, output: "git@github.com:o/r.git\n" });
+      if (line === PUSH_STEP && push === "fails") return Promise.resolve({ exitCode: 1, output: " ! [rejected]        main -> main (fetch first)\n" });
+      return spawnExec(file, args, options);
+    });
+    const ops = createOps({ exec, cwd: o.checkout, env: o.env });
+    const s = await opsSetup("release", {}, { ops });
+    s.fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: base }), release({ prevSha: base })]);
+    const res = await s.call(OP_EXECUTE);
+    await s.call(OP_FINISH, { status: "failed", summary: "The release failed." });
+    const onOrigin = new Set(o.git(o.origin, "rev-list", "main").split("\n"));
+    const put = s.tools.finished()!.release!;
+    // The sha of each commit with no PR in the record.
+    const commits = (put.commits ?? []).map((c) => c.sha);
+    return { res, put, commits, onOrigin, head: o.git(o.checkout, "rev-parse", "HEAD") };
+  }
+
+  it("a push that exits 1 after the merge commit: the commits are those of origin/main, not the local commit", async () => {
+    let remote = "";
+    let local = "";
+    const { res, put, commits, onOrigin, head } = await failedRelease("fails", async ({ git, commit, checkout, other }) => {
+      remote = await commit(other, "b.txt", "from origin\n");
+      git(other, "push", "-q", "origin", "main");
+      local = await commit(checkout, "c.txt", "local\n");
+    });
+    expect(res.json).toMatchObject({ exitCode: 1, failedStep: PUSH_STEP, headMoved: true, localCommits: 1 });
+    expect(put).toMatchObject({ status: "failed", failedStep: PUSH_STEP, prsError: null });
+    expect(commits).toEqual([remote]);
+    for (const sha of commits) expect(onOrigin.has(sha)).toBe(true);
+    expect(commits).not.toContain(local);
+    // sha stays the sha of HEAD, the merge commit: the summary says that the checkout stays there (ADR 0023).
+    expect(put.sha).toBe(head);
+    expect(onOrigin.has(head)).toBe(false);
+  });
+
+  it("a merge with a conflict that the supervisor aborts: the commits are those of origin/main, not the local commit", async () => {
+    let remote = "";
+    let local = "";
+    const { res, put, commits, onOrigin, head } = await failedRelease("runs", async ({ git, commit, checkout, other }) => {
+      remote = await commit(other, "a.txt", "theirs\n");
+      git(other, "push", "-q", "origin", "main");
+      local = await commit(checkout, "a.txt", "ours\n");
+    });
+    expect(res.json).toMatchObject({ failedStep: MERGE_STEP, aborted: true, localCommits: 1 });
+    expect(head).toBe(local);
+    expect(put).toMatchObject({ status: "failed", sha: local, failedStep: MERGE_STEP, prsError: null });
+    expect(commits).toEqual([remote]);
+    for (const sha of commits) expect(onOrigin.has(sha)).toBe(true);
   });
 });
