@@ -116,8 +116,8 @@ describe("sync", () => {
   // team sends fetchStartedAt, also when the store has the issues of another team.
   it("sends the team to the cursor, the blockers and the time of the sync, and fetchStartedAt for a null cursor of the team", async () => {
     const { linear } = fakeLinearIssues([linearIssue({ key: "NS-1", team: "NS" })]);
-    const nsRow = { ...linearIssue({ key: "WT-1" }), syncedAt: "2026-10-20T00:00:00.000Z", blockers: [] };
-    const store = fakeStore([nsRow]);
+    const wtRow = { ...linearIssue({ key: "WT-1" }), syncedAt: "2026-10-20T00:00:00.000Z", blockers: [] };
+    const store = fakeStore([wtRow]);
     await createSync({ team: "NS", client: store.client, linear }).sync();
     expect(store.cursor).toHaveBeenCalledWith({ team: "NS" });
     expect(store.setBlockers).toHaveBeenCalledWith([], { team: "NS" });
@@ -573,6 +573,13 @@ describe("toIssue", () => {
     expect(toIssue({ ...node, parent: { identifier: "AB2-3" } }, ["WT"]).parent).toBe("AB2-3");
     expect(toIssue({ ...node, parent: { identifier: "OPS-9" } }, ["WT"]).parent).toBe("OPS-9");
     expect(toIssue({ ...node, parent: { identifier: "NS-1" } }, ["WT"]).parent).toBe("NS-1");
+  });
+
+  // The API rejects a chunk with a key that is not an IssueKey.
+  it("drops a previous key and a parent that are not an IssueKey", () => {
+    const issue = toIssue({ ...node, previousIdentifiers: ["wt-5", "WT-3"], parent: { identifier: "OPS" } }, ["WT"]);
+    expect(issue).toMatchObject({ previousKeys: ["WT-3"], parent: null });
+    expect(UpsertIssue.safeParse(issue).success).toBe(true);
   });
 
   it.each([
