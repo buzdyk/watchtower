@@ -71,6 +71,15 @@ const ENOSPC_LINE = `On ENOSPC ("no space left on device"), stop the step. Do no
 const OPEN_FINDING_LINE =
   "A finding of a grill or a review that you do not fix is an extraction: call record_extraction for it. Do not put it only in the PR body.";
 
+// Each skill, binding or script of the bundle that a prompt names. Each bundle of a team has them, also bundle light
+// (ADR 0034).
+export const PROMPT_BUNDLE_PATHS: readonly string[] = [
+  "docs/skills/handoff-pr/SKILL.md",
+  "docs/skills/answer-pr/SKILL.md",
+  "docs/agents/runner-tools.md",
+  "scripts/open-threads",
+];
+
 // The path of a file of the bundle: in the plugin directory of the turn, or relative to the checkout when the session
 // loads no bundle.
 function inBundle(bundle: string | null, path: string): string {
