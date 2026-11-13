@@ -246,7 +246,7 @@ export async function doneBlocker(store: Store, watch: Watch, skip?: string): Pr
 // Each chat-reply, answer or review-disputed wakeup with no ack gets an ack with delivered false, so the runner does
 // not resume a run of the done watch. An active run blocks Mark done, so no turn is in progress. After Resume, a
 // message waits again.
-async function closeWaits(store: Store, watchId: string) {
+export async function closeWaits(store: Store, watchId: string) {
   const ofWatch = store.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watchId));
   await store
     .update(wakeups)

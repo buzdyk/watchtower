@@ -107,7 +107,7 @@ async function drop(tx: Store, watchId: string, reason: DropReason | "no-pr"): P
 // The watch closed with no PR: no release can bring a PR, so each waiting check is dropped. A watch with a PR keeps
 // its waiting checks also when no merge is known: the merged-PR poll of the runner reads the PR of a done watch with
 // waiting checks. The release that brings the PR starts them.
-export async function dropChecks(tx: Store, watch: Watch): Promise<void> {
+export async function dropChecks(tx: Store, watch: Pick<Watch, "id" | "prUrl">): Promise<void> {
   if (watch.prUrl) return;
   await drop(tx, watch.id, "no-pr");
 }

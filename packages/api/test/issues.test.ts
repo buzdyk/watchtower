@@ -210,6 +210,33 @@ describe("issues", () => {
     );
   });
 
+  it("drops the waiting checks of the ended watch of a removed key when the watch has no PR, as Mark done does", async () => {
+    const { client } = await setup();
+    const run = await startRun(client, "WT-4");
+    await client.runs.update(run.id, { status: "running" });
+    const recorded = await client.checks.record({ runId: run.id, title: "The Asks page lists the asks", body: "GET /asks gives 200." });
+    await client.issues.remove(["WT-4"]);
+    expect(await client.watches.checks(run.watchId)).toEqual([
+      expect.objectContaining({
+        id: recorded.id,
+        status: "dropped",
+        resultBody: "The watch closed with no PR, so no release brings it.",
+        doneAt: expect.any(String),
+      }),
+    ]);
+  });
+
+  it("closes the waits of the ended watch of a removed key, so the runner resumes no run of the done watch", async () => {
+    const { client } = await setup();
+    const run = await startRun(client, "WT-4");
+    await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1" });
+    await client.watches.addMessage(run.watchId, { text: "One more thing." });
+    expect((await client.wakeups.pending()).map((w) => [w.reason, w.runId])).toEqual([["chat-reply", run.id]]);
+    await client.issues.remove(["WT-4"]);
+    expect(await client.watches.get(run.watchId)).toMatchObject({ doneAt: expect.any(String) });
+    expect(await client.wakeups.pending()).toEqual([]);
+  });
+
   it("keeps the row of an issue that moved back to its team when it did not change", async () => {
     const { client } = await setup();
     const [first] = await client.issues.upsert([issueInput({ key: "WT-5" })]);

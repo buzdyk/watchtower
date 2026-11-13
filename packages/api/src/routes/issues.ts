@@ -19,8 +19,10 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issueBlockers, issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
 import { notFound, now, readBody, teamOf, teamOfKey, teamOrAll, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
+import { dropChecks } from "./checks.ts";
 import { active, stopRun } from "./runs.ts";
 import { sight } from "./sightings.ts";
+import { closeWaits } from "./watches.ts";
 
 // The millisecond precision of toISOString(), so a time that a route reads back is equal to the stored time.
 const iso = (at: string) => new Date(at).toISOString();
@@ -63,13 +65,22 @@ async function firstSync(store: Store, team: Team, at: string, fetchStartedAt: s
 // The issue of each key left its team (ADR 0033): the runner of the team cannot read or write it in Linear. The open
 // watch of the key ends: it gets doneAt, and its active run stops with ISSUE_LEFT_TEAM, as in a stop of the user
 // (stopRun). The watch, its runs and its questions keep the key. A later move back to the team does not open the
-// watch again: the user starts a new watch.
+// watch again: the user starts a new watch. As in Mark done (markDone), the waits of the watch close (closeWaits), so
+// the runner resumes no run of the done watch, and a watch with no PR drops its waiting checks (dropChecks). Mark
+// done closes the waits only of a chat, because its doneBlocker refuses a watch with a wait. Here no check refuses
+// the end, so the waits of each watch close. The stop of the active run also ends a run that waits for the publish
+// of its draft, so the draftWaitRun step of Mark done has no work here.
 async function endWatchesOf(tx: Store, keys: string[]) {
   if (!keys.length) return;
-  const open = await tx.select({ id: watches.id }).from(watches).where(and(inArray(watches.issue, keys), isNull(watches.doneAt)));
+  const open = await tx
+    .select({ id: watches.id, prUrl: watches.prUrl })
+    .from(watches)
+    .where(and(inArray(watches.issue, keys), isNull(watches.doneAt)));
   for (const watch of open) {
     const busy = await tx.select(fields(runs)).from(runs).where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)));
     for (const run of busy) await stopRun(tx, run, ISSUE_LEFT_TEAM);
+    await closeWaits(tx, watch.id);
+    await dropChecks(tx, watch);
     await tx.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id));
   }
 }
