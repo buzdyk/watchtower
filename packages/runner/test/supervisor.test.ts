@@ -275,6 +275,7 @@ describe("the supervisor", () => {
       expect(s.fake.releases.finish.mock.calls).toEqual([
         ["ops1", { status: "done", sha: HEAD, failedStep: null, prs: [{ number: 281, title: "Runner: send the replies", url: "https://github.com/buzdyk/watchtower/pull/281" }], commits: [{ sha: C2, subject: "docs: a typo", url: `https://github.com/buzdyk/watchtower/commit/${C2}` }], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }],
       ]);
+      expect(s.log).toHaveBeenCalledWith(`ops run ops1: release done at ${HEAD}, 1 PR, 1 commit with no PR`);
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", opsFollowUp: null, error: null }));
       const { report, end } = ends(s);
       expect(report[0]!).toBeLessThan(end);
