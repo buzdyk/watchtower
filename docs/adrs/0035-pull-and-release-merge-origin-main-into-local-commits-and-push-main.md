@@ -63,3 +63,4 @@ Rejected:
 - [ADR 0017](0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)
 - [ADR 0023](0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md)
 - [ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md)
+- [ADR 0007](0007-runner-implementation-runs-commit-and-push.md)
