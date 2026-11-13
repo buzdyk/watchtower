@@ -337,6 +337,14 @@ describe("the team of the Ops page", () => {
     expect(client.ops.start).not.toHaveBeenCalled();
   });
 
+  it("opens WT for an empty team in the URL when the runners do not load", async () => {
+    const client = fakeClient(twoTeams({ runners: down, ops: async () => ops }));
+    const v = view(client, "/ops?team=");
+    expect(await v.findByRole("tab", { name: "Releases" })).toBeInTheDocument();
+    await waitFor(() => expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" }));
+    expect(v.queryByText(/^Could not load the teams/)).toBeNull();
+  });
+
   it("opens WT when the URL has NS and the list loaded with no NS", async () => {
     const client = fakeClient(twoTeams({ runners: async () => [runner("AB"), runner("WT")], ops: async () => ops }));
     const v = view(client, "/ops?team=NS");
