@@ -82,7 +82,7 @@ The directories are in the bundle root: `<tmpdir>/watchtower-bundles/<hash of th
 
 When the runner cannot read or write the bundle, the agent does not start. The run fails with the error, and a turn that keeps the run waiting leaves it waiting. A handoff run or an answer run also fails when the version does not have a skill of the run. The runner does not use the files of the checkout instead.
 
-The session lists only `wt:` skills. A handoff run lists the skills of its shape, an answer run `answer-pr` and `grill-pr`, and each other run each skill of the version. The skill gate denies each other Skill call, also a skill of the target repo with the same name, in the main agent and in each subagent.
+The session lists only `wt:` skills. A handoff run lists the skills of its shape, a handoff run with no shape the skills of `/wt:handoff-pr`, an answer run `answer-pr` and `grill-pr`, and each other run each skill of the version. The skill gate denies each other Skill call, also a skill of the target repo with the same name, in the main agent and in each subagent.
 
 ## The update of the primary checkout
 
