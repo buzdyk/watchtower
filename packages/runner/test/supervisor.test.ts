@@ -1844,6 +1844,15 @@ describe("the supervisor of a team", () => {
     expect(s.fake.runs.interrupt.mock.calls).toEqual([["ops-ns", SUPERVISOR_NO_HEARTBEAT]]);
   });
 
+  it("sends its team in the query of the stale check", async () => {
+    const at = Date.parse("2026-10-28T10:00:00.000Z");
+    const s = await setup([], { now: () => at, team: "NS" });
+    const { lists } = serveRuns(s.fake, [opsRun({ id: "ops-ns", lastHeartbeatAt: new Date(at - 91_000).toISOString() })]);
+    await s.supervisor.tick();
+    expect(s.fake.runs.interrupt.mock.calls).toEqual([["ops-ns", SUPERVISOR_NO_HEARTBEAT]]);
+    expect(lists.map((q) => q.toString())).toEqual(["status=running&team=NS"]);
+  });
+
   it("resumes an ops run from a wakeup of its team, and reads the answers of its team", async () => {
     const s = await setup(
       [
@@ -1871,6 +1880,24 @@ describe("the supervisor of a team", () => {
         ["ops1", { status: "failed", error: NOT_WT_ACTION, summary: NOT_WT_ACTION, runner: SUPERVISOR_ID }],
       ]);
       expect(s.fake.runs.heartbeat).not.toHaveBeenCalled();
+      expect(s.log).toHaveBeenCalledWith(`ops run ops1: ${action} failed: ${NOT_WT_ACTION}`);
+      expect(s.exec.lines()).toEqual([]);
+    });
+  }
+
+  for (const action of ["pull", "up", "release"] as const) {
+    it(`fails a resumed ${action} run with NOT_WT_ACTION, and starts no turn`, async () => {
+      const s = await setup([], { team: "NS" });
+      s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wr", runId: "ops1", reason: "runner-restarted", refId: "ops1" })]);
+      s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: action, status: "interrupted", sdkSessionId: "sdk-ops" }));
+      await tickAndWait(s.supervisor);
+      expect(s.calls).toHaveLength(0);
+      expect(s.fake.runs.update.mock.calls).toEqual([
+        ["ops1", { status: "running", error: null, wakeupId: "wr", runner: SUPERVISOR_ID }],
+        ["ops1", { status: "failed", error: NOT_WT_ACTION, summary: NOT_WT_ACTION, runner: SUPERVISOR_ID }],
+      ]);
+      expect(s.fake.wakeups.ack).toHaveBeenCalledWith("wr");
+      expect(s.log).toHaveBeenCalledWith(`ops run ops1: ${action} failed: ${NOT_WT_ACTION}`);
       expect(s.exec.lines()).toEqual([]);
     });
   }

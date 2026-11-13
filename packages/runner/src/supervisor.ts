@@ -36,8 +36,8 @@ const TOOL_TIMEOUT_MS = 60 * 60_000;
 export const SUPERVISOR_STOPPED = "The supervisor stopped before the turn ended.";
 export const SUPERVISOR_NO_HEARTBEAT = "No heartbeat. The supervisor stopped without a clean shutdown.";
 export const NO_FINISH = "The agent ended the turn without op_finish.";
-// The error of a pull, up or release run that a supervisor of a team other than WT claims (ADR 0033, Ops). The
-// api gives such a run only to WT, so this is the second wall.
+// The error of a pull, up or release run that a supervisor of a team other than WT claims or resumes (ADR 0033,
+// Ops). POST /ops makes such a run only for WT, so this is the second wall.
 export const NOT_WT_ACTION = "Only the supervisor of WT runs pull, up and release.";
 // The ops actions that only the supervisor of WT runs.
 const WT_ACTIONS: readonly OpsAction[] = ["pull", "up", "release"];
@@ -258,16 +258,22 @@ export function createSupervisor({
     return null;
   }
 
+  // True when the action is of WT only and this supervisor is of another team: the run fails and no turn starts.
+  const notOfTeam = (action: OpsAction) => team !== "WT" && WT_ACTIONS.includes(action);
+
+  async function failNotOfTeam(runId: string, action: OpsAction): Promise<void> {
+    await client.runs.update(runId, { status: "failed", error: NOT_WT_ACTION, summary: NOT_WT_ACTION, runner: id });
+    log(`ops run ${runId}: ${action} failed: ${NOT_WT_ACTION}`);
+  }
+
   async function start(claimed: Run): Promise<void> {
     const action = OpsAction.safeParse(claimed.opsAction);
     if (claimed.kind !== "ops" || !action.success) {
       await client.runs.update(claimed.id, { status: "failed", error: "The supervisor runs only ops runs with an action.", runner: id });
       return;
     }
-    // No turn: the run fails before the agent can run a command of WT.
-    if (team !== "WT" && WT_ACTIONS.includes(action.data)) {
-      await client.runs.update(claimed.id, { status: "failed", error: NOT_WT_ACTION, summary: NOT_WT_ACTION, runner: id });
-      log(`ops run ${claimed.id}: ${action.data} failed: ${NOT_WT_ACTION}`);
+    if (notOfTeam(action.data)) {
+      await failNotOfTeam(claimed.id, action.data);
       return;
     }
     const r: OpsRun = { ...claimed, opsAction: action.data };
@@ -331,7 +337,14 @@ export function createSupervisor({
       }
       throw err;
     }
-    // Only a running run can wait, so the change to running comes first: it is also the lock of the run.
+    // The change to running comes first: it is the lock of the run, and the api refuses a change with a runner of an
+    // interrupted run. The run fails, so each answer of the run is acked: no later turn reads it.
+    if (notOfTeam(action.data)) {
+      await failNotOfTeam(found.id, action.data);
+      for (const x of new Set([...wakeups, ...others])) await client.wakeups.ack(x.id);
+      return;
+    }
+    // Only a running run can wait.
     if (asked) {
       await client.runs.update(found.id, { status: "waiting", runner: id }).catch((err) => log(`wait run ${found.id}: ${err}`));
       for (const x of wakeups) await client.wakeups.ack(x.id);

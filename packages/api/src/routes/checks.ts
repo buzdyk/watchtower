@@ -4,10 +4,10 @@ import { Hono } from "hono";
 import {
   type Check,
   type DropReason,
+  ExtractionTeam,
   RecordCheck,
   RecordCheckResult,
   type Release,
-  Team,
   type WaitingChecks,
   type Watch,
 } from "@watchtower/contract";
@@ -151,10 +151,10 @@ async function facts(tx: Reader, check: CheckRow): Promise<string> {
   ].join("\n");
 }
 
-// The team of the issue of the watch of the check, else WT.
-async function teamOf(tx: Reader, check: CheckRow): Promise<Team> {
+// The team of the issue of the watch of the check when an extraction takes it (ExtractionTeam), else WT.
+async function teamOf(tx: Reader, check: CheckRow): Promise<ExtractionTeam> {
   const { issue } = await requireWatch(tx, check.watchId);
-  const parsed = Team.safeParse(issue?.split("-")[0]);
+  const parsed = ExtractionTeam.safeParse(issue?.split("-")[0]);
   return parsed.success ? parsed.data : "WT";
 }
 

@@ -59,7 +59,7 @@ describe("checkout", () => {
 
   it("answers 400 for a team that is not a team key", async () => {
     const { call } = await setup();
-    for (const team of ["wt", "W1", ""]) {
+    for (const team of ["wt", "1W", ""]) {
       expect((await call("GET", `/checkout?team=${team}`)).status).toBe(400);
       expect((await call("PUT", `/checkout?team=${team}`, skipped)).status).toBe(400);
     }

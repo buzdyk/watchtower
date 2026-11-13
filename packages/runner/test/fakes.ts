@@ -182,6 +182,7 @@ export function run(over: Partial<Run> = {}): Run {
     waitsForCheck: null,
     fromSighting: false,
     stoppedAt: null,
+    handoffShape: null,
     ...over,
   };
 }
@@ -199,6 +200,7 @@ export function watchWithRuns(over: Partial<WatchWithRuns> = {}): WatchWithRuns 
     mergeDoneAt: null,
     mergeVerdict: null,
     startedBy: null,
+    fullHandoff: false,
     runs: [],
     suggestions: [],
     searches: [],
@@ -629,7 +631,7 @@ export function fakeClient() {
       list: vi.fn(async (_params?: { issue?: string; issues?: string[] }): Promise<Watch[]> => []),
       // A new watch on the issue, with its first run queued.
       create: vi.fn(async (input: { issue?: string | null; kind?: string; startedBy?: string }) => ({
-        watch: { id: `w-${input.issue}`, issue: input.issue ?? null, createdAt: now, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null },
+        watch: { id: `w-${input.issue}`, issue: input.issue ?? null, createdAt: now, doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false },
         run: run({ id: `run-${input.issue}`, watchId: `w-${input.issue}`, issue: input.issue ?? null, kind: "implementation", status: "queued" }),
       })),
       // The rule of the API: a URL that is not a GitHub pull request URL fails, as the 400 of the route does.
@@ -646,6 +648,7 @@ export function fakeClient() {
         mergeDoneAt: null,
         mergeVerdict: null,
         startedBy: null,
+        fullHandoff: false,
       })),
       // A merge that passes the checks of Mark done.
       merged: vi.fn(
@@ -662,6 +665,7 @@ export function fakeClient() {
             mergeDoneAt: now,
             mergeVerdict: null,
             startedBy: null,
+            fullHandoff: false,
           },
           blocked: null,
         }),
@@ -679,9 +683,10 @@ export function fakeClient() {
         mergeDoneAt: null,
         mergeVerdict: { ...verdict, at: now },
         startedBy: null,
+        fullHandoff: false,
       })),
       // The user ends the watch.
-      done: vi.fn(async (id: string) => ({ id, issue: "WT-12", createdAt: now, doneAt: now, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null })),
+      done: vi.fn(async (id: string) => ({ id, issue: "WT-12", createdAt: now, doneAt: now, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false })),
       messages: vi.fn(async (_watchId: string): Promise<Message[]> => []),
       extractions: vi.fn(async (_watchId: string): Promise<Extraction[]> => []),
       // Oldest first.
@@ -913,14 +918,18 @@ export function fakeClient() {
 
 // The runs of a fake api as raw JSON, read by the real client: list parses the whole list strictly, and
 // listReadable and get parse each row, as the contract does. Thus a row with an unknown kind is unreadable, and
-// list throws on it. The list filters by issue and by status. get answers 404 for a run that is not in rows.
-export function serveRuns(fake: ReturnType<typeof fakeClient>["fake"], rows: unknown[]): void {
+// list throws on it. The list filters by issue and by status. A row has no team: the api reads the team from the
+// watch. So the list does not filter by team, and lists gets the query of each list, for a check of its team.
+// get answers 404 for a run that is not in rows.
+export function serveRuns(fake: ReturnType<typeof fakeClient>["fake"], rows: unknown[]): { lists: URLSearchParams[] } {
+  const lists: URLSearchParams[] = [];
   const field = (x: unknown, key: string) => (x !== null && typeof x === "object" ? (x as Record<string, unknown>)[key] : undefined);
   const api = createClient({
     baseUrl: "http://api",
     fetch: (async (url: string) => {
       const { pathname: path, searchParams } = new URL(url);
       if (path === "/runs") {
+        lists.push(searchParams);
         const match = (key: string) => (x: unknown) => searchParams.get(key) === null || field(x, key) === searchParams.get(key);
         return Response.json(rows.filter(match("issue")).filter(match("status")));
       }
@@ -929,9 +938,10 @@ export function serveRuns(fake: ReturnType<typeof fakeClient>["fake"], rows: unk
       return found === undefined ? Response.json({ error: "run not found" }, { status: 404 }) : Response.json(found);
     }) as unknown as typeof fetch,
   });
-  fake.runs.list.mockImplementation((params) => api.runs.list(params as { issue?: string; status?: RunStatus }));
+  fake.runs.list.mockImplementation((params) => api.runs.list(params as { issue?: string; status?: RunStatus; team?: string }));
   fake.runs.listReadable.mockImplementation((params) => api.runs.listReadable(params));
   fake.runs.get.mockImplementation((id) => api.runs.get(id));
+  return { lists };
 }
 
 export type Script = (ctx: {

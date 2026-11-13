@@ -142,7 +142,7 @@ async function supervise(): Promise<void> {
   if (process.env.WATCHTOWER_RUN) fail("supervise: WATCHTOWER_RUN is set: a run of the runner never starts a supervisor.");
   // The team of the supervisor (ADR 0033): WT when it is not set.
   const team = process.env.WATCHTOWER_TEAM ?? "WT";
-  if (!Team.safeParse(team).success) fail(`supervise: WATCHTOWER_TEAM is ${JSON.stringify(team)}, not the key of a Linear team (^[A-Z]+$).`);
+  if (!Team.safeParse(team).success) fail(`supervise: WATCHTOWER_TEAM is ${JSON.stringify(team)}, not the key of a Linear team (^[A-Z][A-Z0-9]*$).`);
   const checkout = cliCheckout();
   const shutdown = new AbortController();
   const supervisor = createSupervisor({

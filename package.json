@@ -5,7 +5,7 @@
   "scripts": {
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test && WATCHTOWER_RUN=1 bash test/make.sh && bash test/worktree.sh && bash test/post-start.sh && bash test/devcontainer.sh && bash test/mode-repro.sh && bash test/ci.sh && bash test/ci-runner.sh && bash test/prose-lint.sh",
+    "test": "pnpm -r test && WATCHTOWER_RUN=1 bash test/make.sh && bash test/worktree.sh && bash test/post-start.sh && bash test/devcontainer.sh && bash test/mode-repro.sh && bash test/handoff-stats.sh && bash test/ci.sh && bash test/ci-runner.sh && bash test/prose-lint.sh",
     "dev:api": "pnpm --filter @watchtower/api dev",
     "dev:web": "pnpm --filter @watchtower/web dev",
     "dev:runner": "pnpm --filter @watchtower/runner dev"

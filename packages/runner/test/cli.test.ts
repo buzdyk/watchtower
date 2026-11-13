@@ -24,7 +24,7 @@ async function cli(args: string[]): Promise<unknown[]> {
     req.on("data", (chunk) => (data += chunk));
     req.on("end", () => {
       bodies.push(JSON.parse(data || "null"));
-      const watch = { id: "w1", issue: "WT-1", createdAt: "2026-01-01T00:00:00.000Z", doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null };
+      const watch = { id: "w1", issue: "WT-1", createdAt: "2026-01-01T00:00:00.000Z", doneAt: null, prUrl: null, prOpenedAt: null, prMergedAt: null, mergeDoneAt: null, mergeVerdict: null, startedBy: null, fullHandoff: false };
       res.writeHead(201, { "content-type": "application/json" });
       res.end(JSON.stringify({ watch, run: run({ watchId: "w1", issue: "WT-1", kind: "scoping", status: "queued" }) }));
     });
@@ -311,10 +311,10 @@ describe("cli supervise", () => {
   }, 60_000);
 
   it("exits 1 with the reason for a WATCHTOWER_TEAM that is not the key of a team", async () => {
-    for (const team of ["ns", "N1", ""]) {
+    for (const team of ["ns", "1N", "N-1", ""]) {
       expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: team })).toEqual({
         code: 1,
-        stderr: `supervise: WATCHTOWER_TEAM is ${JSON.stringify(team)}, not the key of a Linear team (^[A-Z]+$).\n`,
+        stderr: `supervise: WATCHTOWER_TEAM is ${JSON.stringify(team)}, not the key of a Linear team (^[A-Z][A-Z0-9]*$).\n`,
       });
     }
   }, 120_000);
