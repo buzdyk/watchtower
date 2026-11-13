@@ -4,7 +4,7 @@ The runner works in a target repo: `WATCHTOWER_REPO` ([ADR 0033](adrs/0033-each-
 
 ## How the runner reads the targets
 
-The runner reads the targets as explicit rules in `Makefile` at the root of `WATCHTOWER_REPO`: a line that matches `^<target>\s*:`. An assignment (`up := 1`, `up ::= 1`, `up :::= 1`), a `.PHONY` line and an indented line are not rules. A double-colon rule (`up::`) is a rule. A target-specific variable (`down: FLAGS := -v`) and a line in a `define` block are not rules. The runner reads the Makefile before each `make worktree`, before each pass of the sweep and of the stack report, and once at its start for the log (`packages/runner/src/makefile.ts`).
+The runner reads the targets as explicit rules in `Makefile` at the root of `WATCHTOWER_REPO`: a line that matches `^<target>\s*:`. An assignment (`up := 1`, `up ::= 1`, `up :::= 1`), a `.PHONY` line and an indented line are not rules. A double-colon rule (`up::`) is a rule. A target-specific variable (`down: FLAGS := -v`) and a line in a `define` block are not rules. A `define` or an `endef` line that starts with a tab is a line of a recipe, as in GNU make: it does not start or end a block. The runner joins a line that ends with a backslash and the next line before it reads the rules, as make does. The runner reads the Makefile before each `make worktree`, before each pass of the sweep and of the stack report, and once at its start for the log (`packages/runner/src/makefile.ts`).
 
 The runner does not read these targets:
 
@@ -24,6 +24,8 @@ make worktree   required. cwd: the main checkout. Env in: NAME, BRANCH, BASE, WO
                 stdout: the last WORKTREE=<absolute path> line names the worktree. With no such line, the runner uses .worktrees/$NAME.
                 stderr: WARN: lines are logged, and the run starts.
                 Non-zero exit: the run fails with stderr. A stack repo writes COMPOSE_PROJECT_NAME, one for each worktree, to the .env of the worktree.
+                Time limit: 10 min (WORKTREE_TIMEOUT_MS). Then the runner kills make and its child processes, the run fails with
+                an error that names the limit, and the next make worktree in the queue starts.
 make up         optional, with down. The agent of a run runs it in a worktree, with WATCHTOWER_RUN=1 in its env.
 make down       optional, with up. The sweep runs it in a worktree with WATCHTOWER_RUN=1, no COMPOSE_FILE and no COMPOSE_PROJECT_NAME, for at most 2 min. It stops only the stack.
 make install    optional. The agent runs it when the deps of a worktree are missing.
@@ -31,7 +33,9 @@ make install    optional. The agent runs it when the deps of a worktree are miss
 
 The prompt of a dev run names `make install` only when the repo has the `install` target.
 
-`make worktree` and `make down` get the env of the runner, with its tokens, for example `GH_TOKEN` and `LINEAR_TOKEN`. The agent of a run does not get these tokens. Exceptions: a handoff run and an answer run get `GH_TOKEN` ([ADR 0012](adrs/0012-handoff-runs-and-chats-get-the-github-token.md)), and a chat gets `LINEAR_TOKEN` (`SESSION_SECRETS` in `packages/runner/src/run-env.ts`).
+`make worktree` and `make down` get the env of the runner without its tokens: no `GH_TOKEN`, `GITHUB_TOKEN`, `LINEAR_TOKEN`, `WATCHTOWER_TOKEN` and `JEV_API_TOKEN` (`SECRETS` in `packages/runner/src/run-env.ts`). Neither target needs a token. The runner fetches origin before each `make worktree`, so `make worktree` gets `WORKTREE_SKIP_FETCH=1` and does not fetch, also when the fetch of the runner failed. The other commands of the sweep (`docker compose`, `git` and `rm`) get no token either. The runner masks each token in the output of these commands that it logs or puts in the error of a run: a `WARN:` line, the error of a failed `make worktree`, and the end of the output of a failed `make down`. A token in the `.env` of a worktree with the same value as a token of the runner is masked too.
+
+The agent of a run does not get the tokens of the runner. Exceptions: a handoff run and an answer run get `GH_TOKEN` ([ADR 0012](adrs/0012-handoff-runs-and-chats-get-the-github-token.md)), and a chat gets `LINEAR_TOKEN` (`SESSION_SECRETS` in `packages/runner/src/run-env.ts`).
 
 ## The modes
 
