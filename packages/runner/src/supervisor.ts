@@ -70,6 +70,9 @@ export type SupervisorDeps = {
   log?: (line: string) => void;
   // For the tests: the ops tools of each turn.
   opsTools?: typeof createOpsTools;
+  // True when scripts/supervisor-loop runs this supervisor (SUPERVISOR_LOOP=1). Only then does the supervisor stop
+  // after a run that changed it: out of the loop, nothing starts it again.
+  inLoop?: boolean;
 };
 
 type OpsRun = Run & { opsAction: OpsAction };
@@ -90,6 +93,7 @@ export function createSupervisor({
   now = Date.now,
   log = console.error,
   opsTools = createOpsTools,
+  inLoop = false,
 }: SupervisorDeps) {
   // The work on the one ops run of this process: a start or a resume.
   let busy: Promise<void> | null = null;
@@ -120,9 +124,14 @@ export function createSupervisor({
   );
   // True after a read of another contract version, until a read of the same version. The line logs once.
   let otherContract = false;
-  // The IDs of the runs whose op_execute in this process changed the code that the supervisor loads. A run that waits
-  // for an answer keeps its ID here, and the later turn that ends the run gets supervisorChanged.
+  // The IDs of the runs whose op_execute in this process changed the code that the supervisor loads, with a make
+  // install that succeeded. A run that waits for an answer keeps its ID here, and the later turn that ends the run
+  // gets supervisorChanged.
   const changedSupervisor = new Set<string>();
+  // True after an op_execute that changed the code that the supervisor loads, and whose make install did not succeed.
+  // The supervisor keeps its old code: a new start on the old dependencies can fail. The next pull or release whose
+  // make install succeeds then gives installed, also when it changes no file.
+  let restartPending = false;
   // True after the end of a run that changed the supervisor: the supervisor claims no other run, serve returns, and
   // the cli exits with SUPERVISOR_RESTART_EXIT.
   let restart = false;
@@ -336,7 +345,17 @@ export function createSupervisor({
   async function turn(r: OpsRun, prompt: string, resumeId: string | null, onStart?: () => Promise<void>): Promise<void> {
     const abortController = new AbortController();
     const beats = beat(r.id, abortController.signal);
-    const tools: OpsToolset = opsTools({ client, probe, run: r, ops, mask, log, supervisorChanged: changedSupervisor.has(r.id) });
+    const tools: OpsToolset = opsTools({
+      client,
+      probe,
+      run: r,
+      ops,
+      mask,
+      log,
+      supervisorChanged: changedSupervisor.has(r.id),
+      restartPending,
+      inLoop,
+    });
     controllers.set(abortController, tools);
     // A stop can come after the stop checks of tick and before the turn is in controllers. The turn then runs no
     // query, and its run is interrupted.
@@ -417,7 +436,13 @@ export function createSupervisor({
     const flushWait = new AbortController();
     await Promise.race([activity.flush(), sleep(ACTIVITY_FLUSH_MS, flushWait.signal)]);
     flushWait.abort();
-    if (tools.restartsSupervisor()) changedSupervisor.add(r.id);
+    // A query that throws or an op_finish can leave op_execute running, and its steps can still change the supervisor.
+    await tools.executing();
+    const change = tools.supervisorChange();
+    if (change === "installed") {
+      changedSupervisor.add(r.id);
+      restartPending = false;
+    } else if (change === "not-installed") restartPending = true;
     const finished = tools.finished();
     if (finished) {
       // The report of the release goes out once, at the end of the turn of op_finish, and before the end of the
@@ -450,11 +475,10 @@ export function createSupervisor({
     }
     const lines = [mask(error ? `${error.replace(/\.+$/, "")}. ${NO_FINISH}` : NO_FINISH)];
     // A release that ends with no op_finish ends failed, so its report goes out now, once, before the end of the run.
-    // A query that throws can leave op_execute running: the report waits for the result of the steps, as stop() does.
+    // The turn waited for the op_execute in progress above, so the report has the result of the steps, as stop() does.
     // An error here does not hold the end of the run: the summary has it, and the run ends failed.
     if (r.opsAction === "release") {
       try {
-        await tools.executing();
         const end = await tools.failedRelease();
         lines.push(...end.lines);
         // The run ends failed here, so notDone changes nothing: only the line counts.
@@ -465,15 +489,17 @@ export function createSupervisor({
         lines.push(notRecorded(err));
       }
     }
+    lines.push(...tools.supervisorLines().map(mask));
     const reason = lines.join("\n\n");
     await client.runs.update(r.id, { status: "failed", error: reason, summary: reason, runner: id });
     restartAfter(r.id);
   }
 
-  // After the end of a run that changed the code that the supervisor loads: the supervisor claims no other run, and
-  // serve stops as stop() does and returns. A run that waits for an answer does not end, so it does not get here.
+  // After the end of a run that changed the code that the supervisor loads, with a make install that succeeded: the
+  // supervisor in the loop claims no other run, and serve stops as stop() does and returns. A run that waits for an
+  // answer does not end, so it does not get here. Out of the loop, the supervisor goes on with its old code.
   function restartAfter(runId: string): void {
-    if (!changedSupervisor.delete(runId) || stopped) return;
+    if (!changedSupervisor.delete(runId) || stopped || !inLoop) return;
     log(`ops run ${runId}: the run changed the supervisor. The supervisor stops and starts again on the new code.`);
     stopped = true;
     restart = true;
@@ -576,8 +602,7 @@ export const WAIT_OPS_IDLE_MS = 5_000;
 
 // Resolves when no ops run is running: a run of kind ops, or a run that the contract cannot read with the raw kind
 // ops. It reads GET /runs?status=running each pollMs. An api that does not answer, or that answers with an error,
-// gets a new read after pollMs. No time limit. The handover of the Makefile waits with it for the end of the ops run
-// of the old supervisor.
+// gets a new read after pollMs. No time limit.
 export async function waitOpsIdle({
   client,
   pollMs = WAIT_OPS_IDLE_MS,

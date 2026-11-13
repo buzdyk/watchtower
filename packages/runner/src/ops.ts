@@ -316,12 +316,16 @@ export function pullFollowUp(files: string[]): OpsFollowUp | null {
   return null;
 }
 
-// The supervisor loads the code of the runner package, the contract and their dependencies at its start. A change to
-// them takes effect after a new start of the supervisor: after a run that changes them, the supervisor exits with
-// SUPERVISOR_RESTART_EXIT, and the loop of the Makefile starts it again.
+// The supervisor loads the code of the runner package, the contract and their dependencies at its start, and tsx reads
+// the tsconfig.json of the runner package. A change to them takes effect after a new start of the supervisor: after a
+// run that changes them and whose make install succeeds, the supervisor in the loop exits with SUPERVISOR_RESTART_EXIT,
+// and the loop starts it again.
 export function changesSupervisor(files: string[]): boolean {
   return files.some(
-    (f) => f.startsWith("packages/runner/src/") || f.startsWith("packages/contract/") || f === "packages/runner/package.json" || f === "pnpm-lock.yaml",
+    (f) =>
+      f.startsWith("packages/runner/src/") ||
+      f.startsWith("packages/contract/") ||
+      ["packages/runner/package.json", "packages/runner/tsconfig.json", "pnpm-lock.yaml"].includes(f),
   );
 }
 

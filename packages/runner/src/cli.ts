@@ -161,6 +161,8 @@ async function supervise(): Promise<void> {
     query,
     ops: createOps({ exec: spawnExec, cwd: checkout }),
     cwd: checkout,
+    // scripts/supervisor-loop sets it. Out of the loop, no exit with SUPERVISOR_RESTART_EXIT: nothing starts it again.
+    inLoop: process.env.SUPERVISOR_LOOP === "1",
   });
   stopOnSignals(process, () => void supervisor.stop().then(() => shutdown.abort()));
   console.error(`supervisor: pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
