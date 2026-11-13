@@ -50,9 +50,10 @@ export const opsCommandText = (action: OpsAction, team: Team = "WT") =>
 // of the agent can start with the same words.
 export const executeNote = (action: OpsAction, team: Team = "WT") => `The supervisor runs \`${opsCommandText(action, team)}\`.`;
 
-// The line of the summary of each runner run in a project: the supervisor exits after the run, and the start
-// script of the runner package starts it again (ADR 0033, Runner package). PROJECT_RESTART_LINE is for a run whose
-// watchtower install exited 0 in this process, PROJECT_RESTART_SAME_LINE for each other run.
+// The line of the summary of each runner run in a project that ends with no stop of the user: the supervisor exits
+// after the run, and the start script of the runner package starts it again (ADR 0033, Runner package).
+// PROJECT_RESTART_LINE is for a run whose watchtower install exited 0 in this process, PROJECT_RESTART_SAME_LINE
+// for each other run.
 export const PROJECT_RESTART_LINE = "The supervisor now stops, and the start script of the runner package starts it again on the new package.";
 export const PROJECT_RESTART_SAME_LINE = "The supervisor now stops, and the start script of the runner package starts it again.";
 export const projectRestartLine = (installed: boolean) => (installed ? PROJECT_RESTART_LINE : PROJECT_RESTART_SAME_LINE);
@@ -442,7 +443,6 @@ export function createOpsTools({
       const end = status === "done" && release?.put === null ? "failed" : status;
       const lines = [summary, ...facts(end, followUp), ...(release !== undefined ? releaseFacts(release) : [])];
       if (end !== status) lines.push(NO_SHA_FAILED);
-      if (projectRunner) lines.push(projectRestartLine(installed()));
       finished = { status: end, summary: mask(lines.join("\n\n")), followUp, ...(release !== undefined ? { release: release.put } : {}) };
       return ok({ status: end, followUp, result: "The run ends now." });
     },

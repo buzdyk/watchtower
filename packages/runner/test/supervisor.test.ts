@@ -2286,6 +2286,10 @@ describe("the runner action of a project", () => {
     await serving;
     expect(exit.mock.calls).toEqual([[0]]);
     expect(statusUpdates(s).at(-1)).toEqual(["ops1", expect.objectContaining({ status: "failed" })]);
+    // The summary has no restart line: the supervisor does not restart.
+    const summary = (statusUpdates(s).at(-1)![1] as { summary: string }).summary;
+    expect(summary).not.toContain(PROJECT_RESTART_LINE);
+    expect(summary).not.toContain(PROJECT_RESTART_SAME_LINE);
     expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
     expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS_SAME);
   });

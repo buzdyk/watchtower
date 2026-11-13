@@ -467,6 +467,12 @@ export function createSupervisor({
     const flushWait = new AbortController();
     await Promise.race([activity.flush(), sleep(ACTIVITY_FLUSH_MS, flushWait.signal)]);
     flushWait.abort();
+    // The restart line of a runner run of a project. turn() restarts the supervisor only when no stop came, so the
+    // line goes in only when no stop came. A stop after this check still wins: the summary then has the line, and
+    // the supervisor exits 0. When the change of the status fails after the message, turn() does not restart, and
+    // the run stays running: a later tick interrupts it with no heartbeat, and the turn of its resume ends it and
+    // restarts the supervisor.
+    const restartLine = () => (isProject(team) && r.opsAction === "runner" && !stopped ? projectRestartLine(tools.installed()) : null);
     const finished = tools.finished();
     if (finished) {
       // The report of the release goes out once, at the end of the turn of op_finish, and before the end of the
@@ -474,7 +480,7 @@ export function createSupervisor({
       // does not record the done release, the run ends failed.
       const report = finished.release ? await reportRelease(r.id, finished.release) : null;
       const status = finished.status === "done" && report?.notDone ? "failed" : finished.status;
-      const lines = [finished.summary, report?.line ?? null, status !== finished.status ? RELEASE_NOT_DONE : null];
+      const lines = [finished.summary, report?.line ?? null, status !== finished.status ? RELEASE_NOT_DONE : null, restartLine()];
       const summary = lines.filter((l) => l !== null).join("\n\n");
       await retryPost((o) => client.runs.addMessage(r.id, { text: summary }, o)).catch((err) => log(`message ${r.id}: ${err}`));
       await client.runs.update(r.id, {
@@ -500,7 +506,8 @@ export function createSupervisor({
     // A query that throws can leave op_execute running: the line waits for the result of the install.
     if (isProject(team) && r.opsAction === "runner") {
       await tools.executing();
-      lines.push(projectRestartLine(tools.installed()));
+      const line = restartLine();
+      if (line) lines.push(line);
     }
     // A release that ends with no op_finish ends failed, so its report goes out now, once, before the end of the run.
     // A query that throws can leave op_execute running: the report waits for the result of the steps, as stop() does.
