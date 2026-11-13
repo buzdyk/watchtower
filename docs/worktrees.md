@@ -2,6 +2,8 @@
 
 A feature gets a worktree with its own branch, `.env` files, compose project and ports.
 
+The runner runs `make worktree` in its target repo too. The contract of a target repo, the targets and the env that the runner uses, is in [target-repo.md](target-repo.md).
+
 ## Make a worktree
 
 ```sh
@@ -48,7 +50,7 @@ The runner removes the worktrees of its repo (`repos/<repo>/.worktrees/`). A per
 
 ### The runner
 
-The sweep of the runner stops the stack of each done watch with `make down`. When `make down` exits 0, or when the sweep skips the stack, the sweep removes the worktree of that watch (`packages/runner/src/worktree-removal.ts`). The sweep skips the stack when no stack of the worktree runs, or when the Makefile of the repo has no `down` target.
+The sweep of the runner stops the stack of each done watch with `make down`. When `make down` exits 0, or when the sweep skips the stack, the sweep removes the worktree of that watch (`packages/runner/src/worktree-removal.ts`). The sweep skips the stack when no stack of the worktree runs, or when the repo is not in stack mode (see [target-repo.md](target-repo.md)).
 
 Work that is not pushed is a change to a tracked file, an untracked file that git does not ignore, or a commit on no branch of `origin` (ADR 0022). A worktree with such work stays. The cases:
 
@@ -64,7 +66,8 @@ Work that is not pushed is a change to a tracked file, an untracked file that gi
 | The rename fails | The worktree stays. One log line with the error. The next sweep tries again. |
 | The watch gets a new run during the sweep, for example after the user reopens it | No `make down` and no removal. |
 | The runner claims a run of the worktree between the first read of the runs and the removal | The worktree stays. The sweep reads the runs and runs the checks again just before the removal, in the slot of the removal. |
-| The Makefile of the repo has no `down` target | The sweep skips the stack and logs it once. It removes the worktree when the checks pass. |
+| The repo is not in stack mode (`worktree`, `up` and `down` in its Makefile) | The sweep skips the stack and logs it once. It removes the worktree when the checks pass. |
+| The Makefile of the repo does not read, for example a directory in the place of the file | No `make down` and no removal in this sweep. The sweep logs it once. The next sweep reads the Makefile again. |
 | No stack of the worktree runs: `docker compose ls` has no project of the worktree | The sweep skips the stack. It removes the worktree when the checks pass. |
 | The checkout of the runner is a git worktree, as the test of `WORKTREE` in the Makefile finds it | No sweep. No worktree is removed. |
 

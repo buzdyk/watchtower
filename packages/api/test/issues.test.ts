@@ -8,6 +8,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const errorOf = (promise: Promise<unknown>) => promise.catch((e: unknown) => e);
+
 describe("issues", () => {
   // The pin has the testTimeout of the run, and it reads every test of the file, also a test
   // outside this describe.
@@ -17,6 +19,18 @@ describe("issues", () => {
       ["stores more relations than Postgres accepts as parameters in one statement", 60_000],
       ["updates and deletes more relations than Postgres accepts as parameters in one statement", 60_000],
     ]);
+  });
+
+  it("gives the rows of the PUT with the keys of the rows of GET /issues", async () => {
+    const { call } = await setup();
+    await call("PUT", "/issues", [issueInput({ key: "WT-5" })]);
+    const put = await call("PUT", "/issues", [
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+    const get = await call("GET", "/issues");
+    expect(put.status).toBe(200);
+    expect(Object.keys(put.body[0]).sort()).toEqual(Object.keys(get.body[0]).sort());
+    expect(put.body[0]).not.toHaveProperty("previousKeys");
   });
 
   it("stores every issue, open or closed, and lists them by status", async () => {
@@ -140,6 +154,7 @@ describe("issues", () => {
 
   it("ends the open watch of a moved issue with a queued run: the run stops and the claim skips it", async () => {
     const { client } = await setup();
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
     const queued = await startRun(client, "WT-5");
     await client.issues.upsert([
       issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
@@ -151,8 +166,9 @@ describe("issues", () => {
     expect(watch).toMatchObject({ issue: "NS-12", team: "NS", doneAt: null });
   });
 
-  it("keeps a queued run on the previous key when the new key has a queued run too", async () => {
+  it("ends the open watch of the previous key and keeps the open watch of the new key, each with its queued run", async () => {
     const { client } = await setup();
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
     await client.issues.upsert([issueInput({ key: "WT-5" })]);
     const old = await startRun(client, "WT-5");
     const current = await startRun(client, "NS-12");
@@ -161,6 +177,10 @@ describe("issues", () => {
       issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
     ]);
     expect(written.map((i) => i.key)).toEqual(["NS-12"]);
+    expect(await client.runs.get(old.id)).toMatchObject({ status: "failed", error: ISSUE_LEFT_TEAM, stoppedAt: expect.any(String) });
+    expect(await client.runs.get(current.id)).toMatchObject({ status: "queued", stoppedAt: null });
+    expect(await client.watches.get(old.watchId)).toMatchObject({ doneAt: expect.any(String) });
+    expect(await client.watches.get(current.watchId)).toMatchObject({ doneAt: null });
     expect((await client.runs.list({ issue: "NS-12" })).map((r) => r.id)).toEqual([current.id]);
     expect((await client.runs.list({ issue: "WT-5" })).map((r) => r.id)).toEqual([old.id]);
     expect((await client.watches.list({ issue: "NS-12" })).map((w) => w.id)).toEqual([current.watchId]);
@@ -187,6 +207,64 @@ describe("issues", () => {
     expect((await client.watches.list({ issue: "WT-5" })).map((w) => w.id)).toEqual([watch.id, first.watchId]);
   });
 
+  it("gives 409 for the reopen of a watch whose issue left its team", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-5" })]);
+    const run = await startRun(client, "WT-5");
+    await client.issues.upsert([
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+    const ended = await client.watches.get(run.watchId);
+
+    expect(await errorOf(client.watches.reopen(run.watchId))).toMatchObject({
+      status: 409,
+      body: { error: "issue WT-5 left its team: it has another key now" },
+    });
+    expect((await client.watches.get(run.watchId)).doneAt).toBe(ended.doneAt);
+    expect(await errorOf(client.runs.create({ watchId: run.watchId, kind: "scoping" }))).toMatchObject({ status: 409 });
+    expect(await client.runs.claim()).toBeNull();
+  });
+
+  it("reopens the watch of a removed key: the issue did not move to another team", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-5" })]);
+    const run = await startRun(client, "WT-5");
+    await client.issues.remove(["WT-5"]);
+    expect((await client.watches.get(run.watchId)).doneAt).not.toBeNull();
+
+    expect((await client.watches.reopen(run.watchId)).doneAt).toBeNull();
+  });
+
+  it("reopens the watch of an issue that moved back to its team", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-5" })]);
+    const run = await startRun(client, "WT-5");
+    await client.issues.upsert([
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+    await client.issues.upsert([
+      issueInput({ key: "WT-5", previousKeys: ["WT-5", "NS-12"], updatedAt: "2026-10-03T00:00:00.000Z" }),
+    ]);
+
+    expect((await client.watches.reopen(run.watchId)).doneAt).toBeNull();
+  });
+
+  it("keeps the watch of an issue that left its team done on a question of its run", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-5" })]);
+    const run = await startRun(client, "WT-5");
+    await client.runs.update(run.id, { status: "done" });
+    await client.issues.upsert([
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
+    ]);
+    const ended = await client.watches.get(run.watchId);
+    expect(ended.doneAt).not.toBeNull();
+
+    const question = await client.questions.create(questionInput(run.id));
+    expect(question).toMatchObject({ status: "open", issue: "WT-5", watchId: run.watchId });
+    expect((await client.watches.get(run.watchId)).doneAt).toBe(ended.doneAt);
+  });
+
   it("ends the open watch of a removed key and stops its active run, also when the store has no row of the key", async () => {
     const { client } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-5" })]);
@@ -208,6 +286,33 @@ describe("issues", () => {
         ["run-stopped", unsynced.id],
       ].sort(),
     );
+  });
+
+  it("drops the waiting checks of the ended watch of a removed key when the watch has no PR, as Mark done does", async () => {
+    const { client } = await setup();
+    const run = await startRun(client, "WT-4");
+    await client.runs.update(run.id, { status: "running" });
+    const recorded = await client.checks.record({ runId: run.id, title: "The Asks page lists the asks", body: "GET /asks gives 200." });
+    await client.issues.remove(["WT-4"]);
+    expect(await client.watches.checks(run.watchId)).toEqual([
+      expect.objectContaining({
+        id: recorded.id,
+        status: "dropped",
+        resultBody: "The watch closed with no PR, so no release brings it.",
+        doneAt: expect.any(String),
+      }),
+    ]);
+  });
+
+  it("closes the waits of the ended watch of a removed key, so the runner resumes no run of the done watch", async () => {
+    const { client } = await setup();
+    const run = await startRun(client, "WT-4");
+    await client.runs.update(run.id, { status: "done", sdkSessionId: "sdk-1" });
+    await client.watches.addMessage(run.watchId, { text: "One more thing." });
+    expect((await client.wakeups.pending()).map((w) => [w.reason, w.runId])).toEqual([["chat-reply", run.id]]);
+    await client.issues.remove(["WT-4"]);
+    expect(await client.watches.get(run.watchId)).toMatchObject({ doneAt: expect.any(String) });
+    expect(await client.wakeups.pending()).toEqual([]);
   });
 
   it("keeps the row of an issue that moved back to its team when it did not change", async () => {
@@ -578,7 +683,8 @@ describe("POST /issues/remove", () => {
     return id;
   }
 
-  it("deletes the rows of the keys, clears the parent of their children, and returns the deleted keys", async () => {
+  // The PUT of the new key of a moved issue changes the parent of the children (ADR 0033).
+  it("deletes the rows of the keys, keeps the parent of their children, and returns the deleted keys", async () => {
     const { client } = await setup();
     await client.issues.upsert([
       issueInput({ key: "WT-5" }),
@@ -590,7 +696,7 @@ describe("POST /issues/remove", () => {
     expect(await client.issues.remove(["WT-5", "NS-2", "WT-8"])).toEqual(["NS-2", "WT-5"]);
     const rows = await client.issues.list();
     expect(rows.map((i) => [i.key, i.parent]).sort()).toEqual([
-      ["WT-6", null],
+      ["WT-6", "WT-5"],
       ["WT-7", "WT-9"],
     ]);
   });

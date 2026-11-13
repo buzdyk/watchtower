@@ -29,6 +29,9 @@ export const READS = {
   ops: ["runs", "supervisor_report"],
   releases: ["releases"],
   feed: ["runs", "watches", "issues", "questions", "extractions", "messages", "releases"],
+  bundles: ["bundles", "bundle_versions", "team_bundles"],
+  // A version does not change, so the files of a version need no topic: only the list of the versions changes.
+  bundleVersions: ["bundle_versions"],
 } as const satisfies Record<string, readonly ChangeTopic[]>;
 
 // The topics of a view with these reads.

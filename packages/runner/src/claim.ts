@@ -18,6 +18,7 @@ import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.
 import type { GitHubPort, OpenPr } from "./github.ts";
 import type { createHandoffShape } from "./handoff-shape.ts";
 import type { LinearPort } from "./linear.ts";
+import type { MakeTargets } from "./makefile.ts";
 import type { createOrder } from "./order.ts";
 import {
   answerPrompt,
@@ -67,12 +68,14 @@ export function createClaim({
   prBase,
   env,
   runner,
+  repo = null,
   claimRetryMs,
   leaseGone,
   diskHeld,
   updateCheckout,
   fetchOrigin,
   ensureWorktree,
+  targets,
   watchPr,
   mergeBaseError,
   handoffShape,
@@ -93,6 +96,8 @@ export function createClaim({
   env: NodeJS.ProcessEnv;
   // The ID of this runner process.
   runner: string;
+  // The GitHub repo of WATCHTOWER_REPO for the runner report. Null when the runner cannot read it.
+  repo?: string | null;
   claimRetryMs: number;
   // True after the abort deadline of the lease, or after a lost lease: the runner claims no run.
   leaseGone: () => boolean;
@@ -100,6 +105,8 @@ export function createClaim({
   updateCheckout: (force?: boolean) => Promise<void>;
   fetchOrigin: (cwd: string) => Promise<void>;
   ensureWorktree: (input: { key: string; branch: string; base?: string }) => Promise<string>;
+  // The make targets of the target repo. The prompt of a dev run names make install only for a repo that has it.
+  targets: () => Promise<MakeTargets>;
   watchPr: (watchId: string, cwd: string, branch: string) => Promise<OpenPr>;
   mergeBaseError: (open: { url: string; base: string }) => string | null;
   // Picks the shape of a handoff run (ADR 0031).
@@ -272,7 +279,9 @@ export function createClaim({
         holdLine(r.id, `waits for ${heldBy.join(", ")}`);
         return;
       }
-      const prompt = withUserMessage(issuePrompt(kind, issue), r.prompt);
+      // A Makefile that does not read fails the run here with the error of the read: make worktree would fail too.
+      const { install } = await step(targets());
+      const prompt = withUserMessage(issuePrompt(kind, issue, { install }), r.prompt);
       // The run keeps its branch and its base before make worktree makes the branch. make does not move an existing
       // branch to a new base, so a later dev run of the issue takes this base also when this run fails.
       await step(client.runs.update(r.id, { branch: branch, base }));
@@ -438,7 +447,8 @@ export function createClaim({
     await reportClaim();
   }
 
-  // Tells the API the state of the claim and the pause at a usage limit, when the API does not have it yet.
+  // Tells the API the state of the claim and the pause at a usage limit, with the repo and the contract version of the
+  // runner, when the API does not have it yet.
   // A failed report logs, and the next claim tries again.
   async function reportClaim(): Promise<void> {
     const claimStopReport = claimStop && {
@@ -455,7 +465,7 @@ export function createClaim({
     const json = JSON.stringify([claimStopReport, usageLimit]);
     if (json === reportedClaim) return;
     try {
-      await client.runner.report({ claimStop: claimStopReport, usageLimit });
+      await client.runner.report({ claimStop: claimStopReport, usageLimit, repo, contract: CONTRACT_VERSION });
       reportedClaim = json;
     } catch (err) {
       log(`claim: the runner cannot report the state of its claim. The next claim tries again: ${err}`);

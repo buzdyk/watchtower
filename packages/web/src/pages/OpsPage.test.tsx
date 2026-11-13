@@ -50,6 +50,7 @@ const release = (overrides: Partial<Release>): Release => ({
   prevSha: null,
   failedStep: null,
   prs: [],
+  commits: [],
   prsError: null,
   startedAt: "2026-11-01T10:00:00.000Z",
   finishedAt: "2026-11-01T10:05:00.000Z",
@@ -78,7 +79,7 @@ describe("ops page", () => {
   it("has a nav link Ops after Events and Process", async () => {
     const v = view(fakeClient(), "/");
     const links = within(side(v)).getAllByRole("link").map((l) => l.textContent);
-    expect(links.slice(links.indexOf("Events"))).toEqual(["Events", "Process", "Ops"]);
+    expect(links.slice(links.indexOf("Events"))).toEqual(["Events", "Process", "Bundles", "Ops"]);
     expect(within(side(v)).getByRole("link", { name: "Ops" })).toHaveAttribute("href", "/ops");
   });
 
@@ -734,6 +735,36 @@ describe("ops page", () => {
       const row = await one(release({ status: "failed", failedStep: "make up", prs: [], ...overrides }));
       expect(isLine(row)).toBe(true);
       expect(within(row).queryByRole("list", { name: "PRs" })).not.toBeInTheDocument();
+    });
+
+    it("a release with commits with no PR is a full card that lists each commit after the PRs, under the visible label Commits with no PR: the 12-char SHA as a link, then the subject", async () => {
+      const pr = { number: 281, title: "Add the release", url: "https://github.com/o/r/pull/281", issue: null };
+      const commit = (c: string, subject: string) => ({ sha: c.repeat(40), subject, url: `https://github.com/o/r/commit/${c.repeat(40)}` });
+      const row = await one(release({ prevSha: SHA, prs: [pr], commits: [commit("d", "docs: a typo"), commit("e", "Fix the feed (#8)")] }));
+      expect(isLine(row)).toBe(false);
+      const lists = within(row).getAllByRole("list");
+      expect(lists).toHaveLength(2);
+      // The commits have a visible label between the two lists, and it names the list of the commits.
+      const label = within(row).getByText("Commits with no PR");
+      expect(lists[1]).toHaveAccessibleName("Commits with no PR");
+      expect(lists[1]).toHaveAttribute("aria-labelledby", label.id);
+      expect(lists[0]!.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(label.compareDocumentPosition(lists[1]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(lists[0]).toHaveAccessibleName("PRs");
+      const items = within(within(row).getByRole("list", { name: "Commits with no PR" })).getAllByRole("listitem");
+      expect(items.map((i) => i.textContent)).toEqual([`${"d".repeat(12)} docs: a typo`, `${"e".repeat(12)} Fix the feed (#8)`]);
+      expect(within(items[0]!).getByRole("link", { name: "d".repeat(12) })).toHaveAttribute("href", `https://github.com/o/r/commit/${"d".repeat(40)}`);
+    });
+
+    it.each([
+      ["done", { prevSha: SHA }],
+      ["failed", { status: "failed", failedStep: "make up", prevSha: SHA }],
+    ] as const)("a %s release with commits and no PRs is not one line, and shows its commits, not the No PRs state", async (_, overrides) => {
+      const commit = { sha: "d".repeat(40), subject: "docs: a typo", url: `https://github.com/o/r/commit/${"d".repeat(40)}` };
+      const row = await one(release({ ...overrides, commits: [commit] }));
+      expect(isLine(row)).toBe(false);
+      expect(within(row).getByRole("list", { name: "Commits with no PR" })).toBeInTheDocument();
+      expect(within(row).queryByText("No PRs.")).not.toBeInTheDocument();
     });
 
     it("a running release is a full card", async () => {

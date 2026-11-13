@@ -191,6 +191,22 @@ describe.skipIf(!serverUrl)("the api on one Postgres, from two api processes", (
         }
       });
 
+      // The read of the current version and the insert run in one write. A read outside the write lets both
+      // writes see no version, and the second breaks bundle_versions_bundle_number_unique.
+      it("gives 201 to one of two bundle writes on the same base at the same time, and 409 to the other", async () => {
+        const [first, second] = pair();
+        const files = [{ path: "a.md", content: "a", executable: false }];
+        for (let i = 0; i < 10; i++) {
+          const name = `b${i}`;
+          expect((await call(first, "POST", "/bundles", { name })).status).toBe(201);
+          const results = await Promise.all(
+            [first, second].map((app, j) => call(app, "POST", `/bundles/${name}/versions`, { base: null, note: `${j}`, files })),
+          );
+          expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+          expect((await call(first, "GET", `/bundles/${name}/versions`)).body).toHaveLength(1);
+        }
+      });
+
       it("commits each of the activity inserts that sweep the same old rows", async () => {
         const [first, second] = pair();
         const { body } = await call(first, "POST", "/watches", { prompt: "Look into the logs" });
