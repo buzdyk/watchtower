@@ -397,6 +397,10 @@ export function draftRoutes(db: Api) {
         // The write lock already runs the writes one at a time (ADR 0014). The row lock keeps the mark safe
         // also for a write that does not take the write lock.
         const row = await requireOwnDraft(tx, root, runId, { lock: true });
+        // A step after the end of the publish gets 409: the user stopped the run, the issue left its team
+        // (failPublishesOf), or the runner reported the end. The runner then stops its steps.
+        requireNotStopped(await requireRun(tx, runId));
+        if (!(await publishing(tx, root))) throw conflict("the publish of the draft ended");
         const value = step === "create" ? linearKey! : now();
         const [doc] = await tx
           .update(draftDocs)
