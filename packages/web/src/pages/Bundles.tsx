@@ -114,9 +114,10 @@ function TeamPicker({ team, bundles, onMoved }: { team: Team; bundles: Bundle[];
             No bundle
           </option>
         )}
+        {/* A team on a bundle with no version has no instructions for its runs: GET /teams/:team/bundle gets 404. */}
         {bundles.map((b) => (
-          <option key={b.name} value={b.name}>
-            {b.name}
+          <option key={b.name} value={b.name} disabled={!b.current && b.name !== current}>
+            {b.current ? b.name : `${b.name} (no version)`}
           </option>
         ))}
       </select>

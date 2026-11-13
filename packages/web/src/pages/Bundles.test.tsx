@@ -79,6 +79,14 @@ describe("bundles page", () => {
     expect(within(form).getByRole("combobox", { name: "WT" })).toHaveValue("light");
   });
 
+  it("a bundle with no version is disabled in the team picker, so no team moves to a bundle with no instructions", async () => {
+    const v = view(wt({ bundles: async () => [bundle({ name: "light", current: null, teams: [] }), bundle()] }), "/bundles");
+    const form = await main(v).findByRole("form", { name: "Bundle of team WT" });
+    const light = within(form).getByRole("option", { name: "light (no version)" });
+    expect(light).toBeDisabled();
+    expect(within(form).getByRole("option", { name: "wt" })).toBeEnabled();
+  });
+
   it("a team with no bundle shows No bundle in its picker", async () => {
     const v = view(wt(), "/bundles");
     const form = await main(v).findByRole("form", { name: "Bundle of team NS" });
