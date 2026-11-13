@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
-import { ApiRequestError, ApiTimeoutError, createClient, DEFAULT_TIMEOUT_MS, UnreadableBodyError, UnreadableRunError } from "./client.ts";
+import { ApiRequestError, ApiTimeoutError, type Client, createClient, DEFAULT_TIMEOUT_MS, UnreadableBodyError, UnreadableRunError } from "./client.ts";
 import { CreateActivity } from "./schemas.ts";
 
 const run = {
@@ -597,6 +597,27 @@ describe("the team of a route", () => {
       "http://api/runner/lease?team=NS",
       "http://api/runner/lease?team=NS",
     ]);
+
+    // Only the url is under test: the client sends the input as it is, and a response that its schema refuses
+    // does not change the url.
+    const input = {} as never;
+    const calls: [(api: Client) => Promise<unknown>, string][] = [
+      [(api) => api.checkout.get({ team: "NS" }), "http://api/checkout?team=NS"],
+      [(api) => api.checkout.report(input, { team: "NS" }), "http://api/checkout?team=NS"],
+      [(api) => api.disk.get({ team: "NS" }), "http://api/disk?team=NS"],
+      [(api) => api.disk.report(input, { team: "NS" }), "http://api/disk?team=NS"],
+      [(api) => api.stacks.get({ team: "NS" }), "http://api/stacks?team=NS"],
+      [(api) => api.stacks.put(input, { team: "NS" }), "http://api/stacks?team=NS"],
+      [(api) => api.issues.cursor({ team: "NS" }), "http://api/issues/cursor?team=NS"],
+      [(api) => api.issues.synced({ team: "NS" }), "http://api/issues/sync?team=NS"],
+      [(api) => api.issues.syncStatus({ team: "NS" }), "http://api/issues/sync?team=NS"],
+      [(api) => api.issues.setBlockers([], { team: "NS" }), "http://api/issues/blockers?team=NS"],
+    ];
+    for (const [send, url] of calls) {
+      const { fetch, api } = client(200, {});
+      await send(api).catch(() => undefined);
+      expect(fetch.mock.calls[0]![0]).toBe(url);
+    }
   });
 
   it("lists the runners from GET /runners", async () => {
