@@ -62,6 +62,7 @@ function setup({
   const github = fakeGitHub();
   const lines: string[] = [];
   const runner = createRunner({
+    team: "WT",
     lease: TEST_LEASE,
     client,
     query: q.query,

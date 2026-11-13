@@ -6,7 +6,7 @@ import {
   type SDKMessage,
   type SDKRateLimitInfo,
 } from "@anthropic-ai/claude-agent-sdk";
-import { ApiRequestError, type ChatBefore, type Client, type Run, samePr, STOPPED_BY_USER } from "@watchtower/contract";
+import { ApiRequestError, type ChatBefore, type Client, type Run, samePr, STOPPED_BY_USER, type Team } from "@watchtower/contract";
 import { message } from "./errors.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort, OpenPr } from "./github.ts";
@@ -109,6 +109,7 @@ const CHAT_SETTINGS: NonNullable<Options["settingSources"]> = ["user", "project"
 // It owns the controllers of the turns, and the documents that each run created.
 export function createAgentTurn({
   client,
+  team,
   query,
   linear,
   github,
@@ -132,6 +133,8 @@ export function createAgentTurn({
   log,
 }: {
   client: Client;
+  // The team of the runner. record_extraction takes it also when GET /runners fails.
+  team: Team;
   query: (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
   linear: LinearPort;
   github: GitHubPort;
@@ -189,6 +192,19 @@ export function createAgentTurn({
       base: () => prBaseOf(r),
       created: createdOf(r.id),
     };
+  }
+
+  // The teams of record_extraction: each team with a runner report (GET /runners, ADR 0033), and the team of this
+  // runner. When the list fails, only the team of this runner, so the run still records extractions.
+  async function runnerTeams(runId: string): Promise<Team[]> {
+    const listed = await client.runner.list().then(
+      (runners) => runners.map((r) => r.team),
+      (err) => {
+        log(`run ${runId}: the runner cannot list the runners, so record_extraction takes only ${team}: ${err}`);
+        return [];
+      },
+    );
+    return [...new Set([...listed, team])].sort();
   }
 
   // The base of the PR of a run: the base of a dev run when origin has that branch, else prBase.
@@ -266,6 +282,7 @@ export function createAgentTurn({
       : undefined;
     const withLinear = linearServer !== undefined;
     const drafting = scoping && r.issue !== null && (await holdsDraft(r.issue, r.id));
+    const teams = await runnerTeams(r.id);
     const tools = toolset({
       client,
       runId: r.id,
@@ -279,6 +296,7 @@ export function createAgentTurn({
       mask: (text) => masked(text, env),
       kind: r.kind,
       checks,
+      teams,
       // Only a check run gets the test tools (ADR 0027). The runner posts with its own token, in the primary checkout.
       ...(checkRun && testPr ? { test: { ...testPr, github, cwd: root } } : {}),
       // Only a scoping run that holds the draft of its issue gets the draft tools. Each query call is a new turn.

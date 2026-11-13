@@ -16,7 +16,7 @@ const done = (over: Partial<Release> = {}): Release =>
   release({ id: "rel3", status: "done", sha: MAIN_SHA, number: 3, finishedAt: "2026-10-28T10:05:00.000Z", ...over });
 
 // A runner with a clock that the test moves. Only the publish check runs: no tick runs.
-function setup(rows: Release[], { publish = true } = {}) {
+function setup(rows: Release[], { publish = true, team = "WT" } = {}) {
   let now = 0;
   const lines: string[] = [];
   const { fake, client } = fakeClient();
@@ -24,6 +24,7 @@ function setup(rows: Release[], { publish = true } = {}) {
   const linear = fakeLinear();
   const q = fakeQuery(idle);
   const runner = createRunner({
+    team,
     client,
     query: q.query,
     toolset: q.toolset,
@@ -42,6 +43,14 @@ function setup(rows: Release[], { publish = true } = {}) {
 }
 
 describe("the publish check", () => {
+  // ADR 0033: only the runner of WT publishes, also with the checkout of its cli.
+  it("publishes nothing in the runner of another team", async () => {
+    const { fake, github, runner } = setup([done()], { team: "NS" });
+    await runner.checkPublishes();
+    expect(fake.releases.unpublished).not.toHaveBeenCalled();
+    expect(github.createRelease).not.toHaveBeenCalled();
+  });
+
   it("makes the GitHub release in the checkout of the runner, with a line for each PR in the notes, and reports the tag and the URL", async () => {
     const { github, runner, bodies, lines } = setup([done({ prs: [pr(9, "WT-12"), pr(10, null)] })]);
     await runner.checkPublishes();

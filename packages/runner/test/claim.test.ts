@@ -7,7 +7,7 @@ import type { GitHubPort } from "../src/github.ts";
 import type { LinearPort } from "../src/linear.ts";
 import type { createOrder } from "../src/order.ts";
 import { createSlots } from "../src/slots.ts";
-import { fakeGitHub, fakeLinear, run, settled, wakeup } from "./fakes.ts";
+import { fakeGitHub, fakeLinear, run, settled, wakeup, claimReport } from "./fakes.ts";
 
 const T0 = Date.parse("2026-10-28T10:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -91,10 +91,10 @@ describe("createClaim", () => {
     await claim.claim();
     expect(client.runs.claim).not.toHaveBeenCalled();
     expect(client.wakeups.pending).not.toHaveBeenCalled();
-    expect(client.runner.report).toHaveBeenCalledWith({
+    expect(client.runner.report).toHaveBeenCalledWith(claimReport({
       claimStop: null,
       usageLimit: { since: iso(T0 - 60_000), resetsAt: iso(T0 + 60 * 60_000), limit: null },
-    });
+    }));
     expect(lines).toContain(`usage limit: the runner claims no run and resumes no run until ${iso(T0 + 60 * 60_000)}.`);
   });
 
@@ -127,7 +127,7 @@ describe("createClaim", () => {
     await claim.claim();
     expect(client.runs.claim).toHaveBeenCalledTimes(3);
     expect(slots.claimed(claimed.id)).toBe(true);
-    expect(client.runner.report).toHaveBeenLastCalledWith({ claimStop: null, usageLimit: null });
+    expect(client.runner.report).toHaveBeenLastCalledWith(claimReport({ claimStop: null, usageLimit: null }));
     await Promise.all(slots.claimTasks());
     await settled();
   });

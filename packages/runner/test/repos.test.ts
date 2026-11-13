@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { originRepo, prRepo, readOrigin, recordsChecks, runnerRepos } from "../src/repos.ts";
+import { originRepo, prRepo, readOrigin, runnerRepos } from "../src/repos.ts";
 
 describe("originRepo", () => {
   // An exec whose git gives the origin URL, and whose gh gives the current name of the repo.
@@ -77,24 +77,22 @@ describe("readOrigin", () => {
 });
 
 describe("runnerRepos", () => {
-  it("reads the cli checkout as watchtower and WATCHTOWER_REPO as target", async () => {
-    const origins: Record<string, string> = { "/cli": "https://github.com/buzdyk/watchtower.git", "/repo": "git@github.com:buzdyk/hapsland.git" };
-    const exec = vi.fn(async (cmd: string, args: string[], { cwd }: { cwd: string }) => ({
-      stdout: cmd === "git" ? origins[cwd]! : args[2]!,
+  it("reads WATCHTOWER_REPO as target, and not the checkout of the cli", async () => {
+    const exec = vi.fn(async (cmd: string, args: string[], _options: { cwd: string }) => ({
+      stdout: cmd === "git" ? "git@github.com:buzdyk/hapsland.git" : args[2]!,
       stderr: "",
     }));
-    expect(await runnerRepos({ cliCheckout: "/cli", repo: "/repo" }, exec)).toEqual({ watchtower: "buzdyk/watchtower", target: "buzdyk/hapsland" });
+    expect(await runnerRepos({ repo: "/repo" }, exec)).toEqual({ target: "buzdyk/hapsland" });
+    expect(exec.mock.calls.map((c) => c[2].cwd)).toEqual(["/repo", "/repo"]);
   });
 
-  it("keeps the reason of each origin that the runner cannot read", async () => {
-    const exec = vi.fn(async (cmd: string, _args: string[], { cwd }: { cwd: string }) => {
-      if (cwd === "/repo") throw Object.assign(new Error("exit 2"), { stderr: "fatal: not a git repository\n" });
-      return { stdout: cmd === "git" ? "https://github.com/buzdyk/watchtower.git" : "buzdyk/watchtower", stderr: "" };
+  it("keeps the reason when the runner cannot read the origin", async () => {
+    const exec = vi.fn(async () => {
+      throw Object.assign(new Error("exit 2"), { stderr: "fatal: not a git repository\n" });
     });
-    expect(await runnerRepos({ cliCheckout: "/cli", repo: "/repo" }, exec)).toEqual({
-      watchtower: "buzdyk/watchtower",
+    expect(await runnerRepos({ repo: "/repo" }, exec)).toEqual({
       target: null,
-      why: { target: "git remote get-url origin: fatal: not a git repository" },
+      why: "git remote get-url origin: fatal: not a git repository",
     });
   });
 });
@@ -103,14 +101,5 @@ describe("prRepo", () => {
   it("gives the owner/repo of a PR URL in lower case, and null for another URL", () => {
     expect(prRepo("https://github.com/Buzdyk/Watchtower/pull/12")).toBe("buzdyk/watchtower");
     expect(prRepo("https://github.com/buzdyk/watchtower/issues/12")).toBeNull();
-  });
-});
-
-describe("recordsChecks", () => {
-  it("is true only when the target repo is the repo of Watch Tower", () => {
-    expect(recordsChecks({ watchtower: "buzdyk/watchtower", target: "buzdyk/watchtower" })).toBe(true);
-    expect(recordsChecks({ watchtower: "buzdyk/watchtower", target: "buzdyk/hapsland" })).toBe(false);
-    expect(recordsChecks({ watchtower: null, target: null })).toBe(false);
-    expect(recordsChecks({ watchtower: "buzdyk/watchtower", target: null })).toBe(false);
   });
 });

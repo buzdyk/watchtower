@@ -1304,6 +1304,7 @@ describe("parseComposeLs", () => {
 describe("the sweep in the runner", () => {
   function runnerWith(stacks: StackSweepPort | undefined, clock: { t: number }, log: (line: string) => void = () => {}) {
     return createRunner({
+      team: "WT",
       client: fakeClient().client,
       query: () => (async function* () {})(),
       linear: fakeLinear(),
@@ -1432,6 +1433,7 @@ describe("the sweep in the runner", () => {
       yield result();
     });
     const runner = createRunner({
+      team: "WT",
       lease: TEST_LEASE,
       client,
       query: q.query,

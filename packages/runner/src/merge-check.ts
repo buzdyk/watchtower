@@ -1,4 +1,4 @@
-import { type Client, type InProgressWatch, mergeVerdict, type MergeVerdict, type Review, samePr } from "@watchtower/contract";
+import { type Client, type InProgressWatch, mergeVerdict, type MergeVerdict, type Review, samePr, type Team } from "@watchtower/contract";
 import type { AutoMerge } from "./config.ts";
 import { type GitHubPort, HeadMovedError, type PrMergeInput } from "./github.ts";
 import { ACTIVE } from "./order.ts";
@@ -11,6 +11,7 @@ import { prRepo } from "./repos.ts";
 // the watch (ADR 0016).
 export function createMergeCheck({
   client,
+  team,
   github,
   root,
   autoMerge,
@@ -22,6 +23,8 @@ export function createMergeCheck({
   log,
 }: {
   client: Client;
+  // The team of the runner: the check acts only on the watches of the team (ADR 0033).
+  team: Team;
   github: GitHubPort;
   // The checkout that gh runs in.
   root: string;
@@ -51,9 +54,9 @@ export function createMergeCheck({
   // The check fetches again only when one of the two moves.
   const fetchedHeads = new Map<string, string>();
 
-  // One pass over the open watches. A failure for one watch logs, and the next pass tries again.
+  // One pass over the open watches of the team. A failure for one watch logs, and the next pass tries again.
   async function check(): Promise<void> {
-    const watches = await client.inProgress.list();
+    const watches = (await client.inProgress.list()).filter((w) => w.team === team);
     const ids = new Set(watches.map((w) => w.id));
     for (const map of [lines, failedMerges, fetchedHeads]) for (const id of map.keys()) if (!ids.has(id)) map.delete(id);
     for (const w of watches) {

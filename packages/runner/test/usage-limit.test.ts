@@ -4,8 +4,7 @@ import type { UpdateRun, Wakeup } from "@watchtower/contract";
 import type { DiskPort } from "../src/disk.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { createRunner, USAGE_LIMIT_DELAY_MS } from "../src/runner.ts";
-import {
-  assistant,
+import { assistant,
   draft,
   extraction,
   fakeClient,
@@ -21,8 +20,7 @@ import {
   RUNNER_ID,
   TEST_LEASE,
   wakeup,
-  type Script,
-} from "./fakes.ts";
+  type Script, claimReport, WT } from "./fakes.ts";
 
 const PROMPT =
   "The work stopped at a Claude usage limit, and the limit is reset. Check the state of the worktree, then continue the work.";
@@ -67,6 +65,7 @@ function setup(script: Script, store = createStore(), disk?: DiskPort) {
   const clock = store.clock;
   const github = fakeGitHub();
   const runner = createRunner({
+    team: "WT",
     lease: TEST_LEASE,
     client,
     query: q.query,
@@ -142,10 +141,10 @@ describe("a usage limit", () => {
     expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: expect.anything() }));
     await runner.claim();
     expect(fake.runs.claim).not.toHaveBeenCalled();
-    expect(fake.runner.report).toHaveBeenLastCalledWith({
+    expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
       claimStop: null,
       usageLimit: { since: iso(T0), resetsAt: iso(RESET), limit: "five_hour" },
-    });
+    }), WT);
     expect(logs).toContain(`usage limit (five_hour): the runner claims no run and resumes no run until ${iso(RESET)}.`);
   });
 
@@ -184,10 +183,10 @@ describe("a usage limit", () => {
     expect(await runner.startRun(claimed, start)).toBe("interrupted");
     expect(fake.runs.interrupt).toHaveBeenCalledWith("run1", expect.any(String), { resumeAt: iso(resetsAt), runner: RUNNER_ID });
     await runner.claim();
-    expect(fake.runner.report).toHaveBeenLastCalledWith({
+    expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
       claimStop: null,
       usageLimit: { since: iso(T0), resetsAt: iso(resetsAt), limit: "five_hour" },
-    });
+    }), WT);
   });
 
   it("keeps a resetsAt that is 1 minute ahead", async () => {
@@ -213,7 +212,7 @@ describe("a usage limit", () => {
     expect(fake.runs.interrupt).not.toHaveBeenCalled();
     await runner.claim();
     expect(fake.runs.claim).toHaveBeenCalled();
-    expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null, usageLimit: null });
+    expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({ claimStop: null, usageLimit: null }), WT);
   });
 
   // A query that ends with error_max_turns after the messages.
@@ -240,7 +239,7 @@ describe("a usage limit", () => {
     expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "error_max_turns", runner: RUNNER_ID });
     await runner.claim();
     expect(fake.runs.claim).toHaveBeenCalled();
-    expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null, usageLimit: null });
+    expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({ claimStop: null, usageLimit: null }), WT);
   });
 
   it("fails the run on any other error", async () => {
@@ -277,10 +276,10 @@ describe("a usage limit", () => {
     expect(fake.wakeups.ack).toHaveBeenCalledWith("wf");
     expect(fake.drafts.get).toHaveBeenCalledWith("WT-12");
     // The runner does not know the rateLimitType of a pause that it read from the store.
-    expect(fake.runner.report).toHaveBeenLastCalledWith({
+    expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
       claimStop: null,
       usageLimit: { since: iso(T0), resetsAt: iso(RESET), limit: null },
-    });
+    }), WT);
   });
 
   it.each(["poll", "claim"] as const)("checks and reports the disks in each %s while a wakeup is not due", async (tick) => {
@@ -294,7 +293,7 @@ describe("a usage limit", () => {
     }
     expect(disk.check).toHaveBeenCalled();
     expect(fake.disk.report).toHaveBeenCalledTimes(3);
-    expect(fake.disk.report).toHaveBeenLastCalledWith({ minFree: 5 * 2 ** 30, disks, held: false });
+    expect(fake.disk.report).toHaveBeenLastCalledWith({ minFree: 5 * 2 ** 30, disks, held: false }, WT);
     expect(fake.runs.claim).not.toHaveBeenCalled();
   });
 
@@ -305,10 +304,10 @@ describe("a usage limit", () => {
     store.clock.now = RESET;
     await runner.claim();
     expect(fake.runs.claim).not.toHaveBeenCalled();
-    expect(fake.runner.report).toHaveBeenLastCalledWith({
+    expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
       claimStop: null,
       usageLimit: { since: iso(T0), resetsAt: iso(later), limit: null },
-    });
+    }), WT);
   });
 
   it("keeps the pause in memory until resumeAt when the interrupt fails", async () => {
@@ -327,10 +326,10 @@ describe("a usage limit", () => {
     await runner.poll();
     await runner.claim();
     expect(fake.runs.claim).not.toHaveBeenCalled();
-    expect(fake.runner.report).toHaveBeenLastCalledWith({
+    expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
       claimStop: null,
       usageLimit: { since: iso(T0), resetsAt: iso(RESET), limit: "five_hour" },
-    });
+    }), WT);
     // The heartbeat check interrupts the run that stays running, and its wakeup waits for the end of the pause.
     fake.runs.list.mockResolvedValue([run({ id: "run1", lastHeartbeatAt: iso(T0) })]);
     await runner.poll();
@@ -344,7 +343,7 @@ describe("a usage limit", () => {
     await runner.claim();
     expect(fake.runs.update).toHaveBeenCalledWith("run1", { status: "running", error: null, wakeupId: "wk1", runner: expect.any(String) });
     expect(fake.runs.claim).toHaveBeenCalled();
-    expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null, usageLimit: null });
+    expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({ claimStop: null, usageLimit: null }), WT);
     expect(logs).toContain("usage limit: the limit is reset. Runs start again.");
   });
 
@@ -371,10 +370,10 @@ describe("a usage limit", () => {
     await second.runner.idle();
     expect(second.calls).toHaveLength(0);
     expect(second.fake.runs.claim).not.toHaveBeenCalled();
-    expect(second.fake.runner.report).toHaveBeenLastCalledWith({
+    expect(second.fake.runner.report).toHaveBeenLastCalledWith(claimReport({
       claimStop: null,
       usageLimit: { since: iso(T0), resetsAt: iso(RESET), limit: null },
-    });
+    }), WT);
 
     store.clock.now = RESET;
     await second.runner.poll();
@@ -386,7 +385,7 @@ describe("a usage limit", () => {
     expect(store.pending).toEqual([]);
     expect(store.current).toMatchObject({ status: "done", error: null });
     expect(second.fake.runs.claim).toHaveBeenCalled();
-    expect(second.fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null, usageLimit: null });
+    expect(second.fake.runner.report).toHaveBeenLastCalledWith(claimReport({ claimStop: null, usageLimit: null }), WT);
   });
 
   // The API lists the pending wakeups oldest first. The runner does not sort them by createdAt.
@@ -828,10 +827,10 @@ describe("a usage limit", () => {
     expect(store.current.status).toBe("interrupted");
     await runner.claim();
     expect(fake.runs.claim).not.toHaveBeenCalled();
-    expect(fake.runner.report).toHaveBeenLastCalledWith({
+    expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({
       claimStop: null,
       usageLimit: { since: iso(RESET), resetsAt: iso(next), limit: "five_hour" },
-    });
+    }), WT);
   });
 
   it("claims and resumes when no usage-limit wakeup is pending", async () => {
@@ -846,6 +845,6 @@ describe("a usage limit", () => {
     await runner.claim();
     expect(calls).toHaveLength(1);
     expect(fake.runs.claim).toHaveBeenCalled();
-    expect(fake.runner.report).toHaveBeenLastCalledWith({ claimStop: null, usageLimit: null });
+    expect(fake.runner.report).toHaveBeenLastCalledWith(claimReport({ claimStop: null, usageLimit: null }), WT);
   });
 });

@@ -6,6 +6,7 @@ import {
   type ReplyRound,
   type ReplyRoundStatus,
   samePr,
+  type Team,
   type WaitingChecks,
 } from "@watchtower/contract";
 import type { AutoMerge, MergeMain } from "./config.ts";
@@ -17,6 +18,7 @@ import { ACTIVE } from "./order.ts";
 import { periodic } from "./periodic.ts";
 import { createPublishCheck } from "./publish-check.ts";
 import { prRepo, type RunnerRepos } from "./repos.ts";
+import { recordsChecks } from "./team.ts";
 
 // The most base PRs that the merged check follows from the base of a stacked PR.
 const MAX_BASE_LEVELS = 5;
@@ -37,6 +39,7 @@ function unsent(round: ReplyRound): boolean {
 // extractions, the merge check (merge-check.ts) and the publish check (publish-check.ts).
 export function createPrFlow({
   client,
+  team,
   github,
   linear,
   root,
@@ -56,6 +59,9 @@ export function createPrFlow({
   log,
 }: {
   client: Client;
+  // The team of the runner: the PR flow acts only on the watches of the team. Only the WT runner polls the waiting
+  // checks (ADR 0033).
+  team: Team;
   github: GitHubPort;
   linear: LinearPort;
   // The primary checkout: git and gh of the merge queue, the merged check and the merge check run there.
@@ -79,6 +85,12 @@ export function createPrFlow({
   now: () => number;
   log: (message: string) => void;
 }) {
+  // True when the runner polls the waiting checks: only the WT runner (ADR 0033).
+  const checks = recordsChecks(team);
+  // The open watches of the team of the runner. The runner of another team owns the others.
+  async function ownWatches(): Promise<InProgressWatch[]> {
+    return (await client.inProgress.list()).filter((w) => w.team === team);
+  }
   // Checks for open PRs that are behind origin/<prBase> in the background, at most once each mergeMs, and queues a
   // merge run as mergeMain says.
   const queueing = periodic({ name: "merge check", every: mergeMs, run: () => checkMerges(), now, log });
@@ -98,14 +110,14 @@ export function createPrFlow({
   // The API and git merge-tree get no new call until one of the two commits moves.
   const noConflicts = new Map<string, string>();
   // Checks the PRs of the open watches for a merge in the background, at most once each mergeMs, and ends the
-  // watch of a merged PR. Then it polls the watches with waiting checks. mergeMain does not turn it off.
+  // watch of a merged PR. Then the WT runner polls the watches with waiting checks. mergeMain does not turn it off.
   const endingMerged = periodic({
     name: "merged check",
     every: mergeMs,
     run: () =>
       endMergedWatches()
         .catch((err) => log(`merged check: ${err}`))
-        .then(() => pollWaitingChecks().catch((err) => log(`merged check of waiting checks: ${err}`))),
+        .then(() => (checks ? pollWaitingChecks().catch((err) => log(`merged check of waiting checks: ${err}`)) : undefined)),
     now,
     log,
   });
@@ -119,6 +131,7 @@ export function createPrFlow({
   const checkingVerdicts = periodic({ name: "merge verdict", every: mergeMs, run: () => mergeCheck.check(), now, log });
   const mergeCheck = createMergeCheck({
     client,
+    team,
     github,
     root,
     autoMerge,
@@ -158,7 +171,7 @@ export function createPrFlow({
     await queue.fetchOrigin(root);
     const baseSha = await github.head({ cwd: root, ref: `origin/${prBase}` });
     if (!baseSha) throw new Error(`origin/${prBase} does not exist.`);
-    const watches = await client.inProgress.list();
+    const watches = await ownWatches();
     // An issue that left the list loses its entries, so that the maps do not grow.
     const issues = new Set(watches.map((w) => w.issue));
     for (const map of [mergeErrors, mergeBranches, noOpenPr, noConflicts]) {
@@ -251,7 +264,7 @@ export function createPrFlow({
   // Each open watch with a PR, also a watch without an issue. The merge marks a watch done once: a watch with
   // mergeDoneAt that the user reopened stays open. A failure for one watch logs, and the next check tries again.
   async function endMergedWatches(): Promise<void> {
-    const watches = await client.inProgress.list();
+    const watches = await ownWatches();
     const ids = new Set(watches.map((w) => w.id));
     for (const id of mergedLines.keys()) if (!ids.has(id)) mergedLines.delete(id);
     for (const w of watches) {
@@ -333,14 +346,14 @@ export function createPrFlow({
   }
 
   // The line to log for a watch with waiting checks, else null. Only a release of Watch Tower runs a check, so a PR
-  // in another repo drops them, with no call to GitHub. The open watches are the job of endMergedWatch. For a done
+  // in another repo than the target repo of the WT runner drops them, with no call to GitHub. The open watches are the job of endMergedWatch. For a done
   // watch with no known merge: a closed PR drops its checks, and a merge into the base of its repo, also through the
   // chain of a stacked PR, sets prMergedAt, so that the next release starts them. The watch stays done. An open PR
   // gets nothing, and no retarget. The base and the repo of the chain come from baseOf.
   async function pollWaiting({ watchId, prUrl, doneAt, prMergedAt }: WaitingChecks): Promise<string | null> {
     if (!prUrl) return null;
     const name = `watch ${watchId}`;
-    if (repos?.watchtower && prRepo(prUrl) !== repos.watchtower) return drop(watchId, prUrl, "other-repo", name);
+    if (repos?.target && prRepo(prUrl) !== repos.target) return drop(watchId, prUrl, "other-repo", name);
     if (!doneAt || prMergedAt) return null;
     const pr = await github.prState({ cwd: root, url: prUrl });
     if (pr.state === "CLOSED") return drop(watchId, prUrl, "closed", name);

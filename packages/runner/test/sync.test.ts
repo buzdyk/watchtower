@@ -61,17 +61,19 @@ function fakeStore(stored: Issue[] = []) {
   });
   // A test checks that the sync does not call list. cursor gives the highest updatedAt in the API format.
   const list = vi.fn(async () => [...rows.values()]);
-  const cursor = vi.fn(async (): Promise<IssueCursor> => {
-    const times = [...rows.values()].map((i) => Date.parse(i.updatedAt));
+  // The cursor of the issues of the team, as the API gives it.
+  const cursor = vi.fn(async ({ team }: { team?: string } = {}): Promise<IssueCursor> => {
+    const ofTeam = [...rows.values()].filter((i) => !team || i.team === team);
+    const times = ofTeam.map((i) => Date.parse(i.updatedAt));
     if (!times.length) return { at: null, keys: [] };
     const top = Math.max(...times);
-    const keys = [...rows.values()].filter((i) => Date.parse(i.updatedAt) === top).map((i) => i.key);
+    const keys = ofTeam.filter((i) => Date.parse(i.updatedAt) === top).map((i) => i.key);
     return { at: new Date(top).toISOString(), keys: keys.sort() };
   });
   const remove = vi.fn(async (keys: string[]) => keys.filter((k) => rows.delete(k)));
-  const synced = vi.fn(async () => ({ lastSyncAt: "2026-10-24T00:00:00.000Z" }));
+  const synced = vi.fn(async (_options?: { team?: string }) => ({ lastSyncAt: "2026-10-24T00:00:00.000Z" }));
   const blockings: IssueBlocking[] = [];
-  const setBlockers = vi.fn(async (input: IssueBlocking[]) => {
+  const setBlockers = vi.fn(async (input: IssueBlocking[], _options?: { team?: string }) => {
     blockings.splice(0, blockings.length, ...input);
     return input;
   });
@@ -82,7 +84,7 @@ function fakeStore(stored: Issue[] = []) {
 const closedIssue = (key: string, status: string, day: string) =>
   linearIssue({
     key,
-    team: key.startsWith("NS") ? "NS" : "WT",
+    team: "WT",
     status,
     closedAt: `2026-10-${day}T00:00:00.000Z`,
     updatedAt: `2026-10-${day}T00:00:00.000Z`,
@@ -90,29 +92,44 @@ const closedIssue = (key: string, status: string, day: string) =>
 
 const closed = [
   closedIssue("WT-2", "Done", "02"),
-  closedIssue("NS-3", "Canceled", "03"),
-  closedIssue("NS-4", "Duplicate", "04"),
+  closedIssue("WT-3", "Canceled", "03"),
+  closedIssue("WT-4", "Duplicate", "04"),
 ];
 
 describe("sync", () => {
-  it("stores every issue of both teams in all statuses on the first sync, page by page", async () => {
-    const newest = linearIssue({ key: "NS-9", team: "NS", updatedAt: "2026-10-05T00:00:00.000Z" });
-    const all = [newest, ...closed, linearIssue()];
+  it("stores every issue of the team of the runner in all statuses on the first sync, page by page", async () => {
+    const newest = linearIssue({ key: "WT-9", updatedAt: "2026-10-05T00:00:00.000Z" });
+    const other = linearIssue({ key: "NS-9", team: "NS", updatedAt: "2026-10-05T00:00:00.000Z" });
+    const all = [newest, other, ...closed, linearIssue()];
     const { linear } = fakeLinearIssues(all);
     const store = fakeStore();
-    await createSync({ client: store.client, linear }).sync();
+    await createSync({ team: "WT", client: store.client, linear }).sync();
 
     expect(linear.listIssues).toHaveBeenCalledTimes(3);
-    expect(linear.listIssues).toHaveBeenCalledWith({ teams: ["NS", "WT"], updatedSince: null, after: null });
-    expect([...store.rows.keys()].sort()).toEqual(["NS-3", "NS-4", "NS-9", "WT-1", "WT-2"]);
+    expect(linear.listIssues).toHaveBeenCalledWith({ teams: ["WT"], updatedSince: null, after: null });
+    expect([...store.rows.keys()].sort()).toEqual(["WT-1", "WT-2", "WT-3", "WT-4", "WT-9"]);
     // Oldest first.
-    expect(store.upsert.mock.calls[0]![0].map((i) => i.key)).toEqual(["WT-1", "WT-2", "NS-3", "NS-4", "NS-9"]);
+    expect(store.upsert.mock.calls[0]![0].map((i) => i.key)).toEqual(["WT-1", "WT-2", "WT-3", "WT-4", "WT-9"]);
+  });
+
+  // ADR 0033: the cursor, the blockers and the time of the sync are of the team, and a sync from a null cursor of the
+  // team sends fetchStartedAt, also when the store has the issues of another team.
+  it("sends the team to the cursor, the blockers and the time of the sync, and fetchStartedAt for a null cursor of the team", async () => {
+    const { linear } = fakeLinearIssues([linearIssue({ key: "NS-1", team: "NS" })]);
+    const nsRow = { ...linearIssue({ key: "WT-1" }), syncedAt: "2026-10-20T00:00:00.000Z", blockers: [] };
+    const store = fakeStore([nsRow]);
+    await createSync({ team: "NS", client: store.client, linear }).sync();
+    expect(store.cursor).toHaveBeenCalledWith({ team: "NS" });
+    expect(store.setBlockers).toHaveBeenCalledWith([], { team: "NS" });
+    expect(store.synced).toHaveBeenCalledWith({ team: "NS" });
+    expect(linear.listIssues).toHaveBeenCalledWith({ teams: ["NS"], updatedSince: null, after: null });
+    expect(store.upsert).toHaveBeenCalledWith([expect.objectContaining({ key: "NS-1" })], { fetchStartedAt: expect.any(String) });
   });
 
   it("writes an issue again when it changes in Linear, and only that issue", async () => {
     const { state, linear } = fakeLinearIssues([linearIssue(), ...closed]);
     const store = fakeStore();
-    const { sync } = createSync({ client: store.client, linear });
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
     await sync();
 
     const changed = linearIssue({ description: "New text.", updatedAt: "2026-10-10T00:00:00.000Z" });
@@ -129,7 +146,7 @@ describe("sync", () => {
   it("does not write an issue that did not change", async () => {
     const { linear } = fakeLinearIssues([linearIssue(), ...closed]);
     const store = fakeStore();
-    const { sync } = createSync({ client: store.client, linear });
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
     await sync();
     const before = new Map(store.rows);
 
@@ -146,7 +163,7 @@ describe("sync", () => {
     const { linear } = fakeLinearIssues([linearIssue(), ...closed, newer]);
     const store = fakeStore(stored);
 
-    await createSync({ client: store.client, linear }).sync();
+    await createSync({ team: "WT", client: store.client, linear }).sync();
 
     expect(store.cursor).toHaveBeenCalledTimes(1);
     expect(store.list).not.toHaveBeenCalled();
@@ -154,14 +171,14 @@ describe("sync", () => {
     expect(linear.listIssues).toHaveBeenCalledWith(
       expect.objectContaining({ updatedSince: "2026-10-04T00:00:00.000Z", after: null }),
     );
-    // The issue NS-4 is at the cursor and is stored already.
+    // The issue WT-4 is at the cursor and is stored already.
     expect(store.upsert).toHaveBeenCalledWith([newer], {});
   });
 
   it("fills the store again after the API loses its rows", async () => {
     const { linear } = fakeLinearIssues([linearIssue(), ...closed]);
     const store = fakeStore();
-    const { sync } = createSync({ client: store.client, linear });
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
     await sync();
 
     store.rows.clear();
@@ -176,7 +193,7 @@ describe("sync", () => {
     const all = Array.from({ length: 150 }, (_, n) => linearIssue({ key: `WT-${n + 1}`, updatedAt: at(n) }));
     const { linear } = fakeLinearIssues(all);
     const store = fakeStore();
-    const { sync } = createSync({ client: store.client, linear });
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
     const upsert = store.upsert.getMockImplementation()!;
     store.upsert.mockImplementationOnce(upsert).mockRejectedValueOnce(new Error("The API is down"));
 
@@ -191,7 +208,7 @@ describe("sync", () => {
   it("removes a stored issue that Linear then deletes, and one that moves out of the teams, before the upserts", async () => {
     const { state, linear } = fakeLinearIssues([linearIssue(), linearIssue({ key: "WT-2" }), linearIssue({ key: "WT-3" })]);
     const store = fakeStore();
-    const { sync } = createSync({ client: store.client, linear });
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
     await sync();
     expect(store.remove).not.toHaveBeenCalled();
 
@@ -213,7 +230,7 @@ describe("sync", () => {
   it("removes the gone keys of all the pages in one call", async () => {
     const { state, linear } = fakeLinearIssues([linearIssue({ key: "WT-1" }), linearIssue({ key: "WT-2" }), linearIssue({ key: "WT-3" })]);
     const store = fakeStore();
-    const { sync } = createSync({ client: store.client, linear });
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
     await sync();
 
     // Three issues change, so the sync reads two pages, and each page gives gone keys.
@@ -232,7 +249,7 @@ describe("sync", () => {
   it("does not store the older copy of an issue that a later page of the same fetch gives as gone", async () => {
     const { linear } = fakeLinearIssues([linearIssue({ key: "WT-1" }), linearIssue({ key: "WT-2" })]);
     const store = fakeStore();
-    const { sync } = createSync({ client: store.client, linear });
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
     await sync();
 
     // Linear changes WT-2, then deletes it while the sync reads the pages: page 1 gives it, page 2 gives it as gone.
@@ -250,7 +267,7 @@ describe("sync", () => {
   it("stores the newer copy of an issue that a later page of the same fetch gives after it gave it as gone", async () => {
     const { linear } = fakeLinearIssues([linearIssue({ key: "WT-1" }), linearIssue({ key: "WT-2" })]);
     const store = fakeStore();
-    const { sync } = createSync({ client: store.client, linear });
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
     await sync();
 
     // Linear deletes WT-2, then restores it while the sync reads the pages: page 1 gives it as gone, page 2 gives it.
@@ -268,7 +285,7 @@ describe("sync", () => {
   it("stores nothing when the remove fails, and removes the same issues on the next sync", async () => {
     const { state, linear } = fakeLinearIssues([linearIssue(), linearIssue({ key: "WT-2" })]);
     const store = fakeStore();
-    const { sync } = createSync({ client: store.client, linear });
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
     await sync();
 
     const later = "2026-10-05T00:00:00.000Z";
@@ -289,7 +306,7 @@ describe("sync", () => {
   it("writes the issue at the cursor again when it changes", async () => {
     const { state, linear } = fakeLinearIssues([linearIssue(), ...closed]);
     const store = fakeStore();
-    const { sync } = createSync({ client: store.client, linear });
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
     await sync();
 
     const changed = { ...closed[2]!, title: "New title", updatedAt: "2026-10-04T00:00:01.000Z" };
@@ -297,13 +314,13 @@ describe("sync", () => {
     await sync();
 
     expect(store.upsert).toHaveBeenLastCalledWith([changed], {});
-    expect(store.rows.get("NS-4")).toMatchObject({ title: "New title" });
+    expect(store.rows.get("WT-4")).toMatchObject({ title: "New title" });
   });
 
   it("stores nothing when a Linear page fails, and gets all the issues on the next call", async () => {
     const { linear } = fakeLinearIssues([linearIssue(), ...closed]);
     const store = fakeStore();
-    const { sync } = createSync({ client: store.client, linear });
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
     linear.listIssues.mockImplementationOnce(async () => ({ issues: [linearIssue()], gone: [], next: "1" }));
     linear.listIssues.mockRejectedValueOnce(new Error("Linear is down"));
 
@@ -329,7 +346,7 @@ describe("sync", () => {
         return list(input);
       });
       const store = fakeStore();
-      await createSync({ client: store.client, linear }).sync();
+      await createSync({ team: "WT", client: store.client, linear }).sync();
 
       expect(store.upsert).toHaveBeenCalledTimes(2);
       for (const [, opts] of store.upsert.mock.calls) expect(opts).toEqual({ fetchStartedAt: "2026-10-24T10:00:00.000Z" });
@@ -341,7 +358,7 @@ describe("sync", () => {
   it("sends no fetchStartedAt on a sync with a cursor", async () => {
     const { state, linear } = fakeLinearIssues([linearIssue(), ...closed]);
     const store = fakeStore();
-    const { sync } = createSync({ client: store.client, linear });
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
     await sync();
 
     state.issues = [linearIssue({ title: "New title", updatedAt: "2026-10-10T00:00:00.000Z" }), ...closed];
@@ -359,14 +376,14 @@ const blocking = (issue: string, key: string, status = "In Progress", closedAt: 
 
 describe("the blockers", () => {
   it("reads all the relations, page by page, and replaces the stored ones on each sync", async () => {
-    const all = [blocking("WT-1", "WT-2"), blocking("WT-1", "NS-3"), blocking("NS-4", "OPS-1", "Done", "2026-10-02T00:00:00.000Z")];
+    const all = [blocking("WT-1", "WT-2"), blocking("WT-1", "NS-3"), blocking("WT-4", "OPS-1", "Done", "2026-10-02T00:00:00.000Z")];
     const { state, linear } = fakeLinearIssues([linearIssue(), ...closed], all);
     const store = fakeStore();
-    const { sync } = createSync({ client: store.client, linear });
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
     await sync();
 
     expect(linear.listBlockings).toHaveBeenCalledTimes(2);
-    expect(linear.listBlockings).toHaveBeenCalledWith({ teams: ["NS", "WT"], after: null });
+    expect(linear.listBlockings).toHaveBeenCalledWith({ teams: ["WT"], after: null });
     expect(store.blockings).toEqual(all);
 
     // A removed relation does not change the updatedAt of the issue. The next sync still sees it.
@@ -379,7 +396,7 @@ describe("the blockers", () => {
   it("stores the relations after the issues and before the time of the sync", async () => {
     const { linear } = fakeLinearIssues([linearIssue()], [blocking("WT-1", "WT-2")]);
     const store = fakeStore();
-    await createSync({ client: store.client, linear }).sync();
+    await createSync({ team: "WT", client: store.client, linear }).sync();
 
     const order = (fn: { mock: { invocationCallOrder: number[] } }) => fn.mock.invocationCallOrder[0]!;
     expect(order(store.setBlockers)).toBeGreaterThan(order(store.upsert));
@@ -392,7 +409,7 @@ describe("the blockers", () => {
     linear.listBlockings.mockImplementationOnce(async () => ({ blockings: [blocking("WT-1", "WT-2")], next: "2" }));
     linear.listBlockings.mockRejectedValueOnce(new Error("Linear is down"));
 
-    await expect(createSync({ client: store.client, linear }).sync()).rejects.toThrow("Linear is down");
+    await expect(createSync({ team: "WT", client: store.client, linear }).sync()).rejects.toThrow("Linear is down");
     expect(store.setBlockers).not.toHaveBeenCalled();
     expect(store.synced).not.toHaveBeenCalled();
   });
@@ -406,7 +423,7 @@ describe("the blockers", () => {
       return new Promise(() => {});
     });
 
-    await expect(createSync({ client: store.client, linear }).sync(stop.signal)).rejects.toThrow();
+    await expect(createSync({ team: "WT", client: store.client, linear }).sync(stop.signal)).rejects.toThrow();
     expect(store.setBlockers).not.toHaveBeenCalled();
     expect(store.synced).not.toHaveBeenCalled();
   });
@@ -416,7 +433,7 @@ describe("the time of the last successful sync", () => {
   it("is sent after each sync that ends with no error, also when no issue changed", async () => {
     const { linear } = fakeLinearIssues([linearIssue(), ...closed]);
     const store = fakeStore();
-    const { sync } = createSync({ client: store.client, linear });
+    const { sync } = createSync({ team: "WT", client: store.client, linear });
     await sync();
     expect(store.synced).toHaveBeenCalledTimes(1);
     expect(store.synced.mock.invocationCallOrder[0]).toBeGreaterThan(store.upsert.mock.invocationCallOrder[0]!);
@@ -431,7 +448,7 @@ describe("the time of the last successful sync", () => {
     const store = fakeStore();
     linear.listIssues.mockRejectedValueOnce(new Error("Linear is down"));
 
-    await expect(createSync({ client: store.client, linear }).sync()).rejects.toThrow("Linear is down");
+    await expect(createSync({ team: "WT", client: store.client, linear }).sync()).rejects.toThrow("Linear is down");
     expect(store.synced).not.toHaveBeenCalled();
   });
 
@@ -440,7 +457,7 @@ describe("the time of the last successful sync", () => {
     const store = fakeStore();
     store.upsert.mockRejectedValueOnce(new Error("The API is down"));
 
-    await expect(createSync({ client: store.client, linear }).sync()).rejects.toThrow("The API is down");
+    await expect(createSync({ team: "WT", client: store.client, linear }).sync()).rejects.toThrow("The API is down");
     expect(store.synced).not.toHaveBeenCalled();
   });
 
@@ -453,7 +470,7 @@ describe("the time of the last successful sync", () => {
       return issues.map((i) => ({ ...i, syncedAt: "2026-10-24T00:00:00.000Z", blockers: [] }) as Issue);
     });
 
-    await expect(createSync({ client: store.client, linear }).sync(stop.signal)).rejects.toThrow();
+    await expect(createSync({ team: "WT", client: store.client, linear }).sync(stop.signal)).rejects.toThrow();
     expect(store.synced).not.toHaveBeenCalled();
   });
 });
@@ -483,7 +500,7 @@ describe("toIssue", () => {
   };
 
   it("keeps the GitHub PR links of the issue and no other link", () => {
-    expect(toIssue(node)).toEqual({
+    expect(toIssue(node, ["WT"])).toEqual({
       key: "WT-5",
       previousKeys: [],
       movedIn: false,
@@ -500,26 +517,30 @@ describe("toIssue", () => {
     });
   });
 
-  it("gives an issue that moved to another team the keys it had before", () => {
-    const moved = toIssue({ ...node, identifier: "NS-12", team: { key: "NS" }, previousIdentifiers: ["WT-5"] });
-    expect(moved).toMatchObject({ key: "NS-12", team: "NS", previousKeys: ["WT-5"] });
+  // ADR 0033: the API ends the open watch of a previous key of another team (WT-796).
+  it("gives an issue that moved in from another team each previous key, and movedIn", () => {
+    const moved = toIssue({ ...node, identifier: "NS-12", team: { key: "NS" }, previousIdentifiers: ["WT-5"] }, ["NS"]);
+    expect(moved).toMatchObject({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], movedIn: true });
+    expect(UpsertIssue.safeParse(moved).success).toBe(true);
   });
 
-  it("keeps only the previous keys and the parent of the stored teams", () => {
-    const moved = toIssue({ ...node, previousIdentifiers: ["WT-5", "AB2-3", "OPS-9"] });
-    expect(moved.previousKeys).toEqual(["WT-5"]);
+  it("drops a previous key and a parent that are not IssueKeys, and keeps a parent of another team", () => {
+    const moved = toIssue({ ...node, previousIdentifiers: ["WT-5", "AB2-3", "OPS-9"] }, ["WT"]);
+    expect(moved.previousKeys).toEqual(["WT-5", "OPS-9"]);
     expect(UpsertIssue.safeParse(moved).success).toBe(true);
-    expect(toIssue({ ...node, parent: { identifier: "AB2-3" } }).parent).toBeNull();
-    expect(toIssue({ ...node, parent: { identifier: "OPS-9" } }).parent).toBeNull();
-    expect(toIssue({ ...node, parent: { identifier: "NS-1" } }).parent).toBe("NS-1");
+    expect(toIssue({ ...node, parent: { identifier: "AB2-3" } }, ["WT"]).parent).toBeNull();
+    expect(toIssue({ ...node, parent: { identifier: "OPS-9" } }, ["WT"]).parent).toBe("OPS-9");
+    expect(toIssue({ ...node, parent: { identifier: "NS-1" } }, ["WT"]).parent).toBe("NS-1");
   });
 
   it.each([
-    [["OPS-5"], [], true],
+    [["OPS-5"], ["OPS-5"], true],
+    [["NS-5"], ["NS-5"], true],
+    [["AB2-3"], [], true],
     [["WT-3"], ["WT-3"], false],
     [[], [], false],
-  ])("gives previousIdentifiers %j the previous keys %j and movedIn %s", (previousIdentifiers, previousKeys, movedIn) => {
-    expect(toIssue({ ...node, identifier: "WT-9", previousIdentifiers })).toMatchObject({ previousKeys, movedIn });
+  ])("gives previousIdentifiers %j the previous keys %j and movedIn %s in the sync of WT", (previousIdentifiers, previousKeys, movedIn) => {
+    expect(toIssue({ ...node, identifier: "WT-9", previousIdentifiers }, ["WT"])).toMatchObject({ previousKeys, movedIn });
   });
 
   it.each([
@@ -527,7 +548,7 @@ describe("toIssue", () => {
     ["Canceled", { canceledAt: "2026-10-07T00:00:00.000Z" }],
     ["Duplicate", { canceledAt: "2026-10-07T00:00:00.000Z" }],
   ])("gives a %s issue its title, description, PR links and closedAt", (status, at) => {
-    const issue = toIssue({ ...node, ...at, state: { name: status }, description: null });
+    const issue = toIssue({ ...node, ...at, state: { name: status }, description: null }, ["WT"]);
     expect(issue).toMatchObject({
       status,
       title: "Ship it",
@@ -544,6 +565,7 @@ describe("serve", () => {
     const linear = fakeLinear();
     const logs: string[] = [];
     const runner = createRunner({
+      team: "WT",
       lease: TEST_LEASE,
       client,
       query: () => (async function* () {})(),

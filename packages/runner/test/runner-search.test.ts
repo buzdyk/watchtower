@@ -21,6 +21,7 @@ describe("the search of the runner", () => {
     const log = vi.fn();
     const env = { PATH: "/bin" };
     createRunner({
+      team: "WT",
       lease: TEST_LEASE,
       client,
       query: q.query,
@@ -32,6 +33,7 @@ describe("the search of the runner", () => {
       log,
       jev,
     });
-    expect(createWebSearch).toHaveBeenCalledWith({ query: q.query, client, env, log, jev });
+    // The client of the team of the runner (teamClient), with the calls of the fake client.
+    expect(createWebSearch).toHaveBeenCalledWith({ query: q.query, client: expect.objectContaining({ asks: client.asks }), env, log, jev });
   });
 });

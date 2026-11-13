@@ -94,6 +94,7 @@ function setup({
   );
   const q = fakeQuery(done);
   const runner = createRunner({
+    team: "WT",
     lease: TEST_LEASE,
     client,
     query: q.query,

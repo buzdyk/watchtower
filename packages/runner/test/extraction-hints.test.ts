@@ -392,6 +392,7 @@ describe("serve", () => {
   function setup(jev?: JevPort, prBase?: string) {
     const { fake, client } = fakeClient();
     const runner = createRunner({
+      team: "WT",
       lease: TEST_LEASE,
       prBase,
       client,

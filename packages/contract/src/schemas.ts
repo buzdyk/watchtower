@@ -12,8 +12,8 @@ export const Timestamp = z
 export const IssueKey = z.string().regex(/^[A-Z]+-\d+$/, "Linear issue key, for example WT-12");
 
 // The key of a Linear team. The teams of the api are the teams that have a runner report (ADR 0033), not a fixed
-// list. options lists the teams of the runner and the web app until they read the teams from the api (WT-427,
-// WT-431). It is not in the shape.
+// list. options lists the teams of the web app until it reads the teams from the api (WT-431). It is not in the
+// shape.
 export const Team = Object.assign(z.string().regex(/^[A-Z]+$/), { options: ["NS", "WT"] as const });
 // The key of a blocker. The blocker can be in a team that Watch Tower does not store, and the key of
 // such a team can have a digit, for example AB2-3. Only an IssueKey has an issue page.
@@ -1036,9 +1036,6 @@ export const ISSUE_LEFT_TEAM = "The issue left the team of the watch.";
 
 // --- Issues ----------------------------------------------------------------
 
-// The teams that record_extraction takes, until it takes only the teams that have a runner report (ADR 0033).
-export const ExtractionTeam = z.enum(Team.options);
-
 // The team of a route that keeps one state for each team: the runner report and lease, the checkout, disk and
 // stacks reports, and the cursor, sync status, first sync and blockers of the issues. WT when the query has none.
 export const TeamQuery = z.object({ team: Team.default("WT") });
@@ -1654,7 +1651,8 @@ export const RecordExtraction = z.object({
   runId: Id,
   title: z.string().trim().min(1),
   body: z.string().default(""),
-  team: ExtractionTeam,
+  // A team with a runner report, else WT. The runner offers the teams of GET /runners (ADR 0033).
+  team: Team,
   // As in CreateQuestion.
   toolCallId: z.string().min(1).optional(),
 });
@@ -2239,7 +2237,6 @@ export type UpdateRun = z.input<typeof UpdateRun>;
 export type InterruptRun = z.input<typeof InterruptRun>;
 export type Team = z.infer<typeof Team>;
 export type TeamQuery = z.input<typeof TeamQuery>;
-export type ExtractionTeam = z.infer<typeof ExtractionTeam>;
 export type IssuePr = z.infer<typeof IssuePr>;
 export type IssueBlocker = z.infer<typeof IssueBlocker>;
 export type IssueBlocking = z.infer<typeof IssueBlocking>;
