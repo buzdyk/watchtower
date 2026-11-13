@@ -12,17 +12,17 @@ Its pid is in `.data/supervisor.pid`, and its log is `.data/supervisor.log`. `ma
 
 `make supervisor` shows the time that it waits. A second `SIGINT` or `SIGTERM` during the wait does not kill the supervisor: the supervisor logs a line and continues to wait.
 
-The supervisor reports `PUT /supervisor` with its pid each minute. The web app disables the ops buttons when it has no current report.
+The supervisor reports `PUT /supervisor` with its pid each minute. The web app disables the ops buttons when it has no current report. `POST /ops` gives 400 for a team other than `WT` with no current supervisor report of that team. A report is current for 2 minutes (`SUPERVISOR_STALE_MS`), in the api and in the web app. Only a supervisor claims an ops run: with no supervisor, the run stays queued.
 
 ## The team
 
-Each supervisor works for one team ([ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), Ops). It reads the team from `WATCHTOWER_TEAM`, and the team is `WT` when it is not set. A value that is not the key of a Linear team (`^[A-Z][A-Z0-9]*$`) stops `cli.ts supervise` with exit 1 and a log line. The start line of the log has the team.
+Each supervisor works for one team ([ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), Ops). It reads the team from `WATCHTOWER_TEAM` through `teamFromEnv` of `packages/runner/src/team.ts`, as the runner does, and sends it on each call to a route of one team (`teamClient`). The supervisor itself has no default: when `WATCHTOWER_TEAM` is not set or is empty, or is not the key of a Linear team, `cli.ts supervise` stops with exit 1 and a log line. `make supervisor` and `make up` give it `WT` when the shell and the command line have no `WATCHTOWER_TEAM`. The start line of the log has the team.
 
 The supervisor sends the team on each api call that has a team:
 
 - `PUT /supervisor?team`: the report of its team only.
 - `POST /runs/claim` and `GET /wakeups`: only the ops runs of its team and their wakeups.
-- `GET /runs?status=running&team`: the stale check interrupts only a stale ops run of its team. `op_check` and the `go-on` check of `op_execute` list only the running runs of its team.
+- `GET /runs?status=running&team`: the stale check interrupts only a stale ops run of its team. For `pull` and `runner`, `op_check` and the `go-on` check of `op_execute` list only the running runs of its team. For `up` and `release`, they send no team and list the running runs of each team: these actions restart the api that the runner of each team uses.
 - `GET /runner?team`: `op_execute` and `op_health` read the runner lease of its team. In a project, `op_health` also reads the contract version in the report of the runner of its team.
 
 Only the supervisor of `WT` runs `pull`, `up` and `release`. `POST /ops` makes such a run only for `WT`. When a supervisor of another team claims or resumes one, the run fails with "Only the supervisor of WT runs pull, up and release." (`NOT_WT_ACTION`), and no turn starts.
@@ -56,14 +56,16 @@ In `WT`, `runner` is `make runner`, and the supervisor does not exit after the r
 | `up` | `make up` |
 | `release` | `git fetch origin main && git merge --ff-only origin/main && make install`, then `make up` or `make runner` when the files since the previous release name it as the follow-up |
 
+When `main` has commits that `origin/main` does not have, `pull` and `release` merge `origin/main` into them and push `main`: see [local commits on main](#local-commits-on-main).
+
 The command runs in the checkout of the supervisor. Its env has no `WATCHTOWER_RUN` and none of the pnpm script variables (`npm_*`, `pnpm_*`, `PNPM_*`, `INIT_CWD`) of the `pnpm start` that started the supervisor: with them, the `pnpm start` of `make runner` skips the runner package as a recursion, and no runner starts. In a worktree, the Makefile gives `WORKTREE_RUNNER=1` to the supervisor, and the command keeps it: `make up` there starts a runner again.
 
 ## The ops agent
 
 The supervisor claims the ops runs and their wakeups, one run at a time. For each run it starts an Agent SDK session with only these tools:
 
-- `op_check` reads the running runs, the branch, the changed tracked files, the commits ahead of and behind `origin/main`, the compose services and the runner pid. For a pull and a release, it first runs `git fetch origin main`. A running run that the contract cannot read is in the list with `unreadable: true`. When the fetch fails, the commits ahead count against an old `origin/main`, so they give no blocker.
-- `op_execute` runs the command of the action once in a run. Before it runs, it posts "The supervisor runs `<command>`." in the messages of the watch. A later turn finds that message, so the command does not run again after a restart of the supervisor.
+- `op_check` reads the running runs, the branch, the changed tracked files, the commits ahead of and behind `origin/main`, the compose services and the runner pid. For a pull and a release, it first runs `git fetch origin main`. A running run that the contract cannot read is in the list with `unreadable: true`. `command` is the command that `op_execute` runs for this checkout: with commits ahead, the merge and the push. When the fetch fails, the commits ahead count against an old `origin/main`, so `command` gives both commands.
+- `op_execute` runs the command of the action once in a run. Before it runs, it posts "The supervisor runs `<command>`." in the messages of the watch, with the command for the commits ahead after its fetch. A later turn finds that message, with either command, so the command does not run again after a restart of the supervisor.
 - `op_health` reads the compose services, `GET /health` of the api and the runner lease. After `up` it waits up to 3 minutes for each service to be healthy. After `runner` it waits up to 1 minute for a new runner lease. After `release` it waits up to 3 minutes for each service to be healthy, and after the follow-up `runner` also for a new runner lease.
 - `ask_question` asks the user, as in the other runs.
 - `op_finish` ends the run with a status and a summary.
@@ -73,7 +75,7 @@ The session has no built-in tools and no settings, and a hook denies each other 
 `op_execute` refuses:
 
 - `runner`, `up` and `release` while other runs are running, unless the user answered `go-on` to a question of this run.
-- `pull` and `release` when `git fetch origin main` fails, or when the checkout is on another branch, has changes to tracked files, or has commits that `origin/main` does not have.
+- `pull` and `release` when `git fetch origin main` fails, or when the checkout is on another branch, has changes to tracked files or has a merge in progress (`MERGE_HEAD`). Commits that `origin/main` does not have are no blocker: see [local commits on main](#local-commits-on-main).
 - `release` when the api has no release of the run, or when the supervisor cannot read it.
 - a second call in a run.
 
@@ -89,13 +91,38 @@ The supervisor reports the release of a release run with `reportRelease` in `src
 | `packages/runner` or `packages/contract`, and no file of the `up` row | `runner` |
 | Other files: the api and the web app reload them | none |
 
-The supervisor sets the follow-up of a pull from these rules, not from the agent. A pull that fails before the fast-forward names no follow-up.
+The supervisor sets the follow-up of a pull from these rules, not from the agent. A pull that fails before the merge names no follow-up.
 
-When the fast-forward changes a file in `packages/runner/src` or in `packages/contract`, the summary says "The pull changed the supervisor. Run `make supervisor` to load the new supervisor." `make supervisor` is not an ops action, so it is not a follow-up.
+The supervisor reads each file list of git with `-z` and `core.quotePath=false`: the files of the merge (`git -c core.quotePath=false diff --name-only -z <before> <after>`), the files since the previous release, and the changed tracked files of `op_check` (`git -c core.quotePath=false status --porcelain -z --untracked-files=no`). git then gives each path as it is, also a path with a character that is not ASCII. Without them, git puts such a path in quotes, and the path does not match a rule. For a rename or a copy, the list of changed tracked files has the new path.
 
-The pull never resets, stashes or forces. When the fast-forward succeeds and `make install` fails, the run fails and says that the fast-forward happened. A new pull then runs the install again. The new pull changes no files and names no follow-up, so the failed run names it: in `opsFollowUp`, and in the summary as "After the install succeeds, run up."
+When the merge changes a file in `packages/runner/src` or in `packages/contract`, the summary says "The pull changed the supervisor. Run `make supervisor` to load the new supervisor." `make supervisor` is not an ops action, so it is not a follow-up.
 
-A merge that times out can move HEAD before it stops ([ADR 0017](adrs/0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). Then the failed run also says that the fast-forward happened, and names the follow-up of the files that the fast-forward changed. When git cannot read HEAD or the diff after the merge, the files are not known: the follow-up is `up`, and the summary says to run `make supervisor`. This is also true after a merge that exited 0. Then the git error is in the output, the steps go on, and the exit code stays 0. The merge changes the work tree before it moves HEAD, so a stopped merge can leave changes to tracked files, also when HEAD did not move. The summary then says that the next pull refuses until a person cleans them.
+The pull never resets, stashes or forces. When the merge succeeds and `make install` fails, the run fails and says that the merge happened. A new pull then runs the install again. The new pull changes no files and names no follow-up, so the failed run names it: in `opsFollowUp`, and in the summary as "After the install succeeds, run up."
+
+A merge that times out can move HEAD before it stops ([ADR 0017](adrs/0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). Then the failed run also says that the merge happened, and names the follow-up of the files that the merge changed. When git cannot read HEAD or the diff after the merge, the files are not known: the follow-up is `up`, and the summary says to run `make supervisor`. This is also true after a merge that exited 0. Then the git error is in the output, the steps go on, and the exit code stays 0. The merge changes the work tree before it moves HEAD, so a stopped merge can leave changes to tracked files, also when HEAD did not move. The summary then says that the next pull refuses until a person cleans them.
+
+## Local commits on main
+
+`pull` and `release` take their steps from the checkout after `git fetch origin main` ([ADR 0035](adrs/0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md)). `ahead` is the count of the commits of `main` that `origin/main` does not have.
+
+| Checkout | Steps |
+| -- | -- |
+| `ahead` 0 | `git fetch origin main && git merge --ff-only origin/main && make install` |
+| `ahead` more than 0 | `git fetch origin main && git merge --no-edit origin/main && git push origin main && make install` |
+
+A release then runs its follow-up. The merge has a timeout of 60 s, and the push 120 s. The push runs with `GIT_TERMINAL_PROMPT=0` and the git credentials of the checkout. The merge commit takes the git identity of the checkout.
+
+| The run | Result |
+| -- | -- |
+| `ahead` more than 0, `behind` 0 | The merge is a no-op, so there is no merge commit. The push sends the local commits, then the steps go on. |
+| `ahead` more than 0, `behind` more than 0, no conflict | A merge commit, then the push, then the steps go on. |
+| The merge has a conflict | The supervisor reads the files with a conflict (`git -c core.quotePath=false diff --name-only -z --diff-filter=U`), then runs `git merge --abort`. The run fails at the merge step. `op_execute` gives the files in `conflicts`, and the summary lists them and says that HEAD and the work tree did not move. Nothing is pushed. When git cannot read the files, `op_execute` gives no `conflicts`, and the summary says so. |
+| The merge fails or times out with a merge in progress (`MERGE_HEAD`) | `git merge --abort`, then the run fails at the merge step with the output. When the abort fails, the summary says that the merge stays in progress, and a person ends it. The supervisor aborts only a merge that the run started: `MERGE_HEAD` did not exist before the merge step. |
+| git cannot read `MERGE_HEAD` before the merge step: `git rev-parse -q --verify MERGE_HEAD` exits with a code other than 0 or 1 | The merge does not run, and no abort runs. The run fails at the merge step with the exit code of the read, and the output has the read. `op_execute` gives `mergeNotRun: true`. The summary says that the merge did not run and that nothing was pushed. |
+| The push is rejected | The run fails at the push step with the output. The merge commit stays, and nothing resets it. The summary says that the next pull or release merges and pushes again. A pull names the follow-up of the merged files, as after a failed `make install`. |
+| The push times out | The run fails at the push step with the output. The summary says that `origin/main` can have the local commits, that nothing was reset, and that the next pull or release fetches `origin/main` and pushes what it does not have. A pull names the follow-up of the merged files. |
+
+The ops agent resolves no conflict. A person merges `origin/main` into `main`, resolves the conflict and pushes `main`. A done run says in its summary how many local commits it pushed. The update of the primary checkout by the runner ([ADR 0013](adrs/0013-merge-runs-and-the-update-of-the-primary-checkout.md)) still skips a base with local commits.
 
 ## A release
 
@@ -103,24 +130,25 @@ A release is a pull, then a follow-up, in one run ([ADR 0023](adrs/0023-a-releas
 
 | Step | Runs when |
 | -- | -- |
-| `git fetch origin main`, `git merge --ff-only origin/main`, `make install` | always |
-| `make up` | the follow-up of the files of `git diff --name-only <prevSha> HEAD` is `up`, or `prevSha` is null (the first release) |
+| `git fetch origin main`, `git merge --ff-only origin/main`, `make install`, or with local commits `git fetch origin main`, `git merge --no-edit origin/main`, `git push origin main`, `make install` | always |
+| `make up` | the follow-up of the files of `git -c core.quotePath=false diff --name-only -z <prevSha> HEAD` is `up`, or `prevSha` is null (the first release) |
 | `make runner` | the follow-up of these files is `runner` |
 
-The supervisor picks the follow-up with the rules of [the follow-up of a pull](#the-follow-up-of-a-pull), not the agent. These files give the follow-up also when the fast-forward is a no-op. When the rules name no follow-up, the release runs no follow-up. When git cannot read the files, the follow-up is `up`. A step runs only when the step before it exits 0. After the steps, `op_health` reads the health. A release is `done` only when each step exits 0 and the health is healthy: each service is healthy, the api answers, and after `make runner` a new runner holds the runner lease.
+The supervisor picks the follow-up with the rules of [the follow-up of a pull](#the-follow-up-of-a-pull), not the agent. These files give the follow-up also when the merge is a no-op. When the rules name no follow-up, the release runs no follow-up. When git cannot read the files, the follow-up is `up`. A step runs only when the step before it exits 0. After the steps, `op_health` reads the health. A release is `done` only when each step exits 0 and the health is healthy: each service is healthy, the api answers, and after `make runner` a new runner holds the runner lease.
 
 `POST /ops` with `release` writes the run and its release. `op_execute` reads the release of the run before the steps. The supervisor makes the report at `op_finish`. After the turn, it sends the report with `PUT /runs/:id/release`, before the end of the run:
 
 - `status`: the status of `op_finish`.
-- `sha`: the sha of HEAD at `op_finish`, also for a failed release.
+- `sha`: the sha of HEAD at `op_finish`, also for a failed release. After a failed fetch, merge or push with local commits, it can be a commit that `origin/main` does not have: the summary says that the checkout stays there. The next release takes its `prevSha` only from a `done` release.
 - `failedStep`: null for a done release. For a failed release:
   - the step that did not exit 0;
   - `op_health`: each step exited 0, and the health was not healthy;
   - `op_finish`: each step exited 0, the health was healthy or `op_health` did not read it, and the turn ended with no `op_finish`;
   - `op_execute`: a restart of the supervisor after `op_execute` lost the result of the steps;
   - null when `op_execute` did not run: a blocker, or the answer `stop`. Also null when the supervisor cannot read the messages of the watch, so it cannot tell whether `op_execute` ran. The summary then says why.
-- `prs`: the commits `Merge pull request #N from …` of `git log --first-parent <prevSha>..HEAD`, with the number, the title (the first line of the commit body) and the URL on the GitHub repo of `origin`. Empty for the first release (`prevSha` is null). A squash commit does not count as a PR. The runner merges with `gh pr merge --merge`. When the supervisor cannot read the list, it is empty, and `prsError` has the reason.
-- `prsError`: why the supervisor could not read the PR list: it cannot read the release of the run with `GET /releases`, or it cannot read the PRs from git (git fails, or `origin` is not a GitHub repo). It is the same line as the summary, masked as the summary. Then `prs` is empty. Null when the supervisor read the list, or when it read the release of the run and the release has no previous SHA (the first release).
+- `prs`: the PR merges of the main line from `prevSha` to the end of the range, oldest first, with the number, the title (the first line of the commit body) and the URL on the GitHub repo of `origin`. The main line is the first-parent chain from the end of the range down to `prevSha`. A merge commit that is not a PR merge, for example the merge of `origin/main` into local commits, also brings the main line of its second parent. A PR merge is a commit `Merge pull request #N from …`, and the commits of its PR branch do not count. The supervisor reads the main line with `git log --date-order --reverse <prevSha>..<end>` (`mergedPrs` in `src/ops.ts`). The end of the range is `git merge-base HEAD origin/main`: the newest commit that both HEAD and `origin/main` have. When `origin/main` has HEAD, the end is HEAD. After the fetch, the merge or the push failed with local commits, HEAD has commits that `origin/main` does not have, and GitHub has no page for them. After a failed push that follows a merge, the end is `origin/main`. After a failed fetch, an aborted merge or a release with no `op_execute`, the end is the old base of the local commits, so the list has no commit of `origin/main` that the release did not merge into HEAD. Any exit code of git other than 0, for example 1 when the two have no common commit, is an error, and `prsError` has it. So a release whose `op_check` fetched a new `origin/main`, and that failed before `op_execute`, lists no commit of the fetch. Empty for the first release (`prevSha` is null). When the supervisor cannot read the list, it is empty, and `prsError` has the reason.
+- `commits`: the commits of the main line that no PR brought, oldest first: a direct commit, or a squash commit. Each has its sha, its subject and the URL of the commit on the GitHub repo of `origin`. A merge commit that is not a PR merge is not in the list. The summary line of a done release names them: "…, and 3 commits with no PR: <12-char SHAs>." Empty for the first release, and when `prsError` is set. A supervisor before the field sends none, and the api stores none.
+- `prsError`: why the supervisor could not read the PR list: it cannot read the release of the run with `GET /releases`, or it cannot read the PRs from git (git fails, or `origin` is not a GitHub repo). It is the same line as the summary, masked as the summary. Then `prs` and `commits` are empty. Null when the supervisor read the list, or when it read the release of the run and the release has no previous SHA (the first release).
 
 The report goes out once: at `op_finish`, or when the turn ends with no `op_finish`. In the second case the run fails, and the report is `failed`, with the same rule for `failedStep`. When `op_execute` still runs at the end of the turn, the report waits for the result of the steps. When a release run ends with no report, the api sets the release `failed`, with no sha and no failed step. A restart of the supervisor in the middle of a release resumes the run as for each ops run. The steps do not run again, and the report goes out at the end of the new turn.
 

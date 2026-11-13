@@ -41,7 +41,7 @@ import {
 } from "../src/supervisor.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { assistant, deferred, fakeClient, init, question, release, result, run, serveRuns, settled, wakeup } from "./fakes.ts";
-import { callTool, fakeExec, isRead, tempCheckout } from "./ops-fakes.ts";
+import { callTool, DIFF, fakeExec, isRead, tempCheckout } from "./ops-fakes.ts";
 
 type Turn = (ctx: {
   options: Options;
@@ -86,6 +86,7 @@ async function setup(
     query: q.query,
     ops: createOps({ exec: exec.exec, cwd, env: { PATH: "/usr/bin" } }),
     cwd,
+    team: over.team ?? "WT",
     env: { PATH: "/usr/bin", WATCHTOWER_TOKEN: "s3cret" },
     pid: 4242,
     id: SUPERVISOR_ID,
@@ -94,7 +95,6 @@ async function setup(
     ...(over.now ? { now: over.now } : {}),
     ...(over.probe ? { probe: over.probe } : {}),
     ...(over.heartbeatMs ? { heartbeatMs: over.heartbeatMs } : {}),
-    ...(over.team ? { team: over.team } : {}),
   });
   return { fake, client, lease, exec, cwd, supervisor, calls: q.calls, log };
 }
@@ -244,7 +244,9 @@ describe("the supervisor", () => {
   describe("a release", () => {
     const HEAD = "b".repeat(40);
     const PREV = "c".repeat(40);
-    const LOG = "Merge pull request #281 from buzdyk/x\x1fRunner: send the replies\n\x1e\ndocs: a typo\x1f\x1e";
+    // The main line: a PR merge, then a direct commit (HEAD).
+    const [M1, C2] = ["1".repeat(40), "2".repeat(40)];
+    const LOG = `${M1}\x1f${PREV} ${"4".repeat(40)}\x1fMerge pull request #281 from buzdyk/x\x1fRunner: send the replies\n\x1e\n${C2}\x1f${M1}\x1fdocs: a typo\x1f\x1e`;
     const releaseTurn = (status: "done" | "failed", summary: string): Turn =>
       async function* ({ call }) {
         const check = await call(OP_CHECK);
@@ -276,10 +278,11 @@ describe("the supervisor", () => {
         "make install",
         "make up",
       ]);
-      expect(s.exec.lines()).toContain(`git diff --name-only ${PREV} HEAD`);
+      expect(s.exec.lines()).toContain(`${DIFF} ${PREV} HEAD`);
       expect(s.fake.releases.finish.mock.calls).toEqual([
-        ["ops1", { status: "done", sha: HEAD, failedStep: null, prs: [{ number: 281, title: "Runner: send the replies", url: "https://github.com/buzdyk/watchtower/pull/281" }], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }],
+        ["ops1", { status: "done", sha: HEAD, failedStep: null, prs: [{ number: 281, title: "Runner: send the replies", url: "https://github.com/buzdyk/watchtower/pull/281" }], commits: [{ sha: C2, subject: "docs: a typo", url: `https://github.com/buzdyk/watchtower/commit/${C2}` }], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }],
       ]);
+      expect(s.log).toHaveBeenCalledWith(`ops run ops1: release done at ${HEAD}, 1 PR, 1 commit with no PR`);
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "done", opsFollowUp: null, error: null }));
       const { report, end } = ends(s);
       expect(report[0]!).toBeLessThan(end);
@@ -290,7 +293,7 @@ describe("the supervisor", () => {
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
       expect(s.exec.lines().filter((l) => !isRead(l)).at(-1)).toBe("make up");
-      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "done", sha: HEAD, failedStep: null, prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS });
+      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "done", sha: HEAD, failedStep: null, prs: [], commits: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS });
     });
 
     it("asks while runs are running, and runs the steps only on go-on", async () => {
@@ -324,7 +327,7 @@ describe("the supervisor", () => {
       await tickAndWait(s.supervisor);
       expect(s.fake.questions.create).not.toHaveBeenCalled();
       expect(s.exec.lines().filter((l) => !isRead(l))).toEqual(["git fetch origin main"]);
-      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: "a".repeat(40), failedStep: null, prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS });
+      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: "a".repeat(40), failedStep: null, prs: [], commits: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS });
       const end = s.fake.runs.update.mock.calls.at(-1)![1] as { status: string; summary: string };
       expect(end.status).toBe("failed");
       expect(end.summary).toContain("The release did not run. The checkout is on feature, not on main.");
@@ -335,7 +338,7 @@ describe("the supervisor", () => {
       s.fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
-      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS });
+      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [], commits: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS });
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", opsFollowUp: null, error: expect.stringContaining("`make up` exited with 2.") }));
       expect(s.exec.lines().filter((l) => !isRead(l)).at(-1)).toBe("make up");
     });
@@ -344,7 +347,7 @@ describe("the supervisor", () => {
       const s = await setup([releaseTurn("failed", "The stack is not healthy.")], { exec: { services: [{ name: "watchtower-db", state: "exited", health: null }] } });
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
-      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: HEAD, failedStep: "op_health", prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS });
+      expect(s.fake.releases.finish).toHaveBeenCalledWith("ops1", { status: "failed", sha: HEAD, failedStep: "op_health", prs: [], commits: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS });
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", error: expect.stringContaining("watchtower-db is exited") }));
     });
 
@@ -377,7 +380,7 @@ describe("the supervisor", () => {
       await tickAndWait(s.supervisor);
       expect(s.exec.lines().filter((l) => !isRead(l))).toEqual([]);
       // The restart lost the result of the steps: the failed step is op_execute, not null.
-      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: "a".repeat(40), failedStep: "op_execute", prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }]]);
+      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: "a".repeat(40), failedStep: "op_execute", prs: [], commits: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }]]);
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed" }));
     });
 
@@ -548,7 +551,7 @@ describe("the supervisor", () => {
         );
         s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
         await tickAndWait(s.supervisor);
-        expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }]]);
+        expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [], commits: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }]]);
         const update = s.fake.runs.update.mock.calls.findIndex(([, u]) => (u as { status?: string }).status === "failed");
         expect(s.fake.releases.finish.mock.invocationCallOrder[0]!).toBeLessThan(s.fake.runs.update.mock.invocationCallOrder[update]!);
         expect(s.fake.runs.update.mock.calls[update]![1]).toMatchObject({ status: "failed", summary: expect.stringContaining(NO_FINISH) });
@@ -576,7 +579,7 @@ describe("the supervisor", () => {
         );
         s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
         await tickAndWait(s.supervisor);
-        expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: step, prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }]]);
+        expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: step, prs: [], commits: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }]]);
         expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", summary: expect.stringContaining(NO_FINISH) }));
       });
     }
@@ -604,7 +607,7 @@ describe("the supervisor", () => {
       expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ status: "failed" }));
       finish({ exitCode: 2, output: "boom\n" });
       await s.supervisor.idle();
-      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }]]);
+      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: HEAD, failedStep: "make up", prs: [], commits: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }]]);
       expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", expect.objectContaining({ status: "failed", summary: expect.stringContaining(NO_FINISH) }));
     });
 
@@ -636,7 +639,7 @@ describe("the supervisor", () => {
       s.fake.watches.messages.mockRejectedValue(new Error("the api is down"));
       s.fake.runs.claim.mockResolvedValueOnce(opsRun({ opsAction: "release" }));
       await tickAndWait(s.supervisor);
-      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: "a".repeat(40), failedStep: null, prs: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }]]);
+      expect(s.fake.releases.finish.mock.calls).toEqual([["ops1", { status: "failed", sha: "a".repeat(40), failedStep: null, prs: [], commits: [], prsError: null }, { timeoutMs: POST_TIMEOUT_MS }]]);
       expect(s.fake.runs.update).toHaveBeenLastCalledWith(
         "ops1",
         expect.objectContaining({
@@ -1902,6 +1905,56 @@ describe("the supervisor of a team", () => {
       expect(s.exec.lines()).toEqual([]);
     });
   }
+
+  // The run has an open question, so the restart alone does not get the answer of the other question. The run
+  // fails, so no later turn reads that answer.
+  it("acks each pending answer of a resumed pull run that it fails with NOT_WT_ACTION", async () => {
+    const s = await setup([], { team: "NS" });
+    const pending = [
+      wakeup({ id: "wr", runId: "ops1", reason: "runner-restarted", refId: "ops1" }),
+      wakeup({ id: "wk1", runId: "ops1", refId: "q1" }),
+    ];
+    s.fake.wakeups.pending.mockImplementation(async () => [...pending]);
+    s.fake.wakeups.ack.mockImplementation(async (id: string) => pending.splice(pending.findIndex((w) => w.id === id), 1)[0]!);
+    s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "pull", status: "interrupted", sdkSessionId: "sdk-ops" }));
+    s.fake.questions.list.mockImplementation(async (params) =>
+      params?.status === "open" ? [question({ id: "q2", runId: "ops1", issue: null, status: "open", answer: null })] : [],
+    );
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(0);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", { status: "failed", error: NOT_WT_ACTION, summary: NOT_WT_ACTION, runner: SUPERVISOR_ID });
+    expect(s.fake.wakeups.ack.mock.calls.map(([id]) => id)).toEqual(["wr", "wk1"]);
+    expect(pending).toEqual([]);
+  });
+
+  it("acks each answer of a run that it fails with NOT_WT_ACTION when an ack fails, and logs the failure", async () => {
+    const s = await setup([], { team: "NS" });
+    s.fake.wakeups.pending.mockResolvedValue([
+      wakeup({ id: "wk1", runId: "ops1", refId: "q1" }),
+      wakeup({ id: "wk2", runId: "ops1", refId: "q2" }),
+    ]);
+    s.fake.wakeups.ack.mockImplementation(async (id: string) => {
+      if (id === "wk1") throw new Error("api down");
+      return wakeup({ id });
+    });
+    s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "pull", status: "waiting", sdkSessionId: "sdk-ops" }));
+    s.fake.questions.list.mockResolvedValue([]);
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(0);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", { status: "failed", error: NOT_WT_ACTION, summary: NOT_WT_ACTION, runner: SUPERVISOR_ID });
+    expect(s.fake.wakeups.ack.mock.calls.map(([id]) => id)).toEqual(["wk1", "wk2"]);
+    expect(s.log).toHaveBeenCalledWith("ack question-answered q1: Error: api down. A later tick acks it.");
+
+    // The next tick acks wk1 once, and does not resume the failed run for it.
+    s.fake.wakeups.pending.mockResolvedValue([wakeup({ id: "wk1", runId: "ops1", refId: "q1" })]);
+    s.fake.wakeups.ack.mockReset().mockImplementation(async (id: string) => wakeup({ id }));
+    s.fake.runs.update.mockClear();
+    s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "pull", status: "failed", sdkSessionId: "sdk-ops" }));
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(0);
+    expect(s.fake.wakeups.ack.mock.calls.map(([id]) => id)).toEqual(["wk1"]);
+    expect(s.fake.runs.update).not.toHaveBeenCalledWith("ops1", expect.objectContaining({ status: "running" }));
+  });
 
   it("starts the turn of a claimed runner run", async () => {
     const s = await setup(

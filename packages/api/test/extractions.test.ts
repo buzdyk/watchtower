@@ -974,6 +974,8 @@ describe("fix here", () => {
 
     it("returns 409 on a done watch, and works after the user reopens the watch", async () => {
       const { call, client, run, e } = await inWorktree();
+      // A reopen needs the issue in the issue store.
+      await client.issues.upsert([issueInput({ key: "WT-1" })]);
       await client.runs.update(run.id, { status: "done" });
       await client.extractions.fixHere(e.id);
       const [wakeup] = await client.wakeups.pending();

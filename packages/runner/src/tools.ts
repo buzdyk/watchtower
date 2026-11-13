@@ -15,6 +15,8 @@ import {
   RecordDecision,
   RecordExtraction,
   SuggestIssues,
+  ExtractionTeam,
+  Team,
   UpdateQuestion,
   type Client,
   type RunKind,
@@ -58,9 +60,12 @@ export type ToolContext = {
   mask?: (text: string) => string;
   // The kind of the run. A chat and a check run get no record_check, and a check run gets only its own tools (ADR 0024).
   kind?: RunKind | null;
-  // False when the target repo of the runner is not the repo of Watch Tower, or the runner cannot read it: the run
-  // gets no record_check, as only a release of Watch Tower runs a check (ADR 0024).
+  // False in the runner of a team other than WT: the run gets no record_check, as only a release of Watch Tower runs a
+  // check (ADR 0024, ADR 0033).
   checks?: boolean;
+  // The teams of GET /runners (ADR 0033). record_extraction takes the ones that are in ExtractionTeam, else each team
+  // of ExtractionTeam.
+  teams?: readonly Team[];
   // The test PR of release_test_pr: a check run also gets the test tools, which write only to it and its watch
   // (ADR 0027). Another run ignores it.
   test?: Omit<TestToolContext, "client">;
@@ -148,6 +153,7 @@ export function createToolset({
   mask,
   kind = null,
   checks = true,
+  teams,
   test,
   search,
   secrets,
@@ -193,12 +199,16 @@ export function createToolset({
       }),
   );
 
+  // The team input takes only the teams of the runners that are in ExtractionTeam, as the API does, so the model sees
+  // them in the schema and the description, and a call with another team gets a tool error.
+  const [first, ...rest] = (teams ?? []).filter((t): t is ExtractionTeam => ExtractionTeam.safeParse(t).success);
+  const extractionTeam = first === undefined ? ExtractionTeam : z.enum([first, ...rest]);
   const recordExtraction = tool(
     RECORD_EXTRACTION,
-    "Record work that has no ticket as an extraction on this watch: a short title, what the work is, and the Linear team (NS or WT). The user files it to Linear or drops it. The run goes on.",
-    extractionShape,
+    `Record work that has no ticket as an extraction on this watch: a short title, what the work is, and the Linear team${first === undefined ? "" : ` (${[first, ...rest].join(", ")})`}. The user files it to Linear or drops it. The run goes on.`,
+    { ...extractionShape, team: extractionTeam },
     (args, extra) =>
-      call(RecordExtraction, { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
+      call(RecordExtraction.extend({ team: extractionTeam }), { ...args, runId, toolCallId: toolCallId(extra) }, async (input) => {
         const extraction = await client.extractions.record(input);
         return { extractionId: extraction.id, status: "recorded" };
       }),
@@ -238,8 +248,8 @@ export function createToolset({
   const tools: SdkMcpToolDefinition<any>[] = questionTools();
   if (!issue && readsLinear) tools.push(suggestIssues);
   tools.push(recordExtraction, recordAsk);
-  // A check that needs the change on main and live. A chat leads no PR, and only a run in the repo of Watch Tower
-  // records one (ADR 0024).
+  // A check that needs the change on main and live. A chat leads no PR, and only a run of the WT runner records one
+  // (ADR 0024, ADR 0033).
   if (kind !== "chat" && checks) {
     tools.push(
       tool(

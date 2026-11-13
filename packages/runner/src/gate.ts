@@ -22,6 +22,8 @@ export type GateContext = {
   handoff?: { pr: number; merge?: boolean; answer?: boolean };
   // True for a run with save_issue_document and upload_proof (ADR 0028). Its Linear deny reason names both.
   documents?: boolean;
+  // The plugin directory of the turn (ADR 0034). A deny reason names a script of the bundle with its full path.
+  bundle?: string;
   // True for a tool call of a subagent. A subagent does not ask the user, does not hand back and does not save
   // the replies.
   subagent?: boolean;
@@ -64,7 +66,10 @@ function answerSends(ctx: GateContext): string {
   return `An answer run does not push and does not post. ${save} The user sends the replies from the watch.`;
 }
 // The end of the deny reason of a GraphQL read in an answer run: gh api sends a GraphQL query as a POST.
-const GRAPHQL_READ = "Read the threads with scripts/open-threads, or with gh api GET on the REST endpoints.";
+function graphqlRead(bundle: string | undefined): string {
+  const script = bundle ? `${bundle}/scripts/open-threads` : "scripts/open-threads";
+  return `Read the threads with ${script}, or with gh api GET on the REST endpoints.`;
+}
 // A prefix rule and not a list, so a write tool that Linear adds later stays blocked.
 const LINEAR_READS = /^(get|list|search)_/;
 
@@ -88,13 +93,13 @@ export function checkToolUse(toolName: string, input: unknown, ctx: GateContext)
 
 export function pushGate(
   worktree: string,
-  { handoff, documents }: Pick<GateContext, "handoff" | "documents"> = {},
+  { handoff, documents, bundle }: Pick<GateContext, "handoff" | "documents" | "bundle"> = {},
 ): HookCallback {
   return async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {};
     // The SDK sets agent_id only for the tool calls of a subagent.
     const subagent = input.agent_id !== undefined;
-    const decision = checkToolUse(input.tool_name, input.tool_input, { worktree, handoff, documents, subagent });
+    const decision = checkToolUse(input.tool_name, input.tool_input, { worktree, handoff, documents, bundle, subagent });
     if (decision.allow) return {};
     return {
       hookSpecificOutput: {
@@ -219,8 +224,8 @@ function checkGh(all: string[], ctx: GateContext): string | null {
     const what = group === "api" ? `gh api with method ${apiMethod(apiArgs(args))}` : `gh ${[group, action].filter(Boolean).join(" ")}`;
     // A GraphQL query that only reads, such as the query of the open threads, gets the ways to read them.
     const api = group === "api" ? apiArgs(args) : [];
-    const graphqlRead = api.includes("graphql") && !api.some((a) => /\bmutation\b/.test(a));
-    return `${what} is blocked. A run uses gh only to read: ${GH_READ_LIST}. ${graphqlRead ? `${GRAPHQL_READ} ` : ""}${answerSends(ctx)}`;
+    const readsGraphql = api.includes("graphql") && !api.some((a) => /\bmutation\b/.test(a));
+    return `${what} is blocked. A run uses gh only to read: ${GH_READ_LIST}. ${readsGraphql ? `${graphqlRead(ctx.bundle)} ` : ""}${answerSends(ctx)}`;
   }
   if (group === "pr" && GH_PR_WRITES.has(action)) {
     if (!ctx.handoff) return `gh pr ${action} is blocked. Call open_pr to open the draft PR. Nothing merges from a run.`;

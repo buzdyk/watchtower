@@ -1,12 +1,15 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { DoneRow, OpsState, Release } from "@watchtower/contract";
+import { ApiRequestError, type DoneRow, type OpsState, type Release } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { axeViolations, headingFaults } from "../test/a11y.ts";
 import {
   activity,
   ask,
+  bundle,
+  bundleSummary,
+  bundleVersion,
   check,
   doneWatch,
   draft,
@@ -80,6 +83,7 @@ const release = (): Release => ({
   prevSha: null,
   failedStep: null,
   prs: [],
+  commits: [],
   prsError: null,
   startedAt: "2026-11-01T10:00:00.000Z",
   finishedAt: "2026-11-01T10:05:00.000Z",
@@ -148,6 +152,22 @@ const states: Record<State, Overrides> = {
           stackRow({ project: "wt-d", worktree: "/repo/.worktrees/wt-d", services: null, error: "docker: permission denied" }),
         ],
       }),
+    bundles: async () => [bundle(), bundle({ name: "light", current: null, teams: [] })],
+    bundleVersions: async () => [bundleSummary(), bundleSummary({ id: "bv1", number: 1, note: "Seed" })],
+    // Version 1 has another skill text, the script not executable, and a file that version 2 removed.
+    bundleVersion: async (_name, number) =>
+      number === 2
+        ? bundleVersion()
+        : bundleVersion({
+            id: "bv1",
+            number: 1,
+            note: "Seed",
+            files: [
+              { path: "docs/agents/old.md", content: "Old\n", executable: false },
+              { path: "docs/skills/grill-pr/SKILL.md", content: "# Grill\n", executable: false },
+              { path: "scripts/prose-lint", content: "#!/bin/sh\necho lint\n", executable: false },
+            ],
+          }),
     feed: async () => ({
       events: [
         feedEvent({ id: "question:q1-asked", kind: "question-asked", waiting: true, text: "Asked: Which store?" }),
@@ -188,6 +208,9 @@ const states: Record<State, Overrides> = {
     releases: down,
     stacks: down,
     feed: down,
+    bundles: down,
+    bundleVersions: down,
+    bundleVersion: down,
   },
 };
 
@@ -237,6 +260,17 @@ const pages: Record<string, Shows> = {
     },
     error: alert,
   },
+  "/bundles": { empty: text("No bundles yet."), data: () => within(main()).findByRole("form", { name: "New bundle" }), error: alert },
+  "/bundles/wt": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Files" }), error: alert },
+  "/bundles/wt/versions/2": { empty: text("No version yet."), data: () => within(main()).findByRole("list", { name: "Files" }), error: alert },
+  "/bundles/wt/versions/1?file=scripts%2Fprose-lint": {
+    empty: alert,
+    data: () => within(main()).findByRole("region", { name: /^scripts\/prose-lint/ }),
+    error: alert,
+  },
+  "/bundles/wt/edit": { empty: text("No file yet."), data: () => within(main()).findByRole("list", { name: "Files" }), error: alert },
+  "/bundles/wt/diff": { empty: alert, data: alert, error: alert },
+  "/bundles/wt/diff?from=1&to=2": { empty: alert, data: () => within(main()).findByRole("list", { name: "Changed files" }), error: alert },
   "/no-such-page": {
     empty: () => screen.findByRole("heading", { level: 1, name: "Page not found" }),
     data: () => screen.findByRole("heading", { level: 1, name: "Page not found" }),
@@ -353,6 +387,25 @@ it("the Stacks tab with an old report has no axe violations, its headings have n
   await within(main()).findByText("The report is old: the state of each stack is unknown.");
   await within(main()).findByRole("list", { name: "Worktree stacks" });
   await waitFor(() => expect(screen.queryByText("Loading…")).not.toBeInTheDocument());
+  await checkA11y();
+});
+
+// The editor with a file open, a path that is not valid, and a save that got 409 for its base.
+it("the bundle editor with a file open, a path that is not valid and a 409 has no axe violations, its headings have no gaps, each item of a stack is a row and no paragraph holds a block", async () => {
+  const writeBundle = async (): Promise<never> => {
+    throw new ApiRequestError(409, { error: "the current version of bundle wt is 3" });
+  };
+  let versions = await states.data.bundleVersions!("wt");
+  renderApp(fakeClient({ ...states.data, writeBundle, bundleVersions: async () => versions }), "/bundles/wt/edit");
+  const script = await within(main()).findByRole("button", { name: "scripts/prose-lint" });
+  act(() => fireEvent.click(script));
+  await checkA11y();
+  act(() => fireEvent.click(within(main()).getByRole("checkbox", { name: "Executable" })));
+  versions = [bundleSummary({ id: "bv3", number: 3 }), ...versions];
+  act(() => fireEvent.click(within(main()).getByRole("button", { name: "Save" })));
+  await within(main()).findByRole("link", { name: "See the diff from v2 to v3" });
+  act(() => fireEvent.click(within(main()).getByRole("button", { name: "Add file" })));
+  await within(main()).findByText("The path is empty.");
   await checkA11y();
 });
 

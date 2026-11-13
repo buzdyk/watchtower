@@ -4,8 +4,17 @@ import { join } from "node:path";
 import type { OpsAction, RunStackService } from "@watchtower/contract";
 import { vi } from "vitest";
 import { createOpsTools, type OpsToolContext, type OpsToolset } from "../src/ops-tools.ts";
-import { createOps, type Exec, type ExecResult, SERVICES } from "../src/ops.ts";
+import { CONFLICTS_READ, createOps, type Exec, type ExecResult, FILES_READ, MERGE_BASE_READ, SERVICES, STATUS_READ } from "../src/ops.ts";
 import { fakeClient, run } from "./fakes.ts";
+
+// The command lines of the file lists of git: the changed tracked files, the files with a conflict, and the start of
+// the diff of two revisions, which the two revisions follow.
+export const STATUS = `git ${STATUS_READ.join(" ")}`;
+export const CONFLICTS = `git ${CONFLICTS_READ.join(" ")}`;
+export const DIFF = `git ${FILES_READ.join(" ")}`;
+// The read of the newest commit that both HEAD and origin/main have: the end of the range of the main line of a
+// release.
+export const MERGE_BASE = `git ${MERGE_BASE_READ.join(" ")}`;
 
 export const HEALTHY: RunStackService[] = SERVICES.map((name) => ({
   name,
@@ -13,14 +22,15 @@ export const HEALTHY: RunStackService[] = SERVICES.map((name) => ({
   health: name === "watchtower-browser" ? null : "healthy",
 }));
 
-// The checkout and the stack as a fake exec gives them. merge moves head to origin/main when the checkout is behind.
+// The checkout and the stack as a fake exec gives them. merge moves head to origin/main when the checkout is behind:
+// a fast-forward, or with ahead a merge commit. The push of main sets ahead to 0.
 export type ExecState = {
   branch: string;
   changed: string[];
   ahead: number;
   behind: number;
   head: string;
-  // The files of the diff of the fast-forward: git diff --name-only <head before the merge> <head after it>.
+  // The files of the diff of the fast-forward: DIFF <head before the merge> <head after it>.
   files: string[];
   // The files of each other diff, by its range "<from>..<to>", with HEAD as the sha of head. A range that is in
   // neither fails as an unknown revision.
@@ -28,11 +38,20 @@ export type ExecState = {
   services: RunStackService[];
   // The result of a command line that fails, by its line.
   fail: Record<string, ExecResult>;
-  // The URL of origin, and the output of git log --first-parent of a release.
+  // The URL of origin, and the output of the git log of the main line of a release.
   origin: string;
   log: string;
   // The state that git fetch origin main gives, as origin/main moves: for example ahead 0 after the fetch.
   fetched: Partial<Omit<ExecState, "fetched" | "fail">>;
+  // The files with a conflict of git merge --no-edit origin/main. With files, the merge exits 1 and leaves a merge in
+  // progress.
+  conflicts: string[];
+  // True while a merge is in progress: MERGE_HEAD exists. git merge --abort ends it.
+  mergeInProgress: boolean;
+  // The env of each git push origin main.
+  pushEnv: NodeJS.ProcessEnv[];
+  // The sha that git merge-base HEAD origin/main gives. Null gives head: origin/main has HEAD.
+  mergeBase: string | null;
 };
 
 // A stand-in for the commands. It records each command line with its cwd and env.
@@ -50,19 +69,26 @@ export function fakeExec(over: Partial<ExecState> = {}) {
     origin: "git@github.com:buzdyk/watchtower.git",
     log: "",
     fetched: {},
+    conflicts: [],
+    mergeInProgress: false,
+    pushEnv: [],
+    mergeBase: null,
     ...over,
   };
   const calls: { line: string; cwd: string; env: NodeJS.ProcessEnv }[] = [];
-  // The range of the fast-forward, after a merge that moved head.
+  // The range of the merge, after a merge that moved head.
   let fastForward: string | null = null;
+  // The count of the merge commits of git merge --no-edit origin/main.
+  let merges = 0;
   const out = (output: string): ExecResult => ({ exitCode: 0, output });
   const exec = vi.fn<Exec>(async (file, args, { cwd, env }) => {
     const line = [file, ...args].join(" ");
     calls.push({ line, cwd, env });
+    if (line === "git push origin main") state.pushEnv.push(env);
     const failed = state.fail[line];
     if (failed) return failed;
     if (line === "git rev-parse --abbrev-ref HEAD") return out(`${state.branch}\n`);
-    if (line === "git status --porcelain --untracked-files=no") return out(state.changed.map((f) => ` M ${f}\n`).join(""));
+    if (line === STATUS) return out(state.changed.map((f) => ` M ${f}\0`).join(""));
     if (line === "git rev-list --left-right --count HEAD...origin/main") return out(`${state.ahead}\t${state.behind}\n`);
     if (line === "git rev-parse HEAD") return out(`${state.head}\n`);
     if (line === "git fetch origin main") {
@@ -76,13 +102,39 @@ export function fakeExec(over: Partial<ExecState> = {}) {
       state.behind = 0;
       return out("Fast-forward\n");
     }
+    if (line === "git merge --no-edit origin/main") {
+      if (state.conflicts.length) {
+        state.mergeInProgress = true;
+        return { exitCode: 1, output: `${state.conflicts.map((f) => `CONFLICT (content): Merge conflict in ${f}\n`).join("")}Automatic merge failed; fix conflicts and then commit the result.\n` };
+      }
+      if (state.behind === 0) return out("Already up to date.\n");
+      // The first merge commit is d…d. Each later merge commit has its count at the end, so that it is a new sha.
+      const commit = merges++ === 0 ? "d".repeat(40) : String(merges).padStart(40, "d");
+      fastForward = `${state.head}..${commit}`;
+      state.head = commit;
+      state.ahead += 1;
+      state.behind = 0;
+      return out("Merge made by the 'ort' strategy.\n");
+    }
+    if (line === "git rev-parse -q --verify MERGE_HEAD") return state.mergeInProgress ? out(`${"e".repeat(40)}\n`) : { exitCode: 1, output: "" };
+    if (line === CONFLICTS) return out(state.conflicts.map((f) => `${f}\0`).join(""));
+    if (line === "git merge --abort") {
+      if (!state.mergeInProgress) return { exitCode: 128, output: "fatal: There is no merge to abort (MERGE_HEAD missing).\n" };
+      state.mergeInProgress = false;
+      return out("");
+    }
+    if (line === "git push origin main") {
+      state.ahead = 0;
+      return out("To github.com:buzdyk/watchtower.git\n   aaaaaaa..ddddddd  main -> main\n");
+    }
     if (line === "git remote get-url origin") return out(`${state.origin}\n`);
-    if (line.startsWith("git log --first-parent ")) return out(state.log);
-    if (line.startsWith("git diff --name-only ")) {
-      const [from, to] = args.slice(2);
+    if (line === MERGE_BASE) return out(`${state.mergeBase ?? state.head}\n`);
+    if (line.startsWith("git log --date-order ")) return out(state.log);
+    if (line.startsWith(`${DIFF} `)) {
+      const [from, to] = args.slice(FILES_READ.length);
       const range = `${from}..${to === "HEAD" ? state.head : to}`;
       const files = state.diffs[range] ?? (range === fastForward ? state.files : null);
-      return files ? out(files.map((f) => `${f}\n`).join("")) : { exitCode: 128, output: `fatal: bad revision '${range}'\n` };
+      return files ? out(files.map((f) => `${f}\0`).join("")) : { exitCode: 128, output: `fatal: bad revision '${range}'\n` };
     }
     if (line.startsWith("docker compose ")) {
       return out(state.services.map((s) => JSON.stringify({ Service: s.name, State: s.state, Health: s.health ?? "" })).join("\n"));
@@ -98,19 +150,22 @@ export function fakeExec(over: Partial<ExecState> = {}) {
 // The read commands of op_check and op_health. Each other command line is a command of an action.
 export const READS = [
   "git rev-parse --abbrev-ref HEAD",
-  "git status --porcelain --untracked-files=no",
+  STATUS,
   "git rev-list --left-right --count HEAD...origin/main",
   "git rev-parse HEAD",
   "git remote get-url origin",
+  "git rev-parse -q --verify MERGE_HEAD",
+  CONFLICTS,
+  MERGE_BASE,
 ];
 export const isRead = (line: string) =>
-  READS.includes(line) || line.startsWith("git diff --name-only ") || line.startsWith("git log --first-parent ") || line.startsWith("docker compose ps ");
+  READS.includes(line) || line.startsWith(`${DIFF} `) || line.startsWith("git log --date-order ") || line.startsWith("docker compose ps ");
 
 export async function tempCheckout(): Promise<string> {
   return mkdtemp(join(tmpdir(), "ops-"));
 }
 
-// The ops tools of an ops run of the action, on a fake client and a fake exec, with a clock that sleep moves.
+// The ops tools of an ops run of the action of the supervisor of WT, on a fake client and a fake exec, with a clock that sleep moves.
 export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {}, context: Partial<OpsToolContext> = {}) {
   const { fake, client, lease } = fakeClient();
   const exec = fakeExec(over);
@@ -123,6 +178,7 @@ export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {},
       client,
       probe: client,
       run: { ...r, opsAction: action },
+      team: "WT",
       ops,
       now: () => clock.at,
       sleep: async (ms) => {

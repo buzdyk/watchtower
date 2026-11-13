@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cliCheckout } from "../src/cli-checkout.ts";
+import { PRUNE_SCRIPT } from "../src/disk.ts";
 import { run } from "./fakes.ts";
 
 const exec = promisify(execFile);
@@ -16,8 +17,9 @@ const dir = fileURLToPath(new URL("..", import.meta.url));
 // host makes that slow. The limit of each test is above it, so that the limit of the child fires first.
 const childMs = 45_000;
 
-// Runs the cli against a fake API and returns the bodies of the requests to it.
-async function cli(args: string[]): Promise<unknown[]> {
+// Runs the cli against a fake API and returns the bodies of the requests to it. WATCHTOWER_TEAM of the shell is not
+// set unless env sets it.
+async function cli(args: string[], env: Record<string, string> = {}): Promise<unknown[]> {
   const bodies: unknown[] = [];
   const server = createServer((req, res) => {
     let data = "";
@@ -35,7 +37,7 @@ async function cli(args: string[]): Promise<unknown[]> {
     await exec("node_modules/.bin/tsx", ["src/cli.ts", ...args], {
       cwd: dir,
       timeout: childMs,
-      env: { ...process.env, WATCHTOWER_API_URL: `http://127.0.0.1:${port}`, WATCHTOWER_TOKEN: "" },
+      env: { ...process.env, WATCHTOWER_API_URL: `http://127.0.0.1:${port}`, WATCHTOWER_TOKEN: "", WATCHTOWER_TEAM: "", ...env },
     });
   } finally {
     server.close();
@@ -72,6 +74,22 @@ describe("cli run", () => {
     expect(await cli(["run", "--kind", "chat", "--prompt", "Write an ADR"])).toEqual([chat]);
   }, 120_000);
 
+  // ADR 0033: a chat goes to the team of the runner of the devcontainer. A run on an issue takes the team of the issue.
+  it("starts a chat in the team of WATCHTOWER_TEAM, and a run on an issue with no team", async () => {
+    expect(await cli(["run", "--prompt", "Write an ADR"], { WATCHTOWER_TEAM: "NS" })).toEqual([
+      { issue: null, prompt: "Write an ADR", kind: "chat", startedBy: "user", team: "NS" },
+    ]);
+    expect(await cli(["run", "WT-1"], { WATCHTOWER_TEAM: "NS" })).toEqual([{ issue: "WT-1", prompt: "", kind: "scoping", startedBy: "user" }]);
+  }, 120_000);
+
+  it("starts no chat with a WATCHTOWER_TEAM that is not a team key", async () => {
+    await expect(cli(["run", "--prompt", "Write an ADR"], { WATCHTOWER_TEAM: "wt" })).rejects.toMatchObject({
+      code: 1,
+      killed: false,
+      stderr: 'WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not "wt".\n',
+    });
+  }, 60_000);
+
   it("starts no chat with an issue", async () => {
     // The exit of the cli, not the kill at childMs: a killed child has no code, and killed is true.
     await expect(cli(["run", "WT-1", "--kind", "chat"])).rejects.toMatchObject({
@@ -88,7 +106,7 @@ function serve(env: Record<string, string>, args: string[] = []): Promise<unknow
   return exec("node_modules/.bin/tsx", ["src/cli.ts", "serve", ...args], {
     cwd: dir,
     timeout: childMs,
-    env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", ...env },
+    env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", WATCHTOWER_TEAM: "WT", ...env },
   }).catch((e: { code?: number; stderr?: string }) => e);
 }
 
@@ -108,6 +126,30 @@ describe("cli serve", () => {
       code: 1,
       stderr: "serve needs LINEAR_TOKEN. Set it to a Linear API key.\n",
     });
+  }, 60_000);
+
+  // ADR 0033: a runner with no team, or a bad one, takes no lease. The api is a fake that counts the requests.
+  it.each([
+    ["", "WATCHTOWER_TEAM is not set. Set it to the key of the Linear team of the runner, for example WT.\n"],
+    ["wt", 'WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not "wt".\n'],
+    ["W-T", 'WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not "W-T".\n'],
+  ])("fails with WATCHTOWER_TEAM %j, says why and sends no request to the api", async (team, stderr) => {
+    let requests = 0;
+    const server = createServer((_req, res) => {
+      requests++;
+      res.end("{}");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      expect(await serve({ WATCHTOWER_RUN: "", LINEAR_TOKEN: "x", WATCHTOWER_TEAM: team, WATCHTOWER_API_URL: `http://127.0.0.1:${port}` })).toMatchObject({
+        code: 1,
+        stderr,
+      });
+    } finally {
+      server.close();
+    }
+    expect(requests).toBe(0);
   }, 60_000);
 
   it("fails on --max-runs 0", async () => {
@@ -244,9 +286,8 @@ process.on("exit", () => groups.forEach(killGroup));
 // returns its exit code (null when it started), its stderr and its cwd. A started supervisor is killed with its
 // process group, so that no supervisor stays up. The cwd is outside the checkout: the Makefile counts a
 // "cli.ts supervise" process with the cwd RUNNER_CWD as the supervisor of the checkout.
-function supervise(env: Record<string, string>): Promise<{ code: number | null; stderr: string; cwd?: string }> {
-  // The team comes only from the env of the test: with none, the supervisor is of WT.
-  const { WATCHTOWER_TEAM: _team, ...parent } = process.env;
+// The team is WT unless the env of the test sets WATCHTOWER_TEAM. An undefined value removes the name from the env.
+function supervise(env: Record<string, string | undefined>): Promise<{ code: number | null; stderr: string; cwd?: string }> {
   const child = spawn(
     join(dir, "node_modules/.bin/tsx"),
     ["--tsconfig", join(dir, "tsconfig.json"), join(dir, "src/cli.ts"), "supervise"],
@@ -254,7 +295,7 @@ function supervise(env: Record<string, string>): Promise<{ code: number | null; 
       cwd: tmpdir(),
       detached: true,
       stdio: ["ignore", "ignore", "pipe"],
-      env: { ...parent, WATCHTOWER_API_URL: "http://127.0.0.1:1", ...env },
+      env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", WATCHTOWER_TEAM: "WT", ...env },
     },
   );
   const pid = child.pid!;
@@ -282,9 +323,9 @@ function supervise(env: Record<string, string>): Promise<{ code: number | null; 
 }
 
 describe("cliCheckout", () => {
-  // serve runs make prune there on a low docker disk.
-  it("is the checkout of the cli, whose Makefile has the prune target", () => {
-    expect(readFileSync(join(cliCheckout(), "Makefile"), "utf8")).toMatch(/^prune:/m);
+  it("is the checkout of the cli, whose make prune calls the prune script of the runner package", () => {
+    expect(readFileSync(join(cliCheckout(), "Makefile"), "utf8")).toMatch(/^prune:\n\t.* packages\/runner\/bin\/prune$/m);
+    expect(join(cliCheckout(), "packages/runner/bin/prune")).toBe(PRUNE_SCRIPT);
   });
 });
 
@@ -304,7 +345,7 @@ describe("cli supervise", () => {
     expect(stderr).not.toContain("WATCHTOWER_RUN is set");
   }, 60_000);
 
-  // A supervisor of another team (ADR 0033). With no WATCHTOWER_TEAM it is the supervisor of WT, as above.
+  // A supervisor of another team (ADR 0033).
   it("has the team of WATCHTOWER_TEAM in the start line", async () => {
     const { code, stderr } = await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: "NS" });
     expect(code).toBeNull();
@@ -312,10 +353,20 @@ describe("cli supervise", () => {
   }, 60_000);
 
   it("exits 1 with the reason for a WATCHTOWER_TEAM that is not the key of a team", async () => {
-    for (const team of ["ns", "1N", "N-1", ""]) {
+    for (const team of ["ns", "1N", "N-1"]) {
       expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: team })).toEqual({
         code: 1,
-        stderr: `supervise: WATCHTOWER_TEAM is ${JSON.stringify(team)}, not the key of a Linear team (^[A-Z][A-Z0-9]*$).\n`,
+        stderr: `supervise: WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not ${JSON.stringify(team)}.\n`,
+      });
+    }
+  }, 120_000);
+
+  // As serve, the supervisor has no default team (teamFromEnv). An empty value is not set.
+  it("exits 1 with the reason when WATCHTOWER_TEAM is not set or empty", async () => {
+    for (const team of [undefined, ""]) {
+      expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: team })).toEqual({
+        code: 1,
+        stderr: "supervise: WATCHTOWER_TEAM is not set. Set it to the key of the Linear team of the runner, for example WT.\n",
       });
     }
   }, 120_000);

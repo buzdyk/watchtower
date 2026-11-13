@@ -1,12 +1,18 @@
-import { type Client, GithubReleaseUrl, type PutPublish, type Release } from "@watchtower/contract";
+import { type Client, GithubReleaseUrl, type PutPublish, type Release, type Team } from "@watchtower/contract";
 import type { GitHubPort } from "./github.ts";
 import type { LinearPort } from "./linear.ts";
 import { isWorktreeCheckout } from "./stacks.ts";
+import { isChecksTeam } from "./team.ts";
 
-// The checkout that gh of the publish check runs in, or undefined: no publish. A runner that runs from a git worktree
-// has its own database, so its releases are not the releases of the primary runner. It publishes no release, and
-// logs one line.
-export function publishCwdFromCheckout(checkout: string, log: (message: string) => void = console.error): string | undefined {
+// The checkout that gh of the publish check runs in, or undefined: no publish. Only the runner of WT publishes (ADR
+// 0033), and a runner of another team logs nothing. A WT runner that runs from a git worktree has its own database, so
+// its releases are not the releases of the primary runner. It publishes no release, and logs one line.
+export function publishCwdFromCheckout(
+  checkout: string,
+  team: Team,
+  log: (message: string) => void = console.error,
+): string | undefined {
+  if (!isChecksTeam(team)) return undefined;
   if (!isWorktreeCheckout(checkout)) return checkout;
   log(`publish: the runner runs from the worktree ${checkout}: it publishes no release. Only the primary runner publishes.`);
   return undefined;
@@ -72,7 +78,7 @@ export function createPublishCheck({
     if (githubUrl === null) {
       let url: string;
       try {
-        url = await githubRelease(tag, r.number, sha, r.prs);
+        url = await githubRelease(tag, r.number, sha, r);
       } catch (err) {
         // No comment goes out without the GitHub release.
         const error = err instanceof Error ? err.message : String(err);
@@ -114,11 +120,11 @@ export function createPublishCheck({
 
   // The URL of the GitHub release of the tag on the sha. A tag on the sha keeps its release, or gets one. A tag on
   // another sha throws: a person removes the cause.
-  async function githubRelease(tag: string, number: number, sha: string, prs: Release["prs"]): Promise<string> {
+  async function githubRelease(tag: string, number: number, sha: string, r: Release): Promise<string> {
     const at = await github.tagCommit({ cwd: root, tag });
     if (at !== null && at !== sha) throw new Error(`the tag ${tag} is on ${at.slice(0, 7)}, not on ${sha.slice(0, 7)}`);
     const existing = at === null ? null : await github.findRelease({ cwd: root, tag });
-    const url = existing ?? (await github.createRelease({ cwd: root, tag, sha, notes: releaseNotes(prs), latest: await isLatest(number) }));
+    const url = existing ?? (await github.createRelease({ cwd: root, tag, sha, notes: releaseNotes(r), latest: await isLatest(number) }));
     if (!GithubReleaseUrl.safeParse(url).success || !url.endsWith(`/releases/tag/${tag}`)) {
       throw new Error(`gh gave the release URL ${JSON.stringify(url)} for ${tag}`);
     }
@@ -149,7 +155,11 @@ export function createPublishCheck({
 }
 
 // The notes of the GitHub release: one line for each PR, "#N title (ISSUE-KEY)", with no key for a PR with no issue.
-export function releaseNotes(prs: Release["prs"]): string {
-  if (!prs.length) return "No merged PRs.";
-  return prs.map((pr) => `- #${pr.number} ${pr.title}${pr.issue ? ` (${pr.issue})` : ""}`).join("\n");
+// Then one line for each commit with no PR, "<12-char SHA> subject": GitHub links the SHA to the commit.
+export function releaseNotes({ prs, commits }: Pick<Release, "prs" | "commits">): string {
+  if (!prs.length && !commits.length) return "No merged PRs.";
+  return [
+    ...prs.map((pr) => `- #${pr.number} ${pr.title}${pr.issue ? ` (${pr.issue})` : ""}`),
+    ...commits.map((c) => `- ${c.sha.slice(0, 12)} ${c.subject}`),
+  ].join("\n");
 }

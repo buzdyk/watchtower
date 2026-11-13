@@ -36,6 +36,10 @@ COMPOSE := BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(DOCKER) compose $(if $(PROJECT),-p
 SERVICES := watchtower-db watchtower-api watchtower-web watchtower-browser
 # MAX_RUNS=N passes --max-runs N. Without it, max_runs of watchtower.yaml or the default of the runner decides.
 RUNNER ?= pnpm --filter @watchtower/runner start serve$(if $(MAX_RUNS), --max-runs $(MAX_RUNS))
+# The Linear team of the runner and the supervisor (ADR 0033): they work only for it. They have no default
+# themselves, and exit without it. make runner, make supervisor and make up give them WT when the shell and the
+# command line have none.
+WATCHTOWER_TEAM ?= WT
 # The test points DATA at a temp dir.
 DATA ?= .data
 # The data dir of watchtower-db. compose.yaml mounts .data/pg.
@@ -58,6 +62,9 @@ LIST_TIMEOUT ?= 5
 RUNNER_CWD ?= $(CURDIR)/packages/runner
 # The proc filesystem that runner_pids scans. The test points it at a fake dir.
 PROC ?= /proc
+# The seed of the WT bundle (ADR 0034). make up runs it after compose up. It waits for the api, and writes no
+# version when the store has the bundle. The test points SEED at a stub.
+SEED ?= pnpm --filter @watchtower/api bundle:seed
 # The devcontainer CLI. Set DEVCONTAINER=devcontainer to use an installed binary in place of npx.
 DEVCONTAINER ?= npx --yes @devcontainers/cli@0.89.0
 
@@ -122,7 +129,8 @@ export WATCHTOWER_UID WATCHTOWER_GID
 .PHONY: up down runner supervisor logs status worktree install prune host-check rebuild shell
 
 ## Start or restart the stack: stop the runner, prune the watchtower-* networks, make .data/pg,
-## compose up (db, api, web, browser), then start the runner, and the supervisor when it does not run.
+## compose up (db, api, web, browser), seed the WT bundle when the store has none, then start the runner,
+## and the supervisor when it does not run.
 ## The old runner stops first, so that it does not claim a run from a new api that it cannot read.
 ## With WATCHTOWER_RUN, the runner does not stop or start. In a worktree, no runner starts unless
 ## WORKTREE_RUNNER=1. The supervisor starts under the same conditions as the runner, and make up never
@@ -137,6 +145,7 @@ endif
 	@$(prune_networks)
 	@mkdir -p $(PG)
 	$(COMPOSE) up -d --build --renew-anon-volumes $(SERVICES)
+	@$(SEED)
 ifeq ($(UP_RUNNER),1)
 	@$(start_runner)
 	@$(start_supervisor_once)
@@ -216,28 +225,11 @@ install:
 ## Free the space of the docker-in-docker: remove the containers that stopped more than PRUNE_AGE
 ## ago (default 72h), the build cache older than PRUNE_AGE, and the anonymous volumes that no
 ## container uses. [PRUNE_AGE=<N>h|<N>m|<N>s]
-## A person runs it, or the runner on a low docker disk. With WATCHTOWER_RUN, it fails: an agent
-## must not remove the data of other stacks. See docs/stack.md.
+## The recipe is packages/runner/bin/prune: a person runs it here, and the runner runs the script on a
+## low docker disk. With WATCHTOWER_RUN, it fails: an agent must not remove the data of other stacks.
+## See docs/stack.md.
 prune:
-	@if [ -n "$(WATCHTOWER_RUN)" ]; then \
-		echo "prune: not run, WATCHTOWER_RUN is set: a run of the runner never removes the data of other stacks." >&2; \
-		exit 1; \
-	fi; \
-	age="$(PRUNE_AGE)"; n=$${age%[hms]}; \
-	case "$$n" in ''|*[!0-9]*) n= ;; esac; \
-	if [ -z "$$n" ] || [ "$$n" = "$$age" ]; then \
-		echo "prune: PRUNE_AGE must be a whole number of h, m or s" >&2; exit 1; \
-	fi; \
-	case "$$age" in *h) max=$$(expr "$$n" \* 3600) ;; *m) max=$$(expr "$$n" \* 60) ;; *) max=$$(expr "$$n" + 0) ;; esac; \
-	if ! $(DOCKER) info >/dev/null 2>&1; then echo "prune: docker is not reachable" >&2; exit 1; fi; \
-	failed=; \
-	$(prune_containers); \
-	echo "prune: anonymous volumes that no container uses"; \
-	$(DOCKER) volume prune -f || { echo "prune: warning, the volume prune failed" >&2; failed=1; }; \
-	echo "prune: build cache older than $(PRUNE_AGE)"; \
-	$(DOCKER) builder prune -f --filter "until=$(PRUNE_AGE)" || \
-		{ echo "prune: warning, the build cache prune failed" >&2; failed=1; }; \
-	[ -z "$$failed" ]
+	@WATCHTOWER_RUN='$(WATCHTOWER_RUN)' PRUNE_AGE='$(PRUNE_AGE)' DOCKER='$(DOCKER)' packages/runner/bin/prune
 
 ## Ask each host model service that is set for an answer: reachable, unreachable or not set.
 ## Any HTTP answer is reachable. It always exits 0: a host service is optional.
@@ -300,7 +292,7 @@ if [ -n "$(PRIMARY_RUNNER_PORT)" ]; then \
 	exit 1; \
 fi; \
 mkdir -p $(DATA); \
-env $(UNSET_ENV) \
+env $(UNSET_ENV) WATCHTOWER_TEAM='$(WATCHTOWER_TEAM)' \
 	setsid sh -c 'echo $$$$ > $(PID); exec nohup $(RUNNER)' </dev/null >>$(LOG) 2>&1 & \
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(PID) ] && break; sleep 0.1; done; \
 echo "runner: $$(cat $(PID)), log in $(LOG)"
@@ -320,7 +312,7 @@ if [ -n "$(PRIMARY_RUNNER_PORT)" ]; then \
 	exit 1; \
 fi; \
 mkdir -p $(DATA); rm -f $(SUPERVISOR_PID); \
-env $(UNSET_ENV) \
+env $(UNSET_ENV) WATCHTOWER_TEAM='$(WATCHTOWER_TEAM)' \
 	$(if $(WORKTREE),WORKTREE_RUNNER=1) setsid sh -c 'echo $$$$ > $(SUPERVISOR_PID); exec nohup $(SUPERVISOR)' </dev/null >>$(SUPERVISOR_LOG) 2>&1 & \
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(SUPERVISOR_PID) ] && break; sleep 0.1; done; \
 echo "supervisor: $$(cat $(SUPERVISOR_PID)), log in $(SUPERVISOR_LOG)"
@@ -373,38 +365,6 @@ if [ -n "$$sid$$procs" ]; then \
 	fi; \
 fi; \
 rm -f $(SUPERVISOR_PID)
-endef
-
-# The container step of make prune. The until filter of container prune compares the creation
-# time, so the step selects by FinishedAt, or by Created for a container that never started.
-# rm has no -f, so a container that started after the ps stays. A zero time, or a time that date
-# cannot read, keeps it.
-define prune_containers
-echo "prune: containers that stopped more than $(PRUNE_AGE) ago"; \
-if ! ids=$$($(DOCKER) ps -aq --filter status=exited --filter status=created --filter status=dead) || \
-	! rows=$$([ -z "$$ids" ] || $(DOCKER) inspect -f '{{.Id}} {{.State.Status}} {{.Created}} {{.State.FinishedAt}} {{.Name}}' $$ids); then \
-	echo "prune: warning, the container prune failed" >&2; failed=1; \
-else \
-	now=$$(date +%s); \
-	old=$$(printf '%s\n' "$$rows" | while read -r id status created finished name; do \
-		case "$$status" in created) at=$$created ;; exited|dead) at=$$finished ;; *) continue ;; esac; \
-		if [ -z "$$at" ] || [ "$$at" = 0001-01-01T00:00:00Z ] || ! t=$$(date -d "$$at" +%s 2>/dev/null); then \
-			echo "prune: kept $$id, the age check failed" >&2; continue; \
-		fi; \
-		[ $$((now - t)) -gt $$max ] && echo "$$id $${name#/}"; \
-	done); \
-	removed=; \
-	if [ -n "$$old" ]; then \
-		removed=$$($(DOCKER) rm $$(printf '%s\n' "$$old" | cut -d' ' -f1)) || \
-			{ echo "prune: warning, the container prune failed" >&2; failed=1; }; \
-	fi; \
-	count=0; \
-	for id in $$removed; do \
-		echo "prune: removed $$(printf '%s\n' "$$old" | awk -v id="$$id" '$$1 == id { print $$2 }')"; \
-		count=$$((count + 1)); \
-	done; \
-	echo "prune: containers removed: $$count"; \
-fi
 endef
 
 # Remove each network whose name starts with watchtower, that no container uses, running or

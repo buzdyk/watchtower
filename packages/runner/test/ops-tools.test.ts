@@ -7,10 +7,10 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ApiRequestError, OpsAction } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
-import { commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, parseMergedPrs, pullFollowUp, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
+import { commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, release, run, serveRuns } from "./fakes.ts";
-import { callTool, type ExecState, fakeExec, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
+import { callTool, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup } from "./ops-fakes.ts";
 
 const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
 const answered = (optionKey: string, runId = "ops1") =>
@@ -79,12 +79,12 @@ describe("op_check", () => {
     const { call, fake } = await opsSetup("up", { behind: 3 });
     fake.runs.list.mockResolvedValue([...running, run({ id: "ops1", kind: "ops", status: "running" })]);
     const { json } = await call(OP_CHECK);
-    expect(fake.runs.list).toHaveBeenCalledWith({ status: "running", team: "WT" });
+    expect(fake.runs.list).toHaveBeenCalledWith({ status: "running" });
     expect(json).toEqual({
       action: "up",
       command: "make up",
       runningRuns: [{ id: "dev1", kind: "implementation", issue: "WT-7", watchId: "w1" }],
-      checkout: { branch: "main", changedFiles: [], ahead: 0, behind: 3 },
+      checkout: { branch: "main", changedFiles: [], ahead: 0, behind: 3, mergeInProgress: false },
       services: HEALTHY,
       runnerPid: null,
     });
@@ -115,12 +115,12 @@ describe("op_check", () => {
     expect(res.text).toContain("these runs are running: a run without an ID (deploy, no issue, unreadable)");
   });
 
-  it("gives the blockers of a pull: another branch, changed tracked files, commits that origin/main does not have", async () => {
+  // Commits that origin/main does not have are no blocker: the pull merges origin/main into them (ADR 0035).
+  it("gives the blockers of a pull: another branch, changed tracked files, and not the commits ahead of origin/main", async () => {
     const { call } = await opsSetup("pull", { branch: "feature", changed: ["Makefile"], ahead: 2 });
     expect((await call(OP_CHECK)).json.pullBlockers).toEqual([
       "The checkout is on feature, not on main.",
       "The checkout has changes to tracked files: Makefile.",
-      "The checkout has 2 commits that origin/main does not have.",
     ]);
   });
 });
@@ -181,6 +181,26 @@ describe("the team of the supervisor", () => {
     expect(fake.runner.get.mock.calls.length).toBeGreaterThan(1);
   });
 
+  // up and release restart the api that the runner of each team uses.
+  for (const action of ["up", "release"] as const) {
+    it(`op_check and the go-on check of op_execute of ${action} list the running runs of each team`, async () => {
+      const { call, fake, exec } = await opsSetup(action);
+      fake.runs.list.mockResolvedValue([run({ id: "ns1", kind: "implementation", issue: "NS-3", status: "running" })]);
+      expect((await call(OP_CHECK)).json.runningRuns).toEqual([{ id: "ns1", kind: "implementation", issue: "NS-3", watchId: "w1" }]);
+      const res = await call(OP_EXECUTE);
+      expect(res.error).toBe(true);
+      expect(res.text).toContain("these runs are running: ns1 (implementation, NS-3)");
+      expect(exec.lines().filter((l) => !isRead(l))).toEqual(fetches(action).concat(fetches(action)));
+      expect(fake.runs.list.mock.calls).toEqual([[{ status: "running" }], [{ status: "running" }]]);
+    });
+  }
+
+  it("op_check of pull lists only the running runs of the team", async () => {
+    const { call, fake } = await opsSetup("pull");
+    await call(OP_CHECK);
+    expect(fake.runs.list.mock.calls).toEqual([[{ status: "running", team: "WT" }]]);
+  });
+
   it("is WT by default", async () => {
     const { call, fake } = await opsSetup("runner");
     await call(OP_EXECUTE);
@@ -205,7 +225,6 @@ describe("op_execute of pull", () => {
     const cases = [
       [{ branch: "feature" }, "The checkout is on feature, not on main."],
       [{ changed: ["packages/api/src/app.ts"] }, "The checkout has changes to tracked files: packages/api/src/app.ts."],
-      [{ ahead: 1 }, "The checkout has 1 commits that origin/main does not have."],
     ] as const;
     for (const [change, reason] of cases) {
       const { call, exec } = await opsSetup("pull");
@@ -223,7 +242,7 @@ describe("op_execute of pull", () => {
     expect((await call(OP_EXECUTE)).json).toMatchObject({
       exitCode: 0,
       changedFiles: ["packages/runner/src/runner.ts", "packages/runner/package.json"],
-      fastForwarded: true,
+      headMoved: true,
       followUp: "runner",
     });
   });
@@ -235,7 +254,7 @@ describe("op_execute of pull", () => {
     });
     const res = await call(OP_EXECUTE);
     // A refused merge leaves HEAD at its place: no fast-forward.
-    expect(res.json).toMatchObject({ exitCode: 128, failedStep: "git merge --ff-only origin/main", changedFiles: [], fastForwarded: false });
+    expect(res.json).toMatchObject({ exitCode: 128, failedStep: "git merge --ff-only origin/main", changedFiles: [], headMoved: false });
     expect(res.json.outputTail).toContain("fatal: Not possible to fast-forward, aborting.");
     expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, FETCH, "git merge --ff-only origin/main"]);
     expect(exec.lines().some((l) => /reset|stash|--force|checkout|rebase/.test(l))).toBe(false);
@@ -248,7 +267,7 @@ describe("op_execute of pull", () => {
     const fail = { "make install": { exitCode: 1, output: "ERR_PNPM_FETCH_404 left-pad\n" } };
     const first = await opsSetup("pull", { fail });
     const res = await first.call(OP_EXECUTE);
-    expect(res.json).toMatchObject({ exitCode: 1, failedStep: "make install", fastForwarded: true });
+    expect(res.json).toMatchObject({ exitCode: 1, failedStep: "make install", headMoved: true });
     await first.call(OP_FINISH, { status: "failed", summary: "make install failed." });
     const { summary } = first.tools.finished()!;
     expect(summary).toContain("`make install` exited with 1.");
@@ -261,13 +280,13 @@ describe("op_execute of pull", () => {
     const second = first.make();
     const again = await callTool(second, OP_EXECUTE);
     expect(again.error).toBe(false);
-    expect(again.json).toMatchObject({ exitCode: 0, changedFiles: [], fastForwarded: false, followUp: null });
+    expect(again.json).toMatchObject({ exitCode: 0, changedFiles: [], headMoved: false, followUp: null });
     expect(first.exec.lines().filter((l) => l === "make install")).toHaveLength(2);
   });
   // A later pull is a no-op fast-forward with no changed files, so only this run can name the follow-up.
   it("names the follow-up of the fast-forward when make install fails", async () => {
     const { call, tools } = await opsSetup("pull", { files: ["pnpm-lock.yaml"], fail: { "make install": { exitCode: 1, output: "ERR\n" } } });
-    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 1, fastForwarded: true, followUp: "up" });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 1, headMoved: true, followUp: "up" });
     expect((await call(OP_FINISH, { status: "failed", summary: "make install failed." })).json).toMatchObject({ followUp: "up" });
     const finished = tools.finished()!;
     expect(finished.followUp).toBe("up");
@@ -326,7 +345,7 @@ describe("the timeouts of the pull steps", () => {
         const { call, exec, tools } = await opsSetup(action, { fail: timedOut });
         const res = await call(OP_EXECUTE);
         // The fake merge that times out does not move HEAD. After a timeout of make install, the fast-forward stays.
-        expect(res.json).toMatchObject({ exitCode: 124, failedStep: step, fastForwarded: step === "make install" });
+        expect(res.json).toMatchObject({ exitCode: 124, failedStep: step, headMoved: step === "make install" });
         expect(res.json.outputTail.endsWith(`${step} timed out after ${seconds} s\n`)).toBe(true);
         const lines = exec.lines().filter((l) => !isRead(l));
         expect(lines.at(-1)).toBe(step);
@@ -368,7 +387,7 @@ describe("the timeouts of the pull steps", () => {
     exec.mockImplementation(async (file, args, options) => {
       const line = [file, ...args].join(" ");
       if (merged && fails === "rev-parse" && line === "git rev-parse HEAD") return { exitCode: 128, output: "fatal: cannot read HEAD\n" };
-      if (merged && fails === "diff" && line.startsWith("git diff --name-only")) return { exitCode: 128, output: "fatal: bad object\n" };
+      if (merged && fails === "diff" && line.startsWith(DIFF)) return { exitCode: 128, output: "fatal: bad object\n" };
       const result = await fake(file, args, options);
       if (line !== MERGE) return result;
       merged = true;
@@ -382,7 +401,7 @@ describe("the timeouts of the pull steps", () => {
     const { call, exec, tools } = await opsSetup("pull", { files });
     movesAndTimesOut(exec.exec);
     const res = await call(OP_EXECUTE);
-    expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, fastForwarded: true, changedFiles: files, followUp: "runner" });
+    expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, headMoved: true, changedFiles: files, followUp: "runner" });
     expect(exec.lines()).not.toContain("make install");
     await call(OP_FINISH, { status: "failed", summary: "The merge timed out." });
     const finished = tools.finished()!;
@@ -403,7 +422,7 @@ describe("the timeouts of the pull steps", () => {
     const res = await call(OP_EXECUTE);
     expect(res.error).toBe(false);
     expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, followUp: "up" });
-    expect(res.json.fastForwarded).toBeUndefined();
+    expect(res.json.headMoved).toBeUndefined();
     expect(res.json.changedFiles).toBeUndefined();
     expect(res.json.outputTail).toContain("fatal: cannot read HEAD");
     await call(OP_FINISH, { status: "failed", summary: "The merge timed out." });
@@ -419,13 +438,13 @@ describe("the timeouts of the pull steps", () => {
     movesAndTimesOut(exec.exec, "diff");
     const res = await call(OP_EXECUTE);
     expect(res.error).toBe(false);
-    expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, fastForwarded: true, followUp: "up" });
+    expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, headMoved: true, followUp: "up" });
     expect(res.json.changedFiles).toBeUndefined();
     expect(res.json.outputTail).toContain("fatal: bad object");
     await call(OP_FINISH, { status: "failed", summary: "The merge timed out." });
     const finished = tools.finished()!;
     expect(finished.followUp).toBe("up");
-    expect(finished.summary).toContain("After the install succeeds, run up. git cannot read the files of the fast-forward, so the follow-up is up.");
+    expect(finished.summary).toContain("After the install succeeds, run up. git cannot read the files of the merge, so the follow-up is up.");
     expect(finished.summary).toContain("Run `make supervisor`");
   });
 
@@ -436,11 +455,11 @@ describe("the timeouts of the pull steps", () => {
     fake.releases.list.mockResolvedValue([release({ id: "rel0", runId: "old", status: "done", sha: prev }), release({ prevSha: prev })]);
     movesAndTimesOut(exec.exec);
     const res = await call(OP_EXECUTE);
-    expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, fastForwarded: true, prevSha: prev });
+    expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, headMoved: true, prevSha: prev });
     expect(res.json.changedFiles).toBeUndefined();
-    expect(exec.lines()).not.toContain(`git diff --name-only ${prev} HEAD`);
+    expect(exec.lines()).not.toContain(`${DIFF} ${prev} HEAD`);
     // A release reads no diff of the fast-forward: its files come from the previous SHA.
-    expect(exec.lines().filter((l) => l.startsWith("git diff --name-only "))).toEqual([]);
+    expect(exec.lines().filter((l) => l.startsWith(`${DIFF} `))).toEqual([]);
     await call(OP_FINISH, { status: "failed", summary: "The merge timed out." });
     const { summary } = tools.finished()!;
     expect(summary).toContain(
@@ -458,7 +477,7 @@ describe("the timeouts of the pull steps", () => {
     const res = await call(OP_EXECUTE);
     expect(res.error).toBe(false);
     expect(res.json).toMatchObject({ exitCode: 124, failedStep: MERGE, prevSha: prev });
-    expect(res.json.fastForwarded).toBeUndefined();
+    expect(res.json.headMoved).toBeUndefined();
     expect(res.json.outputTail).toContain("fatal: cannot read HEAD");
     await call(OP_FINISH, { status: "failed", summary: "The merge timed out." });
     const { summary } = tools.finished()!;
@@ -473,14 +492,14 @@ describe("the timeouts of the pull steps", () => {
     movesAndExits(exec.exec, 0, "diff");
     const res = await call(OP_EXECUTE);
     expect(res.error).toBe(false);
-    expect(res.json).toMatchObject({ exitCode: 0, failedStep: null, fastForwarded: true, followUp: "up" });
+    expect(res.json).toMatchObject({ exitCode: 0, failedStep: null, headMoved: true, followUp: "up" });
     expect(res.json.changedFiles).toBeUndefined();
     expect(res.json.outputTail).toContain("fatal: bad object");
     expect(exec.lines()).toContain("make install");
     await call(OP_FINISH, { status: "done", summary: "Pulled." });
     const finished = tools.finished()!;
     expect(finished).toMatchObject({ status: "done", followUp: "up" });
-    expect(finished.summary).toContain("Follow-up: up. git cannot read the files of the fast-forward, so the follow-up is up.");
+    expect(finished.summary).toContain("Follow-up: up. git cannot read the files of the merge, so the follow-up is up.");
     expect(finished.summary).not.toContain("The checkout was at origin/main already.");
     expect(finished.summary).toContain("Run `make supervisor`");
   });
@@ -491,7 +510,7 @@ describe("the timeouts of the pull steps", () => {
     const res = await call(OP_EXECUTE);
     expect(res.error).toBe(false);
     expect(res.json).toMatchObject({ exitCode: 0, failedStep: null, followUp: "up" });
-    expect(res.json.fastForwarded).toBeUndefined();
+    expect(res.json.headMoved).toBeUndefined();
     expect(res.json.changedFiles).toBeUndefined();
     expect(res.json.outputTail).toContain("fatal: cannot read HEAD");
     expect(exec.lines()).toContain("make install");
@@ -507,18 +526,18 @@ describe("the timeouts of the pull steps", () => {
     movesAndExits(exec.exec, 0, "rev-parse");
     const res = await call(OP_EXECUTE);
     expect(res.json).toMatchObject({ exitCode: 1, failedStep: "make install", followUp: "up" });
-    expect(res.json.fastForwarded).toBeUndefined();
+    expect(res.json.headMoved).toBeUndefined();
     expect(res.json.changedFiles).toBeUndefined();
     await call(OP_FINISH, { status: "failed", summary: "make install failed." });
     const finished = tools.finished()!;
     expect(finished.followUp).toBe("up");
     expect(finished.summary).toContain("The fast-forward to origin/main happened, and make install failed.");
     expect(finished.summary).not.toContain("can have happened");
-    expect(finished.summary).toContain("After the install succeeds, run up. git cannot read the files of the fast-forward, so the follow-up is up.");
+    expect(finished.summary).toContain("After the install succeeds, run up. git cannot read the files of the merge, so the follow-up is up.");
     expect(finished.summary).toContain("Run `make supervisor`");
   });
 
-  // The files of a release come from the previous SHA, so only fastForwarded is not known.
+  // The files of a release come from the previous SHA, so only headMoved is not known.
   it("release: a merge that exited 0 keeps exit 0 when git cannot read HEAD after it, and a failed install names the merge", async () => {
     const prev = "c".repeat(40);
     const { call, exec, fake, tools } = await opsSetup("release", { files: ["docs/x.md"], fail: { "make install": { exitCode: 1, output: "ERR\n" } } });
@@ -527,7 +546,7 @@ describe("the timeouts of the pull steps", () => {
     const res = await call(OP_EXECUTE);
     expect(res.error).toBe(false);
     expect(res.json).toMatchObject({ exitCode: 1, failedStep: "make install", prevSha: prev });
-    expect(res.json.fastForwarded).toBeUndefined();
+    expect(res.json.headMoved).toBeUndefined();
     expect(res.json.outputTail).toContain("fatal: cannot read HEAD");
     await call(OP_FINISH, { status: "failed", summary: "make install failed." });
     const { summary } = tools.finished()!;
@@ -554,13 +573,13 @@ describe("the fetch of a pull", () => {
       "git cannot fetch origin main: fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com.",
       "The checkout is on feature, not on main.",
     ]);
-    expect(json.checkout).toEqual({ branch: "feature", changedFiles: [], ahead: 0, behind: 2 });
+    expect(json.checkout).toEqual({ branch: "feature", changedFiles: [], ahead: 0, behind: 2, mergeInProgress: false });
     expect(json.services).toEqual(HEALTHY);
   });
 
   it("op_execute runs the command as before when the fetch exits 0 and nothing blocks", async () => {
     const { call, exec } = await opsSetup("pull");
-    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, failedStep: null, fastForwarded: true });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, failedStep: null, headMoved: true });
     expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...commandLines("pull")]);
   });
 
@@ -580,7 +599,7 @@ describe("the fetch of a pull", () => {
     expect((await call(OP_CHECK)).json.pullBlockers).toEqual([]);
     const res = await call(OP_EXECUTE);
     expect(res.error).toBe(false);
-    expect(res.json).toMatchObject({ exitCode: 0, fastForwarded: true });
+    expect(res.json).toMatchObject({ exitCode: 0, headMoved: true });
     expect(exec.lines()).toContain("git merge --ff-only origin/main");
   });
 
@@ -699,6 +718,13 @@ describe("the follow-up of a pull", () => {
       summary: "Pulled 2 files.\n\nThe fast-forward changed 2 files.\n\nFollow-up: up. The pull changed the dependencies or the image of the stack. They take effect after up.\n\nThe pull changed the supervisor. Run `make supervisor` to load the new supervisor.",
     });
   });
+
+  it("says 1 file, not 1 files, for a fast-forward that changed one file", async () => {
+    const { call, tools } = await opsSetup("pull", { files: ["docs/x.md"] });
+    await call(OP_EXECUTE);
+    await call(OP_FINISH, { status: "done", summary: "Pulled." });
+    expect(tools.finished()!.summary).toBe("Pulled.\n\nThe fast-forward changed 1 file.");
+  });
 });
 
 describe("a pull that changes the supervisor", () => {
@@ -743,14 +769,18 @@ describe("a release", () => {
   const PULL = ["git fetch origin main", "git merge --ff-only origin/main", "make install"];
   const HEAD = "b".repeat(40);
   const PREV = "c".repeat(40);
-  // The log of git log --first-parent --reverse --format=%s%x1f%b%x1e: two PR merges and a direct commit.
+  // The log of the main line, git log --date-order --reverse with MAIN_LINE_FORMAT: two PR merges and a direct
+  // commit.
+  const [M1, C2, M3] = ["1", "2", "3"].map((c) => c.repeat(40)) as [string, string, string];
   const LOG = [
-    "Merge pull request #281 from buzdyk/buzdykgregory/wt-616-x\x1fRunner: send the replies\n\x1e",
-    "\ndocs: fix a typo\x1f\x1e",
-    "\nMerge pull request #282 from buzdyk/buzdykgregory/wt-617-y\x1f\nSend the replies from the web app\n\nMore text.\n\x1e\n",
+    `${M1}\x1f${PREV} ${"4".repeat(40)}\x1fMerge pull request #281 from buzdyk/buzdykgregory/wt-616-x\x1fRunner: send the replies\n\x1e`,
+    `\n${C2}\x1f${M1}\x1fdocs: fix a typo\x1f\x1e`,
+    `\n${M3}\x1f${C2} ${"5".repeat(40)}\x1fMerge pull request #282 from buzdyk/buzdykgregory/wt-617-y\x1f\nSend the replies from the web app\n\nMore text.\n\x1e\n`,
   ].join("");
+  // The read of the main line to HEAD after the pull: origin/main has HEAD, so git merge-base gives HEAD.
+  const LOG_LINE = `git log --date-order --reverse ${MAIN_LINE_FORMAT} ${PREV}..${HEAD}`;
   // The diff of the files since the previous release, as the release runs it.
-  const SINCE = `git diff --name-only ${PREV} HEAD`;
+  const SINCE = `${DIFF} ${PREV} HEAD`;
 
   // A release with the previous SHA PREV: the files of PREV..HEAD after the pull are files. The fast-forward
   // changes other files, so that a test that passes shows that the follow-up comes from the files since PREV.
@@ -772,7 +802,7 @@ describe("a release", () => {
       const { call, exec } = await since([...files]);
       const res = await call(OP_EXECUTE);
       expect(res.error).toBe(false);
-      expect(res.json).toMatchObject({ exitCode: 0, failedStep: null, fastForwarded: true, prevSha: PREV, changedFiles: [...files], followUp });
+      expect(res.json).toMatchObject({ exitCode: 0, failedStep: null, headMoved: true, prevSha: PREV, changedFiles: [...files], followUp });
       expect(exec.lines()).toContain(SINCE);
       expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...PULL, ...(followUp ? [`make ${followUp}`] : [])]);
     });
@@ -791,18 +821,18 @@ describe("a release", () => {
 
   it("runs make up when the fast-forward is a no-op and the files since the previous release change pnpm-lock.yaml", async () => {
     const { call, exec, tools } = await since(["pnpm-lock.yaml"], { behind: 0 });
-    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, fastForwarded: false, followUp: "up" });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, headMoved: false, followUp: "up" });
     expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...PULL, "make up"]);
     await call(OP_HEALTH);
     await call(OP_FINISH, { status: "done", summary: "Released." });
-    expect(tools.finished()!.summary).toContain("1 files changed since the previous release at cccccccccccc.");
+    expect(tools.finished()!.summary).toContain("1 file changed since the previous release at cccccccccccc.");
     expect(tools.finished()!.summary).not.toContain("make supervisor");
   });
 
   for (const file of ["packages/runner/src/ops.ts", "packages/contract/src/schemas.ts"]) {
     it(`runs make runner and says to run make supervisor when the files since the previous release change ${file}, also after a no-op fast-forward`, async () => {
       const { call, exec, tools, lease, clock } = await since([file], { behind: 0 });
-      expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, fastForwarded: false, followUp: "runner" });
+      expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, headMoved: false, followUp: "runner" });
       expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...PULL, "make runner"]);
       lease.holder = { runner: "1b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a02", pid: 11, expiresAt: new Date(clock.at + 60_000).toISOString() };
       await call(OP_HEALTH);
@@ -817,7 +847,7 @@ describe("a release", () => {
     const res = await call(OP_EXECUTE);
     expect(res.json).toMatchObject({ exitCode: 0, followUp: "up" });
     expect(res.json.changedFiles).toBeUndefined();
-    expect(res.json.outputTail).toContain(`git diff --name-only ${PREV} HEAD`);
+    expect(res.json.outputTail).toContain(`${DIFF} ${PREV} HEAD`);
     expect(exec.lines().filter((l) => !isRead(l))).toEqual([FETCH, ...PULL, "make up"]);
     await call(OP_HEALTH);
     await call(OP_FINISH, { status: "done", summary: "Released." });
@@ -864,11 +894,10 @@ describe("a release", () => {
     expect(exec.lines().filter((l) => !isRead(l) && l !== FETCH)).toEqual([...PULL.slice(1), "make up"]);
   });
 
-  it("refuses on another branch, with changes to tracked files, or ahead of origin/main, and runs nothing", async () => {
+  it("refuses on another branch, or with changes to tracked files, and runs nothing", async () => {
     const cases: [Partial<ExecState>, string][] = [
       [{ branch: "feature" }, "The checkout is on feature, not on main."],
       [{ changed: ["Makefile"] }, "The checkout has changes to tracked files: Makefile."],
-      [{ ahead: 1 }, "The checkout has 1 commits that origin/main does not have."],
     ];
     for (const [over, reason] of cases) {
       const { call, fake, exec, tools } = await opsSetup("release", over);
@@ -879,7 +908,7 @@ describe("a release", () => {
       expect(fake.runs.addMessage).not.toHaveBeenCalled();
       await call(OP_FINISH, { status: "failed", summary: "The release cannot run." });
       expect(tools.finished()!.summary).toContain(`The release did not run. ${reason}`);
-      expect(tools.finished()!.release).toEqual({ status: "failed", sha: "a".repeat(40), failedStep: null, prs: [], prsError: null });
+      expect(tools.finished()!.release).toEqual({ status: "failed", sha: "a".repeat(40), failedStep: null, prs: [], commits: [], prsError: null });
     }
   });
 
@@ -889,27 +918,43 @@ describe("a release", () => {
     expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: true, problem: null });
     expect((await call(OP_FINISH, { status: "done", summary: "Released." })).error).toBe(false);
     const finished = tools.finished()!;
-    expect(finished).toMatchObject({ status: "done", followUp: null, release: { status: "done", sha: HEAD, failedStep: null, prs: [], prsError: null } });
+    expect(finished).toMatchObject({ status: "done", followUp: null, release: { status: "done", sha: HEAD, failedStep: null, prs: [], commits: [], prsError: null } });
     expect(finished.summary).toContain("The release ran up, the follow-up of these files.");
     expect(finished.summary).toContain(`The release is at ${HEAD} with no PRs.`);
     // prevSha is null: no git log.
     expect(exec.lines().some((l) => l.startsWith("git log"))).toBe(false);
   });
 
-  it("lists the PR merges of git log --first-parent prevSha..HEAD, with number, title and URL", async () => {
+  it("lists the PR merges and the commits with no PR of the main line prevSha..HEAD, with number, title and URL", async () => {
     const { call, fake, exec, tools } = await since([], { log: LOG });
     await call(OP_EXECUTE);
     // op_finish takes prevSha from the read of op_execute.
     expect(fake.releases.list).toHaveBeenCalledTimes(1);
     await call(OP_HEALTH);
     await call(OP_FINISH, { status: "done", summary: "Released." });
-    expect(exec.lines()).toContain(`git log --first-parent --reverse --format=%s%x1f%b%x1e ${PREV}..HEAD`);
+    expect(exec.lines()).toContain(LOG_LINE);
     expect(tools.finished()!.release!.prs).toEqual([
       { number: 281, title: "Runner: send the replies", url: "https://github.com/buzdyk/watchtower/pull/281" },
       { number: 282, title: "Send the replies from the web app", url: "https://github.com/buzdyk/watchtower/pull/282" },
     ]);
+    expect(tools.finished()!.release!.commits).toEqual([{ sha: C2, subject: "docs: fix a typo", url: `https://github.com/buzdyk/watchtower/commit/${C2}` }]);
     expect(tools.finished()!.release!.prsError).toBeNull();
-    expect(tools.finished()!.summary).toContain(`The release is at ${HEAD} with 2 PRs: #281, #282.`);
+    expect(tools.finished()!.summary).toContain(`The release is at ${HEAD} with 2 PRs: #281, #282, and 1 commit with no PR: ${C2.slice(0, 12)}.`);
+  });
+
+  it("counts one PR and two commits with no PR in the summary", async () => {
+    const [D1, D2] = ["6", "7"].map((c) => c.repeat(40)) as [string, string];
+    const log = [
+      `${D1}\x1f${PREV}\x1fdocs: a\x1f\x1e\n`,
+      `${M3}\x1f${D1} ${"5".repeat(40)}\x1fMerge pull request #282 from buzdyk/buzdykgregory/wt-617-y\x1fSend the replies\n\x1e\n`,
+      `${D2}\x1f${M3}\x1fdocs: b\x1f\x1e\n`,
+    ].join("");
+    const { call, tools } = await since([], { log });
+    await call(OP_EXECUTE);
+    await call(OP_HEALTH);
+    await call(OP_FINISH, { status: "done", summary: "Released." });
+    const shas = [D1, D2].map((x) => x.slice(0, 12)).join(", ");
+    expect(tools.finished()!.summary).toContain(`The release is at ${HEAD} with 1 PR: #282, and 2 commits with no PR: ${shas}.`);
   });
 
   it("has no prsError when git reads the PRs since prevSha and there are none", async () => {
@@ -917,9 +962,38 @@ describe("a release", () => {
     await call(OP_EXECUTE);
     await call(OP_HEALTH);
     await call(OP_FINISH, { status: "done", summary: "Released." });
-    expect(tools.finished()!.release).toMatchObject({ status: "done", prs: [], prsError: null });
+    expect(tools.finished()!.release).toMatchObject({ status: "done", prs: [], commits: [], prsError: null });
     expect(tools.finished()!.summary).not.toContain("The release has no PR list");
+    expect(tools.finished()!.summary).not.toContain("commits with no PR");
   });
+
+  it("reads the main line to the commit that git merge-base HEAD origin/main gives, not to HEAD", async () => {
+    const base = "9".repeat(40);
+    const { call, exec, tools } = await since([], { log: LOG, mergeBase: base });
+    await call(OP_EXECUTE);
+    await call(OP_HEALTH);
+    await call(OP_FINISH, { status: "done", summary: "Released." });
+    expect(exec.lines()).toContain(MERGE_BASE);
+    expect(exec.lines()).toContain(`git log --date-order --reverse ${MAIN_LINE_FORMAT} ${PREV}..${base}`);
+    expect(exec.lines()).not.toContain(LOG_LINE);
+    expect(tools.finished()!.release!.prs).toHaveLength(2);
+  });
+
+  for (const [exitCode, output] of [
+    [128, "fatal: Not a valid object name origin/main"],
+    [1, ""],
+  ] as const) {
+    it(`has no PR list, and prsError has the output of git, when git merge-base HEAD origin/main exits with ${exitCode}`, async () => {
+      const { call, exec, tools } = await since([], { log: LOG, fail: { [MERGE_BASE]: { exitCode, output: output ? `${output}\n` : "" } } });
+      await call(OP_EXECUTE);
+      await call(OP_HEALTH);
+      await call(OP_FINISH, { status: "done", summary: "Released." });
+      const error = `The release has no PR list: git cannot read the PRs since ${PREV.slice(0, 12)}: ${MERGE_BASE} exited with ${exitCode}: ${output || "no output"}.`;
+      expect(tools.finished()!.release).toMatchObject({ prs: [], commits: [], prsError: error });
+      expect(tools.finished()!.summary).toContain(error);
+      expect(exec.lines().some((l) => l.startsWith("git log --date-order "))).toBe(false);
+    });
+  }
 
   it("masks the secrets of prsError as those of the summary", async () => {
     const { call, fake, tools } = await opsSetup("release", { branch: "feature" }, { mask: (t) => t.replaceAll("s3cret", "[redacted]") });
@@ -954,12 +1028,13 @@ describe("a release", () => {
   });
 
   it("lists the PRs of a failed release too, and gives an empty list with the reason when git cannot read them", async () => {
-    const { call, fake, tools } = await opsSetup("release", { log: LOG, fail: { [`git log --first-parent --reverse --format=%s%x1f%b%x1e ${PREV}..HEAD`]: { exitCode: 128, output: "fatal: bad revision\n" } } });
+    const { call, fake, tools } = await opsSetup("release", { log: LOG, fail: { [LOG_LINE]: { exitCode: 128, output: "fatal: bad revision\n" } } });
     fake.releases.list.mockResolvedValue([release({ prevSha: PREV })]);
     await call(OP_EXECUTE);
     await call(OP_HEALTH);
     await call(OP_FINISH, { status: "done", summary: "Released." });
     expect(tools.finished()!.release!.prs).toEqual([]);
+    expect(tools.finished()!.release!.commits).toEqual([]);
     expect(tools.finished()!.summary).toContain("The release has no PR list: git cannot read the PRs since cccccccccccc");
     const prsError = tools.finished()!.release!.prsError!;
     expect(prsError).toMatch(/^The release has no PR list: git cannot read the PRs since cccccccccccc: .*fatal: bad revision\.$/);
@@ -972,7 +1047,7 @@ describe("a release", () => {
     await call(OP_EXECUTE);
     expect((await call(OP_FINISH, { status: "failed", summary: "The release cannot run." })).error).toBe(false);
     const line = "The release has no PR list: the supervisor cannot read the release of the run: 400 bad.";
-    expect(tools.finished()!.release).toMatchObject({ status: "failed", prs: [], prsError: line });
+    expect(tools.finished()!.release).toMatchObject({ status: "failed", prs: [], commits: [], prsError: line });
     expect(tools.finished()!.summary).toContain(line);
   });
 
@@ -1002,7 +1077,7 @@ describe("a release", () => {
       expect((await call(OP_FINISH, { status: "done", summary: "Released." })).error).toBe(true);
       await call(OP_FINISH, { status: "failed", summary: `${step} failed.` });
       const finished = tools.finished()!;
-      expect(finished.release).toEqual({ status: "failed", sha: HEAD, failedStep: step, prs: [], prsError: null });
+      expect(finished.release).toEqual({ status: "failed", sha: HEAD, failedStep: step, prs: [], commits: [], prsError: null });
       // A release names no follow-up (ADR 0023).
       expect(finished.followUp).toBeNull();
       expect(finished.summary).toContain(`\`${step}\` exited with 2.`);
@@ -1030,7 +1105,7 @@ describe("a release", () => {
     expect(clock.at - start).toBeGreaterThanOrEqual(3 * 60_000);
     expect((await call(OP_FINISH, { status: "done", summary: "Released." })).text).toBe("done needs a healthy op_health. watchtower-api is exited Use status failed.");
     await call(OP_FINISH, { status: "failed", summary: "The api is down." });
-    expect(tools.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: "op_health", prs: [], prsError: null });
+    expect(tools.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: "op_health", prs: [], commits: [], prsError: null });
   });
 
   it("refuses failed after each step exited 0 until op_health ran, and after a healthy op_health", async () => {
@@ -1108,17 +1183,236 @@ describe("a release", () => {
     expect(after.finished()).toBeNull();
     await callTool(after, OP_FINISH, { status: "failed", summary: "The supervisor stopped during the release." });
     // The restart lost the result of the steps: the failed step is op_execute, not null.
-    expect(after.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: "op_execute", prs: [], prsError: null });
+    expect(after.finished()!.release).toEqual({ status: "failed", sha: HEAD, failedStep: "op_execute", prs: [], commits: [], prsError: null });
   });
 });
 
-describe("parseMergedPrs and githubRepo", () => {
-  it("keeps only the subjects Merge pull request #N from …, with the first line of the body as the title", () => {
-    const log = "Merge pull request #7 from a/b\x1fTitle\n\x1e\nMerge branch 'main' into x\x1f\x1e\nFix (#8)\x1f\x1e\nMerge pull request #9 from a/c\x1f\x1e";
-    expect(parseMergedPrs(log, "o/r")).toEqual([
-      { number: 7, title: "Title", url: "https://github.com/o/r/pull/7" },
-      { number: 9, title: "", url: "https://github.com/o/r/pull/9" },
-    ]);
+// A git repo on main with origin on GitHub, and the ops of the supervisor in it. Each commit is one minute after the
+// one before, so that the order of git log --date-order is fixed. mergedPrs first sets origin/main to HEAD, as after
+// a push of main, so that the main line goes to HEAD.
+async function gitRepo() {
+  const cwd = await mkdtemp(join(tmpdir(), "main-line-"));
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+  let minute = 0;
+  const git = (...args: string[]) => {
+    const at = `2026-11-10T10:${String(minute++).padStart(2, "0")}:00Z`;
+    const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@x", GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at };
+    return execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd, env, encoding: "utf8" }).trim();
+  };
+  git("init", "-q", "-b", "main");
+  git("remote", "add", "origin", "git@github.com:o/r.git");
+  const commit = (subject: string) => (git("commit", "-q", "--allow-empty", "-m", subject), git("rev-parse", "HEAD"));
+  // A merge of the branch into the branch of HEAD, with the subject and the body.
+  const merge = (branch: string, subject: string, body = "") => (git("merge", "-q", "--no-ff", "-m", subject, ...(body ? ["-m", body] : []), branch), git("rev-parse", "HEAD"));
+  const base = createOps({ exec: spawnExec, cwd, env: process.env });
+  const ops = { ...base, mergedPrs: (prevSha: string) => (git("update-ref", "refs/remotes/origin/main", "HEAD"), base.mergedPrs(prevSha)) };
+  return { git, commit, merge, ops };
+}
+
+const commitOf = (sha: string, subject: string) => ({ sha, subject, url: `https://github.com/o/r/commit/${sha}` });
+const prOf = (number: number, title: string) => ({ number, title, url: `https://github.com/o/r/pull/${number}` });
+
+describe("mergedPrs: the main line of a release in a git repo", () => {
+  it("lists a PR merge in prs with the first line of its body as the title, and not the commits of its PR branch", async () => {
+    const { git, commit, merge, ops } = await gitRepo();
+    const prev = commit("base");
+    git("checkout", "-q", "-b", "feature");
+    commit("feature work");
+    git("checkout", "-q", "main");
+    merge("feature", "Merge pull request #7 from o/feature", "Feature title\n\nMore text.");
+    expect(await ops.mergedPrs(prev)).toEqual({ prs: [prOf(7, "Feature title")], commits: [] });
+  });
+
+  it("lists a direct commit and a squash commit in commits, oldest first", async () => {
+    const { commit, ops } = await gitRepo();
+    const prev = commit("base");
+    const direct = commit("docs: a typo");
+    const squash = commit("Fix the feed (#8)");
+    expect(await ops.mergedPrs(prev)).toEqual({ prs: [], commits: [commitOf(direct, "docs: a typo"), commitOf(squash, "Fix the feed (#8)")] });
+  });
+
+  it("does not list a merge that is not a PR merge, and counts the main line of its second parent", async () => {
+    const { git, commit, merge, ops } = await gitRepo();
+    const prev = commit("base");
+    git("checkout", "-q", "-b", "release");
+    const onRelease = commit("release fix");
+    git("checkout", "-q", "main");
+    const local = commit("local work");
+    merge("release", "Merge branch 'release'");
+    expect(await ops.mergedPrs(prev)).toEqual({ prs: [], commits: [commitOf(onRelease, "release fix"), commitOf(local, "local work")] });
+  });
+
+  it("lists the PRs on the second parent of a merge of origin/main into local commits (the shape of 2026-11-10)", async () => {
+    const { git, commit, merge, ops } = await gitRepo();
+    const prev = commit("base");
+    // origin/main: two PR merges and a direct commit after prev.
+    git("checkout", "-q", "-b", "upstream");
+    git("checkout", "-q", "-b", "pr-1");
+    commit("pr 1 work");
+    git("checkout", "-q", "upstream");
+    merge("pr-1", "Merge pull request #1 from o/pr-1", "PR one");
+    const direct = commit("direct on origin");
+    git("checkout", "-q", "-b", "pr-2");
+    commit("pr 2 work");
+    git("checkout", "-q", "upstream");
+    merge("pr-2", "Merge pull request #2 from o/pr-2", "PR two");
+    // main: local commits, then the merge of origin/main.
+    git("checkout", "-q", "main");
+    const l1 = commit("local 1");
+    const l2 = commit("local 2");
+    merge("upstream", "Merge remote-tracking branch 'origin/main'");
+    expect(await ops.mergedPrs(prev)).toEqual({
+      prs: [prOf(1, "PR one"), prOf(2, "PR two")],
+      commits: [commitOf(direct, "direct on origin"), commitOf(l1, "local 1"), commitOf(l2, "local 2")],
+    });
+    // The PRs are only on the second parent of the merge: a first-parent walk finds none.
+    expect(git("log", "--first-parent", "--format=%s", `${prev}..HEAD`)).not.toContain("Merge pull request");
+  });
+
+  it("reads each commit of a log longer than EXEC_OUTPUT_MAX, also after a body that long", async () => {
+    const { git, commit, ops } = await gitRepo();
+    const prev = commit("base");
+    git("commit", "-q", "--allow-empty", "-m", "long body", "-m", "x".repeat(EXEC_OUTPUT_MAX + 100));
+    const long = git("rev-parse", "HEAD");
+    const last = commit("after");
+    expect(await ops.mergedPrs(prev)).toEqual({ prs: [], commits: [commitOf(long, "long body"), commitOf(last, "after")] });
+  });
+
+  it("lists nothing when HEAD is prevSha", async () => {
+    const { commit, ops } = await gitRepo();
+    const prev = commit("base");
+    expect(await ops.mergedPrs(prev)).toEqual({ prs: [], commits: [] });
+  });
+
+  it("throws with the output of git when git cannot read the range, so that the release has prsError", async () => {
+    const { commit, ops } = await gitRepo();
+    commit("base");
+    await expect(ops.mergedPrs("c".repeat(40))).rejects.toThrow(/^git log --date-order --reverse .* exited with 128: fatal: Invalid revision range/s);
+  });
+
+  it("throws when origin is not a GitHub repo", async () => {
+    const { git, commit, ops } = await gitRepo();
+    const prev = commit("base");
+    git("remote", "set-url", "origin", "https://gitlab.com/o/r.git");
+    await expect(ops.mergedPrs(prev)).rejects.toThrow("the origin of the checkout is not a GitHub repo");
+  });
+});
+
+// A checkout at base, with an origin one commit ahead of it. The commit adds a migration and 400 files of the web
+// app with long paths, so that the list of its files is longer than EXEC_OUTPUT_MAX and the migration comes first.
+// name: the file name of the migration.
+async function longPull(name = "0001_x.sql") {
+  const root = await mkdtemp(join(tmpdir(), "long-pull-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@x" };
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd, env, encoding: "utf8" }).trim();
+  const origin = join(root, "origin");
+  const cwd = join(root, "checkout");
+  await mkdir(origin);
+  git(origin, "init", "-q", "-b", "main");
+  git(origin, "commit", "-q", "--allow-empty", "-m", "base");
+  const base = git(origin, "rev-parse", "HEAD");
+  git(root, "clone", "-q", origin, cwd);
+  const migration = `packages/api/migrations/${name}`;
+  const files = [migration, ...Array.from({ length: 400 }, (_, i) => `packages/web/src/${"x".repeat(60)}-${i}.tsx`)];
+  await mkdir(join(origin, "packages/api/migrations"), { recursive: true });
+  await mkdir(join(origin, "packages/web/src"), { recursive: true });
+  for (const f of files) await writeFile(join(origin, f), "a\n");
+  git(origin, "add", "-A");
+  git(origin, "commit", "-q", "-m", "many files");
+  expect(files.join("\n").length).toBeGreaterThan(EXEC_OUTPUT_MAX);
+  // Real git, and no make: the steps of make exit 0.
+  const exec: Exec = (file, args, options) => (file === "make" ? Promise.resolve({ exitCode: 0, output: "" }) : spawnExec(file, args, options));
+  return { base, cwd, files, git, migration, ops: createOps({ exec, cwd, env: process.env }) };
+}
+
+describe("the file lists of git in a checkout, longer than EXEC_OUTPUT_MAX", () => {
+  it("release: the files since the previous SHA keep the migration, so the follow-up is up", async () => {
+    const { base, files, migration, ops } = await longPull();
+    const res = await ops.execute("release", base);
+    expect(res).toMatchObject({ exitCode: 0, followUp: "up" });
+    expect(res.changedFiles).toContain(migration);
+    expect(res.changedFiles).toHaveLength(files.length);
+  });
+
+  it("pull: the files of the fast-forward keep the migration", async () => {
+    const { files, migration, ops } = await longPull();
+    const res = await ops.execute("pull");
+    expect(res).toMatchObject({ exitCode: 0, headMoved: true });
+    expect(res.changedFiles).toContain(migration);
+    expect(res.changedFiles).toHaveLength(files.length);
+  });
+
+  it("checkout: the changed tracked files keep the first file", async () => {
+    const { cwd, files, migration, ops } = await longPull();
+    await ops.execute("pull");
+    for (const f of files) await writeFile(join(cwd, f), "b\n");
+    const facts = await ops.checkout();
+    expect(facts.changedFiles).toContain(migration);
+    expect(facts.changedFiles).toHaveLength(files.length);
+  });
+});
+
+// git quotes a path with a character that is not ASCII, as "packages/api/migrations/0001_\303\274.sql", unless the
+// read has -z or core.quotePath=false. A quoted path does not start with packages/api/migrations/.
+describe("the file lists of git in a checkout, with a path that is not ASCII", () => {
+  const NAME = "0001_ü.sql";
+
+  it("release: the files since the previous SHA give the path as it is, so the follow-up is up", async () => {
+    const { base, migration, ops } = await longPull(NAME);
+    const res = await ops.execute("release", base);
+    expect(res).toMatchObject({ exitCode: 0, followUp: "up" });
+    expect(res.changedFiles).toContain(migration);
+  });
+
+  it("pull: the files of the fast-forward give the path as it is, so the follow-up is up", async () => {
+    const { migration, ops } = await longPull(NAME);
+    const res = await ops.execute("pull");
+    expect(res).toMatchObject({ exitCode: 0, headMoved: true });
+    expect(res.changedFiles).toContain(migration);
+    expect(pullFollowUp(res.changedFiles!)).toBe("up");
+  });
+
+  it("checkout: the changed tracked files give the path as it is", async () => {
+    const { cwd, migration, ops } = await longPull(NAME);
+    await ops.execute("pull");
+    await writeFile(join(cwd, migration), "b\n");
+    expect((await ops.checkout()).changedFiles).toEqual([migration]);
+  });
+
+  it("checkout: a rename gives the new path only, as it is, and the next entry stays an entry", async () => {
+    const { cwd, git, migration, ops } = await longPull(NAME);
+    await ops.execute("pull");
+    git(cwd, "mv", migration, "packages/api/migrations/0002_ö.sql");
+    await writeFile(join(cwd, "packages/web/src", `${"x".repeat(60)}-0.tsx`), "b\n");
+    expect((await ops.checkout()).changedFiles).toEqual(["packages/api/migrations/0002_ö.sql", `packages/web/src/${"x".repeat(60)}-0.tsx`]);
+  });
+});
+
+describe("parseStatus", () => {
+  it("gives the path of each entry, and skips the field of the path before a rename or a copy", () => {
+    expect(parseStatus(" M a b.txt\0R  new.txt\0old.txt\0C  copy.txt\0src.txt\0MM  lead.txt\0")).toEqual(["a b.txt", "new.txt", "copy.txt", " lead.txt"]);
+    expect(parseStatus("")).toEqual([]);
+  });
+});
+
+describe("parseMainLine and githubRepo", () => {
+  it("walks each other parent of a merge that is not a PR merge, also the third parent of an octopus merge", () => {
+    const [a, b, c, d, e, f] = ["a", "b", "c", "d", "e", "f"].map((x) => x.repeat(40)) as [string, string, string, string, string, string];
+    const prev = "0".repeat(40);
+    const entry = (sha: string, parents: string[], subject: string) => `${sha}\x1f${parents.join(" ")}\x1f${subject}\x1f\x1e\n`;
+    // Only the octopus merge f reaches e.
+    const log = entry(a, [prev], "A") + entry(b, [prev], "B") + entry(e, [prev], "E") + entry(c, [a, b], "Merge x") + entry(f, [c, b, e], "Merge y");
+    expect(parseMainLine(log, "o/r")).toEqual({ prs: [], commits: [commitOf(a, "A"), commitOf(b, "B"), commitOf(e, "E")] });
+    expect(parseMainLine("", "o/r")).toEqual({ prs: [], commits: [] });
+  });
+
+  it("throws on a warning of git before the log, and on a parent that is not a full sha", () => {
+    const [a, b] = ["a", "b"].map((x) => x.repeat(40)) as [string, string];
+    const log = `${a}\x1f${"0".repeat(40)}\x1fA\x1f\x1e\n`;
+    expect(parseMainLine(log, "o/r").commits).toEqual([commitOf(a, "A")]);
+    expect(() => parseMainLine(`warning: x\n${log}`, "o/r")).toThrow(`git log gave an entry with no full sha: warning: x\n${a}`);
+    expect(() => parseMainLine(`${b}\x1fwarning: x\x1fB\x1f\x1e\n`, "o/r")).toThrow("git log gave an entry with no full sha");
   });
 
   it("reads owner/name from https, ssh and scp remote URLs", () => {
@@ -1464,6 +1758,19 @@ describe("spawnExec", () => {
   const withChild = (script: string) =>
     `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(script)}], { stdio: ["ignore", "inherit", "inherit"] });`;
   const opts = (timeout?: number) => ({ cwd: process.cwd(), env: process.env, timeout });
+
+  it("keeps a UTF-8 character that the end of a chunk cuts, on stdout and on stderr", async () => {
+    // The command writes 65535 bytes and the first byte of é, then the second byte later: two chunks.
+    const script = (fd: number) =>
+      `const w = (b) => require("node:fs").writeSync(${fd}, b); w(Buffer.concat([Buffer.alloc(65535, "a"), Buffer.from([0xc3])])); setTimeout(() => w(Buffer.from([0xa9, 0x0a])), 100);`;
+    const expected = `${"a".repeat(65535)}é\n`;
+    const out = await spawnStreams(process.execPath, ["-e", script(1)], { ...opts(), whole: true });
+    expect(out.stdout).toBe(expected);
+    expect(out.output).toBe(expected);
+    const err = await spawnStreams(process.execPath, ["-e", script(2)], { ...opts(), whole: true });
+    expect(err.stderr).toBe(expected);
+    expect((await spawnExec(process.execPath, ["-e", script(1)], { ...opts(), whole: true })).output).toBe(expected);
+  });
 
   it("kills a command that runs longer than its timeout, and gives exit 124 with a timed out line", async () => {
     const { save } = await scratch();
