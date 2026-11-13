@@ -72,12 +72,12 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     });
   }
 
-  it("give the full shape the steps of /handoff-pr, with the same headings in the same order", () => {
+  it("give the full shape the steps of /handoff-pr at the seed commit, with the same headings in the same order", () => {
     expect(steps(SKILL)).toHaveLength(7);
     expect(steps(handoffPrompt(42, { proof: "shots", review: "full" }))).toEqual(steps(SKILL));
   });
 
-  it("give the full review the slice agents of step 1 of /handoff-pr", () => {
+  it("give the full review the slice agents of step 1 of /handoff-pr at the seed commit", () => {
     const table = (text: string) => text.match(/^\| (State|Geo and data|External edges|Tests and records) \|.*$/gm);
     expect(table(BLOCKS.fullReview)).toEqual(table(SKILL));
     expect(table(BLOCKS.fullReview)).toHaveLength(4);
@@ -128,7 +128,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
 
   // The session of a shaped run lists only handoffSkills(shape): a block names another skill by the path of its file.
   for (const { shape } of SHAPES) {
-    it(`let the ${shape.proof} ${shape.review} shape call only the skills of its session, and cite another skill by its file`, () => {
+    it(`let the ${shape.proof} ${shape.review} shape call only the skills of its session, and cite another skill by a file that the seed commit has`, () => {
       const prompt = handoffPrompt(42, shape);
       const called = [...prompt.matchAll(/`\/([a-z][a-z-]*)[ `]/g)].map((m) => m[1]!);
       expect(called.length).toBeGreaterThan(0);
@@ -158,7 +158,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
     expect(prompt).toContain("`update_pr({ ready: true })`");
     expect(prompt).toContain("`push_branch()`");
   });
-  it("give each step that the review round table of runner-tools names to the blocks of its review", () => {
+  it("give each step that the review round table of runner-tools at the seed commit names to the blocks of its review", () => {
     const rows = RUNNER_TOOLS.split("\n").filter((line) => /^\| [^|]+ \| \d\. [^|]+ \| \d\. [^|]+ \|$/.test(line));
     expect(rows.map((row) => row.split("|")[1]!.trim())).toEqual([
       "Open the round",
