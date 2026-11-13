@@ -53,7 +53,8 @@ export type OpsToolContext = {
   // The same api with no retry: op_health reports an api that does not answer.
   probe: Client;
   run: Run & { opsAction: OpsAction };
-  // The team of the supervisor: the running runs and the runner lease are of this team. WT by default.
+  // The team of the supervisor: the runner lease, and the running runs of pull and runner, are of this team. WT by
+  // default.
   team?: Team;
   ops: OpsPort;
   now?: () => number;
