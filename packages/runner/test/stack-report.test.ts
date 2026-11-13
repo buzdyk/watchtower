@@ -429,6 +429,17 @@ describe("the report and the targets of the repo", () => {
     expect(snapshots).toEqual([{ stacks: [{ project: "wt-a", worktree: wt(repo, "a"), runId: "r1", services: [], error: null }], error: null }]);
   });
 
+  it("sends no report to a run when the Makefile does not read, logs it, and sends the snapshot", async () => {
+    const repo = await repoWith(["a"], null);
+    await mkdir(join(repo, "Makefile"));
+    const { exec } = fakeExec({ [LS_LINE]: { exitCode: 0, output: lsOutput({ "wt-a": wt(repo, "a") }) } });
+    const { pass, puts, snapshots, log } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
+    await pass();
+    expect(puts).toEqual([]);
+    expect(snapshots).toEqual([{ stacks: [{ project: "wt-a", worktree: wt(repo, "a"), runId: "r1", services: [], error: null }], error: null }]);
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^stacks report: The Makefile of ${repo} does not read: EISDIR`)));
+  });
+
   it("reports to the run for a repo in stack mode", async () => {
     const repo = await repoWith(["a"]);
     const { exec } = fakeExec();

@@ -230,6 +230,20 @@ describe("claim", () => {
       expect(error).toContain("See docs/target-repo.md");
     });
 
+    it("fails a dev run before make worktree with the error of a Makefile that does not read", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile(null);
+      mkdirSync(join(repo, "Makefile"));
+      const { fake, runner, calls } = setup({ worktreePort });
+      await runner.claim();
+      await runner.idle();
+      expect(make).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+      const failed = fake.runs.update.mock.calls.find(([, set]) => (set as { status?: string }).status === "failed");
+      const error = (failed![1] as { error: string }).error;
+      expect(error).toContain(`The Makefile of ${repo} does not read: EISDIR`);
+      expect(error).not.toContain("has no Makefile");
+    });
+
     it("starts a scoping run in a repo with a partial set of targets", async () => {
       const { repo, make, worktreePort } = repoWithMakefile("worktree:\nup:\n");
       const { fake, runner, calls } = setup({ worktreePort, queue: [run({ kind: "scoping" })], found: issue({ status: "Scoping" }) });

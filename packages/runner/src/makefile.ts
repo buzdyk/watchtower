@@ -14,20 +14,27 @@ export type StackMode = { mode: "stack" } | { mode: "no-stack" } | { mode: "part
 
 export const TARGET_REPO_DOC = "docs/target-repo.md";
 
+// The error of a target repo that a run in a worktree cannot use: a Makefile that does not read. The run fails with it
+// before make worktree.
+export class TargetRepoError extends Error {}
+
 // True when text has an explicit rule of target: a line that starts with the target and a colon. An assignment
 // (target := value, target ::= value, target :::= value) is not a rule. A double-colon rule (target::) is a rule.
 function hasRule(text: string, target: string): boolean {
   return new RegExp(`^${target}\\s*:(?!:*=)`, "m").test(text);
 }
 
-// The one read of the targets of the repo. The worktree port, the stack report, the sweep and the start log share it.
-// It reads the Makefile again on each call: a pull of the repo can change it.
+// The targets of the Makefile of the repo. It reads the Makefile again on each call: a pull of the repo can change it.
+// No Makefile gives makefile: false. Another error of the read throws a TargetRepoError: the read does not know the
+// targets.
 export async function readMakeTargets(repo: string): Promise<MakeTargets> {
   let text: string;
   try {
     text = await readFile(join(repo, "Makefile"), "utf8");
-  } catch {
-    return { makefile: false, worktree: false, up: false, down: false, install: false };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { makefile: false, worktree: false, up: false, down: false, install: false };
+    throw new TargetRepoError(`The Makefile of ${repo} does not read: ${err instanceof Error ? err.message : String(err)}`);
   }
   return {
     makefile: true,
@@ -56,15 +63,21 @@ export function partialError(repo: string, targets: MakeTargets, missing: Target
   );
 }
 
+const WORKTREE_RUNS_FAIL = "Each run in a worktree fails before make worktree. A scoping run and a chat run start.";
+
 // The line of the start log: the stack mode of the repo, or the error of a partial set.
 export function stackModeLine(repo: string, targets: MakeTargets): string {
   const mode = stackMode(targets);
-  if (mode.mode === "partial") return `target repo: ${partialError(repo, targets, mode.missing)} Each run in a worktree fails before make worktree. A scoping run and a chat run start.`;
+  if (mode.mode === "partial") return `target repo: ${partialError(repo, targets, mode.missing)} ${WORKTREE_RUNS_FAIL}`;
   if (mode.mode === "stack") return `target repo: ${repo} is in stack mode: make worktree, up and down.`;
   return `target repo: ${repo} is in no-stack mode: make worktree only. The runner reports no stack to a run, and the sweep runs no make down.`;
 }
 
-// The line of the start log of serve: it reads the Makefile of the repo.
+// The line of the start log of serve: it reads the Makefile of the repo. When the read fails, the line gives the error.
 export async function targetRepoLine(repo: string): Promise<string> {
-  return stackModeLine(repo, await readMakeTargets(repo));
+  try {
+    return stackModeLine(repo, await readMakeTargets(repo));
+  } catch (err) {
+    return `target repo: ${err instanceof Error ? err.message : String(err)}. ${WORKTREE_RUNS_FAIL}`;
+  }
 }

@@ -1,8 +1,8 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { readMakeTargets, stackMode, stackModeLine, targetRepoLine } from "../src/makefile.ts";
+import { readMakeTargets, stackMode, stackModeLine, TargetRepoError, targetRepoLine } from "../src/makefile.ts";
 
 function repoWith(makefile: string | null): string {
   const repo = mkdtempSync(join(tmpdir(), "makefile-"));
@@ -40,6 +40,26 @@ describe("readMakeTargets", () => {
 
   it("gives no target and no Makefile for a repo with no Makefile", async () => {
     expect(await readMakeTargets(repoWith(null))).toEqual({ makefile: false, worktree: false, up: false, down: false, install: false });
+  });
+});
+
+describe("readMakeTargets and a Makefile that does not read", () => {
+  // A directory in the place of the Makefile: the read fails with EISDIR, and the repo has a Makefile.
+  it("throws the error of the read, and does not report no Makefile", async () => {
+    const repo = repoWith(null);
+    mkdirSync(join(repo, "Makefile"));
+    const read = readMakeTargets(repo);
+    await expect(read).rejects.toBeInstanceOf(TargetRepoError);
+    await expect(read).rejects.toThrow(`The Makefile of ${repo} does not read: EISDIR`);
+  });
+
+  it("logs the error of the read at the start", async () => {
+    const repo = repoWith(null);
+    mkdirSync(join(repo, "Makefile"));
+    const line = await targetRepoLine(repo);
+    expect(line).toMatch(new RegExp(`^target repo: The Makefile of ${repo} does not read: EISDIR`));
+    expect(line).toContain("Each run in a worktree fails before make worktree.");
+    expect(line).not.toContain("has no Makefile");
   });
 });
 

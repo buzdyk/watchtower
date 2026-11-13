@@ -184,9 +184,15 @@ export function createStackReport({
     if (signal.aborted) return;
     const listed = await listProjects(signal);
     if (signal.aborted) return;
-    // A repo with no stack sends no report to a run: only a repo in stack mode has make up (docs/target-repo.md). The
-    // snapshot does not change.
-    const stackRepo = stackMode(await readMakeTargets(repo)).mode === "stack";
+    // Only a repo in stack mode gets a report to a run (docs/target-repo.md). When the Makefile does not read, the pass
+    // sends no report to a run. The snapshot does not change.
+    let stackRepo = false;
+    try {
+      stackRepo = stackMode(await readMakeTargets(repo)).mode === "stack";
+      logged.delete("makefile");
+    } catch (err) {
+      if (!signal.aborted) once("makefile", `${err instanceof Error ? err.message : String(err)}: the pass sends no report to a run`);
+    }
     if (signal.aborted) return;
     if (perRun && stackRepo) await reportRuns(newest, dirs, kept, signal);
     if (signal.aborted) return;

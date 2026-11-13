@@ -352,6 +352,22 @@ describe("createStackSweep", () => {
     expect(log).toHaveBeenCalledWith(`stacks: remove ${dir}: done`);
   });
 
+  // A Makefile that does not read gives no mode: the sweep cannot know if the repo has make down.
+  it("runs no make down and no removal in a pass when the Makefile does not read, and logs it once", async () => {
+    const repo = await repoWith(["wt-1"], { makefile: null });
+    await mkdir(join(repo, "Makefile"));
+    const dir = join(repo, ".worktrees", "wt-1");
+    const { exec, lines } = fakeExec({}, lsOf(repo, ["wt-1"]));
+    const { sweep, log } = sweepWith(repo, [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })], [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    await sweep.sweep();
+    expect(lines().filter((l) => l.startsWith("make"))).toEqual([]);
+    expect(existsSync(dir)).toBe(true);
+    const READ = `stacks: The Makefile of ${repo} does not read: EISDIR`;
+    expect(log.mock.calls.filter(([m]) => m.startsWith(READ))).toHaveLength(1);
+    expect(log).not.toHaveBeenCalledWith(`stacks: remove ${dir}: done`);
+  });
+
   it("does nothing, and logs it once, for the project of the main checkout or of the stack of the runner", async () => {
     const repo = await repoWith(["wt-1", "wt-2"]);
     const runner = await repoWith([], { mainProject: "wt-wt-2" });

@@ -254,6 +254,7 @@ export function createClaim({
         holdLine(r.id, `waits for ${heldBy.join(", ")}`);
         return;
       }
+      // A Makefile that does not read fails the run here with the error of the read: make worktree would fail too.
       const { install } = await step(targets());
       const prompt = withUserMessage(issuePrompt(kind, issue, { install }), r.prompt);
       // The run keeps its branch and its base before make worktree makes the branch. make does not move an existing

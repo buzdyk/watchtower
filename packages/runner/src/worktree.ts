@@ -29,7 +29,8 @@ export type WorktreePort = {
   // wait for a make worktree of another worktree. A path in .worktrees/ of the repo, also through a symlink of the repo
   // or of .worktrees, is the worktree of its name. A resume waits for the slot of the sweep before it calls present.
   present: (path: string) => Promise<boolean>;
-  // The make targets of the Makefile of the repo, read again on each call (docs/target-repo.md).
+  // The make targets of the Makefile of the repo, read again on each call (docs/target-repo.md). It throws a
+  // TargetRepoError when the Makefile does not read.
   targets: () => Promise<MakeTargets>;
 };
 

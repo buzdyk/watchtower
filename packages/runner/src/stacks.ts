@@ -3,6 +3,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Run, Watch } from "@watchtower/contract";
+import { message } from "./errors.ts";
 import { readMakeTargets, stackMode } from "./makefile.ts";
 import { commandEnv, composeJson, type Exec, spawnExec, tail } from "./ops.ts";
 import { worktreeName, worktreeOf } from "./worktree.ts";
@@ -305,9 +306,17 @@ export function createStackSweep({
     const worktrees = dirs.filter((d) => d.isDirectory() && !d.name.startsWith(".")).map((d) => join(root, d.name));
     let removed = 0;
     if (worktrees.length === 0) return removed;
-    // Only a repo in stack mode gets make down. With no down target, or with a partial set of targets, the sweep skips
-    // the stacks, and removes the worktrees when the checks pass (docs/target-repo.md).
-    const noDown = stackMode(await readMakeTargets(repo)).mode !== "stack";
+    // Only a repo in stack mode gets make down. In another mode the sweep skips the stacks, and removes the worktrees
+    // when the checks pass (docs/target-repo.md). When the Makefile does not read, the sweep does not know the mode: it
+    // runs no make down and no removal in this pass.
+    let noDown: boolean;
+    try {
+      noDown = stackMode(await readMakeTargets(repo)).mode !== "stack";
+      logged.delete("makefile");
+    } catch (err) {
+      once("makefile", `${message(err)}: the sweep runs no make down and no removal in this pass`);
+      return removed;
+    }
     const first = await readRuns();
     if (!first) return removed;
     for (const dir of worktrees) {
@@ -335,7 +344,8 @@ export function createStackSweep({
         }
       }
       if (noDown) once(`no-down:${repo}`, `${repo} is not in stack mode (worktree, up and down in its Makefile): the sweep runs no make down in its worktrees, and removes a worktree when the checks pass`);
-      // With no down target, or when docker compose ls has no container of the project, the sweep skips the stack.
+      // When the repo is not in stack mode, or when docker compose ls has no container of the project, the sweep skips
+      // the stack.
       const stack = !noDown && (!listed || listed.has(project));
       await inSlot(async () => {
         // A run can be claimed after the first read. The sweep reads again in the slot: the make worktree of a run
