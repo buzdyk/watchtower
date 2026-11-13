@@ -5,7 +5,7 @@ import type { Release } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { publishCwdFromCheckout } from "../src/publish-check.ts";
 import { createRunner } from "../src/runner.ts";
-import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, MAIN_SHA, release, type Script } from "./fakes.ts";
+import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, MAIN_SHA, release, type Script, memoryBundleFs } from "./fakes.ts";
 
 const idle: Script = async function* () {};
 const url = "https://github.com/buzdyk/watchtower/releases/tag/release-3";
@@ -25,6 +25,7 @@ function setup(rows: Release[], { publish = true, team = "WT" } = {}) {
   const q = fakeQuery(idle);
   const runner = createRunner({
     team,
+    bundleFs: memoryBundleFs(),
     client,
     query: q.query,
     toolset: q.toolset,
@@ -58,6 +59,26 @@ describe("the publish check", () => {
     expect(github.createRelease).toHaveBeenCalledWith({ cwd: "/cli", tag: "release-3", sha: MAIN_SHA, notes: "- #9 PR 9 (WT-12)\n- #10 PR 10", latest: true });
     expect(bodies()[0]).toEqual({ id: "rel3", tag: "release-3", githubUrl: url, commentedIssues: [], done: false, error: null });
     expect(lines).toEqual([`publish release-3: published ${url}`]);
+  });
+
+  it("lists the commits with no PR after the PRs in the notes, and comments only on the issues of the PRs", async () => {
+    const sha = (c: string) => c.repeat(40);
+    const commit = (c: string) => ({ sha: sha(c), subject: `Commit ${c}`, url: `https://github.com/buzdyk/watchtower/commit/${sha(c)}` });
+    const { github, linear, runner, bodies } = setup([done({ prs: [pr(9, "WT-12")], commits: [commit("d"), commit("e")] })]);
+    await runner.checkPublishes();
+    expect(github.createRelease).toHaveBeenCalledWith(
+      expect.objectContaining({ notes: `- #9 PR 9 (WT-12)\n- ${"d".repeat(12)} Commit d\n- ${"e".repeat(12)} Commit e` }),
+    );
+    expect(linear.comment.mock.calls.map(([key]) => key)).toEqual(["WT-12"]);
+    expect(bodies().at(-1)).toMatchObject({ commentedIssues: ["WT-12"], done: true });
+  });
+
+  it("lists only the commits in the notes of a release with commits and no PRs", async () => {
+    const commit = { sha: "d".repeat(40), subject: "docs: a typo", url: `https://github.com/buzdyk/watchtower/commit/${"d".repeat(40)}` };
+    const { github, linear, runner } = setup([done({ commits: [commit] })]);
+    await runner.checkPublishes();
+    expect(github.createRelease).toHaveBeenCalledWith(expect.objectContaining({ notes: `- ${"d".repeat(12)} docs: a typo` }));
+    expect(linear.comment).not.toHaveBeenCalled();
   });
 
   it("makes the GitHub release of an older release not Latest when the Latest release on GitHub has a higher number", async () => {

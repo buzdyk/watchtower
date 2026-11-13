@@ -6,8 +6,8 @@ Date: 2026-11-13
 ## Context
 
 The instructions of a run are files in the target repo: the skills in `docs/skills/`, the
-bindings in `docs/agents/`, and the scripts that the skills run (`scripts/prose-lint`,
-`scripts/open-threads`). A run loads the skills from its checkout. Handoff runs and answer runs
+bindings in `docs/agents/`, and the scripts that the skills run (`scripts/prose-lint` with its
+rules in `scripts/prose-lint.d/`, and `scripts/open-threads`). A run loads the skills from its checkout. Handoff runs and answer runs
 start with `/handoff-pr` and `/answer-pr` (`packages/runner/src/prompts.ts`). Their prompts
 point to `docs/agents/runner-tools.md`.
 
@@ -30,7 +30,7 @@ from the api and loads them into each run. A target repo gives no instructions.
 | Record | Each run records the bundle version that it loaded. The watch page shows it. |
 | Edit | A person edits a bundle in the web app. The web app shows the diff of each version. A run cannot write a bundle. A run that finds a change to an instruction calls `record_extraction`. |
 | Process profile | The process profile of a team ([ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md), process profile) is its bundle. A `light` team gets a bundle with fewer steps. |
-| Seed | The first version of the `WT` bundle is a copy of `docs/skills/`, `docs/agents/` and the scripts that the skills run, from `main`. |
+| Seed | The first version of the `WT` bundle is a copy of `docs/skills/`, `docs/agents/`, `scripts/prose-lint`, `scripts/prose-lint.d/` and `scripts/open-threads` from `main`, with the git file mode. |
 | Git | When the runs load their bundles from the store, the instruction files leave the watchtower repo. `.claude/skills/` and its links leave with them. The sessions of a person in `/workspace` get the `WT` bundle through an export from the store. |
 
 Rejected:

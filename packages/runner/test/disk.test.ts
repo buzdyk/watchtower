@@ -35,7 +35,10 @@ import { draft,
   run,
   RUNNER_ID,
   TEST_LEASE,
-  wakeup, WT } from "./fakes.ts";
+  wakeup,
+  WT,
+  memoryBundleFs,
+} from "./fakes.ts";
 
 const MIN_FREE = 5 * GIB;
 const space = (path: string, free: number | null, error: string | null = null, size = 100 * GIB): DiskSpace => ({
@@ -493,6 +496,7 @@ function setup(disks: DiskSpace[] | (() => Promise<DiskSpace[]>) | DiskPort) {
   };
   const runner = createRunner({
     team: "WT",
+    bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
     client,
     query: q.query,

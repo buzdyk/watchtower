@@ -89,11 +89,11 @@ async function endWatchesOf(tx: Store, keys: string[]) {
     .from(watches)
     .where(and(inArray(watches.issue, keys), isNull(watches.doneAt)));
   for (const watch of open) {
+    // A done or failed scoping run can have a publish that waits too: each run of the watch, not only the active ones.
+    const all = await tx.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watch.id));
+    for (const run of all) await failPublishesOf(tx, run.id, PUBLISH_ISSUE_LEFT_TEAM);
     const busy = await tx.select(fields(runs)).from(runs).where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)));
-    for (const run of busy) {
-      await failPublishesOf(tx, run.id, PUBLISH_ISSUE_LEFT_TEAM);
-      await stopRun(tx, run, ISSUE_LEFT_TEAM);
-    }
+    for (const run of busy) await stopRun(tx, run, ISSUE_LEFT_TEAM);
     await closeWaits(tx, watch.id);
     await dropChecks(tx, watch);
     await tx.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id));
@@ -190,7 +190,8 @@ export function issueRoutes(db: Api) {
               setWhere: sql`excluded.updated_at > ${issues.updatedAt}`,
             })
             .returning();
-          for (const { sightable, ...rest } of rows) {
+          // The response leaves out previousKeys, as GET /issues does.
+          for (const { sightable, previousKeys: _previousKeys, ...rest } of rows) {
             await sight(tx, { ...rest, sightable });
             const { blockers } = (await first(
               tx.select({ blockers: blockersOf(issues.key) }).from(issues).where(eq(issues.key, rest.key)).limit(1),

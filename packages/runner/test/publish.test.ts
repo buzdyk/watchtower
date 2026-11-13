@@ -24,6 +24,7 @@ import {
   settled,
   TEST_LEASE,
   wakeup,
+  memoryBundleFs,
 } from "./fakes.ts";
 
 const read = "2026-10-22T09:00:00.000Z";
@@ -161,6 +162,7 @@ function setup(start: ScopingDraft = drafted(), env: NodeJS.ProcessEnv = {}, ove
   });
   const runner = createRunner({
     team: "WT",
+    bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
     client,
     query,

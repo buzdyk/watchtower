@@ -20,7 +20,11 @@ import { assistant,
   RUNNER_ID,
   TEST_LEASE,
   wakeup,
-  type Script, claimReport, WT } from "./fakes.ts";
+  type Script,
+  claimReport,
+  WT,
+  memoryBundleFs,
+} from "./fakes.ts";
 
 const PROMPT =
   "The work stopped at a Claude usage limit, and the limit is reset. Check the state of the worktree, then continue the work.";
@@ -66,6 +70,7 @@ function setup(script: Script, store = createStore(), disk?: DiskPort) {
   const github = fakeGitHub();
   const runner = createRunner({
     team: "WT",
+    bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
     client,
     query: q.query,

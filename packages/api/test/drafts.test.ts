@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { ISSUE_LEFT_TEAM, PUBLISH_ISSUE_LEFT_TEAM, RUN_IS_STOPPED, type PublishFailure } from "@watchtower/contract";
 import { and, eq } from "drizzle-orm";
-import { draftDocs } from "../src/db/schema.ts";
+import { draftDocs, wakeups } from "../src/db/schema.ts";
+import { addWakeup } from "../src/routes/wakeups.ts";
 import { agentRun, issueInput, questionInput, setup, syncTodo } from "./helpers.ts";
 
 const spec = "## What\nStore runs.\n\n## Scope\nThe API.\n\n## Done when\nTests pass.\n\n## Open\nNone.";
@@ -24,6 +26,10 @@ async function opened() {
     await t.client.watches.done(run.watchId);
     return agentRun(t.client, "WT-1");
   };
+  // A publish that waits for the runner: a step of the runner needs it.
+  const waiting = () => addWakeup(t.db, { reason: "scoping-complete", runId: run.id, refId: "WT-1" });
+  // The runner ends the publish.
+  const ended = () => t.db.update(wakeups).set({ ackedAt: new Date().toISOString() }).where(eq(wakeups.reason, "scoping-complete"));
   // The spec of the root: a publish needs it.
   const rooted = () => save({ ref: "WT-1", action: "update" });
   // The publish of the user, then the runner ends it with step 5.
@@ -33,7 +39,7 @@ async function opened() {
     const [wakeup] = await t.client.wakeups.pending();
     return t.client.drafts.published("WT-1", { runId, wakeupId: wakeup!.id });
   };
-  return { ...t, run, draft, save, rooted, later, publish };
+  return { ...t, run, draft, save, rooted, later, publish, waiting, ended };
 }
 
 describe("drafts", () => {
@@ -462,7 +468,8 @@ describe("draft publish", () => {
   });
 
   it("stores the result of each step on the doc", async () => {
-    const { client, run, save } = await opened();
+    const { client, run, save, waiting } = await opened();
+    await waiting();
     await save({ ref: "new-a", action: "create" });
     await client.drafts.markDoc("WT-1", "new-a", { runId: run.id, step: "create", linearKey: "WT-40" });
     for (const step of ["write", "relate", "move"] as const) {
@@ -474,7 +481,8 @@ describe("draft publish", () => {
   });
 
   it("returns 400 for a create step without linearKey, and 404 for a ref that is not in the draft", async () => {
-    const { call, run, save } = await opened();
+    const { call, run, save, waiting } = await opened();
+    await waiting();
     await save({ ref: "new-a", action: "create" });
     expect((await call("POST", "/drafts/WT-1/docs/new-a/publish", { runId: run.id, step: "create" })).status).toBe(400);
     const res = await call("POST", "/drafts/WT-1/docs/new-b/publish", { runId: run.id, step: "write" });
@@ -482,7 +490,8 @@ describe("draft publish", () => {
   });
 
   it("clears the written, related and published steps on a save, and keeps the created issue", async () => {
-    const { client, run, save } = await opened();
+    const { client, run, save, waiting } = await opened();
+    await waiting();
     await save({ ref: "new-a", action: "create" });
     await client.drafts.markDoc("WT-1", "new-a", { runId: run.id, step: "create", linearKey: "WT-40" });
     await client.drafts.markDoc("WT-1", "new-a", { runId: run.id, step: "write" });
@@ -493,7 +502,8 @@ describe("draft publish", () => {
   });
 
   it.each(["update", "cancel"])("returns 400 for the action %s on the issue that the publish made for a create doc", async (action) => {
-    const { client, run, save } = await opened();
+    const { client, run, save, waiting } = await opened();
+    await waiting();
     await save({ ref: "new-a", action: "create" });
     await client.drafts.markDoc("WT-1", "new-a", { runId: run.id, step: "create", linearKey: "WT-200" });
     // A chat turn after a drift reads the epic with the new child.
@@ -508,8 +518,10 @@ describe("draft publish", () => {
   // A proposed child that the publish made in Linear as WT-200.
   async function created() {
     const t = await opened();
+    await t.waiting();
     await t.save({ ref: "new-a", action: "create" });
     await t.client.drafts.markDoc("WT-1", "new-a", { runId: t.run.id, step: "create", linearKey: "WT-200" });
+    await t.ended();
     return t;
   }
 
@@ -530,9 +542,10 @@ describe("draft publish", () => {
   });
 
   it("reopens without the issue of a proposed child: deletes its doc and removes it from the blockedBy of the other docs", async () => {
-    const { client, run, save } = await created();
+    const { client, run, save, waiting } = await created();
     await save({ ref: "new-b", action: "create", blockedBy: ["new-a"] });
     await save({ ref: "new-c", action: "create" });
+    await waiting();
     await client.drafts.markDoc("WT-1", "new-c", { runId: run.id, step: "create", linearKey: "WT-201" });
     await save({ ref: "WT-2", action: "update", blockedBy: ["new-a", "new-c"] });
     const reopened = await client.drafts.open("WT-1", {
@@ -639,6 +652,7 @@ describe("draft publish", () => {
   // A save of new-b blocked by WT-200 before new-a holds WT-200 stores WT-200 as it is.
   async function blockedByKey() {
     const t = await opened();
+    await t.waiting();
     await t.client.drafts.open("WT-1", { runId: t.run.id, members: [...members, { key: "WT-200", updatedAt: "2026-10-23T10:00:00.000Z" }] });
     await t.save({ ref: "new-a", action: "create" });
     expect((await t.save({ ref: "new-b", action: "create", blockedBy: ["WT-200"] })).body.docs[1]).toMatchObject({
@@ -688,7 +702,8 @@ describe("draft publish", () => {
   });
 
   it("keeps the updatedAt of a write of the publish as linearUpdatedAt when the doc is saved again", async () => {
-    const { client, run, save } = await opened();
+    const { client, run, save, waiting } = await opened();
+    await waiting();
     await save({ ref: "WT-2", action: "update" });
     const written = "2026-10-25T10:00:00.000Z";
     await client.drafts.markDoc("WT-1", "WT-2", { runId: run.id, step: "write", linearUpdatedAt: written });
@@ -698,7 +713,8 @@ describe("draft publish", () => {
   });
 
   it("gives the textHash of a write to the member of the doc, and a mark with no textHash keeps it", async () => {
-    const { client, run, save } = await created();
+    const { client, run, save, waiting } = await created();
+    await waiting();
     const read = "a".repeat(64);
     await client.drafts.open("WT-1", {
       runId: run.id,
@@ -729,6 +745,7 @@ describe("draft publish", () => {
     const run = await agentRun(t.client, "WT-1");
     await t.client.drafts.open("WT-1", { runId: run.id, members });
     await t.call("PUT", "/drafts/WT-1/docs/WT-2", { runId: run.id, turn: "t1", ref: "WT-2", action: "update", title: "A title", markdown: spec });
+    await addWakeup(t.db, { reason: "scoping-complete", runId: run.id, refId: "WT-1" });
     sent.length = 0;
     await t.client.drafts.markDoc("WT-1", "WT-2", { runId: run.id, step: "write", textHash: "b".repeat(64) });
     const draftRow = sent.findIndex((q) => /^select .* from "drafts" where/.test(q));
@@ -768,6 +785,54 @@ describe("draft publish", () => {
       failure: { step: "relate", ref: "WT-2", error: "late", changed: [] },
     });
     expect(end.status).toBe(409);
+  });
+
+  it("fails the publish of a done run of the watch when the issue leaves its team", async () => {
+    const { client, run, rooted } = await opened();
+    await rooted();
+    await client.runs.update(run.id, { status: "done" });
+    await client.drafts.complete("WT-1");
+    expect((await client.wakeups.pending()).map((w) => w.reason)).toEqual(["scoping-complete"]);
+    await client.issues.upsert([
+      issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-1"], updatedAt: "2026-10-30T00:00:00.000Z" }),
+    ]);
+
+    expect(await client.drafts.get("WT-1")).toMatchObject({
+      publishing: false,
+      publishFailure: { step: "check", ref: null, error: PUBLISH_ISSUE_LEFT_TEAM, changed: [] },
+    });
+    expect(await client.wakeups.pending()).toEqual([]);
+    expect(await client.runs.get(run.id)).toMatchObject({ status: "done" });
+  });
+
+  it("gives 409 for a publish step after the publish ended", async () => {
+    const { call, client, run, save, rooted } = await opened();
+    await rooted();
+    await save({ ref: "WT-2", action: "update" });
+    await client.drafts.complete("WT-1");
+    const [wakeup] = await client.wakeups.pending();
+    const step = () => call("POST", "/drafts/WT-1/docs/WT-2/publish", { runId: run.id, step: "write" });
+    expect((await step()).status).toBe(200);
+
+    // The runner reported the end of the publish.
+    await client.drafts.failPublish("WT-1", { runId: run.id, wakeupId: wakeup!.id, failure: { step: "relate", ref: "WT-2", error: "Linear is down", changed: [] } });
+    expect(await step()).toEqual({ status: 409, body: { error: "the publish of the draft ended" } });
+
+    // The issue left its team: the publish ended (failPublishesOf) and the run stopped.
+    await client.drafts.complete("WT-1");
+    expect((await step()).status).toBe(200);
+    await client.issues.upsert([issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-1"], updatedAt: "2026-10-30T00:00:00.000Z" })]);
+    expect((await step()).status).toBe(409);
+  });
+
+  it("gives 409 for a publish step of a stopped run, also with a publish that waits", async () => {
+    const { call, client, db, run, save } = await opened();
+    await save({ ref: "WT-2", action: "update" });
+    await client.runs.update(run.id, { status: "waiting" });
+    await client.runs.stop(run.id);
+    await db.insert(wakeups).values({ id: randomUUID(), reason: "scoping-complete", runId: run.id, refId: "WT-1", createdAt: new Date().toISOString() });
+    const res = await call("POST", "/drafts/WT-1/docs/WT-2/publish", { runId: run.id, step: "write" });
+    expect(res).toMatchObject({ status: 409, body: { error: RUN_IS_STOPPED } });
   });
 
   it("stores a failure and acks the wakeup; a new click clears it, and a reopen of a later run clears it", async () => {

@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { LEASE_TTL_MS, type Client, type Team } from "@watchtower/contract";
 import { abortable, sleep } from "./abort.ts";
 import { createAcks } from "./acks.ts";
 import { createAgentTurn } from "./agent-turn.ts";
+import { type BundleFs, createBundles } from "./bundle.ts";
 import { createLease, LEASE_LAPSED, LEASE_RENEW_MS, LEASE_TIMEOUT_MS } from "./lease.ts";
 import type { CheckoutPort } from "./checkout.ts";
 import { createCheckoutJob } from "./checkout-job.ts";
-import { type AutoMerge, DEFAULT_CONFIG, type DevAfterScoping, type HandoffAfterDev, type MergeMain } from "./config.ts";
+import { type AutoMerge, DEFAULT_CONFIG, type DevAfterScoping, type HandoffAfterDev, type MergeMain, teamFromEnv } from "./config.ts";
 import { createClaim } from "./claim.ts";
 import type { DiskPort } from "./disk.ts";
 import { createDiskJob } from "./disk-job.ts";
@@ -149,6 +152,13 @@ export type RunnerDeps = {
   lease?: { runner: string; pid: number };
   // Kills the processes of a run that the user stopped, by the env marker of the run. Without it, the port on /proc.
   processes?: ProcessPort;
+  // The team of the runner: each turn loads the bundle of this team (ADR 0034). Without it, teamFromEnv of env.
+  team?: Team;
+  // The bundle root: the plugin directory of each turn goes in it, and the runner removes each directory that is left in
+  // it when it first holds the lease. Without it, a new directory under the OS temp directory for this runner.
+  bundleRoot?: string;
+  // The file system of the bundle root. Without it, the node file system.
+  bundleFs?: BundleFs;
 };
 
 // How serve ended: the signal stopped it, or another runner took the lease.
@@ -205,6 +215,9 @@ export function createRunner({
   log = console.error,
   lease = { runner: randomUUID(), pid: process.pid },
   processes = createProcessPort(),
+  team = teamFromEnv(env),
+  bundleRoot = join(tmpdir(), "watchtower-bundles", `runner-${lease.runner}`),
+  bundleFs,
 }: RunnerDeps) {
   // Each call of the runner to a route of one team sends the team of the runner.
   const client = teamClient(apiClient, team);
@@ -292,6 +305,9 @@ export function createRunner({
   const notes = createNotes({ client, log });
   // The worktree of a run.
   const { liveWorktree, ensureWorktree } = createRunWorktree({ client, worktrees, stacks, fetchOrigin, env, log });
+  // The bundle of the team, for each turn (ADR 0034). When this runner first holds the lease, it removes the
+  // directories that an earlier runner left in the root.
+  const bundles = createBundles({ client, team, root: bundleRoot, ...(bundleFs && { fs: bundleFs }), log });
   // The agent turn of a run, with the controllers of the turns.
   const agentTurn = createAgentTurn({
     client,
@@ -309,6 +325,8 @@ export function createRunner({
     checks,
     testPr,
     search,
+    bundles,
+    runner: lease.runner,
     checkout: checkoutJob,
     slots,
     notes,
@@ -351,6 +369,7 @@ export function createRunner({
     updateCheckout,
     fetchOrigin,
     ensureWorktree,
+    targets: worktrees.targets,
     watchPr: agentTurn.watchPr,
     mergeBaseError: agentTurn.mergeBaseError,
     handoffShape: createHandoffShape({ jev, holdPaths: mergeHoldPaths, log }),
@@ -464,6 +483,8 @@ export function createRunner({
     while (!signal.aborted) {
       const held = await leasing.renewLease();
       if (held === "lost") return endLost();
+      // The clear runs once. A runner that waits for the lease does not clear: the turns of the holder use the root.
+      if (held === "held") void bundles.clear();
       if (held === "held" && !signal.aborted && (changed || now() - workedAt >= pollMs)) {
         changed = false;
         void syncIssues();

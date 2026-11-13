@@ -5,7 +5,7 @@ import { existsSync, realpathSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import type { Exec, ExecResult } from "../src/ops.ts";
+import { type Exec, EXEC_OUTPUT_MAX, type ExecResult } from "../src/ops.ts";
 import { createRunner } from "../src/runner.ts";
 import {
   COMPOSE_LS_TIMEOUT_MS,
@@ -21,7 +21,7 @@ import {
 } from "../src/stacks.ts";
 import { createWorktrees, type ExecFn, worktreeName } from "../src/worktree.ts";
 import { CHECK_TIMEOUT_MS, TRASH, TRASH_TIMEOUT_MS } from "../src/worktree-removal.ts";
-import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, result, run, TEST_LEASE, watchWithRuns } from "./fakes.ts";
+import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, result, run, TEST_LEASE, watchWithRuns, memoryBundleFs } from "./fakes.ts";
 
 // realpathSync as it is, with a count of its calls: a test of the cost of a sweep reads the count.
 vi.mock("node:fs", async (actual) => {
@@ -46,10 +46,13 @@ async function temp(): Promise<string> {
   return dir;
 }
 
-// A repo with a Makefile and a worktree for each name, each with its own compose project.
-async function repoWith(names: string[], { down = true, mainProject = "main" } = {}) {
+// A repo with a Makefile and a worktree for each name, each with its own compose project. By default the Makefile has
+// worktree, up and down, or worktree and up with down: false.
+// makefile: the Makefile of the repo in place of the default, or null for no Makefile.
+async function repoWith(names: string[], { down = true, mainProject = "main", makefile }: { down?: boolean; mainProject?: string; makefile?: string | null } = {}) {
   const repo = await temp();
-  await writeFile(join(repo, "Makefile"), `up:\n\techo up\n${down ? "down:\n\techo down\n" : ""}`);
+  const text = makefile === undefined ? `worktree:\n\techo worktree\nup:\n\techo up\n${down ? "down:\n\techo down\n" : ""}` : makefile;
+  if (text !== null) await writeFile(join(repo, "Makefile"), text);
   await writeFile(join(repo, ".env"), `COMPOSE_PROJECT_NAME=${mainProject}\n`);
   for (const name of names) {
     await mkdir(join(repo, ".worktrees", name), { recursive: true });
@@ -320,7 +323,7 @@ describe("createStackSweep", () => {
     // The stacks run: only the missing down target skips them.
     const { exec, lines } = fakeExec(results, lsOf(repo, ["wt-1", "wt-2"]));
     const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
-    const NO_DOWN = `stacks: ${repo} has no down target in its Makefile: the sweep runs no make down in its worktrees, and removes a worktree when the checks pass`;
+    const NO_DOWN = `stacks: ${repo} is not in stack mode (worktree, up and down in its Makefile): the sweep runs no make down in its worktrees, and removes a worktree when the checks pass`;
     // A worktree with an untracked file stays.
     await sweep.sweep();
     expect(dirs.map((d) => existsSync(d))).toEqual([true, true]);
@@ -330,6 +333,39 @@ describe("createStackSweep", () => {
     expect(dirs.map((d) => existsSync(d))).toEqual([false, false]);
     expect(log.mock.calls.filter(([m]) => m === NO_DOWN)).toHaveLength(1);
     for (const d of dirs) expect(log).toHaveBeenCalledWith(`stacks: remove ${d}: done`);
+  });
+
+  // The contract of a target repo (docs/target-repo.md): only a repo in stack mode gets make down.
+  it.each([
+    ["worktree only", "worktree:\n"],
+    ["only down", "worktree:\ndown:\n"],
+    ["no worktree", "up:\ndown:\n"],
+    ["no Makefile", null],
+  ])("runs no make down for a repo with %s, and removes the worktree when the checks pass", async (_name, makefile) => {
+    const repo = await repoWith(["wt-1"], { makefile });
+    const dir = join(repo, ".worktrees", "wt-1");
+    const { exec, lines } = fakeExec({}, lsOf(repo, ["wt-1"]));
+    const { sweep, log } = sweepWith(repo, [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })], [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    expect(lines().filter((l) => l.startsWith("make"))).toEqual([]);
+    expect(existsSync(dir)).toBe(false);
+    expect(log).toHaveBeenCalledWith(`stacks: remove ${dir}: done`);
+  });
+
+  // A Makefile that does not read gives no mode: the sweep cannot know if the repo has make down.
+  it("runs no make down and no removal in a pass when the Makefile does not read, and logs it once", async () => {
+    const repo = await repoWith(["wt-1"], { makefile: null });
+    await mkdir(join(repo, "Makefile"));
+    const dir = join(repo, ".worktrees", "wt-1");
+    const { exec, lines } = fakeExec({}, lsOf(repo, ["wt-1"]));
+    const { sweep, log } = sweepWith(repo, [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })], [watch("w1", DONE)], exec);
+    await sweep.sweep();
+    await sweep.sweep();
+    expect(lines().filter((l) => l.startsWith("make"))).toEqual([]);
+    expect(existsSync(dir)).toBe(true);
+    const READ = `stacks: The Makefile of ${repo} does not read: EISDIR`;
+    expect(log.mock.calls.filter(([m]) => m.startsWith(READ))).toHaveLength(1);
+    expect(log).not.toHaveBeenCalledWith(`stacks: remove ${dir}: done`);
   });
 
   it("does nothing, and logs it once, for the project of the main checkout or of the stack of the runner", async () => {
@@ -377,7 +413,7 @@ describe("createStackSweep", () => {
   it("logs a failed make down once with the tail of the output, and tries again on the next sweep", async () => {
     const repo = await repoWith(["wt-1"]);
     const dir = join(repo, ".worktrees", "wt-1");
-    const results: Record<string, ExecResult> = { "make down": { exitCode: 124, output: `${"x".repeat(2000)}make down timed out after 120 s\n` } };
+    const results: Record<string, ExecResult> = { "make down": { exitCode: 124, output: `${"x".repeat(2000)}\nmake down timed out after 120 s\n` } };
     const { exec, calls } = fakeExec(results, lsOf(repo, ["wt-1"]));
     const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
     const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec);
@@ -393,6 +429,59 @@ describe("createStackSweep", () => {
     await sweep.sweep();
     expect(calls.filter((c) => c.line === "make down")).toHaveLength(3);
     expect(log.mock.calls.slice(-2)).toEqual([[`stacks: make down in ${dir} (project wt-wt-1): done`], [`stacks: remove ${dir}: done`]]);
+  });
+
+  // make down needs no token of the runner (docs/target-repo.md). The .env of a worktree can hold a token of the runner,
+  // and make down can print it.
+  it("runs each command of the sweep with no token of the runner, and masks the tail of a failed make down that prints its env", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const tokens = { GH_TOKEN: "gh-secret-1", LINEAR_TOKEN: "lin-secret-2", WATCHTOWER_TOKEN: "wt-secret-3", JEV_API_TOKEN: "jev-secret-4" };
+    const printed = Object.entries(tokens).map(([k, v]) => `${k}=${v}`).join("\n");
+    const results: Record<string, ExecResult> = { "make down": { exitCode: 2, output: `${printed}\nmake: *** [down] Error 2\n` } };
+    const { exec, calls } = fakeExec(results, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec, [repo], { env: tokens });
+    await sweep.sweep();
+    const down = calls.find((c) => c.line === "make down")!;
+    for (const call of calls) for (const key of Object.keys(tokens)) expect(call.env[key], `${call.line} ${key}`).toBeUndefined();
+    expect(down.env.PATH).toBe("/bin");
+    const line = log.mock.calls.map(([m]) => m).find((m) => m.includes("make down in"))!;
+    expect(line).toContain("exited with 2");
+    expect(line).toContain("GH_TOKEN=[redacted]");
+    for (const value of Object.values(tokens)) expect(line).not.toContain(value);
+  });
+
+  it("runs the checks, the removal, git worktree prune and rm of the trash with no token of the runner after a make down that exits 0", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const tokens = { GH_TOKEN: "gh-secret-1", LINEAR_TOKEN: "lin-secret-2", WATCHTOWER_TOKEN: "wt-secret-3", JEV_API_TOKEN: "jev-secret-4" };
+    const { exec, calls } = fakeExec({}, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep } = sweepWith(repo, runs, [watch("w1", DONE)], exec, [repo], { env: tokens });
+    await sweep.sweep();
+    expect(existsSync(dir)).toBe(false);
+    expect(calls.map((c) => c.line)).toEqual(expect.arrayContaining([TOP, STATUS, UNPUSHED, "git worktree prune", `rm -rf -- ${join(repo, TRASH)}`]));
+    for (const call of calls) for (const key of Object.keys(tokens)) expect(call.env[key], `${call.line} ${key}`).toBeUndefined();
+  });
+
+  // The mask runs before the cut of the tail: a cut after the mask can split a token, and its part then goes to the log.
+  it.each([
+    // The token is at characters 50 to 90 of 568, and the cut of the tail falls at 69.
+    ["the cut of the tail", (token: string) => `${"x".repeat(40)} GH_TOKEN=${token}\n${"y ".repeat(239)}\n`],
+    // spawnExec kept the end of the token and blank lines, EXEC_OUTPUT_MAX characters.
+    ["the cut of spawnExec", (token: string) => `${token.slice(10)}${"\n".repeat(EXEC_OUTPUT_MAX - token.length + 10)}`],
+  ])("logs no part of a token that %s splits in the output of a failed make down", async (_, output) => {
+    const token = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const { exec } = fakeExec({ "make down": { exitCode: 2, output: output(token) } }, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec, [repo], { env: { GH_TOKEN: token } });
+    await sweep.sweep();
+    const line = log.mock.calls.map(([m]) => m).find((m) => m.includes("make down in"))!;
+    expect(line).toContain("exited with 2: …");
+    for (let i = 0; i + 8 <= token.length; i++) expect(line, token.slice(i, i + 8)).not.toContain(token.slice(i, i + 8));
   });
 
   it("removes each worktree after a make down that exits 0, then runs git worktree prune once", async () => {
@@ -1305,6 +1394,7 @@ describe("the sweep in the runner", () => {
   function runnerWith(stacks: StackSweepPort | undefined, clock: { t: number }, log: (line: string) => void = () => {}) {
     return createRunner({
       team: "WT",
+      bundleFs: memoryBundleFs(),
       client: fakeClient().client,
       query: () => (async function* () {})(),
       linear: fakeLinear(),
@@ -1434,6 +1524,7 @@ describe("the sweep in the runner", () => {
     });
     const runner = createRunner({
       team: "WT",
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
       query: q.query,

@@ -22,7 +22,7 @@ cd "$(dirname "$0")/.."
 # WATCHTOWER_TEAM of the shell does not set the team of the runner: the checks below set it only where they test it.
 unset WATCHTOWER_RUN WORKTREE_RUNNER NET_GRACE PRUNE_AGE STUB_DELAY MAX_RUNS WATCHTOWER_TEAM
 tmp=$(mktemp -d)
-mkdir -p "$tmp/docker/ps" "$tmp/docker/created" "$tmp/docker/containers" && : > "$tmp/docker/networks"
+mkdir -p "$tmp/docker/ps" "$tmp/docker/created" "$tmp/docker/containers" && : > "$tmp/docker/networks" && mkdir -p "$tmp/seed"
 fails=0
 
 # The fake API returns four running runs: one without an issue, one without a kind and an ops run.
@@ -80,7 +80,7 @@ export STUB_CWD="$checkout/packages/runner"
 m() {
   make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" WATCHTOWER_API_URL="http://localhost:$port" WORKTREE= \
     DOCKER="sh test/stub-docker.sh $tmp/docker" RUNNER="sh test/stub-runner.sh $tmp ${STUB:-}" SUPERVISOR="sh test/stub-supervisor.sh $tmp" \
-    STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 LIST_TIMEOUT=30 "$@"
+    SEED="sh test/stub-seed.sh $tmp/seed" STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 LIST_TIMEOUT=30 "$@"
 }
 check() {
   if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
@@ -378,9 +378,17 @@ out=$(MAX_RUNS=3 make -s -f Makefile -f - ENV_FILE="$tmp/env" print <<<'print: ;
 check "runner with MAX_RUNS=3 in the env of make passes --max-runs 3" '[ "$out" = "[pnpm --filter @watchtower/runner start serve --max-runs 3]" ]'
 m runner >/dev/null
 old=$(cat "$tmp/runner.pid")
+: > "$tmp/seed/calls"
 m COMPOSE="sh $tmp/compose" up >/dev/null
 check "up stops the runner before compose starts" '[ "$(cat "$tmp/calls")" = "compose without runner" ]'
 check "up starts one new runner after compose" '! alive "$old" && alive "$(cat "$tmp/runner.pid")" && [ "$(stubs)" -eq 1 ]'
+check "up seeds the bundle on the api of the checkout" '[ "$(cat "$tmp/seed/calls")" = "seed api http://localhost:$port" ]'
+m runner >/dev/null
+old=$(cat "$tmp/runner.pid")
+: > "$tmp/calls"
+out=$(m COMPOSE="sh $tmp/compose" SEED=false up 2>&1); rc=$?
+check "up fails when the seed fails, and starts no runner" '[ $rc -ne 0 ] && [ "$(cat "$tmp/calls")" = "compose without runner" ] && [ "$(stubs)" -eq 0 ]'
+m runner >/dev/null
 
 printf 'COMPOSE_PROJECT_NAME=wt-test\nWATCHTOWER_API_PORT=10100\n' > "$tmp/env"
 out=$(COMPOSE_PROJECT_NAME=primary WATCHTOWER_API_PORT=8100 make -n up ENV_FILE="$tmp/env" 2>/dev/null)
@@ -468,7 +476,7 @@ w() {
   WATCHTOWER_API_URL=http://localhost:8100 make --no-print-directory DATA="$tmp" RUNNER_CWD="$checkout/packages/runner" ENV_FILE="$tmp/wt-env" \
     PRIMARY_ENV_FILE="${PRIMARY_ENV:-$tmp/primary-env}" \
     WORKTREE=1 DOCKER="sh test/stub-docker.sh $tmp/docker" COMPOSE="sh $tmp/compose" RUNNER="sh test/stub-runner.sh $tmp" \
-    SUPERVISOR="sh test/stub-supervisor.sh $tmp" STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 "$@"
+    SUPERVISOR="sh test/stub-supervisor.sh $tmp" SEED="sh test/stub-seed.sh $tmp/seed" STOP_TIMEOUT=1 SUPERVISOR_STOP_TIMEOUT=1 "$@"
 }
 out=$(WATCHTOWER_API_URL=http://localhost:8100 make -s -f Makefile -f - ENV_FILE="$tmp/env" WORKTREE=1 print <<<'print: ; @echo $$WATCHTOWER_API_URL')
 check "in a worktree, the URL of the worktree wins over the shell" '[ "$out" = "http://localhost:10100" ]'

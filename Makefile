@@ -61,6 +61,9 @@ LIST_TIMEOUT ?= 5
 RUNNER_CWD ?= $(CURDIR)/packages/runner
 # The proc filesystem that runner_pids scans. The test points it at a fake dir.
 PROC ?= /proc
+# The seed of the WT bundle (ADR 0034). make up runs it after compose up. It waits for the api, and writes no
+# version when the store has the bundle. The test points SEED at a stub.
+SEED ?= pnpm --filter @watchtower/api bundle:seed
 # The devcontainer CLI. Set DEVCONTAINER=devcontainer to use an installed binary in place of npx.
 DEVCONTAINER ?= npx --yes @devcontainers/cli@0.89.0
 
@@ -125,7 +128,8 @@ export WATCHTOWER_UID WATCHTOWER_GID
 .PHONY: up down runner supervisor logs status worktree install prune host-check rebuild shell
 
 ## Start or restart the stack: stop the runner, prune the watchtower-* networks, make .data/pg,
-## compose up (db, api, web, browser), then start the runner, and the supervisor when it does not run.
+## compose up (db, api, web, browser), seed the WT bundle when the store has none, then start the runner,
+## and the supervisor when it does not run.
 ## The old runner stops first, so that it does not claim a run from a new api that it cannot read.
 ## With WATCHTOWER_RUN, the runner does not stop or start. In a worktree, no runner starts unless
 ## WORKTREE_RUNNER=1. The supervisor starts under the same conditions as the runner, and make up never
@@ -140,6 +144,7 @@ endif
 	@$(prune_networks)
 	@mkdir -p $(PG)
 	$(COMPOSE) up -d --build --renew-anon-volumes $(SERVICES)
+	@$(SEED)
 ifeq ($(UP_RUNNER),1)
 	@$(start_runner)
 	@$(start_supervisor_once)

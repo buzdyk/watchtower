@@ -78,7 +78,7 @@ export function createPublishCheck({
     if (githubUrl === null) {
       let url: string;
       try {
-        url = await githubRelease(tag, r.number, sha, r.prs);
+        url = await githubRelease(tag, r.number, sha, r);
       } catch (err) {
         // No comment goes out without the GitHub release.
         const error = err instanceof Error ? err.message : String(err);
@@ -120,11 +120,11 @@ export function createPublishCheck({
 
   // The URL of the GitHub release of the tag on the sha. A tag on the sha keeps its release, or gets one. A tag on
   // another sha throws: a person removes the cause.
-  async function githubRelease(tag: string, number: number, sha: string, prs: Release["prs"]): Promise<string> {
+  async function githubRelease(tag: string, number: number, sha: string, r: Release): Promise<string> {
     const at = await github.tagCommit({ cwd: root, tag });
     if (at !== null && at !== sha) throw new Error(`the tag ${tag} is on ${at.slice(0, 7)}, not on ${sha.slice(0, 7)}`);
     const existing = at === null ? null : await github.findRelease({ cwd: root, tag });
-    const url = existing ?? (await github.createRelease({ cwd: root, tag, sha, notes: releaseNotes(prs), latest: await isLatest(number) }));
+    const url = existing ?? (await github.createRelease({ cwd: root, tag, sha, notes: releaseNotes(r), latest: await isLatest(number) }));
     if (!GithubReleaseUrl.safeParse(url).success || !url.endsWith(`/releases/tag/${tag}`)) {
       throw new Error(`gh gave the release URL ${JSON.stringify(url)} for ${tag}`);
     }
@@ -155,7 +155,11 @@ export function createPublishCheck({
 }
 
 // The notes of the GitHub release: one line for each PR, "#N title (ISSUE-KEY)", with no key for a PR with no issue.
-export function releaseNotes(prs: Release["prs"]): string {
-  if (!prs.length) return "No merged PRs.";
-  return prs.map((pr) => `- #${pr.number} ${pr.title}${pr.issue ? ` (${pr.issue})` : ""}`).join("\n");
+// Then one line for each commit with no PR, "<12-char SHA> subject": GitHub links the SHA to the commit.
+export function releaseNotes({ prs, commits }: Pick<Release, "prs" | "commits">): string {
+  if (!prs.length && !commits.length) return "No merged PRs.";
+  return [
+    ...prs.map((pr) => `- #${pr.number} ${pr.title}${pr.issue ? ` (${pr.issue})` : ""}`),
+    ...commits.map((c) => `- ${c.sha.slice(0, 12)} ${c.subject}`),
+  ].join("\n");
 }

@@ -2,7 +2,7 @@ import type { InProgressWatch, Review } from "@watchtower/contract";
 import { describe, expect, it } from "vitest";
 import { HeadMovedError } from "../src/github.ts";
 import { createRunner, type RunnerDeps } from "../src/runner.ts";
-import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, HEAD_SHA, review, run, type Script, watchWithRuns } from "./fakes.ts";
+import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, HEAD_SHA, review, run, type Script, watchWithRuns, memoryBundleFs } from "./fakes.ts";
 
 const idle: Script = async function* () {};
 const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
@@ -53,6 +53,7 @@ function setup(
   const q = fakeQuery(idle);
   const runner = createRunner({
     team,
+    bundleFs: memoryBundleFs(),
     client,
     query: q.query,
     toolset: q.toolset,

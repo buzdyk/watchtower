@@ -32,10 +32,12 @@ import {
   RUNNER_ID,
   serveRuns,
   settled,
+  STACK_TARGETS,
   TEST_LEASE,
   wakeup,
   watchWithRuns,
   type Script,
+  memoryBundleFs,
 } from "./fakes.ts";
 
 // A claimed scoping run, and how the runner starts its agent.
@@ -78,6 +80,7 @@ function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}
   const clock = { now: 0 };
   const runner = createRunner({
     team: "WT",
+    bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
     client,
     query: q.query,
@@ -503,6 +506,7 @@ describe("startRun", () => {
     };
     const runner = createRunner({
       team: "WT",
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
       query,
@@ -750,6 +754,7 @@ describe("startRun", () => {
     });
     const runner = createRunner({
       team: "WT",
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
       query,
@@ -3188,7 +3193,7 @@ describe("restarts", () => {
       await new Promise<void>((r) => (release = r));
       return { stdout: "WORKTREE=/repo/.worktrees/wt-2\n", stderr: "" };
     });
-    const worktrees = createWorktrees({ repo: "/repo", base: "origin/main", exec: make, exists: () => true, log: () => {} });
+    const worktrees = createWorktrees({ repo: "/repo", base: "origin/main", exec: make, exists: () => true, log: () => {}, targets: async () => STACK_TARGETS });
     const making = worktrees.ensureWorktree({ key: "WT-2", branch: "b2" });
     await vi.waitFor(() => expect(make).toHaveBeenCalled());
     // No slot of the sweep runs.
@@ -3437,6 +3442,7 @@ describe("restarts", () => {
     });
     const runner = createRunner({
       team: "WT",
+      bundleFs: memoryBundleFs(),
       client: fake as unknown as Client,
       query: second.query,
       toolset: second.toolset,
@@ -3514,6 +3520,7 @@ describe("restarts", () => {
     let shift = 0;
     const r = createRunner({
       team: "WT",
+      bundleFs: memoryBundleFs(),
       lease,
       client,
       query: q.query,

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { toIssue, type ListBlockingsInput, type ListIssuesInput } from "../src/linear.ts";
 import { createRunner } from "../src/runner.ts";
 import { createSync } from "../src/sync.ts";
-import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, TEST_LEASE } from "./fakes.ts";
+import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, TEST_LEASE, memoryBundleFs } from "./fakes.ts";
 
 function linearIssue(over: Partial<UpsertIssue> = {}): UpsertIssue {
   return {
@@ -615,6 +615,7 @@ describe("serve", () => {
     const logs: string[] = [];
     const runner = createRunner({
       team: "WT",
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
       query: () => (async function* () {})(),
