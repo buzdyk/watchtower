@@ -671,7 +671,8 @@ describe("POST /issues/remove", () => {
     return id;
   }
 
-  it("deletes the rows of the keys, clears the parent of their children, and returns the deleted keys", async () => {
+  // The PUT of the new key of a moved issue changes the parent of the children (ADR 0033).
+  it("deletes the rows of the keys, keeps the parent of their children, and returns the deleted keys", async () => {
     const { client } = await setup();
     await client.issues.upsert([
       issueInput({ key: "WT-5" }),
@@ -683,7 +684,7 @@ describe("POST /issues/remove", () => {
     expect(await client.issues.remove(["WT-5", "NS-2", "WT-8"])).toEqual(["NS-2", "WT-5"]);
     const rows = await client.issues.list();
     expect(rows.map((i) => [i.key, i.parent]).sort()).toEqual([
-      ["WT-6", null],
+      ["WT-6", "WT-5"],
       ["WT-7", "WT-9"],
     ]);
   });

@@ -64,12 +64,24 @@ async function firstSync(store: Store, team: Team, at: string, fetchStartedAt: s
   return start;
 }
 
+// On a key whose open watch ends (endWatchesOf), the watched sighting goes: of that watch, or of an earlier watch
+// that is done. The new key then gets an open sighting (sight): the new team sees the issue as a new issue. The PUT
+// of the new key and POST /remove of the old key call it before endWatchesOf, so the two orders of the two calls give
+// the same rows.
+async function deleteWatchedSightingsOf(tx: Store, keys: string[]) {
+  const ending = tx
+    .select({ issue: watches.issue })
+    .from(watches)
+    .where(and(inArray(watches.issue, keys), isNull(watches.doneAt)));
+  await tx.delete(sightings).where(and(inArray(sightings.issue, ending), eq(sightings.status, "watched"), isNotNull(sightings.watchId)));
+}
+
 // The issue of each key left its team (ADR 0033). The open watch of the key ends with doneAt, and its active runs
 // stop with ISSUE_LEFT_TEAM (stopRun). A publish of a draft of the run that waits for the runner fails first with
 // PUBLISH_ISSUE_LEFT_TEAM (failPublishesOf): the runner of the old team cannot write the issue. The watch keeps the
 // key: a move back does not open it again, and reopen gives 409 while the issue has another key. As in Mark done, the waits close (closeWaits), and a
-// watch with no PR drops its waiting checks (dropChecks). On a move, the PUT deletes the watched sighting of the
-// watch before this call.
+// watch with no PR drops its waiting checks (dropChecks). The caller deletes the watched sighting of the watch before
+// this call (deleteWatchedSightingsOf).
 async function endWatchesOf(tx: Store, keys: string[]) {
   if (!keys.length) return;
   const open = await tx
@@ -116,16 +128,7 @@ export function issueRoutes(db: Api) {
           if (gone.length) {
             await tx.delete(issues).where(inArray(issues.key, gone));
             await tx.update(issues).set({ parent: issue.key }).where(inArray(issues.parent, gone));
-            // On a key whose open watch ends (endWatchesOf), the watched sighting goes: of that watch, or of an
-            // earlier watch that is done. The new key then gets an open sighting (sight): the new team sees the issue
-            // as a new issue.
-            const ending = tx
-              .select({ issue: watches.issue })
-              .from(watches)
-              .where(and(inArray(watches.issue, gone), isNull(watches.doneAt)));
-            await tx
-              .delete(sightings)
-              .where(and(inArray(sightings.issue, ending), eq(sightings.status, "watched"), isNotNull(sightings.watchId)));
+            await deleteWatchedSightingsOf(tx, gone);
             // The sighting goes with the issue, so a decided issue does not come back with its new key.
             // The issue keeps one sighting: a decided one before an open one. The open sightings of the
             // previous keys that do not move go, with their hints.
@@ -253,18 +256,20 @@ export function issueRoutes(db: Api) {
         all.map(({ issue, blocker, status, closedAt }) => ({ issue, blocker: { key: blocker, status, closedAt } })) satisfies IssueBlocking[],
       );
     })
-    // Deletes the rows of the issues that Linear deleted or moved out of the teams. Their children lose the
-    // parent, and their open sightings go with their hints. Their decided sightings, watches, runs and
-    // questions stay. The open watch of each key ends, also when the store has no row of the key (endWatchesOf).
-    // Returns the keys of the rows it deleted.
+    // Deletes the rows of the issues that Linear deleted or moved out of the team of the runner. The open watch of
+    // each key ends, also when the store has no row of the key (endWatchesOf), and its watched sighting goes, as in
+    // the PUT (deleteWatchedSightingsOf). The open sightings of the keys go with their hints. The other decided
+    // sightings, the watches, runs and questions stay. The children keep the parent: on a move, the PUT of the new
+    // key, before or after this call, changes it to the new key. The runner of the new team sends that PUT, so the
+    // two orders give the same rows. Returns the keys of the rows it deleted.
     .post("/remove", async (c) => {
       const keys = await readBody(c, RemoveIssues);
       if (!keys.length) return c.json([] satisfies string[]);
       const removed = await db.write(async (tx) => {
+        await deleteWatchedSightingsOf(tx, keys);
         await endWatchesOf(tx, keys);
         const removed = (await tx.delete(issues).where(inArray(issues.key, keys)).returning({ key: issues.key })).map((r) => r.key);
         if (!removed.length) return removed;
-        await tx.update(issues).set({ parent: null }).where(inArray(issues.parent, removed));
         await tx.delete(sightings).where(and(inArray(sightings.issue, removed), eq(sightings.status, "open")));
         return removed;
       });
