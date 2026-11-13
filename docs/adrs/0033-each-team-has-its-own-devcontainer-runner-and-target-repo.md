@@ -59,8 +59,8 @@ Rejected:
    starts with a team. The file-extraction wakeup goes to the runner of `extraction.team`, and
    `record_extraction` offers only the teams that have a runner report. When an issue moves to
    another team, or Linear deletes it, its open watch ends and its active run stops. The watch and
-   its runs keep the previous key. The user cannot reopen the watch while the issue store has no
-   row of its key.
+   its runs keep the previous key. The user cannot reopen the watch of an issue that moved: the
+   store has no row of its key, and the issue has the key in its previous keys.
 3. WT-427, rewrite: the runner works only for its team (`WATCHTOWER_TEAM`): claim, sync, hints,
    PR flow, reports and the filing of the extractions of its team. The release checks, the check
    runs and the publish check run only in the runner of the `WT` team, by `WATCHTOWER_TEAM`. This
