@@ -457,8 +457,7 @@ export const spawnStreams = (file: string, args: string[], { cwd, env, timeout, 
     const streams = { stdout: "", stderr: "" };
     let timedOut = false;
     const cut = (text: string) => (whole ? text : text.slice(-EXEC_OUTPUT_MAX));
-    const keep = (name: keyof typeof streams) => (chunk: Buffer) => {
-      const text = chunk.toString("utf8");
+    const keep = (name: keyof typeof streams) => (text: string) => {
       output = cut(output + text);
       streams[name] = cut(streams[name] + text);
     };
@@ -501,6 +500,9 @@ export const spawnStreams = (file: string, args: string[], { cwd, env, timeout, 
           }, KILL_GRACE_MS);
         }, timeout)
       : null;
+    // The decoder of each stream keeps the bytes of a character that the end of a chunk cuts, for the next chunk.
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", keep("stdout"));
     child.stderr.on("data", keep("stderr"));
     child.on("error", (err) => done(ended(127, `${err.message}\n`)));
