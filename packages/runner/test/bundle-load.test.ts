@@ -588,8 +588,12 @@ describe("bundleRootFor", () => {
 
 // The bundle on the node file system.
 describe("createBundles on disk", () => {
-  let root: string;
-  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  // Only the tests that use the disk set root. A run of one other test leaves it undefined.
+  let root: string | undefined;
+  afterEach(() => {
+    if (root) rmSync(root, { recursive: true, force: true });
+    root = undefined;
+  });
 
   it("writes each file with its mode and the manifest, removes the directory, and clears the root before the first load", async () => {
     root = mkdtempSync(join(tmpdir(), "wt-bundle-test-"));
