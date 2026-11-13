@@ -239,11 +239,7 @@ function supervise(env: Record<string, string>): Promise<{ code: number | null; 
       cwd: tmpdir(),
       detached: true,
       stdio: ["ignore", "ignore", "pipe"],
-<<<<<<< ours
       env: { ...parent, WATCHTOWER_API_URL: "http://127.0.0.1:1", ...env },
-=======
-      env: { ...process.env, WATCHTOWER_API_URL: "http://127.0.0.1:1", WATCHTOWER_TEAM: "WT", ...env },
->>>>>>> theirs
     },
   );
   const pid = child.pid!;
