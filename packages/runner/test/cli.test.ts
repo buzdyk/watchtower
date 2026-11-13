@@ -255,10 +255,10 @@ describe("cli supervise", () => {
   }, 60_000);
 
   it("exits 1 with the reason for a WATCHTOWER_TEAM that is not the key of a team", async () => {
-    for (const team of ["ns", "N1", ""]) {
+    for (const team of ["ns", "1N", "N-1", ""]) {
       expect(await supervise({ WATCHTOWER_RUN: "", WATCHTOWER_TEAM: team })).toEqual({
         code: 1,
-        stderr: `supervise: WATCHTOWER_TEAM is ${JSON.stringify(team)}, not the key of a Linear team (^[A-Z]+$).\n`,
+        stderr: `supervise: WATCHTOWER_TEAM is ${JSON.stringify(team)}, not the key of a Linear team (^[A-Z][A-Z0-9]*$).\n`,
       });
     }
   }, 120_000);
