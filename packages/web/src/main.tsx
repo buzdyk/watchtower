@@ -13,7 +13,8 @@ import "@fontsource-variable/jetbrains-mono";
 import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 import "./styles.css";
 
-const client = createClient({ baseUrl: "/api" });
+const api = createClient({ baseUrl: "/api" });
+const client = { ...api, runners: { list: api.runner.list } };
 // The views load again on the changes of the store, from one stream for all the tabs.
 const changes = pageChanges();
 const root = document.getElementById("root");

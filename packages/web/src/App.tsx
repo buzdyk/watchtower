@@ -4,6 +4,7 @@ import { IssueTitlesProvider } from "./issueTitles.tsx";
 import { OpenAsksProvider } from "./openAsks.tsx";
 import { OpenQuestionsProvider } from "./openQuestions.tsx";
 import { OpenSightingsProvider } from "./openSightings.tsx";
+import { RunnersProvider } from "./runners.tsx";
 import { AsksPage } from "./pages/Asks.tsx";
 import { DashboardPage } from "./pages/DashboardPage.tsx";
 import { ExtractionsPage } from "./pages/Extractions.tsx";
@@ -18,42 +19,44 @@ import { UnfiledExtractionsProvider } from "./unfiledExtractions.tsx";
 
 export function App() {
   return (
-    <OpenQuestionsProvider>
-      <OpenSightingsProvider>
-        <UnfiledExtractionsProvider>
-          <OpenAsksProvider>
-            <IssueTitlesProvider>
-              <Routes>
-                <Route element={<Layout />}>
-                  <Route index element={<DashboardPage />} />
-                  <Route path="inbox/routing" element={<RoutingPage />} />
-                  <Route path="inbox/questions" element={<QuestionsPage />} />
-                  <Route path="inbox/extractions" element={<ExtractionsPage />} />
-                  <Route path="inbox/asks" element={<AsksPage />} />
-                  <Route path="events" element={<EventsPage />} />
-                  <Route path="inbox/events" element={<Navigate to="/events" replace />} />
-                  <Route path="process" element={<ProcessPage />} />
-                  <Route path="ops" element={<OpsPage />} />
-                  <Route path="watches" element={<Navigate to="/watches/scoping" replace />} />
-                  <Route path="watches/scoping" element={<StagePage key="scoping" stage="scoping" />} />
-                  <Route path="watches/dev" element={<StagePage key="dev" stage="dev" />} />
-                  <Route path="watches/handoff" element={<StagePage key="handoff" stage="handoff" />} />
-                  <Route path="watches/chats" element={<StagePage key="chats" stage="chats" />} />
-                  <Route path="watches/done" element={<DonePage />} />
-                  <Route path="watches/:id" element={<WatchPage />} />
-                  {/* A run shows only on the page of its watch. Old links go to the watches. */}
-                  <Route path="runs" element={<Navigate to="/watches" replace />} />
-                  <Route path="runs/:id" element={<RunRedirect />} />
-                  <Route path="decisions" element={<Navigate to="/watches" replace />} />
-                  <Route path="agents" element={<Navigate to="/watches" replace />} />
-                  <Route path="issues/:key" element={<IssueRoute />} />
-                  <Route path="*" element={<NotFoundPage />} />
-                </Route>
-              </Routes>
-            </IssueTitlesProvider>
-          </OpenAsksProvider>
-        </UnfiledExtractionsProvider>
-      </OpenSightingsProvider>
-    </OpenQuestionsProvider>
+    <RunnersProvider>
+      <OpenQuestionsProvider>
+        <OpenSightingsProvider>
+          <UnfiledExtractionsProvider>
+            <OpenAsksProvider>
+              <IssueTitlesProvider>
+                <Routes>
+                  <Route element={<Layout />}>
+                    <Route index element={<DashboardPage />} />
+                    <Route path="inbox/routing" element={<RoutingPage />} />
+                    <Route path="inbox/questions" element={<QuestionsPage />} />
+                    <Route path="inbox/extractions" element={<ExtractionsPage />} />
+                    <Route path="inbox/asks" element={<AsksPage />} />
+                    <Route path="events" element={<EventsPage />} />
+                    <Route path="inbox/events" element={<Navigate to="/events" replace />} />
+                    <Route path="process" element={<ProcessPage />} />
+                    <Route path="ops" element={<OpsPage />} />
+                    <Route path="watches" element={<Navigate to="/watches/scoping" replace />} />
+                    <Route path="watches/scoping" element={<StagePage key="scoping" stage="scoping" />} />
+                    <Route path="watches/dev" element={<StagePage key="dev" stage="dev" />} />
+                    <Route path="watches/handoff" element={<StagePage key="handoff" stage="handoff" />} />
+                    <Route path="watches/chats" element={<StagePage key="chats" stage="chats" />} />
+                    <Route path="watches/done" element={<DonePage />} />
+                    <Route path="watches/:id" element={<WatchPage />} />
+                    {/* A run shows only on the page of its watch. Old links go to the watches. */}
+                    <Route path="runs" element={<Navigate to="/watches" replace />} />
+                    <Route path="runs/:id" element={<RunRedirect />} />
+                    <Route path="decisions" element={<Navigate to="/watches" replace />} />
+                    <Route path="agents" element={<Navigate to="/watches" replace />} />
+                    <Route path="issues/:key" element={<IssueRoute />} />
+                    <Route path="*" element={<NotFoundPage />} />
+                  </Route>
+                </Routes>
+              </IssueTitlesProvider>
+            </OpenAsksProvider>
+          </UnfiledExtractionsProvider>
+        </OpenSightingsProvider>
+      </OpenQuestionsProvider>
+    </RunnersProvider>
   );
 }

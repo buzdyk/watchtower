@@ -5,6 +5,8 @@ import { useClient } from "../client.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { WatchIconLink } from "../components/IconLinks.tsx";
+import { RunnerRows } from "../components/RunnerRow.tsx";
+import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 import { topicsOf } from "../topics.ts";
 import { Time } from "../components/Time.tsx";
 import { useLive, useNow } from "../useLive.ts";
@@ -25,15 +27,21 @@ const COMMANDS: OpsAction[] = ["runner", "pull", "up"];
 // The list shows this number of the newest releases, and Load more shows this number more.
 export const RELEASES_PAGE = 5;
 
+// The rows of the Commands tab of a team other than WT: its supervisor has only the runner action (ADR 0033).
+const TEAM_COMMANDS: OpsAction[] = ["runner"];
+
 type Tab = "releases" | "commands" | "stacks";
 const TABS: { key: Tab; label: string }[] = [
   { key: "releases", label: "Releases" },
   { key: "commands", label: "Commands" },
   { key: "stacks", label: "Stacks" },
 ];
-// The tab is in the URL (?tab=commands), so that a link can open it. With no tab, or an unknown tab, the page opens
-// the Releases tab.
-const tabOf = (params: URLSearchParams): Tab => TABS.find((t) => t.key === params.get("tab"))?.key ?? "releases";
+// The releases exist only for WT (ADR 0033), so another team has no Releases tab.
+const tabsOf = (team: string) => (team === MAIN_TEAM ? TABS : TABS.filter((t) => t.key !== "releases"));
+// The tab is in the URL (?tab=commands), so that a link can open it. With no tab, or a tab that the team does not
+// have, the page opens the first tab of the team: Releases for WT, Commands for another team.
+const tabOf = (params: URLSearchParams, tabs: typeof TABS): Tab =>
+  tabs.find((t) => t.key === params.get("tab"))?.key ?? tabs[0]!.key;
 
 // The statuses of an op that is not over. While one op has one, no other op starts.
 const ACTIVE: Run["status"][] = ["queued", "running", "waiting", "interrupted"];
@@ -49,19 +57,80 @@ const pendingFollowUp = (state: OpsState, run: Run | null): OpsAction | null => 
   return later && Date.parse(later.createdAt) > Date.parse(run.createdAt) ? null : followUp;
 };
 
-// The four fixed ops actions (ADR 0017, ADR 0023), and the list of the releases, in two tabs. Releases: the Release
-// row and the releases. Commands: the rows of the other actions. Each button starts an ops run, which the
-// supervisor runs. The buttons are disabled when the supervisor has no current report, and while an op is active.
+// The team is in the URL (?team=NS), so that a link can open it. With no team, or a team that is not in the list of
+// the teams, the page opens WT.
+const teamOf = (params: URLSearchParams, teams: string[]): string => {
+  const team = params.get("team");
+  return team && teams.includes(team) ? team : MAIN_TEAM;
+};
+
+// The ops of one team (ADR 0033), with a picker of the team when the api has two teams or more. Above the ops of the
+// team, one row for each team runner.
 export function OpsPage() {
+  const id = useId();
+  const [params, setParams] = useSearchParams();
+  const { live } = useRunners();
+  const teams = useTeams();
+  const team = teamOf(params, teams);
+  // A team in the URL can be in the list that is not loaded yet. The page waits for the list, so that it does not
+  // load the ops of WT first. A failed load opens WT.
+  const waiting = (params.get("team") ?? MAIN_TEAM) !== MAIN_TEAM && !live.data && !live.error;
+  const pick = (next: string) =>
+    setParams(
+      (was) => {
+        const to = new URLSearchParams(was);
+        if (next === MAIN_TEAM) to.delete("team");
+        else to.set("team", next);
+        return to;
+      },
+      { replace: true },
+    );
+  return (
+    <section className="page" aria-labelledby="page-title">
+      <h1 id="page-title" tabIndex={-1}>
+        Ops
+      </h1>
+      <RunnerRows />
+      {teams.length > 1 && (
+        <div className="field ops-team">
+          <label htmlFor={`${id}-team`}>Team</label>
+          <select id={`${id}-team`} value={team} onChange={(e) => pick(e.target.value)}>
+            {pickerTeams(teams).map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {waiting ? (
+        <p className="state" role="status">
+          Loading…
+        </p>
+      ) : (
+        // A new body for each team, so that the loads, the error of a start and the announcement are of that team.
+        <OpsTeam key={team} team={team} />
+      )}
+    </section>
+  );
+}
+
+// The fixed ops actions of the team (ADR 0017, ADR 0023, ADR 0033), and for WT the list of the releases, in tabs.
+// Releases (WT only): the Release row and the releases. Commands: the rows of the other actions, only Restart the
+// runner for a team other than WT. Each button starts an ops run of the team, which the supervisor of the team runs.
+// The buttons are disabled when that supervisor has no current report, and while an op of the team is active.
+function OpsTeam({ team }: { team: string }) {
   const id = useId();
   const client = useClient();
   const [params, setParams] = useSearchParams();
-  const tab = tabOf(params);
+  const tabs = tabsOf(team);
+  const tab = tabOf(params, tabs);
+  const commands = team === MAIN_TEAM ? COMMANDS : TEAM_COMMANDS;
   const selectTab = (next: Tab) => {
     setParams(
       (was) => {
         const to = new URLSearchParams(was);
-        if (next === "releases") to.delete("tab");
+        if (next === tabs[0]!.key) to.delete("tab");
         else to.set("tab", next);
         return to;
       },
@@ -72,13 +141,17 @@ export function OpsPage() {
   // Left and right arrows move between the tabs, and wrap at the ends.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    const at = TABS.findIndex((t) => t.key === tab);
+    const at = tabs.findIndex((t) => t.key === tab);
     const step = event.key === "ArrowRight" ? 1 : -1;
-    selectTab(TABS[(at + step + TABS.length) % TABS.length]!.key);
+    selectTab(tabs[(at + step + tabs.length) % tabs.length]!.key);
   };
-  const state = useLive(() => client.ops.get(), topicsOf("ops"));
-  const releases = useLive(() => client.releases.list(), topicsOf("releases"));
-  const stacks = useLive(() => client.stacks.get(), topicsOf("stacks"));
+  const state = useLive(() => client.ops.get({ team }), topicsOf("ops"));
+  // Only WT has releases. Another team does not load them.
+  const releases = useLive(
+    () => (team === MAIN_TEAM ? client.releases.list() : Promise.resolve([])),
+    topicsOf("releases"),
+  );
+  const stacks = useLive(() => client.stacks.get({ team }), topicsOf("stacks"));
   const now = useNow();
   const [sending, setSending] = useState(false);
   // The error of the last start that failed, with its action and the createdAt of the op that the row of the action
@@ -96,8 +169,8 @@ export function OpsPage() {
     // A screen reader reads the status only when its text changes. The same text again must first go away.
     setAnnouncement("");
     try {
-      // Only the action: the page sends no text to the supervisor.
-      const result = await client.ops.start({ action });
+      // Only the action and the team: the page sends no text to the supervisor.
+      const result = await client.ops.start({ action, team });
       state.update((s) => withRun(s, result.run));
       const label = result.run.opsAction ? OPS_ACTIONS[result.run.opsAction] : "An op";
       setAnnouncement(result.started ? `${label} started.` : `${label} is active. Wait until it ends.`);
@@ -120,10 +193,7 @@ export function OpsPage() {
   const error = failure && !newer ? failure.message : null;
 
   return (
-    <section className="page" aria-labelledby="page-title">
-      <h1 id="page-title" tabIndex={-1}>
-        Ops
-      </h1>
+    <>
       <p className="visually-hidden" role="status">
         {announcement}
       </p>
@@ -143,10 +213,13 @@ export function OpsPage() {
           <span role="status">
             {state.error ? (
               "The buttons stay off until the supervisor report refreshes."
-            ) : (
+            ) : team === MAIN_TEAM ? (
               <>
                 Supervisor not running: run <code>make supervisor</code>.
               </>
+            ) : (
+              // The supervisor of another team starts with its devcontainer (ADR 0033).
+              `Supervisor of ${team} not running: start its devcontainer again.`
             )}
           </span>
           {report && (
@@ -167,7 +240,7 @@ export function OpsPage() {
       {/* The supervisor line and the error of a start are above the tabs: they apply to the buttons of the Releases
           and Commands tabs. The Stacks tab has no button. */}
       <div className="tabs" role="tablist" aria-label="Ops" onKeyDown={onKeyDown}>
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button
             key={t.key}
             id={`${id}-${t.key}-tab`}
@@ -183,7 +256,7 @@ export function OpsPage() {
           </button>
         ))}
       </div>
-      {TABS.map((t) => (
+      {tabs.map((t) => (
         <div
           key={t.key}
           id={`${id}-${t.key}`}
@@ -213,7 +286,7 @@ export function OpsPage() {
           )}
           {tab === t.key && t.key === "commands" && data && (
             <ol className="stack" aria-label="Ops actions">
-              {COMMANDS.map((action) => (
+              {commands.map((action) => (
                 <li key={action}>
                   <OpsCard
                     action={action}
@@ -231,7 +304,7 @@ export function OpsPage() {
           )}
         </div>
       ))}
-    </section>
+    </>
   );
 }
 

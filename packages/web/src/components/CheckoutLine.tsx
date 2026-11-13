@@ -10,10 +10,10 @@ export const CHECKOUT_REPORT_MAX_AGE_MS = 5 * 60_000;
 
 // Scoping runs and chats read the primary checkout. The line warns when it stays behind origin, and when
 // the runner stops its reports. A failed load keeps the last report on the line. The status holds only
-// the state, not the time of the check, which changes each minute.
-export function CheckoutLine() {
+// the state, not the time of the check, which changes each minute. Each team has its own checkout (ADR 0033).
+export function CheckoutLine({ team }: { team: string }) {
   const client = useClient();
-  const { data, error } = useLive(() => client.checkout.get(), topicsOf("checkout"));
+  const { data, error } = useLive(() => client.checkout.get({ team }), topicsOf("checkout"));
   const now = useNow();
   if (!data) {
     return error ? (

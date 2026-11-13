@@ -13,12 +13,12 @@ import {
   type Stacks,
 } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
-import { CheckoutLine } from "../components/CheckoutLine.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { PrLink } from "../components/PrLink.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { RunStatusIcon } from "../components/RunStatusIcon.tsx";
+import { TeamCheckouts } from "../components/RunnerRow.tsx";
 import { formatDate, formatDuration } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { useLive, useNow } from "../useLive.ts";
@@ -28,7 +28,7 @@ import { HeldBy, RunHeartbeat, WaitsForCheck } from "./RunCard.tsx";
 import { STAGES, type Stage, stageOf } from "../stages.ts";
 
 // The watches of one section that are not done, newest first. The API picks the rows and their order.
-// Scoping runs and chats read the primary checkout, so their pages show its state.
+// Scoping runs and chats read the primary checkout of the runner of their team, so their pages show the state of each.
 export function StagePage({ stage }: { stage: Stage }) {
   const client = useClient();
   const state = useLive(
@@ -46,7 +46,7 @@ export function StagePage({ stage }: { stage: Stage }) {
       empty={empty}
       intro={
         <>
-          {(stage === "scoping" || stage === "chats") && <CheckoutLine />}
+          {(stage === "scoping" || stage === "chats") && <TeamCheckouts />}
           {result && <BulkMessage result={result} />}
         </>
       }

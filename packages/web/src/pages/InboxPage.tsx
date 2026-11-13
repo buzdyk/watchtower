@@ -6,6 +6,7 @@ import { useClient } from "../client.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { NewCount } from "../components/Announce.tsx";
 import { DiskHold } from "../components/DiskHold.tsx";
+import { MAIN_TEAM } from "../runners.tsx";
 import { NotifyButton } from "../questionAlerts.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -178,7 +179,7 @@ export function QuestionsPage() {
           <NewCount list={shared.data} one="question" many="questions" />
           {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
               The hold loads the disks only while the page has an open question: with none, no answer waits. */}
-          <div role="status">{shown && shown.length > 0 && <DiskHold />}</div>
+          <div role="status">{shown && shown.length > 0 && <DiskHold team={MAIN_TEAM} />}</div>
         </>
       }
     >
