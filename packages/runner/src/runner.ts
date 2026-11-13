@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { LEASE_TTL_MS, type Client } from "@watchtower/contract";
+import { LEASE_TTL_MS, type Client, type Team } from "@watchtower/contract";
 import { abortable, sleep } from "./abort.ts";
 import { createAcks } from "./acks.ts";
 import { createAgentTurn } from "./agent-turn.ts";
@@ -148,7 +148,7 @@ export type RunnerDeps = {
   // Kills the processes of a run that the user stopped, by the env marker of the run. Without it, the port on /proc.
   processes?: ProcessPort;
   // The team of the runner: each turn loads the bundle of this team (ADR 0034). Without it, teamFromEnv of env.
-  team?: string;
+  team?: Team;
   // The bundle root: the plugin directory of each turn goes in it, and the runner removes each directory that is left in
   // it when it first holds the lease. Without it, a new directory under the OS temp directory for this runner.
   bundleRoot?: string;

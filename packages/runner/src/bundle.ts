@@ -73,7 +73,7 @@ export function createBundles({
   log,
 }: {
   client: Client;
-  team: string;
+  team: Team;
   root: string;
   fs?: BundleFs;
   log: (message: string) => void;
@@ -91,8 +91,7 @@ export function createBundles({
     const fail = (err: unknown) => new NoBundleError(`No instruction bundle for team ${team}: ${message(err).replace(/\.+$/, "")}.`);
     let version: Awaited<ReturnType<Client["teams"]["bundle"]>>;
     try {
-      // The api refuses a team that is not in the Team enum of the contract.
-      version = await client.teams.bundle(team as Team);
+      version = await client.teams.bundle(team);
     } catch (err) {
       throw fail(err);
     }

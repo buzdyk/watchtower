@@ -1,10 +1,10 @@
 import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { createClient, CreateWatch } from "@watchtower/contract";
+import { createClient, CreateWatch, type Team } from "@watchtower/contract";
 import { bundleRootFor } from "./bundle.ts";
 import { createCheckout } from "./checkout.ts";
 import { cliCheckout } from "./cli-checkout.ts";
-import { CONFIG_PATH, type Config, configLog, loadConfig, withMaxRunsFlag } from "./config.ts";
+import { CONFIG_PATH, type Config, configLog, loadConfig, teamFromEnv, withMaxRunsFlag } from "./config.ts";
 import { createDisk, minFreeFromEnv } from "./disk.ts";
 import { sseChanges } from "./events.ts";
 import { createGitHub } from "./github.ts";
@@ -74,6 +74,14 @@ async function serve(): Promise<void> {
     fail((err as Error).message);
   }
 
+  // The team of the runner (ADR 0033). Each turn loads the bundle of this team (ADR 0034).
+  let team: Team;
+  try {
+    team = teamFromEnv(process.env);
+  } catch (err) {
+    fail((err as Error).message);
+  }
+
   let config: Config;
   try {
     const loaded = withMaxRunsFlag(await loadConfig(CONFIG_PATH), values["max-runs"]);
@@ -82,6 +90,7 @@ async function serve(): Promise<void> {
   } catch (err) {
     fail((err as Error).message);
   }
+  console.error(`team: ${team}. Each turn loads the instruction bundle of this team.`);
 
   const repo = await repoRoot();
   const prBase = process.env.WATCHTOWER_PR_BASE || "main";
@@ -123,6 +132,7 @@ async function serve(): Promise<void> {
     jev: jevFromEnv(process.env),
     changes: sseChanges(api),
     pollMs: FALLBACK_POLL_MS,
+    team,
     // One bundle root for the runners of this checkout, so that a runner that holds the lease removes the directories
     // of an earlier runner.
     bundleRoot: bundleRootFor(cliCheckout()),

@@ -161,6 +161,13 @@ describe("the bundle of each turn", () => {
     expect(fs.dirs(ROOT)).toEqual([]);
   });
 
+  it("refuses a WATCHTOWER_TEAM that is not a team of the contract", () => {
+    expect(() => teamFromEnv({ WATCHTOWER_TEAM: "wt" })).toThrow('WATCHTOWER_TEAM must be one of NS, WT, not "wt".');
+    expect(() => createRunner({ client: fakeClient().client, query: fakeQuery(async function* () {}).query, linear: fakeLinear(), github: fakeGitHub(), worktrees: fakeWorktrees(), env: { WATCHTOWER_TEAM: "Ops" }, log: () => {} })).toThrow(
+      'WATCHTOWER_TEAM must be one of NS, WT, not "Ops".',
+    );
+  });
+
   it("loads the bundle of WATCHTOWER_TEAM", async () => {
     expect(teamFromEnv({})).toBe("WT");
     expect(teamFromEnv({ WATCHTOWER_TEAM: "NS" })).toBe("NS");
