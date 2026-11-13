@@ -855,7 +855,22 @@ describe("a release", () => {
     ]);
     expect(tools.finished()!.release!.commits).toEqual([{ sha: C2, subject: "docs: fix a typo", url: `https://github.com/buzdyk/watchtower/commit/${C2}` }]);
     expect(tools.finished()!.release!.prsError).toBeNull();
-    expect(tools.finished()!.summary).toContain(`The release is at ${HEAD} with 2 PRs: #281, #282, and 1 commits with no PR: ${C2.slice(0, 12)}.`);
+    expect(tools.finished()!.summary).toContain(`The release is at ${HEAD} with 2 PRs: #281, #282, and 1 commit with no PR: ${C2.slice(0, 12)}.`);
+  });
+
+  it("counts one PR and two commits with no PR in the summary", async () => {
+    const [D1, D2] = ["6", "7"].map((c) => c.repeat(40)) as [string, string];
+    const log = [
+      `${D1}\x1f${PREV}\x1fdocs: a\x1f\x1e\n`,
+      `${M3}\x1f${D1} ${"5".repeat(40)}\x1fMerge pull request #282 from buzdyk/buzdykgregory/wt-617-y\x1fSend the replies\n\x1e\n`,
+      `${D2}\x1f${M3}\x1fdocs: b\x1f\x1e\n`,
+    ].join("");
+    const { call, tools } = await since([], { log });
+    await call(OP_EXECUTE);
+    await call(OP_HEALTH);
+    await call(OP_FINISH, { status: "done", summary: "Released." });
+    const shas = [D1, D2].map((x) => x.slice(0, 12)).join(", ");
+    expect(tools.finished()!.summary).toContain(`The release is at ${HEAD} with 1 PR: #282, and 2 commits with no PR: ${shas}.`);
   });
 
   it("has no prsError when git reads the PRs since prevSha and there are none", async () => {

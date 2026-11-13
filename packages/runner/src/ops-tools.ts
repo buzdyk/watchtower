@@ -415,8 +415,9 @@ export function createOpsTools({
   function releaseFacts({ put, errors }: ReleaseEnd): string[] {
     const out = [...errors];
     if (!put) return out;
-    const prs = put.prs.length ? `${put.prs.length} PRs: ${put.prs.map((pr) => `#${pr.number}`).join(", ")}` : "no PRs";
-    const commits = put.commits?.length ? `, and ${put.commits.length} commits with no PR: ${put.commits.map((c) => c.sha.slice(0, 12)).join(", ")}` : "";
+    const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    const prs = put.prs.length ? `${count(put.prs.length, "PR")}: ${put.prs.map((pr) => `#${pr.number}`).join(", ")}` : "no PRs";
+    const commits = put.commits?.length ? `, and ${count(put.commits.length, "commit")} with no PR: ${put.commits.map((c) => c.sha.slice(0, 12)).join(", ")}` : "";
     out.push(put.status === "done" ? `The release is at ${put.sha} with ${prs}${commits}.` : `The checkout stays at ${put.sha}. Nothing rolled back.`);
     return out;
   }
