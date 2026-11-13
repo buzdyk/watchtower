@@ -16,6 +16,14 @@
 # Local data: the Postgres of the stack (.data/pg) and the runner log and pid.
 .data/
 
+# The bundle of WT that make skills writes (ADR 0034), its links, and the files of make skills and make
+# bundle-export. scripts/prose-lint and scripts/prose-lint.d/ stay in git.
+/docs/skills/
+/docs/agents/
+/scripts/open-threads
+/.claude/skills/
+/.bundles/
+
 # Proof files from /proof-pr. They go to Linear, never into git.
 .walkthrough/
 

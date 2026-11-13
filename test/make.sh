@@ -373,7 +373,8 @@ old=$(cat "$tmp/runner.pid")
 m COMPOSE="sh $tmp/compose" up >/dev/null
 check "up stops the runner before compose starts" '[ "$(cat "$tmp/calls")" = "compose without runner" ]'
 check "up starts one new runner after compose" '! alive "$old" && alive "$(cat "$tmp/runner.pid")" && [ "$(stubs)" -eq 1 ]'
-check "up seeds the bundle on the api of the checkout" '[ "$(cat "$tmp/seed/calls")" = "seed api http://localhost:$port" ]'
+check "up seeds the bundle on the api of the checkout, from the export file of the checkout when it exists" \
+  '[ "$(cat "$tmp/seed/calls")" = "seed api http://localhost:$port root $PWD file .bundles/wt.json" ]'
 m runner >/dev/null
 old=$(cat "$tmp/runner.pid")
 : > "$tmp/calls"
