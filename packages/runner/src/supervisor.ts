@@ -128,6 +128,9 @@ export function createSupervisor({
   // install that succeeded. A run that waits for an answer keeps its ID here, and the later turn that ends the run
   // gets supervisorChanged.
   const changedSupervisor = new Set<string>();
+  // The IDs of the runs whose op_execute in this process changed the code that the supervisor loads, with a make
+  // install that did not succeed. The later turn that ends the run gets supervisorNotInstalled.
+  const notInstalled = new Set<string>();
   // True after an op_execute that changed the code that the supervisor loads, and whose make install did not succeed.
   // The supervisor keeps its old code: a new start on the old dependencies can fail. The next pull or release whose
   // make install succeeds then gives installed, also when it changes no file.
@@ -353,6 +356,7 @@ export function createSupervisor({
       mask,
       log,
       supervisorChanged: changedSupervisor.has(r.id),
+      supervisorNotInstalled: notInstalled.has(r.id),
       restartPending,
       inLoop,
     });
@@ -443,7 +447,12 @@ export function createSupervisor({
     if (change === "installed") {
       changedSupervisor.add(r.id);
       restartPending = false;
-    } else if (change === "not-installed") restartPending = true;
+      // The make install that succeeded installed the code of the other runs too.
+      notInstalled.clear();
+    } else if (change === "not-installed") {
+      notInstalled.add(r.id);
+      restartPending = true;
+    }
     const finished = tools.finished();
     if (finished) {
       // The report of the release goes out once, at the end of the turn of op_finish, and before the end of the
@@ -500,6 +509,8 @@ export function createSupervisor({
   // supervisor in the loop claims no other run, and serve stops as stop() does and returns. A run that waits for an
   // answer does not end, so it does not get here. Out of the loop, the supervisor goes on with its old code.
   function restartAfter(runId: string): void {
+    // The run ends, so no later turn reads its ID.
+    notInstalled.delete(runId);
     if (!changedSupervisor.delete(runId) || stopped || !inLoop) return;
     log(`ops run ${runId}: the run changed the supervisor. The supervisor stops and starts again on the new code.`);
     stopped = true;

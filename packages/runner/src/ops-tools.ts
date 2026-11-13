@@ -63,6 +63,9 @@ export type OpsToolContext = {
   // True when the op_execute of an earlier turn of this run, in this process, changed the supervisor, and its make
   // install succeeded. The summary then says that the supervisor starts again, and supervisorChange is installed.
   supervisorChanged?: boolean;
+  // True when the op_execute of an earlier turn of this run, in this process, changed the supervisor, and its make
+  // install did not succeed. The summary then says that the supervisor keeps its old code.
+  supervisorNotInstalled?: boolean;
   // True when an earlier op_execute in this process changed the supervisor, and its make install did not succeed. A
   // make install of this run that succeeds then gives installed, also when the steps change no file.
   restartPending?: boolean;
@@ -133,6 +136,7 @@ export function createOpsTools({
   healthPollMs = HEALTH_POLL_MS,
   log = console.error,
   supervisorChanged = false,
+  supervisorNotInstalled = false,
   restartPending = false,
   inLoop = false,
 }: OpsToolContext): OpsToolset {
@@ -547,10 +551,14 @@ export function createOpsTools({
   }
 
   // The change to the supervisor and its reason. Without op_execute in this turn: installed when an earlier turn of
-  // the run changed it with a make install that succeeded. A make install of this turn that succeeds also gives
+  // the run changed it with a make install that succeeded, and not-installed when an earlier turn of the run changed it
+  // with a make install that did not succeed. A make install of this turn that succeeds also gives
   // installed for a change of an earlier run (restartPending).
   function change(): { state: Exclude<SupervisorChange, null>; reason: string } | null {
-    if (!executed) return supervisorChanged ? { state: "installed", reason: EARLIER_REASON } : null;
+    if (!executed) {
+      if (supervisorChanged) return { state: "installed", reason: EARLIER_REASON };
+      return supervisorNotInstalled ? { state: "not-installed", reason: EARLIER_REASON } : null;
+    }
     const reason = changeReason();
     if (!installed()) return reason ? { state: "not-installed", reason } : null;
     if (reason) return { state: "installed", reason };
