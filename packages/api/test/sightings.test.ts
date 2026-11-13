@@ -842,7 +842,8 @@ describe("the first sync", () => {
     const { client, db } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1" })], { fetchStartedAt: FIRST_SYNC });
     vi.setSystemTime(LATER_SYNC);
-    // An incremental sync of the runner of today: the first issue of NS, created after the first sync of WT.
+    // An incremental sync of a runner that syncs all the teams with no team: the first issue of NS, created after the
+    // first sync of WT.
     await client.issues.upsert([issueInput({ key: "NS-1", team: "NS", status: "Todo", createdAt: after(), updatedAt: after() })]);
 
     expect(await firstSyncAt(db, "NS")).toEqual([FIRST_SYNC]);

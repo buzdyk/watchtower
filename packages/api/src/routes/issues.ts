@@ -65,9 +65,9 @@ async function firstSync(store: Store, team: Team, at: string, fetchStartedAt: s
 }
 
 // On a key whose open watch ends (endWatchesOf), the watched sighting goes: of that watch, or of an earlier watch
-// that is done. The new key then gets an open sighting (sight): the new team sees the issue as a new issue. The PUT
-// of the new key and POST /remove of the old key call it before endWatchesOf, so the two orders of the two calls give
-// the same rows.
+// that is done. The new key then gets an open sighting when it waits for work (sight): the new team sees the issue as
+// a new issue. The PUT of the new key and POST /remove of the old key call it before endWatchesOf, so the two orders
+// of the two calls give the same rows.
 async function deleteWatchedSightingsOf(tx: Store, keys: string[]) {
   const ending = tx
     .select({ issue: watches.issue })
