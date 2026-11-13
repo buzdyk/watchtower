@@ -9,10 +9,10 @@ export const Timestamp = z
   .string()
   .datetime()
   .refine((at) => !at.startsWith("0000-"), "a year from 0001 to 9999");
-export const IssueKey = z.string().regex(/^[A-Z]+-\d+$/, "Linear issue key, for example WT-12");
-// The key of a blocker. The blocker can be in a team that Watch Tower does not store, and the key of
-// such a team can have a digit, for example AB2-3. Only an IssueKey has an issue page.
-export const BlockerKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "Linear issue key, for example AB2-3");
+// The key of a team can have a digit after its first letter, for example AB2-3.
+export const IssueKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "Linear issue key, for example WT-12");
+// The key of a blocker. The blocker can be in a team that Watch Tower does not store.
+export const BlockerKey = IssueKey;
 // The largest value of an integer column of the store (a Postgres integer has 32 bits).
 export const INT4_MAX = 2_147_483_647;
 
@@ -1090,7 +1090,7 @@ export const STOPPED_BY_USER = "Stopped by the user.";
 // The key of a Linear team. The teams of the api are the teams that have a runner report (ADR 0033), not a fixed
 // list. options lists the teams of the runner and the web app until they read the teams from the api (WT-427,
 // WT-431). It is not in the shape.
-export const Team = Object.assign(z.string().regex(/^[A-Z]+$/), { options: ["NS", "WT"] as const });
+export const Team = Object.assign(z.string().regex(/^[A-Z][A-Z0-9]*$/), { options: ["NS", "WT"] as const });
 
 // The teams that record_extraction and the file of an extraction take, until they take only the teams that have a
 // runner report (ADR 0033).

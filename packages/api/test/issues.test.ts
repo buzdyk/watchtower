@@ -434,11 +434,17 @@ describe("issues", () => {
     for (const body of [
       [{ issue: "WT-1", blocker: { ...blocker, key: "2B-3" } }],
       [{ issue: "WT-1", blocker: { ...blocker, key: "ab-3" } }],
-      // The blocked issue is an issue of the teams, so it has an IssueKey.
-      [{ issue: "AB2-3", blocker }],
+      [{ issue: "2B-3", blocker }],
     ]) {
       expect((await call("PUT", "/issues/blockers", body)).status).toBe(400);
     }
+  });
+
+  it("stores an issue of a team whose key has a digit", async () => {
+    const { client } = await setup();
+    await client.issues.upsert([issueInput({ key: "AB2-3", team: "AB2", updatedAt: "2026-10-05T00:00:00.000Z" })]);
+    expect(await client.issues.get("AB2-3")).toMatchObject({ key: "AB2-3", team: "AB2" });
+    expect(await client.issues.cursor({ team: "AB2" })).toEqual({ at: "2026-10-05T00:00:00.000Z", keys: ["AB2-3"] });
   });
 
   it("rejects an issue whose team is not a team key", async () => {
@@ -528,7 +534,7 @@ describe("the issues of a team", () => {
 
   it("answers 400 for a team that is not a team key", async () => {
     const { call } = await setup();
-    for (const team of ["wt", "W1", "W-T", ""]) {
+    for (const team of ["wt", "1W", "W-T", ""]) {
       const q = `team=${encodeURIComponent(team)}`;
       expect((await call("GET", `/issues/cursor?${q}`)).status).toBe(400);
       expect((await call("POST", `/issues/sync?${q}`)).status).toBe(400);
