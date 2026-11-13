@@ -6,7 +6,7 @@ import { useClient } from "../client.tsx";
 import { useOpenQuestions } from "../openQuestions.tsx";
 import { NewCount } from "../components/Announce.tsx";
 import { DiskHold } from "../components/DiskHold.tsx";
-import { MAIN_TEAM } from "../runners.tsx";
+import { MAIN_TEAM, teamOfIssue, useTeams } from "../runners.tsx";
 import { NotifyButton } from "../questionAlerts.tsx";
 import { useOpenSightings } from "../openSightings.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -177,9 +177,10 @@ export function QuestionsPage() {
         <>
           <NotifyButton />
           <NewCount list={shared.data} one="question" many="questions" />
-          {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
-              The hold loads the disks only while the page has an open question: with none, no answer waits. */}
-          <div role="status">{shown && shown.length > 0 && <DiskHold team={MAIN_TEAM} />}</div>
+          {/* The status is in the page before the holds, so a screen reader reads a line when its hold starts.
+              A hold loads the disks of its team only while the team has an open question: with none, no answer of
+              the team waits. */}
+          <div role="status">{shown && <QuestionHolds shown={shown} />}</div>
         </>
       }
     >
@@ -207,6 +208,37 @@ export function QuestionsPage() {
       )}
     </PageBody>
   );
+}
+
+// The disk hold of each team that has an open question: an answer waits on the disks of the runner of the team of its
+// watch (ADR 0033). The key of a question gives its team. A question with no issue is in a chat, so the holds load the
+// watches for its team, only while such a question is open.
+function QuestionHolds({ shown }: { shown: OpenQuestion[] }) {
+  return shown.some((q) => !q.question.issue) ? <ChatQuestionHolds shown={shown} /> : <Holds shown={shown} teamOfWatch={() => MAIN_TEAM} />;
+}
+
+// Before the first load of the watches, a chat question has no team yet. After a failed load, or for a watch that is
+// not in the list, it counts as WT, the team of a chat with no team.
+function ChatQuestionHolds({ shown }: { shown: OpenQuestion[] }) {
+  const client = useClient();
+  const watches = useLive(() => client.watches.list(), topicsOf("watches"));
+  const teamOf = new Map(watches.data?.map((w) => [w.id, w.team] as const));
+  const loaded = watches.data !== undefined || watches.error !== undefined;
+  return <Holds shown={shown} teamOfWatch={(id) => (loaded ? (teamOf.get(id) ?? MAIN_TEAM) : null)} />;
+}
+
+// The teams in the order of the teams of the runners.
+function Holds({ shown, teamOfWatch }: { shown: OpenQuestion[]; teamOfWatch: (watchId: string) => string | null }) {
+  const teams = useTeams();
+  const of = new Set(
+    shown.flatMap(({ question }) => {
+      const team = question.issue ? teamOfIssue(question.issue) : teamOfWatch(question.watchId);
+      return team ? [team] : [];
+    }),
+  );
+  return [...teams.filter((t) => of.has(t)), ...[...of].filter((t) => !teams.includes(t))].map((team) => (
+    <DiskHold key={team} team={team} named />
+  ));
 }
 
 const ACTOR_FILTERS: { key: Actor | null; label: string }[] = [
