@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, prNumber, resumePrompt, systemAppend, chatPrompt } from "../src/prompts.ts";
+import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, opsSystemPrompt, prNumber, resumePrompt, systemAppend, chatPrompt } from "../src/prompts.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -564,6 +564,13 @@ describe("review prompt", () => {
 });
 
 describe("ops prompts", () => {
+  // The refusal of op_finish while op_execute runs is not a reason to end the run failed (WT-800).
+  it("system: op_finish that refuses while op_execute runs gets a new call with the status of the result", () => {
+    expect(opsSystemPrompt()).toContain(
+      "When op_finish refuses because op_execute is in progress, wait for the result of op_execute. Then call op_finish with the status that the result gives.",
+    );
+  });
+
   // A merge that exited 0 fast-forwarded, also when git cannot read HEAD after it (ADR 0017).
   it("pull: a missing fastForwarded says that the fast-forward can have happened only after a merge that failed", () => {
     const prompt = opsPrompt("pull");
