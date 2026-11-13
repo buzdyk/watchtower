@@ -1,6 +1,9 @@
 import {
   Activity,
   Ask,
+  Bundle,
+  BundleVersion,
+  BundleVersionSummary,
   Check,
   DoneWatch,
   DraftDoc,
@@ -78,6 +81,7 @@ export function run(overrides: Partial<Run> = {}): Run {
     fromSighting: false,
     stoppedAt: null,
     bundleVersionId: null,
+    bundleVersion: null,
     ...overrides,
   });
 }
@@ -436,4 +440,31 @@ export function stackRun(overrides: Partial<NonNullable<StackRow["run"]>> = {}):
 // A snapshot of GET /stacks, reported now.
 export function stacks(overrides: Partial<Stacks> = {}): Stacks {
   return Stacks.parse({ reportedAt: new Date().toISOString(), error: null, stacks: [], ...overrides });
+}
+
+// Version 2 of the bundle wt: a skill and a script.
+export function bundleVersion(overrides: Partial<BundleVersion> = {}): BundleVersion {
+  return BundleVersion.parse({
+    id: "bv2",
+    bundle: "wt",
+    number: 2,
+    note: "Shorter grill",
+    createdAt: "2026-11-13T10:00:00.000Z",
+    files: [
+      { path: "docs/skills/grill-pr/SKILL.md", content: "# Grill\n\nRead the diff.\n", executable: false },
+      { path: "scripts/prose-lint", content: "#!/bin/sh\necho lint\n", executable: true },
+    ],
+    ...overrides,
+  });
+}
+
+// The summary of a version, as in the list of the versions.
+export function bundleSummary(overrides: Partial<BundleVersionSummary> = {}): BundleVersionSummary {
+  const { files: _, ...summary } = bundleVersion();
+  return BundleVersionSummary.parse({ ...summary, ...overrides });
+}
+
+// The bundle wt with version 2 current, the bundle of WT.
+export function bundle(overrides: Partial<Bundle> = {}): Bundle {
+  return Bundle.parse({ name: "wt", current: bundleSummary(), teams: ["WT"], ...overrides });
 }

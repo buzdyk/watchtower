@@ -122,6 +122,15 @@ export function fakeClient(overrides: {
   stacks?: WebClient["stacks"]["get"];
   // The pages of GET /feed. Defaults to an empty feed.
   feed?: WebClient["feed"];
+  // The bundles, in name order. Defaults to none.
+  bundles?: WebClient["bundles"]["list"];
+  // The versions of a bundle, newest first. Defaults to none.
+  bundleVersions?: WebClient["bundles"]["versions"];
+  // One version. Defaults to a 404.
+  bundleVersion?: WebClient["bundles"]["version"];
+  createBundle?: WebClient["bundles"]["create"];
+  writeBundle?: WebClient["bundles"]["write"];
+  setTeamBundle?: WebClient["bundles"]["setTeam"];
 } = {}) {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
@@ -288,6 +297,16 @@ export function fakeClient(overrides: {
       ),
     },
     feed: vi.fn<WebClient["feed"]>(overrides.feed ?? (() => Promise.resolve({ events: [], next: null }))),
+    bundles: {
+      list: vi.fn<WebClient["bundles"]["list"]>(overrides.bundles ?? (() => Promise.resolve([]))),
+      versions: vi.fn<WebClient["bundles"]["versions"]>(overrides.bundleVersions ?? (() => Promise.resolve([]))),
+      version: vi.fn<WebClient["bundles"]["version"]>(
+        overrides.bundleVersion ?? (() => Promise.reject(new ApiRequestError(404, { error: "bundle version not found" }))),
+      ),
+      create: vi.fn<WebClient["bundles"]["create"]>(overrides.createBundle ?? (() => Promise.reject(new Error("not stubbed")))),
+      write: vi.fn<WebClient["bundles"]["write"]>(overrides.writeBundle ?? (() => Promise.reject(new Error("not stubbed")))),
+      setTeam: vi.fn<WebClient["bundles"]["setTeam"]>(overrides.setTeamBundle ?? (() => Promise.reject(new Error("not stubbed")))),
+    },
   } satisfies WebClient;
 }
 

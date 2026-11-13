@@ -1,6 +1,8 @@
 import { Heart, HeartCrack, HeartPulse } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import type { Run } from "@watchtower/contract";
+import { versionPath } from "../bundles.ts";
 import { useClient } from "../client.tsx";
 import { CopySha, CopyValue } from "../components/CopyButton.tsx";
 import { WatchIconLink } from "../components/IconLinks.tsx";
@@ -62,7 +64,7 @@ export function RunCard({ run, onStopped, showStack = true }: RunCardProps) {
 }
 
 // The values of the run that the user copies: the run ID (a UUID, shown as its first 8 characters), the branch, and the
-// base SHA of a merge run.
+// base SHA of a merge run. Then the bundle version that the last turn loaded (ADR 0034), with a link to it.
 function RunIds({ run }: { run: Run }) {
   return (
     <p className="card-meta">
@@ -77,6 +79,14 @@ function RunIds({ run }: { run: Run }) {
       {run.baseSha && (
         <span>
           Base <CopySha sha={run.baseSha} label="Copy base SHA" size={14} />
+        </span>
+      )}
+      {run.bundleVersion && (
+        <span>
+          Bundle{" "}
+          <Link to={versionPath(run.bundleVersion.bundle, run.bundleVersion.number)}>
+            {run.bundleVersion.bundle} v{run.bundleVersion.number}
+          </Link>
         </span>
       )}
     </p>

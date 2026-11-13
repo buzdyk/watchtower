@@ -221,6 +221,31 @@ describe("the bundle version of a run", () => {
     expect((await client.runs.update(run.id, { status: "running" })).bundleVersionId).toBeNull();
   });
 
+  it("each run read joins bundleVersion: the bundle and the number of the version, or null for a run with none", async () => {
+    const { call, client } = await setup();
+    await twoVersions(call);
+    const [, v1] = (await call("GET", "/bundles/wt/versions")).body as { id: string }[];
+    const loaded = await agentRun(client, "WT-1");
+    const none = await agentRun(client, "WT-2");
+    expect(loaded.bundleVersion).toBeNull();
+    await client.runs.update(loaded.id, { status: "waiting" });
+    const version = { bundle: "wt", number: 1 };
+    expect((await client.runs.update(loaded.id, { status: "running", bundleVersionId: v1!.id })).bundleVersion).toEqual(version);
+    expect((await client.runs.get(loaded.id)).bundleVersion).toEqual(version);
+    expect((await client.runs.get(none.id)).bundleVersion).toBeNull();
+    const list = await client.runs.list();
+    expect(list.find((r) => r.id === loaded.id)!.bundleVersion).toEqual(version);
+    expect(list.find((r) => r.id === none.id)!.bundleVersion).toBeNull();
+    expect((await client.watches.get(loaded.watchId)).runs.map((r) => r.bundleVersion)).toEqual([version]);
+    expect((await client.watches.get(none.watchId)).runs.map((r) => r.bundleVersion)).toEqual([null]);
+    const inProgress = await client.inProgress.list();
+    expect(inProgress.find((w) => w.id === loaded.watchId)!.latestRun!.bundleVersion).toEqual(version);
+    expect(inProgress.find((w) => w.id === none.watchId)!.latestRun!.bundleVersion).toBeNull();
+    // A turn that loaded no bundle.
+    await client.runs.update(loaded.id, { status: "waiting" });
+    expect((await client.runs.update(loaded.id, { status: "running" })).bundleVersion).toBeNull();
+  });
+
   it("bundleVersionId of a version that does not exist gives 400, and the run does not change", async () => {
     const { call, client } = await setup();
     const run = await agentRun(client, "WT-1");

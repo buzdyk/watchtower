@@ -1,0 +1,429 @@
+import { waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiRequestError, type BundleFile, type BundleVersion } from "@watchtower/contract";
+import { bundle, bundleSummary, bundleVersion, run, watch } from "../test/fixtures.ts";
+import { fakeClient, setupUser, view, type View } from "../test/render.tsx";
+
+const main = (v: View) => within(v.getByRole("main"));
+
+// The bundle wt with versions 1 and 2. Version 1 has the skill with another text, a script that is not executable,
+// and a file that version 2 removed.
+const v2 = bundleVersion();
+const v1 = bundleVersion({
+  id: "bv1",
+  number: 1,
+  note: "Seed",
+  createdAt: "2026-11-12T10:00:00.000Z",
+  files: [
+    { path: "docs/agents/old.md", content: "Old\n", executable: false },
+    { path: "docs/skills/grill-pr/SKILL.md", content: "# Grill\n\nRead the whole diff.\n", executable: false },
+    { path: "scripts/prose-lint", content: "#!/bin/sh\necho lint\n", executable: false },
+  ],
+});
+const versions: Record<number, BundleVersion> = { 1: v1, 2: v2 };
+const summaries = () => [bundleSummary(), bundleSummary({ id: "bv1", number: 1, note: "Seed", createdAt: v1.createdAt })];
+const wt = (overrides: Parameters<typeof fakeClient>[0] = {}) =>
+  fakeClient({
+    bundles: async () => [bundle()],
+    bundleVersions: async () => summaries(),
+    bundleVersion: async (name, number) => {
+      if (name === "wt" && versions[number]) return versions[number];
+      throw new ApiRequestError(404, { error: "bundle version not found" });
+    },
+    ...overrides,
+  });
+
+// The editor of wt, loaded.
+async function editor(v: View) {
+  return main(v).findByRole("list", { name: "Files" });
+}
+const fileButton = (v: View, path: string) => main(v).getByRole("button", { name: path });
+const save = (v: View) => main(v).getByRole("button", { name: "Save" });
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("bundles page", () => {
+  it("lists each bundle with its current number, its date and its teams, with a link to the bundle", async () => {
+    const v = view(
+      wt({ bundles: async () => [bundle({ name: "light", current: null, teams: [] }), bundle({ teams: ["NS", "WT"] })] }),
+      "/bundles",
+    );
+    const list = await main(v).findByRole("list", { name: "Bundles" });
+    const rows = within(list).getAllByRole("article");
+    expect(rows.map((r) => r.textContent)).toEqual([expect.stringMatching(/^lightNo version yetNo team$/), expect.stringMatching(/^wtv2.*Teams: NS, WT$/)]);
+    expect(within(rows[1]!).getByRole("link", { name: "wt" })).toHaveAttribute("href", "/bundles/wt");
+    expect(within(rows[1]!).getByRole("time")).toHaveAttribute("dateTime", v2.createdAt);
+  });
+
+  it("the nav has a Bundles item in the minor group", async () => {
+    const v = view(wt(), "/");
+    const nav = v.getByRole("navigation", { name: "Main" });
+    expect(within(nav).getByRole("link", { name: "Bundles" })).toHaveAttribute("href", "/bundles");
+    expect(within(nav).getByRole("link", { name: "Bundles" }).closest(".nav-minor")).not.toBeNull();
+  });
+
+  it("a pick of a bundle for a team sends PUT /teams/:team/bundle, and the list shows the team on its new bundle", async ({ signal }) => {
+    const user = setupUser(signal);
+    const light = bundle({ name: "light", current: bundleSummary({ id: "l1", bundle: "light", number: 1 }), teams: [] });
+    const setTeamBundle = vi.fn(async () => ({ ...light, teams: ["WT" as const] }));
+    const v = view(wt({ bundles: async () => [light, bundle()], setTeamBundle }), "/bundles");
+    const form = await main(v).findByRole("form", { name: "Bundle of team WT" });
+    expect(within(form).getByRole("combobox", { name: "WT" })).toHaveValue("wt");
+    expect(within(form).getByRole("button", { name: "Set" })).toBeDisabled();
+    await user.selectOptions(within(form).getByRole("combobox", { name: "WT" }), "light");
+    await user.click(within(form).getByRole("button", { name: "Set" }));
+    expect(setTeamBundle).toHaveBeenCalledWith("WT", { bundle: "light" });
+    const rows = within(main(v).getByRole("list", { name: "Bundles" })).getAllByRole("article");
+    await waitFor(() => expect(rows[0]).toHaveTextContent("Teams: WT"));
+    expect(rows[1]).toHaveTextContent("No team");
+    expect(within(form).getByRole("combobox", { name: "WT" })).toHaveValue("light");
+  });
+
+  it("a team with no bundle shows No bundle in its picker", async () => {
+    const v = view(wt(), "/bundles");
+    const form = await main(v).findByRole("form", { name: "Bundle of team NS" });
+    expect(within(form).getByRole("combobox", { name: "NS" })).toHaveDisplayValue("No bundle");
+  });
+
+  it("a new bundle with a name and a source: POST /bundles, then version 1 with the files of the current version of the source", async ({ signal }) => {
+    const user = setupUser(signal);
+    const createBundle = vi.fn(async () => bundle({ name: "light", current: null, teams: [] }));
+    const writeBundle = vi.fn(async () => bundleVersion({ bundle: "light", number: 1, note: "From wt v2" }));
+    const v = view(wt({ createBundle, writeBundle }), "/bundles");
+    const form = await main(v).findByRole("form", { name: "New bundle" });
+    await user.type(within(form).getByRole("textbox", { name: "Name" }), "light");
+    expect(within(form).getByRole("combobox", { name: "Files from" })).toHaveDisplayValue("wt v2");
+    await user.click(within(form).getByRole("button", { name: "Create bundle" }));
+    expect(createBundle).toHaveBeenCalledWith({ name: "light" });
+    expect(writeBundle).toHaveBeenCalledWith("light", { base: null, note: "From wt v2", files: v2.files });
+    await main(v).findByRole("heading", { level: 1, name: "light v1" });
+  });
+
+  it("a new bundle with a name that exists shows the 409 on the form, and writes no version", async ({ signal }) => {
+    const user = setupUser(signal);
+    const createBundle = vi.fn(async () => {
+      throw new ApiRequestError(409, { error: "bundle wt exists" });
+    });
+    const writeBundle = vi.fn();
+    const v = view(wt({ createBundle, writeBundle }), "/bundles");
+    const form = await main(v).findByRole("form", { name: "New bundle" });
+    await user.type(within(form).getByRole("textbox", { name: "Name" }), "wt");
+    await user.click(within(form).getByRole("button", { name: "Create bundle" }));
+    const name = within(form).getByRole("textbox", { name: "Name" });
+    await waitFor(() => expect(name).toHaveAccessibleDescription("A bundle with the name wt exists."));
+    expect(name).toHaveAttribute("aria-invalid", "true");
+    expect(writeBundle).not.toHaveBeenCalled();
+  });
+
+  it("a new bundle with a name that is not valid shows the error on the form and sends nothing", async ({ signal }) => {
+    const user = setupUser(signal);
+    const createBundle = vi.fn();
+    const v = view(wt({ createBundle }), "/bundles");
+    const form = await main(v).findByRole("form", { name: "New bundle" });
+    await user.type(within(form).getByRole("textbox", { name: "Name" }), "Light Bundle");
+    await user.click(within(form).getByRole("button", { name: "Create bundle" }));
+    expect(within(form).getByRole("textbox", { name: "Name" })).toHaveAccessibleDescription(/lower-case words/);
+    expect(createBundle).not.toHaveBeenCalled();
+  });
+});
+
+describe("a bundle", () => {
+  it("/bundles/:name goes to the current version", async () => {
+    const v = view(wt(), "/bundles/wt");
+    await main(v).findByRole("heading", { level: 1, name: "wt v2" });
+  });
+
+  it("/bundles/:name of a bundle with no version says so, with a link to the editor", async () => {
+    const v = view(wt({ bundleVersions: async () => [] }), "/bundles/wt");
+    await main(v).findByText("No version yet.");
+    expect(main(v).getByRole("link", { name: "Write version 1" })).toHaveAttribute("href", "/bundles/wt/edit");
+  });
+});
+
+describe("a version page", () => {
+  it("lists the paths of the version; a click shows the raw text of the file, and an executable mark on a script", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(wt(), "/bundles/wt/versions/2");
+    const files = await main(v).findByRole("list", { name: "Files" });
+    expect(within(files).getAllByRole("link").map((l) => l.textContent)).toEqual(["docs/skills/grill-pr/SKILL.md", "scripts/prose-lint"]);
+    expect(within(within(files).getAllByRole("listitem")[1]!).getByText("executable")).toBeInTheDocument();
+    expect(within(within(files).getAllByRole("listitem")[0]!).queryByText("executable")).not.toBeInTheDocument();
+    await user.click(within(files).getByRole("link", { name: "scripts/prose-lint" }));
+    const file = await main(v).findByRole("region", { name: /^scripts\/prose-lint/ });
+    expect(within(file).getByRole("heading", { level: 3 })).toHaveTextContent("scripts/prose-lintexecutable");
+    expect(file.querySelector("pre")!.textContent).toBe("#!/bin/sh\necho lint\n");
+    expect(within(files).getByRole("link", { name: "scripts/prose-lint" })).toHaveAttribute("aria-current", "true");
+  });
+
+  it("lists the versions with their note and date, newest first, and marks this one", async () => {
+    const v = view(wt(), "/bundles/wt/versions/1");
+    const list = await main(v).findByRole("list", { name: "Versions" });
+    const items = within(list).getAllByRole("listitem");
+    expect(items.map((i) => i.textContent)).toEqual([expect.stringMatching(/^v2.*Shorter grill$/), expect.stringMatching(/^v1.*Seed$/)]);
+    expect(within(items[1]!).getByRole("link", { name: "v1" })).toHaveAttribute("aria-current", "page");
+    expect(within(items[0]!).getByRole("link", { name: "v2" })).toHaveAttribute("href", "/bundles/wt/versions/2");
+    expect(within(items[0]!).getByRole("time")).toHaveAttribute("dateTime", v2.createdAt);
+  });
+
+  it("links the diff from the version before it; version 1 has none", async () => {
+    const v = view(wt(), "/bundles/wt/versions/2");
+    expect(await main(v).findByRole("link", { name: "Diff from v1" })).toHaveAttribute("href", "/bundles/wt/diff?from=1&to=2");
+    expect(main(v).getByText("current")).toBeInTheDocument();
+    expect(main(v).queryByRole("link", { name: "Restore" })).not.toBeInTheDocument();
+    const first = view(wt(), "/bundles/wt/versions/1");
+    await within(first.getByRole("main")).findByRole("list", { name: "Files" });
+    expect(within(first.getByRole("main")).queryByRole("link", { name: /^Diff from/ })).not.toBeInTheDocument();
+  });
+
+  it("a version that does not exist shows the 404", async () => {
+    const v = view(wt(), "/bundles/wt/versions/9");
+    expect(await main(v).findByRole("alert")).toHaveTextContent("Could not load: bundle version not found");
+  });
+});
+
+describe("the editor", () => {
+  it("keeps a change, an add, a remove and a flip of executable in the page, and one Save sends them all with the note and base = the current number", async ({
+    signal,
+  }) => {
+    const user = setupUser(signal);
+    const writeBundle = vi.fn(async (_name: string, input: { note: string; files: BundleFile[] }) =>
+      bundleVersion({ id: "bv3", number: 3, note: input.note, files: input.files }),
+    );
+    const v = view(wt({ writeBundle }), "/bundles/wt/edit");
+    await editor(v);
+    expect(main(v).getByText("Based on v2")).toBeInTheDocument();
+    // Change the skill.
+    await user.click(fileButton(v, "docs/skills/grill-pr/SKILL.md"));
+    const content = main(v).getByRole("textbox", { name: "Content" });
+    await user.clear(content);
+    await user.type(content, "# Grill{Enter}");
+    // Flip the script.
+    await user.click(fileButton(v, "scripts/prose-lint"));
+    await user.click(main(v).getByRole("checkbox", { name: "Executable" }));
+    // Add a file.
+    await user.click(main(v).getByRole("button", { name: "Add file" }));
+    await user.type(main(v).getByRole("textbox", { name: "Path" }), "docs/agents/new.md");
+    await user.type(main(v).getByRole("textbox", { name: "Content" }), "New");
+    // Remove the skill.
+    await user.click(fileButton(v, "docs/skills/grill-pr/SKILL.md"));
+    await user.click(main(v).getByRole("button", { name: "Remove file" }));
+    expect(writeBundle).not.toHaveBeenCalled();
+    const changes = main(v).getByRole("list", { name: "Changes" });
+    expect(within(changes).getAllByRole("listitem").map((i) => i.textContent)).toEqual([
+      "addeddocs/agents/new.md",
+      "removeddocs/skills/grill-pr/SKILL.md",
+      "changedscripts/prose-lint",
+    ]);
+    await user.type(main(v).getByRole("textbox", { name: "Note" }), "New agent doc");
+    await user.click(save(v));
+    expect(writeBundle).toHaveBeenCalledTimes(1);
+    expect(writeBundle).toHaveBeenCalledWith("wt", {
+      base: 2,
+      note: "New agent doc",
+      files: [
+        { path: "scripts/prose-lint", content: "#!/bin/sh\necho lint\n", executable: false },
+        { path: "docs/agents/new.md", content: "New", executable: false },
+      ],
+    });
+  });
+
+  it("Save is disabled with no change from the base, also after an edit that goes back, or a change of the note only", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(wt(), "/bundles/wt/edit");
+    await editor(v);
+    expect(save(v)).toBeDisabled();
+    expect(main(v).getByText("No change from v2.")).toBeInTheDocument();
+    await user.click(fileButton(v, "scripts/prose-lint"));
+    const executable = main(v).getByRole("checkbox", { name: "Executable" });
+    await user.click(executable);
+    expect(save(v)).toBeEnabled();
+    await user.click(executable);
+    expect(save(v)).toBeDisabled();
+    await user.type(main(v).getByRole("textbox", { name: "Note" }), "Only a note");
+    expect(save(v)).toBeDisabled();
+  });
+
+  it("Save that gets 201 opens the new version", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v3 = bundleVersion({ id: "bv3", number: 3, note: "Flip" });
+    const writeBundle = vi.fn(async () => v3);
+    const bundleVersion3 = async (_name: string, number: number) => (number === 3 ? v3 : versions[number]!);
+    const v = view(wt({ writeBundle, bundleVersion: bundleVersion3 }), "/bundles/wt/edit");
+    await editor(v);
+    await user.click(fileButton(v, "scripts/prose-lint"));
+    await user.click(main(v).getByRole("checkbox", { name: "Executable" }));
+    await user.click(save(v));
+    await main(v).findByRole("heading", { level: 1, name: "wt v3" });
+  });
+
+  it("Save that gets 409 for base says which version is now current, keeps the edits, and links the diff from the base to it", async ({ signal }) => {
+    const user = setupUser(signal);
+    let current = 2;
+    const writeBundle = vi.fn(async () => {
+      current = 3;
+      throw new ApiRequestError(409, { error: "the current version of bundle wt is 3" });
+    });
+    const bundleVersions = async () => [bundleSummary({ id: "bv3", number: current }), ...summaries()].slice(current === 3 ? 0 : 1);
+    const v = view(wt({ writeBundle, bundleVersions }), "/bundles/wt/edit");
+    await editor(v);
+    await user.click(fileButton(v, "scripts/prose-lint"));
+    await user.click(main(v).getByRole("checkbox", { name: "Executable" }));
+    await user.click(save(v));
+    const alert = await main(v).findByRole("alert");
+    expect(alert).toHaveTextContent("Version 3 is now the current version of wt. Your edits are kept.");
+    expect(within(alert).getByRole("link", { name: "See the diff from v2 to v3" })).toHaveAttribute("href", "/bundles/wt/diff?from=2&to=3");
+    expect(main(v).getByRole("checkbox", { name: "Executable" })).not.toBeChecked();
+    expect(main(v).getByRole("heading", { level: 1 })).toHaveTextContent("Edit wt");
+  });
+
+  it.for([
+    [400, "files: two files of one path, or a file at the path of a directory: docs"],
+    [413, "the file docs/big.md has 2000000 bytes; the limit is 1048576"],
+  ] as const)("Save that gets %i shows the error and keeps the edits", async ([status, error], { signal }) => {
+    const user = setupUser(signal);
+    const writeBundle = vi.fn(async () => {
+      throw new ApiRequestError(status, { error });
+    });
+    const v = view(wt({ writeBundle }), "/bundles/wt/edit");
+    await editor(v);
+    await user.click(fileButton(v, "scripts/prose-lint"));
+    await user.click(main(v).getByRole("checkbox", { name: "Executable" }));
+    await user.click(save(v));
+    expect(await main(v).findByRole("alert")).toHaveTextContent(`Could not save: ${error}`);
+    expect(main(v).getByRole("checkbox", { name: "Executable" })).not.toBeChecked();
+    expect(save(v)).toBeEnabled();
+  });
+
+  it.for<[string, string, string | RegExp]>([
+    ["an empty path", "", "The path is empty."],
+    ["a path with ..", "docs/../etc", /no "\.\."/],
+    ["a leading /", "/docs/a.md", /no "\.\.", "\." or empty part/],
+    ["a duplicate", "scripts/prose-lint", "Another file has this path."],
+  ])("marks %s and disables Save", async ([, path, message], { signal }) => {
+    const user = setupUser(signal);
+    const v = view(wt(), "/bundles/wt/edit");
+    await editor(v);
+    await user.click(main(v).getByRole("button", { name: "Add file" }));
+    const input = main(v).getByRole("textbox", { name: "Path" });
+    if (path) await user.type(input, path);
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription(message);
+    expect(within(main(v).getByRole("list", { name: "Files" })).getAllByText("Path not valid").length).toBeGreaterThan(0);
+    expect(save(v)).toBeDisabled();
+  });
+
+  it("Restore on an old version opens the editor with the files of that version and the note Restore of vN", async ({ signal }) => {
+    const user = setupUser(signal);
+    const writeBundle = vi.fn(async () => bundleVersion({ id: "bv3", number: 3 }));
+    const v = view(wt({ writeBundle }), "/bundles/wt/versions/1");
+    await user.click(await main(v).findByRole("link", { name: "Restore" }));
+    await editor(v);
+    expect(main(v).getByRole("textbox", { name: "Note" })).toHaveValue("Restore of v1");
+    expect(within(main(v).getByRole("list", { name: "Files" })).getAllByRole("button").map((b) => b.textContent)).toEqual(
+      v1.files.map((f) => f.path),
+    );
+    await user.click(save(v));
+    expect(writeBundle).toHaveBeenCalledWith("wt", { base: 2, note: "Restore of v1", files: v1.files });
+  });
+
+  it("asks before a link takes the page away from unsaved edits, and stays when the user cancels", async ({ signal }) => {
+    const user = setupUser(signal);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const v = view(wt(), "/bundles/wt/edit");
+    await editor(v);
+    const nav = v.getByRole("navigation", { name: "Main" });
+    // No edit yet: no prompt.
+    await user.click(within(nav).getByRole("link", { name: "Bundles" }));
+    expect(confirm).not.toHaveBeenCalled();
+    await main(v).findByRole("heading", { level: 1, name: "Bundles" });
+    await user.click(within(main(v).getByRole("list", { name: "Bundles" })).getByRole("link", { name: "wt" }));
+    await user.click(await main(v).findByRole("link", { name: "Edit" }));
+    await editor(v);
+    await user.click(fileButton(v, "scripts/prose-lint"));
+    await user.click(main(v).getByRole("checkbox", { name: "Executable" }));
+    await user.click(within(nav).getByRole("link", { name: "Bundles" }));
+    expect(confirm).toHaveBeenCalledWith("Leave the page? Your edits are not saved.");
+    expect(main(v).getByRole("heading", { level: 1 })).toHaveTextContent("Edit wt");
+    // A close of the tab asks too.
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+  });
+});
+
+describe("the diff of two versions", () => {
+  it("shows each file added, removed or changed, with the line diff and the change of executable; a file with no change does not show", async () => {
+    const extra = { path: "docs/agents/same.md", content: "Same\n", executable: false };
+    versions[1] = { ...v1, files: [...v1.files, extra] };
+    versions[2] = { ...v2, files: [...v2.files, extra, { path: "docs/new.md", content: "New\n", executable: false }] };
+    try {
+      const v = view(wt(), "/bundles/wt/diff?from=1&to=2");
+      await main(v).findByRole("heading", { level: 1, name: "Diff of wt v1 and v2" });
+      const list = await main(v).findByRole("list", { name: "Changed files" });
+      const files = within(list).getAllByRole("article");
+      expect(files.map((f) => f.getAttribute("aria-labelledby") && within(f).getByRole("heading").textContent)).toEqual([
+        "docs/agents/old.md",
+        "docs/new.md",
+        "docs/skills/grill-pr/SKILL.md",
+        "scripts/prose-lint",
+      ]);
+      const [removed, added, changed, flipped] = files as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+      expect(within(removed).getByText("removed")).toBeInTheDocument();
+      expect(removed.querySelector("del")).toHaveTextContent("- Old");
+      expect(within(added).getByText("added")).toBeInTheDocument();
+      expect(added.querySelector("ins")).toHaveTextContent("+ New");
+      expect(within(changed).getByText("changed")).toBeInTheDocument();
+      expect([...changed.querySelector("pre")!.children].map((l) => [l.tagName, l.textContent])).toEqual([
+        ["SPAN", "  # Grill"],
+        ["SPAN", "  "],
+        ["DEL", "- Read the whole diff."],
+        ["INS", "+ Read the diff."],
+      ]);
+      expect(within(flipped).getByText("executable: no → yes")).toBeInTheDocument();
+      expect(flipped.querySelector("pre")).toBeNull();
+    } finally {
+      versions[1] = v1;
+      versions[2] = v2;
+    }
+  });
+
+  it("says so when no file changed", async () => {
+    const v = view(wt(), "/bundles/wt/diff?from=2&to=2");
+    expect(await main(v).findByText("No file changed.")).toBeInTheDocument();
+  });
+
+  it("asks for two numbers when a param is missing", async () => {
+    const v = view(wt(), "/bundles/wt/diff?from=1");
+    expect(await main(v).findByRole("alert")).toHaveTextContent("Give two version numbers");
+  });
+});
+
+describe("the bundle version on the run card of the watch page", () => {
+  const withRuns = (...runs: ReturnType<typeof run>[]) => ({
+    ...watch(),
+    messageWaits: false,
+    answerWaits: false,
+    latestRunUnstarted: false,
+    draftWaitRunId: null,
+    issueStatus: null as string | null,
+    suggestions: [],
+    searches: [],
+    runs,
+  });
+
+  it("shows name vN with a link to the version for a run with a bundle version, and no bundle for a run with none", async ({ signal }) => {
+    const user = setupUser(signal);
+    const loaded = run({ id: "r2", kind: "implementation", status: "done", bundleVersionId: "bv2", bundleVersion: { bundle: "wt", number: 2 } });
+    const none = run({ id: "r1", kind: "scoping", status: "done" });
+    const v = view(fakeClient({ getWatch: async () => withRuns(none, loaded) }), "/watches/w1");
+    await user.click(await v.findByRole("tab", { name: /^Runs/ }));
+    const list = await v.findByRole("list", { name: "Runs" });
+    const card = within(list).getByRole("article", { name: "WT-12 implementation" });
+    expect(within(card).getByRole("link", { name: "wt v2" })).toHaveAttribute("href", "/bundles/wt/versions/2");
+    expect(within(card).getByText(/^Bundle/)).toHaveTextContent("Bundle wt v2");
+    const other = within(list).getByRole("article", { name: "WT-12 scoping" });
+    expect(within(other).queryByText(/^Bundle/)).not.toBeInTheDocument();
+    expect(within(other).queryByRole("link", { name: /v\d+$/ })).not.toBeInTheDocument();
+  });
+});
+

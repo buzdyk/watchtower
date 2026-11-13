@@ -59,7 +59,7 @@ export function opsRoutes(db: Api) {
           })
           .returning(fields(runs));
         if (action === "release") await addRelease(tx, row!.id, at);
-        return { run: toRun({ run: row!, stack: null }, null), started: true };
+        return { run: toRun({ run: row!, stack: null, bundleVersion: null }, null), started: true };
       });
       return c.json(result.run satisfies Run, result.started ? 201 : 409);
     })

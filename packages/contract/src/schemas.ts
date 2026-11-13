@@ -746,6 +746,9 @@ export const PutRunDocument = z.object({
   action: RunDocumentAction,
 });
 
+// The name of an instruction bundle (ADR 0034).
+export const BundleName = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lower-case words with - between them, for example wt");
+
 // The status and the error of a done, failed or waiting run before a chat turn on it.
 export const ChatBefore = z.object({ status: z.enum(["done", "failed", "waiting"]), error: z.string().nullable() });
 
@@ -815,6 +818,8 @@ export const Run = z.object({
   // The bundle version that the last turn of the run loaded (ADR 0034). The change to running of each turn sets
   // it. Null: the turn loaded no bundle.
   bundleVersionId: Id.nullable(),
+  // The bundle and the number of bundleVersionId, joined on read. Null when bundleVersionId is null.
+  bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
 });
 
 export const CreateRun = z
@@ -1325,8 +1330,6 @@ export const OpsState = z.object({
 
 // The instructions of the runs (ADR 0034). A bundle is a named set of files: skills, bindings and scripts, at the
 // paths that the skills use. Each write makes a new version, and a version does not change. Each team has one bundle.
-
-export const BundleName = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lower-case words with - between them, for example wt");
 
 // A relative path with "/" between its segments: no leading or trailing "/", no empty segment, no "." or ".."
 // segment and no "\".
