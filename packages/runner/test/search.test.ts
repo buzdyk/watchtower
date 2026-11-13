@@ -641,6 +641,7 @@ describe("the Jev injection score", () => {
   const jevWith = (p: Record<string, number | Error>): JevPort => ({
     routing: vi.fn(),
     extraction: vi.fn(),
+    handoff: vi.fn(),
     injection: vi.fn(async ({ url }) => {
       const got = p[url]!;
       if (got instanceof Error) throw got;
@@ -757,6 +758,7 @@ describe("the Jev injection score", () => {
     const jev: JevPort = {
       routing: vi.fn(),
       extraction: vi.fn(),
+      handoff: vi.fn(),
       injection: vi.fn(async ({ text }) => {
         if (text.includes("limits")) throw new Error("Jev: HTTP 429");
         return { model: "jev-latest@1.14.0", p: 0.9 };
@@ -785,6 +787,7 @@ describe("the Jev injection score", () => {
     const jev: JevPort = {
       routing: vi.fn(),
       extraction: vi.fn(),
+      handoff: vi.fn(),
       injection: vi.fn(async ({ text }) => {
         if (text.includes("AI agent")) throw new Error("Jev: HTTP 429");
         return { model: "jev-latest@1.14.0", p: 0.01 };
@@ -840,6 +843,7 @@ describe("the Jev injection score", () => {
     const jev: JevPort = {
       routing: vi.fn(),
       extraction: vi.fn(),
+      handoff: vi.fn(),
       // Both texts are over the threshold: the log has one line for the URL, with its highest p.
       injection: vi.fn(async ({ text }) => ({ model: "jev-latest@1.14.0", p: text.includes("AI agent") ? 0.95 : 0.6 })),
     };
@@ -868,7 +872,7 @@ describe("the Jev injection score", () => {
 
   it("cuts a long model name to the cap of the store", async () => {
     const model = `jev-latest@${"9".repeat(150)}`;
-    const jev: JevPort = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(async () => ({ model, p: 0.9 })) };
+    const jev: JevPort = { routing: vi.fn(), extraction: vi.fn(), handoff: vi.fn(), injection: vi.fn(async () => ({ model, p: 0.9 })) };
     const { search, fake } = harness(twoPages, { jev }, pages);
     await search.ask(RUN1, QUESTION);
     const posted = fake.searches.record.mock.calls[0]![0];
@@ -883,6 +887,7 @@ describe("the Jev injection score", () => {
     const jev: JevPort = {
       routing: vi.fn(),
       extraction: vi.fn(),
+      handoff: vi.fn(),
       injection: vi.fn<JevPort["injection"]>(
         (_input, signal) =>
           new Promise((_resolve, reject) => {

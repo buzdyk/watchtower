@@ -1,0 +1,177 @@
+import { existsSync, readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { BLOCKS, handoffBlocks, handoffSkills, type Shape } from "../src/handoff/blocks.ts";
+import { handoffPrompt, mergePrompt } from "../src/prompts.ts";
+
+const SKILL = readFileSync(new URL("../../../docs/skills/handoff-pr/SKILL.md", import.meta.url), "utf8");
+const RUNNER_TOOLS = readFileSync(new URL("../../../docs/agents/runner-tools.md", import.meta.url), "utf8");
+// The step headings of a markdown text, for example "## 0. Merge the base".
+const steps = (text: string) => text.match(/^## \d+\. .+$/gm) ?? [];
+
+const SHAPES: { shape: Shape; blocks: string[]; skills: string[] }[] = [
+  {
+    shape: { proof: "shots", review: "full" },
+    blocks: [BLOCKS.mergeBase, BLOCKS.fullReview, BLOCKS.outstanding, BLOCKS.shotsProof, BLOCKS.close],
+    skills: ["grill-pr", "grill-pr-review", "proof-pr"],
+  },
+  {
+    shape: { proof: "output", review: "full" },
+    blocks: [BLOCKS.mergeBase, BLOCKS.fullReview, BLOCKS.outstanding, BLOCKS.outputProof, BLOCKS.close],
+    skills: ["grill-pr", "grill-pr-review", "proof-pr"],
+  },
+  {
+    shape: { proof: "shots", review: "light" },
+    blocks: [BLOCKS.mergeBase, BLOCKS.lightReview, BLOCKS.outstanding, BLOCKS.shotsProof, BLOCKS.close],
+    skills: ["grill-pr-review", "proof-pr"],
+  },
+  {
+    shape: { proof: "output", review: "light" },
+    blocks: [BLOCKS.mergeBase, BLOCKS.lightReview, BLOCKS.outstanding, BLOCKS.outputProof, BLOCKS.close],
+    skills: ["grill-pr-review", "proof-pr"],
+  },
+];
+
+describe("the blocks of a handoff run (ADR 0031)", () => {
+  for (const { shape, blocks, skills } of SHAPES) {
+    it(`give the ${shape.proof} ${shape.review} shape its blocks in order, and the skills that they call`, () => {
+      const expected = blocks.map((b) => b.replaceAll("{{pr}}", "42"));
+      expect(handoffBlocks(42, shape)).toEqual(expected);
+      const prompt = handoffPrompt(42, shape);
+      const at = expected.map((b) => prompt.indexOf(b));
+      expect(at.every((i) => i > -1)).toBe(true);
+      expect(at).toEqual([...at].sort((a, b) => a - b));
+      expect(steps(prompt).map((s) => s.slice(3, 5))).toEqual(["0.", "1.", "2.", "3.", "4.", "5.", "6."]);
+      expect(handoffSkills(shape)).toEqual(skills);
+      // The steps come from the runner, so the session does not list the skill of the repo.
+      expect(handoffSkills(shape)).not.toContain("handoff-pr");
+      // Each of the handoff skills that a block calls is in the session.
+      for (const skill of ["grill-pr", "grill-pr-review", "proof-pr"]) {
+        if (new RegExp(`\`/${skill}[ \`]`).test(prompt)) expect(skills).toContain(skill);
+      }
+    });
+  }
+
+  it("give each value but the cheap value of an axis the block of its safe value", () => {
+    const unknown = { proof: "screenshots", review: "none" } as never;
+    expect(handoffBlocks(42, unknown)).toEqual(handoffBlocks(42, { proof: "shots", review: "full" }));
+    expect(handoffSkills(unknown)).toEqual(["grill-pr", "grill-pr-review", "proof-pr"]);
+  });
+
+  for (const { shape } of SHAPES) {
+    it(`let the ${shape.proof} ${shape.review} shape open, answer, give verdicts on and close its round, so the merge rule can pass`, () => {
+      const prompt = handoffPrompt(42, shape);
+      const order = ["open_review", "post_finding", "answer_finding", "resolve_finding", "get_review", "close_review"];
+      const at = order.map((tool) => prompt.indexOf(`\`${tool}`));
+      expect(at.every((i) => i > -1)).toBe(true);
+      expect(at).toEqual([...at].sort((a, b) => a - b));
+    });
+  }
+
+  it("give the full shape the steps of /handoff-pr, with the same headings in the same order", () => {
+    expect(steps(SKILL)).toHaveLength(7);
+    expect(steps(handoffPrompt(42, { proof: "shots", review: "full" }))).toEqual(steps(SKILL));
+  });
+
+  it("give the full review the slice agents of step 1 of /handoff-pr", () => {
+    const table = (text: string) => text.match(/^\| (State|Geo and data|External edges|Tests and records) \|.*$/gm);
+    expect(table(BLOCKS.fullReview)).toEqual(table(SKILL));
+    expect(table(BLOCKS.fullReview)).toHaveLength(4);
+    expect(BLOCKS.lightReview).not.toContain("/grill-pr`");
+  });
+
+  it("give the merge base block the actions of mergePrompt for one merge", () => {
+    const merge = mergePrompt(42, "main");
+    for (const action of [
+      "When the repo has no `make down`, skip it.",
+      "When the merge fails with an error that is not a conflict, run `git merge --abort`.",
+      "When git says that there is no merge to abort, run `git reset --hard HEAD`.",
+      "The tree was clean before the merge, so this removes only the changes of the failed try.",
+    ]) {
+      expect(merge).toContain(action);
+      expect(BLOCKS.mergeBase.replace(/\n\s*/g, " ")).toContain(action);
+    }
+  });
+
+  it("tell a handoff run to fetch origin first, as step 0 of /handoff-pr does, not the fetch rule of a merge run", () => {
+    // A handoff run has a GitHub token, and the runner fetches only before the run, not before each turn.
+    const mergeBase = BLOCKS.mergeBase.replace(/\n\s*/g, " ");
+    expect(mergeBase).toContain("Run `git fetch origin` first");
+    expect(mergeBase).toContain("another fetch does no harm");
+    expect(mergeBase).not.toContain("no GitHub token");
+    expect(mergeBase).not.toContain("before each of your turns");
+    expect(mergePrompt(42, "main")).toContain("no GitHub token");
+  });
+
+  it("give the seats of a light review to different agents", () => {
+    // The seats: one reviewer agent posts, the main agent answers, and a new reviewer agent gives the verdicts.
+    expect(BLOCKS.lightReview).toContain("One reviewer agent runs `/grill-pr-review`");
+    expect(BLOCKS.lightReview).toContain("You, the main agent, hold the seat of the author.");
+    expect(BLOCKS.lightReview).toContain("A new reviewer agent, not the agent of step 1,");
+  });
+
+  it("let a light review re-grill with the review lens, not with /grill-pr or /answer-pr", () => {
+    for (const review of [BLOCKS.lightReview, handoffPrompt(42, { proof: "output", review: "light" })]) {
+      expect(review).not.toContain("`/answer-pr` §4");
+      expect(review).not.toContain("answer-pr/SKILL.md` §4");
+      expect(review).not.toMatch(/`\/grill-pr[ `]/);
+    }
+    const lightReview = BLOCKS.lightReview.replace(/\n\s*/g, " ");
+    expect(lightReview).toContain("`docs/agents/review-lens.md` §3, over `git diff <recorded sha>..HEAD`");
+    expect(lightReview).toContain("the test run, which must fail; then the fix is restored");
+    expect(lightReview).toContain("reports each new item that it finds");
+  });
+
+  // The session of a shaped run lists only handoffSkills(shape): a block names another skill by the path of its file.
+  for (const { shape } of SHAPES) {
+    it(`let the ${shape.proof} ${shape.review} shape call only the skills of its session, and cite another skill by its file`, () => {
+      const prompt = handoffPrompt(42, shape);
+      const called = [...prompt.matchAll(/`\/([a-z][a-z-]*)[ `]/g)].map((m) => m[1]!);
+      expect(called.length).toBeGreaterThan(0);
+      for (const skill of called) expect(handoffSkills(shape)).toContain(skill);
+      for (const [, skill] of prompt.matchAll(/docs\/skills\/([a-z-]+)\/SKILL\.md/g)) {
+        expect(existsSync(new URL(`../../../docs/skills/${skill}/SKILL.md`, import.meta.url))).toBe(true);
+      }
+    });
+  }
+
+  it("file each item of step 6 with record_extraction, as Linear is read-only in the run", () => {
+    const close = BLOCKS.close.replace(/\n\s*/g, " ");
+    expect(close).toContain("File with `record_extraction`.");
+    expect(close).not.toMatch(/File[^.]*: a Linear issue/);
+    expect(close).toContain("Linear is read-only in this run.");
+  });
+
+  it("let output proof take no screenshots, and let shots proof pick the kind as /proof-pr does", () => {
+    expect(BLOCKS.outputProof).toContain("`/proof-pr {{pr}} output`");
+    expect(BLOCKS.outputProof).toContain("It takes no screenshots and no video");
+    expect(BLOCKS.shotsProof).toContain("`/proof-pr {{pr}}`");
+  });
+
+  it("write the GitHub actions of the steps with the runner tools", () => {
+    const prompt = handoffPrompt(42, { proof: "shots", review: "full" });
+    expect(prompt).not.toMatch(/gh api -X PATCH|gh pr ready|git push/);
+    expect(prompt).toContain("`update_pr({ ready: true })`");
+    expect(prompt).toContain("`push_branch()`");
+  });
+  it("give each step that the review round table of runner-tools names to the blocks of its review", () => {
+    const rows = RUNNER_TOOLS.split("\n").filter((line) => /^\| [^|]+ \| \d\. [^|]+ \| \d\. [^|]+ \|$/.test(line));
+    expect(rows.map((row) => row.split("|")[1]!.trim())).toEqual([
+      "Open the round",
+      "Post each finding",
+      "Answer a fix",
+      "Give the verdicts",
+      "Answer, re-grill and give the verdicts of the outstanding items",
+      "Read the round before the close",
+      "Close the round",
+    ]);
+    const heading = (cell: string) => `## ${cell.trim().split(",")[0]}`;
+    const full = steps(handoffPrompt(42, { proof: "shots", review: "full" }));
+    const light = steps(handoffPrompt(42, { proof: "shots", review: "light" }));
+    for (const row of rows) {
+      const [, , fullCell, lightCell] = row.split("|") as [string, string, string, string];
+      expect(full).toContain(heading(fullCell));
+      expect(steps(SKILL)).toContain(heading(fullCell));
+      expect(light).toContain(heading(lightCell));
+    }
+  });
+});

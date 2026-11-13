@@ -1,0 +1,368 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { HANDOFF_LIGHT_THRESHOLD, HANDOFF_OUTPUT_THRESHOLD } from "@watchtower/contract";
+import { branchLineCounts, createHandoffShape } from "../src/handoff-shape.ts";
+import { type BranchFile, createJev, type HandoffAnswer, handoffFilesText, type JevPort } from "../src/jev.ts";
+import handoff from "../src/jev-handoff.json" with { type: "json" };
+
+// The thresholds of the contract, or a value of a test. A test that sets one gives each axis another value, so it sees
+// that the pick reads the threshold of each axis from the contract.
+const thresholds = vi.hoisted(() => ({ output: null as number | null, light: null as number | null }));
+vi.mock("@watchtower/contract", async (importOriginal) => {
+  const contract = await importOriginal<typeof import("@watchtower/contract")>();
+  return {
+    ...contract,
+    get HANDOFF_OUTPUT_THRESHOLD() {
+      return thresholds.output ?? contract.HANDOFF_OUTPUT_THRESHOLD;
+    },
+    get HANDOFF_LIGHT_THRESHOLD() {
+      return thresholds.light ?? contract.HANDOFF_LIGHT_THRESHOLD;
+    },
+  };
+});
+
+const HOLD_PATHS = ["docs/adrs/**", "packages/api/migrations/**"];
+const FILES: BranchFile[] = [
+  { path: "packages/runner/src/claim.ts", added: 12, removed: 3 },
+  { path: "packages/runner/test/claim.test.ts", added: 40, removed: 0 },
+];
+const ISSUE = { title: "Runner: the shape", description: "Pick the shape." };
+const input = { fullHandoff: false, worktree: "/wt", base: "origin/main", ...ISSUE };
+
+function setup({ answer, files = FILES, jev = true }: { answer?: HandoffAnswer | Error; files?: BranchFile[] | Error; jev?: boolean } = {}) {
+  const port = {
+    routing: vi.fn(),
+    extraction: vi.fn(),
+    injection: vi.fn(),
+    handoff: vi.fn(async () => {
+      if (answer instanceof Error) throw answer;
+      return answer ?? { model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9 };
+    }),
+  } satisfies JevPort;
+  const lineCounts = vi.fn(async () => {
+    if (files instanceof Error) throw files;
+    return { files, paths: files.map((f) => f.path) };
+  });
+  const lines: string[] = [];
+  const pick = createHandoffShape({ jev: jev ? port : undefined, holdPaths: HOLD_PATHS, lineCounts, log: (m) => lines.push(m) });
+  return { pick, port, lineCounts, lines };
+}
+
+const jevAnswer = (pOutput: number, pLight: number): HandoffAnswer => ({ model: "jev-latest@1.14.0", pOutput, pLight });
+
+describe("the pick of the shape of a handoff run (the first Contract table of WT-758)", () => {
+  it("watch.fullHandoff is true: shots and full with the reason user, with no git read and no Jev call", async () => {
+    const { pick, port, lineCounts } = setup({ files: [{ path: "docs/adrs/0031.md", added: 1, removed: 0 }] });
+    expect(await pick("run1", { ...input, fullHandoff: true })).toEqual({
+      proof: "shots",
+      proofReason: "user",
+      review: "full",
+      reviewReason: "user",
+      model: null,
+      pOutput: null,
+      pLight: null,
+    });
+    expect(port.handoff).not.toHaveBeenCalled();
+    expect(lineCounts).not.toHaveBeenCalled();
+  });
+
+  it("no JEV_API_TOKEN: shots and full with the reason no-jev, with no git read", async () => {
+    const { pick, lines, lineCounts } = setup({ jev: false });
+    expect(await pick("run1", input)).toEqual({
+      proof: "shots",
+      proofReason: "no-jev",
+      review: "full",
+      reviewReason: "no-jev",
+      model: null,
+      pOutput: null,
+      pLight: null,
+    });
+    expect(lines).toEqual([]);
+    expect(lineCounts).not.toHaveBeenCalled();
+  });
+
+  it("the Jev call fails: one log line, and shots and full with the reason no-jev", async () => {
+    const { pick, lines } = setup({ answer: new Error("Jev: HTTP 503") });
+    expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null });
+    expect(lines).toEqual(["run run1: jev handoff: Jev: HTTP 503. The handoff gets the safe shape."]);
+  });
+
+  it("a stop during the Jev call: the pick rejects with the stop, and logs no safe shape", async () => {
+    const { pick, port, lines } = setup();
+    const controller = new AbortController();
+    const stop = new Error("the user stopped the run");
+    port.handoff.mockImplementationOnce(async () => {
+      controller.abort(stop);
+      throw stop;
+    });
+    await expect(pick("run1", input, controller.signal)).rejects.toBe(stop);
+    expect(lines).toEqual([]);
+  });
+
+  it("the read of the branch files fails: one log line, no Jev call, and the safe shape", async () => {
+    const { pick, port, lines } = setup({ files: new Error("fatal: Not a valid object name origin/main") });
+    expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev" });
+    expect(port.handoff).not.toHaveBeenCalled();
+    expect(lines).toEqual([
+      "run run1: the branch files against origin/main: fatal: Not a valid object name origin/main. The handoff gets the safe shape.",
+    ]);
+  });
+
+  it("asks Jev once with the issue and the branch files", async () => {
+    const { pick, port, lineCounts } = setup();
+    const signal = new AbortController().signal;
+    await pick("run1", input, signal);
+    expect(lineCounts).toHaveBeenCalledWith("/wt", "origin/main");
+    expect(port.handoff).toHaveBeenCalledExactlyOnceWith({ ...ISSUE, files: FILES }, signal);
+  });
+
+  it("Jev answers, pOutput ≥ threshold: output with the reason jev", async () => {
+    const { pick } = setup({ answer: jevAnswer(HANDOFF_OUTPUT_THRESHOLD, 0.1) });
+    expect(await pick("run1", input)).toMatchObject({ proof: "output", proofReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.8, pLight: 0.1 });
+  });
+
+  it("Jev answers, pOutput < threshold: shots with the reason jev-unsure", async () => {
+    const { pick } = setup({ answer: jevAnswer(0.79, 0.1) });
+    expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "jev-unsure", pOutput: 0.79 });
+  });
+
+  it("Jev answers, pLight ≥ threshold: light with the reason jev", async () => {
+    const { pick } = setup({ answer: jevAnswer(0.1, HANDOFF_LIGHT_THRESHOLD) });
+    expect(await pick("run1", input)).toMatchObject({ review: "light", reviewReason: "jev", pLight: 0.8 });
+  });
+
+  it("Jev answers, pLight < threshold: full with the reason jev-unsure", async () => {
+    const { pick } = setup({ answer: jevAnswer(0.1, 0.79) });
+    expect(await pick("run1", input)).toMatchObject({ review: "full", reviewReason: "jev-unsure", pLight: 0.79 });
+  });
+
+  it("the PR touches a merge hold path: full with the reason hold-path wins over Jev, and the proof stays as Jev gives it", async () => {
+    const files = [...FILES, { path: "docs/adrs/0031-the-shape.md", added: 80, removed: 0 }];
+    const { pick, port } = setup({ files, answer: jevAnswer(0.95, 0.99) });
+    expect(await pick("run1", input)).toEqual({
+      proof: "output",
+      proofReason: "jev",
+      review: "full",
+      reviewReason: "hold-path",
+      model: "jev-latest@1.14.0",
+      pOutput: 0.95,
+      pLight: 0.99,
+    });
+    expect(port.handoff).toHaveBeenCalledOnce();
+  });
+
+  // Rule 4 applies only after rule 3: with no Jev answer, the pick ends at rule 2.
+  it("the PR touches a merge hold path with no JEV_API_TOKEN: shots and full with the reason no-jev", async () => {
+    const { pick } = setup({ jev: false, files: [{ path: "packages/api/migrations/20261110_x.sql", added: 3, removed: 0 }] });
+    expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev" });
+  });
+
+  it("the PR touches a merge hold path and the Jev call fails: shots and full with the reason no-jev", async () => {
+    const files = [{ path: "packages/api/migrations/20261110_x.sql", added: 3, removed: 0 }];
+    const { pick, port } = setup({ files, answer: new Error("Jev: HTTP 503") });
+    expect(await pick("run1", input)).toMatchObject({ proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev" });
+    expect(port.handoff).toHaveBeenCalledOnce();
+  });
+
+  it("the pick reads the threshold of each axis from the contract", async () => {
+    thresholds.output = 0.75;
+    thresholds.light = 0.85;
+    try {
+      expect(await setup({ answer: jevAnswer(0.77, 0.83) }).pick("run1", input)).toMatchObject({
+        proof: "output",
+        proofReason: "jev",
+        review: "full",
+        reviewReason: "jev-unsure",
+      });
+      expect(await setup({ answer: jevAnswer(0.74, 0.86) }).pick("run1", input)).toMatchObject({
+        proof: "shots",
+        proofReason: "jev-unsure",
+        review: "light",
+        reviewReason: "jev",
+      });
+    } finally {
+      thresholds.output = null;
+      thresholds.light = null;
+    }
+  });
+});
+
+describe("the Jev handoff call", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  // A repo with a main branch and a branch that changes a text file, adds a binary file, renames a file and adds a
+  // file with a non-ASCII path under a hold path.
+  function repo(): string {
+    const dir = mkdtempSync(join(tmpdir(), "handoff-shape-"));
+    dirs.push(dir);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "t@example.com");
+    git("config", "user.name", "t");
+    writeFileSync(join(dir, "a.ts"), "one\ntwo\nthree\n");
+    writeFileSync(join(dir, "old.md"), "notes\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "base");
+    git("checkout", "-q", "-b", "feature");
+    writeFileSync(join(dir, "a.ts"), "one\nconst SECRET_CONTENT = 1;\nthree\nfour\n");
+    writeFileSync(join(dir, "logo.png"), Buffer.from([0, 1, 2, 0, 255]));
+    git("mv", "old.md", "new.md");
+    mkdirSync(join(dir, "docs/adrs"), { recursive: true });
+    writeFileSync(join(dir, "docs/adrs/0032-café.md"), "# Café\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "change");
+    return dir;
+  }
+
+  it("reads the paths and the line counts of the branch against the base, with a binary file, a rename and a non-ASCII path", async () => {
+    const { files, paths } = await branchLineCounts(repo(), "main");
+    expect(paths.sort()).toEqual(files.map((f) => f.path).sort());
+    expect(files.sort((a, b) => a.path.localeCompare(b.path))).toEqual([
+      { path: "a.ts", added: 2, removed: 1 },
+      { path: "docs/adrs/0032-café.md", added: 1, removed: 0 },
+      { path: "logo.png", added: null, removed: null },
+      { path: "new.md", added: 1, removed: 0 },
+      { path: "old.md", added: 0, removed: 1 },
+    ]);
+  });
+
+  it("sends the filtered state: the context, the issue and the files with their counts, and no diff or file content (ADR 0015)", async () => {
+    const answer = { model: "jev-1.14.0", answers: { proof: { probabilities: { shots: 0.2, output: 0.8 } }, review: { probabilities: { light: 0.3, full: 0.7 } } } };
+    const fetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify(answer)));
+    const logs: string[] = [];
+    const jev = createJev("t", { env: { GH_TOKEN: "runner-gh-value" }, log: (m) => logs.push(m), fetch });
+    const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: (m) => logs.push(m) });
+
+    const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", title: "Use runner-gh-value", description: "Spec." });
+
+    const body = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
+    expect(body.questions).toEqual(handoff.questions);
+    expect(body.state).toEqual([
+      handoff.context,
+      "Title: Use [redacted]\n\nDescription:\nSpec.",
+      "Branch files: 5 (1 binary, not in the line counts), +4 -2 lines\n+2 -1 a.ts\n+1 -0 docs/adrs/0032-café.md\nbinary logo.png\n+1 -0 new.md\n+0 -1 old.md",
+    ]);
+    const sent = String(fetch.mock.calls[0]![1]?.body);
+    expect(sent).not.toContain("SECRET_CONTENT");
+    expect(sent).not.toContain("@@");
+    expect(logs).toEqual(["jev handoff: 1 redactions"]);
+    // The branch adds an ADR, so the review is full with the reason hold-path.
+    expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "hold-path", model: "jev-latest@1.14.0" });
+  });
+
+  // A stacked branch: feature starts on stack, stack is amended after that, so the merge base of feature and
+  // stack is the commit of main. The stack PR adds a migration, a hold path. With content, the amend also changes
+  // the migration. With reset, a force-push takes the commit of the stack PR out of stack, and stack is main again.
+  // The stack PR also adds src/big.ts, a file that is not a hold path.
+  function stackedRepo({ content = false, reset = false }: { content?: boolean; reset?: boolean } = {}): string {
+    const dir = mkdtempSync(join(tmpdir(), "handoff-shape-"));
+    dirs.push(dir);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "t@example.com");
+    git("config", "user.name", "t");
+    writeFileSync(join(dir, "a.ts"), "one\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "base");
+    git("checkout", "-q", "-b", "stack");
+    mkdirSync(join(dir, "packages/api/migrations"), { recursive: true });
+    writeFileSync(join(dir, "packages/api/migrations/0001_x.sql"), "create table x;\n");
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "src/big.ts"), "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "stack");
+    git("checkout", "-q", "-b", "feature");
+    writeFileSync(join(dir, "feat.ts"), "export const x = 1;\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "feature");
+    git("checkout", "-q", "stack");
+    if (content) writeFileSync(join(dir, "packages/api/migrations/0001_x.sql"), "create table x;\ncreate index y on x;\n");
+    if (reset) git("reset", "-q", "--hard", "main");
+    else git("commit", "-q", "-a", "--amend", "-m", "stack, amended");
+    git("checkout", "-q", "feature");
+    return dir;
+  }
+
+  it("a stacked base that was amended after the branch: only the paths of the branch, not the paths of the base PR", async () => {
+    const dir = stackedRepo();
+    expect(await branchLineCounts(dir, "stack")).toEqual({ files: [{ path: "feat.ts", added: 1, removed: 0 }], paths: ["feat.ts"] });
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
+    const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: () => {} });
+    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "light", reviewReason: "jev" });
+  });
+
+  // With no reflog of stack, git finds no fork point, and the files start at the merge base, the commit of main.
+  it("a stacked base that was amended after the branch, with no fork point: only the paths that differ from the base", async () => {
+    const dir = stackedRepo();
+    execFileSync("git", ["reflog", "expire", "--expire=now", "--all"], { cwd: dir, stdio: "pipe" });
+    expect(await branchLineCounts(dir, "stack")).toEqual({ files: [{ path: "feat.ts", added: 1, removed: 0 }], paths: ["feat.ts"] });
+  });
+
+  // The paths keep the migration: the branch has a version of it that differs from the base. Rule 4 holds the
+  // review then, so the error is on the safe side.
+  it("a stacked base that was amended with a change of its files after the branch: only the files of the branch go to Jev", async () => {
+    expect(await branchLineCounts(stackedRepo({ content: true }), "stack")).toEqual({
+      files: [{ path: "feat.ts", added: 1, removed: 0 }],
+      paths: ["feat.ts", "packages/api/migrations/0001_x.sql"],
+    });
+  });
+
+  it("a stacked base reset to drop a commit with a migration that the branch has: review full, reason hold-path", async () => {
+    const dir = stackedRepo({ reset: true });
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
+    const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: () => {} });
+    expect(await pick("run1", { fullHandoff: false, worktree: dir, base: "stack", ...ISSUE })).toMatchObject({ review: "full", reviewReason: "hold-path" });
+  });
+
+  // The reset takes src/big.ts out of stack, so the PR brings it after step 0 merges the base, and Jev gets it.
+  it("a stacked base reset to drop a commit that the branch has: Jev gets the files of that commit with their counts", async () => {
+    expect(await branchLineCounts(stackedRepo({ reset: true }), "stack")).toEqual({
+      files: [
+        { path: "feat.ts", added: 1, removed: 0 },
+        { path: "packages/api/migrations/0001_x.sql", added: 1, removed: 0 },
+        { path: "src/big.ts", added: 3, removed: 0 },
+      ],
+      paths: ["feat.ts", "packages/api/migrations/0001_x.sql", "src/big.ts"],
+    });
+  });
+
+  it("a non-ASCII path under a hold path holds the review: full with the reason hold-path", async () => {
+    const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async (_call: { files: BranchFile[] }, _signal?: AbortSignal) => jevAnswer(0.9, 0.9)) } satisfies JevPort;
+    const pick = createHandoffShape({ jev, holdPaths: HOLD_PATHS, log: () => {} });
+    const shape = await pick("run1", { fullHandoff: false, worktree: repo(), base: "main", ...ISSUE });
+    expect(shape).toMatchObject({ proof: "output", proofReason: "jev", review: "full", reviewReason: "hold-path" });
+    expect(jev.handoff.mock.calls[0]![0].files.map((f) => f.path)).toContain("docs/adrs/0032-café.md");
+  });
+
+  it("refuses an answer with no probability for output or light", async () => {
+    const reply = (answers: unknown) => vi.fn(async () => new Response(JSON.stringify({ model: "jev-1.14.0", answers })));
+    const call = { ...ISSUE, files: FILES };
+    await expect(createJev("t", { env: {}, fetch: reply({ review: { probabilities: { light: 1 } } }) }).handoff(call)).rejects.toMatchObject({ failure: "rejected" });
+    await expect(createJev("t", { env: {}, fetch: reply({ proof: { probabilities: { output: 1 } } }) }).handoff(call)).rejects.toMatchObject({ failure: "rejected" });
+  });
+
+  it("lists at most 100 files, with the totals over all of them", () => {
+    const many = Array.from({ length: 102 }, (_, i) => ({ path: `f${i}.ts`, added: 1, removed: 1 }));
+    const text = handoffFilesText(many).split("\n");
+    expect(text[0]).toBe("Branch files: 102, +102 -102 lines");
+    expect(text).toHaveLength(102);
+    expect(text.at(-1)).toBe("… 2 more …");
+    expect(handoffFilesText([])).toBe("No branch files.");
+  });
+
+  it("counts the binary files in the totals line, also a binary file after the cut, and adds no count with no binary file", () => {
+    const many = [
+      ...Array.from({ length: 101 }, (_, i) => ({ path: `f${i}.ts`, added: 1, removed: 1 })),
+      { path: "logo.png", added: null, removed: null },
+    ];
+    expect(handoffFilesText(many).split("\n")[0]).toBe("Branch files: 102 (1 binary, not in the line counts), +101 -101 lines");
+    expect(handoffFilesText(many)).not.toContain("logo.png");
+    expect(handoffFilesText([{ path: "a.ts", added: 2, removed: 1 }])).toBe("Branch files: 1, +2 -1 lines\n+2 -1 a.ts");
+  });
+});

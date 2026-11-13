@@ -28,6 +28,8 @@ import type {
   ExtractionAction,
   ExtractionDecider,
   ExtractionStatus,
+  ExtractionTeam,
+  HandoffShape,
   FileThen,
   Finding,
   Watch,
@@ -340,6 +342,8 @@ export const watches = pgTable(
     mergeVerdict: jsonb("merge_verdict").$type<NonNullable<Watch["mergeVerdict"]>>(),
     // Who started the watch. Null for a watch from before the column: the migration does not fill it in.
     startedBy: text("started_by").$type<Actor>(),
+    // True: each handoff run of the watch gets the full shape (Watch.fullHandoff). False for a watch from before the column.
+    fullHandoff: boolean("full_handoff").notNull().default(false),
   },
   (t) => [
     index("watches_issue_idx").on(t.issue),
@@ -409,6 +413,9 @@ export const runs = pgTable(
     // When the user stopped the run. The lock of the stop: no later change of status, heartbeat or wakeup makes
     // the run active again.
     stoppedAt: timestamptz("stopped_at"),
+    // The shape of a handoff run (Run.handoffShape). The runner sets it once. Null for the other kinds, and for a
+    // run from before the column.
+    handoffShape: jsonb("handoff_shape").$type<HandoffShape>(),
   },
   (t) => [
     index("runs_status_idx").on(t.status),
@@ -523,9 +530,9 @@ export const issues = pgTable(
     closedAt: timestamptz("closed_at"),
     updatedAt: timestamptz("updated_at").notNull(),
     syncedAt: timestamptz("synced_at").notNull(),
-    // True: the issue can become a sighting. Linear created it after the first sync started. Or it moved in from a
-    // team that Watch Tower does not store, and Linear changed it after the first sync started. Or a change after the
-    // first sync gave it another status.
+    // True: the issue can become a sighting. Linear created it after the first sync of its team started. Or it moved
+    // in from a team that Watch Tower does not store, and Linear changed it after the first sync of its new team
+    // started. Or a change after the first sync of its team gave it another status.
     sightable: boolean("sightable").notNull().default(false),
   },
   (t) => [index("issues_status_idx").on(t.status), index("issues_updated_at_idx").on(t.updatedAt)],
@@ -558,7 +565,7 @@ export const extractions = pgTable(
       .references(() => runs.id),
     title: text("title").notNull(),
     body: text("body").notNull(),
-    team: text("team").$type<Team>().notNull(),
+    team: text("team").$type<ExtractionTeam>().notNull(),
     status: text("status").$type<ExtractionStatus>().notNull(),
     issue: text("issue"),
     // Why the last filing failed for good.
@@ -724,9 +731,9 @@ export const diskReport = pgTable("disk_report", {
   reportedAt: timestamptz("reported_at").notNull(),
 });
 
-// One row for each team: the last snapshot of the worktree stacks of the host (ADR 0032), as the checkout report. A new snapshot
-// replaces the row. stacks is null when docker compose ls failed, and error says why. The run ids are checked on
-// the write: an id that is not a run is stored as null.
+// One row for each team: the last snapshot of the worktree stacks of the host (ADR 0032), as the checkout report.
+// A new snapshot replaces the row. stacks is null when docker compose ls failed, and error says why. The run ids are
+// checked on the write: an id that is not a run is stored as null.
 export const stacksReport = pgTable("stacks_report", {
   team: text("team").primaryKey(),
   stacks: jsonb("stacks").$type<StackReport[]>(),
@@ -735,9 +742,9 @@ export const stacksReport = pgTable("stacks_report", {
 });
 
 // One row for each team (ADR 0033): the last report of the state of the claim of the runner of the team, and its
-// runner lease. No row before the first report or lease of the team. The three claim columns are all null when the runner claims runs.
-// reportedAt is null when the lease made the row and no report came yet. The three lease columns are all
-// null when no runner holds the lease.
+// runner lease. No row before the first report or lease of the team. The three claim columns are all null when the
+// runner claims runs. reportedAt is null when the lease made the row and no report came yet. The three lease columns
+// are all null when no runner holds the lease.
 export const runnerReport = pgTable("runner_report", {
   team: text("team").primaryKey(),
   claimStopReason: text("claim_stop_reason"),
