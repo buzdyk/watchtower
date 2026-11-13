@@ -36,8 +36,8 @@ const TOOL_TIMEOUT_MS = 60 * 60_000;
 export const SUPERVISOR_STOPPED = "The supervisor stopped before the turn ended.";
 export const SUPERVISOR_NO_HEARTBEAT = "No heartbeat. The supervisor stopped without a clean shutdown.";
 export const NO_FINISH = "The agent ended the turn without op_finish.";
-// The error of a pull, up or release run that a supervisor of a team other than WT claims (ADR 0033, Ops). The
-// api gives such a run only to WT, so this is the second wall.
+// The error of a pull, up or release run that a supervisor of a team other than WT claims or resumes (ADR 0033,
+// Ops). POST /ops makes such a run only for WT, so this is the second wall.
 export const NOT_WT_ACTION = "Only the supervisor of WT runs pull, up and release.";
 // The ops actions that only the supervisor of WT runs.
 const WT_ACTIONS: readonly OpsAction[] = ["pull", "up", "release"];
