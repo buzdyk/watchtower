@@ -343,7 +343,7 @@ describe("the editor", () => {
     await main(v).findByRole("heading", { level: 1, name: "wt v3" });
   });
 
-  it("Save that gets 409 for base says which version is now current, keeps the edits, and links the diff from the base to it", async ({ signal }) => {
+  it("Save that gets 409 for base says which version is now current, keeps the edits, and links the diff from the base to it in a new tab", async ({ signal }) => {
     const user = setupUser(signal);
     let current = 2;
     const writeBundle = vi.fn(async () => {
@@ -358,7 +358,15 @@ describe("the editor", () => {
     await user.click(save(v));
     const alert = await main(v).findByRole("alert");
     expect(alert).toHaveTextContent("Version 3 is now the current version of wt. Your edits are kept.");
-    expect(within(alert).getByRole("link", { name: "See the diff from v2 to v3" })).toHaveAttribute("href", "/bundles/wt/diff?from=2&to=3");
+    const link = within(alert).getByRole("link", { name: "See the diff from v2 to v3" });
+    expect(link).toHaveAttribute("href", "/bundles/wt/diff?from=2&to=3");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(main(v).getByRole("checkbox", { name: "Executable" })).not.toBeChecked();
+    expect(main(v).getByRole("heading", { level: 1 })).toHaveTextContent("Edit wt");
+    // The link opens in a new tab, so it gets no leave prompt and the edits stay.
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await user.click(link);
+    expect(confirm).not.toHaveBeenCalled();
     expect(main(v).getByRole("checkbox", { name: "Executable" })).not.toBeChecked();
     expect(main(v).getByRole("heading", { level: 1 })).toHaveTextContent("Edit wt");
   });

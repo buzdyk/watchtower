@@ -174,7 +174,12 @@ function Editor({ name, start }: { name: string; start: Start }) {
         {conflict !== null && (
           <p className="state-error" role="alert">
             Version {conflict} is now the current version of {name}. Your edits are kept.{" "}
-            {start.base !== null && <Link to={diffPath(name, start.base, conflict)}>See the diff from v{start.base} to v{conflict}</Link>}
+            {/* In a new tab: the edits stay in this page. */}
+            {start.base !== null && (
+              <Link to={diffPath(name, start.base, conflict)} target="_blank" rel="noopener">
+                See the diff from v{start.base} to v{conflict}
+              </Link>
+            )}
           </p>
         )}
         {error && (
@@ -285,9 +290,11 @@ function useLeavePrompt(on: boolean) {
       event.returnValue = "";
     };
     // In the capture phase on the document, before the click handler of a router link, which does nothing when the
-    // default is prevented.
+    // default is prevented. A link that opens in another tab does not leave the page, so it gets no prompt.
     const click = (event: MouseEvent) => {
       const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+      const target = link?.getAttribute("target");
+      if (target && target !== "_self") return;
       if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
       if (!window.confirm(LEAVE)) event.preventDefault();
     };
