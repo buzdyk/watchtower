@@ -346,10 +346,9 @@ export function createPrFlow({
   }
 
   // The line to log for a watch with waiting checks, else null. Only a release of Watch Tower runs a check, so a PR
-  // in another repo than the target repo of the WT runner drops them, with no call to GitHub. The open watches are the job of endMergedWatch. For a done
-  // watch with no known merge: a closed PR drops its checks, and a merge into the base of its repo, also through the
-  // chain of a stacked PR, sets prMergedAt, so that the next release starts them. The watch stays done. An open PR
-  // gets nothing, and no retarget. The base and the repo of the chain come from baseOf.
+  // outside the target repo drops its checks, with no call to GitHub. For a done watch with no known merge, a closed
+  // PR drops its checks, and a merge into the base of its repo, also through a stacked chain, sets prMergedAt. An open
+  // PR gets nothing. Open watches are the job of endMergedWatch.
   async function pollWaiting({ watchId, prUrl, doneAt, prMergedAt }: WaitingChecks): Promise<string | null> {
     if (!prUrl) return null;
     const name = `watch ${watchId}`;

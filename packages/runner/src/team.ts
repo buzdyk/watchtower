@@ -4,7 +4,7 @@ import { type Client, Team } from "@watchtower/contract";
 export const TEAM_ENV = "WATCHTOWER_TEAM";
 
 // The team of WATCHTOWER_TEAM. Throws when it is not set, or is not a team key of the contract: a runner of no
-// team, or of a wrong one, must not claim the runs of another team. make runner sets WT by default.
+// team, or of a wrong one, must not claim the runs of another team.
 export function teamFromEnv(env: NodeJS.ProcessEnv): Team {
   const team = teamIfSet(env);
   if (team === undefined) throw new Error(`${TEAM_ENV} is not set. Set it to the key of the Linear team of the runner, for example WT.`);
@@ -21,9 +21,7 @@ export function teamIfSet(env: NodeJS.ProcessEnv): Team | undefined {
 }
 
 // The client of the runner of the team: each call to a route that keeps one state for each team, or that gives the
-// work of one team, sends the team (ADR 0033). The lease, the runner, checkout, disk and stacks reports, the claim,
-// the wakeups, the run lists, the cursor, blockers and sync status of the issues, and the pending hints of the
-// extractions and the sightings. The team of the runner replaces a team in the arguments. The other calls go to the client as they are.
+// work of one team, sends the team (ADR 0033). The team of the runner replaces a team in the arguments.
 export function teamClient(client: Client, team: Team): Client {
   const { runner, checkout, disk, stacks, runs, wakeups, issues, extractions, sightings } = client;
   return withCalls(client, {

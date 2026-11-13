@@ -512,7 +512,7 @@ const GITHUB_PR = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
 const keysOf = (keys: string[], teams: readonly Team[]) =>
   keys.filter((key) => teams.some((t) => key.startsWith(`${t}-`)) && isIssueKey(key));
 
-// The API rejects a chunk with a key that is not an IssueKey, so toIssue drops these keys.
+// The API rejects a chunk with a key that is not an IssueKey.
 const isIssueKey = (key: string) => IssueKey.safeParse(key).success;
 
 // The issue of the sync of the teams. previousKeys: each previous key that is an IssueKey, also of another team, so that

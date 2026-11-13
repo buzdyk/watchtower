@@ -248,8 +248,8 @@ export function createToolset({
   const tools: SdkMcpToolDefinition<any>[] = questionTools();
   if (!issue && readsLinear) tools.push(suggestIssues);
   tools.push(recordExtraction, recordAsk);
-  // A check that needs the change on main and live. A chat leads no PR, and only a run in the repo of Watch Tower
-  // records one (ADR 0024).
+  // A check that needs the change on main and live. A chat leads no PR, and only a run of the WT runner records one
+  // (ADR 0024, ADR 0033).
   if (kind !== "chat" && checks) {
     tools.push(
       tool(
