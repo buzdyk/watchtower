@@ -2,6 +2,8 @@
 
 A feature gets a worktree with its own branch, `.env` files, compose project and ports.
 
+The runner runs `make worktree` in its target repo too. The contract of a target repo, the targets and the env that the runner uses, is in [target-repo.md](target-repo.md).
+
 ## Make a worktree
 
 ```sh
