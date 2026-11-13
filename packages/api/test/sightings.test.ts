@@ -443,6 +443,64 @@ describe("sightings", () => {
     expect(await client.sightings.list()).toMatchObject([{ issue: "NS-9", status: "open", watchId: null }]);
   });
 
+  // Per-team sync (ADR 0033): the runner of the old team sends POST /issues/remove of the old key, and the runner of the
+  // new team sends the PUT of the new key, in either order. The two orders give the same rows.
+  describe.each(["remove first", "upsert first"])("a watched issue with a child that moves to another team, %s", (order) => {
+    it("gives the new key an open sighting with no watch, and the child the new key as its parent", async () => {
+      const { client } = await synced();
+      await client.issues.upsert([
+        issueInput({ key: "WT-2", updatedAt: after(1) }),
+        issueInput({ key: "WT-6", status: "In Progress", parent: "WT-2", updatedAt: after(1) }),
+      ]);
+      const [sighting] = await client.sightings.list({ status: "open" });
+      await client.sightings.decide(sighting!.id, { action: "scope", message: "Go." });
+      expect(await client.sightings.list()).toMatchObject([{ issue: "WT-2", status: "watched", watchId: expect.any(String) }]);
+
+      const remove = () => client.issues.remove(["WT-2"]);
+      const upsert = () =>
+        client.issues.upsert([issueInput({ key: "NS-9", team: "NS", previousKeys: ["WT-2"], movedIn: true, updatedAt: after(2) })]);
+      if (order === "remove first") {
+        await remove();
+        await upsert();
+      } else {
+        await upsert();
+        await remove();
+      }
+      expect(await client.sightings.list()).toMatchObject([{ issue: "NS-9", status: "open", watchId: null }]);
+      expect((await client.issues.list()).map((i) => [i.key, i.parent]).sort()).toEqual([
+        ["NS-9", null],
+        ["WT-1", null],
+        ["WT-6", "NS-9"],
+      ]);
+    });
+  });
+
+  // An issue of the first sync, with no sighting, that moves to another team after the first sync and keeps its
+  // status. The runner of the new team sends movedIn: the old team is outside its sync. The flag of the new key does
+  // not depend on the order of the PUT and of POST /issues/remove.
+  describe.each(["remove first", "upsert first"])("an issue of the first sync that moves to another team and keeps its status, %s", (order) => {
+    it("gives the new key one open sighting with no watch", async () => {
+      const { client } = await setup();
+      await client.issues.upsert([issueInput({ key: "WT-1", status: "Backlog", updatedAt: "2026-10-01T00:00:00.000Z" })]);
+      vi.setSystemTime(LATER_SYNC);
+      expect(await client.sightings.list()).toEqual([]);
+
+      const remove = () => client.issues.remove(["WT-1"]);
+      const upsert = () =>
+        client.issues.upsert([
+          issueInput({ key: "NS-9", team: "NS", status: "Backlog", previousKeys: ["WT-1"], movedIn: true, updatedAt: after() }),
+        ]);
+      if (order === "remove first") {
+        await remove();
+        await upsert();
+      } else {
+        await upsert();
+        await remove();
+      }
+      expect(await client.sightings.list()).toMatchObject([{ issue: "NS-9", status: "open", watchId: null }]);
+    });
+  });
+
   it("opens a sighting for the new key when the move ends a later watch and the sighting points to an earlier done watch", async () => {
     const { client } = await synced();
     await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after(1) })]);
@@ -784,7 +842,8 @@ describe("the first sync", () => {
     const { client, db } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1" })], { fetchStartedAt: FIRST_SYNC });
     vi.setSystemTime(LATER_SYNC);
-    // An incremental sync of the runner of today: the first issue of NS, created after the first sync of WT.
+    // An incremental sync of a runner that syncs all the teams with no team: the first issue of NS, created after the
+    // first sync of WT.
     await client.issues.upsert([issueInput({ key: "NS-1", team: "NS", status: "Todo", createdAt: after(), updatedAt: after() })]);
 
     expect(await firstSyncAt(db, "NS")).toEqual([FIRST_SYNC]);

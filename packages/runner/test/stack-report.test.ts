@@ -734,6 +734,7 @@ describe("the report of the runner of the cli", () => {
 describe("the report in the runner", () => {
   function runnerWith(stacksReport: StackReportPort | undefined, clock: { t: number }) {
     return createRunner({
+      team: "WT",
       bundleFs: memoryBundleFs(),
       client: fakeClient().client,
       query: () => (async function* () {})(),

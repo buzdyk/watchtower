@@ -1,0 +1,116 @@
+import type { Client } from "@watchtower/contract";
+import { describe, expect, it, vi } from "vitest";
+import { isChecksTeam, teamClient, teamFromEnv, teamIfSet } from "../src/team.ts";
+import { fakeClient } from "./fakes.ts";
+
+describe("teamFromEnv", () => {
+  it("gives the team of WATCHTOWER_TEAM", () => {
+    expect(teamFromEnv({ WATCHTOWER_TEAM: "WT" })).toBe("WT");
+    expect(teamFromEnv({ WATCHTOWER_TEAM: "NS" })).toBe("NS");
+  });
+
+  it.each([[{}], [{ WATCHTOWER_TEAM: "" }]])("throws with no WATCHTOWER_TEAM (%o): the runner has no default team", (env) => {
+    expect(() => teamFromEnv(env)).toThrow("WATCHTOWER_TEAM is not set. Set it to the key of the Linear team of the runner, for example WT.");
+  });
+
+  it.each(["wt", "W-T", "WT ", "WT-1", "12"])("throws on %j, which is not a team key of the contract", (value) => {
+    expect(() => teamFromEnv({ WATCHTOWER_TEAM: value })).toThrow(`WATCHTOWER_TEAM must be the key of a Linear team, such as WT, not ${JSON.stringify(value)}.`);
+  });
+});
+
+describe("teamIfSet", () => {
+  it("gives undefined with no WATCHTOWER_TEAM, and throws on a bad one", () => {
+    expect(teamIfSet({})).toBeUndefined();
+    expect(teamIfSet({ WATCHTOWER_TEAM: "NS" })).toBe("NS");
+    expect(() => teamIfSet({ WATCHTOWER_TEAM: "ns" })).toThrow("WATCHTOWER_TEAM must be the key");
+  });
+});
+
+describe("isChecksTeam", () => {
+  it("is true only for WT: only its runner records release checks, starts check runs and publishes (ADR 0033)", () => {
+    expect(isChecksTeam("WT")).toBe(true);
+    expect(isChecksTeam("NS")).toBe(false);
+  });
+});
+
+describe("teamClient", () => {
+  const lease = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
+  const NS = { team: "NS" };
+
+  it("sends the team on the lease, the runner, checkout, disk and stacks reports, and keeps the other options", async () => {
+    const { fake, client } = fakeClient();
+    // The fake client has no stacks routes.
+    const stacks = { put: vi.fn(async () => ({}) as never), get: vi.fn(async () => ({}) as never) };
+    const api = teamClient({ ...client, stacks } as unknown as Client, "NS");
+    const runnerReport = { claimStop: null, usageLimit: null, repo: "buzdyk/hapsland", contract: "c1" };
+    await api.runner.lease(lease, { timeoutMs: 1_000 });
+    await api.runner.release({ runner: lease.runner }, { timeoutMs: 1_000 });
+    await api.runner.report(runnerReport);
+    await api.runner.get();
+    const checkout = { status: "current", base: "main", commit: "abc", behind: 0, reason: null } as const;
+    await api.checkout.report(checkout);
+    const disk = { minFree: 1, disks: [], held: false };
+    await api.disk.report(disk);
+    await api.stacks.put({ stacks: [] } as never);
+    expect(fake.runner.lease).toHaveBeenCalledWith(lease, { timeoutMs: 1_000, team: "NS" });
+    expect(fake.runner.release).toHaveBeenCalledWith({ runner: lease.runner }, { timeoutMs: 1_000, team: "NS" });
+    expect(fake.runner.report).toHaveBeenCalledWith(runnerReport, NS);
+    expect(fake.runner.get).toHaveBeenCalledWith(NS);
+    expect(fake.checkout.report).toHaveBeenCalledWith(checkout, NS);
+    expect(fake.disk.report).toHaveBeenCalledWith(disk, NS);
+    expect(stacks.put).toHaveBeenCalledWith({ stacks: [] }, NS);
+  });
+
+  it("sends the team on the claim, the wakeups and the run lists", async () => {
+    const { fake, client } = fakeClient();
+    const api = teamClient(client, "NS");
+    await api.runs.claim({ runner: lease.runner });
+    await api.wakeups.pending();
+    await api.runs.list({ status: "running" });
+    await api.runs.listReadable({ issue: "NS-4" });
+    await api.runs.listReadable();
+    expect(fake.runs.claim).toHaveBeenCalledWith({ runner: lease.runner, team: "NS" });
+    expect(fake.wakeups.pending).toHaveBeenCalledWith(NS);
+    expect(fake.runs.list).toHaveBeenCalledWith({ status: "running", team: "NS" });
+    expect(fake.runs.listReadable.mock.calls).toEqual([[{ issue: "NS-4", team: "NS" }], [NS]]);
+  });
+
+  it("sends the team on the cursor, the blockers, the time of the sync and the sync status of the issues", async () => {
+    const { fake, client } = fakeClient();
+    const api = teamClient(client, "NS");
+    await api.issues.cursor();
+    await api.issues.setBlockers([]);
+    await api.issues.synced();
+    await api.issues.syncStatus();
+    expect(fake.issues.cursor).toHaveBeenCalledWith(NS);
+    expect(fake.issues.setBlockers).toHaveBeenCalledWith([], NS);
+    expect(fake.issues.synced).toHaveBeenCalledWith(NS);
+    expect(fake.issues.syncStatus).toHaveBeenCalledWith(NS);
+  });
+
+  it("gives the pending hints of the team only: the extractions by the route, the sightings by the key of the issue", async () => {
+    const { fake, client } = fakeClient();
+    const sighting = (issue: string) => ({ sightingId: `s-${issue}`, issue, title: "T", description: "", updatedAt: "2026-10-28T10:00:00.000Z" });
+    fake.sightings.pendingHints.mockResolvedValue([sighting("NS-4"), sighting("WT-4"), sighting("NSX-1")]);
+    const api = teamClient(client, "NS");
+    await api.extractions.pendingHints("extraction@v1");
+    expect(fake.extractions.pendingHints).toHaveBeenCalledWith("extraction@v1", "NS");
+    expect((await api.sightings.pendingHints()).map((p) => p.issue)).toEqual(["NS-4"]);
+  });
+
+  it("puts the team of the runner over a team in the arguments", async () => {
+    const { fake, client } = fakeClient();
+    await teamClient(client, "NS").runs.claim({ team: "WT" });
+    expect(fake.runs.claim).toHaveBeenCalledWith(NS);
+  });
+
+  it("sends the other calls as they are, also a call that a test changes after the wrap", async () => {
+    const { fake, client } = fakeClient();
+    const api = teamClient(client, "NS");
+    await api.runs.get("r1");
+    expect(fake.runs.get).toHaveBeenCalledWith("r1");
+    const list = fake.runner.list;
+    await api.runner.list();
+    expect(list).toHaveBeenCalledWith();
+  });
+});

@@ -6,7 +6,7 @@ import {
   LinearGraphQLClient,
   UsageLimitExceededLinearError,
 } from "@linear/sdk";
-import { BlockerKey, type IssueBlocker, type IssueBlocking, IssueKey, Team, type UpsertIssue } from "@watchtower/contract";
+import { BlockerKey, type IssueBlocker, type IssueBlocking, IssueKey, type Team, type UpsertIssue } from "@watchtower/contract";
 
 // An error that a retry does not fix: the token has no access, Linear rejects the input or has no
 // team or status for it, the workspace has no issues left on its plan, or the issue with the id is deleted.
@@ -52,7 +52,8 @@ export type IssuePage = { issues: UpsertIssue[]; gone: string[]; next: string | 
 export type ListIssuesInput = {
   teams: readonly Team[];
   // Only the issues with this updatedAt or a later one. Null: all the issues of the teams. When it is set,
-  // the pages of the teams come first, then the pages of the other teams, for the issues that moved out.
+  // the pages of the teams come first, then the pages of the other teams, for the issues that moved out. A page of
+  // the other teams (isMovedCursor) can get a later time than the pages of the teams.
   updatedSince: string | null;
   // The cursor of the page to get. Null: the first page.
   after: string | null;
@@ -181,6 +182,9 @@ const MOVED_QUERY = `
 
 // The prefix of a cursor of MOVED_QUERY. A cursor of ISSUES_QUERY has no such prefix.
 const MOVED = "moved:";
+
+// The cursor is of a page of the other teams (MOVED_QUERY).
+export const isMovedCursor = (after: string | null): after is string => after?.startsWith(MOVED) ?? false;
 
 // All the relations of the workspace. Linear has no filter for them.
 const RELATIONS_QUERY = `
@@ -504,27 +508,27 @@ type MovedData = { issues: { nodes: { previousIdentifiers: string[] }[]; pageInf
 
 const GITHUB_PR = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
 
-// A key of an issue of a team that Watch Tower stores. No row of another team exists, so toIssue
-// drops the keys of other teams, for example AB2-3.
-const TEAM_KEY = new RegExp(`^(${Team.options.join("|")})-\\d+$`);
-
-// The keys that have the prefix of one of the teams. A key of another team was never stored.
+// The keys that have the prefix of one of the teams. A key of another team was never stored by the sync of the teams.
 const keysOf = (keys: string[], teams: readonly Team[]) =>
-  keys.filter((key) => teams.some((t) => key.startsWith(`${t}-`)) && TEAM_KEY.test(key));
+  keys.filter((key) => teams.some((t) => key.startsWith(`${t}-`)) && isIssueKey(key));
 
-export function toIssue(node: IssueNode): UpsertIssue {
+// The API rejects a chunk with a key that is not an IssueKey.
+const isIssueKey = (key: string) => IssueKey.safeParse(key).success;
+
+// The issue of the sync of the teams. previousKeys: each previous key that is an IssueKey, also of another team, so that
+// the API ends the open watch of the old key (ADR 0033). movedIn: the issue has a previous key of a team outside the
+// sync.
+export function toIssue(node: IssueNode, teams: readonly Team[]): UpsertIssue {
   const parent = node.parent?.identifier ?? null;
-  const previousKeys = node.previousIdentifiers.filter((k) => TEAM_KEY.test(k));
   return {
     key: node.identifier,
-    previousKeys,
-    // True when TEAM_KEY drops a previous key: the issue moved in from a team that Watch Tower does not store.
-    movedIn: previousKeys.length < node.previousIdentifiers.length,
+    previousKeys: node.previousIdentifiers.filter(isIssueKey),
+    movedIn: node.previousIdentifiers.some((k) => !teams.some((t) => k.startsWith(`${t}-`))),
     team: node.team.key as Team,
     title: node.title,
     status: node.state?.name ?? "",
-    // A parent in another team is not stored.
-    parent: parent && TEAM_KEY.test(parent) ? parent : null,
+    // A parent that is not an IssueKey is not stored.
+    parent: parent && isIssueKey(parent) ? parent : null,
     labels: node.labels.nodes.map((l) => l.name),
     description: node.description ?? "",
     prs: node.attachments.nodes.filter((a) => GITHUB_PR.test(a.url)).map((a) => ({ url: a.url, title: a.title })),
@@ -579,7 +583,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
   return {
     async listIssues({ teams, updatedSince, after, signal }) {
       const since = updatedSince ? { updatedAt: { gte: updatedSince } } : {};
-      if (updatedSince && after?.startsWith(MOVED)) {
+      if (updatedSince && isMovedCursor(after)) {
         // An issue of another team that has a previous key of the teams moved out of the teams.
         const filter = { team: { key: { nin: teams } }, ...since };
         const variables = { filter, after: after.slice(MOVED.length) || null };
@@ -593,7 +597,7 @@ export function createLinear(apiKey: string, { timeout = 60_000 }: { timeout?: n
       const data = await request<IssuesData>(ISSUES_QUERY, { filter, after }, "list the issues", signal);
       if (!data) throw new Error("Linear sent no issues.");
       const { nodes, pageInfo } = data.issues;
-      const issues = nodes.filter((n) => !n.trashed).map(toIssue);
+      const issues = nodes.filter((n) => !n.trashed).map((n) => toIssue(n, teams));
       // A deleted issue of the teams gives its key and its previous keys of the teams. The first sync
       // gives no gone keys: no row was stored before it.
       const deleted = updatedSince ? nodes.filter((n) => n.trashed) : [];

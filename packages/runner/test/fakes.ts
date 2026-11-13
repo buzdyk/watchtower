@@ -773,6 +773,11 @@ export function fakeClient() {
     runner: {
       report: vi.fn(async (input: ReportRunner) => ({ report: { ...input, reportedAt: now }, lease: lease.holder })),
       get: vi.fn(async (_options?: unknown) => ({ report: null, lease: lease.holder })),
+      // The teams with a runner report: record_extraction takes them.
+      list: vi.fn(async () => [
+        { team: "NS", report: null, lease: null },
+        { team: "WT", report: null, lease: lease.holder },
+      ]),
       lease: vi.fn(async (input: TakeLease, _options?: unknown) => {
         const { holder } = lease;
         if (holder && holder.runner !== input.runner && Date.parse(holder.expiresAt) > Date.now()) {
@@ -1038,6 +1043,20 @@ export function fakeProcesses() {
   return { killRun: vi.fn(async (_runId: string): Promise<KillResult> => ({ killed: [], left: [] })) };
 }
 
+// The input of a runner report of the claim, as the runner of the tests sends it: no repo, and the contract version of
+// the runner (ADR 0033).
+export const claimReport = (report: Pick<ReportRunner, "claimStop" | "usageLimit">) => ({ ...report, repo: null, contract: CONTRACT_VERSION });
+
+// The team option of each call of the runner of WT to a route of one team (teamClient).
+export const WT = { team: "WT" } as const;
+
+// The claim stop and the usage limit of each runner report. The repo, the contract version and the team are the same on
+// each report: the tests of the report check them.
+export const claimCalls = (report: { mock: { calls: unknown[][] } }) =>
+  report.mock.calls.map(([input]) => {
+    const { claimStop, usageLimit } = input as ReportRunner;
+    return [{ claimStop, usageLimit }];
+  });
 // The file system of the bundle root in memory: each path to its content and mode.
 export function memoryBundleFs() {
   const files = new Map<string, { content: string; mode: number }>();

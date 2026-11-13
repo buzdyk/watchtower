@@ -3,7 +3,7 @@ import { DOCKER_DISK, type DiskPort, formatGib, lowDisks, PRUNE_COOLDOWN_MS } fr
 import type { ExecResult } from "./ops.ts";
 import { periodic } from "./periodic.ts";
 
-// The lines at the end of the output of make prune that the log keeps.
+// The lines at the end of the output of the prune that the log keeps.
 const PRUNE_LOG_LINES = 10;
 
 // The check of the disks in the background: the check, the report, the hold of the runs, and the prune of a low
@@ -31,7 +31,7 @@ export function createDiskJob({
   // The error of the last report that failed. A failed report sends again on each check, so the same error
   // logs once.
   let lastDiskReportError = "";
-  // The make prune that runs on a low docker disk, with the check after it. stop() does not wait for it. The
+  // The prune (bin/prune) that runs on a low docker disk, with the check after it. stop() does not wait for it. The
   // cooldown starts at the end of a prune, so startPrune keeps it.
   const pruning = port.prune && periodic({ name: "disk", every: 0, run: (signal) => runPrune(signal), now, log });
   let lastPruneEndedAt = -Infinity;
@@ -84,7 +84,7 @@ export function createDiskJob({
     }
   }
 
-  // On a low docker disk, runs make prune in the background, then checks the disks again. The prune frees
+  // On a low docker disk, runs bin/prune in the background, then checks the disks again. The prune frees
   // only the docker disk, so a low / starts no prune. One prune at a time, and none for PRUNE_COOLDOWN_MS
   // after the last one ended. The port settles the prune by its time limit, so a hung prune does not stop the
   // prunes for good.
@@ -94,7 +94,7 @@ export function createDiskJob({
   }
 
   async function runPrune(signal: AbortSignal): Promise<void> {
-    log(`disk: ${DOCKER_DISK} is low, the runner runs make prune`);
+    log(`disk: ${DOCKER_DISK} is low, the runner runs bin/prune`);
     let result: ExecResult;
     try {
       result = await port.prune!();
@@ -103,7 +103,7 @@ export function createDiskJob({
     }
     lastPruneEndedAt = now();
     if (signal.aborted) return;
-    log(`disk: make prune exited with code ${result.exitCode}`);
+    log(`disk: bin/prune exited with code ${result.exitCode}`);
     for (const line of lastLines(result.output, PRUNE_LOG_LINES)) log(`disk: ${line}`);
     // A check that started before the end of the prune does not see the space that it freed.
     if (diskChecking.active) await diskChecking.kick();

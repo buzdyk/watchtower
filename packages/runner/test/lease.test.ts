@@ -30,6 +30,7 @@ function runnerOn(
   const github = fakeGitHub();
   const fq = fakeQuery(script);
   const runner = createRunner({
+    team: "WT",
     bundleFs: memoryBundleFs(),
     client,
     query: fq.query,
@@ -287,7 +288,7 @@ describe("the runner lease", () => {
   it("does not check the PRs of the open watches for a merge while another runner holds the lease", async () => {
     const { fake, client, lease } = fakeClient();
     const prUrl = "https://github.com/buzdyk/watchtower/pull/9";
-    fake.inProgress.list.mockResolvedValue([{ id: "w1", prUrl, prMergedAt: null, mergeDoneAt: null } as InProgressWatch]);
+    fake.inProgress.list.mockResolvedValue([{ id: "w1", team: "WT", prUrl, prMergedAt: null, mergeDoneAt: null } as InProgressWatch]);
     const b = runnerOn(client, B);
     b.github.prState.mockResolvedValue({ state: "MERGED", mergedAt: "2026-10-28T09:00:00.000Z", base: "main" });
     lease.holder = { ...A, expiresAt: new Date(Date.now() + 60_000).toISOString() };
@@ -931,7 +932,7 @@ describe("the runner lease", () => {
       const a = runnerOn(client, A);
       await a.runner.claim();
       await a.runner.idle();
-      expect(fake.runs.claim).toHaveBeenCalledWith({ runner: A.runner });
+      expect(fake.runs.claim).toHaveBeenCalledWith({ runner: A.runner, team: "WT" });
       // The dev run of run() opens no PR, so its turn ends failed.
       expect(fake.runs.update).toHaveBeenLastCalledWith("run1", { status: "failed", error: "The agent ended without a PR.", runner: A.runner });
       await a.runner.stop();

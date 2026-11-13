@@ -16,7 +16,7 @@ const done = (over: Partial<Release> = {}): Release =>
   release({ id: "rel3", status: "done", sha: MAIN_SHA, number: 3, finishedAt: "2026-10-28T10:05:00.000Z", ...over });
 
 // A runner with a clock that the test moves. Only the publish check runs: no tick runs.
-function setup(rows: Release[], { publish = true } = {}) {
+function setup(rows: Release[], { publish = true, team = "WT" } = {}) {
   let now = 0;
   const lines: string[] = [];
   const { fake, client } = fakeClient();
@@ -24,6 +24,7 @@ function setup(rows: Release[], { publish = true } = {}) {
   const linear = fakeLinear();
   const q = fakeQuery(idle);
   const runner = createRunner({
+    team,
     bundleFs: memoryBundleFs(),
     client,
     query: q.query,
@@ -43,6 +44,14 @@ function setup(rows: Release[], { publish = true } = {}) {
 }
 
 describe("the publish check", () => {
+  // ADR 0033: only the runner of WT publishes, also with the checkout of its cli.
+  it("publishes nothing in the runner of another team", async () => {
+    const { fake, github, runner } = setup([done()], { team: "NS" });
+    await runner.checkPublishes();
+    expect(fake.releases.unpublished).not.toHaveBeenCalled();
+    expect(github.createRelease).not.toHaveBeenCalled();
+  });
+
   it("makes the GitHub release in the checkout of the runner, with a line for each PR in the notes, and reports the tag and the URL", async () => {
     const { github, runner, bodies, lines } = setup([done({ prs: [pr(9, "WT-12"), pr(10, null)] })]);
     await runner.checkPublishes();
@@ -370,10 +379,28 @@ describe("publishCwdFromCheckout", () => {
       await mkdir(primary);
       await writeFile(join(worktree, ".git"), `gitdir: ${join(primary, ".git", "worktrees", "x")}\n`);
       const lines: string[] = [];
-      expect(publishCwdFromCheckout(worktree, (line) => lines.push(line))).toBeUndefined();
+      expect(publishCwdFromCheckout(worktree, "WT", (line) => lines.push(line))).toBeUndefined();
       expect(lines).toEqual([`publish: the runner runs from the worktree ${worktree}: it publishes no release. Only the primary runner publishes.`]);
-      expect(publishCwdFromCheckout(primary, (line) => lines.push(line))).toBe(primary);
+      expect(publishCwdFromCheckout(primary, "WT", (line) => lines.push(line))).toBe(primary);
       expect(lines).toHaveLength(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  // ADR 0033: only the runner of WT publishes, so a runner of another team logs no publish line.
+  it("gives no checkout and logs nothing for a runner of a team other than WT, in a worktree and in a primary checkout", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "publish-"));
+    try {
+      const worktree = join(dir, "wt");
+      const primary = join(dir, "primary");
+      await mkdir(worktree);
+      await mkdir(primary);
+      await writeFile(join(worktree, ".git"), `gitdir: ${join(primary, ".git", "worktrees", "x")}\n`);
+      const lines: string[] = [];
+      expect(publishCwdFromCheckout(worktree, "NS", (line) => lines.push(line))).toBeUndefined();
+      expect(publishCwdFromCheckout(primary, "NS", (line) => lines.push(line))).toBeUndefined();
+      expect(lines).toEqual([]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
