@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { executeNote, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH } from "../src/ops-tools.ts";
 import { actionSteps, commandText, createOps, type Exec, FETCH_STEP, FF_MERGE_STEP, MERGE_STEP, MERGE_TIMEOUT_MS, PUSH_STEP, PUSH_TIMEOUT_MS, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
 import { message, release } from "./fakes.ts";
-import { callTool, type ExecState, isRead, opsSetup } from "./ops-fakes.ts";
+import { callTool, type ExecState, fakeExec, isRead, opsSetup } from "./ops-fakes.ts";
 
 // A pull and a release on main with commits that origin/main does not have (ADR 0035): the merge of origin/main into
 // these commits, then the push of main. Each row of the contract, for pull and for release.
@@ -200,6 +200,27 @@ for (const action of ACTIONS) {
       expect(tools.finished()!.summary).toContain("Nothing was reset, stashed or forced.");
     });
 
+    it("refuses a checkout with a merge in progress, and runs nothing", async () => {
+      const { call, exec, fake } = await setup(action, { ahead: 1, behind: 2, mergeInProgress: true });
+      const name = action === "pull" ? "The pull" : "The release";
+      expect(await call(OP_EXECUTE)).toMatchObject({ error: true, text: `${name} does not run. The checkout has a merge in progress. Nothing ran.` });
+      expect(actions(exec)).toEqual([FETCH]);
+      expect(fake.runs.addMessage).not.toHaveBeenCalled();
+      expect((await call(OP_CHECK)).json.pullBlockers).toEqual(["The checkout has a merge in progress."]);
+    });
+
+    it("a merge that fails with MERGE_HEAD from before the merge step: aborts nothing, so the merge of the person stays", async () => {
+      const concluded = { [MERGE_STEP]: { exitCode: 128, output: "fatal: You have not concluded your merge (MERGE_HEAD exists).\n" } };
+      const exec = fakeExec({ ahead: 1, behind: 2, mergeInProgress: true, fail: concluded });
+      const ops = createOps({ exec: exec.exec, cwd: "/repo", env: {} });
+      const res = await ops.execute(action, null, 1);
+      expect(res).toMatchObject({ exitCode: 128, failedStep: MERGE_STEP, headMoved: false });
+      expect(res.aborted).toBeUndefined();
+      expect(res.conflicts).toBeUndefined();
+      expect(exec.lines()).not.toContain(ABORT);
+      expect(exec.state.mergeInProgress).toBe(true);
+    });
+
     for (const [why, failed] of [
       ["is rejected", { exitCode: 1, output: " ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs\n" }],
       ["times out", { exitCode: 124, output: `${PUSH_STEP} timed out after 120 s\n` }],
@@ -307,7 +328,7 @@ describe("a pull with local commits in a git repo", () => {
     const local = await commit(checkout, "c.txt", "local\n");
     await ops.fetch();
     const facts = await ops.checkout();
-    expect(facts).toEqual({ branch: "main", changedFiles: [], ahead: 1, behind: 1 });
+    expect(facts).toEqual({ branch: "main", changedFiles: [], ahead: 1, behind: 1, mergeInProgress: false });
     const res = await ops.execute("pull", null, facts.ahead);
     expect(res).toMatchObject({ exitCode: 0, failedStep: null, headMoved: true, changedFiles: ["b.txt"], localCommits: 1 });
     const head = git(checkout, "rev-parse", "HEAD");
@@ -333,5 +354,25 @@ describe("a pull with local commits in a git repo", () => {
     expect(execFileSync("cat", [join(checkout, "a.txt")], { encoding: "utf8" })).toBe("ours\n");
     expect(() => git(checkout, "rev-parse", "-q", "--verify", "MERGE_HEAD")).toThrow();
     expect(git(origin, "rev-parse", "main")).toBe(originMain);
+  });
+
+  it("refuses the merge of a person in progress with a clean status, and does not abort it", async () => {
+    const { git, commit, checkout, other, origin } = await gitOrigin();
+    await commit(other, "a.txt", "theirs\n");
+    git(other, "push", "-q", "origin", "main");
+    await commit(checkout, "a.txt", "ours\n");
+    git(checkout, "fetch", "-q", "origin", "main");
+    // The person resolves the conflict with the local side: the index is at HEAD, so git status is clean.
+    expect(() => git(checkout, "merge", "--no-edit", "origin/main")).toThrow();
+    git(checkout, "checkout", "--ours", "a.txt");
+    git(checkout, "add", "a.txt");
+    expect(git(checkout, "status", "--porcelain", "--untracked-files=no")).toBe("");
+    const mergeHead = git(checkout, "rev-parse", "-q", "--verify", "MERGE_HEAD");
+    const exec = vi.fn<Exec>(spawnExec);
+    const ops = createOps({ exec, cwd: checkout, env: process.env });
+    const { call } = await opsSetup("pull", {}, { ops });
+    expect(await call(OP_EXECUTE)).toMatchObject({ error: true, text: "The pull does not run. The checkout has a merge in progress. Nothing ran." });
+    expect(exec.mock.calls.map(([file, args]) => [file, ...args].join(" "))).not.toContain(ABORT);
+    expect(git(checkout, "rev-parse", "-q", "--verify", "MERGE_HEAD")).toBe(mergeHead);
   });
 });

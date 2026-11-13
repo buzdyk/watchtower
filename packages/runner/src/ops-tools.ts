@@ -149,12 +149,13 @@ export function createOpsTools({
     return [...readable, ...others.map(rawRunning)];
   };
 
-  // Why the pull must not run: another branch, or changed tracked files. Commits that origin/main does not have are
-  // no blocker: the pull merges origin/main into them and pushes main (ADR 0035).
+  // Why the pull must not run: another branch, changed tracked files, or a merge in progress. Commits that
+  // origin/main does not have are no blocker: the pull merges origin/main into them and pushes main (ADR 0035).
   const pulls = action === "pull" || action === "release";
   const pullBlockers = (c: CheckoutFacts): string[] => [
     ...(c.branch !== "main" ? [`The checkout is on ${c.branch}, not on main.`] : []),
     ...(c.changedFiles.length ? [`The checkout has changes to tracked files: ${c.changedFiles.join(", ")}.`] : []),
+    ...(c.mergeInProgress ? ["The checkout has a merge in progress."] : []),
   ];
 
   // True when the user answered GO_ON to a question of this run.

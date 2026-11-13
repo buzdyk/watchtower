@@ -83,7 +83,7 @@ describe("op_check", () => {
       action: "up",
       command: "make up",
       runningRuns: [{ id: "dev1", kind: "implementation", issue: "WT-7", watchId: "w1" }],
-      checkout: { branch: "main", changedFiles: [], ahead: 0, behind: 3 },
+      checkout: { branch: "main", changedFiles: [], ahead: 0, behind: 3, mergeInProgress: false },
       services: HEALTHY,
       runnerPid: null,
     });
@@ -495,7 +495,7 @@ describe("the fetch of a pull", () => {
       "git cannot fetch origin main: fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com.",
       "The checkout is on feature, not on main.",
     ]);
-    expect(json.checkout).toEqual({ branch: "feature", changedFiles: [], ahead: 0, behind: 2 });
+    expect(json.checkout).toEqual({ branch: "feature", changedFiles: [], ahead: 0, behind: 2, mergeInProgress: false });
     expect(json.services).toEqual(HEALTHY);
   });
 

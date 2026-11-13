@@ -97,7 +97,9 @@ export const STEP_TIMEOUTS: Readonly<Record<string, number>> = {
 // The env of the push: git asks for no user name or password. The push uses the git credentials of the checkout.
 const PUSH_ENV = { GIT_TERMINAL_PROMPT: "0" };
 
-export type CheckoutFacts = { branch: string; changedFiles: string[]; ahead: number; behind: number };
+// mergeInProgress: MERGE_HEAD exists, for example the merge of a person that is not committed yet. A merge with its
+// conflicts resolved has no changed tracked files in git status, so changedFiles does not show it.
+export type CheckoutFacts = { branch: string; changedFiles: string[]; ahead: number; behind: number; mergeInProgress: boolean };
 
 export type ExecuteResult = {
   exitCode: number;
@@ -117,10 +119,11 @@ export type ExecuteResult = {
   // merge origin/main into them and push main (ADR 0035).
   localCommits?: number;
   // pull and release: the files with a conflict of a merge that stopped with a merge in progress (MERGE_HEAD), as git
-  // gave them before git merge --abort. None when no merge was in progress after the merge.
+  // gave them before git merge --abort. None when no merge was in progress after the merge, or when MERGE_HEAD existed
+  // before the merge step or git cannot read it then: the supervisor aborts only the merge of the run.
   conflicts?: string[];
-  // pull and release: true when git merge --abort of a merge in progress exited 0, false when it failed. None when no
-  // merge was in progress after the merge.
+  // pull and release: true when git merge --abort of a merge in progress exited 0, false when it failed. None when the
+  // supervisor ran no git merge --abort, as for conflicts.
   aborted?: boolean;
   // release: the previous SHA, the SHA of the newest done release. Null for the first release.
   prevSha?: string | null;
@@ -177,7 +180,16 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     const branch = await git("rev-parse", "--abbrev-ref", "HEAD");
     const changedFiles = lines(await gitOutput(["status", "--porcelain", "--untracked-files=no"], true)).map((l) => l.slice(3));
     const [ahead = 0, behind = 0] = (await git("rev-list", "--left-right", "--count", "HEAD...origin/main")).split(/\s+/).map(Number);
-    return { branch, changedFiles, ahead, behind };
+    return { branch, changedFiles, ahead, behind, mergeInProgress: await mergeHead() };
+  }
+
+  // True when MERGE_HEAD exists. git rev-parse -q --verify exits 1 when it does not exist. Throws on each other exit
+  // code: then git cannot read the checkout.
+  async function mergeHead(): Promise<boolean> {
+    const { exitCode, output } = await run("git", "rev-parse", "-q", "--verify", "MERGE_HEAD");
+    if (exitCode === 0) return true;
+    if (exitCode === 1) return false;
+    throw new Error(`git rev-parse -q --verify MERGE_HEAD exited with ${exitCode}: ${tail(output.trim(), 500) || "no output"}`);
   }
 
   // The project name of .env wins over the shell, as in the Makefile.
@@ -228,17 +240,21 @@ export function createOps({ exec, cwd, env = process.env }: { exec: Exec; cwd: s
     let headUnknown = false;
     let followUp: OpsFollowUp | null = null;
     let stopped: Pick<ExecuteResult, "conflicts" | "aborted"> = {};
+    // True when MERGE_HEAD did not exist before the merge step. Only then is a merge in progress after a failed merge
+    // the merge of this run, which the supervisor aborts. A merge of a person stays.
+    let mergeOfRun = false;
     const steps = async (list: readonly Step[]): Promise<ExecResult & { step: string | null }> => {
       for (const [file, ...args] of list) {
         const step = [file, ...args].join(" ");
         const env = step === PUSH_STEP ? { ...options.env, ...PUSH_ENV } : options.env;
+        if (pulls && step === MERGE_STEP) mergeOfRun = await mergeHead().then((exists) => !exists, () => false);
         const result = await exec(file, args, { ...options, env, timeout: STEP_TIMEOUTS[step] });
         output += `$ ${step}\n${result.output}`;
         if (pulls && (step === FF_MERGE_STEP || step === MERGE_STEP)) {
           merged = result.exitCode === 0;
           // A merge of origin/main into local commits that fails or times out can leave a merge in progress. The
           // supervisor aborts it: HEAD and the work tree go back to where they were (ADR 0035).
-          if (step === MERGE_STEP && !merged) stopped = await abortMerge();
+          if (step === MERGE_STEP && !merged && mergeOfRun) stopped = await abortMerge();
           // An error of git does not hide the exit code of the merge, and does not stop the steps: it goes in the
           // output. Then the facts of the pull are not known (ADR 0017).
           after = await git("rev-parse", "HEAD").catch((err: Error) => {
