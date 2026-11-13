@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type BundleFile, createBundleWriter, createClient } from "@watchtower/contract";
+import { ApiRequestError, ApiTimeoutError, type BundleFile, type Client, createBundleWriter, createClient } from "@watchtower/contract";
 import { exportVersion, fetchBundle, SKILLS_MANIFEST, skillsReport, writeSkills } from "../src/bundle-export.ts";
 import { readSeedFile, readSeedFiles, readSeedSource, SEED_FILE, seedBundle } from "../src/bundle-seed.ts";
 import { setup, TOKEN } from "./helpers.ts";
@@ -125,11 +125,106 @@ describe("make skills", () => {
     expect(existsSync(join(dir, SKILLS_MANIFEST))).toBe(false);
   });
 
+  it("replaces a file of the last version with a directory of the new version, and the reverse", () => {
+    const dir = repo();
+    const file = (path: string, content = `${path}\n`): BundleFile => ({ path, content, executable: false });
+    writeSkills(dir, version([file("docs/agents/a"), file("docs/agents/b/c"), file("docs/agents/b/d/e")]));
+    const v2 = version([file("docs/agents/a/x"), file("docs/agents/b")], 2);
+    const result = writeSkills(dir, v2);
+    expect(readFileSync(join(dir, "docs/agents/a/x"), "utf8")).toBe("docs/agents/a/x\n");
+    expect(readFileSync(join(dir, "docs/agents/b"), "utf8")).toBe("docs/agents/b\n");
+    expect(result.removed.sort()).toEqual(["docs/agents/a", "docs/agents/b/c", "docs/agents/b/d/e"]);
+    expect(readdirSync(join(dir, "docs/agents"), { recursive: true }).sort()).toEqual(["a", "a/x", "b"]);
+    // And back: a third run does not fail the same way.
+    writeSkills(dir, version([file("docs/agents/a"), file("docs/agents/b/c")], 3));
+    expect(readdirSync(join(dir, "docs/agents"), { recursive: true }).sort()).toEqual(["a", "b", "b/c"]);
+    expect(status(dir)).toBe("");
+  });
+
+  it("fails with the path and changes no file when a file path is a directory or a parent is a file that are not of the last version", () => {
+    const dir = repo();
+    writeSkills(dir, version(v1Files));
+    const manifest = readFileSync(join(dir, SKILLS_MANIFEST), "utf8");
+    // A directory of the person at a file path of the version.
+    mkdirSync(join(dir, "docs/agents/new.md"));
+    writeFileSync(join(dir, "docs/agents/new.md/mine"), "mine\n");
+    const v2 = version([...v1Files.slice(1), { path: "docs/agents/new.md", content: "new\n", executable: false }], 2);
+    expect(() => writeSkills(dir, v2)).toThrow("docs/agents/new.md is a directory, and version 2 has a file there: remove it, then run make skills again");
+    // A file of the person at a parent of a file path of the version.
+    rmSync(join(dir, "docs/agents/new.md"), { recursive: true });
+    writeFileSync(join(dir, "docs/skills/new"), "mine\n");
+    const v3 = version([...v1Files.slice(1), { path: "docs/skills/new/SKILL.md", content: "new\n", executable: false }], 3);
+    expect(() => writeSkills(dir, v3)).toThrow("docs/skills/new is not a directory, and version 3 has docs/skills/new/SKILL.md in it: remove it, then run make skills again");
+    // No removal, no write, no temp file.
+    expect(readFileSync(join(dir, "docs/agents/prose.md"), "utf8")).toBe("Prose\n");
+    expect(readFileSync(join(dir, "docs/skills/new"), "utf8")).toBe("mine\n");
+    expect(readFileSync(join(dir, SKILLS_MANIFEST), "utf8")).toBe(manifest);
+    expect(readdirSync(dir, { recursive: true }).filter((p) => String(p).endsWith(".tmp-skills"))).toEqual([]);
+  });
+
+  it("removes the temp file when the rename fails", () => {
+    const dir = repo();
+    // A directory with a file in it at the path of the manifest: the rename of the manifest fails.
+    mkdirSync(join(dir, SKILLS_MANIFEST, "x"), { recursive: true });
+    expect(() => writeSkills(dir, version(v1Files))).toThrow();
+    expect(existsSync(join(dir, `${SKILLS_MANIFEST}.tmp-skills`))).toBe(false);
+    expect(status(dir)).toBe("");
+  });
+
+  it("writes the manifest through a temp file, and warns when the manifest is not JSON", () => {
+    const dir = repo();
+    writeSkills(dir, version(v1Files));
+    writeFileSync(join(dir, SKILLS_MANIFEST), '{"files": ["docs/agents/pro');
+    const v2 = version(v1Files.slice(1), 2);
+    const result = writeSkills(dir, v2);
+    expect(skillsReport(v2, result).at(-1)).toMatch(
+      /^skills: warning, \.bundles\/skills\.json is not JSON \(.+\): the files of the last make skills that the version does not have stay$/,
+    );
+    expect(result.removed).toEqual([]);
+    expect(JSON.parse(readFileSync(join(dir, SKILLS_MANIFEST), "utf8")).files).toEqual(v1Files.slice(1, -1).map((f) => f.path));
+    expect(existsSync(join(dir, `${SKILLS_MANIFEST}.tmp-skills`))).toBe(false);
+    // With no manifest, no warning.
+    rmSync(join(dir, SKILLS_MANIFEST));
+    expect(writeSkills(dir, v2).warnings ?? []).toEqual([]);
+  });
+
+  it("replaces a link at a file path, and does not write through it", () => {
+    const dir = repo();
+    const outside = join(mkdtempSync(join(tmpdir(), "bundle-export-outside-")), "outside.md");
+    dirs.push(join(outside, ".."));
+    writeFileSync(outside, "outside\n");
+    mkdirSync(join(dir, "docs/agents"), { recursive: true });
+    symlinkSync(outside, join(dir, "docs/agents/prose.md"));
+    writeSkills(dir, version(v1Files));
+    expect(readFileSync(outside, "utf8")).toBe("outside\n");
+    expect(lstatSync(join(dir, "docs/agents/prose.md")).isSymbolicLink()).toBe(false);
+    expect(readFileSync(join(dir, "docs/agents/prose.md"), "utf8")).toBe("Prose\n");
+  });
+
+  it("does not remove a path of the last make skills that git tracks now", () => {
+    const dir = repo();
+    writeSkills(dir, version(v1Files));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+    git("add", "-f", "docs/agents/prose.md");
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "track prose.md");
+    const result = writeSkills(dir, version(v1Files.slice(1), 2));
+    expect(result.removed).toEqual([]);
+    expect(readFileSync(join(dir, "docs/agents/prose.md"), "utf8")).toBe("Prose\n");
+  });
+
   it("fails with the reason when the team has no bundle, or the api does not answer", async () => {
     const { client } = await setup();
     await expect(fetchBundle(client, "http://watchtower.test")).rejects.toThrow("team WT has no bundle, or its bundle has no version: make up seeds it");
     const down = createClient({ baseUrl: "http://127.0.0.1:1", fetch: () => Promise.reject(new TypeError("fetch failed")) });
     await expect(fetchBundle(down, "http://127.0.0.1:1")).rejects.toThrow("the api at http://127.0.0.1:1 did not answer: fetch failed. Start the stack with make up");
+  });
+
+  it("names the status of an api error, and the time of a timeout", async () => {
+    const failing = (err: Error) => ({ teams: { bundle: () => Promise.reject(err) } }) as unknown as Pick<Client, "teams">;
+    await expect(fetchBundle(failing(new ApiRequestError(500, { error: "boom" })), "http://api.test")).rejects.toThrow(
+      "GET /teams/WT/bundle of the api at http://api.test gave 500: boom",
+    );
+    await expect(fetchBundle(failing(new ApiTimeoutError(30_000)), "http://api.test")).rejects.toThrow("the api at http://api.test did not answer in 30 s");
   });
 });
 

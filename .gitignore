@@ -23,6 +23,8 @@
 /scripts/open-threads
 /.claude/skills/
 /.bundles/
+# The temp files of make skills, next to each written file. A stopped run can leave one.
+*.tmp-skills
 
 # Proof files from /proof-pr. They go to Linear, never into git.
 .walkthrough/

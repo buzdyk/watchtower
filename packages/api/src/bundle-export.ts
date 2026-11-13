@@ -26,6 +26,8 @@ export type SkillsResult = {
   removed: string[];
   // The written paths that git does not ignore: git status shows them.
   notIgnored: string[];
+  // The problems that do not stop make skills, for example a manifest that is not JSON.
+  warnings: string[];
 };
 
 const git = (root: string, args: string[], input?: string) =>
@@ -52,13 +54,40 @@ export function exportVersion(version: BundleVersion, file: string): void {
   renameSync(tmp, file);
 }
 
-const readManifest = (root: string): Manifest => {
+// The manifest of the last make skills, and a warning when the file is there but is not a manifest: then the files of
+// the last make skills that the new version does not have stay.
+const readManifest = (root: string): { manifest: Manifest; warning?: string } => {
+  let text: string;
   try {
-    const json = JSON.parse(readFileSync(join(root, SKILLS_MANIFEST), "utf8")) as Partial<Manifest>;
-    const strings = (v: unknown) => (Array.isArray(v) ? v.filter((p): p is string => typeof p === "string") : []);
-    return { files: strings(json.files), links: strings(json.links) };
+    text = readFileSync(join(root, SKILLS_MANIFEST), "utf8");
   } catch {
-    return { files: [], links: [] };
+    return { manifest: { files: [], links: [] } };
+  }
+  try {
+    const json = JSON.parse(text) as Partial<Manifest>;
+    const strings = (v: unknown) => (Array.isArray(v) ? v.filter((p): p is string => typeof p === "string") : []);
+    return { manifest: { files: strings(json.files), links: strings(json.links) } };
+  } catch (err) {
+    return {
+      manifest: { files: [], links: [] },
+      warning: `${SKILLS_MANIFEST} is not JSON (${(err as Error).message}): the files of the last make skills that the version does not have stay`,
+    };
+  }
+};
+
+// Writes the content to the path through a temp file, so that a stop leaves the old file. The rename replaces a link
+// at the path, and does not write through it. A failed write or rename removes the temp file.
+const writeThroughTmp = (full: string, content: string, fileMode: number) => {
+  const tmp = `${full}.tmp-skills`;
+  try {
+    // A temp file of a stopped run, or a link at the temp path, goes first: writeFileSync writes through a link.
+    rmSync(tmp, { force: true });
+    writeFileSync(tmp, content);
+    chmodSync(tmp, fileMode);
+    renameSync(tmp, full);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
   }
 };
 
@@ -83,9 +112,17 @@ const removeEmptyDirs = (root: string, path: string) => {
 const skillNames = (paths: string[]) =>
   paths.filter((p) => p.startsWith(SKILLS_DIR) && p.slice(SKILLS_DIR.length).split("/").length === 2 && p.endsWith("/SKILL.md")).map((p) => p.split("/")[2]!);
 
+// True when each entry under the directory, at any depth, is a directory or one of the paths. rel is from the root.
+const holdsOnly = (root: string, rel: string, paths: Set<string>): boolean =>
+  readdirSync(join(root, rel), { withFileTypes: true }).every((entry) => {
+    const path = `${rel}/${entry.name}`;
+    return entry.isDirectory() ? holdsOnly(root, path, paths) : paths.has(path);
+  });
+
 // Writes each file of the version at its path in the checkout at root, with mode 0755 when it is executable, and
 // links .claude/skills/<name> to ../../docs/skills/<name> for each skill. It does not write a path that git tracks.
 // It removes each file and link of the last make skills that the version does not have, and touches no other file.
+// The removal is before the writes, so that a file of the last version can become a directory, and the reverse.
 export function writeSkills(root: string, version: BundleVersion): SkillsResult {
   const tracked = new Set(git(root, ["ls-files", "-z"]).split("\0").filter(Boolean));
   const skipped: string[] = [];
@@ -93,22 +130,45 @@ export function writeSkills(root: string, version: BundleVersion): SkillsResult 
   const links = skillNames(files.map((f) => f.path))
     .map((name) => `${LINKS_DIR}${name}`)
     .filter((link) => !(tracked.has(link) && skipped.push(link)));
-  const old = readManifest(root);
-  // Checked before each write, so that the error leaves the checkout as it is.
+  const { manifest: old, warning } = readManifest(root);
+  const keep = new Set([...files.map((f) => f.path), ...links]);
+  const drop = new Set([...old.files, ...old.links].filter((path) => !keep.has(path) && !tracked.has(path)));
+
+  // Checked before each removal and each write, so that the error leaves the checkout as it is.
   for (const link of links) {
     const stat = lstat(join(root, link));
     if (stat && !stat.isSymbolicLink()) throw new Error(`${link} is not a link: remove it, then run make skills again`);
+  }
+  for (const path of keep) {
+    // A directory at the path goes only when the removal empties it.
+    if (lstat(join(root, path))?.isDirectory() && !holdsOnly(root, path, drop)) {
+      throw new Error(`${path} is a directory, and version ${version.number} has a file there: remove it, then run make skills again`);
+    }
+    // A parent that is not a directory, for example a file or a link, goes only when the removal removes it.
+    for (let dir = dirname(path); dir !== "." && dir !== ""; dir = dirname(dir)) {
+      const stat = lstat(join(root, dir));
+      if (stat && !stat.isDirectory() && !drop.has(dir)) {
+        throw new Error(`${dir} is not a directory, and version ${version.number} has ${path} in it: remove it, then run make skills again`);
+      }
+    }
+  }
+
+  const removed: string[] = [];
+  for (const path of drop) {
+    const stat = lstat(join(root, path));
+    if (stat && (stat.isFile() || stat.isSymbolicLink())) {
+      rmSync(join(root, path));
+      removed.push(path);
+    }
+    removeEmptyDirs(root, path);
   }
 
   for (const file of files) {
     const full = join(root, file.path);
     mkdirSync(dirname(full), { recursive: true });
-    // A link at the path is replaced, not written through.
-    if (lstat(full)?.isSymbolicLink()) rmSync(full);
-    const tmp = `${full}.tmp-skills`;
-    writeFileSync(tmp, file.content);
-    chmodSync(tmp, file.executable ? 0o755 : 0o644);
-    renameSync(tmp, full);
+    // A directory that the checks allow holds only empty directories after the removal.
+    if (lstat(full)?.isDirectory()) rmSync(full, { recursive: true });
+    writeThroughTmp(full, file.content, file.executable ? 0o755 : 0o644);
   }
   for (const link of links) {
     const full = join(root, link);
@@ -118,21 +178,9 @@ export function writeSkills(root: string, version: BundleVersion): SkillsResult 
     symlinkSync(target, full);
   }
 
-  const removed: string[] = [];
-  const keep = new Set([...files.map((f) => f.path), ...links]);
-  for (const path of [...old.files, ...old.links]) {
-    if (keep.has(path) || tracked.has(path)) continue;
-    const stat = lstat(join(root, path));
-    if (stat && (stat.isFile() || stat.isSymbolicLink())) {
-      rmSync(join(root, path));
-      removed.push(path);
-    }
-    removeEmptyDirs(root, path);
-  }
-
   const manifest: Manifest = { files: files.map((f) => f.path), links };
   mkdirSync(dirname(join(root, SKILLS_MANIFEST)), { recursive: true });
-  writeFileSync(join(root, SKILLS_MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
+  writeThroughTmp(join(root, SKILLS_MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`, 0o644);
 
   // git check-ignore exits 1 when it ignores none of the paths.
   const written = [...files.map((f) => f.path), ...links];
@@ -141,7 +189,7 @@ export function writeSkills(root: string, version: BundleVersion): SkillsResult 
     ignored = new Set(git(root, ["check-ignore", "--no-index", "-z", "--stdin"], written.join("\0")).split("\0"));
   } catch {}
   const notIgnored = written.filter((p) => !ignored.has(p));
-  return { files: manifest.files, links, skipped, removed, notIgnored };
+  return { files: manifest.files, links, skipped, removed, notIgnored, warnings: warning ? [warning] : [] };
 }
 
 // The lines that make skills prints.
@@ -151,6 +199,7 @@ export function skillsReport(version: BundleVersion, result: SkillsResult): stri
     ...result.skipped.map((p) => `skills: skipped ${p}, which git tracks`),
     ...result.removed.map((p) => `skills: removed ${p}, which version ${version.number} does not have`),
     ...result.notIgnored.map((p) => `skills: warning, git does not ignore ${p}`),
+    ...result.warnings.map((w) => `skills: warning, ${w}`),
   ];
 }
 
