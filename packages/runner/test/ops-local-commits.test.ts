@@ -137,7 +137,9 @@ for (const action of ACTIONS) {
       expect(push[2].timeout).toBe(PUSH_TIMEOUT_MS);
       const merge = exec.exec.mock.calls.find(([file, args]) => [file, ...args].join(" ") === MERGE_STEP)!;
       expect(merge[2].timeout).toBe(MERGE_TIMEOUT_MS);
-      expect(merge[2].env).not.toHaveProperty("GIT_TERMINAL_PROMPT");
+      const others = exec.exec.mock.calls.filter(([file, args]) => [file, ...args].join(" ") !== PUSH_STEP);
+      expect(others.map(([file, args]) => [file, ...args].join(" "))).toEqual(expect.arrayContaining([FETCH, MERGE_STEP, "make install"]));
+      for (const [, , options] of others) expect(options.env).not.toHaveProperty("GIT_TERMINAL_PROMPT");
     });
 
     it("a conflict: reads the conflicting files, aborts the merge, pushes nothing, and fails at the merge step", async () => {
