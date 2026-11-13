@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError, ApiTimeoutError, CreateWatch, type InProgressWatch, type StartedWatch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
-import { MAIN_TEAM, pickerTeams, useTeams } from "../runners.tsx";
+import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 
 // The parent holds the prompt, "sending" and the error of the API, so that they can outlive the form.
 type Props = {
@@ -41,6 +41,9 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
   const picker = chat && teams.length > 1;
   // A picked team that left the list (its runner report is gone) goes back to WT.
   const picked = teams.includes(team) ? team : MAIN_TEAM;
+  // After a failed first load of the runners, the form knows only WT, so it has no picker. It tells why.
+  const { live } = useRunners();
+  const noTeams = chat && !live.data && live.error !== undefined;
 
   // Moves focus to the first invalid field, so that a screen reader reads its error.
   useEffect(() => {
@@ -114,6 +117,11 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
               ))}
             </select>
           </div>
+        )}
+        {noTeams && (
+          <p className="card-meta" role="status">
+            Could not load the teams: the chat starts in WT.
+          </p>
         )}
         <button
           type="button"

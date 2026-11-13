@@ -410,6 +410,32 @@ describe("the team of a chat", () => {
     expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Look into the logs", issue: null }, { timeoutMs: 30_000 });
   });
 
+  it("says that the chat starts in WT when the runners do not load", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v = view(fakeClient(twoTeams({ runners: down })), "/watches");
+    await open(user, v);
+    expect(await v.findByText("Could not load the teams: the chat starts in WT.")).toHaveAttribute("role", "status");
+    expect(picker(v)).toBeNull();
+  });
+
+  it("picks WT again when the picked team leaves the list, and sends WT", async ({ signal }) => {
+    const user = setupUser(signal);
+    let list = [runner("NS"), runner("AB"), runner("WT")];
+    const client = fakeClient(twoTeams({ runners: async () => list, createWatch: async () => started }));
+    const v = view(client, "/watches");
+    await open(user, v);
+    await waitFor(() => expect(picker(v)).not.toBeNull());
+    expect(within(picker(v)!).getAllByRole("option")).toHaveLength(3);
+    await user.selectOptions(picker(v)!, "NS");
+    list = [runner("AB"), runner("WT")];
+    await act(async () => changes.ready());
+    await waitFor(() => expect(within(picker(v)!).getAllByRole("option").map((o) => o.textContent)).toEqual(["WT", "AB"]));
+    expect(picker(v)).toHaveValue("WT");
+    await user.type(promptBox(v), "Look into the logs");
+    await user.click(v.getByRole("button", { name: "Start chat" }));
+    expect(client.watches.create).toHaveBeenCalledWith({ prompt: "Look into the logs", issue: null, team: "WT" }, { timeoutMs: 30_000 });
+  });
+
   it("has no picker for a watch with an issue key, and sends no team", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient(twoTeams({ createWatch: async () => ({ watch: watch({ id: "w9", issue: "NS-4" }), run: run({ id: "r9", watchId: "w9", issue: "NS-4" }) }) }));
