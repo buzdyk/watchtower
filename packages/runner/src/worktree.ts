@@ -3,6 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { type MakeTargets, partialError, readMakeTargets, stackMode, TargetRepoError } from "./makefile.ts";
+import { masked, withoutSecrets } from "./run-env.ts";
 
 export type ExecFn = (
   file: string,
@@ -95,14 +96,18 @@ export function createWorktrees({
   exists = existsSync,
   log = console.error,
   targets = () => readMakeTargets(repo),
+  env = process.env,
 }: {
   repo: string;
   base: string;
   exec?: ExecFn;
   exists?: (path: string) => boolean;
   targets?: () => Promise<MakeTargets>;
-  // The runner log. It gets each WARN line of a make worktree that succeeds.
+  // The runner log. It gets each WARN line of a make worktree that succeeds, masked.
   log?: (message: string) => void;
+  // The env of the runner. make worktree gets it without the secrets (docs/target-repo.md). The mask of the output of
+  // make uses the secrets.
+  env?: NodeJS.ProcessEnv;
 }): WorktreePort {
   // scripts/worktree fetches and adds worktrees in one repo, and picks host ports that the other
   // worktrees do not use. Two makes at the same time can collide, so they run in sequence.
@@ -137,21 +142,21 @@ export function createWorktrees({
     let stderr: string;
     try {
       // WORKTREE_SKIP_FETCH comes only from fetched, not from the env of the runner.
-      const { WORKTREE_SKIP_FETCH: _, ...env } = process.env;
+      const { WORKTREE_SKIP_FETCH: _, ...makeEnv } = withoutSecrets(env);
       ({ stdout, stderr } = await exec("make", ["worktree"], {
         cwd: repo,
-        env: { ...env, NAME: name, BRANCH: branch, BASE: from, ...(fetched ? { WORKTREE_SKIP_FETCH: "1" } : {}) },
+        env: { ...makeEnv, NAME: name, BRANCH: branch, BASE: from, ...(fetched ? { WORKTREE_SKIP_FETCH: "1" } : {}) },
       }));
     } catch (err) {
       const stderr = (err as { stderr?: string }).stderr?.trim();
-      throw new Error(`make worktree NAME=${name} failed: ${stderr || String(err)}`);
+      throw new Error(masked(`make worktree NAME=${name} failed: ${stderr || String(err)}`, env));
     }
     // A WARN line, e.g. a branch that has diverged from origin, is not an error: the run starts.
     for (const line of stderr.split("\n")) {
-      if (line.startsWith("WARN:")) log(`make worktree NAME=${name}: ${line.trim()}`);
+      if (line.startsWith("WARN:")) log(masked(`make worktree NAME=${name}: ${line.trim()}`, env));
     }
     const used = reportedPath(stdout) ?? path;
-    if (!exists(used)) throw new Error(`make worktree NAME=${name} did not create ${used}.`);
+    if (!exists(used)) throw new Error(masked(`make worktree NAME=${name} did not create ${used}.`, env));
     return used;
   }
 

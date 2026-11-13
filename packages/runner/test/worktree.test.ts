@@ -74,6 +74,33 @@ describe("ensureWorktree", () => {
     expect(log.mock.calls).toEqual([[`make worktree NAME=wt-12: ${warn}`]]);
   });
 
+  // make worktree needs no token of the runner: the runner fetches first (docs/target-repo.md).
+  it("runs make worktree with no token of the runner, and masks a WARN line and a failure that print a token", async () => {
+    const repo = tempRepo();
+    const tokens = { GH_TOKEN: "gh-secret-1", GITHUB_TOKEN: "ghs-secret-5", LINEAR_TOKEN: "lin-secret-2", WATCHTOWER_TOKEN: "wt-secret-3", JEV_API_TOKEN: "jev-secret-4" };
+    const env = { PATH: "/bin", ...tokens };
+    const printed = Object.values(tokens).join(" ");
+    let fail = false;
+    const make = vi.fn<ExecFn>(async (_file, _args, { env: makeEnv }) => {
+      if (fail) throw Object.assign(new Error("Command failed: make worktree"), { stderr: `scripts/worktree: ${printed}\n` });
+      mkdirSync(join(repo, ".worktrees", makeEnv.NAME!), { recursive: true });
+      return { stdout: "", stderr: `WARN: ${printed}\n` };
+    });
+    const log = vi.fn<(message: string) => void>();
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec: make, log, env });
+    await worktrees.ensureWorktree({ key: "WT-12", branch: "b", fetched: true });
+    const makeEnv = make.mock.calls[0]![2].env;
+    for (const key of Object.keys(tokens)) expect(makeEnv[key], key).toBeUndefined();
+    expect(makeEnv).toMatchObject({ PATH: "/bin", NAME: "wt-12", WORKTREE_SKIP_FETCH: "1" });
+    fail = true;
+    const error = await worktrees.ensureWorktree({ key: "WT-13", branch: "c" }).catch((err: Error) => err.message);
+    expect(log.mock.calls).toHaveLength(1);
+    const text = `${log.mock.calls[0]![0]}\n${error}`;
+    expect(text).toContain("make worktree NAME=wt-12: WARN: [redacted]");
+    expect(text).toContain("make worktree NAME=wt-13 failed: scripts/worktree: [redacted]");
+    for (const value of Object.values(tokens)) expect(text).not.toContain(value);
+  });
+
   it("fails with the bin message when make fails for a worktree that exists", async () => {
     const repo = tempRepo();
     const path = join(repo, ".worktrees", "wt-12");

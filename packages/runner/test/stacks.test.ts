@@ -431,6 +431,27 @@ describe("createStackSweep", () => {
     expect(log.mock.calls.slice(-2)).toEqual([[`stacks: make down in ${dir} (project wt-wt-1): done`], [`stacks: remove ${dir}: done`]]);
   });
 
+  // make down needs no token of the runner (docs/target-repo.md). The .env of a worktree can hold a token of the runner,
+  // and make down can print it.
+  it("runs each command of the sweep with no token of the runner, and masks the tail of a failed make down that prints its env", async () => {
+    const repo = await repoWith(["wt-1"]);
+    const dir = join(repo, ".worktrees", "wt-1");
+    const tokens = { GH_TOKEN: "gh-secret-1", LINEAR_TOKEN: "lin-secret-2", WATCHTOWER_TOKEN: "wt-secret-3", JEV_API_TOKEN: "jev-secret-4" };
+    const printed = Object.entries(tokens).map(([k, v]) => `${k}=${v}`).join("\n");
+    const results: Record<string, ExecResult> = { "make down": { exitCode: 2, output: `${printed}\nmake: *** [down] Error 2\n` } };
+    const { exec, calls } = fakeExec(results, lsOf(repo, ["wt-1"]));
+    const runs = [run({ id: "r1", watchId: "w1", status: "done", worktree: dir })];
+    const { sweep, log } = sweepWith(repo, runs, [watch("w1", DONE)], exec, [repo], { env: tokens });
+    await sweep.sweep();
+    const down = calls.find((c) => c.line === "make down")!;
+    for (const call of calls) for (const key of Object.keys(tokens)) expect(call.env[key], `${call.line} ${key}`).toBeUndefined();
+    expect(down.env.PATH).toBe("/bin");
+    const line = log.mock.calls.map(([m]) => m).find((m) => m.includes("make down in"))!;
+    expect(line).toContain("exited with 2");
+    expect(line).toContain("GH_TOKEN=[redacted]");
+    for (const value of Object.values(tokens)) expect(line).not.toContain(value);
+  });
+
   it("removes each worktree after a make down that exits 0, then runs git worktree prune once", async () => {
     const repo = await repoWith(["wt-1", "wt-2"]);
     const dirs = ["wt-1", "wt-2"].map((n) => join(repo, ".worktrees", n));

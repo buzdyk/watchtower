@@ -66,6 +66,14 @@ export function secretValues(env: NodeJS.ProcessEnv): Record<string, string> {
   return out;
 }
 
+// The env without the secrets of the runner. make worktree and make down of the target repo get it: they need no token
+// (docs/target-repo.md).
+export function withoutSecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out = { ...env };
+  for (const key of SECRETS) delete out[key];
+  return out;
+}
+
 // The agent can read a secret from a file in the repo. The text it writes leaves the runner without the secret values.
 export function masked(text: string, env: NodeJS.ProcessEnv): string {
   let out = text;

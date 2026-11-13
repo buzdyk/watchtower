@@ -6,6 +6,7 @@ import type { Run, Watch } from "@watchtower/contract";
 import { message } from "./errors.ts";
 import { readMakeTargets, stackMode } from "./makefile.ts";
 import { commandEnv, composeJson, type Exec, spawnExec, tail } from "./ops.ts";
+import { masked, withoutSecrets } from "./run-env.ts";
 import { worktreeName, worktreeOf } from "./worktree.ts";
 import { checkWorktree, emptyTrash, type Kept, pruneWorktrees, removalLine, removeWorktree, TRASH } from "./worktree-removal.ts";
 
@@ -141,8 +142,8 @@ export function createStackSweep({
   client,
   serial,
   exec = spawnExec,
-  env = process.env,
-  log = console.error,
+  env: runnerEnv = process.env,
+  log: write = console.error,
 }: {
   // The main checkout of the target repo. The sweep acts only on the stacks of <repo>/.worktrees/.
   repo: string;
@@ -157,6 +158,11 @@ export function createStackSweep({
   log?: (message: string) => void;
 }): StackSweepPort {
   const root = resolve(repo, ".worktrees");
+  // Each command of the sweep gets the env of the runner without its secrets: make down, docker, git and rm need no
+  // token (docs/target-repo.md). A line of the log is masked: make down can print the env, or a token from the .env of
+  // the worktree.
+  const env = withoutSecrets(runnerEnv);
+  const log = (line: string) => write(masked(line, runnerEnv));
   // The env of each down has no compose file and no project of the shell. make down then takes the project of the
   // .env of the worktree, or the name of its directory, not the project of the runner. An orphan down names the
   // project with -p.
