@@ -11,12 +11,12 @@ import { jevFromEnv } from "./jev.ts";
 import { publishCwdFromCheckout } from "./publish-check.ts";
 import { createLinear } from "./linear.ts";
 import { targetRepoLine } from "./makefile.ts";
-import { createOps, spawnExec, SUPERVISOR_RESTART_EXIT } from "./ops.ts";
+import { createOps, spawnExec } from "./ops.ts";
 import { runnerRepos } from "./repos.ts";
 import { createRunner, serveThenExit } from "./runner.ts";
 import { stackReportFromEnv } from "./stack-report.ts";
 import { stackSweepFromEnv } from "./stacks.ts";
-import { createSupervisor, patientClient, stopOnSignals, WAIT_OPS_IDLE_MS, waitOpsIdle } from "./supervisor.ts";
+import { createSupervisor, patientClient, stopOnSignals, superviseThenExit, WAIT_OPS_IDLE_MS, waitOpsIdle } from "./supervisor.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
 const usage = `Usage:
@@ -166,12 +166,7 @@ async function supervise(): Promise<void> {
   });
   stopOnSignals(process, () => void supervisor.stop().then(() => shutdown.abort()));
   console.error(`supervisor: pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
-  await supervisor.serve(shutdown.signal);
-  // The loop of the Makefile starts the supervisor again on this exit code only.
-  if (supervisor.restarting()) {
-    console.error(`supervisor: exits with ${SUPERVISOR_RESTART_EXIT}, to start again on the new code`);
-    process.exit(SUPERVISOR_RESTART_EXIT);
-  }
+  await superviseThenExit(supervisor, shutdown.signal);
 }
 
 function fail(message: string): never {

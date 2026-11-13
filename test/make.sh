@@ -907,6 +907,21 @@ within3 '[ "$(session_count "$failed")" -eq 0 ]'
 check "the loop ends when the supervisor exits with another code, and no supervisor runs" \
   '[ "$(session_count "$failed")" -eq 0 ] && [ "$(sups)" -eq 0 ] && [ "$(starts)" -eq 4 ] && grep -q "^supervisor-loop: ends. The last exit code of the supervisor: 3.$" "$tmp/supervisor.log"'
 rm -f "$tmp/supervisor.pid"
+# The loop with the real form of SUPERVISOR: tsx in the runner package with env -C. tsx gives the exit code of the
+# script to the loop: 75 starts the script again, 0 ends the loop.
+cat > "$tmp/exit-75-once.mjs" <<'EOF2'
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+const dir = process.argv[2];
+appendFileSync(`${dir}/tsx-starts`, `${process.cwd()}\n`);
+if (!existsSync(`${dir}/tsx-restarted`)) {
+  writeFileSync(`${dir}/tsx-restarted`, "");
+  process.exit(75);
+}
+EOF2
+rm -f "$tmp/tsx-starts" "$tmp/tsx-restarted"
+out=$(timeout 60 sh scripts/supervisor-loop env -C "$PWD/packages/runner" node_modules/.bin/tsx "$tmp/exit-75-once.mjs" "$tmp" 2>&1); rc=$?
+check "the loop starts tsx again after its exit with 75, and ends after its exit with 0" \
+  '[ $rc -eq 0 ] && [ "$(wc -l < "$tmp/tsx-starts")" -eq 2 ] && [ "$(sort -u "$tmp/tsx-starts")" = "$PWD/packages/runner" ] && [[ $out == *"supervisor-loop: the supervisor exited with 75. It starts again on the new code."* ]] && [[ $out == *"supervisor-loop: ends. The last exit code of the supervisor: 0."* ]]'
 
 # The handover (handover_supervisor): the supervisor of the release that brings the loop runs outside it. The stub
 # of the old supervisor starts as the Makefile without the loop started it: the pid file has its own pid.

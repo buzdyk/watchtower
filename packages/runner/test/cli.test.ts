@@ -171,6 +171,42 @@ describe("serveThenExit at the stop", () => {
   }, 60_000);
 });
 
+// A process that supervises with superviseThenExit. Its serve resolves at once, as after the end of a run that changed
+// the supervisor, and restarting() is RESTARTING=1. A timer holds the event loop, as a poll call in flight. cli
+// supervise calls superviseThenExit (src/cli.ts), and no test runs a supervisor through a whole ops run.
+const endedServe = `
+import { superviseThenExit } from "./src/supervisor.ts";
+setInterval(() => {}, 1000);
+void superviseThenExit({ serve: async () => {}, restarting: () => process.env.RESTARTING === "1" }, new AbortController().signal);
+`;
+
+describe("superviseThenExit", () => {
+  for (const [restarting, code] of [
+    ["1", 75],
+    ["0", 0],
+  ] as const) {
+    it(`exits with ${code} when restarting() is ${restarting === "1"}, also while a timer holds the event loop`, async () => {
+      const child = spawn(join(dir, "node_modules/.bin/tsx"), ["-e", endedServe], {
+        cwd: dir,
+        stdio: ["ignore", "ignore", "pipe"],
+        env: { ...process.env, RESTARTING: restarting },
+      });
+      let stderr = "";
+      child.stderr.on("data", (chunk) => (stderr += chunk));
+      try {
+        const exited = await Promise.race([
+          new Promise<number | null>((resolve) => child.on("exit", (c) => resolve(c))),
+          new Promise<string>((resolve) => setTimeout(() => resolve("no exit"), childMs)),
+        ]);
+        expect(exited, stderr).toBe(code);
+        if (code === 75) expect(stderr).toContain("supervisor: exits with 75, to start again on the new code");
+      } finally {
+        child.kill("SIGKILL");
+      }
+    }, 60_000);
+  }
+});
+
 // The process groups of the started supervisors. afterEach and the exit of the worker kill each one that
 // is still up. A SIGKILL of the worker can still leave a group.
 const groups = new Set<number>();

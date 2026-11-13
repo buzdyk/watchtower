@@ -16,7 +16,7 @@ import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { sleep } from "./abort.ts";
 import { contractReader } from "./contract-check.ts";
 import { createOpsTools, OP_FINISH, OPS_TOOLS, type OpsToolset } from "./ops-tools.ts";
-import type { OpsPort } from "./ops.ts";
+import { type OpsPort, SUPERVISOR_RESTART_EXIT } from "./ops.ts";
 import { noAnswer, retryPost } from "./post.ts";
 import { answersPrompt, OPS_RESTART_PROMPT, opsPrompt, opsSystemPrompt } from "./prompts.ts";
 import { rawKind } from "./errors.ts";
@@ -595,6 +595,20 @@ export function stopOnSignals(signals: Pick<NodeJS.EventEmitter, "on">, stop: ()
       stop();
     });
   }
+}
+
+// Serves until the signal or a restart, then exits the process: with SUPERVISOR_RESTART_EXIT after a run that changed
+// the supervisor, so that its loop starts it again on the new code, else with 0. A poll call can still be in flight,
+// so the exit does not wait for the event loop.
+export async function superviseThenExit(
+  supervisor: Pick<ReturnType<typeof createSupervisor>, "serve" | "restarting">,
+  signal: AbortSignal,
+  { exit = (code: number) => process.exit(code), log = console.error }: { exit?: (code: number) => void; log?: (line: string) => void } = {},
+): Promise<void> {
+  await supervisor.serve(signal);
+  if (!supervisor.restarting()) return exit(0);
+  log(`supervisor: exits with ${SUPERVISOR_RESTART_EXIT}, to start again on the new code`);
+  exit(SUPERVISOR_RESTART_EXIT);
 }
 
 // The time between two reads of the running runs in waitOpsIdle.
