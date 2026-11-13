@@ -324,6 +324,23 @@ describe("a turn with no bundle", () => {
 });
 
 describe("the end of the turn and the start of the runner", () => {
+  it("writes only the files of docs/skills/, docs/agents/ and scripts/, and logs each other file", async () => {
+    const { fake, client } = fakeClient();
+    const fs = memoryBundleFs();
+    const logs: string[] = [];
+    const parts = ["hooks/hooks.json", ".mcp.json", "agents/a.md", "commands/c.md", "skills/s/SKILL.md", "docs/other.md"];
+    fake.teams.bundle.mockResolvedValueOnce(
+      bundleVersion({ number: 4, files: [...BUNDLE_FILES, ...parts.map((path) => ({ path, content: "{}", executable: false }))] }),
+    );
+    const bundles = createBundles({ client, team: "WT", root: ROOT, fs, log: (line) => logs.push(line) });
+    const turn = await bundles.load("run1");
+    const written = [...fs.files.keys()].map((path) => path.slice(turn.dir.length + 1)).sort();
+    expect(written).toEqual([...BUNDLE_FILES.map((f) => f.path), ".claude-plugin/plugin.json"].sort());
+    expect(logs).toEqual(
+      parts.map((path) => `bundle: version 4 of team WT: skipped ${path}, which is not in docs/skills/, docs/agents/, scripts/`),
+    );
+  });
+
   it("writes the manifest of the runner over a bundle file at .claude-plugin/plugin.json", async () => {
     const { fake, runner, seen, calls } = setup({ queue: [run({ kind: "scoping" })] });
     fake.teams.bundle.mockResolvedValueOnce(

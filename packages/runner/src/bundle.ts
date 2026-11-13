@@ -12,6 +12,10 @@ import { message } from "./errors.ts";
 export const PLUGIN = "wt";
 // The directory of the skills in a bundle, and the manifest of the plugin that the runner writes over each version.
 const SKILLS_DIR = "docs/skills/";
+// The directories of the files of a version that a turn writes. Claude Code loads other paths of a plugin as parts
+// of it, for example hooks/hooks.json (hooks run commands, also in a chat), .mcp.json, agents/ and commands/. The
+// turn skips each other file.
+const LOADED_DIRS = [SKILLS_DIR, "docs/agents/", "scripts/"];
 const MANIFEST = ".claude-plugin/plugin.json";
 const MANIFEST_JSON = `${JSON.stringify({ name: PLUGIN, skills: `./${SKILLS_DIR}` })}\n`;
 
@@ -102,7 +106,11 @@ export function createBundles({
     };
     try {
       for (const file of version.files) {
-        if (file.path === MANIFEST) continue;
+        if (!LOADED_DIRS.some((d) => file.path.startsWith(d))) {
+          // The manifest of the runner goes at its path below.
+          if (file.path !== MANIFEST) log(`bundle: version ${version.number} of team ${team}: skipped ${file.path}, which is not in ${LOADED_DIRS.join(", ")}`);
+          continue;
+        }
         const path = join(dir, file.path);
         // The contract refuses a path with a ".." segment. This is a second check.
         if (relative(dir, path).split(sep)[0] === "..") throw new Error(`the path ${file.path} leaves the plugin directory`);
