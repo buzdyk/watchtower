@@ -151,7 +151,7 @@ describe("bundles page", () => {
     expect(writeBundle).toHaveBeenNthCalledWith(2, "light", { base: null, note: "From wt v2", files: v2.files });
   });
 
-  it("a new bundle with a name that exists shows the 409 on the form, and writes no version", async ({ signal }) => {
+  it("a new bundle with a name that exists shows the 409 on the form with the focus on the name, and writes no version", async ({ signal }) => {
     const user = setupUser(signal);
     const createBundle = vi.fn(async () => {
       throw new ApiRequestError(409, { error: "bundle wt exists" });
@@ -164,6 +164,7 @@ describe("bundles page", () => {
     const name = within(form).getByRole("textbox", { name: "Name" });
     await waitFor(() => expect(name).toHaveAccessibleDescription("A bundle with the name wt exists."));
     expect(name).toHaveAttribute("aria-invalid", "true");
+    await waitFor(() => expect(name).toHaveFocus());
     expect(writeBundle).not.toHaveBeenCalled();
   });
 
@@ -175,6 +176,7 @@ describe("bundles page", () => {
     await user.type(within(form).getByRole("textbox", { name: "Name" }), "Light Bundle");
     await user.click(within(form).getByRole("button", { name: "Create bundle" }));
     expect(within(form).getByRole("textbox", { name: "Name" })).toHaveAccessibleDescription(/lower-case words/);
+    expect(within(form).getByRole("textbox", { name: "Name" })).toHaveFocus();
     expect(createBundle).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,4 @@
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { ApiRequestError, type Bundle, BundleName, Team } from "@watchtower/contract";
 import { versionPath } from "../bundles.ts";
@@ -148,6 +148,11 @@ function NewBundle({ bundles }: { bundles: Bundle[] }) {
   const [nameError, setNameError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  // Moves focus to the name when it has an error, so that a screen reader reads the error.
+  useEffect(() => {
+    if (nameError) nameRef.current?.focus();
+  }, [nameError]);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
@@ -193,6 +198,7 @@ function NewBundle({ bundles }: { bundles: Bundle[] }) {
         <div className="field">
           <label htmlFor={`${id}-name`}>Name</label>
           <input
+            ref={nameRef}
             id={`${id}-name`}
             value={name}
             onChange={(e) => setName(e.target.value)}
