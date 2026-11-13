@@ -1103,8 +1103,8 @@ export const NOT_A_HANDOFF_RUN = "the run is not a handoff run";
 export const HANDOFF_SHAPE_IS_SET = "the run has a handoff shape";
 // The error of a run that the user stopped.
 export const STOPPED_BY_USER = "Stopped by the user.";
-// The error of the active run of a watch whose issue moved to another team (ADR 0033). The run stops as in a stop of
-// the user, and the watch ends.
+// The error of the active run of a watch whose issue left its team (ADR 0033): the issue moved to another team, or
+// Linear deleted it. The run stops as in a stop of the user, and the watch ends.
 export const ISSUE_LEFT_TEAM = "The issue left the team of the watch.";
 
 // --- Issues ----------------------------------------------------------------
@@ -1197,7 +1197,8 @@ export const UpsertIssues = z.array(UpsertIssue);
 // teams, or to the time of the PUT when no team has a first sync.
 export const UpsertIssuesQuery = z.object({ fetchStartedAt: Timestamp.optional() });
 
-// The keys of the issues that Linear deleted or moved out of the teams. The API deletes their rows.
+// The keys of the issues that Linear deleted or moved out of the teams. The API deletes their rows, and the open watch
+// of each key ends (ISSUE_LEFT_TEAM).
 export const RemoveIssues = z.array(IssueKey);
 
 // One "blocks" relation: blocker blocks issue.
