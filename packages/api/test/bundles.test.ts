@@ -587,6 +587,19 @@ describe("bundle:seed", () => {
     expect((await client.teams.bundle("WT")).bundle).toBe("light");
   });
 
+  it("a seed that writes version 1 of a bundle wt with no version keeps a team that has another bundle", async () => {
+    const { client, app } = await setup();
+    const writer = writerOf(app);
+    await writer.create({ name: "light" });
+    await writer.write("light", { base: null, note: "", files });
+    await writer.setTeam("WT", { bundle: "light" });
+    await writer.create({ name: "wt" });
+    const dir = repo();
+    expect(await seedBundle({ client, writer, read: () => readSeedFiles(dir) })).toBe("seeded");
+    expect(await client.bundles.versions("wt")).toHaveLength(1);
+    expect((await client.teams.bundle("WT")).bundle).toBe("light");
+  });
+
   it("sets the team on a seed after a seed that stopped after the write, and keeps a team that has another bundle", async () => {
     const { client, app, call } = await setup();
     const writer = writerOf(app);

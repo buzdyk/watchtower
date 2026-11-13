@@ -52,9 +52,9 @@ export type SeedResult = "seeded" | "exists";
 
 // Writes version 1 of the bundle from the source and sets it as the bundle of the team. It reads the source only
 // for the write. With a version of the bundle in the store, it writes no version. A bundle with no version, for
-// example after a seed that stopped after the create, gets its version 1 and the team. When the bundle has a
-// version and no bundle has the team, for example after a seed that stopped after the write, the team gets the
-// bundle. A team with a bundle keeps it, also when it is another bundle.
+// example after a seed that stopped after the create, gets its version 1. When no bundle has the team, for example
+// after a seed that stopped after the write, the team gets the bundle. A team with a bundle keeps it, also when it
+// is another bundle.
 export async function seedBundle({
   client,
   writer,
@@ -68,9 +68,13 @@ export async function seedBundle({
   bundle?: string;
   team?: Team;
 }): Promise<SeedResult> {
-  const exists = async (): Promise<SeedResult> => {
+  // Sets the bundle of the team only when no bundle has the team.
+  const claimTeam = async () => {
     const teamHasBundle = (await client.bundles.list()).some((b) => b.teams.includes(team));
     if (!teamHasBundle) await writer.setTeam(team, { bundle });
+  };
+  const exists = async (): Promise<SeedResult> => {
+    await claimTeam();
     return "exists";
   };
   let found = (await client.bundles.list()).find((b) => b.name === bundle);
@@ -91,7 +95,7 @@ export async function seedBundle({
     if (err instanceof ApiRequestError && err.status === 409) return exists();
     throw err;
   }
-  await writer.setTeam(team, { bundle });
+  await claimTeam();
   return "seeded";
 }
 
