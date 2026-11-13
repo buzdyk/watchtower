@@ -38,7 +38,7 @@ In a project devcontainer (a team other than `WT`), `runner` installs the runner
 
 `watchtower runner` runs only when `watchtower install` exits 0. `watchtower install` runs at most 10 minutes, as `make install` of a pull. After that time it exits with 124. No input of the agent goes into a step.
 
-- `op_check` reads the running runs of the team, the runner pid, the contract version of the api and the contract version of the supervisor. It reads no git and no compose services.
+- `op_check` reads the running runs of the team, the runner pid, the contract version of the api and the contract version of the supervisor. It reads no git and no compose services. The contract version of the api is null when the api gives none, and the error when the api does not answer.
 - `op_execute` refuses when the api gives no contract version, or a value that is not 64 hex characters (`^[0-9a-f]{64}$`). Then nothing runs. It refuses while runs of the team are running, unless the user answered `go-on`, as in `WT`.
 - `op_health` is healthy when the api answers `GET /health` and a new runner holds the runner lease of the team. It reads no compose services. After `op_execute` it waits up to 1 minute.
 - The summary of the run says that the supervisor starts again on the new package.

@@ -1981,6 +1981,25 @@ describe("the runner action of a project", () => {
     expect(s.exec.lines()).toEqual([]);
   });
 
+  for (const [name, arrange, apiContract] of [
+    ["gives no contract", (s: Awaited<ReturnType<typeof setup>>) => s.fake.health.mockResolvedValue({ ok: true }), null],
+    ["does not answer", (s: Awaited<ReturnType<typeof setup>>) => s.fake.health.mockRejectedValue(new TypeError("fetch failed")), { error: "fetch failed" }],
+  ] as const) {
+    it(`op_check gives apiContract ${JSON.stringify(apiContract)} when the api ${name}`, async () => {
+      let check: any;
+      const s = await project([
+        async function* ({ call }) {
+          check = (await call(OP_CHECK)).json;
+          await call(OP_FINISH, { status: "failed", summary: "Stop." });
+          yield result();
+        },
+      ]);
+      arrange(s);
+      await tickAndWait(s.supervisor);
+      expect(check.apiContract).toEqual(apiContract);
+    });
+  }
+
   for (const [name, health] of [
     ["no contract", { ok: true as const }],
     ["a contract that is not 64 hex characters", { ok: true as const, contract: "C".repeat(64) }],

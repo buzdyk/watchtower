@@ -195,11 +195,12 @@ export function createOpsTools({
   const ranBefore = async () =>
     (await client.watches.messages(r.watchId)).some((m) => m.runId === r.id && m.text === executeNote(action, team));
 
-  // The contract version of the api, as GET /health gives it, or null when the api gives none or does not answer.
+  // The contract version of the api, as GET /health gives it. Null when the api gives none, and the error when the
+  // api does not answer.
   const apiContract = () =>
     probe.health({ timeoutMs: PROBE_TIMEOUT_MS }).then(
       (h) => h.contract ?? null,
-      () => null,
+      (err: Error) => ({ error: err.message }),
     );
 
   const projectCheck = tool(
