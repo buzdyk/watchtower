@@ -607,7 +607,7 @@ describe("releases", () => {
     expect(PutRelease.safeParse({ ...none, prsError: "" }).success).toBe(false);
   });
 
-  it("takes the commits with no PR, oldest first, and no other field in a commit", () => {
+  it("takes the commits with no PR, and no other field in a commit", () => {
     expect(PutRelease.parse({ ...ok, commits: [commit] }).commits).toEqual([commit]);
     expect(PutRelease.safeParse({ ...ok, commits: [{ ...commit, issue: "WT-1" }] }).success).toBe(false);
     expect(PutRelease.safeParse({ ...ok, commits: [{ ...commit, sha: "abc" }] }).success).toBe(false);
