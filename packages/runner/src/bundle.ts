@@ -16,8 +16,9 @@ const MANIFEST = ".claude-plugin/plugin.json";
 const MANIFEST_JSON = `${JSON.stringify({ name: PLUGIN, skills: `./${SKILLS_DIR}` })}\n`;
 
 // The bundle root of the runner of a checkout: a directory under the OS temp directory, outside each checkout and
-// worktree. A runner of another checkout on the host, for example of a worktree, has its own root, so that its start
-// does not remove the directories of the turns of this runner.
+// worktree. A runner of another checkout on the host, for example of a worktree, has its own root, so that its clear
+// does not remove the directories of the turns of this runner. Two runners of one checkout share the root: only the
+// runner that holds the lease clears it (createBundles).
 export function bundleRootFor(checkout: string): string {
   const key = createHash("sha256").update(checkout).digest("hex").slice(0, 12);
   return join(tmpdir(), "watchtower-bundles", key);
@@ -75,9 +76,12 @@ export function createBundles({
   fs?: BundleFs;
   log: (message: string) => void;
 }) {
-  // Removes each directory that is left in the bundle root, for example after a crash of the runner. It starts with
-  // the runner, and each load waits for it.
-  const cleared = clear();
+  // Removes each directory that is left in the bundle root, for example after a crash of the runner. A runner that
+  // waits for the lease shares the root with the runner that holds it, so the clear starts only when this runner
+  // first holds the lease (serve), or at the first load: only a runner that holds the lease starts a turn. It runs
+  // once, and each load waits for it.
+  let clearing: Promise<void> | undefined;
+  const clear = (): Promise<void> => (clearing ??= clearRoot());
 
   // Reads the current version of the bundle of the team and writes it to a new directory for the turn. Throws
   // NoBundleError on a 404, an error or no answer of the api, and on a failed write.
@@ -90,7 +94,7 @@ export function createBundles({
     } catch (err) {
       throw fail(err);
     }
-    await cleared;
+    await clear();
     const dir = join(root, `${runId}-${randomUUID()}`);
     const remove = async () => {
       await fs.remove(dir).catch((err) => log(`bundle: remove ${dir}: ${message(err)}`));
@@ -112,12 +116,15 @@ export function createBundles({
     return { versionId: version.id, dir, skills: skillsOf(version.files), remove };
   }
 
-  async function clear(): Promise<void> {
-    const entries = await fs.list(root);
+  async function clearRoot(): Promise<void> {
+    const entries = await fs.list(root).catch((err) => {
+      log(`bundle: list ${root}: ${message(err)}`);
+      return [];
+    });
     await Promise.all(entries.map((entry) => fs.remove(join(root, entry)).catch((err) => log(`bundle: remove ${entry}: ${message(err)}`))));
   }
 
-  return { load, cleared, team, root };
+  return { load, clear, team, root };
 }
 
 export type Bundles = ReturnType<typeof createBundles>;

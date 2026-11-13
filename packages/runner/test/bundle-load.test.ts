@@ -27,6 +27,7 @@ import {
   run,
   RUNNER_ID,
   type Script,
+  settled,
   TEST_LEASE,
   wakeup,
   watchWithRuns,
@@ -348,13 +349,104 @@ describe("the end of the turn and the start of the runner", () => {
     }
   });
 
-  it("removes each directory that is left in the bundle root when the runner starts, before the first turn writes", async () => {
+});
+
+// Two runners of one checkout share the bundle root. Only the runner that holds the lease clears it.
+describe("the clear of the bundle root", () => {
+  const OTHER = { runner: "5d1f7c7e-8b0e-4f6e-b3a4-2d8f6a9c4b02", pid: 202 };
+  // A runner with the bundle root and the file system of the test, on its own fake API.
+  function runnerWith(fs: ReturnType<typeof memoryBundleFs>, lease: { runner: string; pid: number }, script: Script) {
+    const { fake, client, lease: apiLease } = fakeClient();
+    const q = fakeQuery(script);
+    const runner = createRunner({ bundleFs: fs, bundleRoot: ROOT, lease, client, query: q.query, toolset: q.toolset, linear: fakeLinear(), github: fakeGitHub(), worktrees: fakeWorktrees(), pollMs: 5, log: () => {} });
+    return { fake, runner, apiLease, calls: q.calls };
+  }
+  async function serveUntil(runner: ReturnType<typeof createRunner>, done: () => void) {
+    const stop = new AbortController();
+    const serving = runner.serve(stop.signal);
+    await vi.waitFor(done);
+    stop.abort();
+    await serving;
+    await runner.stop();
+  }
+
+  it("a runner that waits for the lease does not remove the directory of a turn of the holder, and a runner that then holds the lease clears the root before its first load", async () => {
+    const fs = memoryBundleFs();
+    // Runner A holds a turn open.
+    const started = deferred();
+    const release = deferred();
+    const a = runnerWith(fs, TEST_LEASE, async function* () {
+      yield init("sdk-1");
+      started.resolve();
+      await release.promise;
+      yield result();
+    });
+    a.fake.runs.claim.mockResolvedValueOnce(run({ kind: "scoping" }));
+    await a.runner.claim();
+    await started.promise;
+    const dirA = a.calls[0]!.options.plugins![0]!.path.slice(ROOT.length + 1);
+    await fs.write(`${ROOT}/old-run-t1/scripts/x`, "old", 0o755);
+    const filesA = [...fs.files.keys()].filter((path) => path.startsWith(`${ROOT}/${dirA}/`));
+    expect(filesA.length).toBeGreaterThan(0);
+
+    // Runner B waits for the lease that A holds, and ticks.
+    const b = runnerWith(fs, OTHER, async function* () {});
+    b.apiLease.holder = { ...TEST_LEASE, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    await serveUntil(b.runner, () => expect(b.fake.runner.lease.mock.calls.length).toBeGreaterThanOrEqual(2));
+    await settled();
+    expect(fs.dirs(ROOT).sort()).toEqual([dirA, "old-run-t1"].sort());
+    for (const path of filesA) expect(fs.files.has(path)).toBe(true);
+    release.resolve();
+    await a.runner.idle();
+
+    // Runner C holds the lease: the dirs of the earlier runners are gone before its first load.
+    await fs.write(`${ROOT}/${dirA}/docs/x.md`, "left", 0o644);
+    const seen: string[][] = [];
+    const c = runnerWith(fs, OTHER, async function* () {
+      seen.push(fs.dirs(ROOT));
+      yield init("sdk-1");
+      yield result();
+    });
+    c.fake.runs.claim.mockResolvedValueOnce(run({ kind: "scoping" }));
+    await serveUntil(c.runner, () => expect(c.calls).toHaveLength(1));
+    const dirC = c.calls[0]!.options.plugins![0]!.path.slice(ROOT.length + 1);
+    expect(seen).toEqual([[dirC]]);
+    expect(fs.dirs(ROOT)).toEqual([]);
+  });
+
+  it("the first load waits for the clear: a list of the root that ends after the load started does not remove the directory of the turn", async () => {
     const fs = memoryBundleFs();
     await fs.write(`${ROOT}/old-run-t1/docs/skills/adr/SKILL.md`, "old", 0o644);
-    await fs.write(`${ROOT}/old-run-t2/scripts/x`, "old", 0o755);
-    const { client } = fakeClient();
-    createRunner({ bundleFs: fs, bundleRoot: ROOT, lease: TEST_LEASE, client, query: fakeQuery(async function* () {}).query, linear: fakeLinear(), github: fakeGitHub(), worktrees: fakeWorktrees(), log: () => {} });
-    await vi.waitFor(() => expect(fs.dirs(ROOT)).toEqual([]));
+    const listed = deferred();
+    const list = fs.list;
+    // The list reads the root when it ends.
+    fs.list = async (dir) => {
+      await listed.promise;
+      return list(dir);
+    };
+    const seen: string[][] = [];
+    const { fake, runner, calls } = runnerWith(fs, TEST_LEASE, async function* () {
+      seen.push(fs.dirs(ROOT));
+      yield init("sdk-1");
+      yield result();
+    });
+    fake.runs.claim.mockResolvedValueOnce(run({ kind: "scoping" }));
+    const claiming = runner.claim();
+    await vi.waitFor(() => expect(fake.teams.bundle).toHaveBeenCalled());
+    await settled();
+    listed.resolve();
+    await claiming;
+    await runner.idle();
+    const dir = calls[0]!.options.plugins![0]!.path.slice(ROOT.length + 1);
+    expect(seen).toEqual([[dir]]);
+  });
+
+  it("removes nothing when the runner is built", async () => {
+    const fs = memoryBundleFs();
+    await fs.write(`${ROOT}/old-run-t1/docs/skills/adr/SKILL.md`, "old", 0o644);
+    runnerWith(fs, TEST_LEASE, async function* () {});
+    await settled();
+    expect(fs.dirs(ROOT)).toEqual(["old-run-t1"]);
   });
 });
 
@@ -363,7 +455,7 @@ describe("createBundles on disk", () => {
   let root: string;
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  it("writes each file with its mode and the manifest, removes the directory, and clears the root at the start", async () => {
+  it("writes each file with its mode and the manifest, removes the directory, and clears the root before the first load", async () => {
     root = mkdtempSync(join(tmpdir(), "wt-bundle-test-"));
     mkdirSync(join(root, "left-over", "docs"), { recursive: true });
     writeFileSync(join(root, "left-over", "docs", "x.md"), "old");

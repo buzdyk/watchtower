@@ -123,7 +123,8 @@ async function serve(): Promise<void> {
     jev: jevFromEnv(process.env),
     changes: sseChanges(api),
     pollMs: FALLBACK_POLL_MS,
-    // One bundle root for the runner of this checkout, so that the start removes the directories of an earlier runner.
+    // One bundle root for the runners of this checkout, so that a runner that holds the lease removes the directories
+    // of an earlier runner.
     bundleRoot: bundleRootFor(cliCheckout()),
   });
   const shutdown = new AbortController();

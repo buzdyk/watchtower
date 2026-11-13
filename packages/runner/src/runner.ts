@@ -150,7 +150,7 @@ export type RunnerDeps = {
   // The team of the runner: each turn loads the bundle of this team (ADR 0034). Without it, teamFromEnv of env.
   team?: string;
   // The bundle root: the plugin directory of each turn goes in it, and the runner removes each directory that is left in
-  // it at its start. Without it, a new directory under the OS temp directory for this runner.
+  // it when it first holds the lease. Without it, a new directory under the OS temp directory for this runner.
   bundleRoot?: string;
   // The file system of the bundle root. Without it, the node file system.
   bundleFs?: BundleFs;
@@ -302,7 +302,8 @@ export function createRunner({
   const notes = createNotes({ client, log });
   // The worktree of a run.
   const { liveWorktree, ensureWorktree } = createRunWorktree({ client, worktrees, stacks, fetchOrigin, env, log });
-  // The bundle of the team, for each turn (ADR 0034). It removes the directories that an earlier runner left in the root.
+  // The bundle of the team, for each turn (ADR 0034). When this runner first holds the lease, it removes the
+  // directories that an earlier runner left in the root.
   const bundles = createBundles({ client, team, root: bundleRoot, ...(bundleFs && { fs: bundleFs }), log });
   // The agent turn of a run, with the controllers of the turns.
   const agentTurn = createAgentTurn({
@@ -476,6 +477,8 @@ export function createRunner({
     while (!signal.aborted) {
       const held = await leasing.renewLease();
       if (held === "lost") return endLost();
+      // The clear runs once. A runner that waits for the lease does not clear: the turns of the holder use the root.
+      if (held === "held") void bundles.clear();
       if (held === "held" && !signal.aborted && (changed || now() - workedAt >= pollMs)) {
         changed = false;
         void syncIssues();
