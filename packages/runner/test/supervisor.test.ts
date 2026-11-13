@@ -2075,7 +2075,7 @@ describe("the runner action of a project", () => {
       expect(refused!.error).toBe(true);
       expect(refused!.text).toMatch(/Nothing ran\.$/);
       expect(s.exec.lines()).toEqual([]);
-      expect(s.fake.runs.addMessage).not.toHaveBeenCalledWith("ops1", { text: executeNote("runner", "NS") });
+      expect(s.fake.runs.addMessage).not.toHaveBeenCalledWith("ops1", { text: executeNote("runner", 0, "NS") });
     });
   }
 
@@ -2094,7 +2094,7 @@ describe("the runner action of a project", () => {
     expect(refused!.error).toBe(true);
     expect(refused!.text).toBe("watchtower install <contract> && watchtower runner does not run: the supervisor cannot read the contract version of the api: HTTP 500. Nothing ran.");
     expect(s.exec.lines()).toEqual([]);
-    expect(s.fake.runs.addMessage).not.toHaveBeenCalledWith("ops1", { text: executeNote("runner", "NS") });
+    expect(s.fake.runs.addMessage).not.toHaveBeenCalledWith("ops1", { text: executeNote("runner", 0, "NS") });
   });
 
   it("op_execute refuses while runs of the team are running, and runs after the answer go-on, and serve gives restart", async () => {
@@ -2125,7 +2125,7 @@ describe("the runner action of a project", () => {
     // The resumed run ends, and the supervisor stops to start again, as after a claimed run.
     expect(await s.supervisor.serve(new AbortController().signal)).toBe("restart");
     expect(s.exec.lines()).toEqual(steps);
-    expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: executeNote("runner", "NS") });
+    expect(s.fake.runs.addMessage).toHaveBeenCalledWith("ops1", { text: executeNote("runner", 0, "NS") });
     expect(statusUpdates(s).at(-1)).toEqual(["ops1", expect.objectContaining({ status: "done" })]);
     expect(s.log).toHaveBeenCalledWith(SUPERVISOR_RESTARTS);
   });
