@@ -595,7 +595,7 @@ describe("bundle:seed", () => {
     const paths = source.files.map((f) => f.path);
     expect(paths).toEqual(expect.arrayContaining(["docs/skills/handoff-pr/SKILL.md", "docs/agents/runner-tools.md", "scripts/open-threads", "scripts/prose-lint"]));
     for (const prefix of ["docs/skills/", "docs/agents/", "scripts/prose-lint.d/"]) expect(paths.some((p) => p.startsWith(prefix)), prefix).toBe(true);
-    // WT-793 moved it to docs/host-services.md in git.
+    // git has it at docs/host-services.md.
     expect(paths).not.toContain("docs/agents/host-services.md");
   });
 

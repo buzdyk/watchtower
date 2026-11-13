@@ -25,7 +25,7 @@ export const SEED_COMMIT = "90d09f1b0457d238217c08d3438bd2af141fdeb7";
 export const SEED_FILE = ".bundles/wt.json";
 // The skills, the bindings, the scripts that the skills run, and the files that the scripts read.
 export const SEED_PATHS = ["docs/skills", "docs/agents", "scripts/prose-lint", "scripts/prose-lint.d", "scripts/open-threads"];
-// The files under SEED_PATHS at the pinned commit that are not in the bundle: WT-793 moved them to another path in git.
+// The files under SEED_PATHS at the pinned commit that are not instructions: git has them at another path.
 export const SEED_EXCLUDED = ["docs/agents/host-services.md"];
 
 const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, maxBuffer: 64 * 1024 * 1024 });
