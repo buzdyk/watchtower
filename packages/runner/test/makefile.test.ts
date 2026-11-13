@@ -50,6 +50,27 @@ describe("readMakeTargets", () => {
     expect(await readMakeTargets(repoWith(defines))).toEqual({ makefile: true, worktree: false, up: false, down: false, install: false });
   });
 
+  // In a define block, GNU make reads a line that starts with a tab as a line of text, not as define or endef. A space
+  // then a tab is not a tab line.
+  it("ends a define block at an endef with no tab first, and not at a tab line endef", async () => {
+    const tabbed = await readMakeTargets(repoWith("worktree:\ndefine A\n\tdefine B\nx\n\tendef\nup: y\nendef\n"));
+    expect(tabbed.up).toBe(false);
+    const spaced = await readMakeTargets(repoWith("worktree:\n \tdefine A\nup: y\n \tendef\ndown:\n"));
+    expect([spaced.up, spaced.down]).toEqual([false, true]);
+  });
+
+  // make joins a line that ends with a backslash and the next line before it reads them.
+  it("joins a continued line before it reads the rules", async () => {
+    const targets = await readMakeTargets(repoWith("worktree:\ndown: \\\n  FLAGS := -v\nup:\n"));
+    expect(targets.down).toBe(false);
+    expect(targets.up).toBe(true);
+    const comment = await readMakeTargets(repoWith("worktree:\n# a note \\\ndown:\nup:\n"));
+    expect(comment.down).toBe(false);
+    // Two backslashes are a backslash, not a continuation.
+    const escaped = await readMakeTargets(repoWith("worktree:\nX = a\\\\\ndown:\nup:\n"));
+    expect(escaped.down).toBe(true);
+  });
+
   it("reads a rule with prerequisites, an order-only prerequisite or a recipe on its line, and after a recipe line define", async () => {
     const repo = repoWith("worktree: install\n\tdefine X\nup: | dir\ndown: ; @echo FOO=1\ninstall::\n");
     expect(await readMakeTargets(repo)).toEqual({ makefile: true, worktree: true, up: true, down: true, install: true });

@@ -15,23 +15,26 @@ export type StackMode = { mode: "stack" } | { mode: "no-stack" } | { mode: "part
 export const TARGET_REPO_DOC = "docs/target-repo.md";
 
 // The error of a target repo that a run in a worktree cannot use: a partial set of targets, or a Makefile that does not
-// read. The run fails with it before make worktree. A failed fetch of origin is not its cause, so the error does not
-// name the fetch.
+// read. The run fails with it before make worktree.
 export class TargetRepoError extends Error {}
 
-// The start and the end of a define block. A tab line is a line of a recipe, so a define directive starts with no tab.
-const DEFINE = /^ *(?:(?:export|override|private) +)*define\s/;
-const ENDEF = /^\s*endef(?:\s|#|$)/;
+// The start and the end of a define block. A line that starts with a tab is a line of a recipe, so a define or an endef
+// directive starts with no tab. Other spaces and tabs can come before the directive, for example a space then a tab.
+const DEFINE = /^(?!\t)\s*(?:(?:export|override|private)\s+)*define\s/;
+const ENDEF = /^(?!\t)\s*endef(?:\s|#|$)/;
+// A backslash at the end of a line continues the line, as in make. An even count of backslashes is not a continuation.
+const CONTINUATION = /(?<!\\)((?:\\\\)*)\\\r?\n/g;
 // The text after the colon of a target-specific variable, for example down: FLAGS := -v or up: export FOO = 1.
 const TARGET_VARIABLE = /^\s*(?:(?:export|override|private)\s+)*[^\s=:#;|]+\s*(?:=|:=|::=|:::=|\?=|\+=|!=)/;
 
 // True when text has an explicit rule of target: a line that starts with the target and a colon. An assignment
 // (target := value, target ::= value, target :::= value) is not a rule. A double-colon rule (target::) is a rule. A
-// target-specific variable (target: NAME := value) and a line in a define block are not rules.
+// target-specific variable (target: NAME := value) and a line in a define block are not rules. The read joins each
+// continued line first.
 function hasRule(text: string, target: string): boolean {
   const rule = new RegExp(`^${target}\\s*::?(?!:*=)(.*)$`);
   let depth = 0;
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of text.replace(CONTINUATION, "$1 ").split(/\r?\n/)) {
     if (DEFINE.test(line)) depth += 1;
     else if (depth > 0 && ENDEF.test(line)) depth -= 1;
     else if (depth === 0) {
