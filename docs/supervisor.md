@@ -23,14 +23,16 @@ The supervisor reports `PUT /supervisor` with its pid each minute. The web app d
 | `up` | `make up` |
 | `release` | `git fetch origin main && git merge --ff-only origin/main && make install`, then `make up` or `make runner` when the files since the previous release name it as the follow-up |
 
+When `main` has commits that `origin/main` does not have, `pull` and `release` merge `origin/main` into them and push `main`: see [local commits on main](#local-commits-on-main).
+
 The command runs in the checkout of the supervisor. Its env has no `WATCHTOWER_RUN` and none of the pnpm script variables (`npm_*`, `pnpm_*`, `PNPM_*`, `INIT_CWD`) of the `pnpm start` that started the supervisor: with them, the `pnpm start` of `make runner` skips the runner package as a recursion, and no runner starts. In a worktree, the Makefile gives `WORKTREE_RUNNER=1` to the supervisor, and the command keeps it: `make up` there starts a runner again.
 
 ## The ops agent
 
 The supervisor claims the ops runs and their wakeups, one run at a time. For each run it starts an Agent SDK session with only these tools:
 
-- `op_check` reads the running runs, the branch, the changed tracked files, the commits ahead of and behind `origin/main`, the compose services and the runner pid. For a pull and a release, it first runs `git fetch origin main`. A running run that the contract cannot read is in the list with `unreadable: true`. When the fetch fails, the commits ahead count against an old `origin/main`, so they give no blocker.
-- `op_execute` runs the command of the action once in a run. Before it runs, it posts "The supervisor runs `<command>`." in the messages of the watch. A later turn finds that message, so the command does not run again after a restart of the supervisor.
+- `op_check` reads the running runs, the branch, the changed tracked files, the commits ahead of and behind `origin/main`, the compose services and the runner pid. For a pull and a release, it first runs `git fetch origin main`. A running run that the contract cannot read is in the list with `unreadable: true`. `command` is the command that `op_execute` runs for this checkout: with commits ahead, the merge and the push. When the fetch fails, the commits ahead count against an old `origin/main`, so `command` gives both commands.
+- `op_execute` runs the command of the action once in a run. Before it runs, it posts "The supervisor runs `<command>`." in the messages of the watch, with the command for the commits ahead after its fetch. A later turn finds that message, with either command, so the command does not run again after a restart of the supervisor.
 - `op_health` reads the compose services, `GET /health` of the api and the runner lease. After `up` it waits up to 3 minutes for each service to be healthy. After `runner` it waits up to 1 minute for a new runner lease. After `release` it waits up to 3 minutes for each service to be healthy, and after the follow-up `runner` also for a new runner lease.
 - `ask_question` asks the user, as in the other runs.
 - `op_finish` ends the run with a status and a summary.
@@ -40,7 +42,7 @@ The session has no built-in tools and no settings, and a hook denies each other 
 `op_execute` refuses:
 
 - `runner`, `up` and `release` while other runs are running, unless the user answered `go-on` to a question of this run.
-- `pull` and `release` when `git fetch origin main` fails, or when the checkout is on another branch, has changes to tracked files, or has commits that `origin/main` does not have.
+- `pull` and `release` when `git fetch origin main` fails, or when the checkout is on another branch or has changes to tracked files. Commits that `origin/main` does not have are no blocker: see [local commits on main](#local-commits-on-main).
 - `release` when the api has no release of the run, or when the supervisor cannot read it.
 - a second call in a run.
 
@@ -64,13 +66,34 @@ The pull never resets, stashes or forces. When the fast-forward succeeds and `ma
 
 A merge that times out can move HEAD before it stops ([ADR 0017](adrs/0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). Then the failed run also says that the fast-forward happened, and names the follow-up of the files that the fast-forward changed. When git cannot read HEAD or the diff after the merge, the files are not known: the follow-up is `up`, and the summary says to run `make supervisor`. This is also true after a merge that exited 0. Then the git error is in the output, the steps go on, and the exit code stays 0. The merge changes the work tree before it moves HEAD, so a stopped merge can leave changes to tracked files, also when HEAD did not move. The summary then says that the next pull refuses until a person cleans them.
 
+## Local commits on main
+
+`pull` and `release` take their steps from the checkout after `git fetch origin main` ([ADR 0035](adrs/0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md)). `ahead` is the count of the commits of `main` that `origin/main` does not have.
+
+| Checkout | Steps |
+| -- | -- |
+| `ahead` 0 | `git fetch origin main && git merge --ff-only origin/main && make install` |
+| `ahead` more than 0 | `git fetch origin main && git merge --no-edit origin/main && git push origin main && make install` |
+
+A release then runs its follow-up. The merge has a timeout of 60 s, and the push 120 s. The push runs with `GIT_TERMINAL_PROMPT=0` and the git credentials of the checkout.
+
+| The run | Result |
+| -- | -- |
+| `ahead` more than 0, `behind` 0 | The merge is a no-op, so there is no merge commit. The push sends the local commits, then the steps go on. |
+| `ahead` more than 0, `behind` more than 0, no conflict | A merge commit, then the push, then the steps go on. |
+| The merge has a conflict | The supervisor reads the files with a conflict (`git diff --name-only --diff-filter=U`), then runs `git merge --abort`. The run fails at the merge step. `op_execute` gives the files in `conflicts`, and the summary lists them and says that HEAD and the work tree did not move. Nothing is pushed. |
+| The merge fails or times out with a merge in progress (`MERGE_HEAD`) | `git merge --abort`, then the run fails at the merge step with the output. When the abort fails, the summary says that the merge stays in progress, and a person ends it. |
+| The push is rejected or times out | The run fails at the push step with the output. The merge commit stays, and nothing resets it. The summary says that the next pull or release merges and pushes again. A pull names the follow-up of the merged files, as after a failed `make install`. |
+
+The ops agent resolves no conflict. A person merges `origin/main` into `main`, resolves the conflict and pushes `main`. A done run says in its summary how many local commits it pushed. The update of the primary checkout by the runner ([ADR 0013](adrs/0013-merge-runs-and-the-update-of-the-primary-checkout.md)) still skips a base with local commits.
+
 ## A release
 
 A release is a pull, then a follow-up, in one run ([ADR 0023](adrs/0023-a-release-is-a-fourth-ops-action-that-records-the-sha-and-the-prs.md)). The follow-up comes from the files that changed between the previous SHA and HEAD after the pull. The previous SHA is the `prevSha` of the release of the run: the SHA of the newest `done` release.
 
 | Step | Runs when |
 | -- | -- |
-| `git fetch origin main`, `git merge --ff-only origin/main`, `make install` | always |
+| `git fetch origin main`, `git merge --ff-only origin/main`, `make install`, or with local commits `git fetch origin main`, `git merge --no-edit origin/main`, `git push origin main`, `make install` | always |
 | `make up` | the follow-up of the files of `git diff --name-only <prevSha> HEAD` is `up`, or `prevSha` is null (the first release) |
 | `make runner` | the follow-up of these files is `runner` |
 

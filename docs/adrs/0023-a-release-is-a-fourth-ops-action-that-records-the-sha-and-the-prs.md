@@ -6,6 +6,8 @@
 
 [ADR 0033](0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md) gives each team its own supervisor. A release exists only for `WT`: only the supervisor of the watchtower devcontainer runs it, on the `/workspace` of that devcontainer. At most one ops run is active for each team.
 
+[ADR 0035](0035-pull-and-release-merge-origin-main-into-local-commits-and-push-main.md) changes the pull of a release for a checkout with commits that `origin/main` does not have: the release merges `origin/main` into them, pushes `main`, then runs `make install` and the follow-up. `op_execute` does not refuse such a checkout.
+
 Status: accepted
 Date: 2026-11-01
 
