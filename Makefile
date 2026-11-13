@@ -66,7 +66,8 @@ LIST_TIMEOUT ?= 5
 # worktree has its cwd under .worktrees/, so the stop of this checkout leaves it alive.
 # The test points RUNNER_CWD at a temp dir, so that it does not stop the runner of the checkout.
 RUNNER_CWD ?= $(CURDIR)/packages/runner
-# The proc filesystem that runner_pids, supervisor_pids and handover_supervisor read. The test points it at a fake dir.
+# The proc filesystem that runner_pids and supervisor_pids read, and the environ of each supervisor that
+# handover_supervisor reads. The cmdline of a pid file is read from /proc. The test points PROC at a fake dir.
 PROC ?= /proc
 # The seed of the WT bundle (ADR 0034). make up runs it after compose up. It waits for the api, and writes no
 # version when the store has the bundle. The test points SEED at a stub.
@@ -478,7 +479,8 @@ if [ -n "$$p" ] && kill -0 "$$p" 2>/dev/null && { pgrep -s "$$p" -f "cli.ts supe
 endef
 
 # A supervisor outside the loop (no SUPERVISOR_LOOP=1 in its /proc/<pid>/environ) does not exit with 75. An environ
-# that cannot be read or that is empty does not count: the process exited, for example with 75 in the loop. make up and
+# that cannot be read or that is empty does not count: the process exited, for example with 75 in the loop, or it is a
+# process of another user, for example of sudo make supervisor. make up and
 # make runner then start a detached handover: it waits for the end of the ops run (WAIT_OPS_IDLE), then runs make
 # supervisor, which starts the loop. The target goes on at once: the ops run of the old supervisor runs it. No second
 # handover. The make supervisor of the handover gets the command-line variables through MAKEFLAGS.
