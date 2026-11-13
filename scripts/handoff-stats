@@ -1,0 +1,269 @@
+#!/usr/bin/env node
+// scripts/handoff-stats: the cost and the misses of the handoff runs for each shape (ADR 0031).
+//
+// Reads the api and prints one row for each shape (proof/review) and one row "none" for the handoff runs with no
+// shape, for example the runs from before the shapes. A handoff run is in the window when the runner claimed it
+// and it was created at or after --since. Only a handoff run that ended (done or failed) and whose agent started (it
+// has an sdkSessionId) counts. A note under the table gives the count of the others. An answer run counts only when
+// its agent started. Columns:
+//
+//   handoffs   the count of handoff runs that ended and whose agent started.
+//   hours/h    the run hours for each handoff with activity: the time between the activities of the run,
+//              without the time from a stop (the end of a turn) to the next activity, when the run waits. Thus a
+//              turn counts from its start to its stop. Before the release of PR #386 (WT-777), some turns ended
+//              with no stop activity: a gap that starts before the end of that release counts as 30 min at most.
+//              That release is the first done release that lists the PR or that started after its merge. When no
+//              done release does, each gap counts as 30 min at most, and a note says so. A gap that starts at or
+//              after that end counts in full: a note names each run with such a gap of more than 4 h with no stop
+//              before it.
+//   subagents/h  the subagent-start activities for each handoff with activity.
+//   tools/h    the tool activities for each handoff with activity, of the main agent and of the subagents.
+//   answers    the misses: the answer runs on the same PR after the handoff and before the next handoff of the
+//              watch.
+//   merged     the handoff runs that can have extraction misses: on a watch with a merged PR, the last handoff of
+//              the watch before the merge, on that PR.
+//   extractions  the misses: the extractions tied to the PR after its merge. These are the extractions of the
+//              watch, and the extractions of the failed release checks of the watch, which are on the check watch.
+//              They count on the merged handoff of the watch.
+//
+// A watch can get a new PR. The api gives only the time that the watch got its last PR (prOpenedAt). A handoff and an
+// answer run are on the same PR when both are before that time or both are at or after it. Thus the script cannot
+// tell the earlier PRs of a watch apart.
+//
+// The api lists at most 1000 activities of a run, and an activity for 30 days (WATCHTOWER_ACTIVITY_RETENTION_DAYS).
+// A run at the limit gets a note under the table. A run with no activity, for example a run older than the retention,
+// is not in hours/h, subagents/h and tools/h, and gets a note under the table.
+//
+// Usage:
+//   scripts/handoff-stats [--since <date>]
+//
+//   --since DATE  the start of the window: a date, for example 2026-11-01, which is 00:00 UTC, or a time with Z or
+//                 an offset, for example 2026-11-01T09:00+08:00. Default: 7 days before now.
+//
+// WATCHTOWER_API_URL is the api, default http://localhost:8100. WATCHTOWER_TOKEN, when set, goes in each request.
+
+const ACTIVITY_LIMIT = 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// The most time that one gap between two activities adds, when the gap starts before the release of STOPS_PR. Before
+// that release, a turn could end with no stop activity, for example at a usage limit or when the runner stops, and
+// the run then waited until a resume.
+const GAP_MAX_MS = 30 * 60 * 1000;
+// A gap that starts at or after the end of the release of STOPS_PR and with no stop before it counts in full. When the
+// gap is longer than this, a note names the run: the runner records no stop when its process dies before it posts the
+// stop, for example a SIGKILL after STOP_TIMEOUT, a crash or a stop of the host. Thus the gap is probably a dead
+// process, and the hours of the run are probably too high.
+const LONG_GAP_MS = 4 * 60 * 60 * 1000;
+// The PR of WT-777: from its release on, the runner records a stop at the end of each turn.
+const STOPS_PR = 386;
+// The merge of STOPS_PR. A release that starts after it deploys a main with the PR. The prs of a done release can be
+// empty, for example when the supervisor could not read the PR list, or when a local merge commit on main hides the
+// PR merges from git log --first-parent: then only this time shows that the release brings the PR. A release that
+// started just before the merge and fetched main after it also brings the PR. When its PR list is empty, the script
+// takes the next release: thus it caps more gaps, not fewer.
+const STOPS_PR_MERGED_AT = Date.parse("2026-11-10T07:15:57Z");
+
+function usage(message) {
+  if (message) process.stderr.write(`handoff-stats: ${message}\n`);
+  process.stderr.write("usage: scripts/handoff-stats [--since <YYYY-MM-DD (UTC) | time with Z or offset>]\n");
+  process.exit(2);
+}
+
+let since = new Date(Date.now() - 7 * DAY_MS);
+const args = process.argv.slice(2);
+while (args.length > 0) {
+  const arg = args.shift();
+  if (arg === "--since") {
+    const value = args.shift();
+    if (!value) usage("--since needs a date");
+    // Date reads a time with no offset as local time: the script refuses it. Date also moves a day or an hour that
+    // is out of range to the next month or day, for example 2026-02-30 to 2026-03-02: the script refuses it too.
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(value);
+    const dateTime = /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(value);
+    const day = new Date(`${value.slice(0, 10)}T00:00:00Z`);
+    const realDay = !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value.slice(0, 10);
+    since = new Date(date ? `${value}T00:00:00Z` : value);
+    if (!(date || dateTime) || !realDay || Number.isNaN(since.getTime())) {
+      usage(`--since needs a date (YYYY-MM-DD, UTC) or a time with Z or an offset, not "${value}"`);
+    }
+  } else if (arg === "-h" || arg === "--help") {
+    process.stdout.write("usage: scripts/handoff-stats [--since <YYYY-MM-DD (UTC) | time with Z or offset>]\n");
+    process.exit(0);
+  } else usage(`unknown argument ${arg}`);
+}
+
+const base = (process.env.WATCHTOWER_API_URL || "http://localhost:8100").replace(/\/$/, "");
+const headers = process.env.WATCHTOWER_TOKEN ? { authorization: `Bearer ${process.env.WATCHTOWER_TOKEN}` } : {};
+
+async function get(path) {
+  let res;
+  try {
+    res = await fetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(30_000) });
+  } catch (err) {
+    process.stderr.write(`handoff-stats: the api at ${base} does not answer: ${err.message}\n`);
+    process.exit(1);
+  }
+  if (!res.ok) {
+    process.stderr.write(`handoff-stats: GET ${path} answered ${res.status}\n`);
+    process.exit(1);
+  }
+  return res.json();
+}
+
+const time = (value) => Date.parse(value);
+
+// The end of the first done release that brings STOPS_PR, in ms: the oldest done release that lists the PR or that
+// started after its merge. Infinity when no done release brings it: then each gap gets the cap. The api lists the
+// newest release first.
+const releases = await get("/releases");
+const bringsStopsPr = (r) => r.prs.some((pr) => pr.number === STOPS_PR) || time(r.startedAt) > STOPS_PR_MERGED_AT;
+const stopsRelease = releases.filter((r) => r.status === "done" && r.finishedAt !== null && bringsStopsPr(r)).at(-1);
+const stopsFrom = stopsRelease ? time(stopsRelease.finishedAt) : Infinity;
+
+// The active time of a run in ms, from its activities: the sum of the gaps between activities in time order, without
+// each gap after a stop of the main agent. A gap that starts before stopsFrom counts as GAP_MAX_MS at most. longGap is
+// true when a gap that starts at or after stopsFrom is longer than LONG_GAP_MS. The api lists the newest activity
+// first, by the time and then by the order that it stored them, but it does not send that order. The reverse of the
+// list keeps a stop after a tool at the same time.
+function activeMs(activities) {
+  const sorted = activities.toReversed();
+  let ms = 0;
+  let longGap = false;
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i - 1].kind === "stop") continue;
+    const start = time(sorted[i - 1].at);
+    const gap = time(sorted[i].at) - start;
+    if (start < stopsFrom) ms += Math.min(gap, GAP_MAX_MS);
+    else {
+      ms += gap;
+      if (gap > LONG_GAP_MS) longGap = true;
+    }
+  }
+  return { ms, longGap };
+}
+
+// "none" for a run with no shape. An api from before the shapes gives no handoffShape field.
+const shapeOf = (run) => (run.handoffShape ? `${run.handoffShape.proof}/${run.handoffShape.review}` : "none");
+
+// The statuses of a run that ended. The other statuses can still change the counts and the shape.
+const ENDED = new Set(["done", "failed"]);
+
+const runs = await get("/runs");
+const inWindow = runs.filter((r) => r.kind === "handoff" && r.claimedAt !== null && time(r.createdAt) >= since.getTime());
+// A run whose agent started has an sdkSessionId. A run that ended before its agent started did no work.
+const started = (run) => run.sdkSessionId !== null;
+const handoffs = inWindow.filter((r) => ENDED.has(r.status) && started(r));
+const notEnded = inWindow.filter((r) => !ENDED.has(r.status)).length;
+const notStarted = inWindow.filter((r) => ENDED.has(r.status) && !started(r)).length;
+
+const rows = new Map([["none", { handoffs: 0, active: 0, ms: 0, subagents: 0, tools: 0, answers: 0, merged: 0, extractions: 0 }]]);
+const atLimit = [];
+const noActivity = [];
+const longGaps = [];
+
+for (const run of handoffs) {
+  const shape = shapeOf(run);
+  if (!rows.has(shape)) rows.set(shape, { handoffs: 0, active: 0, ms: 0, subagents: 0, tools: 0, answers: 0, merged: 0, extractions: 0 });
+  const row = rows.get(shape);
+  const activities = await get(`/runs/${encodeURIComponent(run.id)}/activity?limit=${ACTIVITY_LIMIT}`);
+  if (activities.length >= ACTIVITY_LIMIT) atLimit.push(run.id);
+  row.handoffs++;
+  if (activities.length === 0) {
+    noActivity.push(run.id);
+    continue;
+  }
+  row.active++;
+  const active = activeMs(activities);
+  row.ms += active.ms;
+  if (active.longGap) longGaps.push(run.id);
+  row.subagents += activities.filter((a) => a.kind === "subagent-start").length;
+  row.tools += activities.filter((a) => a.kind === "tool").length;
+}
+
+// The misses, one watch at a time.
+const byWatch = Map.groupBy(handoffs, (r) => r.watchId);
+for (const [watchId, ofWatch] of byWatch) {
+  const watch = await get(`/watches/${encodeURIComponent(watchId)}`);
+  const watchRuns = [...watch.runs].sort((a, b) => time(a.createdAt) - time(b.createdAt));
+  // A handoff that the runner did not claim, or whose agent did not start, did not run: it gets no answer runs and no
+  // extractions.
+  const allHandoffs = watchRuns.filter((r) => r.kind === "handoff" && r.claimedAt !== null && started(r));
+  const handoffBefore = (at) => allHandoffs.filter((h) => time(h.createdAt) < at).at(-1);
+  const counted = new Set(ofWatch.map((r) => r.id));
+  // The time that the watch got its last PR. A run before it is on an earlier PR.
+  const prOpenedAt = watch.prOpenedAt ? time(watch.prOpenedAt) : -Infinity;
+  const onLastPr = (run) => time(run.createdAt) >= prOpenedAt;
+
+  for (const answer of watchRuns.filter((r) => r.kind === "answer" && started(r))) {
+    const handoff = handoffBefore(time(answer.createdAt));
+    if (handoff && counted.has(handoff.id) && onLastPr(handoff) === onLastPr(answer)) rows.get(shapeOf(handoff)).answers++;
+  }
+
+  // prMergedAt is the merge of the last PR.
+  if (watch.prMergedAt) {
+    const mergedAt = time(watch.prMergedAt);
+    const handoff = handoffBefore(mergedAt);
+    if (handoff && counted.has(handoff.id) && onLastPr(handoff)) {
+      rows.get(shapeOf(handoff)).merged++;
+      const extractions = new Map();
+      for (const e of await get(`/watches/${encodeURIComponent(watchId)}/extractions`)) extractions.set(e.id, e);
+      for (const check of await get(`/watches/${encodeURIComponent(watchId)}/checks`)) {
+        if (check.extractionId && !extractions.has(check.extractionId)) {
+          extractions.set(check.extractionId, await get(`/extractions/${encodeURIComponent(check.extractionId)}`));
+        }
+      }
+      rows.get(shapeOf(handoff)).extractions += [...extractions.values()].filter((e) => time(e.createdAt) > mergedAt).length;
+    }
+  }
+}
+
+const order = ["none", ...[...rows.keys()].filter((k) => k !== "none").sort()];
+const per = (value, count, digits) => (count === 0 ? "-" : (value / count).toFixed(digits));
+const table = [
+  ["shape", "handoffs", "hours/h", "subagents/h", "tools/h", "answers", "merged", "extractions"],
+  ...order.map((shape) => {
+    const r = rows.get(shape);
+    return [
+      shape,
+      String(r.handoffs),
+      per(r.ms / 3_600_000, r.active, 2),
+      per(r.subagents, r.active, 1),
+      per(r.tools, r.active, 1),
+      String(r.answers),
+      String(r.merged),
+      String(r.extractions),
+    ];
+  }),
+];
+const widths = table[0].map((_, i) => Math.max(...table.map((line) => line[i].length)));
+process.stdout.write(`handoff runs since ${since.toISOString()}\n\n`);
+for (const line of table) {
+  process.stdout.write(`${line.map((cell, i) => (i === 0 ? cell.padEnd(widths[i]) : cell.padStart(widths[i]))).join("  ")}\n`);
+}
+if (stopsRelease) {
+  process.stdout.write(
+    `\nA gap that starts before ${stopsRelease.finishedAt}, the end of the release of PR #${STOPS_PR}, counts as 30 min at most.\n`,
+  );
+} else {
+  process.stdout.write(
+    `\nNo done release lists PR #${STOPS_PR} or started after its merge at ${new Date(STOPS_PR_MERGED_AT).toISOString()}: each gap counts as 30 min at most.\n`,
+  );
+}
+if (longGaps.length > 0) {
+  process.stdout.write(
+    `\n${longGaps.length} run(s) with a gap of more than ${LONG_GAP_MS / 3_600_000} h with no stop before it, after the end of the release of PR #${STOPS_PR}: the gap counts in full, but the process of the runner probably died, so their hours are probably too high, and so is the hours/h of their row. ${longGaps.join(", ")}\n`,
+  );
+}
+if (atLimit.length > 0) {
+  process.stdout.write(`\n${atLimit.length} run(s) at the limit of ${ACTIVITY_LIMIT} activities: their counts are low. ${atLimit.join(", ")}\n`);
+}
+if (notEnded > 0) {
+  process.stdout.write(`\n${notEnded} handoff run(s) in the window have not ended: not counted.\n`);
+}
+if (notStarted > 0) {
+  process.stdout.write(`\n${notStarted} handoff run(s) in the window ended before their agent started: not counted.\n`);
+}
+if (noActivity.length > 0) {
+  process.stdout.write(
+    `\n${noActivity.length} run(s) with no activity, for example older than the retention: not in hours/h, subagents/h and tools/h. ${noActivity.join(", ")}\n`,
+  );
+}

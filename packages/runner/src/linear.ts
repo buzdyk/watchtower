@@ -504,9 +504,8 @@ type MovedData = { issues: { nodes: { previousIdentifiers: string[] }[]; pageInf
 
 const GITHUB_PR = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
 
-// A key of an issue of a team that Watch Tower stores. The API rejects a chunk that has a key of
-// another team with a digit in it, for example AB2-3. No row of another team exists, so toIssue
-// drops these keys.
+// A key of an issue of a team that Watch Tower stores. No row of another team exists, so toIssue
+// drops the keys of other teams, for example AB2-3.
 const TEAM_KEY = new RegExp(`^(${Team.options.join("|")})-\\d+$`);
 
 // The keys that have the prefix of one of the teams. A key of another team was never stored.
