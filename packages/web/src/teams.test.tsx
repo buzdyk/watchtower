@@ -104,6 +104,36 @@ describe.each(["/", "/ops"])("the runner rows on %s", (path) => {
     expect(head(wt)).toHaveClass("runner-warn");
   });
 
+  it("does not blame the runner for a lease that ends after the refresh of the runners fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fail = false;
+    const lease = { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: ago(-1000) };
+    const v = view(fakeClient(twoTeams({ runners: async () => (fail ? down() : [runner("NS"), runner("WT", { lease })]) })), path);
+    await waitFor(async () => expect(head(await row(v, "WT"))).toHaveTextContent("Runner pid 40 holds the lease."));
+    fail = true;
+    await reload(2 * 60_000);
+    const wt = head(await row(v, "WT"));
+    await waitFor(() => expect(wt).toHaveTextContent("Could not refresh the lease."));
+    expect(wt).not.toHaveTextContent("No runner holds the lease");
+    expect(wt).not.toHaveClass("runner-warn");
+  });
+
+  it("says the change of the lease and of the version in a status", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let list = [runner("NS"), runner("WT")];
+    const v = view(fakeClient(twoTeams({ runners: async () => list })), path);
+    const statuses = async () => within(head(await row(v, "WT")) as HTMLElement).getAllByRole("status").map((s) => s.textContent);
+    await waitFor(async () => expect(await statuses()).toEqual(["Runner pid 40 holds the lease.", "Version current."]));
+    list = [runner("NS"), runner("WT", { contract: "6", lease: { runner: "11111111-1111-4111-8111-111111111111", pid: 40, expiresAt: ago(60_000) } })];
+    await reload();
+    await waitFor(async () =>
+      expect(await statuses()).toEqual([
+        "No runner holds the lease.",
+        "The runner has an older contract and claims no run until Restart the runner.",
+      ]),
+    );
+  });
+
   it("shows the claim stop and the usage limit of a team in the row of that team only", async () => {
     const stop = { reason: "the contract of the runner is not the contract of the api", since: ago(5 * 60_000), retryAt: ago(-60_000) };
     const usageLimit = { since: ago(60_000), resetsAt: ago(-60 * 60_000), limit: "five_hour" };
@@ -311,7 +341,7 @@ describe("the team of the Ops page", () => {
     const client = fakeClient(twoTeams({ runners: async () => [runner("AB"), runner("WT")], ops: async () => ops }));
     const v = view(client, "/ops?team=NS");
     expect(await v.findByRole("tab", { name: "Releases" })).toBeInTheDocument();
-    expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" });
+    await waitFor(() => expect(client.ops.get).toHaveBeenCalledWith({ team: "WT" }));
     expect(client.ops.get).not.toHaveBeenCalledWith({ team: "NS" });
   });
 

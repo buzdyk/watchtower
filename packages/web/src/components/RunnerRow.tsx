@@ -57,7 +57,10 @@ function RunnerHead({ id, team }: { id: string; team: string }) {
   const held = lease !== null && Date.parse(lease.expiresAt) > now;
   const runnerContract = runner?.report?.contract ?? null;
   const older = runnerContract !== null && contract !== undefined && runnerContract !== contract;
-  const warn = live.data !== undefined && (!held || older);
+  // After a failed refresh, the lease of the last load can be over only because the list is old. Then the head does
+  // not blame the runner.
+  const stale = live.data !== undefined && live.error !== undefined;
+  const warn = live.data !== undefined && ((!held && !stale) || older);
   return (
     <p className={`card-meta runner-head${warn ? " runner-warn" : ""}`}>
       <span id={id} className="runner-team">
@@ -66,27 +69,34 @@ function RunnerHead({ id, team }: { id: string; team: string }) {
       {live.data && (
         <>
           <RepoOf team={team} />
-          {held ? (
-            <span>Runner pid {lease.pid} holds the lease.</span>
-          ) : (
-            <span>
-              No runner holds the lease.
-              {lease && (
-                <>
-                  {" "}
-                  Last lease ended <Time at={lease.expiresAt} />.
-                </>
-              )}
+          {/* The time is outside the status, so the status does not change on each tick of the clock. */}
+          <span>
+            <span role="status">
+              {stale
+                ? "Could not refresh the lease."
+                : held
+                  ? `Runner pid ${lease.pid} holds the lease.`
+                  : "No runner holds the lease."}
             </span>
-          )}
-          {older ? (
-            <span>
-              The runner has an older contract and claims no run until{" "}
-              <Link to={restartLink(team)}>Restart the runner</Link>.
-            </span>
-          ) : (
-            <span>{runnerContract !== null && contract !== undefined ? "Version current." : "Version unknown."}</span>
-          )}
+            {!stale && !held && lease && (
+              <>
+                {" "}
+                Last lease ended <Time at={lease.expiresAt} />.
+              </>
+            )}
+          </span>
+          <span role="status">
+            {older ? (
+              <>
+                The runner has an older contract and claims no run until{" "}
+                <Link to={restartLink(team)}>Restart the runner</Link>.
+              </>
+            ) : runnerContract !== null && contract !== undefined ? (
+              "Version current."
+            ) : (
+              "Version unknown."
+            )}
+          </span>
         </>
       )}
     </p>
