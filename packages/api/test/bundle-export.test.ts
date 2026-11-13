@@ -129,11 +129,13 @@ describe("make skills", () => {
       "skills: skipped .env, which is not in docs/skills/, docs/agents/, scripts/",
       "skills: skipped .git/hooks/pre-commit, which is not in docs/skills/, docs/agents/, scripts/",
     ]);
-    // A manifest of a make skills before the check, with .env in it: the next version does not remove .env.
-    writeFileSync(join(dir, SKILLS_MANIFEST), JSON.stringify({ files: [".env", skill.path], links: [".claude/skills/adr"] }));
+    // A manifest of a make skills before the check, with .env in its files and its links: the next version does not
+    // remove .env.
+    writeFileSync(join(dir, SKILLS_MANIFEST), JSON.stringify({ files: [".env", skill.path], links: [".claude/skills/adr", ".env"] }));
     const v2Result = writeSkills(dir, version([skill], 2));
     expect(readFileSync(join(dir, ".env"), "utf8")).toBe("SECRET=1\n");
     expect(v2Result.removed).toEqual([]);
+    expect(v2Result.removed).not.toContain(".env");
     expect(readlinkSync(join(dir, ".claude/skills/adr"))).toBe("../../docs/skills/adr");
   });
 
