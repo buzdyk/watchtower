@@ -611,32 +611,15 @@ describe("createBundles on disk", () => {
     expect(readdirSync(root)).toEqual([]);
   });
 
-  it("names a skill by the name of its frontmatter, else by its directory", () => {
-    expect(skillsOf([{ path: "docs/skills/x/SKILL.md", content: "---\nname: other\ndescription: d\n---\nBody.\n" }])).toEqual(["other"]);
-    expect(skillsOf([{ path: "docs/skills/x/SKILL.md", content: '---\nname: "quoted"\n---\n' }])).toEqual(["quoted"]);
-    expect(skillsOf([{ path: "docs/skills/x/SKILL.md", content: "---\ndescription: d\n---\n" }])).toEqual(["x"]);
-    expect(skillsOf([{ path: "docs/skills/x/SKILL.md", content: "No frontmatter.\n" }])).toEqual(["x"]);
-  });
-
-  it("skips and logs a skill name that the Agent SDK refuses", () => {
-    const logs: string[] = [];
-    const names = skillsOf(
-      [
-        { path: "docs/skills/a,b/SKILL.md", content: "" },
-        { path: "docs/skills/c(d)/SKILL.md", content: "" },
-        { path: "docs/skills/e/SKILL.md", content: "---\nname: e*\n---\n" },
-        { path: "docs/skills/f/SKILL.md", content: "---\nname: \"f\\tg\"\n---\n" },
-        { path: "docs/skills/ok/SKILL.md", content: "" },
-      ],
-      (line) => logs.push(line),
-    );
-    expect(names).toEqual(["ok"]);
-    expect(skillsOf([{ path: "docs/skills/a,b/SKILL.md", content: "" }])).toEqual([]);
-    expect(logs).toEqual([
-      'bundle: skipped the skill "a,b" of docs/skills/a,b/SKILL.md: the Agent SDK refuses its name',
-      'bundle: skipped the skill "c(d)" of docs/skills/c(d)/SKILL.md: the Agent SDK refuses its name',
-      'bundle: skipped the skill "e*" of docs/skills/e/SKILL.md: the Agent SDK refuses its name',
-      'bundle: skipped the skill "f\\tg" of docs/skills/f/SKILL.md: the Agent SDK refuses its name',
+  it("names a skill by its directory as Claude Code does, with \"-\" for each character that is not a letter, a digit, \"_\" or \"-\"", () => {
+    const skill = (dir: string, name: string) => ({ path: `docs/skills/${dir}/SKILL.md`, content: `---\nname: ${name}\n---\n` });
+    // The names of the frontmatter differ from the directories: Claude Code does not use them.
+    expect(skillsOf([skill("My Skill", "My Skill"), skill("adr", "wt:adr"), skill("x.y", "x.y"), skill("p(q)", "p(q)"), skill("plain", "other")])).toEqual([
+      "My-Skill",
+      "adr",
+      "p-q-",
+      "plain",
+      "x-y",
     ]);
   });
 
