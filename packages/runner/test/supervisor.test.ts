@@ -1898,6 +1898,27 @@ describe("the supervisor of a team", () => {
     });
   }
 
+  // The run has an open question, so the restart alone does not get the answer of the other question. The run
+  // fails, so no later turn reads that answer.
+  it("acks each pending answer of a resumed pull run that it fails with NOT_WT_ACTION", async () => {
+    const s = await setup([], { team: "NS" });
+    const pending = [
+      wakeup({ id: "wr", runId: "ops1", reason: "runner-restarted", refId: "ops1" }),
+      wakeup({ id: "wk1", runId: "ops1", refId: "q1" }),
+    ];
+    s.fake.wakeups.pending.mockImplementation(async () => [...pending]);
+    s.fake.wakeups.ack.mockImplementation(async (id: string) => pending.splice(pending.findIndex((w) => w.id === id), 1)[0]!);
+    s.fake.runs.get.mockResolvedValue(opsRun({ opsAction: "pull", status: "interrupted", sdkSessionId: "sdk-ops" }));
+    s.fake.questions.list.mockImplementation(async (params) =>
+      params?.status === "open" ? [question({ id: "q2", runId: "ops1", issue: null, status: "open", answer: null })] : [],
+    );
+    await tickAndWait(s.supervisor);
+    expect(s.calls).toHaveLength(0);
+    expect(s.fake.runs.update).toHaveBeenLastCalledWith("ops1", { status: "failed", error: NOT_WT_ACTION, summary: NOT_WT_ACTION, runner: SUPERVISOR_ID });
+    expect(s.fake.wakeups.ack.mock.calls.map(([id]) => id)).toEqual(["wr", "wk1"]);
+    expect(pending).toEqual([]);
+  });
+
   it("starts the turn of a claimed runner run", async () => {
     const s = await setup(
       [
