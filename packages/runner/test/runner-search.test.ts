@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { JevPort } from "../src/jev.ts";
 import { createRunner } from "../src/runner.ts";
 import { createWebSearch } from "../src/search.ts";
-import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, issue, result, TEST_LEASE } from "./fakes.ts";
+import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, issue, result, TEST_LEASE, memoryBundleFs } from "./fakes.ts";
 
 // The search of the runner makes real GETs, so a test of the runner cannot fetch a page. This file watches the
 // factory instead: the runner gives it the deps of the runner.
@@ -21,6 +21,7 @@ describe("the search of the runner", () => {
     const log = vi.fn();
     const env = { PATH: "/bin" };
     createRunner({
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
       query: q.query,

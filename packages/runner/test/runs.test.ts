@@ -41,6 +41,7 @@ import {
   wakeup,
   watchWithRuns,
   type Script,
+  memoryBundleFs,
 } from "./fakes.ts";
 
 // An implementation run ends done only with a PR, so it opens one. A scoping run has no open_pr.
@@ -105,6 +106,7 @@ function setup({
   const worktrees = fakeWorktrees();
   const github = fakeGitHub();
   const runner = createRunner({
+    bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
     client,
     query: q.query,
@@ -2898,7 +2900,7 @@ describe("handoff runs that the runner queues", () => {
     fake.runs.claim.mockResolvedValueOnce(run({ id: "run9", kind: "handoff" }));
     await runner.claim();
     await runner.idle();
-    expect(calls[1]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[1]!.prompt).toBe("/wt:handoff-pr 9");
     expect(calls[1]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     expect(runUpdates()).toContainEqual(["run9", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
   });
@@ -3431,7 +3433,7 @@ describe("handoff runs", () => {
     await runner.idle();
     expect(worktrees.ensureWorktree).toHaveBeenCalledWith({ key: "WT-12", branch: "greg/wt-12-store-the-runs", fetched: true });
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
-    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[0]!.prompt).toBe("/wt:handoff-pr 9");
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     // A subagent of the handoff runs in the foreground, so the end of the main turn does not cancel it.
     expect(calls[0]!.options.env).toMatchObject({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
@@ -3451,7 +3453,7 @@ describe("handoff runs", () => {
     github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "greg/wt-11", createdAt: PR_OPENED_AT });
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[0]!.prompt).toBe("/wt:handoff-pr 9");
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 
@@ -3464,7 +3466,7 @@ describe("handoff runs", () => {
     expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeGreaterThan(github.findOpenPr.mock.invocationCallOrder[0]!);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
-    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[0]!.prompt).toBe("/wt:handoff-pr 9");
   });
 
   it("fail with the error of git when the fetch fails, and start no agent", async () => {
@@ -3482,7 +3484,7 @@ describe("handoff runs", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT });
-    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[0]!.prompt).toBe("/wt:handoff-pr 9");
   });
 
   it("send to setPr the time that the PR opened on GitHub, not the time of the run, for a watch with no PR", async () => {
@@ -3528,7 +3530,7 @@ describe("handoff runs", () => {
     github.findOpenPr.mockResolvedValueOnce({ url: prUrl, base: "main", createdAt: PR_OPENED_AT });
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toBe("/handoff-pr 9");
+    expect(calls[0]!.prompt).toBe("/wt:handoff-pr 9");
     expect(github.setPrBody).toHaveBeenCalledWith(expect.objectContaining({ url: prUrl }));
     expect(fake.watches.setPr).not.toHaveBeenCalled();
     expect(runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
@@ -3572,7 +3574,7 @@ describe("handoff runs", () => {
     await runner.idle();
     const { options } = calls[0]!;
     expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent", "Skill"]);
-    expect(options.skills).toEqual(["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"]);
+    expect(options.skills).toEqual(["wt:handoff-pr", "wt:grill-pr", "wt:grill-pr-review", "wt:proof-pr"]);
     // No agents definition: its skills field would preload the four skills into each subagent.
     expect(options.agents).toBeUndefined();
     expect(options.permissionMode).toBe("bypassPermissions");
@@ -3883,7 +3885,7 @@ describe("answer runs", () => {
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
     expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
-    expect(calls[0]!.prompt).toBe("/answer-pr 9");
+    expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     expect(runUpdates()[0]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
   });
@@ -3897,7 +3899,7 @@ describe("answer runs", () => {
     expect(github.fastForward).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
     expect(github.fastForward.mock.invocationCallOrder[0]).toBeGreaterThan(github.fetch.mock.invocationCallOrder[1]!);
     expect(github.fastForward.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
-    expect(calls[0]!.prompt).toBe("/answer-pr 9");
+    expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
   });
 
   it("start the agent when the branch is only ahead of origin: the commits of a round that the user did not send", async () => {
@@ -3906,7 +3908,7 @@ describe("answer runs", () => {
     github.fastForward.mockResolvedValueOnce({ ahead: 3, behind: 0 });
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toBe("/answer-pr 9");
+    expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
   });
 
   it("fail when the branch and origin diverged, and start no agent", async () => {
@@ -3935,7 +3937,7 @@ describe("answer runs", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT });
-    expect(calls[0]!.prompt).toBe("/answer-pr 9");
+    expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
   });
 
   it("put the message of the user after /answer-pr", async () => {
@@ -3943,7 +3945,7 @@ describe("answer runs", () => {
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toMatch(/^\/answer-pr 9\n[\s\S]*Skip the nits\.$/);
+    expect(calls[0]!.prompt).toMatch(/^\/wt:answer-pr 9\n[\s\S]*Skip the nits\.$/);
   });
 
   it("fail when the branch has no open PR, and start no agent", async () => {
@@ -4016,7 +4018,7 @@ describe("answer runs", () => {
     await runner.idle();
     const { options } = calls[0]!;
     expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent", "Skill"]);
-    expect(options.skills).toEqual(["answer-pr", "grill-pr"]);
+    expect(options.skills).toEqual(["wt:answer-pr", "wt:grill-pr"]);
     expect(options.agents).toBeUndefined();
     expect(options.allowedTools).toEqual(
       expect.arrayContaining(["Agent", "Skill", "mcp__watchtower__save_replies", "mcp__watchtower__ask_question", "mcp__watchtower__record_extraction"]),
@@ -4027,7 +4029,7 @@ describe("answer runs", () => {
     expect(options.hooks!.PostToolUse!.map((m) => m.matcher)).not.toContain("mcp__watchtower__hand_back");
     const append = (options.systemPrompt as { append: string }).append;
     expect(append).toContain("answer run on PR #9");
-    expect(append).toContain("§6 of /answer-pr ends at save_replies");
+    expect(append).toContain("§6 of /wt:answer-pr ends at save_replies");
     expect(append).toContain("QUESTIONS — PR #9 <step>");
   });
 
@@ -4209,7 +4211,7 @@ describe("answer runs", () => {
     const { options } = s.calls[0]!;
     expect(options.resume).toBe("sdk-1");
     expect(options.allowedTools).toContain("mcp__watchtower__save_replies");
-    expect(options.skills).toEqual(["answer-pr", "grill-pr"]);
+    expect(options.skills).toEqual(["wt:answer-pr", "wt:grill-pr"]);
     expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 });
@@ -4247,13 +4249,14 @@ describe("merge runs", () => {
     expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
-  it("get the write tools and push_branch, and no subagents, skills, PR or proof tools, open_pr or hand_back", async () => {
+  it("get the write tools and push_branch, and no subagents, Skill tool, PR or proof tools, open_pr or hand_back", async () => {
     const { runner, calls } = setup({ queue: [mergeRun()], found: inReview });
     await runner.claim();
     await runner.idle();
     const { options } = calls[0]!;
     expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash"]);
-    expect(options.skills).toBeUndefined();
+    // The skills of the bundle, as each run kind other than a handoff and an answer run. The run has no Skill tool.
+    expect(options.skills).toEqual(["wt:grill-pr", "wt:handoff-pr"]);
     expect(options.permissionMode).toBe("bypassPermissions");
     expect(options.allowedTools).toEqual(
       expect.arrayContaining(["mcp__watchtower__push_branch", "mcp__watchtower__ask_question", "mcp__watchtower__record_extraction"]),
@@ -7552,12 +7555,12 @@ describe("chats", () => {
     expect(linearNote("disabled")).toContain("The settings of Claude Code disable the server.");
   });
 
-  it("gives the session the activity hooks and the stop after ask_question, and no push gate", async () => {
+  it("gives the session the activity hooks, the skill gate and the stop after ask_question, and no push gate", async () => {
     const { runner, calls } = setup({ queue: [chat()], env, script: chatDone });
     await runner.claim();
     await runner.idle();
     const hooks = calls[0]!.options.hooks!;
-    expect(hooks.PreToolUse).toBeUndefined();
+    expect(hooks.PreToolUse!.map((h) => h.matcher)).toEqual(["Skill"]);
     expect(hooks.PostToolUse![0]!.matcher).toBe("mcp__watchtower__ask_question");
     for (const event of ["PostToolUseFailure", "Stop", "SubagentStart", "SubagentStop"] as const) expect(hooks[event]).toHaveLength(1);
   });
@@ -8069,6 +8072,7 @@ describe("serve on the changes of the store", () => {
     const { fake, client } = fakeClient();
     const stream = fakeChanges();
     const runner = createRunner({
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
       query: () => (async function* () {})(),
@@ -8127,6 +8131,7 @@ describe("serve on the changes of the store", () => {
     const stream = fakeChanges();
     const calls: string[] = [];
     const runner = createRunner({
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
       query: () =>

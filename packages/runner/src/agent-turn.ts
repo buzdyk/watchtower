@@ -7,6 +7,7 @@ import {
   type SDKRateLimitInfo,
 } from "@anthropic-ai/claude-agent-sdk";
 import { ApiRequestError, type ChatBefore, type Client, type Run, samePr, STOPPED_BY_USER } from "@watchtower/contract";
+import { type Bundles, NoBundleError, pluginSkill, type TurnBundle } from "./bundle.ts";
 import { message } from "./errors.ts";
 import { LINEAR_SERVER, pushGate } from "./gate.ts";
 import type { GitHubPort, OpenPr } from "./github.ts";
@@ -17,7 +18,7 @@ import { type createLinearMcp, linearProxy } from "./linear-mcp.ts";
 import type { Notes } from "./notes.ts";
 import type { createOrder } from "./order.ts";
 import { retryPost } from "./post.ts";
-import { checkSystemAppend, prNumber, systemAppend } from "./prompts.ts";
+import { checkSystemAppend, prNumber, skillPrompt, systemAppend } from "./prompts.ts";
 import { masked, secretValues, sessionEnv } from "./run-env.ts";
 import { addSubagents, assistantText, LINEAR_NOTES, linearNote, resultError, subagentOf } from "./turn-messages.ts";
 import type { WebSearch } from "./search.ts";
@@ -93,10 +94,11 @@ const SERVER = "watchtower";
 export const NO_TURN = new Set<string>(["scoping-complete", "file-extraction", "send-replies", "run-stopped"]);
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
 const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
-// A handoff run starts subagents and runs the skills of /handoff-pr (ADR 0009).
+// A handoff run starts subagents and runs the skills of /wt:handoff-pr (ADR 0009). The names are of skills of the
+// bundle (ADR 0034).
 const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 const HANDOFF_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
-// An answer run has the tools of a handoff run, and only the skills of /answer-pr (ADR 0025).
+// An answer run has the tools of a handoff run, and only the skills of /wt:answer-pr (ADR 0025).
 const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
 // A chat reads the checkout and writes nothing to it (ADR 0019). The disallow list is a second check on the tools list.
 const CHAT_TOOLS = BASE_TOOLS;
@@ -104,6 +106,23 @@ const CHAT_TOOLS = BASE_TOOLS;
 const CHAT_DISALLOWED = ["Agent", "Bash", "Edit", "Write", "NotebookEdit", "WebSearch", "WebFetch"];
 // A chat loads the setup of a normal Claude Code session (ADR 0011).
 const CHAT_SETTINGS: NonNullable<Options["settingSources"]> = ["user", "project", "local"];
+
+// Denies each Skill call whose skill is not on the skills list of the session. The SDK filter holds for the main
+// agent only: a subagent can run a skill of the target repo. The hook also runs for each tool call of a subagent.
+export function skillGate(skills: readonly string[]): HookCallback {
+  return async (input) => {
+    if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Skill") return {};
+    const skill = String((input.tool_input as { skill?: unknown } | undefined)?.skill ?? "");
+    if (skills.includes(skill)) return {};
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: `Skill ${skill} is not a skill of this run. The skills of this run: ${skills.join(", ") || "none"}.`,
+      },
+    };
+  };
+}
 
 // The agent turn of a run: the toolset and the options of the SDK, the query, and the end of the turn as a TurnEnd.
 // It owns the controllers of the turns, and the documents that each run created.
@@ -122,6 +141,8 @@ export function createAgentTurn({
   checks,
   testPr,
   search,
+  bundles,
+  runner,
   checkout,
   slots,
   notes,
@@ -150,6 +171,10 @@ export function createAgentTurn({
   // The test PR of the check runs (ADR 0027), or null.
   testPr: { pr: number; repo: string } | null;
   search: WebSearch;
+  // The bundle of the team of the runner: each turn loads it (ADR 0034).
+  bundles: Bundles;
+  // The ID of this runner process: the turn records its bundle version as the runner of the turn.
+  runner: string;
   // The turns in the primary checkout and the update of the checkout (checkout-job.ts).
   checkout: { enter: (runId: string) => void; leave: (runId: string) => void; running: () => Promise<void> | undefined };
   slots: Slots;
@@ -315,6 +340,8 @@ export function createAgentTurn({
     let started = false;
     // True from the call of query(). A turn with no query gets no stop activity.
     let queried = false;
+    // The plugin directory of the turn. The end of the turn removes it.
+    let bundle: TurnBundle | undefined;
     try {
       const update = inCheckout ? checkout.running() : undefined;
       if (update) await update;
@@ -325,6 +352,23 @@ export function createAgentTurn({
         await onStart?.();
         throw new TurnError(pr.error);
       }
+      // The instructions of the turn (ADR 0034). With no bundle, the agent does not start, and the runner does not
+      // fall back to the files of the checkout. The run records the version before the query starts.
+      try {
+        bundle = await bundles.load(r.id);
+        const versionId = bundle.versionId;
+        await retryPost((o) => client.runs.setBundle(r.id, { bundleVersionId: versionId, runner }, o));
+      } catch (err) {
+        if (abortController.signal.aborted) throw new Error(STOPPED);
+        started = true;
+        await onStart?.();
+        throw new TurnError(err instanceof NoBundleError ? err.message : `The runner could not record the bundle version of the turn: ${message(err)}`);
+      }
+      // The skills of the session, by their names in the plugin. A handoff and an answer run list only the skills of
+      // their first skill. The skill gate denies the other skills, also in a subagent.
+      const skills = (r.kind === "handoff" ? HANDOFF_SKILLS : r.kind === "answer" ? ANSWER_SKILLS : bundle.skills).map(pluginSkill);
+      const plugin = { plugins: [{ type: "local" as const, path: bundle.dir }], skills };
+      const gateSkills = { matcher: "Skill", hooks: [activity.gate(skillGate(skills))] };
       // A handoff, a merge and an answer run write to their worktree as an implementation run does.
       const implementing = r.kind === "implementation" || onPr;
       const writeTools = r.kind === "handoff" || r.kind === "answer" ? HANDOFF_TOOLS : IMPLEMENTATION_TOOLS;
@@ -336,6 +380,7 @@ export function createAgentTurn({
             // The user, project and local settings: AGENTS.md, the skills, the hooks, the deny rules and
             // the MCP servers of .mcp.json. The runner adds only its own server.
             settingSources: CHAT_SETTINGS,
+            ...plugin,
             mcpServers: { [SERVER]: createSdkMcpServer({ name: SERVER, tools: tools.tools }) },
             tools: CHAT_TOOLS,
             disallowedTools: CHAT_DISALLOWED,
@@ -346,12 +391,13 @@ export function createAgentTurn({
             systemPrompt: {
               type: "preset",
               preset: "claude_code",
-              append: systemAppend(true, r.issue !== null, undefined, true, r.issue, true, true),
+              append: systemAppend(true, r.issue !== null, undefined, true, r.issue, true, true, bundle.dir),
             },
-            // The activity hooks and the stop after ask_question. No push gate. The hooks of the settings
-            // run too.
+            // The activity hooks, the skill gate and the stop after ask_question. No push gate. The hooks of the
+            // settings run too.
             hooks: {
               ...activity.hooks,
+              PreToolUse: [gateSkills],
               PostToolUse: [
                 { matcher: `mcp__${SERVER}__${ASK_QUESTION}`, hooks: [stopAfterQuestion] },
                 ...activity.hooks.PostToolUse,
@@ -382,11 +428,10 @@ export function createAgentTurn({
                   allowDangerouslySkipPermissions: true,
                 }
               : {}),
-            // The session lists only the skills that /handoff-pr uses. The SDK enforces the limit for the main
-            // agent. It is meant for each subagent too: the first live run checks it (ADR 0009). No agents
-            // option: its skills field preloads the skills into each subagent, and does not limit them.
-            ...(r.kind === "handoff" ? { skills: HANDOFF_SKILLS } : {}),
-            ...(r.kind === "answer" ? { skills: ANSWER_SKILLS } : {}),
+            // The plugin of the bundle and the skills of the session. The SDK limits the skills of the main agent,
+            // and the skill gate limits them in each subagent. No agents option: its skills field preloads the
+            // skills into each subagent, and does not limit them.
+            ...plugin,
             // A scoping agent reads the repo and writes only to Watch Tower. A check run too, and the disallow list is a
             // second check, as in a chat.
             ...(scoping ? { tools: BASE_TOOLS } : {}),
@@ -395,7 +440,7 @@ export function createAgentTurn({
               type: "preset",
               preset: "claude_code",
               append: checkRun
-                ? checkSystemAppend(withLinear, testPr ? testPr.pr : null)
+                ? checkSystemAppend(withLinear, testPr ? testPr.pr : null, bundle.dir)
                 : systemAppend(
                     withLinear,
                     r.issue !== null,
@@ -404,6 +449,7 @@ export function createAgentTurn({
                     null,
                     checks,
                     scoping,
+                    bundle.dir,
                   ),
             },
             hooks: {
@@ -421,6 +467,7 @@ export function createAgentTurn({
                     ),
                   ],
                 },
+                gateSkills,
               ],
               // Only a toolset with hand_back gets its hook. A handoff run has no hand_back.
               PostToolUse: [
@@ -441,7 +488,8 @@ export function createAgentTurn({
       // A stop during an await above: the turn does not start.
       if (abortController.signal.aborted) throw new Error(STOPPED);
       started = true;
-      const messages = query({ prompt, options });
+      // A chat message /<name> of a skill of the bundle runs /wt:<name>.
+      const messages = query({ prompt: skillPrompt(prompt, bundle.skills), options });
       queried = true;
       await onStart?.();
       // The label of each subagent that an agent started in this query, by the ID of its Agent call. A
@@ -495,6 +543,8 @@ export function createAgentTurn({
       controllers.delete(abortController);
       userStop?.removeEventListener("abort", stopTurn);
       checkout.leave(r.id);
+      // The turn ended: done, failed, waiting, interrupted or stopped.
+      await bundle?.remove();
     }
     // The SDK fires no Stop or StopFailure hook for a turn that a PostToolUse hook ends with continue: false
     // (stopAfterQuestion, stopAfterHandBack), for an aborted query, or for a query that throws, so the runner posts

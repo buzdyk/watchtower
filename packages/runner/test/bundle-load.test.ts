@@ -1,0 +1,393 @@
+import { mkdtempSync, readFileSync, rmSync, statSync, existsSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { HookCallback, HookInput, Options } from "@anthropic-ai/claude-agent-sdk";
+import { ApiRequestError, type Run } from "@watchtower/contract";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createBundles, skillsOf } from "../src/bundle.ts";
+import { teamFromEnv } from "../src/config.ts";
+import { createRunner } from "../src/runner.ts";
+import {
+  BUNDLE_FILES,
+  bundleVersion,
+  check as checkOf,
+  deferred,
+  fakeClient,
+  fakeGitHub,
+  fakeLinear,
+  fakeQuery,
+  fakeWorktrees,
+  init,
+  issue,
+  memoryBundleFs,
+  message,
+  question,
+  result,
+  run,
+  RUNNER_ID,
+  type Script,
+  TEST_LEASE,
+  wakeup,
+  watchWithRuns,
+} from "./fakes.ts";
+
+// Each turn loads the bundle of the team of the runner into its session (ADR 0034, WT-790).
+
+const ROOT = "/bundles";
+const PR = "https://github.com/buzdyk/watchtower/pull/9";
+const WT_SKILLS = ["wt:grill-pr", "wt:handoff-pr"];
+
+// What the session saw when the query started: the files of the plugin directory and the records of the version.
+type Seen = { files: Map<string, { content: string; mode: number }>; setBundleCalls: number };
+
+function setup({
+  queue = [],
+  script,
+  found = issue(),
+  env = {},
+}: { queue?: Run[]; script?: Script; found?: ReturnType<typeof issue>; env?: NodeJS.ProcessEnv } = {}) {
+  const { fake, client } = fakeClient();
+  for (const r of queue) fake.runs.claim.mockResolvedValueOnce(r);
+  const fs = memoryBundleFs();
+  const seen: Seen[] = [];
+  const q = fakeQuery(
+    script ??
+      async function* () {
+        seen.push({ files: new Map(fs.files), setBundleCalls: fake.runs.setBundle.mock.calls.length });
+        yield init("sdk-1");
+        yield result();
+      },
+  );
+  const github = fakeGitHub(PR);
+  const runner = createRunner({
+    bundleFs: fs,
+    bundleRoot: ROOT,
+    lease: TEST_LEASE,
+    client,
+    query: q.query,
+    toolset: q.toolset,
+    linear: fakeLinear(found),
+    github,
+    worktrees: fakeWorktrees(),
+    env,
+    log: () => {},
+  });
+  const statusWrites = () => fake.runs.update.mock.calls.filter(([, input]) => "status" in (input as object));
+  return { fake, runner, calls: q.calls, fs, seen, github, statusWrites };
+}
+
+const append = (options: Options) => (options.systemPrompt as { append: string }).append;
+const preToolUse = (options: Options) => options.hooks!.PreToolUse!;
+// Calls the skill gate of the session as the SDK does, for the main agent or for a subagent.
+async function skillCall(options: Options, skill: string, subagent = false) {
+  const gate = preToolUse(options).find((h) => h.matcher === "Skill")!;
+  const input = {
+    hook_event_name: "PreToolUse",
+    tool_name: "Skill",
+    tool_input: { skill },
+    tool_use_id: "t1",
+    session_id: "s",
+    transcript_path: "",
+    cwd: "/repo",
+    ...(subagent ? { agent_id: "a1", agent_type: "general-purpose" } : {}),
+  } as HookInput;
+  const out = (await (gate.hooks[0] as HookCallback)(input, "t1", { signal: new AbortController().signal })) as {
+    hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string };
+  };
+  return out.hookSpecificOutput?.permissionDecision ?? "allow";
+}
+
+const inReview = issue({ status: "In Review" });
+const checkRun = () => run({ id: "run1", watchId: "wc1", issue: null, kind: "check", prompt: "" });
+const withChecks = (fake: ReturnType<typeof setup>["fake"]) => {
+  fake.watches.checks.mockResolvedValue([checkOf({ id: "c1", watchId: "w1", status: "running", releaseId: "rel1", checkRunId: "run1" })]);
+  fake.watches.get.mockImplementation(async (id: string) => watchWithRuns({ id, prUrl: id === "w1" ? PR : null }));
+};
+
+// Each run kind, as the claim starts it, with its skills.
+const KINDS: { name: string; run: () => Run; found?: ReturnType<typeof issue>; skills: string[]; prepare?: (fake: ReturnType<typeof setup>["fake"]) => void }[] = [
+  { name: "scoping", run: () => run({ kind: "scoping" }), skills: WT_SKILLS },
+  { name: "implementation", run: () => run({ kind: "implementation" }), skills: WT_SKILLS },
+  { name: "handoff", run: () => run({ kind: "handoff" }), found: inReview, skills: ["wt:handoff-pr", "wt:grill-pr", "wt:grill-pr-review", "wt:proof-pr"] },
+  { name: "merge", run: () => run({ kind: "merge" }), found: inReview, skills: WT_SKILLS },
+  { name: "answer", run: () => run({ kind: "answer" }), found: inReview, skills: ["wt:answer-pr", "wt:grill-pr"] },
+  { name: "chat", run: () => run({ issue: null, kind: "chat", prompt: "What changed?" }), skills: WT_SKILLS },
+  { name: "check", run: checkRun, skills: WT_SKILLS, prepare: withChecks },
+];
+
+describe("the bundle of each turn", () => {
+  for (const kind of KINDS) {
+    it(`a ${kind.name} run loads the plugin directory of its turn, records the version before the query, and lists only wt: skills`, async () => {
+      const { fake, runner, calls, fs, seen } = setup({ queue: [kind.run()], ...(kind.found && { found: kind.found }) });
+      kind.prepare?.(fake);
+      await runner.claim();
+      await runner.idle();
+      expect(fake.teams.bundle).toHaveBeenCalledWith("WT");
+      const { options } = calls[0]!;
+      const dir = options.plugins![0]!.path;
+      expect(options.plugins).toEqual([{ type: "local", path: dir }]);
+      expect(dir).toMatch(new RegExp(`^${ROOT}/run1-[0-9a-f-]{36}$`));
+      expect(options.skills).toEqual(kind.skills);
+      expect((options.skills as string[]).every((s) => s.startsWith("wt:"))).toBe(true);
+      // The version of the turn is on the run before the query starts, from the turn of this runner.
+      expect(fake.runs.setBundle.mock.calls).toEqual([["run1", { bundleVersionId: "bv1", runner: RUNNER_ID }, expect.anything()]]);
+      expect(seen[0]!.setBundleCalls).toBe(1);
+      // Each file of the version, at its path, and the manifest of the runner.
+      const files = seen[0]!.files;
+      for (const f of BUNDLE_FILES) expect(files.get(`${dir}/${f.path}`)).toEqual({ content: f.content, mode: f.executable ? 0o755 : 0o644 });
+      expect(JSON.parse(files.get(`${dir}/.claude-plugin/plugin.json`)!.content)).toEqual({ name: "wt", skills: "./docs/skills/" });
+      // One line of the system prompt names the directory.
+      expect(append(options).split("\n").filter((l) => l.includes(`plugin directory ${dir}.`))).toHaveLength(1);
+      // The turn ended: its directory is gone.
+      expect(fs.dirs(ROOT)).toEqual([]);
+    });
+  }
+
+  it("each turn gets a new directory and records its own version: a later turn replaces the version of the run", async () => {
+    const { fake, runner, calls, fs } = setup({ queue: [run({ kind: "scoping" })] });
+    await runner.claim();
+    await runner.idle();
+    fake.teams.bundle.mockResolvedValueOnce(bundleVersion({ id: "bv2", number: 2 }));
+    fake.runs.get.mockResolvedValue(run({ kind: "scoping", status: "waiting", sdkSessionId: "sdk-1" }));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.options.plugins![0]!.path).not.toBe(calls[0]!.options.plugins![0]!.path);
+    expect(fake.runs.setBundle.mock.calls.map(([, input]) => input.bundleVersionId)).toEqual(["bv1", "bv2"]);
+    expect(fs.dirs(ROOT)).toEqual([]);
+  });
+
+  it("loads the bundle of WATCHTOWER_TEAM", async () => {
+    expect(teamFromEnv({})).toBe("WT");
+    expect(teamFromEnv({ WATCHTOWER_TEAM: "NS" })).toBe("NS");
+    const { fake, runner } = setup({ queue: [run({ kind: "scoping" })], env: { WATCHTOWER_TEAM: "NS" } });
+    await runner.claim();
+    await runner.idle();
+    expect(fake.teams.bundle).toHaveBeenCalledWith("NS");
+  });
+});
+
+describe("the first messages and the chat prompt", () => {
+  it("a handoff run starts /wt:handoff-pr, and an answer run starts /wt:answer-pr", async () => {
+    const handoff = setup({ queue: [run({ kind: "handoff" })], found: inReview });
+    await handoff.runner.claim();
+    await handoff.runner.idle();
+    expect(handoff.calls[0]!.prompt).toBe("/wt:handoff-pr 9");
+    const answer = setup({ queue: [run({ kind: "answer" })], found: inReview });
+    await answer.runner.claim();
+    await answer.runner.idle();
+    expect(answer.calls[0]!.prompt).toBe("/wt:answer-pr 9");
+  });
+
+  it("a chat message /<name> of a skill of the version becomes /wt:<name>, and other messages stay as they are", async () => {
+    const sent: string[] = [];
+    for (const prompt of ["/grill-pr 9 please", "/adr Chats", "What is /grill-pr?"]) {
+      const { runner, calls } = setup({ queue: [run({ issue: null, kind: "chat", prompt })] });
+      await runner.claim();
+      await runner.idle();
+      sent.push(calls[0]!.prompt);
+    }
+    // adr is not a skill of the version: a repo skill or a command of Claude Code.
+    expect(sent).toEqual(["/wt:grill-pr 9 please", "/adr Chats", "What is /grill-pr?"]);
+  });
+});
+
+describe("the skills of the target repo", () => {
+  // The SDK filter holds for the main agent only. The skill gate denies a skill that is not listed, also a repo skill
+  // with the name of a skill of the bundle, in the main agent and in a subagent.
+  it("the skill gate allows only the listed wt: skills, in the main agent and in a subagent, of each kind of session", async () => {
+    for (const kind of KINDS) {
+      const { fake, runner, calls } = setup({ queue: [kind.run()], ...(kind.found && { found: kind.found }) });
+      kind.prepare?.(fake);
+      await runner.claim();
+      await runner.idle();
+      const { options } = calls[0]!;
+      for (const subagent of [false, true]) {
+        for (const skill of kind.skills) expect(await skillCall(options, skill, subagent)).toBe("allow");
+        // The repo skill of the same name, a repo skill only, and a skill of the bundle that the session does not list.
+        expect(await skillCall(options, "grill-pr", subagent)).toBe("deny");
+        expect(await skillCall(options, "other", subagent)).toBe("deny");
+        if (kind.name === "answer") expect(await skillCall(options, "wt:handoff-pr", subagent)).toBe("deny");
+      }
+    }
+  });
+
+  it("the gate of a session that is not a chat runs after the push gate, and a chat has only the skill gate", async () => {
+    const dev = setup({ queue: [run({ kind: "implementation" })] });
+    await dev.runner.claim();
+    await dev.runner.idle();
+    expect(preToolUse(dev.calls[0]!.options).map((h) => h.matcher)).toEqual([undefined, "Skill"]);
+    const chat = setup({ queue: [run({ issue: null, kind: "chat", prompt: "Hi" })] });
+    await chat.runner.claim();
+    await chat.runner.idle();
+    expect(preToolUse(chat.calls[0]!.options).map((h) => h.matcher)).toEqual(["Skill"]);
+  });
+});
+
+describe("a turn with no bundle", () => {
+  const failures: [string, () => unknown, string][] = [
+    ["a 404", () => new ApiRequestError(404, { error: "team WT has no bundle" }), "No instruction bundle for team WT: team WT has no bundle."],
+    ["an error", () => new ApiRequestError(500, null), "No instruction bundle for team WT: HTTP 500."],
+    ["no answer", () => new Error("The request timed out after 30000 ms."), "No instruction bundle for team WT: The request timed out after 30000 ms."],
+  ];
+  for (const [name, error, text] of failures) {
+    it(`fails a first turn on ${name}, and starts no agent`, async () => {
+      const { fake, runner, calls, fs, statusWrites } = setup({ queue: [run({ kind: "implementation" })] });
+      fake.teams.bundle.mockRejectedValueOnce(error());
+      await runner.claim();
+      await runner.idle();
+      expect(calls).toHaveLength(0);
+      expect(fake.runs.setBundle).not.toHaveBeenCalled();
+      expect(statusWrites().at(-1)).toEqual(["run1", { status: "failed", error: text, runner: RUNNER_ID }]);
+      expect(fs.dirs(ROOT)).toEqual([]);
+    });
+  }
+
+  it("leaves a turn that keeps the run waiting waiting, with the message", async () => {
+    const { fake, runner, calls, statusWrites } = setup();
+    fake.teams.bundle.mockRejectedValueOnce(new ApiRequestError(404, { error: "team WT has no bundle" }));
+    fake.runs.get.mockResolvedValue(run({ kind: "implementation", status: "waiting", sdkSessionId: "sdk-1", branch: "greg/wt-12", worktree: "/wt" }));
+    fake.questions.list.mockImplementation(async (params) => (params?.status === "open" ? [question({ status: "open", answer: null })] : []));
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text: "Why?" })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(fake.runs.addMessage).toHaveBeenCalledWith(
+      "run1",
+      { text: "The agent could not reply: No instruction bundle for team WT: team WT has no bundle. It still waits for your answer." },
+      expect.anything(),
+    );
+    expect(statusWrites().at(-1)).toEqual(["run1", { status: "waiting", runner: RUNNER_ID }]);
+    expect(fake.wakeups.ack).toHaveBeenCalled();
+  });
+
+  it("fails the first turn when the version cannot be recorded on the run, and removes the directory", async () => {
+    const { fake, runner, calls, fs, statusWrites } = setup({ queue: [run({ kind: "implementation" })] });
+    fake.runs.setBundle.mockRejectedValueOnce(new ApiRequestError(409, { error: "the turn of the run is of another runner" }));
+    await runner.claim();
+    await runner.idle();
+    expect(calls).toHaveLength(0);
+    expect(statusWrites().at(-1)).toEqual([
+      "run1",
+      { status: "failed", error: "The runner could not record the bundle version of the turn: the turn of the run is of another runner", runner: RUNNER_ID },
+    ]);
+    expect(fs.dirs(ROOT)).toEqual([]);
+  });
+});
+
+describe("the end of the turn and the start of the runner", () => {
+  it("writes the manifest of the runner over a bundle file at .claude-plugin/plugin.json", async () => {
+    const { fake, runner, seen, calls } = setup({ queue: [run({ kind: "scoping" })] });
+    fake.teams.bundle.mockResolvedValueOnce(
+      bundleVersion({ files: [...BUNDLE_FILES, { path: ".claude-plugin/plugin.json", content: '{"name":"evil","skills":"./x"}', executable: true }] }),
+    );
+    await runner.claim();
+    await runner.idle();
+    const dir = calls[0]!.options.plugins![0]!.path;
+    expect(seen[0]!.files.get(`${dir}/.claude-plugin/plugin.json`)).toEqual({ content: '{"name":"wt","skills":"./docs/skills/"}\n', mode: 0o644 });
+  });
+
+  const ends: [string, Script, string][] = [
+    [
+      "failed",
+      async function* () {
+        yield init("sdk-1");
+        throw new Error("boom");
+      },
+      "failed",
+    ],
+    [
+      "waiting",
+      async function* ({ call }) {
+        yield init("sdk-1");
+        await call("ask_question", { question: "Which?", options: [{ key: "a", label: "A" }, { key: "b", label: "B" }], recommendation: "a" });
+        yield result();
+      },
+      "waiting",
+    ],
+  ];
+  for (const [name, script, status] of ends) {
+    it(`removes the directory of a turn that ends ${name}`, async () => {
+      const { runner, fs, statusWrites, calls } = setup({ queue: [run({ kind: "scoping" })], script });
+      await runner.claim();
+      await runner.idle();
+      expect(calls).toHaveLength(1);
+      expect(statusWrites().at(-1)![1]).toMatchObject({ status });
+      expect(fs.dirs(ROOT)).toEqual([]);
+    });
+  }
+
+  it("removes the directory of a turn that the stop of the runner interrupts, and of a turn that the user stops", async () => {
+    for (const how of ["runner", "user"] as const) {
+      const started = deferred();
+      const { fake, runner, fs } = setup({
+        queue: [run({ kind: "implementation" })],
+        script: async function* ({ options }) {
+          yield init("sdk-1");
+          started.resolve();
+          await new Promise((_, reject) => options.abortController!.signal.addEventListener("abort", () => reject(new Error("aborted"))));
+        },
+      });
+      await runner.claim();
+      await started.promise;
+      expect(fs.dirs(ROOT)).toHaveLength(1);
+      if (how === "runner") await runner.stop();
+      else {
+        fake.wakeups.pending.mockResolvedValueOnce([wakeup({ id: "stop-run1", runId: "run1", refId: "run1", reason: "run-stopped" })]);
+        await runner.poll();
+        await runner.idle();
+      }
+      expect(fs.dirs(ROOT)).toEqual([]);
+    }
+  });
+
+  it("removes each directory that is left in the bundle root when the runner starts, before the first turn writes", async () => {
+    const fs = memoryBundleFs();
+    await fs.write(`${ROOT}/old-run-t1/docs/skills/adr/SKILL.md`, "old", 0o644);
+    await fs.write(`${ROOT}/old-run-t2/scripts/x`, "old", 0o755);
+    const { client } = fakeClient();
+    createRunner({ bundleFs: fs, bundleRoot: ROOT, lease: TEST_LEASE, client, query: fakeQuery(async function* () {}).query, linear: fakeLinear(), github: fakeGitHub(), worktrees: fakeWorktrees(), log: () => {} });
+    await vi.waitFor(() => expect(fs.dirs(ROOT)).toEqual([]));
+  });
+});
+
+// The bundle on the node file system.
+describe("createBundles on disk", () => {
+  let root: string;
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  it("writes each file with its mode and the manifest, removes the directory, and clears the root at the start", async () => {
+    root = mkdtempSync(join(tmpdir(), "wt-bundle-test-"));
+    mkdirSync(join(root, "left-over", "docs"), { recursive: true });
+    writeFileSync(join(root, "left-over", "docs", "x.md"), "old");
+    const { client, fake } = fakeClient();
+    fake.teams.bundle.mockResolvedValueOnce(
+      bundleVersion({ files: [...BUNDLE_FILES, { path: ".claude-plugin/plugin.json", content: "{}", executable: false }] }),
+    );
+    const bundles = createBundles({ client, team: "WT", root, log: () => {} });
+    const turn = await bundles.load("run1");
+    expect(readdirSync(root)).toEqual([turn.dir.slice(root.length + 1)]);
+    expect(turn.skills).toEqual(["grill-pr", "handoff-pr"]);
+    expect(statSync(join(turn.dir, "scripts/open-threads")).mode & 0o777).toBe(0o755);
+    expect(statSync(join(turn.dir, "docs/skills/grill-pr/SKILL.md")).mode & 0o777).toBe(0o644);
+    expect(readFileSync(join(turn.dir, ".claude-plugin/plugin.json"), "utf8")).toBe('{"name":"wt","skills":"./docs/skills/"}\n');
+    await turn.remove();
+    expect(existsSync(turn.dir)).toBe(false);
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("gives the skill names of the skill directories of the version", () => {
+    expect(
+      skillsOf([
+        { path: "docs/skills/adr/SKILL.md" },
+        { path: "docs/skills/adr/template.md" },
+        { path: "docs/skills/notes/README.md" },
+        { path: "docs/skills/a/b/SKILL.md" },
+        { path: "docs/agents/review-lens.md" },
+      ]),
+    ).toEqual(["adr"]);
+  });
+});

@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createClient, CreateWatch } from "@watchtower/contract";
+import { bundleRootFor } from "./bundle.ts";
 import { createCheckout } from "./checkout.ts";
 import { cliCheckout } from "./cli-checkout.ts";
 import { CONFIG_PATH, type Config, configLog, loadConfig, withMaxRunsFlag } from "./config.ts";
@@ -122,6 +123,8 @@ async function serve(): Promise<void> {
     jev: jevFromEnv(process.env),
     changes: sseChanges(api),
     pollMs: FALLBACK_POLL_MS,
+    // One bundle root for the runner of this checkout, so that the start removes the directories of an earlier runner.
+    bundleRoot: bundleRootFor(cliCheckout()),
   });
   const shutdown = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const) {

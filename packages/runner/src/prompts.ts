@@ -1,4 +1,5 @@
 import type { Check, Client, Finding, FindingAnswer, OpsAction, Question, Review, RunKind, Wakeup } from "@watchtower/contract";
+import { PLUGIN } from "./bundle.ts";
 import { DISK_PATHS } from "./disk.ts";
 import type { LinearIssue } from "./linear.ts";
 
@@ -70,18 +71,29 @@ const ENOSPC_LINE = `On ENOSPC ("no space left on device"), stop the step. Do no
 const OPEN_FINDING_LINE =
   "A finding of a grill or a review that you do not fix is an extraction: call record_extraction for it. Do not put it only in the PR body.";
 
-// The lines of a handoff run on the PR with this number (ADR 0009).
-function handoffLines(pr: number): string[] {
+// The path of a file of the bundle: in the plugin directory of the turn, or relative to the checkout when the session
+// loads no bundle.
+function inBundle(bundle: string | null, path: string): string {
+  return bundle ? `${bundle}/${path}` : path;
+}
+
+// The line of the plugin directory of the turn (ADR 0034).
+export function bundleLine(bundle: string): string {
+  return `The skills, the bindings and the scripts of this run are in the plugin directory ${bundle}. In a skill, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /${PLUGIN}:<name>.`;
+}
+
+// The lines of a handoff run on the PR with this number (ADR 0009). bundle: the plugin directory of the turn.
+function handoffLines(pr: number, bundle: string | null): string[] {
   return [
     `This is a handoff run on PR #${pr}. You and each subagent write to GitHub and Linear only through the runner tools: push_branch, update_pr, upload_proof and save_issue_document.`,
-    "docs/agents/runner-tools.md maps each write of the skills to its runner tool. Nothing merges, closes or opens a PR from this run.",
+    `${inBundle(bundle, "docs/agents/runner-tools.md")} maps each write of the skills to its runner tool. Nothing merges, closes or opens a PR from this run.`,
     `Only you, the main agent, ask the user, with ask_question. A subagent cannot ask: tell each subagent to stop with \`QUESTIONS — PR #${pr} <step>\` and its questions.`,
     `Tell each subagent that builds, installs, tests or starts the stack: on ENOSPC, stop with \`QUESTIONS — PR #${pr} <step>\` and put the output of \`${DF_COMMAND}\` in its report. Do not copy files from other runs, worktrees or /tmp.`,
     "Call ask_question only when no subagent still runs. The call ends the turn and stops each subagent that still runs.",
     "After the answer, start a new subagent for that step. Give it the report of the earlier subagent and the answers.",
     "This run has no hand_back, and the issue stays In Review. Put a gap in the spec in a question with ask_question or in record_extraction.",
     "When an item takes its recommendation without a question, call record_decision for it.",
-    "This run is the author and the reviewer of a review round of the PR. You and each subagent write the round with open_review, post_finding, answer_finding, resolve_finding and close_review, as /handoff-pr says. Different agents hold the two seats.",
+    `This run is the author and the reviewer of a review round of the PR. You and each subagent write the round with open_review, post_finding, answer_finding, resolve_finding and close_review, as /${PLUGIN}:handoff-pr says. Different agents hold the two seats.`,
   ];
 }
 
@@ -95,15 +107,15 @@ function mergeLines(pr: number): string[] {
   ];
 }
 
-// The lines of an answer run on the PR with this number (ADR 0025).
-function answerLines(pr: number): string[] {
+// The lines of an answer run on the PR with this number (ADR 0025). bundle: the plugin directory of the turn.
+function answerLines(pr: number, bundle: string | null): string[] {
   return [
-    `This is an answer run on PR #${pr}. It works the open review threads with /answer-pr, and drafts one reply for each thread.`,
+    `This is an answer run on PR #${pr}. It works the open review threads with /${PLUGIN}:answer-pr, and drafts one reply for each thread.`,
     "This run does not push and does not post. Commit each fix with its pinning test on the current branch. git push, gh pr comment, gh pr review and each gh api write are blocked.",
-    "In this run, §6 of /answer-pr ends at save_replies: call it with the pinned head sha and the draft replies, then end. Do not wait for the user to say send. The user reads, edits and sends the replies from the watch, and the runner then pushes and posts.",
-    `Take each threadId from \`scripts/open-threads ${pr} --json\`.`,
+    `In this run, §6 of /${PLUGIN}:answer-pr ends at save_replies: call it with the pinned head sha and the draft replies, then end. Do not wait for the user to say send. The user reads, edits and sends the replies from the watch, and the runner then pushes and posts.`,
+    `Take each threadId from \`${inBundle(bundle, "scripts/open-threads")} ${pr} --json\`.`,
     "A thread triaged File gets record_extraction. Its reply names the title of the extraction and says that the user files it from the watch.",
-    "docs/agents/runner-tools.md maps each write of the skills to its runner tool.",
+    `${inBundle(bundle, "docs/agents/runner-tools.md")} maps each write of the skills to its runner tool.`,
     `Only you, the main agent, ask the user with ask_question and call save_replies. A subagent cannot: tell each subagent to stop with \`QUESTIONS — PR #${pr} <step>\` and its questions, and to put its draft replies in its report.`,
     `Tell each subagent that builds, installs, tests or starts the stack: on ENOSPC, stop with \`QUESTIONS — PR #${pr} <step>\` and put the output of \`${DF_COMMAND}\` in its report. Do not copy files from other runs, worktrees or /tmp.`,
     "Call ask_question only when no subagent still runs. The call ends the turn and stops each subagent that still runs.",
@@ -119,6 +131,7 @@ function answerLines(pr: number): string[] {
 // `key` is the issue of a chat run. Only a chat run gets its line.
 // `checks` is false when the run has no record_check, because its repo is not the repo of Watch Tower.
 // `search` is true for a scoping run and a chat: they have search_web (ADR 0030).
+// `bundle` is the plugin directory of the turn (ADR 0034). Null: the session loads no bundle.
 export function systemAppend(
   linear = false,
   issue = true,
@@ -127,6 +140,7 @@ export function systemAppend(
   key: string | null = null,
   checks = true,
   search = false,
+  bundle: string | null = null,
 ): string {
   const decide = [
     ...DECIDE_LINES,
@@ -143,7 +157,8 @@ export function systemAppend(
     ...(chat ? CHAT_EXTRACTION_LINES : EXTRACTION_LINES),
     ...(chat ? CHAT_LINES : []),
     ...(chat && key ? [issueKeyLine(key)] : []),
-    ...(handoff ? onPrLines(handoff) : []),
+    ...(bundle ? [bundleLine(bundle)] : []),
+    ...(handoff ? onPrLines(handoff, bundle) : []),
     ...(search ? SEARCH_LINES : []),
     ...read,
   ].join("\n");
@@ -179,9 +194,11 @@ function testPrLines(pr: number): string[] {
 
 // The system prompt of a check run (ADR 0024). It has no record_decision and no record_check, and it writes no file.
 // testPr: the number of the test PR when the run has the test tools (ADR 0027).
-export function checkSystemAppend(linear: boolean, testPr: number | null = null): string {
+// bundle: the plugin directory of the turn (ADR 0034).
+export function checkSystemAppend(linear: boolean, testPr: number | null = null, bundle: string | null = null): string {
   return [
     "You run inside Watch Tower. Use the mcp__watchtower__ tools to reach it.",
+    ...(bundle ? [bundleLine(bundle)] : []),
     ...DECIDE_LINES,
     ...ASK_LINES,
     ...EXTRACTION_LINES,
@@ -204,19 +221,19 @@ export function checkPrompt(sha: string | null, checks: CheckOfRun[]): string {
   ].join("\n");
 }
 
-function onPrLines({ pr, merge, answer }: { pr: number; merge?: boolean; answer?: boolean }): string[] {
+function onPrLines({ pr, merge, answer }: { pr: number; merge?: boolean; answer?: boolean }, bundle: string | null): string[] {
   if (merge) return mergeLines(pr);
-  return answer ? answerLines(pr) : handoffLines(pr);
+  return answer ? answerLines(pr, bundle) : handoffLines(pr, bundle);
 }
 
-// The first message of an answer run runs the skill on the PR.
+// The first message of an answer run runs the skill of the bundle on the PR.
 export function answerPrompt(pr: number): string {
-  return `/answer-pr ${pr}`;
+  return `/${PLUGIN}:answer-pr ${pr}`;
 }
 
-// The first message of a handoff run runs the skill on the PR.
+// The first message of a handoff run runs the skill of the bundle on the PR.
 export function handoffPrompt(pr: number): string {
-  return `/handoff-pr ${pr}`;
+  return `/${PLUGIN}:handoff-pr ${pr}`;
 }
 
 // The first message of a merge run. The runner fetched origin before the run starts, and fetches before each resume (WT-587).
@@ -254,9 +271,16 @@ export function withUserMessage(prompt: string, message: string): string {
 }
 
 // The first message of a chat run, or of a run in a watch without an issue: the message of the user as it
-// is. So a message such as "/adr" runs the skill.
+// is. So a message such as "/adr" runs the skill: the turn gives it the name of the bundle (skillPrompt).
 export function chatPrompt(message: string): string {
   return message.trim() || "The user started this run with no message. Ask what to do.";
+}
+
+// A prompt that starts with /<name> of a skill of the bundle runs the skill of the bundle: /wt:<name>. A repo skill of
+// the same name does not run. Another prompt stays as it is.
+export function skillPrompt(prompt: string, skills: readonly string[]): string {
+  const name = /^\/([^\s/:]+)(?=\s|$)/.exec(prompt)?.[1];
+  return name !== undefined && skills.includes(name) ? `/${PLUGIN}:${prompt.slice(1)}` : prompt;
 }
 
 // What a scoping prompt on an issue gets besides the issue. `children` are the sub-issues of the

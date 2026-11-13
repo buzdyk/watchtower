@@ -182,3 +182,9 @@ export function parseConfig(text: string, path = "watchtower.yaml"): { config: C
   }
   return { config, set };
 }
+
+// The team of the runner (ADR 0033): WATCHTOWER_TEAM, else WT. The runs load the bundle of this team (ADR 0034). Only
+// this function reads WATCHTOWER_TEAM, so that WT-427 can change its default in one place.
+export function teamFromEnv(env: NodeJS.ProcessEnv): string {
+  return env.WATCHTOWER_TEAM || "WT";
+}

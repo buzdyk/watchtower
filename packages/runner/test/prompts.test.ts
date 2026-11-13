@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, prNumber, resumePrompt, systemAppend, chatPrompt } from "../src/prompts.ts";
+import { answerPrompt, answersPrompt, checkSystemAppend, handoffPrompt, issuePrompt, mergePrompt, opsPrompt, prNumber, resumePrompt, skillPrompt, systemAppend, chatPrompt } from "../src/prompts.ts";
 import { fakeClient, issue, question, review, verdictOf, wakeup } from "./fakes.ts";
 
 describe("record_extraction in the prompts", () => {
@@ -150,8 +150,8 @@ describe("suggest_issues in the prompts", () => {
 });
 
 describe("handoff prompts", () => {
-  it("start the run with /handoff-pr and the PR number", () => {
-    expect(handoffPrompt(prNumber("https://github.com/buzdyk/watchtower/pull/42"))).toBe("/handoff-pr 42");
+  it("start the run with /wt:handoff-pr of the bundle and the PR number", () => {
+    expect(handoffPrompt(prNumber("https://github.com/buzdyk/watchtower/pull/42"))).toBe("/wt:handoff-pr 42");
     expect(() => prNumber("https://github.com/buzdyk/watchtower")).toThrow("is not the URL of a GitHub PR");
   });
 
@@ -168,7 +168,7 @@ describe("handoff prompts", () => {
 
   it("tell only a handoff run that it writes a review round, with the review and verdict tools", () => {
     const line =
-      /^This run is the author and the reviewer of a review round of the PR\. You and each subagent write the round with open_review, post_finding, answer_finding, resolve_finding and close_review, as \/handoff-pr says\. Different agents hold the two seats\.$/m;
+      /^This run is the author and the reviewer of a review round of the PR\. You and each subagent write the round with open_review, post_finding, answer_finding, resolve_finding and close_review, as \/wt:handoff-pr says\. Different agents hold the two seats\.$/m;
     expect(systemAppend(true, true, { pr: 42 })).toMatch(line);
     expect(systemAppend(true, true, { pr: 42, merge: true })).not.toMatch(line);
     expect(systemAppend(true, true)).not.toMatch(line);
@@ -178,13 +178,13 @@ describe("handoff prompts", () => {
 describe("answer prompts", () => {
   const append = systemAppend(true, true, { pr: 42, answer: true });
 
-  it("start the run with /answer-pr and the PR number", () => {
-    expect(answerPrompt(prNumber("https://github.com/buzdyk/watchtower/pull/42"))).toBe("/answer-pr 42");
+  it("start the run with /wt:answer-pr of the bundle and the PR number", () => {
+    expect(answerPrompt(prNumber("https://github.com/buzdyk/watchtower/pull/42"))).toBe("/wt:answer-pr 42");
   });
 
   it("end §6 at save_replies, and leave the send to the user on the watch", () => {
     expect(append).toContain("This is an answer run on PR #42.");
-    expect(append).toContain("§6 of /answer-pr ends at save_replies");
+    expect(append).toContain("§6 of /wt:answer-pr ends at save_replies");
     expect(append).toContain("The user reads, edits and sends the replies from the watch");
     expect(append).toContain("This run does not push and does not post.");
   });
@@ -209,6 +209,53 @@ describe("answer prompts", () => {
     expect(append).not.toMatch(/push_branch|update_pr|upload_proof|save_issue_document/);
     expect(systemAppend(true, true, { pr: 42 })).not.toContain("save_replies");
     expect(systemAppend(true, true, { pr: 42, merge: true })).not.toContain("save_replies");
+  });
+});
+
+// The plugin directory of the turn holds the skills, the bindings and the scripts (ADR 0034).
+describe("bundle lines", () => {
+  const dir = "/tmp/watchtower-bundles/abc/run1-t1";
+
+  it("name the plugin directory in the system prompt of each session, and say how its paths and skill names read", () => {
+    const line = `The skills, the bindings and the scripts of this run are in the plugin directory ${dir}. In a skill, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /wt:<name>.`;
+    const sessions = [
+      systemAppend(true, true, undefined, false, null, true, false, dir),
+      systemAppend(true, true, { pr: 42 }, false, null, true, false, dir),
+      systemAppend(true, true, { pr: 42, answer: true }, false, null, true, false, dir),
+      systemAppend(true, true, { pr: 42, merge: true }, false, null, true, false, dir),
+      systemAppend(true, true, undefined, false, null, true, true, dir),
+      systemAppend(true, false, undefined, true, null, true, true, dir),
+      checkSystemAppend(true, null, dir),
+      checkSystemAppend(true, 7, dir),
+    ];
+    for (const append of sessions) expect(append.split("\n").filter((l) => l === line)).toHaveLength(1);
+    expect(systemAppend(true, true)).not.toContain("plugin directory");
+  });
+
+  it("give the binding of the runner tools and open-threads with the full path in the plugin directory", () => {
+    const handoff = systemAppend(true, true, { pr: 42 }, false, null, true, false, dir);
+    const answer = systemAppend(true, true, { pr: 42, answer: true }, false, null, true, false, dir);
+    expect(handoff).toContain(`${dir}/docs/agents/runner-tools.md maps each write of the skills to its runner tool.`);
+    expect(answer).toContain(`${dir}/docs/agents/runner-tools.md maps each write of the skills to its runner tool.`);
+    expect(answer).toContain(`Take each threadId from \`${dir}/scripts/open-threads 42 --json\`.`);
+    // Each other line gives a binding or a script with its full path.
+    for (const append of [handoff, answer]) {
+      const lines = append.split("\n").filter((l) => !l.includes("plugin directory"));
+      expect(lines.filter((l) => /(^|[\s`])(docs\/agents|scripts)\//.test(l))).toEqual([]);
+    }
+  });
+
+  it("give a chat message /<name> of a skill of the bundle the name of the plugin, and keep other messages", () => {
+    const skills = ["adr", "grill-pr"];
+    expect(skillPrompt("/adr", skills)).toBe("/wt:adr");
+    expect(skillPrompt("/grill-pr 42 and more", skills)).toBe("/wt:grill-pr 42 and more");
+    expect(skillPrompt("/adr\nwith a second line", skills)).toBe("/wt:adr\nwith a second line");
+    // A repo skill or a command that is not in the bundle, a name with the plugin, and a message that is not a command.
+    expect(skillPrompt("/other x", skills)).toBe("/other x");
+    expect(skillPrompt("/adrs", skills)).toBe("/adrs");
+    expect(skillPrompt("/wt:adr", skills)).toBe("/wt:adr");
+    expect(skillPrompt("Run /adr please", skills)).toBe("Run /adr please");
+    expect(skillPrompt(" /adr", skills)).toBe(" /adr");
   });
 });
 

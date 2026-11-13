@@ -37,6 +37,7 @@ import {
   RUNNER_ID,
   TEST_LEASE,
   wakeup,
+  memoryBundleFs,
 } from "./fakes.ts";
 
 const MIN_FREE = 5 * GIB;
@@ -494,6 +495,7 @@ function setup(disks: DiskSpace[] | (() => Promise<DiskSpace[]>) | DiskPort) {
     check: vi.fn<DiskPort["check"]>(port.check),
   };
   const runner = createRunner({
+    bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
     client,
     query: q.query,

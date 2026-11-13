@@ -15,7 +15,7 @@ import {
   stackReportFromEnv,
   type StackReportPort,
 } from "../src/stack-report.ts";
-import { fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, run, TEST_LEASE } from "./fakes.ts";
+import { fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, run, TEST_LEASE, memoryBundleFs } from "./fakes.ts";
 
 const temps: string[] = [];
 afterEach(async () => {
@@ -692,6 +692,7 @@ describe("the report of the runner of the cli", () => {
 describe("the report in the runner", () => {
   function runnerWith(stacksReport: StackReportPort | undefined, clock: { t: number }) {
     return createRunner({
+      bundleFs: memoryBundleFs(),
       client: fakeClient().client,
       query: () => (async function* () {})(),
       linear: fakeLinear(),

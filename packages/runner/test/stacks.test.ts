@@ -21,7 +21,7 @@ import {
 } from "../src/stacks.ts";
 import { createWorktrees, type ExecFn, worktreeName } from "../src/worktree.ts";
 import { CHECK_TIMEOUT_MS, TRASH, TRASH_TIMEOUT_MS } from "../src/worktree-removal.ts";
-import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, result, run, TEST_LEASE, watchWithRuns } from "./fakes.ts";
+import { fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, result, run, TEST_LEASE, watchWithRuns, memoryBundleFs } from "./fakes.ts";
 
 // realpathSync as it is, with a count of its calls: a test of the cost of a sweep reads the count.
 vi.mock("node:fs", async (actual) => {
@@ -1304,6 +1304,7 @@ describe("parseComposeLs", () => {
 describe("the sweep in the runner", () => {
   function runnerWith(stacks: StackSweepPort | undefined, clock: { t: number }, log: (line: string) => void = () => {}) {
     return createRunner({
+      bundleFs: memoryBundleFs(),
       client: fakeClient().client,
       query: () => (async function* () {})(),
       linear: fakeLinear(),
@@ -1432,6 +1433,7 @@ describe("the sweep in the runner", () => {
       yield result();
     });
     const runner = createRunner({
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
       query: q.query,
