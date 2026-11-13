@@ -327,23 +327,25 @@ const MERGE_SUBJECT = /^Merge pull request #(\d+) from \S/;
 // The PRs and the commits with no PR of a release, each oldest first.
 export type MainLine = { prs: Omit<ReleasePr, "issue">[]; commits: ReleaseCommit[] };
 
+// A full sha of git, as the Sha of the contract.
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
 // The format of the git log of mergedPrs: the sha, the parents, the subject and the body of each commit.
 export const MAIN_LINE_FORMAT = "--format=%H%x1f%P%x1f%s%x1f%b%x1e";
 
-// The main line of the output of git log --date-order --reverse with MAIN_LINE_FORMAT, of the range prevSha..HEAD
-// (ADR 0023). Its last commit is HEAD: each other commit of the range is an ancestor of HEAD, and the order puts no
-// parent after its children. The main line is the first-parent chain from HEAD down to the commits outside the
-// range. A merge commit that is not a PR merge (the merge of a pull or a release) also brings the main line of each
-// other parent. A PR merge goes in prs, and the history of its PR branch does not count. A commit that is not a
-// merge (a direct commit, a squash commit) goes in commits. The title of a PR is the first line of the body of its
-// merge commit: GitHub writes it there.
+// The main line of a git log --date-order --reverse with MAIN_LINE_FORMAT of prevSha..HEAD (ADR 0023): the last
+// entry is HEAD. The walk follows first parents from HEAD, and also each other parent of a merge that is not a PR
+// merge. A PR merge goes in prs, with the first line of its body as the title (GitHub writes it there). A commit that
+// is not a merge goes in commits. Throws on an entry with no full sha, for example a warning of git on stderr.
 export function parseMainLine(log: string, repo: string): MainLine {
   const entries = log.split("\x1e").flatMap((entry) => {
     const text = entry.replace(/^\n+/, "");
     if (text === "") return [];
     const [sha = "", parents = "", subject = "", body = ""] = text.split("\x1f");
+    const shas = [sha.trim(), ...parents.split(" ").filter(Boolean)];
+    if (!shas.every((x) => FULL_SHA.test(x))) throw new Error(`git log gave an entry with no full sha: ${tail(`${sha} ${parents}`.trim(), 200)}`);
     const pr = MERGE_SUBJECT.exec(subject.trim());
-    return [{ sha: sha.trim(), parents: parents.split(" ").filter(Boolean), subject: subject.trim(), body, pr: pr ? Number(pr[1]) : null }];
+    return [{ sha: shas[0]!, parents: shas.slice(1), subject: subject.trim(), body, pr: pr ? Number(pr[1]) : null }];
   });
   const bySha = new Map(entries.map((e) => [e.sha, e]));
   const onLine = new Set<string>();

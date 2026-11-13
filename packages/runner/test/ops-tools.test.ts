@@ -1234,6 +1234,14 @@ describe("parseMainLine and githubRepo", () => {
     expect(parseMainLine("", "o/r")).toEqual({ prs: [], commits: [] });
   });
 
+  it("throws on a warning of git before the log, and on a parent that is not a full sha", () => {
+    const [a, b] = ["a", "b"].map((x) => x.repeat(40)) as [string, string];
+    const log = `${a}\x1f${"0".repeat(40)}\x1fA\x1f\x1e\n`;
+    expect(parseMainLine(log, "o/r").commits).toEqual([commitOf(a, "A")]);
+    expect(() => parseMainLine(`warning: x\n${log}`, "o/r")).toThrow(`git log gave an entry with no full sha: warning: x\n${a}`);
+    expect(() => parseMainLine(`${b}\x1fwarning: x\x1fB\x1f\x1e\n`, "o/r")).toThrow("git log gave an entry with no full sha");
+  });
+
   it("reads owner/name from https, ssh and scp remote URLs", () => {
     expect(githubRepo("https://github.com/o/r.git")).toBe("o/r");
     expect(githubRepo("https://x-access-token:t@github.com/o/r")).toBe("o/r");
