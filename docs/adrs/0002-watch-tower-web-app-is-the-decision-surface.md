@@ -25,11 +25,12 @@ the asking agent back to work.
 - A dismiss can have a message: the reason for the dismiss.
 - A dismiss changes only Watch Tower, not Linear. A dismissed issue does not come back as a
   sighting. The user can start a watch from its issue page.
-- The issues that exist at the first sync do not become sightings. Such an issue becomes a
-  sighting when Linear changes its status after the first sync and the new status is Backlog,
-  Scoping or Todo. An edit that keeps the status does not make it a sighting. An issue that moves
-  to another team keeps the flag of its previous key. It becomes a sighting when the move comes
-  after the first sync and gives it another status that is Backlog, Scoping or Todo.
+- The issues that exist at the first sync of their team do not become sightings. Such an issue
+  becomes a sighting when Linear changes its status after the first sync of its team and the new
+  status is Backlog, Scoping or Todo. An edit that keeps the status does not make it a sighting. An
+  issue that moves to another team keeps the flag of its previous key. It becomes a sighting when
+  the move comes after the first sync of its new team and gives it another status that is Backlog,
+  Scoping or Todo.
 - Every decision the agent cannot settle on its own becomes a question with options and a
   recommendation, shown in the Watch Tower web app. The user answers there and the same run
   resumes.

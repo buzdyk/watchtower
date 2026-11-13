@@ -54,6 +54,9 @@ export type TurnOptions = {
   // The status and the error of the run before the lock of a resume turn. A stop before the turn starts puts
   // the run back to them. Undefined in the first turn of a claimed run.
   before?: { status: Run["status"]; error: string | null };
+  // The message of the user at the end of the prompt of a chat-reply turn. The turn gives a /<name> of a skill of the
+  // session at its start the name of the plugin, as it does for a prompt that starts with /<name>.
+  message?: string;
 };
 
 // interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted
@@ -95,11 +98,11 @@ const SERVER = "watchtower";
 export const NO_TURN = new Set<string>(["scoping-complete", "file-extraction", "send-replies", "run-stopped"]);
 const BASE_TOOLS = ["Read", "Glob", "Grep"];
 const IMPLEMENTATION_TOOLS = [...BASE_TOOLS, "Edit", "Write", "Bash"];
-// A handoff run starts subagents and runs the skills that the steps of its shape call (ADR 0009, ADR 0031). The names
-// are of skills of the bundle (ADR 0034).
+// A handoff run starts subagents and runs the skills that the steps of its shape call (ADR 0009, ADR 0031).
 const HANDOFF_TOOLS = [...IMPLEMENTATION_TOOLS, "Agent", "Skill"];
 // The skills of a handoff run with no stored shape: it started with /handoff-pr before the runner picked shapes, and
-// keeps them on each resume (ADR 0009, ADR 0031).
+// keeps them on each resume (ADR 0009, ADR 0031). The names in the lists of skills are of skills of the bundle
+// (ADR 0034).
 export const HANDOFF_PR_SKILLS = ["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"];
 // An answer run has the tools of a handoff run, and only the skills of /wt:answer-pr (ADR 0025).
 export const ANSWER_SKILLS = ["answer-pr", "grill-pr"];
@@ -115,7 +118,9 @@ const CHAT_SETTINGS: NonNullable<Options["settingSources"]> = ["user", "project"
 export function skillGate(skills: readonly string[]): HookCallback {
   return async (input) => {
     if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Skill") return {};
-    const skill = String((input.tool_input as { skill?: unknown } | undefined)?.skill ?? "");
+    const raw = String((input.tool_input as { skill?: unknown } | undefined)?.skill ?? "");
+    // Claude Code trims the name and removes a first "/" before it finds the skill. A name with no plugin stays denied.
+    const skill = raw.trim().replace(/^\//, "");
     if (skills.includes(skill)) return {};
     return {
       hookSpecificOutput: {
@@ -238,6 +243,7 @@ export function createAgentTurn({
       stopBeats = () => {},
       onInit,
       before,
+      message: userMessage,
     }: TurnOptions = {},
   ): Promise<TurnEnd> {
     const scoping = r.kind === "scoping";
@@ -355,11 +361,20 @@ export function createAgentTurn({
         await onStart?.();
         throw new TurnError(pr.error);
       }
-      // The instructions of the turn (ADR 0034). With no bundle, the agent does not start, and the runner does not
-      // fall back to the files of the checkout. The run records the version before the query starts.
+      // The instructions of the turn (ADR 0034). With no bundle the agent does not start: no fallback to the checkout.
+      // A handoff run lists the skills of its shape, a run with no shape those of /wt:handoff-pr, an answer run those
+      // of /wt:answer-pr, each other run all skills.
+      const listed = r.kind === "handoff" ? (r.handoffShape ? handoffSkills(r.handoffShape) : HANDOFF_PR_SKILLS) : r.kind === "answer" ? ANSWER_SKILLS : null;
+      let runSkills: readonly string[];
       try {
         bundle = await bundles.load(r.id);
-        const versionId = bundle.versionId;
+        const { versionId, number } = bundle;
+        runSkills = listed ?? bundle.skills;
+        // A version with no skill of the list cannot run the steps of the run.
+        const missing = runSkills.find((name) => !bundle!.skills.includes(name));
+        if (missing) throw new NoBundleError(`No instruction bundle for team ${bundles.team}: version ${number} has no skill ${missing}.`);
+        // A stop during the load: the turn does not record the version and does not start.
+        if (abortController.signal.aborted) throw new Error(STOPPED);
         await retryPost((o) => client.runs.setBundle(r.id, { bundleVersionId: versionId, runner }, o));
       } catch (err) {
         if (abortController.signal.aborted) throw new Error(STOPPED);
@@ -367,13 +382,16 @@ export function createAgentTurn({
         await onStart?.();
         throw new TurnError(err instanceof NoBundleError ? err.message : `The runner could not record the bundle version of the turn: ${message(err)}`);
       }
-      // The skills of the session, by their names in the plugin. A handoff run lists only the skills that the steps of
-      // its shape use, and a run with no shape, from before the runner picked shapes, the skills of /handoff-pr. An
-      // answer run lists only the skills of /answer-pr. The skill gate denies the other skills, also in a subagent.
-      const runSkills =
-        r.kind === "handoff" ? (r.handoffShape ? handoffSkills(r.handoffShape) : HANDOFF_PR_SKILLS) : r.kind === "answer" ? ANSWER_SKILLS : bundle.skills;
+      // The skills of the session, by their names in the plugin. The skill gate denies the other skills, also in a
+      // subagent.
       const skills = runSkills.map(pluginSkill);
-      const plugin = { plugins: [{ type: "local" as const, path: bundle.dir }], skills };
+      // The skills and the commands of the target repo are off: a prompt /<name> of one of them does not run it.
+      const repoSkills = await bundles.repoSkills(cwd);
+      const plugin = {
+        plugins: [{ type: "local" as const, path: bundle.dir }],
+        skills,
+        settings: { skillOverrides: Object.fromEntries(repoSkills.map((name) => [name, "off" as const])) },
+      };
       const gateSkills = { matcher: "Skill", hooks: [activity.gate(skillGate(skills))] };
       // A handoff, a merge and an answer run write to their worktree as an implementation run does.
       const implementing = r.kind === "implementation" || onPr;
@@ -469,6 +487,7 @@ export function createAgentTurn({
                       pushGate(cwd, {
                         ...(handoff ? { handoff: { pr: handoff.pr, merge: handoff.merge, answer: handoff.answer } } : {}),
                         documents: tools.tools.some((t) => t.name === SAVE_ISSUE_DOCUMENT),
+                        bundle: bundle.dir,
                       }),
                     ),
                   ],
@@ -494,8 +513,11 @@ export function createAgentTurn({
       // A stop during an await above: the turn does not start.
       if (abortController.signal.aborted) throw new Error(STOPPED);
       started = true;
-      // A chat message /<name> of a skill of the bundle runs /wt:<name>.
-      const messages = query({ prompt: skillPrompt(prompt, bundle.skills), options });
+      // A chat message /<name> of a skill of the session runs /wt:<name>: the first message of a chat, and the message
+      // of the user at the end of the prompt of a chat-reply turn.
+      const head = userMessage !== undefined && prompt.endsWith(userMessage) ? prompt.slice(0, prompt.length - userMessage.length) : prompt;
+      const sent = head === prompt ? skillPrompt(prompt, runSkills) : `${head}${skillPrompt(userMessage!, runSkills)}`;
+      const messages = query({ prompt: sent, options });
       queried = true;
       await onStart?.();
       // The label of each subagent that an agent started in this query, by the ID of its Agent call. A

@@ -68,6 +68,7 @@ import type {
 } from "../src/linear.ts";
 import type { BundleFs } from "../src/bundle.ts";
 import type { CheckoutPort } from "../src/checkout.ts";
+import type { MakeTargets } from "../src/makefile.ts";
 import type { KillResult } from "../src/processes.ts";
 import { epicMember } from "../src/publish.ts";
 import type { OpenPr, PrMergeInput, PrState } from "../src/github.ts";
@@ -76,11 +77,14 @@ import { createToolset, type Toolset } from "../src/tools.ts";
 
 const now = "2026-10-23T10:00:00.000Z";
 
-// The bundle files of a version: two skills, a binding and a script.
+// The bundle files of a version: the skills of the handoff and the answer runs, a binding and a script.
 export const BUNDLE_FILES: BundleFile[] = [
   { path: "docs/agents/runner-tools.md", content: "# Runner tools\n", executable: false },
+  { path: "docs/skills/answer-pr/SKILL.md", content: "---\nname: answer-pr\n---\nAnswer.\n", executable: false },
   { path: "docs/skills/grill-pr/SKILL.md", content: "---\nname: grill-pr\n---\nGrill.\n", executable: false },
+  { path: "docs/skills/grill-pr-review/SKILL.md", content: "---\nname: grill-pr-review\n---\nReview.\n", executable: false },
   { path: "docs/skills/handoff-pr/SKILL.md", content: "---\nname: handoff-pr\n---\nHand off.\n", executable: false },
+  { path: "docs/skills/proof-pr/SKILL.md", content: "---\nname: proof-pr\n---\nProve.\n", executable: false },
   { path: "scripts/open-threads", content: "#!/bin/sh\n", executable: true },
 ];
 
@@ -372,8 +376,13 @@ export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
     ensureWorktree: vi.fn(async (_input: { key: string; branch: string; base?: string; fetched?: boolean }) => path),
     serial: <T>(fn: () => Promise<T>) => fn(),
     present: vi.fn(async (_path: string) => true),
+    // A repo in stack mode, with make install.
+    targets: vi.fn(async (): Promise<MakeTargets> => ({ ...STACK_TARGETS })),
   };
 }
+
+// The targets of a repo in stack mode, with make install, as the Makefile of Watch Tower has them.
+export const STACK_TARGETS: MakeTargets = { makefile: true, worktree: true, up: true, down: true, install: true };
 
 // A primary checkout that is current, with no local blocker. A check, and a skip after a local blocker, give
 // a skip with the reason, 2 commits behind origin.
@@ -516,6 +525,7 @@ export function release(over: Partial<Release> = {}): Release {
     prevSha: null,
     failedStep: null,
     prs: [],
+    commits: [],
     startedAt: "2026-10-28T10:00:00.000Z",
     finishedAt: null,
     number: null,
@@ -818,6 +828,7 @@ export function fakeClient() {
         prevSha: null,
         failedStep: null,
         prs: [],
+        commits: [],
         prsError: null,
         startedAt: now,
         finishedAt: now,

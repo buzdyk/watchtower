@@ -21,6 +21,12 @@ describe("record_extraction in the prompts", () => {
     expect(prompt).not.toContain("pnpm install");
   });
 
+  it("names no make install for a target repo that has no install target", () => {
+    const prompt = issuePrompt("implementation", issue(), { install: false });
+    expect(prompt).toMatch(/^3\. `make worktree` made this worktree\. The repo has no `make install`: if the dependencies are missing, install them as the docs of the repo say\.$/m);
+    expect(prompt).not.toContain("run `make install`");
+  });
+
   it("tells each run to file the issue of a skill as an extraction, not in Linear", () => {
     for (const append of [systemAppend(false, true), systemAppend(true, true), systemAppend(false, false)]) {
       expect(append).toMatch(/^When a skill says "file an issue", call record_extraction\. Do not create a Linear issue\.$/m);
@@ -161,7 +167,7 @@ describe("handoff prompts", () => {
 
   it("tell a handoff run with a shape to follow the steps of its first message", () => {
     expect(systemAppend(true, true, { pr: 42, shape: { proof: "shots", review: "full" } })).toContain(
-      "This is a handoff run on PR #42. Follow the steps in your first message, in order. They replace /handoff-pr of the repo in this run.",
+      "This is a handoff run on PR #42. Follow the steps in your first message, in order. They replace /wt:handoff-pr in this run.",
     );
   });
 
@@ -237,7 +243,7 @@ describe("bundle lines", () => {
   const dir = "/tmp/watchtower-bundles/abc/run1-t1";
 
   it("name the plugin directory in the system prompt of each session, and say how its paths and skill names read", () => {
-    const line = `The skills, the bindings and the scripts of this run are in the plugin directory ${dir}. In a skill and in the steps of your first message, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /wt:<name>.`;
+    const line = `The skills, the bindings and the scripts of this run are in the plugin directory ${dir}. In the files of that directory and in the steps of your first message, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /wt:<name>. A file that is not in that directory, for example scripts/install-deps or scripts/mode-repro, is in the checkout.`;
     const sessions = [
       systemAppend(true, true, undefined, false, null, true, false, dir),
       systemAppend(true, true, { pr: 42 }, false, null, true, false, dir),
@@ -262,6 +268,16 @@ describe("bundle lines", () => {
     for (const append of [handoff, answer]) {
       const lines = append.split("\n").filter((l) => !l.includes("plugin directory"));
       expect(lines.filter((l) => /(^|[\s`])(docs\/agents|scripts)\//.test(l))).toEqual([]);
+    }
+  });
+
+  it("tell the main agent of a handoff and an answer run to give the plugin directory to each subagent that runs a skill", () => {
+    const line =
+      "Tell each subagent that runs a skill: the skills, the bindings and the scripts of this run are in the plugin directory /b/x. In the files of that directory, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /wt:<name>. A file that is not in that directory is in the checkout.";
+    const runs: Parameters<typeof systemAppend>[2][] = [{ pr: 42, shape: { proof: "shots", review: "full" } }, { pr: 42 }, { pr: 42, answer: true }];
+    for (const run of runs) {
+      expect(systemAppend(true, true, run, false, null, true, false, "/b/x").split("\n").filter((l) => l === line)).toHaveLength(1);
+      expect(systemAppend(true, true, run, false, null, true, false, null)).not.toContain("Tell each subagent that runs a skill");
     }
   });
 

@@ -28,7 +28,7 @@ export type ExecState = {
   services: RunStackService[];
   // The result of a command line that fails, by its line.
   fail: Record<string, ExecResult>;
-  // The URL of origin, and the output of git log --first-parent of a release.
+  // The URL of origin, and the output of the git log of the main line of a release.
   origin: string;
   log: string;
   // The state that git fetch origin main gives, as origin/main moves: for example ahead 0 after the fetch.
@@ -77,7 +77,7 @@ export function fakeExec(over: Partial<ExecState> = {}) {
       return out("Fast-forward\n");
     }
     if (line === "git remote get-url origin") return out(`${state.origin}\n`);
-    if (line.startsWith("git log --first-parent ")) return out(state.log);
+    if (line.startsWith("git log --date-order ")) return out(state.log);
     if (line.startsWith("git diff --name-only ")) {
       const [from, to] = args.slice(2);
       const range = `${from}..${to === "HEAD" ? state.head : to}`;
@@ -102,7 +102,7 @@ export const READS = [
   "git remote get-url origin",
 ];
 export const isRead = (line: string) =>
-  READS.includes(line) || line.startsWith("git diff --name-only ") || line.startsWith("git log --first-parent ") || line.startsWith("docker compose ps ");
+  READS.includes(line) || line.startsWith("git diff --name-only ") || line.startsWith("git log --date-order ") || line.startsWith("docker compose ps ");
 
 export async function tempCheckout(): Promise<string> {
   return mkdtemp(join(tmpdir(), "ops-"));

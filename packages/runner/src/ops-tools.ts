@@ -1,7 +1,7 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import { type Client, type OpsAction, type OpsFollowUp, type PutRelease, type Run, type RunnerLease, type RunStackService, type UnreadableRunError } from "@watchtower/contract";
 import { z } from "zod";
-import { changesSupervisor, commandText, type CheckoutFacts, type ExecuteResult, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
+import { changesSupervisor, commandText, type CheckoutFacts, type ExecuteResult, type MainLine, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
 import { unreadableLine } from "./errors.ts";
 import { maskStrings } from "./run-env.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
@@ -358,16 +358,16 @@ export function createOpsTools({
   // errors: the lines for the summary of what the supervisor cannot read.
   type ReleaseEnd = { put: PutRelease | null; errors: string[] };
 
-  // The end of the release for PUT /runs/:id/release (ADR 0023): the sha of HEAD, the failed step and the PRs
-  // from the sha of the release before. A PR list that the supervisor cannot read is empty, with the reason in the
-  // summary and in prsError, masked as the summary. With no sha of HEAD there is no report, and the api ends the
-  // release failed at the end of the run.
+  // The end of the release for PUT /runs/:id/release (ADR 0023): the sha of HEAD, the failed step, and the PRs and
+  // the commits with no PR of the main line from the sha of the release before. A PR list that the supervisor cannot
+  // read has no PRs and no commits, with the reason in the summary and in prsError, masked as the summary. With no
+  // sha of HEAD there is no report, and the api ends the release failed at the end of the run.
   async function releaseEnd(status: OpsFinish["status"]): Promise<ReleaseEnd> {
     const sha = await ops.head().catch((err: Error) => err);
     if (sha instanceof Error) {
       return { put: null, errors: [`${sentence(`The supervisor cannot record the release: it cannot read the sha of HEAD: ${sha.message}`)} The api ends the release failed, with no sha and no failed step.`] };
     }
-    let prs: PutRelease["prs"] = [];
+    let line: MainLine = { prs: [], commits: [] };
     let error: string | null = null;
     // op_execute read the row before the steps. Without op_execute in this process, op_finish reads it.
     const prevSha = releaseRow
@@ -381,7 +381,7 @@ export function createOpsTools({
         );
     if (prevSha) {
       try {
-        prs = await ops.mergedPrs(prevSha);
+        line = await ops.mergedPrs(prevSha);
       } catch (err) {
         error = sentence(`The release has no PR list: git cannot read the PRs since ${prevSha.slice(0, 12)}: ${(err as Error).message}`);
       }
@@ -393,7 +393,7 @@ export function createOpsTools({
       failedStep = step.step;
       if (step.error) errors.push(step.error);
     }
-    return { put: { status, sha, failedStep, prs, prsError: error ? mask(error) : null }, errors };
+    return { put: { status, sha, failedStep, ...line, prsError: error ? mask(error) : null }, errors };
   }
 
   // The failed step of a failed release (ADR 0023): the step that did not exit 0. op_health: each step exited 0, and
@@ -415,8 +415,10 @@ export function createOpsTools({
   function releaseFacts({ put, errors }: ReleaseEnd): string[] {
     const out = [...errors];
     if (!put) return out;
-    const prs = put.prs.length ? `${put.prs.length} PRs: ${put.prs.map((pr) => `#${pr.number}`).join(", ")}` : "no PRs";
-    out.push(put.status === "done" ? `The release is at ${put.sha} with ${prs}.` : `The checkout stays at ${put.sha}. Nothing rolled back.`);
+    const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    const prs = put.prs.length ? `${count(put.prs.length, "PR")}: ${put.prs.map((pr) => `#${pr.number}`).join(", ")}` : "no PRs";
+    const commits = put.commits?.length ? `, and ${count(put.commits.length, "commit")} with no PR: ${put.commits.map((c) => c.sha.slice(0, 12)).join(", ")}` : "";
+    out.push(put.status === "done" ? `The release is at ${put.sha} with ${prs}${commits}.` : `The checkout stays at ${put.sha}. Nothing rolled back.`);
     return out;
   }
 

@@ -299,10 +299,11 @@ describe("the bundle of a team", () => {
     expect((await call("PUT", "/teams/WT/bundle", { bundle: "nope" })).status).toBe(404);
   });
 
-  it("an unknown team gives 400", async () => {
+  it("a team key that is not valid gives 400, and a team with no bundle gives 404", async () => {
     const { call } = await setup();
-    expect((await call("GET", "/teams/XX/bundle")).status).toBe(400);
-    expect((await call("PUT", "/teams/XX/bundle", { bundle: "wt" })).status).toBe(400);
+    expect((await call("GET", "/teams/wt/bundle")).status).toBe(400);
+    expect((await call("PUT", "/teams/wt/bundle", { bundle: "wt" })).status).toBe(400);
+    expect((await call("GET", "/teams/AB2/bundle")).status).toBe(404);
   });
 
   it("PUT /teams/:team/bundle again moves the team to the new bundle, and the next read gets its current version", async () => {
@@ -361,6 +362,47 @@ describe("the bundle version of a run", () => {
     const none = await client.runs.update(run.id, { status: "running" });
     expect(none.bundleVersionId).toBeNull();
     expect(none.bundleVersion).toBeNull();
+  });
+
+  it("each run read joins bundleVersion: the bundle and the number of the version, or null for a run with none", async () => {
+    const { call, client } = await setup();
+    await twoVersions(call);
+    const [, v1] = (await call("GET", "/bundles/wt/versions")).body as { id: string }[];
+    const loaded = await agentRun(client, "WT-1");
+    const none = await agentRun(client, "WT-2");
+    expect(loaded.bundleVersion).toBeNull();
+    await client.runs.update(loaded.id, { status: "waiting" });
+    const version = { bundle: "wt", number: 1 };
+    expect((await client.runs.update(loaded.id, { status: "running", bundleVersionId: v1!.id })).bundleVersion).toEqual(version);
+    expect((await client.runs.get(loaded.id)).bundleVersion).toEqual(version);
+    expect((await client.runs.get(none.id)).bundleVersion).toBeNull();
+    const list = await client.runs.list();
+    expect(list.find((r) => r.id === loaded.id)!.bundleVersion).toEqual(version);
+    expect(list.find((r) => r.id === none.id)!.bundleVersion).toBeNull();
+    expect((await client.watches.get(loaded.watchId)).runs.map((r) => r.bundleVersion)).toEqual([version]);
+    expect((await client.watches.get(none.watchId)).runs.map((r) => r.bundleVersion)).toEqual([null]);
+    const inProgress = await client.inProgress.list();
+    expect(inProgress.find((w) => w.id === loaded.watchId)!.latestRun!.bundleVersion).toEqual(version);
+    expect(inProgress.find((w) => w.id === none.watchId)!.latestRun!.bundleVersion).toBeNull();
+    // A turn that loaded no bundle.
+    await client.runs.update(loaded.id, { status: "waiting" });
+    expect((await client.runs.update(loaded.id, { status: "running" })).bundleVersion).toBeNull();
+  });
+
+  it("the ops reads join bundleVersion too: the last run of GET /ops, and the active run of the 409 of POST /ops", async () => {
+    const { call, client } = await setup();
+    await twoVersions(call);
+    const [, v1] = (await call("GET", "/bundles/wt/versions")).body as { id: string }[];
+    const { run } = await client.ops.start({ action: "runner" });
+    await client.runs.claim({ kind: "ops" });
+    await client.runs.update(run.id, { status: "waiting" });
+    await client.runs.update(run.id, { status: "running", bundleVersionId: v1!.id });
+    const version = { bundle: "wt", number: 1 };
+    const ops = await call("GET", "/ops");
+    expect(ops.body).toMatchObject({ last: { runner: { id: run.id, bundleVersion: version }, pull: null } });
+    const busy = await call("POST", "/ops", { action: "up" });
+    expect(busy.status).toBe(409);
+    expect(busy.body).toMatchObject({ id: run.id, bundleVersion: version });
   });
 
   it("bundleVersionId of a version that does not exist gives 400, and the run does not change", async () => {
@@ -426,7 +468,6 @@ describe("the bundle version of a run", () => {
     expect((await client.runs.get(claimed.id)).bundleVersionId).toBe(v1);
   });
 
-  // The runner records the version of a claimed turn through the setBundle client, a write of it alone (WT-790).
   it("setBundle of the client records the bundle version of the running turn, and the run stays running", async () => {
     const { call, client } = await setup();
     const { v1, v2 } = await versionIds(call);

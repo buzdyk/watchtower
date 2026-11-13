@@ -110,6 +110,10 @@ describe("fonts", () => {
     expect(families.filter((f) => /monospace/.test(f))).toEqual([]);
   });
 
+  it("gives .mono the mono font also on a field and a link button, whose rules set font: inherit", () => {
+    expect(rule(".mono, .field .mono, button.link-button.mono")).toMatch(/font-family:\s*var\(--font-mono\);/);
+  });
+
   it("gives counts and times tabular numbers", () => {
     expect(rule("time, table, .count, .run-time, .dashboard-count")).toMatch(/font-variant-numeric:\s*tabular-nums;/);
     expect(rule(".run-count")).toMatch(/font-variant-numeric:\s*tabular-nums;/);
