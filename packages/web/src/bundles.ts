@@ -12,7 +12,7 @@ export type FileChange = {
 };
 
 // The files that differ from before to after, in path order. A file with no change is not in the list. With
-// withLines false, each change has no lines: the editor counts the changes at each key press.
+// withLines false, each change has no lines, so a call on each key press stays cheap.
 export function diffFiles(before: BundleFile[], after: BundleFile[], withLines = true): FileChange[] {
   const old = new Map(before.map((f) => [f.path, f]));
   const now = new Map(after.map((f) => [f.path, f]));
