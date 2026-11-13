@@ -31,7 +31,6 @@ describe("dashboard", () => {
     );
     const page = screen.getByRole("region", { name: "Dashboard" });
     expect(within(page).getByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
-    // The runner rows are a list of their own.
     const runners = within(page).getByRole("list", { name: "Runners" });
     const lines = within(page).getAllByRole("listitem").filter((l) => !runners.contains(l));
     expect(lines).toHaveLength(5);

@@ -152,7 +152,6 @@ function OpsTeam({ team }: { team: string }) {
     selectTab(tabs[(at + step + tabs.length) % tabs.length]!.key);
   };
   const state = useLive(() => client.ops.get({ team }), topicsOf("ops"));
-  // Only WT has releases. Another team does not load them.
   const releases = useLive(
     () => (team === MAIN_TEAM ? client.releases.list() : Promise.resolve([])),
     topicsOf("releases"),
