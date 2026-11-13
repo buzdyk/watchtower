@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { readMakeTargets, stackMode, stackModeLine } from "../src/makefile.ts";
+import { readMakeTargets, stackMode, stackModeLine, targetRepoLine } from "../src/makefile.ts";
 
 function repoWith(makefile: string | null): string {
   const repo = mkdtempSync(join(tmpdir(), "makefile-"));
@@ -74,5 +74,20 @@ describe("stackModeLine", () => {
     );
     const empty = repoWith(null);
     expect(stackModeLine(empty, await readMakeTargets(empty))).toContain(`${empty} has no Makefile, so it misses the make targets worktree.`);
+  });
+});
+
+// serve logs this line at its start.
+describe("targetRepoLine", () => {
+  it("logs the no-stack mode for a repo with worktree only, and the error of a partial set", async () => {
+    const none = repoWith("worktree:\n");
+    expect(await targetRepoLine(none)).toBe(
+      `target repo: ${none} is in no-stack mode: make worktree only. The runner reports no stack to a run, and the sweep runs no make down.`,
+    );
+    const partial = repoWith("worktree:\nup:\n");
+    expect(await targetRepoLine(partial)).toBe(
+      `target repo: The Makefile of ${partial} misses the make targets down. A target repo has worktree, up and down, or worktree only. ` +
+        "See docs/target-repo.md of Watch Tower. Each run in a worktree fails before make worktree. A scoping run and a chat run start.",
+    );
   });
 });

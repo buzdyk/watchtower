@@ -63,3 +63,8 @@ export function stackModeLine(repo: string, targets: MakeTargets): string {
   if (mode.mode === "stack") return `target repo: ${repo} is in stack mode: make worktree, up and down.`;
   return `target repo: ${repo} is in no-stack mode: make worktree only. The runner reports no stack to a run, and the sweep runs no make down.`;
 }
+
+// The line of the start log of serve: it reads the Makefile of the repo.
+export async function targetRepoLine(repo: string): Promise<string> {
+  return stackModeLine(repo, await readMakeTargets(repo));
+}
