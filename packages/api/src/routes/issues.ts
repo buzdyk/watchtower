@@ -166,15 +166,17 @@ export function issueRoutes(db: Api) {
           };
           const { key: _key, ...changes } = row;
           // A new issue is sightable when Linear created it after the first sync of its team started. An issue that
-          // moved in from a team that Watch Tower does not store keeps its old createdAt, so it is sightable when
-          // Linear changed it after the first sync of its new team started. A stored or moved issue becomes sightable
-          // when a change after the first sync of its team gives it another status, and never stops being sightable.
-          // A moved issue keeps the flag of its previous rows.
-          const sightable = goneRows.length
-            ? goneRows.some((r) => r.sightable) ||
-              (row.updatedAt > firstSyncAt && goneRows.every((r) => r.status !== row.status))
-            : movedIn
-              ? row.updatedAt > firstSyncAt
+          // moved in from a team outside the sync of the runner (movedIn) keeps its old createdAt, so it is sightable
+          // when Linear changed it after the first sync of its new team started. The rule is the same when the store
+          // still has the row of the previous key: the runner of the old team can remove that row before or after
+          // this PUT, and the two orders must give the same flag. A stored or moved issue becomes sightable when a
+          // change after the first sync of its team gives it another status, and never stops being sightable. A moved
+          // issue keeps the flag of its previous rows.
+          const sightable = movedIn
+            ? goneRows.some((r) => r.sightable) || row.updatedAt > firstSyncAt
+            : goneRows.length
+              ? goneRows.some((r) => r.sightable) ||
+                (row.updatedAt > firstSyncAt && goneRows.every((r) => r.status !== row.status))
               : iso(createdAt) > firstSyncAt;
           const rows = await tx
             .insert(issues)

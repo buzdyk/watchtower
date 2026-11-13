@@ -475,6 +475,32 @@ describe("sightings", () => {
     });
   });
 
+  // An issue of the first sync, with no sighting, that moves to another team after the first sync and keeps its
+  // status. The runner of the new team sends movedIn: the old team is outside its sync. The flag of the new key does
+  // not depend on the order of the PUT and of POST /issues/remove.
+  describe.each(["remove first", "upsert first"])("an issue of the first sync that moves to another team and keeps its status, %s", (order) => {
+    it("gives the new key one open sighting with no watch", async () => {
+      const { client } = await setup();
+      await client.issues.upsert([issueInput({ key: "WT-1", status: "Backlog", updatedAt: "2026-10-01T00:00:00.000Z" })]);
+      vi.setSystemTime(LATER_SYNC);
+      expect(await client.sightings.list()).toEqual([]);
+
+      const remove = () => client.issues.remove(["WT-1"]);
+      const upsert = () =>
+        client.issues.upsert([
+          issueInput({ key: "NS-9", team: "NS", status: "Backlog", previousKeys: ["WT-1"], movedIn: true, updatedAt: after() }),
+        ]);
+      if (order === "remove first") {
+        await remove();
+        await upsert();
+      } else {
+        await upsert();
+        await remove();
+      }
+      expect(await client.sightings.list()).toMatchObject([{ issue: "NS-9", status: "open", watchId: null }]);
+    });
+  });
+
   it("opens a sighting for the new key when the move ends a later watch and the sighting points to an earlier done watch", async () => {
     const { client } = await synced();
     await client.issues.upsert([issueInput({ key: "WT-2", updatedAt: after(1) })]);
