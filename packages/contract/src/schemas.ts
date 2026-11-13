@@ -9,10 +9,10 @@ export const Timestamp = z
   .string()
   .datetime()
   .refine((at) => !at.startsWith("0000-"), "a year from 0001 to 9999");
-export const IssueKey = z.string().regex(/^[A-Z]+-\d+$/, "Linear issue key, for example WT-12");
-// The key of a blocker. The blocker can be in a team that Watch Tower does not store, and the key of
-// such a team can have a digit, for example AB2-3. Only an IssueKey has an issue page.
-export const BlockerKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "Linear issue key, for example AB2-3");
+// The key of a team can have a digit after its first letter, for example AB2-3.
+export const IssueKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "Linear issue key, for example WT-12");
+// The key of a blocker. The blocker can be in a team that Watch Tower does not store.
+export const BlockerKey = IssueKey;
 // The largest value of an integer column of the store (a Postgres integer has 32 bits).
 export const INT4_MAX = 2_147_483_647;
 
@@ -1087,7 +1087,18 @@ export const STOPPED_BY_USER = "Stopped by the user.";
 
 // --- Issues ----------------------------------------------------------------
 
-export const Team = z.enum(["NS", "WT"]);
+// The key of a Linear team. The teams of the api are the teams that have a runner report (ADR 0033), not a fixed
+// list. options lists the teams of the runner and the web app until they read the teams from the api (WT-427,
+// WT-431). It is not in the shape.
+export const Team = Object.assign(z.string().regex(/^[A-Z][A-Z0-9]*$/), { options: ["NS", "WT"] as const });
+
+// The teams that record_extraction and the file of an extraction take, until they take only the teams that have a
+// runner report (ADR 0033).
+export const ExtractionTeam = z.enum(Team.options);
+
+// The team of a route that keeps one state for each team. WT when the query has none. The blockers and the cursor
+// of the issues act on all teams when the query has none.
+export const TeamQuery = z.object({ team: Team.default("WT") });
 
 export const IssuePr = z.object({ url: z.string().url(), title: z.string() });
 
@@ -1163,8 +1174,10 @@ export const UpsertIssue = Issue.omit({ syncedAt: true, blockers: true }).extend
 
 export const UpsertIssues = z.array(UpsertIssue);
 
-// The query of PUT /issues. fetchStartedAt: when the sync started to get all the issues from Linear. The first
-// PUT /issues sets the first sync to the earlier of fetchStartedAt and the time of the PUT.
+// The query of PUT /issues. fetchStartedAt: when the sync started to get all the issues from Linear. Each team has
+// its own first sync. The first PUT /issues with an issue of a team sets the first sync of the team to the earlier of
+// fetchStartedAt and the time of the PUT. With no fetchStartedAt, it sets it to the earliest first sync of the other
+// teams, or to the time of the PUT when no team has a first sync.
 export const UpsertIssuesQuery = z.object({ fetchStartedAt: Timestamp.optional() });
 
 // The keys of the issues that Linear deleted or moved out of the teams. The API deletes their rows.
@@ -1174,12 +1187,12 @@ export const RemoveIssues = z.array(IssueKey);
 // The sync sends no title: the API reads it from the synced issues.
 export const IssueBlocking = z.object({ issue: IssueKey, blocker: IssueBlocker.omit({ title: true }) });
 
-// All the "blocks" relations to the issues of the teams. They replace the stored ones, so a removed
-// relation goes.
+// The "blocks" relations. With a team, they replace the stored relations whose blocked issue is of the team. With
+// no team, they replace all the stored relations. So a removed relation goes.
 export const SetIssueBlockers = z.array(IssueBlocking);
 
-// Where the sync continues: the highest stored updatedAt, and the keys of the issues with that
-// updatedAt. Null and no keys when no issue is stored.
+// Where the sync continues: the highest stored updatedAt of the issues of the team, and the keys of those issues
+// with that updatedAt. With no team, of all the issues. Null and no keys when no such issue is stored.
 export const IssueCursor = z.object({ at: Timestamp.nullable(), keys: z.array(IssueKey) });
 
 // When the last issue sync ended with no error. Null before the first such sync. When every sync
@@ -1336,6 +1349,14 @@ export const ReportRunner = z.object({
   claimStop: ClaimStop.nullable(),
   // Null when the runner is not paused at a usage limit.
   usageLimit: UsageLimit.nullable(),
+  // The GitHub repo of the runner, owner/name. Null when the runner does not send it.
+  repo: z
+    .string()
+    .regex(/^[^/\s]+\/[^/\s]+$/)
+    .nullable()
+    .default(null),
+  // The CONTRACT_VERSION of the runner. Null when the runner does not send it.
+  contract: z.string().min(1).nullable().default(null),
 });
 
 // The API sets reportedAt with its own clock.
@@ -1357,9 +1378,10 @@ export const ReleaseLease = TakeLease.pick({ runner: true });
 // The holder of the lease. The API sets expiresAt with its own clock: the time of the take plus LEASE_TTL_MS.
 export const RunnerLease = TakeLease.extend({ expiresAt: Timestamp });
 
-// report: null before the first report. The runner reports when it starts and when its claim stops or starts
-// again. lease: the holder of the runner lease, also when it expired. Null when no runner holds it.
-export const RunnerState = z.object({ report: RunnerReport.nullable(), lease: RunnerLease.nullable() });
+// The runner of one team (ADR 0033). report: null before the first report of the team. The runner reports when it
+// starts and when its claim stops or starts again. lease: the holder of the runner lease of the team, also when it
+// expired. Null when no runner holds it.
+export const RunnerState = z.object({ team: Team, report: RunnerReport.nullable(), lease: RunnerLease.nullable() });
 
 // --- Ops ---------------------------------------------------------------------
 
@@ -1640,7 +1662,7 @@ export const Extraction = z.object({
   runId: Id,
   title: z.string(),
   body: z.string(),
-  team: Team,
+  team: ExtractionTeam,
   status: ExtractionStatus,
   // The Linear issue of a filed extraction.
   issue: IssueKey.nullable(),
@@ -1689,7 +1711,7 @@ export const RecordExtraction = z.object({
   runId: Id,
   title: z.string().trim().min(1),
   body: z.string().default(""),
-  team: Team,
+  team: ExtractionTeam,
   // As in CreateQuestion.
   toolCallId: z.string().min(1).optional(),
 });
@@ -1700,7 +1722,7 @@ export const FileExtraction = z
   .object({
     title: z.string().trim().min(1),
     body: z.string(),
-    team: Team,
+    team: ExtractionTeam,
     then: FileThen,
     // Only the runner sends it, when it files a leftover extraction after the merge of the PR (ADR 0016). The
     // API then files only an unfiled extraction that is not filing, and records the action as "watchtower".
@@ -2277,6 +2299,8 @@ export type StartWatchRun = z.input<typeof StartWatchRun>;
 export type UpdateRun = z.input<typeof UpdateRun>;
 export type InterruptRun = z.input<typeof InterruptRun>;
 export type Team = z.infer<typeof Team>;
+export type TeamQuery = z.input<typeof TeamQuery>;
+export type ExtractionTeam = z.infer<typeof ExtractionTeam>;
 export type IssuePr = z.infer<typeof IssuePr>;
 export type IssueBlocker = z.infer<typeof IssueBlocker>;
 export type IssueBlocking = z.infer<typeof IssueBlocking>;
@@ -2299,7 +2323,7 @@ export type StackRun = z.infer<typeof StackRun>;
 export type Stacks = z.infer<typeof Stacks>;
 export type ClaimStop = z.infer<typeof ClaimStop>;
 export type UsageLimit = z.infer<typeof UsageLimit>;
-export type ReportRunner = z.infer<typeof ReportRunner>;
+export type ReportRunner = z.input<typeof ReportRunner>;
 export type RunnerReport = z.infer<typeof RunnerReport>;
 export type RunnerState = z.infer<typeof RunnerState>;
 export type TakeLease = z.infer<typeof TakeLease>;

@@ -81,6 +81,10 @@ export const DEFAULT_TIMEOUT_MS = 30_000;
 // timeoutMs stops the request when the API does not answer in time. It replaces the default timeout of the client.
 export type RequestOptions = { timeoutMs?: number };
 
+// The team of a route that keeps one state for each team. With no team, the api reads WT, but the issue cursor and the
+// blockers act on all teams.
+export type TeamOption = { team?: s.Team };
+
 // The time that live.get waits for the api.
 export const LIVE_GET_TIMEOUT_MS = 10_000;
 
@@ -459,51 +463,58 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // One synced issue. The key is an IssueKey: a key that is not valid gives 400. 404 when the store
       // has no row for the key.
       get: (key: string) => call("GET", `/issues/${id(key)}`, s.Issue),
-      // Replaces all the stored "blocks" relations with these, and returns the stored ones.
-      setBlockers: (blockings: s.IssueBlocking[]) =>
-        call("PUT", "/issues/blockers", z.array(s.IssueBlocking), blockings),
-      // Only the cursor of the sync, so that the runner does not get every row on each sync.
-      cursor: () => call("GET", "/issues/cursor", s.IssueCursor),
-      // Records a sync that ended with no error. The API stamps the time.
-      synced: () => call("POST", "/issues/sync", s.IssueSyncStatus),
-      syncStatus: () => call("GET", "/issues/sync", s.IssueSyncStatus),
+      // Replaces the stored "blocks" relations to the issues of the team with these, and returns all the stored
+      // ones. With no team, it replaces all the stored relations.
+      setBlockers: (blockings: s.IssueBlocking[], { team }: TeamOption = {}) =>
+        call("PUT", `/issues/blockers${query({ team })}`, z.array(s.IssueBlocking), blockings),
+      // Only the cursor of the sync of the team, so that the runner does not get every row on each sync. With no
+      // team, the cursor of all the issues.
+      cursor: ({ team }: TeamOption = {}) => call("GET", `/issues/cursor${query({ team })}`, s.IssueCursor),
+      // Records a sync of the team that ended with no error. The API stamps the time.
+      synced: ({ team }: TeamOption = {}) => call("POST", `/issues/sync${query({ team })}`, s.IssueSyncStatus),
+      syncStatus: ({ team }: TeamOption = {}) => call("GET", `/issues/sync${query({ team })}`, s.IssueSyncStatus),
     },
     checkout: {
       // The runner reports the result of each update of its primary checkout. The API keeps only the
-      // last report, and stamps the time.
-      report: (input: s.ReportCheckout) => call("PUT", "/checkout", s.CheckoutState, input),
-      get: () => call("GET", "/checkout", s.CheckoutState),
+      // last report of each team, and stamps the time.
+      report: (input: s.ReportCheckout, { team }: TeamOption = {}) =>
+        call("PUT", `/checkout${query({ team })}`, s.CheckoutState, input),
+      get: ({ team }: TeamOption = {}) => call("GET", `/checkout${query({ team })}`, s.CheckoutState),
     },
     disk: {
       // The runner reports its disks on a change, else once each minute. The API keeps only the last report,
-      // and stamps the time.
-      report: (input: s.ReportDisk) => call("PUT", "/disk", s.DiskState, input),
-      get: () => call("GET", "/disk", s.DiskState),
+      // of each team, and stamps the time.
+      report: (input: s.ReportDisk, { team }: TeamOption = {}) => call("PUT", `/disk${query({ team })}`, s.DiskState, input),
+      get: ({ team }: TeamOption = {}) => call("GET", `/disk${query({ team })}`, s.DiskState),
     },
     stacks: {
       // The runner sends a snapshot of all the worktree stacks of the host (ADR 0032). The API keeps only the
-      // last snapshot, and stamps the time.
-      put: (input: s.PutStacks) => call("PUT", "/stacks", s.Stacks, input),
-      get: () => call("GET", "/stacks", s.Stacks),
+      // last snapshot of each team, and stamps the time.
+      put: (input: s.PutStacks, { team }: TeamOption = {}) => call("PUT", `/stacks${query({ team })}`, s.Stacks, input),
+      get: ({ team }: TeamOption = {}) => call("GET", `/stacks${query({ team })}`, s.Stacks),
     },
     runner: {
       // The runner reports the state of its claim when it starts and when the state changes. The API keeps
-      // only the last report, and stamps the time.
-      report: (input: s.ReportRunner) => call("PUT", "/runner", s.RunnerState, input),
-      get: (options?: RequestOptions) => call("GET", "/runner", s.RunnerState, undefined, options),
-      // Takes or renews the runner lease. A 409 is no error: the result has held false and the holder.
-      lease: async (input: s.TakeLease, options?: RequestOptions): Promise<s.LeaseResult> => {
+      // only the last report of each team, and stamps the time.
+      report: (input: s.ReportRunner, { team }: TeamOption = {}) =>
+        call("PUT", `/runner${query({ team })}`, s.RunnerState, input),
+      get: ({ team, ...options }: RequestOptions & TeamOption = {}) =>
+        call("GET", `/runner${query({ team })}`, s.RunnerState, undefined, options),
+      // The runner of each team that has a runner report, in the order of team.
+      list: () => call("GET", "/runners", z.array(s.RunnerState)),
+      // Takes or renews the runner lease of the team. A 409 is no error: the result has held false and the holder.
+      lease: async (input: s.TakeLease, { team, ...options }: RequestOptions & TeamOption = {}): Promise<s.LeaseResult> => {
         try {
-          return { held: true, lease: await call("PUT", "/runner/lease", s.RunnerLease, input, options) };
+          return { held: true, lease: await call("PUT", `/runner/lease${query({ team })}`, s.RunnerLease, input, options) };
         } catch (err) {
           const holder = err instanceof ApiRequestError && err.status === 409 ? s.RunnerLease.safeParse(err.raw) : null;
           if (holder?.success) return { held: false, lease: holder.data };
           throw err;
         }
       },
-      // Removes the lease when input.runner holds it. Else the lease stays.
-      release: async (input: s.ReleaseLease, options?: RequestOptions): Promise<void> => {
-        await request("DELETE", "/runner/lease", input, options);
+      // Removes the lease of the team when input.runner holds it. Else the lease stays.
+      release: async (input: s.ReleaseLease, { team, ...options }: RequestOptions & TeamOption = {}): Promise<void> => {
+        await request("DELETE", `/runner/lease${query({ team })}`, input, options);
       },
     },
     ops: {
