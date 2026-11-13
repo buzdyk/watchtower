@@ -25,6 +25,7 @@ import { useClient, type WebClient } from "../client.tsx";
 import { BoxToggle, boxKey, useBoxOpen, useChatBoxes, type Box } from "../components/ChatBox.tsx";
 import { useAdded } from "../components/Announce.tsx";
 import { DiskHold } from "../components/DiskHold.tsx";
+import { RepoOf } from "../components/RunnerRow.tsx";
 import { FailedMark } from "../components/FailedMark.tsx";
 import { IssueHeader } from "../components/IssueHeader.tsx";
 import { MergeVerdict } from "../components/MergeVerdict.tsx";
@@ -386,6 +387,8 @@ function WatchChat({ watchId }: { watchId: string }) {
       </span>
     </p>
   );
+  // Only the runner of the team of the watch claims its runs (ADR 0033).
+  const teamLine = state.data && <TeamLine team={state.data.watch.team} />;
   return (
     <section className="page" aria-labelledby="page-title">
       {/* A new header for each key, so the data of an old key does not show. */}
@@ -401,6 +404,7 @@ function WatchChat({ watchId }: { watchId: string }) {
               <span>Started {STARTED_BY[startedBy]}</span>
             </p>
           )}
+          {teamLine}
           {branchLine}
         </IssueHeader>
       ) : (
@@ -419,12 +423,13 @@ function WatchChat({ watchId }: { watchId: string }) {
               </span>
             </p>
           )}
+          {teamLine}
           {branchLine}
         </header>
       )}
       {/* The status is in the page before the hold, so a screen reader reads the line when the hold starts.
           The hold loads the disks only after the watch loads, and not on a done watch. */}
-      <div role="status">{state.data && !state.data.watch.doneAt && <DiskHold />}</div>
+      <div role="status">{state.data && !state.data.watch.doneAt && <DiskHold team={state.data.watch.team} />}</div>
       {/* On each tab, so a message from the agent is read also while the Runs tab shows. */}
       <ChatNews entries={state.data?.entries} />
       {/* The verdict of the merge rule on the PR shows on each tab, as the PR does. */}
@@ -1822,5 +1827,15 @@ function AnsweredQuestion({ question, focus, box }: { question: Question; focus:
         </dl>
       </div>
     </article>
+  );
+}
+
+// The team of a watch and the repo of its runner. A team with no runner report has no runner.
+function TeamLine({ team }: { team: string }) {
+  return (
+    <p className="card-meta">
+      <span>Team {team}</span>
+      <RepoOf team={team} />
+    </p>
   );
 }

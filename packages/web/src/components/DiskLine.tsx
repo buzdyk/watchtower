@@ -13,10 +13,10 @@ export const DISK_REPORT_MAX_AGE_MS = 5 * 60_000;
 // Below the limit on one disk, the runner claims no run and resumes no run. The line gives the free space
 // of each disk, and warns when no run starts, when the runner could not read a disk, and when the runner
 // stops its reports. The status holds only the state: the free space and the time of the check change on
-// each report, and a screen reader reads the status again on each change.
-export function DiskLine() {
+// each report, and a screen reader reads the status again on each change. Each team has its own disks (ADR 0033).
+export function DiskLine({ team }: { team: string }) {
   const client = useClient();
-  const { data, error } = useLive(() => client.disk.get(), topicsOf("disk"));
+  const { data, error } = useLive(() => client.disk.get({ team }), topicsOf("disk"));
   const now = useNow();
   if (!data) {
     return error ? (

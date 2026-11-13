@@ -15,7 +15,11 @@ import "./styles.css";
 
 const api = createClient({ baseUrl: "/api" });
 // The web app is the only place that writes a bundle, so its client joins the reads and the writes of the bundles.
-const client = { ...api, bundles: { ...api.bundles, ...createBundleWriter({ baseUrl: "/api" }) } };
+const client = {
+  ...api,
+  runners: { list: api.runner.list },
+  bundles: { ...api.bundles, ...createBundleWriter({ baseUrl: "/api" }) },
+};
 // The views load again on the changes of the store, from one stream for all the tabs.
 const changes = pageChanges();
 const root = document.getElementById("root");

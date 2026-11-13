@@ -4,6 +4,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChangesProvider } from "../changes.tsx";
 import { ClientProvider } from "../client.tsx";
+import { RunnersProvider } from "../runners.tsx";
 import { run, stackRow, stackRun, stacks } from "../test/fixtures.ts";
 import { mockClipboard } from "../test/clipboard.ts";
 import { OpsPage, RELEASES_PAGE } from "./OpsPage.tsx";
@@ -16,6 +17,8 @@ import { expectSmallIcons, expectWatchIcon } from "../test/iconLinks.ts";
 const page = (v: View) => v.getByRole("region", { name: "Ops" });
 const side = (v: View) => v.getByRole("navigation", { name: "Main" });
 const card = (v: View, name: string) => within(page(v)).getByRole("article", { name });
+// The status of the starts. The runner rows above it have statuses of their own.
+const announcement = (v: View) => page(v).querySelector<HTMLElement>(".visually-hidden[role=status]")!;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const LABELS = ["Restart the runner", "Pull main", "Docker up"];
 // The rows of runner, pull and up are in the Commands tab. The Release row is in the Releases tab, the default.
@@ -207,7 +210,7 @@ describe("ops page", () => {
     const pull = card(v, "Pull main");
     expect(within(pull).getByText("Follow-up: Docker up.")).toBeInTheDocument();
     await user.click(within(pull).getByRole("button", { name: "Follow-up: Docker up" }));
-    expect(client.ops.start).toHaveBeenCalledWith({ action: "up" });
+    expect(client.ops.start).toHaveBeenCalledWith({ action: "up", team: "WT" });
   });
 
   it("does not name the follow-up when an op of the follow-up started after the last op", async () => {
@@ -219,7 +222,7 @@ describe("ops page", () => {
     expect(within(card(v, "Pull main")).queryByRole("button", { name: "Follow-up: Docker up" })).not.toBeInTheDocument();
   });
 
-  it("sends only the action, and disables the buttons while the new op is active", async ({ signal }) => {
+  it("sends only the action and the team, and disables the buttons while the new op is active", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({
       ops: async () => ops(),
@@ -229,11 +232,11 @@ describe("ops page", () => {
     const [runner] = await buttons(v);
     await user.click(runner!);
     expect(client.ops.start).toHaveBeenCalledTimes(1);
-    expect(client.ops.start.mock.calls[0]).toEqual([{ action: "runner" }]);
-    expect(Object.keys(client.ops.start.mock.calls[0]![0])).toEqual(["action"]);
+    expect(client.ops.start.mock.calls[0]).toEqual([{ action: "runner", team: "WT" }]);
+    expect(Object.keys(client.ops.start.mock.calls[0]![0])).toEqual(["action", "team"]);
     expect(await within(card(v, "Restart the runner")).findByText("queued")).toBeInTheDocument();
     for (const button of await buttons(v)) expect(button).toBeDisabled();
-    expect(within(page(v)).getByRole("status")).toHaveTextContent("Restart the runner started.");
+    expect(announcement(v)).toHaveTextContent("Restart the runner started.");
   });
 
   it("changes the announcement on a second start of the same action, so that a screen reader reads it again", async ({ signal }) => {
@@ -252,9 +255,9 @@ describe("ops page", () => {
     await act(async () => changes.change("runs"));
     expect(await within(card(v, "Restart the runner")).findByText("done")).toBeInTheDocument();
     await user.click((await buttons(v))[0]!);
-    expect(within(page(v)).getByRole("status")).toBeEmptyDOMElement();
+    expect(announcement(v)).toBeEmptyDOMElement();
     await act(async () => finish(started));
-    expect(within(page(v)).getByRole("status")).toHaveTextContent("Restart the runner started.");
+    expect(announcement(v)).toHaveTextContent("Restart the runner started.");
   });
 
   it("shows the active op on a 409", async ({ signal }) => {
@@ -268,7 +271,7 @@ describe("ops page", () => {
     await user.click(up!);
     expect(await within(card(v, "Pull main")).findByText("waiting")).toHaveClass("badge-waiting");
     expectWatchIcon(card(v, "Pull main"), "Open the watch", "/watches/w9");
-    expect(within(page(v)).getByRole("status")).toHaveTextContent("Pull main is active. Wait until it ends.");
+    expect(announcement(v)).toHaveTextContent("Pull main is active. Wait until it ends.");
     for (const button of await buttons(v)) expect(button).toBeDisabled();
   });
 
@@ -384,7 +387,7 @@ describe("ops page", () => {
     expect(await within(page(v)).findByRole("button", { name: "Pull main" })).toBeEnabled();
   });
 
-  it("presses Release and sends POST /ops with the action release, and only the action", async ({ signal }) => {
+  it("presses Release and sends POST /ops with the action release and the team, and nothing else", async ({ signal }) => {
     const user = setupUser(signal);
     const client = fakeClient({
       ops: async () => ops(),
@@ -392,7 +395,7 @@ describe("ops page", () => {
     });
     const v = view(client, "/ops");
     await user.click(await releaseButton(v));
-    expect(client.ops.start).toHaveBeenCalledWith({ action: "release" });
+    expect(client.ops.start).toHaveBeenCalledWith({ action: "release", team: "WT" });
     expect(await within(page(v)).findByText("Release started.")).toHaveAttribute("role", "status");
     expect(within(card(v, "Release")).getByText("queued")).toHaveClass("badge-queued");
   });
@@ -857,10 +860,12 @@ describe("ops page", () => {
         render(
           <ClientProvider client={fakeClient({ ops: async () => ops() })}>
             <ChangesProvider source={changes}>
-              <MemoryRouter initialEntries={["/ops"]}>
-                <OpsPage />
-                <Probe />
-              </MemoryRouter>
+              <RunnersProvider>
+                <MemoryRouter initialEntries={["/ops"]}>
+                  <OpsPage />
+                  <Probe />
+                </MemoryRouter>
+              </RunnersProvider>
             </ChangesProvider>
           </ClientProvider>,
         ).container,

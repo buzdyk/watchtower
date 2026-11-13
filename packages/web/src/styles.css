@@ -767,6 +767,44 @@ a {
   font-size: var(--text-sm);
 }
 
+/* One row for each team runner (ADR 0033): a head line, then the lines of the checkout, the disks and the claim. */
+.runner-rows {
+  display: grid;
+  gap: var(--space-4);
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.page h1 + .runner-rows {
+  margin: 0 0 var(--space-4);
+}
+
+.runner-rows > li > .checkout-state,
+.runner-row > .checkout-state {
+  margin-top: var(--space-2);
+}
+
+.runner-head {
+  margin: 0;
+  color: var(--gray-11);
+}
+
+.runner-team {
+  font-weight: 600;
+  color: var(--gray-12);
+}
+
+.runner-head.runner-warn {
+  color: var(--attention-fg);
+}
+
+/* The team picker of the Ops page, between the runner rows and the tabs. */
+.ops-team {
+  max-width: 12rem;
+  margin: var(--space-4) 0;
+}
+
 /* Under the title of a page, the line comes before the list. */
 .page h1 + .checkout-state {
   margin: 0 0 var(--space-4);

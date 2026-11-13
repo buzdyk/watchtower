@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError, ApiTimeoutError, CreateWatch, type InProgressWatch, type StartedWatch } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { MAIN_TEAM, pickerTeams, useRunners, useTeams } from "../runners.tsx";
 
 // The parent holds the prompt, "sending" and the error of the API, so that they can outlive the form.
 type Props = {
@@ -22,7 +23,8 @@ export const START_TIMEOUT_MS = 30_000;
 export const isChatWatch = (watch: InProgressWatch) => watch.latestRun?.kind === "chat";
 
 // Starts a chat without an issue key, and a watch with a scoping run with one. The issue key is optional,
-// under "Advanced ›".
+// under "Advanced ›". A chat gets the team that the user picks, WT by default, when the api has two teams or more
+// (ADR 0033). The key of an issue gives the team of its watch, so a watch with a key has no picker.
 export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChange, error, onErrorChange, onStarted }: Props) {
   const client = useClient();
   const id = useId();
@@ -34,6 +36,14 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
   // A closed "Advanced ›" sends no issue key.
   const issueKey = advanced ? key.trim().toUpperCase() : "";
   const chat = issueKey === "";
+  const teams = useTeams();
+  const [team, setTeam] = useState(MAIN_TEAM);
+  const picker = chat && teams.length > 1;
+  // A picked team that left the list (its runner report is gone) goes back to WT.
+  const picked = teams.includes(team) ? team : MAIN_TEAM;
+  // After a failed first load of the runners, the form knows only WT, so it has no picker. It tells why.
+  const { live } = useRunners();
+  const noTeams = chat && !live.data && live.error !== undefined;
 
   // Moves focus to the first invalid field, so that a screen reader reads its error.
   useEffect(() => {
@@ -43,7 +53,8 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const parsed = CreateWatch.safeParse({ prompt, issue: issueKey || null });
+    // With one team, the start sends no team: the api gives WT.
+    const parsed = CreateWatch.safeParse({ prompt, issue: issueKey || null, ...(picker && { team: picked }) });
     onErrorChange(null);
     if (!parsed.success) {
       const found = fieldErrors(parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
@@ -56,7 +67,7 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
     onSendingChange(true);
     try {
       const started = await client.watches.create(
-        { prompt: parsed.data.prompt, issue: parsed.data.issue },
+        { prompt: parsed.data.prompt, issue: parsed.data.issue, ...(parsed.data.team && { team: parsed.data.team }) },
         { timeoutMs: START_TIMEOUT_MS },
       );
       onPromptChange("");
@@ -95,6 +106,23 @@ export function StartWatchForm({ prompt, onPromptChange, sending, onSendingChang
             </span>
           )}
         </div>
+        {picker && (
+          <div className="field">
+            <label htmlFor={`${id}-team`}>Team</label>
+            <select id={`${id}-team`} value={picked} onChange={(e) => setTeam(e.target.value)}>
+              {pickerTeams(teams).map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {noTeams && (
+          <p className="card-meta" role="status">
+            Could not load the teams: the chat starts in WT.
+          </p>
+        )}
         <button
           type="button"
           className="link-button"

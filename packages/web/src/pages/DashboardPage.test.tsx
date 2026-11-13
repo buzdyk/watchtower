@@ -13,6 +13,8 @@ afterEach(() => {
 
 // The statuses of the lines of the checkout and the claim have no name. The new counts have one.
 const unnamed = { name: "" };
+// The head of a runner row comes first and has statuses of its own: the lease and the version.
+const outsideHead = (statuses: HTMLElement[]) => statuses.filter((s) => !s.closest(".runner-head"));
 
 const down = async (): Promise<never> => {
   throw new Error("down");
@@ -29,7 +31,8 @@ describe("dashboard", () => {
     );
     const page = screen.getByRole("region", { name: "Dashboard" });
     expect(within(page).getByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
-    const lines = within(page).getAllByRole("listitem");
+    const runners = within(page).getByRole("list", { name: "Runners" });
+    const lines = within(page).getAllByRole("listitem").filter((l) => !runners.contains(l));
     expect(lines).toHaveLength(5);
     expect(await within(lines[0]!).findByText("2 open")).toBeInTheDocument();
     expect(await within(lines[1]!).findByText("1 open")).toBeInTheDocument();
@@ -207,7 +210,7 @@ describe("the primary checkout", () => {
   });
   // The status holds the state of the checkout with no time. The line around it adds the time. The status of the copy
   // button comes after it.
-  const status = async () => (await screen.findAllByRole("status", unnamed))[0]!;
+  const status = async () => outsideHead(await screen.findAllByRole("status", unnamed))[0]!;
   const line = async () => (await status()).closest("p")!;
   // The text of each code element in the status: the commit and the branch.
   const code = async () => [...(await status()).querySelectorAll("code")].map((c) => c.textContent);
@@ -335,11 +338,11 @@ describe("the primary checkout", () => {
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = () => new Promise((done) => (resolve = done));
     await reload();
-    expect(screen.getAllByRole("status", unnamed)[0]).toHaveTextContent("Checkout at abc1234");
+    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent("Checkout at abc1234");
     // No timer runs, so the clock stays old. The load that ends renders the line again.
     vi.setSystemTime(Date.now() + 6 * 60_000);
     await act(async () => resolve({ report: r }));
-    expect(screen.getAllByRole("status", unnamed)[0]).toHaveTextContent(/^No report from the runner\.$/);
+    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent(/^No report from the runner\.$/);
   });
 
   it("turns a report into no report when it grows old, also when no load ends", async () => {
@@ -350,8 +353,8 @@ describe("the primary checkout", () => {
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = () => new Promise(() => {});
     await act(() => vi.advanceTimersByTimeAsync(60_000));
-    expect(screen.getAllByRole("status", unnamed)[0]).toHaveTextContent(/^No report from the runner\.$/);
-    expect(screen.getAllByRole("status", unnamed)[0]!.closest("p")).toHaveTextContent("Last report: 5 minutes ago.");
+    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent(/^No report from the runner\.$/);
+    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]!.closest("p")).toHaveTextContent("Last report: 5 minutes ago.");
   });
 
   it("says that it could not refresh, and does not blame the runner, when the api fails until the report is old", async () => {
@@ -361,8 +364,8 @@ describe("the primary checkout", () => {
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = down;
     await reload(5 * 60_000);
-    expect(screen.getAllByRole("status", unnamed)[0]).toHaveTextContent(/^Could not refresh the state of the checkout\.$/);
-    expect(screen.getAllByRole("status", unnamed)[0]!.closest("p")).toHaveTextContent("Last report: 7 minutes ago.");
+    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent(/^Could not refresh the state of the checkout\.$/);
+    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]!.closest("p")).toHaveTextContent("Last report: 7 minutes ago.");
     expect(screen.queryByText(/No report from the runner/)).not.toBeInTheDocument();
   });
 
@@ -373,7 +376,7 @@ describe("the primary checkout", () => {
     expect(await line()).toHaveTextContent("Checkout at abc1234");
     load = down;
     await reload();
-    expect(screen.getAllByRole("status", unnamed)[0]).toHaveTextContent("Checkout at abc1234, current with origin/main.");
+    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent("Checkout at abc1234, current with origin/main.");
     unmount();
 
     renderApp(fakeClient({ checkout: down }));
@@ -394,7 +397,7 @@ describe("the claim of the runner", () => {
 
   it("warns with the cause, the time of the stop and the time of the next try", async () => {
     const report = stopped(3 * 60_000);
-    renderApp(fakeClient({ runner: async () => ({ team: "WT", lease: null, report }) }));
+    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, report }] }));
     const status = await screen.findByText(/stopped claiming runs/);
     expect(status).toHaveTextContent(`The runner stopped claiming runs: ${reason}. Queued runs wait.`);
     const p = status.closest("p")!;
@@ -404,7 +407,7 @@ describe("the claim of the runner", () => {
   });
 
   it("says that the next try was due when its time has passed", async () => {
-    renderApp(fakeClient({ runner: async () => ({ team: "WT", lease: null, report: stopped(-2 * 60_000) }) }));
+    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, report: stopped(-2 * 60_000) }] }));
     expect((await screen.findByText(/stopped claiming runs/)).closest("p")).toHaveTextContent(
       "Next try was due 2 minutes ago.",
     );
@@ -415,9 +418,9 @@ describe("the claim of the runner", () => {
       async () => ({ team: "WT", lease: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, reportedAt: at(0) } }),
       async () => ({ team: "WT", lease: null, report: null }),
     ]) {
-      const client = fakeClient({ runner });
+      const client = fakeClient({ runners: async () => [await runner()] });
       const { unmount } = renderApp(client);
-      await vi.waitFor(() => expect(client.runner.get).toHaveBeenCalled());
+      await vi.waitFor(() => expect(client.runners.list).toHaveBeenCalled());
       await act(async () => {});
       expect(screen.queryByText(/stopped claiming runs/)).toBeNull();
       expect(screen.queryByText(/usage limit/)).toBeNull();
@@ -428,7 +431,7 @@ describe("the claim of the runner", () => {
 
   it("says that the runner is paused at a usage limit until the reset time", async () => {
     const usageLimit = { since: at(-60 * 60_000), resetsAt: at(4 * 60 * 60_000), limit: "five_hour" };
-    renderApp(fakeClient({ runner: async () => ({ team: "WT", lease: null, report: { claimStop: null, usageLimit, repo: null, contract: null, reportedAt: at(0) } }) }));
+    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, report: { claimStop: null, usageLimit, repo: null, contract: null, reportedAt: at(0) } }] }));
     const status = await screen.findByText(/paused at a Claude usage limit/);
     expect(status).toHaveTextContent(/^The runner is paused at a Claude usage limit\. Queued runs and answers wait\.$/);
     // The time is outside the status, so the status does not change on each tick of the clock.
@@ -441,7 +444,7 @@ describe("the claim of the runner", () => {
 
   it("says that the limit was due to reset, and not that the runner is paused, when the reset time has passed", async () => {
     const usageLimit = { since: at(-60 * 60_000), resetsAt: at(-2 * 60_000), limit: "five_hour" };
-    renderApp(fakeClient({ runner: async () => ({ team: "WT", lease: null, report: { claimStop: null, usageLimit, repo: null, contract: null, reportedAt: at(-60 * 60_000) } }) }));
+    renderApp(fakeClient({ runners: async () => [{ team: "WT", lease: null, report: { claimStop: null, usageLimit, repo: null, contract: null, reportedAt: at(-60 * 60_000) } }] }));
     const status = await screen.findByText(/usage limit/);
     expect(status).toHaveTextContent(/^The Claude usage limit was due to reset\.$/);
     const line = status.parentElement!;
@@ -454,7 +457,7 @@ describe("the claim of the runner", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const usageLimit = { since: at(-60 * 60_000), resetsAt: at(4 * 60 * 60_000), limit: null };
     let load: () => Promise<{ team: string; report: RunnerReport; lease: null }> = async () => ({ team: "WT", lease: null, report: { ...stopped(3 * 60_000), usageLimit } });
-    renderApp(fakeClient({ runner: () => load() }));
+    renderApp(fakeClient({ runners: async () => [await load()] }));
     expect(await screen.findByText(/paused at a Claude usage limit/)).toBeInTheDocument();
     expect(screen.getByText(/stopped claiming runs/)).toBeInTheDocument();
     load = down;
@@ -472,15 +475,15 @@ describe("the claim of the runner", () => {
       reason: null,
       reportedAt: at(0),
     };
-    renderApp(fakeClient({ checkout: async () => ({ report }), runner: down }));
+    renderApp(fakeClient({ checkout: async () => ({ report }), runners: down }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/^Could not load the state of the claim of the runner\.$/);
-    expect(screen.getAllByRole("status", unnamed)[0]).toHaveTextContent("Checkout at abc1234, current with origin/main.");
+    expect(outsideHead(screen.getAllByRole("status", unnamed))[0]).toHaveTextContent("Checkout at abc1234, current with origin/main.");
   });
 
   it("keeps the stop and says that it could not refresh when a refresh fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let load: () => Promise<{ team: string; report: RunnerReport; lease: null }> = async () => ({ team: "WT", lease: null, report: stopped(3 * 60_000) });
-    renderApp(fakeClient({ runner: () => load() }));
+    renderApp(fakeClient({ runners: async () => [await load()] }));
     const before = (await screen.findByText(/stopped claiming runs/)).closest("p")!;
     expect(before).not.toHaveTextContent("Could not refresh.");
     // A screen reader reads a change in a status that is already on the page.
@@ -496,9 +499,9 @@ describe("the claim of the runner", () => {
   it("says that it could not refresh when a refresh fails after a report with no stop", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let load: () => Promise<{ team: string; report: RunnerReport; lease: null }> = async () => ({ team: "WT", lease: null, report: { claimStop: null, usageLimit: null, repo: null, contract: null, reportedAt: at(0) } });
-    const client = fakeClient({ runner: () => load() });
+    const client = fakeClient({ runners: async () => [await load()] });
     renderApp(client);
-    await vi.waitFor(() => expect(client.runner.get).toHaveBeenCalled());
+    await vi.waitFor(() => expect(client.runners.list).toHaveBeenCalled());
     await act(async () => {});
     expect(screen.queryByText(/state of the claim/)).toBeNull();
     load = down;
@@ -869,6 +872,6 @@ describe("the scene of the live work", () => {
   it("alerts when the watches do not load, and keeps the lines", async () => {
     const v = view(fakeClient({ inProgress: down }));
     expect(await v.findByRole("alert")).toHaveTextContent("Could not load the live work.");
-    expect(v.getAllByRole("listitem").filter((l) => l.closest("main"))).toHaveLength(5);
+    expect(v.getAllByRole("listitem").filter((l) => l.closest("main") && !l.closest(".runner-rows"))).toHaveLength(5);
   });
 });

@@ -13,12 +13,13 @@ import {
   type Stacks,
 } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
-import { CheckoutLine } from "../components/CheckoutLine.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { PageBody } from "../components/PageBody.tsx";
 import { PrLink } from "../components/PrLink.tsx";
 import { PrMergedBadge } from "../components/PrMergedBadge.tsx";
 import { RunStatusIcon } from "../components/RunStatusIcon.tsx";
+import { TeamCheckouts } from "../components/RunnerRow.tsx";
+import { MAIN_TEAM, useTeams, useTeamsFailed } from "../runners.tsx";
 import { formatDate, formatDuration } from "../time.ts";
 import { Time } from "../components/Time.tsx";
 import { useLive, useNow } from "../useLive.ts";
@@ -28,7 +29,7 @@ import { HeldBy, RunHeartbeat, WaitsForCheck } from "./RunCard.tsx";
 import { STAGES, type Stage, stageOf } from "../stages.ts";
 
 // The watches of one section that are not done, newest first. The API picks the rows and their order.
-// Scoping runs and chats read the primary checkout, so their pages show its state.
+// Scoping runs and chats read the primary checkout of the runner of their team, so their pages show the state of each.
 export function StagePage({ stage }: { stage: Stage }) {
   const client = useClient();
   const state = useLive(
@@ -46,7 +47,7 @@ export function StagePage({ stage }: { stage: Stage }) {
       empty={empty}
       intro={
         <>
-          {(stage === "scoping" || stage === "chats") && <CheckoutLine />}
+          {(stage === "scoping" || stage === "chats") && <TeamCheckouts />}
           {result && <BulkMessage result={result} />}
         </>
       }
@@ -198,7 +199,6 @@ export function DonePage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState<string>();
   const state = useLive((): Promise<DoneRow[]> => client.done.list({ limit }), topicsOf("done"));
-  const stacks = useLive(() => client.stacks.get(), topicsOf("stacks"));
   const showMore = async () => {
     const next = Math.min(limit + DONE_LIMIT, DONE_MAX);
     setLoadingMore(true);
@@ -215,7 +215,7 @@ export function DonePage() {
     }
   };
   return (
-    <PageBody title="Done" state={state} empty="Nothing is done yet." intro={<StacksStillUp snapshot={stacks.data} error={stacks.error} />}>
+    <PageBody title="Done" state={state} empty="Nothing is done yet." intro={<TeamStacksStillUp />}>
       {(rows) => (
         <>
           <ul className="stack">
@@ -255,26 +255,60 @@ export function DonePage() {
   );
 }
 
+// One line for each team of the runners, each from the stacks report of the runner of its team (ADR 0033). With two
+// teams or more, each line names its team. After a failed first load of the teams, only WT shows, and a status says
+// why.
+function TeamStacksStillUp() {
+  const teams = useTeams();
+  const failed = useTeamsFailed();
+  return (
+    <>
+      {failed && (
+        <p className="card-meta" role="status">
+          Could not load the teams: only the stacks of WT show.
+        </p>
+      )}
+      {teams.map((team) => (
+        <TeamStacks key={team} team={team} named={teams.length > 1} />
+      ))}
+    </>
+  );
+}
+
+function TeamStacks({ team, named }: { team: string; named: boolean }) {
+  const client = useClient();
+  const stacks = useLive(() => client.stacks.get({ team }), topicsOf("stacks"));
+  return <StacksStillUp team={team} named={named} snapshot={stacks.data} error={stacks.error} />;
+}
+
 // The count of the stacks of done watches that are still up, for example in a target repo with no down target, so
 // the sweep of ADR 0022 did not stop them. It links to the Stacks tab of the Ops page, which lists them. No line when
 // the count is 0, or when the snapshot is old or missing: then the state of the stacks is unknown (ADR 0032).
 // When the load fails with no data, or a fresh snapshot has an error, the count is unknown and is not 0: a line says
 // so and links to the Stacks tab. When a refresh fails, the last data stays, as on the other pages: the line shows
-// the count of that data while it is fresh.
-function StacksStillUp({ snapshot, error }: { snapshot?: Stacks; error?: Error }) {
+// the count of that data while it is fresh. The link opens the Stacks tab of the team.
+function StacksStillUp({ team, named, snapshot, error }: { team: string; named: boolean; snapshot?: Stacks; error?: Error }) {
   const now = useNow();
-  if (!snapshot) return error ? <StacksLine>Could not read the stacks</StacksLine> : null;
+  const of = named ? ` of ${team}` : "";
+  const unread = <StacksLine team={team}>Could not read the stacks{of}</StacksLine>;
+  if (!snapshot) return error ? unread : null;
   if (!snapshot.reportedAt || stacksAreOld(snapshot.reportedAt, now)) return null;
-  if (snapshot.error !== null) return <StacksLine>Could not read the stacks</StacksLine>;
+  if (snapshot.error !== null) return unread;
   const count = snapshot.stacks.filter(doneStillUp).length;
   if (count === 0) return null;
-  return <StacksLine>{plural(count, "stack", "stacks")} of done watches still up</StacksLine>;
+  return (
+    <StacksLine team={team}>
+      {plural(count, "stack", "stacks")} of done watches{of} still up
+    </StacksLine>
+  );
 }
 
-function StacksLine({ children }: { children: ReactNode }) {
+// The Ops page opens WT with no team in the URL, so the link of WT has none.
+function StacksLine({ team, children }: { team: string; children: ReactNode }) {
+  const query = team === MAIN_TEAM ? "tab=stacks" : `team=${encodeURIComponent(team)}&tab=stacks`;
   return (
     <p className="stacks-up">
-      <Link to="/ops?tab=stacks">{children}</Link>
+      <Link to={`/ops?${query}`}>{children}</Link>
     </p>
   );
 }

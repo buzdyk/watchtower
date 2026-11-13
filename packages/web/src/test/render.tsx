@@ -107,13 +107,15 @@ export function fakeClient(overrides: {
   // Defaults to a 404: the issue has no draft.
   getDraft?: WebClient["drafts"]["get"];
   completeDraft?: WebClient["drafts"]["complete"];
-  // The state of the primary checkout of the runner. Defaults to no report yet.
+  // The state of the primary checkout of the runner of the team. Defaults to no report yet.
   checkout?: WebClient["checkout"]["get"];
   // The free space of the disks of the runner. Defaults to a load that does not end, so the Dashboard shows
   // no disk line, and the tests of the checkout line find only its status.
   disk?: WebClient["disk"]["get"];
-  // The state of the claim of the runner. Defaults to no report yet.
-  runner?: WebClient["runner"]["get"];
+  // The runner of each team that has a runner report (GET /runners). Defaults to none.
+  runners?: WebClient["runners"]["list"];
+  // GET /health. Defaults to an api that sends no contract version.
+  health?: WebClient["health"];
   // The supervisor report and the last op of each action. Defaults to no report and no ops.
   ops?: WebClient["ops"]["get"];
   startOps?: WebClient["ops"]["start"];
@@ -136,6 +138,7 @@ export function fakeClient(overrides: {
   const open = overrides.open ?? (() => Promise.resolve([]));
   const answered = overrides.answered ?? (() => Promise.resolve([]));
   return {
+    health: vi.fn<WebClient["health"]>(overrides.health ?? (() => Promise.resolve({ ok: true as const }))),
     questions: {
       list: vi.fn<WebClient["questions"]["list"]>(async (params = {}) => {
         if (params.runId) return (overrides.ofRun ?? (() => Promise.resolve([])))(params);
@@ -283,8 +286,8 @@ export function fakeClient(overrides: {
     disk: {
       get: vi.fn<WebClient["disk"]["get"]>(overrides.disk ?? (() => new Promise(() => {}))),
     },
-    runner: {
-      get: vi.fn<WebClient["runner"]["get"]>(overrides.runner ?? (() => Promise.resolve({ team: "WT", report: null, lease: null }))),
+    runners: {
+      list: vi.fn<WebClient["runners"]["list"]>(overrides.runners ?? (() => Promise.resolve([]))),
     },
     ops: {
       get: vi.fn<WebClient["ops"]["get"]>(

@@ -12,7 +12,18 @@ The supervisor runs in a loop, `scripts/supervisor-loop`, detached in a session 
 
 `make supervisor` shows the time that it waits. A second `SIGINT` or `SIGTERM` during the wait does not kill the supervisor: the supervisor logs a line and continues to wait.
 
-The supervisor reports `PUT /supervisor` with its pid each minute. The web app disables the ops buttons when it has no current report. `POST /ops` gives 400 for a team other than `WT` with no current supervisor report of that team. A report is current for 2 minutes (`SUPERVISOR_STALE_MS`), in the api and in the web app. Only a supervisor claims an ops run: with no supervisor, the run stays queued.
+The supervisor reports `PUT /supervisor` with its pid and its team each minute. The api keeps one report for each team ([ADR 0033](adrs/0033-each-team-has-its-own-devcontainer-runner-and-target-repo.md)). The web app disables the ops buttons of a team when it has no current report of that team. `POST /ops` gives 400 for a team other than `WT` with no current supervisor report of that team. A report is current for 2 minutes (`SUPERVISOR_STALE_MS`), in the api and in the web app. Only a supervisor claims an ops run: with no supervisor, the run stays queued.
+
+## The team on the Ops page
+
+The Ops page has one runner row for each team (see [runner.md](runner.md#the-runner-rows-of-the-web-app)). With two teams or more, a Team picker selects the team of the ops, and the URL keeps it (`/ops?team=NS`). No team, or a team that is not in the list of `GET /runners`, opens `WT`. When the URL names a team other than `WT` and `GET /runners` does not load, the page shows that the ops of that team do not show, and no buttons.
+
+The supervisor line, the buttons, the active-op check and the Stacks tab read the picked team only.
+
+- `WT`: the tabs Releases, Commands and Stacks. Commands has the actions `runner`, `pull` and `up` (Restart the runner, Pull main, Docker up). With no current report, the line says "Supervisor not running: run make supervisor."
+- Another team: the tabs Commands and Stacks, and only the action `runner` (Restart the runner). With no current report, the line says "Supervisor of NS not running: start its devcontainer again.", because the supervisor of a project devcontainer starts with the devcontainer.
+
+A report can be old because the api does not answer. So when a refresh of the ops fails and the last report is not current, the line of each team says "The buttons stay off until the supervisor report refreshes." and does not blame the supervisor. After a failed first load, the page shows the error and no supervisor line.
 
 ## The team
 

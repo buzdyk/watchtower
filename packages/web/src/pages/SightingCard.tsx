@@ -12,8 +12,10 @@ import { BlockedBadge } from "../components/Blockers.tsx";
 import { IssueIconLink } from "../components/IconLinks.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
+import { RepoOf } from "../components/RunnerRow.tsx";
 import { Time } from "../components/Time.tsx";
 import { floorPercent } from "../percent.ts";
+import { teamOfIssue } from "../runners.tsx";
 
 // A request to move the focus to a row, or to the page title.
 export type Focus = { target: string };
@@ -121,6 +123,9 @@ export function SightingCard({ sighting, open, focus, onDecided, onKeep, onDraft
       <p className="card-meta">
         {!sighting.issueTitle && <IssueLink issue={sighting.issue} />}
         {sighting.issueStatus && <span>{sighting.issueStatus}</span>}
+        {/* The runner of the team of the issue syncs it and claims the runs of its watch (ADR 0033). */}
+        <span>Team {teamOfIssue(sighting.issue)}</span>
+        <RepoOf team={teamOfIssue(sighting.issue)} />
         <Time at={sighting.createdAt} />
         <BlockedBadge issue={sighting.issue} blockers={sighting.issueBlockers} />
         {sighting.issueTitle && <IssueIconLink issue={sighting.issue} size={14} />}

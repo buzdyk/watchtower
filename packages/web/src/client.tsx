@@ -3,6 +3,7 @@ import type { BundleWriter, Client } from "@watchtower/contract";
 
 // The part of the contract client the web app uses. Tests pass a fake with the same shape.
 export type WebClient = {
+  health: Client["health"];
   questions: Pick<Client["questions"], "list" | "get" | "answer" | "update">;
   runs: Pick<Client["runs"], "create" | "list" | "get" | "stop">;
   watches: Pick<Client["watches"], "create" | "list" | "get" | "extractions" | "asks" | "checks" | "documents" | "done" | "reopen" | "link" | "setPr" | "setFullHandoff" | "messages" | "addMessage" | "activity" | "startRun" | "replyRounds">;
@@ -17,7 +18,8 @@ export type WebClient = {
   drafts: Pick<Client["drafts"], "get" | "complete">;
   checkout: Pick<Client["checkout"], "get">;
   disk: Pick<Client["disk"], "get">;
-  runner: Pick<Client["runner"], "get">;
+  // GET /runners. The contract client has it as runner.list.
+  runners: Pick<Client["runner"], "list">;
   ops: Pick<Client["ops"], "start" | "get">;
   releases: Pick<Client["releases"], "list">;
   stacks: Pick<Client["stacks"], "get">;
