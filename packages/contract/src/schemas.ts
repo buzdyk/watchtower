@@ -1556,10 +1556,11 @@ export const Release = z.object({
   // restart or the end of the run with no PUT lost the result.
   failedStep: z.string().nullable(),
   prs: z.array(ReleasePr),
-  // The commits on the main line that no PR brought, oldest first. Empty when prs has no list.
+  // The commits on the main line that no PR brought, oldest first. Empty when prsError is set.
   commits: z.array(ReleaseCommit),
-  // Why the supervisor could not read the PR list, the line that the run summary has. Then prs and commits are empty. Null when
-  // the supervisor read the list, for a first release, while running, and when the release ended with no PUT.
+  // Why the supervisor could not read the PR list, the line that the run summary has. Then prs and commits are
+  // empty. Null when the supervisor read the list, for a first release, while running, and when the release ended
+  // with no PUT.
   prsError: z.string().nullable(),
   startedAt: Timestamp,
   finishedAt: Timestamp.nullable(),

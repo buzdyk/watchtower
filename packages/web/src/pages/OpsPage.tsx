@@ -444,10 +444,10 @@ function Releases({
   );
 }
 
-// A release with no data is one line: a done release with no PRs and no commits that has a PR list, and a failed
-// release with no PRs and no commits. A release with PRs or commits keeps its full row, so that they show. A release with an error of the PR list or
-// of the publish keeps its full row, so that the error shows. A done release with no SHA or no previous SHA keeps its
-// full row, which says why it has no PR list.
+// A release with no data is one line: a done release with a PR list and no PRs or commits, and a failed release with
+// no PRs or commits. A release with PRs or commits keeps its full row, so that they show. A release with an error of
+// the PR list or of the publish keeps its full row, so that the error shows. A done release with no SHA or no
+// previous SHA keeps its full row, which says why it has no PR list.
 const compact = (release: Release) =>
   release.prsError === null &&
   release.publishError === null &&

@@ -1151,7 +1151,7 @@ describe("mergedPrs: the main line of a release in a git repo", () => {
       prs: [prOf(1, "PR one"), prOf(2, "PR two")],
       commits: [commitOf(direct, "direct on origin"), commitOf(l1, "local 1"), commitOf(l2, "local 2")],
     });
-    // The first-parent walk of before lost the PRs.
+    // The PRs are only on the second parent of the merge: a first-parent walk finds none.
     expect(git("log", "--first-parent", "--format=%s", `${prev}..HEAD`)).not.toContain("Merge pull request");
   });
 
