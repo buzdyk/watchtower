@@ -2288,7 +2288,10 @@ button.secondary:disabled {
 
 /* Bundles */
 
-.mono {
+/* .field and button.link-button set font: inherit with a higher specificity, so .mono names them too. */
+.mono,
+.field .mono,
+button.link-button.mono {
   font-family: var(--font-mono);
 }
 
