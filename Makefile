@@ -323,12 +323,10 @@ for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(PID) ] && break; sleep 0.1; done; \
 echo "runner: $$(cat $(PID)), log in $(LOG)"
 endef
 
-# The supervisor starts as the runner does: detached in a session of its own, without the names of
-# UNSET_ENV in its env, and only against the api of this checkout. A command of an ops action runs in that session.
-# A runner that make up or make runner starts there leads its own session, so a stop of the supervisor
-# leaves it alive. In a worktree, the supervisor gets WORKTREE_RUNNER=1: its make up then starts a runner.
-# The session leader is scripts/supervisor-loop, and the pid file has its pid. The loop starts the supervisor
-# again in the session when it exits with 75, after a run that changed its code.
+# The supervisor starts as the runner does: detached in a session of its own, without the names of UNSET_ENV, and only
+# against the api of this checkout. The session leader is scripts/supervisor-loop, and the pid file has its pid. A command
+# of an ops action runs in that session. A runner that make up or make runner starts there leads its own session, so a
+# stop of the supervisor leaves it alive. In a worktree, the supervisor gets WORKTREE_RUNNER=1: its make up then starts a runner.
 define start_supervisor
 if [ -n "$(NO_RUNNER_PORT)" ]; then \
 	echo "supervisor: not started, $(ENV_FILE) has no WATCHTOWER_API_PORT. A worktree supervisor needs the port of the worktree api." >&2; \
@@ -479,13 +477,10 @@ if [ -n "$$p" ] && kill -0 "$$p" 2>/dev/null && { pgrep -s "$$p" -f "cli.ts supe
 	case "$$(tr '\0' ' ' <"/proc/$$p/cmdline" 2>/dev/null)" in *"$(SUPERVISOR_LOOP_SCRIPT) "*) true ;; *) false ;; esac; }; then echo "$$p"; fi
 endef
 
-# A supervisor that a Makefile without the loop started (the release that brings the loop) does not exit with 75.
-# make up and make runner then start a handover, detached in a session of its own: it waits for the end of the ops run
-# (WAIT_OPS_IDLE), then runs make supervisor, which stops the old supervisor and starts the loop. The ops run of
-# the old supervisor runs this make up or make runner, so the target goes on at once. A supervisor is in the loop when
-# SUPERVISOR_LOOP=1 is in its /proc/<pid>/environ. No handover when a handover runs, when no supervisor runs, or
-# when each supervisor is in the loop. The make supervisor of the handover gets the command-line variables of this
-# make through MAKEFLAGS.
+# A supervisor outside the loop (no SUPERVISOR_LOOP=1 in its /proc/<pid>/environ) does not exit with 75. make up and
+# make runner then start a detached handover: it waits for the end of the ops run (WAIT_OPS_IDLE), then runs make
+# supervisor, which starts the loop. The target goes on at once: the ops run of the old supervisor runs it. No second
+# handover. The make supervisor of the handover gets the command-line variables through MAKEFLAGS.
 define handover_supervisor
 h=$$(cat $(SUPERVISOR_HANDOVER_PID) 2>/dev/null); \
 if [ -n "$$h" ] && kill -0 "$$h" 2>/dev/null && \
