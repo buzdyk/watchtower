@@ -15,7 +15,17 @@ import {
   RUN_IS_NOT_RUNNING,
   RUN_TURN_OF_OTHER_RUNNER,
 } from "@watchtower/contract";
-import { readSeedFile, readSeedFiles, readSeedSource, SEED_COMMIT, SEED_FILE, seedBundle, waitForApi } from "../src/bundle-seed.ts";
+import {
+  readSeedFile,
+  readSeedFiles,
+  readSeedSource,
+  SEED_COMMIT,
+  SEED_EXCLUDED,
+  SEED_FILE,
+  SEED_PATHS,
+  seedBundle,
+  waitForApi,
+} from "../src/bundle-seed.ts";
 import { WRITE_BODY_MAX_BYTES } from "../src/routes/bundles.ts";
 import { agentRun, setup, TOKEN } from "./helpers.ts";
 
@@ -597,6 +607,22 @@ describe("bundle:seed", () => {
     for (const prefix of ["docs/skills/", "docs/agents/", "scripts/prose-lint.d/"]) expect(paths.some((p) => p.startsWith(prefix)), prefix).toBe(true);
     // git has it at docs/host-services.md.
     expect(paths).not.toContain("docs/agents/host-services.md");
+  });
+
+  // When it fails, a commit after SEED_COMMIT adds or changes an instruction file in git: move SEED_COMMIT to the last
+  // such commit of main. A deletion does not count: this branch deletes the files. git keeps scripts/prose-lint for CI
+  // and the hook, and has each path of SEED_EXCLUDED at another path.
+  it("pins SEED_COMMIT at the last commit that adds or changes an instruction file in git", () => {
+    const paths = [
+      ...SEED_PATHS.filter((p) => p !== "scripts/prose-lint"),
+      ...SEED_EXCLUDED.map((p) => `:(exclude)${p}`),
+    ];
+    const after = execFileSync(
+      "git",
+      ["log", "--full-history", "--no-merges", "--diff-filter=AMR", "--format=%H", `${SEED_COMMIT}..HEAD`, "--", ...paths],
+      { cwd: checkout },
+    ).toString();
+    expect(after.split("\n").filter(Boolean)).toEqual([]);
   });
 
   it("seeds each file that a seeded script reads under its own directory", () => {
