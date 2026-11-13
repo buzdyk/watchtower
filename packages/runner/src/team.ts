@@ -68,8 +68,7 @@ export function teamClient(client: Client, team: Team): Client {
 }
 
 // The object with the calls of calls in place of its own. The other members are read from the object at each
-// call, so a test that changes a fake after the wrap still gets the change. A fake client of a test can have no
-// object for a group of routes.
+// call. A client with no object for a group of routes gets an empty one.
 function withCalls<T extends object>(target: T | undefined, calls: Partial<T>): T {
   return new Proxy(target ?? ({} as T), {
     get: (t, key, receiver) => (Object.hasOwn(calls, key) ? calls[key as keyof T] : Reflect.get(t, key, receiver)),
