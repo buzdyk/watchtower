@@ -1867,6 +1867,7 @@ describe("the supervisor of a team", () => {
         ["ops1", { status: "failed", error: NOT_WT_ACTION, summary: NOT_WT_ACTION, runner: SUPERVISOR_ID }],
       ]);
       expect(s.fake.runs.heartbeat).not.toHaveBeenCalled();
+      expect(s.log).toHaveBeenCalledWith(`ops run ops1: ${action} failed: ${NOT_WT_ACTION}`);
       expect(s.exec.lines()).toEqual([]);
     });
   }
