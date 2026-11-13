@@ -809,6 +809,9 @@ export const PutRunDocument = z.object({
 // The status and the error of a done, failed or waiting run before a chat turn on it.
 export const ChatBefore = z.object({ status: z.enum(["done", "failed", "waiting"]), error: z.string().nullable() });
 
+// The name of a bundle of instructions (ADR 0034). See Bundle.
+export const BundleName = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lower-case words with - between them, for example wt");
+
 export const Run = z.object({
   id: Id,
   watchId: Id,
@@ -872,9 +875,12 @@ export const Run = z.object({
   // When the user stopped the run (POST /runs/:id/stop). A stopped run is failed, and no later write makes it
   // active again. Null: the user did not stop the run.
   stoppedAt: Timestamp.nullable(),
-  // The bundle version that the last turn of the run loaded (ADR 0034). The change to running of each turn sets
-  // it. Null: the turn loaded no bundle.
+  // The bundle version that the turn of the run loaded (ADR 0034). The claim sets it null. The runner sets it
+  // with the change to running of a turn, or alone on the running run of its turn after a claim. Null: the turn
+  // loaded no bundle.
   bundleVersionId: Id.nullable(),
+  // The bundle and the number of bundleVersionId, for the watch page. Null when bundleVersionId is null.
+  bundleVersion: z.object({ bundle: BundleName, number: z.number().int().min(1) }).nullable(),
   // The shape of a handoff run (ADR 0031). Null for a run that is not a handoff run, and null until the runner
   // picks the shape.
   handoffShape: HandoffShape.nullable(),
@@ -1037,8 +1043,9 @@ export const UpdateRun = z
     // The pending wakeup that starts the turn. Only with the change to running. The API refuses a wakeup
     // that is not pending. A retry with the wakeup and the runner of the turn of the run gets the run as it is.
     wakeupId: Id,
-    // The bundle version that the turn loaded (ADR 0034). Only with the change to running. A change to running
-    // without it sets it null. The API refuses a version that does not exist.
+    // The bundle version that the turn loaded (ADR 0034). With the change to running: a change to running
+    // without it sets it null. Without a status, with runner: only on a running run, from the runner of its
+    // turn, for the turn that a claim started. The API refuses a version that does not exist.
     bundleVersionId: Id.nullable(),
     // The process that sends the change: the runner of its lease, or the ID of the supervisor. A change to
     // running with it makes the turn of the run the turn of this process. A second runner that read the same
@@ -1052,10 +1059,11 @@ export const UpdateRun = z
     message: "wakeupId needs status running",
     path: ["wakeupId"],
   })
-  .refine((input) => input.bundleVersionId === undefined || input.status === "running", {
-    message: "bundleVersionId needs status running",
-    path: ["bundleVersionId"],
-  });
+  .refine(
+    (input) =>
+      input.bundleVersionId === undefined || input.status === "running" || (input.status === undefined && input.runner !== undefined),
+    { message: "bundleVersionId needs status running, or no status and a runner", path: ["bundleVersionId"] },
+  );
 
 // The runner stopped before the turn of a running run ended. reason: why, for the error of the run.
 // resumeAt: the turn ended at a Claude usage limit. The wakeup is usage-limit, due at resumeAt. It is not
@@ -1398,8 +1406,6 @@ export const OpsState = z.object({
 
 // The instructions of the runs (ADR 0034). A bundle is a named set of files: skills, bindings and scripts, at the
 // paths that the skills use. Each write makes a new version, and a version does not change. Each team has one bundle.
-
-export const BundleName = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lower-case words with - between them, for example wt");
 
 // A relative path with "/" between its segments: no leading or trailing "/", no empty segment, no "." or ".."
 // segment and no "\".

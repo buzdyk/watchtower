@@ -3,7 +3,14 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { BUNDLE_FILE_MAX_BYTES, BUNDLE_VERSION_MAX_BYTES, createBundleWriter, createClient } from "@watchtower/contract";
+import {
+  BUNDLE_FILE_MAX_BYTES,
+  BUNDLE_VERSION_MAX_BYTES,
+  createBundleWriter,
+  createClient,
+  RUN_IS_NOT_RUNNING,
+  RUN_TURN_OF_OTHER_RUNNER,
+} from "@watchtower/contract";
 import { readSeedFiles, seedBundle } from "../src/bundle-seed.ts";
 import { agentRun, setup, TOKEN } from "./helpers.ts";
 
@@ -214,21 +221,43 @@ describe("the bundle of a team", () => {
 });
 
 describe("the bundle version of a run", () => {
-  it("a change to running with bundleVersionId: the run holds it, and a later turn replaces it", async () => {
-    const { call, client } = await setup();
+  const RUNNER = "00000000-0000-4000-8000-000000000001";
+  const OTHER = "00000000-0000-4000-8000-000000000002";
+
+  // The ids of versions 2 and 1 of bundle wt.
+  async function versionIds(call: Awaited<ReturnType<typeof setup>>["call"]) {
     await twoVersions(call);
     const [v2, v1] = (await call("GET", "/bundles/wt/versions")).body as { id: string }[];
+    return { v1: v1!.id, v2: v2!.id };
+  }
+
+  // A run that the runner claimed: the first turn starts with the claim, with no change to running.
+  async function claimedRun(client: Awaited<ReturnType<typeof setup>>["client"]) {
+    const { run } = await client.watches.create({ issue: "WT-1" });
+    const claimed = await client.runs.claim({ runner: RUNNER });
+    expect(claimed?.id).toBe(run.id);
+    return claimed!;
+  }
+
+  it("a change to running with bundleVersionId: the run holds it, and a later turn replaces it", async () => {
+    const { call, client } = await setup();
+    const { v1, v2 } = await versionIds(call);
     const run = await agentRun(client, "WT-1");
     expect(run.bundleVersionId).toBeNull();
+    expect(run.bundleVersion).toBeNull();
     await client.runs.update(run.id, { status: "waiting" });
-    expect((await client.runs.update(run.id, { status: "running", bundleVersionId: v1!.id })).bundleVersionId).toBe(v1!.id);
-    // A change of another field keeps it.
+    const running = await client.runs.update(run.id, { status: "running", bundleVersionId: v1 });
+    expect(running.bundleVersionId).toBe(v1);
+    expect(running.bundleVersion).toEqual({ bundle: "wt", number: 1 });
+    // The change to waiting keeps it.
     await client.runs.update(run.id, { status: "waiting" });
-    expect((await client.runs.get(run.id)).bundleVersionId).toBe(v1!.id);
-    expect((await client.runs.update(run.id, { status: "running", bundleVersionId: v2!.id })).bundleVersionId).toBe(v2!.id);
+    expect((await client.runs.get(run.id)).bundleVersionId).toBe(v1);
+    expect((await client.runs.update(run.id, { status: "running", bundleVersionId: v2 })).bundleVersionId).toBe(v2);
     await client.runs.update(run.id, { status: "waiting" });
     // A turn that loaded no bundle.
-    expect((await client.runs.update(run.id, { status: "running" })).bundleVersionId).toBeNull();
+    const none = await client.runs.update(run.id, { status: "running" });
+    expect(none.bundleVersionId).toBeNull();
+    expect(none.bundleVersion).toBeNull();
   });
 
   it("bundleVersionId of a version that does not exist gives 400, and the run does not change", async () => {
@@ -237,16 +266,61 @@ describe("the bundle version of a run", () => {
     await client.runs.update(run.id, { status: "waiting" });
     const res = await call("PATCH", `/runs/${run.id}`, { status: "running", bundleVersionId: "nope" });
     expect(res.status).toBe(400);
-    expect((await client.runs.get(run.id)).status).toBe("waiting");
+    const after = await client.runs.get(run.id);
+    expect(after.status).toBe("waiting");
+    expect(after.bundleVersionId).toBeNull();
   });
 
-  it("bundleVersionId without the change to running gives 400", async () => {
+  it("bundleVersionId with a status other than running, or with no status and no runner, gives 400", async () => {
     const { call, client } = await setup();
-    await twoVersions(call);
-    const [v2] = (await call("GET", "/bundles/wt/versions")).body as { id: string }[];
+    const { v2 } = await versionIds(call);
     const run = await agentRun(client, "WT-1");
-    expect((await call("PATCH", `/runs/${run.id}`, { status: "waiting", bundleVersionId: v2!.id })).status).toBe(400);
-    expect((await call("PATCH", `/runs/${run.id}`, { bundleVersionId: v2!.id })).status).toBe(400);
+    expect((await call("PATCH", `/runs/${run.id}`, { status: "waiting", bundleVersionId: v2 })).status).toBe(400);
+    expect((await call("PATCH", `/runs/${run.id}`, { bundleVersionId: v2 })).status).toBe(400);
+    expect((await client.runs.get(run.id)).bundleVersionId).toBeNull();
+  });
+
+  it("the claim sets bundleVersionId null, and the runner of the turn then sets it with a write of it alone", async () => {
+    const { call, client } = await setup();
+    const { v1, v2 } = await versionIds(call);
+    const claimed = await claimedRun(client);
+    expect(claimed.bundleVersionId).toBeNull();
+    const held = await client.runs.update(claimed.id, { bundleVersionId: v1, runner: RUNNER });
+    expect(held).toMatchObject({ status: "running", bundleVersionId: v1, bundleVersion: { bundle: "wt", number: 1 } });
+    expect((await client.runs.get(claimed.id)).bundleVersion).toEqual({ bundle: "wt", number: 1 });
+    expect((await client.runs.list({ issue: "WT-1" }))[0]).toMatchObject({ bundleVersionId: v1, bundleVersion: { bundle: "wt", number: 1 } });
+    // The turn loads another version: the write again replaces it.
+    expect((await client.runs.update(claimed.id, { bundleVersionId: v2, runner: RUNNER })).bundleVersion).toEqual({ bundle: "wt", number: 2 });
+    // Back to the queue and a new claim: the version of the earlier turn does not stay.
+    await client.runs.update(claimed.id, { status: "queued" });
+    expect((await client.runs.get(claimed.id)).bundleVersionId).toBe(v2);
+    const again = await client.runs.claim({ runner: RUNNER });
+    expect(again).toMatchObject({ id: claimed.id, bundleVersionId: null, bundleVersion: null });
+  });
+
+  it("a write of bundleVersionId alone from another runner, or on a run that is not running, gives 409 and the run does not change", async () => {
+    const { call, client } = await setup();
+    const { v1 } = await versionIds(call);
+    const claimed = await claimedRun(client);
+    let res = await call("PATCH", `/runs/${claimed.id}`, { bundleVersionId: v1, runner: OTHER });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe(RUN_TURN_OF_OTHER_RUNNER);
+    expect((await client.runs.get(claimed.id)).bundleVersionId).toBeNull();
+    await client.runs.update(claimed.id, { status: "waiting", runner: RUNNER });
+    res = await call("PATCH", `/runs/${claimed.id}`, { bundleVersionId: v1, runner: RUNNER });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe(RUN_IS_NOT_RUNNING);
+    expect((await client.runs.get(claimed.id)).bundleVersionId).toBeNull();
+  });
+
+  it("a write of bundleVersionId alone with a version that does not exist gives 400, and the run does not change", async () => {
+    const { call, client } = await setup();
+    const { v1 } = await versionIds(call);
+    const claimed = await claimedRun(client);
+    await client.runs.update(claimed.id, { bundleVersionId: v1, runner: RUNNER });
+    const res = await call("PATCH", `/runs/${claimed.id}`, { bundleVersionId: "nope", runner: RUNNER });
+    expect(res.status).toBe(400);
+    expect((await client.runs.get(claimed.id)).bundleVersionId).toBe(v1);
   });
 });
 

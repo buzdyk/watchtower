@@ -25,6 +25,7 @@ const run = {
   fromSighting: false,
   stoppedAt: null,
   bundleVersionId: null,
+  bundleVersion: null,
   handoffShape: null,
   error: null,
   chatBefore: null,

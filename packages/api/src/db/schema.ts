@@ -410,7 +410,8 @@ export const runs = pgTable(
     // When the user stopped the run. The lock of the stop: no later change of status, heartbeat or wakeup makes
     // the run active again.
     stoppedAt: timestamptz("stopped_at"),
-    // The bundle version that the last turn loaded (ADR 0034). Each change to running sets it.
+    // The bundle version that the turn loaded (ADR 0034). The claim sets it null. The change to running of a
+    // turn sets it, or a write of the runner of the turn on the running run after a claim.
     bundleVersionId: text("bundle_version_id").references((): AnyPgColumn => bundleVersions.id),
     // The shape of a handoff run (Run.handoffShape). The runner sets it once. Null for the other kinds, and for a
     // run from before the column.
