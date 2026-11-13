@@ -749,11 +749,12 @@ describe("ops page", () => {
     it.each([
       ["done", { prevSha: SHA }],
       ["failed", { status: "failed", failedStep: "make up", prevSha: SHA }],
-    ] as const)("a %s release with commits and no PRs is not one line", async (_, overrides) => {
+    ] as const)("a %s release with commits and no PRs is not one line, and shows its commits, not the No PRs state", async (_, overrides) => {
       const commit = { sha: "d".repeat(40), subject: "docs: a typo", url: `https://github.com/o/r/commit/${"d".repeat(40)}` };
       const row = await one(release({ ...overrides, commits: [commit] }));
       expect(isLine(row)).toBe(false);
       expect(within(row).getByRole("list", { name: "Commits with no PR" })).toBeInTheDocument();
+      expect(within(row).queryByText("No PRs.")).not.toBeInTheDocument();
     });
 
     it("a running release is a full card", async () => {

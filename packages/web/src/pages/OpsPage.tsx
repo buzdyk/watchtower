@@ -524,8 +524,10 @@ function ReleaseRow({ release }: { release: Release }) {
         <p className="run-error">No failed step recorded. Open the watch for the cause.</p>
       )}
       {/* prsError: the supervisor could not read the PR list. A release with no sha ended with no report of the
-          supervisor. A first release has no previous SHA, so it has no PR list (ADR 0023). */}
+          supervisor. A first release has no previous SHA, so it has no PR list (ADR 0023). A release with commits and no
+          PRs shows only its commits, so that it does not look empty. */}
       {release.prs.length === 0 &&
+        release.commits.length === 0 &&
         release.status !== "running" &&
         (release.prsError !== null ? (
           <p className="run-error">{release.prsError}</p>
