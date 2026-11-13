@@ -452,9 +452,10 @@ const FULL_SHA = /^[0-9a-f]{40}$/;
 export const MAIN_LINE_FORMAT = "--format=%H%x1f%P%x1f%s%x1f%b%x1e";
 
 // The main line of a git log --date-order --reverse with MAIN_LINE_FORMAT of prevSha..HEAD or prevSha..origin/main
-// (ADR 0023): the last entry is the end of the range. The walk follows first parents from HEAD, and also each other parent of a merge that is not a PR
-// merge. A PR merge goes in prs, with the first line of its body as the title (GitHub writes it there). A commit that
-// is not a merge goes in commits. Throws on an entry with no full sha, for example a warning of git on stderr.
+// (ADR 0023): the last entry is the end of the range. The walk follows first parents from the end of the range, and
+// also each other parent of a merge that is not a PR merge. A PR merge goes in prs, with the first line of its body
+// as the title (GitHub writes it there). A commit that is not a merge goes in commits. Throws on an entry with no
+// full sha, for example a warning of git on stderr.
 export function parseMainLine(log: string, repo: string): MainLine {
   const entries = log.split("\x1e").flatMap((entry) => {
     const text = entry.replace(/^\n+/, "");
