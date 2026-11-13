@@ -27,16 +27,24 @@ A release then runs its follow-up, as in ADR 0023. No input of the agent goes in
 - The merge has a timeout of 60 s, and the push 120 s.
 - The push runs with `GIT_TERMINAL_PROMPT=0` and the git credentials of the checkout. The
   supervisor gets no new token.
+- The merge commit takes the git identity of the checkout.
 - With `behind` 0, the merge is a no-op and makes no merge commit. The push sends the local commits.
 - When the merge fails or times out and a merge is in progress (`MERGE_HEAD`), the supervisor reads
   the files with a conflict, then runs `git merge --abort`. HEAD and the work tree go back to where
   they were. The run fails at the merge step, and the summary lists the files. Nothing is pushed.
+  The supervisor aborts only a merge that the run started: `MERGE_HEAD` did not exist before the
+  merge step.
 - The ops agent resolves no conflict. A person merges, resolves the conflict and pushes `main`.
-- When the push is rejected or times out, the run fails at the push step. The merge commit stays,
-  and nothing resets it. The next `pull` or `release` merges, which is then a no-op, and pushes
-  again. A failed pull names the follow-up of the merged files, as after a failed `make install`.
+- When the push is rejected, the run fails at the push step. The merge commit stays, and nothing
+  resets it. The next `pull` or `release` merges `origin/main` again, and pushes again.
+- When the push times out, the run fails at the push step, and `origin/main` can have the local
+  commits. Nothing is reset. The next `pull` or `release` fetches `origin/main` and pushes what it
+  does not have.
+- A pull that fails at the push names the follow-up of the merged files, as after a failed
+  `make install`.
 - `op_execute` still refuses a checkout on another branch, a checkout with changes to tracked
-  files, and a fetch that fails.
+  files, and a fetch that fails. It also refuses a checkout with a merge in progress, for example
+  the merge of a person with its conflicts resolved.
 
 The update of the primary checkout by the runner
 ([ADR 0013](0013-merge-runs-and-the-update-of-the-primary-checkout.md)) does not change: it still
@@ -55,8 +63,8 @@ Rejected:
 - A release with local commits on `main` makes a merge commit that is not a PR merge. The release
   record lists the PRs of its second parent and the commits with no PR (ADR 0023).
 - `main` on `origin` gets merge commits and direct commits from the checkout of the supervisor.
-  Branch protection on `main` rejects the push, and the run then fails at the push step.
-- The note of `op_execute` names the steps that run, so a later turn finds either note.
+  When branch protection on `main` rejects the push, the run fails at the push step.
+- The note of `op_execute` names the steps that run. A later turn finds the note of either command.
 
 ## Related
 

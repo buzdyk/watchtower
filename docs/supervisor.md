@@ -42,7 +42,7 @@ The session has no built-in tools and no settings, and a hook denies each other 
 `op_execute` refuses:
 
 - `runner`, `up` and `release` while other runs are running, unless the user answered `go-on` to a question of this run.
-- `pull` and `release` when `git fetch origin main` fails, or when the checkout is on another branch or has changes to tracked files. Commits that `origin/main` does not have are no blocker: see [local commits on main](#local-commits-on-main).
+- `pull` and `release` when `git fetch origin main` fails, or when the checkout is on another branch, has changes to tracked files or has a merge in progress (`MERGE_HEAD`). Commits that `origin/main` does not have are no blocker: see [local commits on main](#local-commits-on-main).
 - `release` when the api has no release of the run, or when the supervisor cannot read it.
 - a second call in a run.
 
@@ -58,13 +58,13 @@ The supervisor reports the release of a release run with `reportRelease` in `src
 | `packages/runner` or `packages/contract`, and no file of the `up` row | `runner` |
 | Other files: the api and the web app reload them | none |
 
-The supervisor sets the follow-up of a pull from these rules, not from the agent. A pull that fails before the fast-forward names no follow-up.
+The supervisor sets the follow-up of a pull from these rules, not from the agent. A pull that fails before the merge names no follow-up.
 
-When the fast-forward changes a file in `packages/runner/src` or in `packages/contract`, the summary says "The pull changed the supervisor. Run `make supervisor` to load the new supervisor." `make supervisor` is not an ops action, so it is not a follow-up.
+When the merge changes a file in `packages/runner/src` or in `packages/contract`, the summary says "The pull changed the supervisor. Run `make supervisor` to load the new supervisor." `make supervisor` is not an ops action, so it is not a follow-up.
 
-The pull never resets, stashes or forces. When the fast-forward succeeds and `make install` fails, the run fails and says that the fast-forward happened. A new pull then runs the install again. The new pull changes no files and names no follow-up, so the failed run names it: in `opsFollowUp`, and in the summary as "After the install succeeds, run up."
+The pull never resets, stashes or forces. When the merge succeeds and `make install` fails, the run fails and says that the merge happened. A new pull then runs the install again. The new pull changes no files and names no follow-up, so the failed run names it: in `opsFollowUp`, and in the summary as "After the install succeeds, run up."
 
-A merge that times out can move HEAD before it stops ([ADR 0017](adrs/0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). Then the failed run also says that the fast-forward happened, and names the follow-up of the files that the fast-forward changed. When git cannot read HEAD or the diff after the merge, the files are not known: the follow-up is `up`, and the summary says to run `make supervisor`. This is also true after a merge that exited 0. Then the git error is in the output, the steps go on, and the exit code stays 0. The merge changes the work tree before it moves HEAD, so a stopped merge can leave changes to tracked files, also when HEAD did not move. The summary then says that the next pull refuses until a person cleans them.
+A merge that times out can move HEAD before it stops ([ADR 0017](adrs/0017-the-web-app-starts-three-fixed-ops-actions-through-a-supervisor.md)). Then the failed run also says that the merge happened, and names the follow-up of the files that the merge changed. When git cannot read HEAD or the diff after the merge, the files are not known: the follow-up is `up`, and the summary says to run `make supervisor`. This is also true after a merge that exited 0. Then the git error is in the output, the steps go on, and the exit code stays 0. The merge changes the work tree before it moves HEAD, so a stopped merge can leave changes to tracked files, also when HEAD did not move. The summary then says that the next pull refuses until a person cleans them.
 
 ## Local commits on main
 
@@ -75,15 +75,16 @@ A merge that times out can move HEAD before it stops ([ADR 0017](adrs/0017-the-w
 | `ahead` 0 | `git fetch origin main && git merge --ff-only origin/main && make install` |
 | `ahead` more than 0 | `git fetch origin main && git merge --no-edit origin/main && git push origin main && make install` |
 
-A release then runs its follow-up. The merge has a timeout of 60 s, and the push 120 s. The push runs with `GIT_TERMINAL_PROMPT=0` and the git credentials of the checkout.
+A release then runs its follow-up. The merge has a timeout of 60 s, and the push 120 s. The push runs with `GIT_TERMINAL_PROMPT=0` and the git credentials of the checkout. The merge commit takes the git identity of the checkout.
 
 | The run | Result |
 | -- | -- |
 | `ahead` more than 0, `behind` 0 | The merge is a no-op, so there is no merge commit. The push sends the local commits, then the steps go on. |
 | `ahead` more than 0, `behind` more than 0, no conflict | A merge commit, then the push, then the steps go on. |
-| The merge has a conflict | The supervisor reads the files with a conflict (`git diff --name-only --diff-filter=U`), then runs `git merge --abort`. The run fails at the merge step. `op_execute` gives the files in `conflicts`, and the summary lists them and says that HEAD and the work tree did not move. Nothing is pushed. |
-| The merge fails or times out with a merge in progress (`MERGE_HEAD`) | `git merge --abort`, then the run fails at the merge step with the output. When the abort fails, the summary says that the merge stays in progress, and a person ends it. |
-| The push is rejected or times out | The run fails at the push step with the output. The merge commit stays, and nothing resets it. The summary says that the next pull or release merges and pushes again. A pull names the follow-up of the merged files, as after a failed `make install`. |
+| The merge has a conflict | The supervisor reads the files with a conflict (`git -c core.quotePath=false diff --name-only -z --diff-filter=U`), then runs `git merge --abort`. The run fails at the merge step. `op_execute` gives the files in `conflicts`, and the summary lists them and says that HEAD and the work tree did not move. Nothing is pushed. When git cannot read the files, `op_execute` gives no `conflicts`, and the summary says so. |
+| The merge fails or times out with a merge in progress (`MERGE_HEAD`) | `git merge --abort`, then the run fails at the merge step with the output. When the abort fails, the summary says that the merge stays in progress, and a person ends it. The supervisor aborts only a merge that the run started: `MERGE_HEAD` did not exist before the merge step. |
+| The push is rejected | The run fails at the push step with the output. The merge commit stays, and nothing resets it. The summary says that the next pull or release merges and pushes again. A pull names the follow-up of the merged files, as after a failed `make install`. |
+| The push times out | The run fails at the push step with the output. The summary says that `origin/main` can have the local commits, that nothing was reset, and that the next pull or release fetches `origin/main` and pushes what it does not have. A pull names the follow-up of the merged files. |
 
 The ops agent resolves no conflict. A person merges `origin/main` into `main`, resolves the conflict and pushes `main`. A done run says in its summary how many local commits it pushed. The update of the primary checkout by the runner ([ADR 0013](adrs/0013-merge-runs-and-the-update-of-the-primary-checkout.md)) still skips a base with local commits.
 
@@ -97,7 +98,7 @@ A release is a pull, then a follow-up, in one run ([ADR 0023](adrs/0023-a-releas
 | `make up` | the follow-up of the files of `git diff --name-only <prevSha> HEAD` is `up`, or `prevSha` is null (the first release) |
 | `make runner` | the follow-up of these files is `runner` |
 
-The supervisor picks the follow-up with the rules of [the follow-up of a pull](#the-follow-up-of-a-pull), not the agent. These files give the follow-up also when the fast-forward is a no-op. When the rules name no follow-up, the release runs no follow-up. When git cannot read the files, the follow-up is `up`. A step runs only when the step before it exits 0. After the steps, `op_health` reads the health. A release is `done` only when each step exits 0 and the health is healthy: each service is healthy, the api answers, and after `make runner` a new runner holds the runner lease.
+The supervisor picks the follow-up with the rules of [the follow-up of a pull](#the-follow-up-of-a-pull), not the agent. These files give the follow-up also when the merge is a no-op. When the rules name no follow-up, the release runs no follow-up. When git cannot read the files, the follow-up is `up`. A step runs only when the step before it exits 0. After the steps, `op_health` reads the health. A release is `done` only when each step exits 0 and the health is healthy: each service is healthy, the api answers, and after `make runner` a new runner holds the runner lease.
 
 `POST /ops` with `release` writes the run and its release. `op_execute` reads the release of the run before the steps. The supervisor makes the report at `op_finish`. After the turn, it sends the report with `PUT /runs/:id/release`, before the end of the run:
 
