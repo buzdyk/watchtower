@@ -1,10 +1,15 @@
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
+import { SEED_COMMIT } from "../../api/src/bundle-seed.ts";
 import { BLOCKS, handoffBlocks, handoffSkills, type Shape } from "../src/handoff/blocks.ts";
 import { handoffPrompt, mergePrompt } from "../src/prompts.ts";
 
-const SKILL = readFileSync(new URL("../../../docs/skills/handoff-pr/SKILL.md", import.meta.url), "utf8");
-const RUNNER_TOOLS = readFileSync(new URL("../../../docs/agents/runner-tools.md", import.meta.url), "utf8");
+// The instruction files are in the store (ADR 0034). The test reads them at the pinned commit of the seed: the
+// last commit of main with the files in git.
+const atSeed = (path: string) => execFileSync("git", ["show", `${SEED_COMMIT}:${path}`], { cwd: import.meta.dirname }).toString();
+const atSeedExists = (path: string) => spawnSync("git", ["cat-file", "-e", `${SEED_COMMIT}:${path}`], { cwd: import.meta.dirname }).status === 0;
+const SKILL = atSeed("docs/skills/handoff-pr/SKILL.md");
+const RUNNER_TOOLS = atSeed("docs/agents/runner-tools.md");
 // The step headings of a markdown text, for example "## 0. Merge the base".
 const steps = (text: string) => text.match(/^## \d+\. .+$/gm) ?? [];
 
@@ -129,7 +134,7 @@ describe("the blocks of a handoff run (ADR 0031)", () => {
       expect(called.length).toBeGreaterThan(0);
       for (const skill of called) expect(handoffSkills(shape)).toContain(skill);
       for (const [, skill] of prompt.matchAll(/docs\/skills\/([a-z-]+)\/SKILL\.md/g)) {
-        expect(existsSync(new URL(`../../../docs/skills/${skill}/SKILL.md`, import.meta.url))).toBe(true);
+        expect(atSeedExists(`docs/skills/${skill}/SKILL.md`), skill).toBe(true);
       }
     });
   }

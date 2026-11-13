@@ -42,7 +42,11 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://test:test@localhost:5432/test
     steps:
+      # The full history: the seed tests and the handoff block tests read the instruction files at the pinned
+      # commit of bundle:seed (ADR 0034).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       # A soft check: prose-lint lints the changed files of the PR and keeps only the hits on the
       # changed lines (--base). GitHub shows the first 10 hits as warnings on the diff, and a
       # notice gives the number of hits. continue-on-error keeps the job green, and the log shows
