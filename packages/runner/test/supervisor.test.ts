@@ -2314,6 +2314,26 @@ describe("the runner action of a project", () => {
     expect(s.log).not.toHaveBeenCalledWith(SUPERVISOR_RESTARTS_SAME);
   });
 
+  // stopOnSignals after the restart decision: stop() comes while serve stops the supervisor, and the abort of the
+  // signal of serve only after it. The stop of the user wins.
+  it("exits with 0 when the stop of the user comes after the restart decision of the turn", async () => {
+    const s = await project([
+      async function* ({ call }) {
+        yield init("sdk-ops");
+        await call(OP_FINISH, { status: "failed", summary: "Stop." });
+        yield result();
+      },
+    ]);
+    const ctl = new AbortController();
+    const exit = vi.fn();
+    s.log.mockImplementation((line: string) => {
+      if (line === SUPERVISOR_RESTARTS_SAME) void s.supervisor.stop().then(() => ctl.abort());
+    });
+    await superviseThenExit(s.supervisor, ctl.signal, exit);
+    expect(s.log).toHaveBeenCalledWith(SUPERVISOR_RESTARTS_SAME);
+    expect(exit.mock.calls).toEqual([[0]]);
+  });
+
   it("logs the line of the runner action for another contract of the api, and claims", async () => {
     const s = await setup([], { team: "NS" });
     s.fake.health.mockResolvedValue({ ok: true, contract: "other" });
