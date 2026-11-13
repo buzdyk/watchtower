@@ -4,18 +4,29 @@ The supervisor runs the ops runs: the fixed actions of the web app ([ADR 0017](a
 
 ## Start and stop
 
-`make up` starts the supervisor when no supervisor of the checkout runs. The devcontainer start runs `make up` (`.devcontainer/post-start.sh`). The conditions are the same as for the runner: no start with `WATCHTOWER_RUN`, and in a worktree only with `WORKTREE_RUNNER=1`. `make supervisor` restarts it. With `WATCHTOWER_RUN`, `make supervisor` and `cli.ts supervise` fail: see [worktrees.md](worktrees.md#a-run-of-the-runner). No other target stops it: `make up`, `make down` and `make runner` leave it alive, because the supervisor runs `make up` and `make runner` itself. Only the handover (see below) also stops it.
+`make up` starts the supervisor when no supervisor of the checkout runs. The devcontainer start runs `make up` (`.devcontainer/post-start.sh`). The conditions are the same as for the runner: no start with `WATCHTOWER_RUN`, and in a worktree only with `WORKTREE_RUNNER=1`. `make supervisor` restarts it. With `WATCHTOWER_RUN`, `make supervisor` and `cli.ts supervise` fail: see [worktrees.md](worktrees.md#a-run-of-the-runner). `make up`, `make down` and `make runner` do not stop it, because the supervisor runs `make up` and `make runner` itself. A handover (see below) stops a supervisor that is not in the loop.
 
 The supervisor runs in a loop, `scripts/supervisor-loop`, detached in a session of its own. The loop runs `tsx src/cli.ts supervise` in `packages/runner` and reads its exit code. `pnpm --filter` can change an exit code to 1, so the loop does not use it. The pid of the loop is in `.data/supervisor.pid`, and the log of the loop and of each supervisor is `.data/supervisor.log`. `make status` shows the loop and the supervisor. The loop also counts as the running supervisor while it starts the supervisor again, so `make up` then starts no second loop.
 
+`make supervisor` during a command (`op_execute`) waits for the command, up to `SUPERVISOR_STOP_TIMEOUT` (600 s). The heartbeat of the run goes on. When the command ends, the supervisor stops the query of the agent, the run is interrupted, and the next supervisor resumes it. After `SUPERVISOR_STOP_TIMEOUT`, `SIGKILL` kills the supervisor and its command. A `make up` that is killed between the stop and the start of the runner can leave no runner. Then run the action again, or run `make up`.
+
+`make supervisor` shows the time that it waits. A second `SIGINT` or `SIGTERM` during the wait does not kill the supervisor: the supervisor logs a line and continues to wait.
+
+The supervisor reports `PUT /supervisor` with its pid each minute. The web app disables the ops buttons when it has no current report.
+
 ## The restart after a change to the supervisor
 
-The supervisor loads the code of `packages/runner/src`, `packages/contract`, `packages/runner/package.json` and `pnpm-lock.yaml` at its start (`changesSupervisor` in `src/ops.ts`). A pull or a release can change them. Then the summary of the run says "The supervisor starts again on the new code after this run." When the files of the pull or of the release are not known, the summary says it too.
+The supervisor loads the code of `packages/runner/src`, `packages/contract`, `packages/runner/package.json`, `packages/runner/tsconfig.json` and `pnpm-lock.yaml` at its start (`changesSupervisor` in `src/ops.ts`). A pull or a release can change them. When its `make install` exits 0, the summary of the run says "The supervisor starts again on the new code after this run." When the files of the pull or of the release are not known, the summary says it too. A release whose follow-up fails ran `make install` before the follow-up, so it counts.
+
+When `make install` fails or does not run, the supervisor keeps its old code: a new start on the new code with the old dependencies can fail, and then the loop ends with no supervisor. The summary says that the supervisor starts again after a pull or a release whose `make install` succeeds. The supervisor keeps that restart pending. The next pull or release whose `make install` exits 0 then restarts it, also when it changes no file.
 
 After that run ends, `done` or `failed`, and after the report of a release, the supervisor claims no other run. It stops as `make supervisor` stops it, and exits with 75 (`SUPERVISOR_RESTART_EXIT`). The loop then starts the supervisor again in the same session, on the new code. The new supervisor appends to `.data/supervisor.log`.
 
 - A run that waits for an answer does not end, so the supervisor does not exit. The exit comes when the run ends after the answer.
-- A run with no `op_execute`, or with files that do not change the supervisor, gives no exit.
+- A run with no `op_execute`, or with files that do not change the supervisor, gives no exit, unless a restart is pending.
+- When the query of the agent stops while `op_execute` runs, the supervisor waits for the command before the end of the run. A change to the supervisor by that command then gives the exit too.
+- A supervisor out of the loop (no `SUPERVISOR_LOOP=1`, for example `pnpm --filter @watchtower/runner start supervise`) does not exit. The summary says to run `make supervisor` to load the new supervisor.
+- A pull or a release that changes `scripts/supervisor-loop` or the `Makefile` gives a line in the summary: run `make supervisor` to load the new loop. The loop and the command of the supervisor do not change at a new start of the supervisor.
 - The supervisor exits with another code, or a signal stops it: the loop ends, and no supervisor runs, as after a crash. Run `make supervisor` or `make up`.
 - `make supervisor` stops the loop and the supervisor. The loop does not start a supervisor again. Then one new loop starts.
 
@@ -28,13 +39,7 @@ A supervisor that a Makefile without the loop started does not exit with 75. The
 1. Runs `cli.ts wait-ops-idle`. It reads `GET /runs?status=running` each 5 s, and exits 0 when no ops run is running. An api that does not answer gets a new read. It has no time limit.
 2. Runs `make supervisor`: it stops the old supervisor and starts the loop.
 
-The old supervisor ends its run first: `op_health`, `op_finish` and the report of the release. The pid of the handover is in `.data/supervisor-handover.pid`, and its log is `.data/supervisor.log`. A second `make runner` or `make up` starts no second handover. A supervisor in the loop gets no handover, and no supervisor gives no handover. When the old supervisor claims a new ops run between the wait and the stop, the stop interrupts it, as `make supervisor` does, and the new supervisor resumes it.
-
-`make supervisor` during a command (`op_execute`) waits for the command, up to `SUPERVISOR_STOP_TIMEOUT` (600 s). The heartbeat of the run goes on. When the command ends, the supervisor stops the query of the agent, the run is interrupted, and the next supervisor resumes it. After `SUPERVISOR_STOP_TIMEOUT`, `SIGKILL` kills the supervisor and its command. A `make up` that is killed between the stop and the start of the runner can leave no runner. Then run the action again, or run `make up`.
-
-`make supervisor` shows the time that it waits. A second `SIGINT` or `SIGTERM` during the wait does not kill the supervisor: the supervisor logs a line and continues to wait.
-
-The supervisor reports `PUT /supervisor` with its pid each minute. The web app disables the ops buttons when it has no current report.
+The old supervisor ends its run first: `op_health`, `op_finish` and the report of the release. The pid of the handover is in `.data/supervisor-handover.pid`, and its log is `.data/supervisor.log`. A second `make runner` or `make up` starts no second handover. A supervisor in the loop gets no handover. When no supervisor runs, no handover starts. When the old supervisor claims a new ops run between the wait and the stop, the stop interrupts it, as `make supervisor` does, and the new supervisor resumes it.
 
 ## The actions
 
