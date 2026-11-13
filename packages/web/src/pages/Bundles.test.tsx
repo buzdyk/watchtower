@@ -256,6 +256,27 @@ describe("the editor", () => {
     await main(v).findByRole("heading", { level: 1, name: "wt v3" });
   });
 
+  it("while Save is in flight, the file fields and Add file are disabled, so no edit is lost", async ({ signal }) => {
+    const user = setupUser(signal);
+    const v3 = bundleVersion({ id: "bv3", number: 3, note: "Flip" });
+    let resolve!: (v: BundleVersion) => void;
+    const writeBundle = vi.fn(() => new Promise<BundleVersion>((r) => (resolve = r)));
+    const bundleVersion3 = async (_name: string, number: number) => (number === 3 ? v3 : versions[number]!);
+    const v = view(wt({ writeBundle, bundleVersion: bundleVersion3 }), "/bundles/wt/edit");
+    await editor(v);
+    await user.click(fileButton(v, "scripts/prose-lint"));
+    await user.click(main(v).getByRole("checkbox", { name: "Executable" }));
+    await user.click(save(v));
+    expect(writeBundle).toHaveBeenCalledTimes(1);
+    expect(main(v).getByRole("textbox", { name: "Content" })).toBeDisabled();
+    expect(main(v).getByRole("textbox", { name: "Path" })).toBeDisabled();
+    expect(main(v).getByRole("checkbox", { name: "Executable" })).toBeDisabled();
+    expect(main(v).getByRole("button", { name: "Remove file" })).toBeDisabled();
+    expect(main(v).getByRole("button", { name: "Add file" })).toBeDisabled();
+    resolve(v3);
+    await main(v).findByRole("heading", { level: 1, name: "wt v3" });
+  });
+
   it("Save that gets 409 for base says which version is now current, keeps the edits, and links the diff from the base to it", async ({ signal }) => {
     const user = setupUser(signal);
     let current = 2;

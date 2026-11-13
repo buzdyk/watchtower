@@ -119,7 +119,7 @@ function Editor({ name, start }: { name: string; start: Start }) {
           ))}
         </ul>
         <div className="actions">
-          <button type="button" className="secondary" onClick={add}>
+          <button type="button" className="secondary" onClick={add} disabled={sending}>
             Add file
           </button>
         </div>
@@ -128,6 +128,7 @@ function Editor({ name, start }: { name: string; start: Start }) {
             key={open.key}
             file={open}
             error={errors[files.indexOf(open)] ?? null}
+            disabled={sending}
             onChange={(edit) => change(open.key, edit)}
             onRemove={() => remove(open.key)}
           />
@@ -197,20 +198,23 @@ async function currentNumber(client: ReturnType<typeof useClient>, name: string)
   }
 }
 
+// disabled: on while Save is in flight, so that no edit comes after the files that the save sends.
 function FileFields({
   file,
   error,
+  disabled,
   onChange,
   onRemove,
 }: {
   file: BundleFile;
   error: string | null;
+  disabled: boolean;
   onChange: (edit: Partial<BundleFile>) => void;
   onRemove: () => void;
 }) {
   const id = useId();
   return (
-    <fieldset className="watch-fields bundle-file-fields">
+    <fieldset className="watch-fields bundle-file-fields" disabled={disabled}>
       <legend className="visually-hidden">File {file.path}</legend>
       <div className="field">
         <label htmlFor={`${id}-path`}>Path</label>
