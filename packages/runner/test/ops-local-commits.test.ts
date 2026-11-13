@@ -70,6 +70,22 @@ for (const action of ACTIONS) {
       expect(json.command).toContain(`${MERGE_STEP} && ${PUSH_STEP} && make install`);
     });
 
+    it("with local commits, still refuses another branch, changes to tracked files and a failed fetch, and runs nothing", async () => {
+      const failedFetch = { [FETCH]: { exitCode: 128, output: "fatal: Could not resolve host: github.com\n" } };
+      const name = action === "pull" ? "The pull" : "The release";
+      const cases: [Partial<ExecState>, string][] = [
+        [{ branch: "feature" }, `${name} does not run. The checkout is on feature, not on main. Nothing ran.`],
+        [{ changed: ["Makefile"] }, `${name} does not run. The checkout has changes to tracked files: Makefile. Nothing ran.`],
+        [{ fail: failedFetch }, `${name} does not run: git cannot fetch origin main: fatal: Could not resolve host: github.com. Nothing ran.`],
+      ];
+      for (const [over, text] of cases) {
+        const { call, exec, fake } = await setup(action, { ahead: 1, behind: 2, ...over });
+        expect(await call(OP_EXECUTE)).toMatchObject({ error: true, text });
+        expect(actions(exec)).toEqual([FETCH]);
+        expect(fake.runs.addMessage).not.toHaveBeenCalled();
+      }
+    });
+
     it("ahead 0: fast-forwards as before, with no push", async () => {
       const { call, exec } = await setup(action, { ahead: 0, behind: 2 });
       expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0, failedStep: null, headMoved: true, localCommits: 0 });
