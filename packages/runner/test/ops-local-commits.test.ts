@@ -323,7 +323,8 @@ async function gitOrigin() {
   const checkout = join(root, "checkout");
   const other = join(root, "other");
   let minute = 0;
-  // The identity of the merge commit, and no signature: the supervisor runs git with this env.
+  // The identity of the merge commit, and no signature, as the git config of the checkout of the supervisor gives them.
+  // The merge commit takes the git identity of the checkout (ADR 0035).
   const env = {
     ...process.env,
     GIT_AUTHOR_NAME: "t",
