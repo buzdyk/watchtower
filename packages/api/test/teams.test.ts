@@ -91,9 +91,14 @@ describe("the claim and the wakeups by team", () => {
     const ns = await agentRun(client, "NS-4");
     const wt = await agentRun(client, "WT-4");
     for (const run of [ns, wt]) await client.runs.stop(run.id);
+    // The ops run is in a watch of WT. Its interrupt makes a wakeup for the supervisor.
+    const { run: ops } = await client.ops.start({ action: "pull" });
+    await client.runs.claim({ kind: "ops" });
+    await client.runs.interrupt(ops.id, "The supervisor restarted.");
     expect((await client.wakeups.pending()).map((w) => w.runId)).toEqual([wt.id]);
     expect((await client.wakeups.pending({ team: "NS" })).map((w) => w.runId)).toEqual([ns.id]);
     expect(await client.wakeups.pending({ team: "AB" })).toEqual([]);
+    expect((await client.wakeups.pending({ kind: "ops" })).map((w) => w.runId)).toEqual([ops.id]);
     expect(await client.wakeups.pending({ kind: "ops", team: "NS" })).toEqual([]);
   });
 
