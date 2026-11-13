@@ -83,10 +83,8 @@ export function createBundles({
   fs?: BundleFs;
   log: (message: string) => void;
 }) {
-  // Removes each directory that is left in the bundle root, for example after a crash of the runner. A runner that
-  // waits for the lease shares the root with the runner that holds it, so the clear starts only when this runner
-  // first holds the lease (serve), or at the first load: only a runner that holds the lease starts a turn. It runs
-  // once, and each load waits for it.
+  // Removes each directory left in the bundle root, for example after a crash of the runner. Only a runner that holds
+  // the lease clears: a waiting runner shares the root with the holder. It runs once, and each load waits for it.
   let clearing: Promise<void> | undefined;
   const clear = (): Promise<void> => (clearing ??= clearRoot());
 
