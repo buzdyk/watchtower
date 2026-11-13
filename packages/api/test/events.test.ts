@@ -325,24 +325,34 @@ describe("GET /events", () => {
   });
 });
 
+// The topics of the changes after the set, up to the mark.
+async function topicsOf(app: Awaited<ReturnType<typeof setup>>["app"], db: Db, set: () => Promise<unknown>) {
+  const stream = await connect(app);
+  expect(await stream.next()).toEqual([ready]);
+  await set();
+  await mark(db);
+  const topics: string[] = [];
+  while (topics.at(-1) !== "issue_sync") topics.push(...(await stream.next()).map((f) => JSON.parse((f as { data: string }).data).topic));
+  await stream.cancel();
+  return topics;
+}
+
+describe("POST /watches/:id/full-handoff on GET /events", () => {
+  it("sends no watches change for a second POST /watches/:id/full-handoff of the same value", async () => {
+    const { app, db, client } = await setup();
+    const { watch } = await client.watches.create({ issue: "WT-1" });
+    expect(await topicsOf(app, db, () => client.watches.setFullHandoff(watch.id, { fullHandoff: false }))).toEqual(["issue_sync"]);
+    expect(await topicsOf(app, db, () => client.watches.setFullHandoff(watch.id, { fullHandoff: true }))).toContain("watches");
+    expect(await topicsOf(app, db, () => client.watches.setFullHandoff(watch.id, { fullHandoff: true }))).toEqual(["issue_sync"]);
+  });
+});
+
 // The runner sets the blockers on each Linear sync. A set with no change must send no change, or the web app
 // loads its views again on each sync.
 describe("PUT /issues/blockers on GET /events", () => {
   const open = { key: "WT-2", status: "In Progress", closedAt: null };
   const done = { key: "NS-9", status: "Done", closedAt: "2026-10-02T00:00:00.000Z" };
   const other = { key: "OPS-3", status: "Todo", closedAt: null };
-
-  // The topics of the changes after the set, up to the mark.
-  async function topicsOf(app: Awaited<ReturnType<typeof setup>>["app"], db: Db, set: () => Promise<unknown>) {
-    const stream = await connect(app);
-    expect(await stream.next()).toEqual([ready]);
-    await set();
-    await mark(db);
-    const topics: string[] = [];
-    while (topics.at(-1) !== "issue_sync") topics.push(...(await stream.next()).map((f) => JSON.parse((f as { data: string }).data).topic));
-    await stream.cancel();
-    return topics;
-  }
 
   it("sends no change for a second set of the same blockers", async () => {
     const { app, db, client } = await setup();
