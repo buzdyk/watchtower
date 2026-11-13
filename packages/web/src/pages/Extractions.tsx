@@ -23,6 +23,7 @@ import {
   type Run,
 } from "@watchtower/contract";
 import { useClient } from "../client.tsx";
+import { useTeams } from "../runners.tsx";
 import { NewCount } from "../components/Announce.tsx";
 import { CopySha } from "../components/CopyButton.tsx";
 import { IssueLink } from "../components/IssueLink.tsx";
@@ -705,6 +706,14 @@ type FormProps = {
 // The label of the submit button for each action.
 const SUBMIT: Record<FileAction, string> = { file: "File to Linear", scope: "File and scope", dev: "File and dev" };
 
+// The teams of GET /runners that the api takes for an extraction (ExtractionTeam), as record_extraction gives them
+// (ADR 0033). The team of the extraction stays in the list, so that the select shows it.
+function useExtractionTeams(current: ExtractionTeam): ExtractionTeam[] {
+  const teams = useTeams();
+  const taken = ExtractionTeam.options.filter((t) => teams.includes(t));
+  return taken.includes(current) ? taken : [...taken, current];
+}
+
 // The user can change the title, the body and the team before the runner files the extraction. Scope and
 // Dev use the same form.
 function FileForm({ extraction, action, draft, autoFocus, onDraft, sending, onCancel, onSubmit }: FormProps) {
@@ -715,6 +724,7 @@ function FileForm({ extraction, action, draft, autoFocus, onDraft, sending, onCa
     team: draft?.team ?? extraction.team,
   }));
   const { title, body, team } = fields;
+  const teams = useExtractionTeams(team);
   const edit = (change: Partial<typeof fields>) => {
     const next = { ...fields, ...change };
     setFields(next);
@@ -742,7 +752,7 @@ function FileForm({ extraction, action, draft, autoFocus, onDraft, sending, onCa
         <div className="field">
           <label htmlFor={`${id}-team`}>Team</label>
           <select id={`${id}-team`} value={team} onChange={(e) => edit({ team: ExtractionTeam.parse(e.target.value) })}>
-            {ExtractionTeam.options.map((t) => (
+            {teams.map((t) => (
               <option key={t} value={t}>
                 {t}
               </option>

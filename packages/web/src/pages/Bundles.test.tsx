@@ -1,7 +1,7 @@
 import { act, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, type BundleFile, type BundleVersion } from "@watchtower/contract";
-import { bundle, bundleSummary, bundleVersion, run, watch } from "../test/fixtures.ts";
+import { bundle, bundleSummary, bundleVersion, run, runnerState, watch } from "../test/fixtures.ts";
 import { changes, fakeClient, setupUser, view, type View } from "../test/render.tsx";
 
 const main = (v: View) => within(v.getByRole("main"));
@@ -87,8 +87,20 @@ describe("bundles page", () => {
     expect(within(form).getByRole("option", { name: "wt" })).toBeEnabled();
   });
 
+  it("lists the teams of GET /runners, then each other team that a bundle has", async () => {
+    const v = view(
+      wt({ runners: async () => [runnerState("WT")], bundles: async () => [bundle({ teams: ["WT", "AB"] })] }),
+      "/bundles",
+    );
+    const teams = await main(v).findByRole("list", { name: "Teams" });
+    await waitFor(() =>
+      expect(within(teams).getAllByRole("form").map((f) => f.getAttribute("aria-label"))).toEqual(["Bundle of team WT", "Bundle of team AB"]),
+    );
+    expect(main(v).queryByRole("form", { name: "Bundle of team NS" })).not.toBeInTheDocument();
+  });
+
   it("a team with no bundle shows No bundle in its picker", async () => {
-    const v = view(wt(), "/bundles");
+    const v = view(wt({ runners: async () => [runnerState("NS"), runnerState("WT")] }), "/bundles");
     const form = await main(v).findByRole("form", { name: "Bundle of team NS" });
     expect(within(form).getByRole("combobox", { name: "NS" })).toHaveDisplayValue("No bundle");
   });

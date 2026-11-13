@@ -1,7 +1,8 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
-import { ApiRequestError, type Bundle, BundleName, Team } from "@watchtower/contract";
+import { ApiRequestError, type Bundle, BundleName, type Team } from "@watchtower/contract";
 import { versionPath } from "../bundles.ts";
+import { useTeams } from "../runners.tsx";
 import { useClient } from "../client.tsx";
 import { PageState } from "../components/PageBody.tsx";
 import { Time } from "../components/Time.tsx";
@@ -66,15 +67,18 @@ function BundleRow({ bundle }: { bundle: Bundle }) {
   );
 }
 
-// One select for each team. Set sends PUT /teams/:team/bundle.
+// One select for each team. Set sends PUT /teams/:team/bundle. The teams are the teams of GET /runners (ADR 0033),
+// then each other team that a bundle has, so that the page still shows a team whose runner has no report.
 function TeamBundles({ bundles, onMoved }: { bundles: Bundle[]; onMoved: (bundle: Bundle) => void }) {
+  const runners = useTeams();
+  const teams = [...runners, ...[...new Set(bundles.flatMap((b) => b.teams))].filter((t) => !runners.includes(t)).toSorted()];
   return (
     <section className="bundle-section" aria-labelledby="bundle-teams">
       <h2 id="bundle-teams" className="section-title">
         Teams
       </h2>
       <ul className="stack" aria-label="Teams">
-        {Team.options.map((team) => (
+        {teams.map((team) => (
           <li key={team} className="row">
             <TeamPicker team={team} bundles={bundles} onMoved={onMoved} />
           </li>

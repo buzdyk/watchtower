@@ -13,8 +13,8 @@ export const Timestamp = z
 export const IssueKey = z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "Linear issue key, for example WT-12");
 
 // The key of a Linear team. The teams of the api are the teams that have a runner report (ADR 0033), not a fixed
-// list. options lists the teams of the web app and of ExtractionTeam until they read the teams from the api (WT-431).
-// It is not in the shape.
+// list. options lists the teams of ExtractionTeam. The web app reads the teams from GET /runners (WT-431). It is not
+// in the shape.
 export const Team = Object.assign(z.string().regex(/^[A-Z][A-Z0-9]*$/), { options: ["NS", "WT"] as const });
 // The key of a blocker. The blocker can be in a team that Watch Tower does not store.
 export const BlockerKey = IssueKey;

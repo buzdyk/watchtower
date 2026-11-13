@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.tsx";
 import { ClientProvider } from "../client.tsx";
-import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, search, watch } from "../test/fixtures.ts";
+import { activity, ask, check, draft, draftDoc, extraction, issue, message, question, run, runDocument, runnerState, search, watch } from "../test/fixtures.ts";
 import { mockClipboard } from "../test/clipboard.ts";
 import { headingFaults, mockOverflow, watchAdditions, watchChanges } from "../test/a11y.ts";
 import { changes, fakeClient, renderApp, reload, setupUser, type View, view } from "../test/render.tsx";
@@ -1148,7 +1148,13 @@ describe("watch extractions", () => {
   const tab = (v: View, name: string | RegExp) => v.getByRole("tab", { name });
 
   function extractions(list: () => Promise<ReturnType<typeof extraction>[]>, more: Parameters<typeof fakeClient>[0] = {}) {
-    const client = fakeClient({ getWatch: async () => withRuns(started), extractions: list, ...more });
+    // NS is a team of the api, so the file form lists it.
+    const client = fakeClient({
+      getWatch: async () => withRuns(started),
+      extractions: list,
+      runners: async () => [runnerState("NS"), runnerState("WT")],
+      ...more,
+    });
     const v = view(client, "/watches/w1");
     return { client, v };
   }

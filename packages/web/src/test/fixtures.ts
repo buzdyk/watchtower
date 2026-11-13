@@ -18,6 +18,7 @@ import {
   ReplyRound,
   Run,
   RunDocument,
+  RunnerState,
   ScopingDraft,
   Search,
   Sighting,
@@ -469,4 +470,9 @@ export function bundleSummary(overrides: Partial<BundleVersionSummary> = {}): Bu
 // The bundle wt with version 2 current, the bundle of WT.
 export function bundle(overrides: Partial<Bundle> = {}): Bundle {
   return Bundle.parse({ name: "wt", current: bundleSummary(), teams: ["WT"], ...overrides });
+}
+
+// A runner of the team with no report and no lease: the team is one of the teams of GET /runners.
+export function runnerState(team: string, overrides: Partial<RunnerState> = {}): RunnerState {
+  return RunnerState.parse({ team, report: null, lease: null, ...overrides });
 }
