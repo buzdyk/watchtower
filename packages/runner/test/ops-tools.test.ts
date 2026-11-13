@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { OpsAction } from "@watchtower/contract";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
-import { commandEnv, composeJson, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, parseMergedPrs, pullFollowUp, spawnExec, STEP_TIMEOUTS } from "../src/ops.ts";
+import { commandEnv, composeJson, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, OUTPUT_TAIL, parseComposePs, parseMergedPrs, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, release, run, serveRuns } from "./fakes.ts";
 import { callTool, type ExecState, HEALTHY, isRead, opsSetup } from "./ops-fakes.ts";
@@ -1396,6 +1396,19 @@ describe("spawnExec", () => {
   const withChild = (script: string) =>
     `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(script)}], { stdio: ["ignore", "inherit", "inherit"] });`;
   const opts = (timeout?: number) => ({ cwd: process.cwd(), env: process.env, timeout });
+
+  it("keeps a UTF-8 character that the end of a chunk cuts, on stdout and on stderr", async () => {
+    // The command writes 65535 bytes and the first byte of é, then the second byte later: two chunks.
+    const script = (fd: number) =>
+      `const w = (b) => require("node:fs").writeSync(${fd}, b); w(Buffer.concat([Buffer.alloc(65535, "a"), Buffer.from([0xc3])])); setTimeout(() => w(Buffer.from([0xa9, 0x0a])), 100);`;
+    const expected = `${"a".repeat(65535)}é\n`;
+    const out = await spawnStreams(process.execPath, ["-e", script(1)], { ...opts(), whole: true });
+    expect(out.stdout).toBe(expected);
+    expect(out.output).toBe(expected);
+    const err = await spawnStreams(process.execPath, ["-e", script(2)], { ...opts(), whole: true });
+    expect(err.stderr).toBe(expected);
+    expect((await spawnExec(process.execPath, ["-e", script(1)], { ...opts(), whole: true })).output).toBe(expected);
+  });
 
   it("kills a command that runs longer than its timeout, and gives exit 124 with a timed out line", async () => {
     const { save } = await scratch();

@@ -1,8 +1,16 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { createWorktrees, repoRoot, type ExecFn } from "../src/worktree.ts";
+import { KILL_GRACE_MS } from "../src/ops.ts";
+import { createWorktrees, repoRoot, type ExecFn, WORKTREE_TIMEOUT_MS } from "../src/worktree.ts";
+
+// A temp repo whose Makefile has the targets of a repo in stack mode.
+function tempRepo(makefile = "worktree:\nup:\ndown:\n"): string {
+  const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+  writeFileSync(join(repo, "Makefile"), makefile);
+  return repo;
+}
 
 // A stand-in for `make worktree`: it makes the directory scripts/worktree would make.
 function fakeMake(repo: string) {
@@ -13,7 +21,7 @@ function fakeMake(repo: string) {
 }
 
 function setup(exec?: ExecFn) {
-  const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+  const repo = tempRepo();
   const make = fakeMake(repo);
   const worktrees = createWorktrees({ repo, base: "origin/main", exec: exec ?? make });
   return { repo, make, worktrees };
@@ -50,7 +58,7 @@ describe("ensureWorktree", () => {
   });
 
   it("runs make once for a worktree that exists, and logs its WARN lines", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const repo = tempRepo();
     const path = join(repo, ".worktrees", "wt-12");
     mkdirSync(path, { recursive: true });
     // scripts/worktree prints no fetch WARN for a worktree that exists. The runner logs each WARN line that make prints.
@@ -67,8 +75,71 @@ describe("ensureWorktree", () => {
     expect(log.mock.calls).toEqual([[`make worktree NAME=wt-12: ${warn}`]]);
   });
 
+  // make worktree needs no token of the runner: the runner fetches first (docs/target-repo.md).
+  it("runs make worktree with no token of the runner, and masks a WARN line and a failure that print a token", async () => {
+    const repo = tempRepo();
+    const tokens = { GH_TOKEN: "gh-secret-1", GITHUB_TOKEN: "ghs-secret-5", LINEAR_TOKEN: "lin-secret-2", WATCHTOWER_TOKEN: "wt-secret-3", JEV_API_TOKEN: "jev-secret-4" };
+    const env = { PATH: "/bin", ...tokens };
+    const printed = Object.values(tokens).join(" ");
+    let fail = false;
+    const make = vi.fn<ExecFn>(async (_file, _args, { env: makeEnv }) => {
+      if (fail) throw Object.assign(new Error("Command failed: make worktree"), { stderr: `scripts/worktree: ${printed}\n` });
+      mkdirSync(join(repo, ".worktrees", makeEnv.NAME!), { recursive: true });
+      return { stdout: "", stderr: `WARN: ${printed}\n` };
+    });
+    const log = vi.fn<(message: string) => void>();
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec: make, log, env });
+    await worktrees.ensureWorktree({ key: "WT-12", branch: "b", fetched: true });
+    const makeEnv = make.mock.calls[0]![2].env;
+    for (const key of Object.keys(tokens)) expect(makeEnv[key], key).toBeUndefined();
+    expect(makeEnv).toMatchObject({ PATH: "/bin", NAME: "wt-12", WORKTREE_SKIP_FETCH: "1" });
+    fail = true;
+    const error = await worktrees.ensureWorktree({ key: "WT-13", branch: "c" }).catch((err: Error) => err.message);
+    expect(log.mock.calls).toHaveLength(1);
+    const text = `${log.mock.calls[0]![0]}\n${error}`;
+    expect(text).toContain("make worktree NAME=wt-12: WARN: [redacted]");
+    expect(text).toContain("make worktree NAME=wt-13 failed: scripts/worktree: [redacted]");
+    for (const value of Object.values(tokens)) expect(text).not.toContain(value);
+  });
+
+  // A make worktree that hangs, for example in a side repo, must not block the serial queue.
+  it("fails a make worktree that does not end in WORKTREE_TIMEOUT_MS, and runs the next make in the queue", async () => {
+    vi.useFakeTimers();
+    try {
+      const repo = tempRepo();
+      const done = fakeMake(repo);
+      const make = vi.fn<ExecFn>((file, args, options) => (options.env.NAME === "wt-12" ? new Promise(() => {}) : done(file, args, options)));
+      const worktrees = createWorktrees({ repo, base: "origin/main", exec: make });
+      const hung = worktrees.ensureWorktree({ key: "WT-12", branch: "b" }).catch((err: Error) => err.message);
+      const next = worktrees.ensureWorktree({ key: "WT-13", branch: "c" });
+      // The read of the Makefile is real I/O: make starts after it.
+      await vi.waitFor(() => expect(make).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(WORKTREE_TIMEOUT_MS + KILL_GRACE_MS);
+      expect(make.mock.calls.map(([, , o]) => [o.env.NAME, o.timeout])).toEqual([["wt-12", WORKTREE_TIMEOUT_MS]]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await hung).toBe("make worktree NAME=wt-12 did not end in 10 min (WORKTREE_TIMEOUT_MS): the runner killed it, and the run fails.");
+      expect(await next).toBe(join(repo, ".worktrees", "wt-13"));
+      expect(make.mock.calls.map(([, , o]) => o.env.NAME)).toEqual(["wt-12", "wt-13"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // The default exec kills make and its child processes at the timeout, as the sweep kills make down.
+  it("kills a real make worktree and its child processes at the timeout", async () => {
+    const repo = tempRepo("worktree:\n\tsleep 30 & echo $$! > child.pid; wait\nup:\ndown:\n");
+    const worktrees = createWorktrees({ repo, base: "origin/main", timeout: 300 });
+    const started = Date.now();
+    await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b" })).rejects.toThrow(
+      "make worktree NAME=wt-12 did not end in 0.3 s (WORKTREE_TIMEOUT_MS): the runner killed it, and the run fails.",
+    );
+    expect(Date.now() - started).toBeLessThan(10_000);
+    const pid = Number(readFileSync(join(repo, "child.pid"), "utf8"));
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 5_000 });
+  });
+
   it("fails with the bin message when make fails for a worktree that exists", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const repo = tempRepo();
     const path = join(repo, ".worktrees", "wt-12");
     mkdirSync(path, { recursive: true });
     const bins =
@@ -87,7 +158,7 @@ describe("ensureWorktree", () => {
   });
 
   it("uses the worktree that make reports, when the branch is checked out under another name", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const repo = tempRepo();
     const other = join(repo, ".worktrees", "greg-store");
     mkdirSync(other, { recursive: true });
     const make = vi.fn<ExecFn>(async () => ({
@@ -99,7 +170,7 @@ describe("ensureWorktree", () => {
   });
 
   it("logs each WARN line of a make that succeeds, with the worktree name", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const repo = tempRepo();
     const path = join(repo, ".worktrees", "wt-12");
     mkdirSync(path, { recursive: true });
     const warn = "WARN: b and origin/b have diverged; the worktree uses the local branch.";
@@ -129,7 +200,7 @@ describe("ensureWorktree", () => {
   });
 
   it("runs make two times in sequence for two calls on one issue", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const repo = tempRepo();
     const make = fakeMake(repo);
     let running = 0;
     let overlap = false;
@@ -173,7 +244,7 @@ describe("ensureWorktree", () => {
   });
 
   it("present resolves while a make worktree of another key is still running", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const repo = tempRepo();
     const exec = vi.fn<ExecFn>(() => new Promise(() => {}));
     const worktrees = createWorktrees({ repo, base: "origin/main", exec });
     const dir = join(repo, ".worktrees", "wt-12");
@@ -185,7 +256,7 @@ describe("ensureWorktree", () => {
   });
 
   it("present waits for a make worktree of the same key, also when git made the directory", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const repo = tempRepo();
     const dir = join(repo, ".worktrees", "wt-12");
     const exec = vi.fn<ExecFn>(() => {
       mkdirSync(dir, { recursive: true });
@@ -200,7 +271,7 @@ describe("ensureWorktree", () => {
 
   it("present waits for a make worktree of the same key, also when git made the directory and the repo is a symlink", async () => {
     // WATCHTOWER_REPO is a symlink, and scripts/worktree reports the real path of the worktree.
-    const real = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const real = tempRepo();
     const link = join(mkdtempSync(join(tmpdir(), "runner-link-")), "repo");
     symlinkSync(real, link);
     const dir = join(real, ".worktrees", "wt-12");
@@ -216,7 +287,7 @@ describe("ensureWorktree", () => {
   });
 
   it("present waits for a make worktree when the repo is the real path and present gets the path through a symlink of the repo", async () => {
-    const real = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const real = tempRepo();
     const link = join(mkdtempSync(join(tmpdir(), "runner-link-")), "repo");
     symlinkSync(real, link);
     const exec = vi.fn<ExecFn>(() => {
@@ -231,7 +302,7 @@ describe("ensureWorktree", () => {
   });
 
   it("present waits for a make worktree when .worktrees is a symlink", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const repo = tempRepo();
     const target = mkdtempSync(join(tmpdir(), "runner-worktrees-"));
     symlinkSync(target, join(repo, ".worktrees"));
     const dir = join(target, "wt-12");
@@ -247,7 +318,7 @@ describe("ensureWorktree", () => {
   });
 
   it("present does not wait for a make worktree of a directory of the same name outside .worktrees", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "runner-repo-"));
+    const repo = tempRepo();
     const other = join(mkdtempSync(join(tmpdir(), "runner-other-")), "wt-12");
     mkdirSync(other);
     const exec = vi.fn<ExecFn>(() => new Promise(() => {}));
@@ -272,6 +343,43 @@ describe("ensureWorktree", () => {
     await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b" })).rejects.toThrow(
       "did not create",
     );
+  });
+});
+
+// The contract of a target repo (docs/target-repo.md), with fake Makefiles.
+describe("ensureWorktree and the targets of the repo", () => {
+  it("runs make worktree in a repo with worktree only", async () => {
+    const repo = tempRepo("worktree:\n\tscripts/worktree\n");
+    const make = fakeMake(repo);
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec: make });
+    expect(await worktrees.ensureWorktree({ key: "WT-12", branch: "b" })).toBe(join(repo, ".worktrees", "wt-12"));
+    expect(make).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["only up", "worktree:\nup:\n", `The Makefile of REPO misses the make targets down.`],
+    ["only down", "worktree:\ndown:\n", `The Makefile of REPO misses the make targets up.`],
+    ["no worktree", "up:\ndown:\n", `The Makefile of REPO misses the make targets worktree.`],
+    ["no worktree and only up", "up:\n", `The Makefile of REPO misses the make targets worktree, down.`],
+    ["no Makefile", null, `REPO has no Makefile, so it misses the make targets worktree.`],
+  ])("fails before make worktree in a repo with %s, and names the missing targets and the doc", async (_name, makefile, error) => {
+    const repo = makefile === null ? mkdtempSync(join(tmpdir(), "runner-repo-")) : tempRepo(makefile);
+    const make = fakeMake(repo);
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec: make });
+    const ensuring = worktrees.ensureWorktree({ key: "WT-12", branch: "b" });
+    await expect(ensuring).rejects.toThrow(error.replace("REPO", repo));
+    await expect(ensuring).rejects.toThrow("See docs/target-repo.md of Watch Tower.");
+    expect(make).not.toHaveBeenCalled();
+  });
+
+  it("reads the Makefile again before each make worktree", async () => {
+    const repo = tempRepo("worktree:\nup:\n");
+    const make = fakeMake(repo);
+    const worktrees = createWorktrees({ repo, base: "origin/main", exec: make });
+    await expect(worktrees.ensureWorktree({ key: "WT-12", branch: "b" })).rejects.toThrow("misses the make targets down");
+    writeFileSync(join(repo, "Makefile"), "worktree:\nup:\ndown:\n");
+    await worktrees.ensureWorktree({ key: "WT-12", branch: "b" });
+    expect(make).toHaveBeenCalledOnce();
   });
 });
 

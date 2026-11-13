@@ -18,6 +18,7 @@ import { failUnfailed as failUnreadable, unreadableSkipper } from "./unreadable.
 import type { GitHubPort, OpenPr } from "./github.ts";
 import type { createHandoffShape } from "./handoff-shape.ts";
 import type { LinearPort } from "./linear.ts";
+import type { MakeTargets } from "./makefile.ts";
 import type { createOrder } from "./order.ts";
 import {
   answerPrompt,
@@ -73,6 +74,7 @@ export function createClaim({
   updateCheckout,
   fetchOrigin,
   ensureWorktree,
+  targets,
   watchPr,
   mergeBaseError,
   handoffShape,
@@ -100,6 +102,8 @@ export function createClaim({
   updateCheckout: (force?: boolean) => Promise<void>;
   fetchOrigin: (cwd: string) => Promise<void>;
   ensureWorktree: (input: { key: string; branch: string; base?: string }) => Promise<string>;
+  // The make targets of the target repo. The prompt of a dev run names make install only for a repo that has it.
+  targets: () => Promise<MakeTargets>;
   watchPr: (watchId: string, cwd: string, branch: string) => Promise<OpenPr>;
   mergeBaseError: (open: { url: string; base: string }) => string | null;
   // Picks the shape of a handoff run (ADR 0031).
@@ -272,7 +276,9 @@ export function createClaim({
         holdLine(r.id, `waits for ${heldBy.join(", ")}`);
         return;
       }
-      const prompt = withUserMessage(issuePrompt(kind, issue), r.prompt);
+      // A Makefile that does not read fails the run here with the error of the read: make worktree would fail too.
+      const { install } = await step(targets());
+      const prompt = withUserMessage(issuePrompt(kind, issue, { install }), r.prompt);
       // The run keeps its branch and its base before make worktree makes the branch. make does not move an existing
       // branch to a new base, so a later dev run of the issue takes this base also when this run fails.
       await step(client.runs.update(r.id, { branch: branch, base }));
