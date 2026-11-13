@@ -444,14 +444,15 @@ function Releases({
   );
 }
 
-// A release with no data is one line: a done release with no PRs that has a PR list, and a failed release with no
-// PRs. A failed release with PRs keeps its full row, so that its PRs show. A release with an error of the PR list or
+// A release with no data is one line: a done release with no PRs and no commits that has a PR list, and a failed
+// release with no PRs and no commits. A release with PRs or commits keeps its full row, so that they show. A release with an error of the PR list or
 // of the publish keeps its full row, so that the error shows. A done release with no SHA or no previous SHA keeps its
 // full row, which says why it has no PR list.
 const compact = (release: Release) =>
   release.prsError === null &&
   release.publishError === null &&
   release.prs.length === 0 &&
+  release.commits.length === 0 &&
   (release.status === "failed" ||
     (release.status === "done" && release.sha !== null && release.prevSha !== null));
 
@@ -545,6 +546,19 @@ function ReleaseRow({ release }: { release: Release }) {
                 #{pr.number}
               </a>{" "}
               {pr.title} <IssueLink issue={pr.issue} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {/* The commits on the main line that no PR brought (ADR 0023). */}
+      {release.commits.length > 0 && (
+        <ul className="release-prs" aria-label="Commits with no PR">
+          {release.commits.map((commit) => (
+            <li key={commit.sha}>
+              <a href={commit.url} target="_blank" rel="noreferrer">
+                <code>{commit.sha.slice(0, 12)}</code>
+              </a>{" "}
+              {commit.subject}
             </li>
           ))}
         </ul>

@@ -36,6 +36,7 @@ export async function addRelease(tx: Store, runId: string, startedAt: string): P
     prevSha: prev?.sha ?? null,
     failedStep: null,
     prs: [],
+    commits: [],
     prsError: null,
     startedAt,
     finishedAt: null,
@@ -138,9 +139,10 @@ export async function failRunningRelease(tx: Store, runId: string, at: string): 
     .where(and(eq(releases.runId, runId), eq(releases.status, "running")));
 }
 
-// True when the release ended with the body of the PUT: the same status, sha, failedStep, prsError and PRs, in the
-// same order.
+// True when the release ended with the body of the PUT: the same status, sha, failedStep, prsError, PRs and commits,
+// in the same order. A body with no commits has none.
 function isSameEnd(release: Release, input: PutRelease): boolean {
+  const commits = input.commits ?? [];
   return (
     release.status === input.status &&
     release.sha === input.sha &&
@@ -150,6 +152,11 @@ function isSameEnd(release: Release, input: PutRelease): boolean {
     release.prs.every((pr, i) => {
       const other = input.prs[i]!;
       return pr.number === other.number && pr.title === other.title && pr.url === other.url;
+    }) &&
+    release.commits.length === commits.length &&
+    release.commits.every((commit, i) => {
+      const other = commits[i]!;
+      return commit.sha === other.sha && commit.subject === other.subject && commit.url === other.url;
     })
   );
 }

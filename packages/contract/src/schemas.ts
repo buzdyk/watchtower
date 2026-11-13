@@ -1395,6 +1395,14 @@ export const ReleasePr = z.object({
   issue: IssueKey.nullable(),
 });
 
+// A commit on the main line of a release that no PR brought (ADR 0023): a direct commit or a squash commit. The url is
+// the commit on the GitHub repo of origin.
+export const ReleaseCommit = z.object({
+  sha: Sha,
+  subject: z.string(),
+  url: z.string().url(),
+});
+
 export const ReleaseStatus = z.enum(["running", "done", "failed"]);
 
 // The tag of the GitHub release of a done release: "release-<number>" (ADR 0026).
@@ -1420,7 +1428,9 @@ export const Release = z.object({
   // restart or the end of the run with no PUT lost the result.
   failedStep: z.string().nullable(),
   prs: z.array(ReleasePr),
-  // Why the supervisor could not read the PR list, the line that the run summary has. Then prs is empty. Null when
+  // The commits on the main line that no PR brought, oldest first. Empty when prs has no list.
+  commits: z.array(ReleaseCommit),
+  // Why the supervisor could not read the PR list, the line that the run summary has. Then prs and commits are empty. Null when
   // the supervisor read the list, for a first release, while running, and when the release ended with no PUT.
   prsError: z.string().nullable(),
   startedAt: Timestamp,
@@ -1440,8 +1450,8 @@ export const Release = z.object({
 });
 
 // The body of PUT /runs/:id/release: the end of the release. The API fills the issue of each PR from the watches.
-// prsError: why the PR list could not be read, with no PRs. A body with no prsError, from a supervisor before the
-// field, gets null. Strict: any other field gives 400.
+// prsError: why the PR list could not be read, with no PRs and no commits. A body with no prsError or no commits, from
+// a supervisor before the field, gets null or no commits. Strict: any other field gives 400.
 export const PutRelease = z
   .object({
     status: z.enum(["done", "failed"]),
@@ -1453,11 +1463,15 @@ export const PutRelease = z
         .strict()
         .refine((pr) => pr.url.endsWith(`/pull/${pr.number}`), { message: "the url is not the PR of the number", path: ["url"] }),
     ),
+    commits: z.array(ReleaseCommit.strict()).default([]),
     prsError: z.string().min(1).nullable().default(null),
   })
   .strict()
   .refine((r) => r.status !== "done" || r.failedStep === null, { message: "a done release has no failed step", path: ["failedStep"] })
-  .refine((r) => r.prsError === null || r.prs.length === 0, { message: "a release with prsError has no PRs", path: ["prsError"] });
+  .refine((r) => r.prsError === null || (r.prs.length === 0 && r.commits.length === 0), {
+    message: "a release with prsError has no PRs and no commits",
+    path: ["prsError"],
+  });
 
 // GET /releases?unpublished=1: only the done releases with no publishedAt, oldest first.
 export const ReleaseListQuery = z.object({ unpublished: z.literal("1").optional() });
@@ -2263,6 +2277,7 @@ export type PutSupervisor = z.input<typeof PutSupervisor>;
 export type SupervisorReport = z.infer<typeof SupervisorReport>;
 export type OpsState = z.infer<typeof OpsState>;
 export type ReleasePr = z.infer<typeof ReleasePr>;
+export type ReleaseCommit = z.infer<typeof ReleaseCommit>;
 export type ReleaseStatus = z.infer<typeof ReleaseStatus>;
 export type Release = z.infer<typeof Release>;
 export type PutRelease = z.input<typeof PutRelease>;
