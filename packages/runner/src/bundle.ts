@@ -133,7 +133,10 @@ export function createBundles({
     await Promise.all(entries.map((entry) => fs.remove(join(root, entry)).catch((err) => log(`bundle: remove ${entry}: ${message(err)}`))));
   }
 
-  return { load, clear, team, root };
+  // The skills and the commands of the target repo in the checkout cwd: the session turns each of them off (ADR 0034).
+  const repoSkills = (cwd: string) => repoSkillsOf(cwd, fs);
+
+  return { load, clear, repoSkills, team, root };
 }
 
 export type Bundles = ReturnType<typeof createBundles>;
@@ -147,5 +150,21 @@ export function skillsOf(files: { path: string }[]): string[] {
     const match = /^docs\/skills\/([^/]+)\/SKILL\.md$/.exec(path);
     if (match) names.add(match[1]!.replace(/[^a-zA-Z0-9_-]/g, "-"));
   }
+  return [...names].sort();
+}
+
+// The names of the skills and the commands that Claude Code loads from the checkout at the start of a session:
+// .claude/skills/<name>/ and .claude/commands/<path>.md, with ":" between the directories of the path. A prompt
+// /<name> runs such a skill with no Skill call, so the skill gate does not see it. The session turns each name off
+// with skillOverrides. A name off does not turn off wt:<name>.
+export async function repoSkillsOf(cwd: string, fs: Pick<BundleFs, "list">): Promise<string[]> {
+  const names = new Set(await fs.list(join(cwd, ".claude", "skills")));
+  const commands = async (dir: string, prefix: string[]): Promise<void> => {
+    for (const entry of await fs.list(dir)) {
+      if (entry.endsWith(".md")) names.add([...prefix, entry.slice(0, -3)].join(":"));
+      else await commands(join(dir, entry), [...prefix, entry]);
+    }
+  };
+  await commands(join(cwd, ".claude", "commands"), []);
   return [...names].sort();
 }

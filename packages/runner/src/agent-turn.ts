@@ -385,7 +385,13 @@ export function createAgentTurn({
       // The skills of the session, by their names in the plugin. The skill gate denies the other skills, also in a
       // subagent.
       const skills = runSkills.map(pluginSkill);
-      const plugin = { plugins: [{ type: "local" as const, path: bundle.dir }], skills };
+      // The skills and the commands of the target repo are off: a prompt /<name> of one of them does not run it.
+      const repoSkills = await bundles.repoSkills(cwd);
+      const plugin = {
+        plugins: [{ type: "local" as const, path: bundle.dir }],
+        skills,
+        settings: { skillOverrides: Object.fromEntries(repoSkills.map((name) => [name, "off" as const])) },
+      };
       const gateSkills = { matcher: "Skill", hooks: [activity.gate(skillGate(skills))] };
       // A handoff, a merge and an answer run write to their worktree as an implementation run does.
       const implementing = r.kind === "implementation" || onPr;

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { HookCallback, HookInput, Options } from "@anthropic-ai/claude-agent-sdk";
 import { ApiRequestError, ApiTimeoutError, type Run } from "@watchtower/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bundleRootFor, createBundles, skillsOf } from "../src/bundle.ts";
+import { bundleRootFor, createBundles, nodeBundleFs, repoSkillsOf, skillsOf } from "../src/bundle.ts";
 import { teamFromEnv } from "../src/config.ts";
 import { handoffPrompt } from "../src/prompts.ts";
 import { createRunner } from "../src/runner.ts";
@@ -241,6 +241,35 @@ describe("the chat reply prompt", () => {
     // answer-pr is a skill of the version, and not a skill of a handoff run.
     expect(await reply("handoff", "/answer-pr 9")).toMatch(/\n\/answer-pr 9$/);
     expect(await reply("handoff", "/grill-pr 9")).toMatch(/\n\/wt:grill-pr 9$/);
+  });
+});
+
+describe("the skills of the target repo in the checkout", () => {
+  // A prompt /<name> runs a skill with no Skill call, so the gate does not see it. Each skill and command of the
+  // checkout of the turn is off in the settings of the session.
+  it("turns off each skill and command of the checkout in each kind of session, and keeps the skills of the bundle", async () => {
+    for (const kind of KINDS) {
+      const { fake, runner, calls, fs } = setup({ queue: [kind.run()], ...(kind.found && { found: kind.found }) });
+      kind.prepare?.(fake);
+      // The checkout of the turn: the worktree of a run on a branch, else the primary checkout.
+      for (const cwd of ["/repo", "/repo/.worktrees/wt-12"]) {
+        await fs.write(`${cwd}/.claude/skills/adr/SKILL.md`, "x", 0o644);
+        await fs.write(`${cwd}/.claude/skills/other/SKILL.md`, "x", 0o644);
+        await fs.write(`${cwd}/.claude/commands/sub/cmd.md`, "x", 0o644);
+      }
+      await runner.claim();
+      await runner.idle();
+      const { options } = calls[0]!;
+      expect(options.settings, kind.name).toEqual({ skillOverrides: { adr: "off", other: "off", "sub:cmd": "off" } });
+      expect(options.skills).toEqual(kind.skills);
+    }
+  });
+
+  it("turns nothing off in a checkout with no skills and no commands", async () => {
+    const { runner, calls } = setup({ queue: [run({ issue: null, kind: "chat", prompt: "/other" })] });
+    await runner.claim();
+    await runner.idle();
+    expect(calls[0]!.options.settings).toEqual({ skillOverrides: {} });
   });
 });
 
@@ -610,6 +639,24 @@ describe("bundleRootFor", () => {
 });
 
 // The bundle on the node file system.
+describe("repoSkillsOf on disk", () => {
+  it("names each skill directory and each command of the checkout, with : for each directory of a command", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "wt-repo-skills-"));
+    try {
+      mkdirSync(join(cwd, ".claude/skills/adr"), { recursive: true });
+      writeFileSync(join(cwd, ".claude/skills/adr/SKILL.md"), "x");
+      mkdirSync(join(cwd, ".claude/commands/a/b"), { recursive: true });
+      writeFileSync(join(cwd, ".claude/commands/top.md"), "x");
+      writeFileSync(join(cwd, ".claude/commands/a/b/deep.md"), "x");
+      writeFileSync(join(cwd, ".claude/commands/notes.txt"), "x");
+      expect(await repoSkillsOf(cwd, nodeBundleFs)).toEqual(["a:b:deep", "adr", "top"]);
+      expect(await repoSkillsOf(join(cwd, "none"), nodeBundleFs)).toEqual([]);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("createBundles on disk", () => {
   // Only the tests that use the disk set root. A run of one other test leaves it undefined.
   let root: string | undefined;
