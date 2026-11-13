@@ -118,7 +118,9 @@ const CHAT_SETTINGS: NonNullable<Options["settingSources"]> = ["user", "project"
 export function skillGate(skills: readonly string[]): HookCallback {
   return async (input) => {
     if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Skill") return {};
-    const skill = String((input.tool_input as { skill?: unknown } | undefined)?.skill ?? "");
+    const raw = String((input.tool_input as { skill?: unknown } | undefined)?.skill ?? "");
+    // Claude Code trims the name and removes a first "/" before it finds the skill. A name with no plugin stays denied.
+    const skill = raw.trim().replace(/^\//, "");
     if (skills.includes(skill)) return {};
     return {
       hookSpecificOutput: {

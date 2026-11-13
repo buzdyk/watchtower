@@ -260,6 +260,19 @@ describe("the skills of the target repo", () => {
     }
   });
 
+  it("the skill gate reads the name as Claude Code does: with no first / and no spaces at the ends", async () => {
+    const { runner, calls } = setup({ queue: [run({ kind: "handoff" })], found: inReview });
+    await runner.claim();
+    await runner.idle();
+    const { options } = calls[0]!;
+    for (const subagent of [false, true]) {
+      expect(await skillCall(options, "/wt:grill-pr", subagent)).toBe("allow");
+      expect(await skillCall(options, " wt:grill-pr ", subagent)).toBe("allow");
+      expect(await skillCall(options, "grill-pr", subagent)).toBe("deny");
+      expect(await skillCall(options, "/grill-pr", subagent)).toBe("deny");
+    }
+  });
+
   it("the gate of a session that is not a chat runs after the push gate, and a chat has only the skill gate", async () => {
     const dev = setup({ queue: [run({ kind: "implementation" })] });
     await dev.runner.claim();
