@@ -237,7 +237,7 @@ describe("bundle lines", () => {
   const dir = "/tmp/watchtower-bundles/abc/run1-t1";
 
   it("name the plugin directory in the system prompt of each session, and say how its paths and skill names read", () => {
-    const line = `The skills, the bindings and the scripts of this run are in the plugin directory ${dir}. In a skill and in the steps of your first message, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /wt:<name>.`;
+    const line = `The skills, the bindings and the scripts of this run are in the plugin directory ${dir}. In the files of that directory and in the steps of your first message, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory, not to the checkout, and /<name> is /wt:<name>. A file that is not in that directory, for example scripts/install-deps or scripts/mode-repro, is in the checkout.`;
     const sessions = [
       systemAppend(true, true, undefined, false, null, true, false, dir),
       systemAppend(true, true, { pr: 42 }, false, null, true, false, dir),

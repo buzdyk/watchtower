@@ -186,7 +186,8 @@ describe("the first messages and the chat prompt", () => {
     await handoff.runner.claim();
     await handoff.runner.idle();
     expect(handoff.calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "shots", review: "full" }));
-    expect(append(handoff.calls[0]!.options)).toContain("In a skill and in the steps of your first message, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory");
+    expect(append(handoff.calls[0]!.options)).toContain("In the files of that directory and in the steps of your first message, the paths docs/skills/, docs/agents/ and scripts/ are relative to that directory");
+    expect(append(handoff.calls[0]!.options)).toContain("A file that is not in that directory, for example scripts/install-deps or scripts/mode-repro, is in the checkout.");
     const answer = setup({ queue: [run({ kind: "answer" })], found: inReview });
     await answer.runner.claim();
     await answer.runner.idle();
