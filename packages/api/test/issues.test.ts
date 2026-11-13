@@ -142,6 +142,7 @@ describe("issues", () => {
 
   it("ends the open watch of a moved issue with a queued run: the run stops and the claim skips it", async () => {
     const { client } = await setup();
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
     const queued = await startRun(client, "WT-5");
     await client.issues.upsert([
       issueInput({ key: "NS-12", team: "NS", previousKeys: ["WT-5"], updatedAt: "2026-10-02T00:00:00.000Z" }),
@@ -155,6 +156,7 @@ describe("issues", () => {
 
   it("ends the open watch of the previous key and keeps the open watch of the new key, each with its queued run", async () => {
     const { client } = await setup();
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
     await client.issues.upsert([issueInput({ key: "WT-5" })]);
     const old = await startRun(client, "WT-5");
     const current = await startRun(client, "NS-12");

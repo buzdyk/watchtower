@@ -911,8 +911,8 @@ export const CreateWatch = z
     kind: StartKind.optional(),
     // Who starts the watch. Without it: the user.
     startedBy: Actor.default("user"),
-    // The team of the watch. With an issue: the prefix of its key, and another team gives 400. A chat takes a team
-    // that has a runner report, or WT. Without it: the team of the issue, else WT.
+    // The team of the watch. With an issue: the prefix of its key, and another team gives 400. Without it: the team
+    // of the issue, else WT. A team other than WT with no runner report gives 400, also for a watch with an issue.
     team: Team.optional(),
   })
   .refine((w) => w.team === undefined || w.issue === null || w.issue.startsWith(`${w.team}-`), {

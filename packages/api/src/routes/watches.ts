@@ -152,14 +152,14 @@ async function hasRunOfKind(store: Reader, watchId: string, kind: "chat" | "ops"
 // Starts the watch and its first run. startedBy: who starts it. An open sighting of the issue becomes watched, with the
 // prompt as its message. More than one chat can be open (ADR 0019). A scoping run needs an issue that is
 // not closed in the store (requireOpenIssue). The team of a watch with an issue is the team of the issue (the refine
-// of CreateWatch gates it). A watch without an issue takes the team of the input, WT without it, and 400 for a team
-// with no runner (ADR 0033).
+// of CreateWatch gates it). A watch without an issue takes the team of the input, WT without it. Each watch of a team
+// other than WT gets 400 while the team has no runner report: no runner claims its runs (ADR 0033).
 export async function startWatch(
   store: Store,
   input: { issue: string | null; kind: StartKind; prompt: string; fromSighting: boolean; startedBy: Actor; team?: Team },
 ): Promise<StartedWatch> {
   const team = input.issue ? teamOfKey(input.issue) : (input.team ?? "WT");
-  if (!input.issue) await requireRunnerTeam(store, team, "team");
+  await requireRunnerTeam(store, team, input.issue ? "issue" : "team");
   if (input.issue && input.kind === "scoping") await requireOpenIssue(store, input.issue);
   if (input.issue) await requireNoOpenWatch(store, input.issue);
   const at = now();

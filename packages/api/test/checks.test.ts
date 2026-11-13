@@ -272,6 +272,7 @@ describe("release checks", () => {
 
   it("the extraction of a failed check has the team of the issue of the watch of the check", async () => {
     const { client } = await setup();
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
     const source = await runWithPr(client, "NS-4", 7);
     const recorded = await client.checks.record({ runId: source.id, ...check });
     await release(client, "done", [7]);
@@ -283,6 +284,7 @@ describe("release checks", () => {
 
   it("the extraction of a failed check has the team WT when the issue of the watch is of a team other than NS and WT", async () => {
     const { client } = await setup();
+    await client.runner.report({ claimStop: null, usageLimit: null }, { team: "OPS" });
     const source = await runWithPr(client, "OPS-4", 7);
     const recorded = await client.checks.record({ runId: source.id, ...check });
     await release(client, "done", [7]);

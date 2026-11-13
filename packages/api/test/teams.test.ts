@@ -12,9 +12,22 @@ const extraction = { title: "Retry the Linear sync", body: "It stops after one e
 describe("the team of a watch", () => {
   it("is the prefix of the key of the issue of the watch", async () => {
     const { client } = await setup();
+    await report(client, "NS");
     expect((await client.watches.create({ issue: "NS-4" })).watch).toMatchObject({ issue: "NS-4", team: "NS" });
     expect((await client.watches.create({ issue: "WT-4", team: "WT" })).watch).toMatchObject({ issue: "WT-4", team: "WT" });
     expect((await client.watches.list({ issue: "NS-4" }))[0]).toMatchObject({ team: "NS" });
+  });
+
+  it("gives 400 for a watch on an issue of a team with no runner report, and starts it after a report", async () => {
+    const { call, client } = await setup();
+    const refused = await call("POST", "/watches", { issue: "NS-4" });
+    expect(refused).toEqual({
+      status: 400,
+      body: { error: "team NS has no runner", issues: [{ path: "issue", message: "team NS has no runner" }] },
+    });
+    expect(await client.watches.list()).toEqual([]);
+    await report(client, "NS");
+    expect((await client.watches.create({ issue: "NS-4" })).watch).toMatchObject({ issue: "NS-4", team: "NS" });
   });
 
   it("gives 400 for a team in the body that is not the team of the issue", async () => {
@@ -70,6 +83,7 @@ describe("the team of a watch", () => {
 describe("the claim and the wakeups by team", () => {
   it("claims only the runs of the watches of the team, WT with no team", async () => {
     const { client } = await setup();
+    await report(client, "NS");
     const ns = (await client.watches.create({ issue: "NS-4" })).run;
     const wt = (await client.watches.create({ issue: "WT-4" })).run;
     expect(await client.runs.claim()).toMatchObject({ id: wt.id, status: "running" });
@@ -88,6 +102,7 @@ describe("the claim and the wakeups by team", () => {
 
   it("lists only the wakeups of the runs of the watches of the team", async () => {
     const { client } = await setup();
+    await report(client, "NS");
     const ns = await agentRun(client, "NS-4");
     const wt = await agentRun(client, "WT-4");
     for (const run of [ns, wt]) await client.runs.stop(run.id);
@@ -129,6 +144,7 @@ describe("the claim and the wakeups by team", () => {
 describe("the run list by team", () => {
   it("lists only the runs of the watches of the team, and all the runs with no team", async () => {
     const { call, client } = await setup();
+    await report(client, "NS");
     const ns = (await client.watches.create({ issue: "NS-4" })).run;
     const wt = (await client.watches.create({ issue: "WT-4" })).run;
     expect((await client.runs.list({ team: "NS" })).map((r) => r.id)).toEqual([ns.id]);
