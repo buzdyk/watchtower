@@ -5,6 +5,10 @@ import { OpenAsksProvider } from "./openAsks.tsx";
 import { OpenQuestionsProvider } from "./openQuestions.tsx";
 import { OpenSightingsProvider } from "./openSightings.tsx";
 import { AsksPage } from "./pages/Asks.tsx";
+import { BundleDiffRoute } from "./pages/BundleDiff.tsx";
+import { BundleEditRoute } from "./pages/BundleEdit.tsx";
+import { BundleRedirect, BundlesPage } from "./pages/Bundles.tsx";
+import { BundleVersionRoute } from "./pages/BundleVersion.tsx";
 import { DashboardPage } from "./pages/DashboardPage.tsx";
 import { ExtractionsPage } from "./pages/Extractions.tsx";
 import { EventsPage, QuestionsPage, RoutingPage } from "./pages/InboxPage.tsx";
@@ -34,6 +38,11 @@ export function App() {
                   <Route path="inbox/events" element={<Navigate to="/events" replace />} />
                   <Route path="process" element={<ProcessPage />} />
                   <Route path="ops" element={<OpsPage />} />
+                  <Route path="bundles" element={<BundlesPage />} />
+                  <Route path="bundles/:name" element={<BundleRedirect />} />
+                  <Route path="bundles/:name/versions/:number" element={<BundleVersionRoute />} />
+                  <Route path="bundles/:name/edit" element={<BundleEditRoute />} />
+                  <Route path="bundles/:name/diff" element={<BundleDiffRoute />} />
                   <Route path="watches" element={<Navigate to="/watches/scoping" replace />} />
                   <Route path="watches/scoping" element={<StagePage key="scoping" stage="scoping" />} />
                   <Route path="watches/dev" element={<StagePage key="dev" stage="dev" />} />

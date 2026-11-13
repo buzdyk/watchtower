@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
@@ -13,8 +13,9 @@ import { createRunner, linearNote, type RunnerDeps } from "../src/runner.ts";
 import { POST_TIMEOUT_MS } from "../src/post.ts";
 import { chatReplyPrompt, handoffPrompt } from "../src/prompts.ts";
 import { handoffSkills } from "../src/handoff/blocks.ts";
+import { pluginSkill } from "../src/bundle.ts";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
-import type { ExecFn } from "../src/worktree.ts";
+import { createWorktrees, type ExecFn } from "../src/worktree.ts";
 import {
   assistant,
   check as checkOf,
@@ -42,6 +43,7 @@ import {
   wakeup,
   watchWithRuns,
   type Script,
+  memoryBundleFs,
 } from "./fakes.ts";
 
 // The first message of a handoff run that starts with no Jev: the blocks of the safe shape (ADR 0031).
@@ -77,6 +79,7 @@ function setup({
   webSearch,
   pollMs,
   changes,
+  worktreePort,
   jev,
 }: {
   script?: Script;
@@ -102,6 +105,8 @@ function setup({
   webSearch?: RunnerDeps["webSearch"];
   pollMs?: number;
   changes?: ChangeStream;
+  // A real worktree port, in place of the fake one.
+  worktreePort?: RunnerDeps["worktrees"];
   jev?: RunnerDeps["jev"];
 } = {}) {
   const { fake, client } = shared ?? fakeClient();
@@ -111,13 +116,14 @@ function setup({
   const worktrees = fakeWorktrees();
   const github = fakeGitHub();
   const runner = createRunner({
+    bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
     client,
     query: q.query,
     toolset: q.toolset,
     linear,
     github,
-    worktrees,
+    worktrees: worktreePort ?? worktrees,
     maxRuns,
     env,
     linearToken,
@@ -178,6 +184,119 @@ describe("claim", () => {
     await runner.idle();
     expect(calls[0]!.options.tools).toEqual(["Read", "Glob", "Grep"]);
     expect(linear.setStatus).not.toHaveBeenCalled();
+  });
+
+  // The contract of a target repo (docs/target-repo.md): a real worktree port reads a fake Makefile, and a fake exec
+  // stands in for make worktree.
+  describe("the targets of the target repo", () => {
+    function repoWithMakefile(makefile: string | null) {
+      const repo = mkdtempSync(join(tmpdir(), "runner-targets-"));
+      if (makefile !== null) writeFileSync(join(repo, "Makefile"), makefile);
+      const make = vi.fn<ExecFn>(async (_file, _args, { env }) => {
+        const path = join(repo, ".worktrees", env.NAME!);
+        mkdirSync(path, { recursive: true });
+        return { stdout: `WORKTREE=${path}\n`, stderr: "" };
+      });
+      return { repo, make, worktreePort: createWorktrees({ repo, base: "origin/main", exec: make, log: () => {} }) };
+    }
+
+    it("works a dev run in a repo in stack mode, with make install in the prompt", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile("worktree:\nup:\ndown:\ninstall:\n");
+      const { runner, calls } = setup({ worktreePort });
+      await runner.claim();
+      await runner.idle();
+      expect(make).toHaveBeenCalledOnce();
+      expect(calls[0]!.options.cwd).toBe(join(repo, ".worktrees", "wt-12"));
+      expect(calls[0]!.prompt).toContain("run `make install` in the worktree root");
+    });
+
+    it("works a dev run in a repo with no stack, and names no make install in the prompt", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile("worktree:\n\tscripts/worktree\n");
+      const { runner, calls } = setup({ worktreePort });
+      await runner.claim();
+      await runner.idle();
+      expect(make).toHaveBeenCalledOnce();
+      expect(calls[0]!.options.cwd).toBe(join(repo, ".worktrees", "wt-12"));
+      expect(calls[0]!.prompt).not.toContain("run `make install`");
+      expect(calls[0]!.prompt).toContain("The repo has no `make install`");
+    });
+
+    it.each([
+      ["only up", "worktree:\nup:\n", "down", "The Makefile of"],
+      ["only down", "worktree:\ndown:\n", "up", "The Makefile of"],
+      ["no worktree", "up:\ndown:\n", "worktree", "The Makefile of"],
+      ["no Makefile", null, "worktree", "has no Makefile"],
+    ])("fails a dev run before make worktree in a repo with %s, and names the missing targets", async (_name, makefile, missing, where) => {
+      const { make, worktreePort } = repoWithMakefile(makefile);
+      const { fake, runner, calls } = setup({ worktreePort });
+      await runner.claim();
+      await runner.idle();
+      expect(make).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+      const failed = fake.runs.update.mock.calls.find(([, set]) => (set as { status?: string }).status === "failed");
+      const error = (failed![1] as { error: string }).error;
+      expect(error).toContain(where);
+      expect(error).toContain(`misses the make targets ${missing}.`);
+      expect(error).toContain("See docs/target-repo.md");
+    });
+
+    // The partial set is the cause, not the fetch: the error does not name the fetch.
+    it("fails a dev run with the error of a partial set alone when the fetch of origin also fails", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile("worktree:\nup:\n");
+      const { fake, runner, github } = setup({ worktreePort });
+      github.fetch.mockRejectedValueOnce(new Error("git fetch failed: fatal: unable to access"));
+      await runner.claim();
+      await runner.idle();
+      expect(make).not.toHaveBeenCalled();
+      const failed = fake.runs.update.mock.calls.find(([, set]) => (set as { status?: string }).status === "failed");
+      expect((failed![1] as { error: string }).error).toBe(
+        `The Makefile of ${repo} misses the make targets down. A target repo has worktree, up and down, or worktree only. ` +
+          "See docs/target-repo.md of Watch Tower.",
+      );
+    });
+
+    // The claim reads the Makefile before the fetch. A Makefile that stops to read during the fetch fails the read of
+    // make worktree.
+    it("fails a dev run with the error of a Makefile that does not read alone when the fetch of origin also fails", async () => {
+      const { repo, worktreePort } = repoWithMakefile("worktree:\n");
+      const { fake, runner, github } = setup({ worktreePort });
+      github.fetch.mockImplementationOnce(async () => {
+        rmSync(join(repo, "Makefile"));
+        mkdirSync(join(repo, "Makefile"));
+        throw new Error("git fetch failed: fatal: unable to access");
+      });
+      await runner.claim();
+      await runner.idle();
+      const failed = fake.runs.update.mock.calls.find(([, set]) => (set as { status?: string }).status === "failed");
+      const error = (failed![1] as { error: string }).error;
+      expect(error).toMatch(new RegExp(`^The Makefile of ${repo} does not read: EISDIR`));
+      expect(error).not.toContain("git fetch origin failed");
+    });
+
+    it("fails a dev run before make worktree with the error of a Makefile that does not read", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile(null);
+      mkdirSync(join(repo, "Makefile"));
+      const { fake, runner, calls } = setup({ worktreePort });
+      await runner.claim();
+      await runner.idle();
+      expect(make).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+      const failed = fake.runs.update.mock.calls.find(([, set]) => (set as { status?: string }).status === "failed");
+      const error = (failed![1] as { error: string }).error;
+      expect(error).toContain(`The Makefile of ${repo} does not read: EISDIR`);
+      expect(error).not.toContain("has no Makefile");
+    });
+
+    it("starts a scoping run in a repo with a partial set of targets", async () => {
+      const { repo, make, worktreePort } = repoWithMakefile("worktree:\nup:\n");
+      const { fake, runner, calls } = setup({ worktreePort, queue: [run({ kind: "scoping" })], found: issue({ status: "Scoping" }) });
+      await runner.claim();
+      await runner.idle();
+      expect(make).not.toHaveBeenCalled();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.options.cwd).toBe(repo);
+      expect(fake.runs.update).not.toHaveBeenCalledWith("run1", expect.objectContaining({ status: "failed" }));
+    });
   });
 
   // The store of the api can be one sync old: the live issue decides.
@@ -3587,8 +3706,8 @@ describe("handoff runs", () => {
     expect(calls[0]!.prompt).toBe(handoffPrompt(9, { proof: "output", review: "light" }));
     expect(calls[0]!.prompt).toContain("`/proof-pr 9 output`");
     // A light review runs no /grill-pr agent, and the steps replace handoff-pr.
-    expect(calls[0]!.options.skills).toEqual(handoffSkills(shape));
-    expect(calls[0]!.options.skills).toEqual(["grill-pr-review", "proof-pr"]);
+    expect(calls[0]!.options.skills).toEqual(handoffSkills(shape).map(pluginSkill));
+    expect(calls[0]!.options.skills).toEqual(["wt:grill-pr-review", "wt:proof-pr"]);
     expect((calls[0]!.options.systemPrompt as { append: string }).append).toContain("Follow the steps in your first message");
   });
 
@@ -3598,7 +3717,7 @@ describe("handoff runs", () => {
     await runner.claim();
     await runner.idle();
     expect(calls[0]!.prompt).toBe(SAFE_PROMPT);
-    expect(calls[0]!.options.skills).toEqual(handoffSkills({ proof: "shots", review: "full" }));
+    expect(calls[0]!.options.skills).toEqual(handoffSkills({ proof: "shots", review: "full" }).map(pluginSkill));
     const append = (calls[0]!.options.systemPrompt as { append: string }).append;
     expect(append).toContain("Follow the steps in your first message");
     expect(append).toContain("close_review, as the steps say.");
@@ -3610,7 +3729,7 @@ describe("handoff runs", () => {
     await runner.idle();
     const { options } = calls[0]!;
     expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent", "Skill"]);
-    expect(options.skills).toEqual(["grill-pr", "grill-pr-review", "proof-pr"]);
+    expect(options.skills).toEqual(["wt:grill-pr", "wt:grill-pr-review", "wt:proof-pr"]);
     // No agents definition: its skills field would preload the skills into each subagent.
     expect(options.agents).toBeUndefined();
     expect(options.permissionMode).toBe("bypassPermissions");
@@ -3772,10 +3891,10 @@ describe("handoff runs", () => {
     const { runner, calls } = resumeHandoff({ handoffShape: null });
     await runner.poll();
     await runner.idle();
-    expect(calls[0]!.options.skills).toEqual(["handoff-pr", "grill-pr", "grill-pr-review", "proof-pr"]);
+    expect(calls[0]!.options.skills).toEqual(["wt:handoff-pr", "wt:grill-pr", "wt:grill-pr-review", "wt:proof-pr"]);
     const append = (calls[0]!.options.systemPrompt as { append: string }).append;
     expect(append).not.toContain("Follow the steps in your first message");
-    expect(append).toContain("close_review, as /handoff-pr says.");
+    expect(append).toContain("close_review, as /wt:handoff-pr says.");
   });
 
   it("keep the skills and the lines of the stored shape on a resume (ADR 0031)", async () => {
@@ -3783,7 +3902,7 @@ describe("handoff runs", () => {
     const { runner, calls } = resumeHandoff({ handoffShape: shape });
     await runner.poll();
     await runner.idle();
-    expect(calls[0]!.options.skills).toEqual(["grill-pr-review", "proof-pr"]);
+    expect(calls[0]!.options.skills).toEqual(["wt:grill-pr-review", "wt:proof-pr"]);
     const append = (calls[0]!.options.systemPrompt as { append: string }).append;
     expect(append).toContain("Follow the steps in your first message");
     expect(append).toContain("close_review, as the steps say.");
@@ -3953,7 +4072,7 @@ describe("answer runs", () => {
     expect(github.findOpenPr).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
     expect(github.fetch.mock.calls).toEqual([[{ cwd: "/repo" }], [{ cwd: "/repo/.worktrees/wt-12" }]]);
     expect(github.fetch.mock.invocationCallOrder[1]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
-    expect(calls[0]!.prompt).toBe("/answer-pr 9");
+    expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
     expect(calls[0]!.options.cwd).toBe("/repo/.worktrees/wt-12");
     expect(runUpdates()[0]).toEqual(["run1", { worktree: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs", cwd: "/repo/.worktrees/wt-12" }]);
   });
@@ -3967,7 +4086,7 @@ describe("answer runs", () => {
     expect(github.fastForward).toHaveBeenCalledWith({ cwd: "/repo/.worktrees/wt-12", branch: "greg/wt-12-store-the-runs" });
     expect(github.fastForward.mock.invocationCallOrder[0]).toBeGreaterThan(github.fetch.mock.invocationCallOrder[1]!);
     expect(github.fastForward.mock.invocationCallOrder[0]).toBeLessThan(fake.runs.update.mock.invocationCallOrder[0]!);
-    expect(calls[0]!.prompt).toBe("/answer-pr 9");
+    expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
   });
 
   it("start the agent when the branch is only ahead of origin: the commits of a round that the user did not send", async () => {
@@ -3976,7 +4095,7 @@ describe("answer runs", () => {
     github.fastForward.mockResolvedValueOnce({ ahead: 3, behind: 0 });
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toBe("/answer-pr 9");
+    expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
   });
 
   it("fail when the branch and origin diverged, and start no agent", async () => {
@@ -4005,7 +4124,7 @@ describe("answer runs", () => {
     await runner.claim();
     await runner.idle();
     expect(fake.watches.setPr).toHaveBeenCalledWith("w1", { prUrl, openedAt: PR_OPENED_AT });
-    expect(calls[0]!.prompt).toBe("/answer-pr 9");
+    expect(calls[0]!.prompt).toBe("/wt:answer-pr 9");
   });
 
   it("put the message of the user after /answer-pr", async () => {
@@ -4013,7 +4132,7 @@ describe("answer runs", () => {
     withPr(fake);
     await runner.claim();
     await runner.idle();
-    expect(calls[0]!.prompt).toMatch(/^\/answer-pr 9\n[\s\S]*Skip the nits\.$/);
+    expect(calls[0]!.prompt).toMatch(/^\/wt:answer-pr 9\n[\s\S]*Skip the nits\.$/);
   });
 
   it("fail when the branch has no open PR, and start no agent", async () => {
@@ -4086,7 +4205,7 @@ describe("answer runs", () => {
     await runner.idle();
     const { options } = calls[0]!;
     expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent", "Skill"]);
-    expect(options.skills).toEqual(["answer-pr", "grill-pr"]);
+    expect(options.skills).toEqual(["wt:answer-pr", "wt:grill-pr"]);
     expect(options.agents).toBeUndefined();
     expect(options.allowedTools).toEqual(
       expect.arrayContaining(["Agent", "Skill", "mcp__watchtower__save_replies", "mcp__watchtower__ask_question", "mcp__watchtower__record_extraction"]),
@@ -4097,7 +4216,7 @@ describe("answer runs", () => {
     expect(options.hooks!.PostToolUse!.map((m) => m.matcher)).not.toContain("mcp__watchtower__hand_back");
     const append = (options.systemPrompt as { append: string }).append;
     expect(append).toContain("answer run on PR #9");
-    expect(append).toContain("§6 of /answer-pr ends at save_replies");
+    expect(append).toContain("§6 of /wt:answer-pr ends at save_replies");
     expect(append).toContain("QUESTIONS — PR #9 <step>");
   });
 
@@ -4279,7 +4398,7 @@ describe("answer runs", () => {
     const { options } = s.calls[0]!;
     expect(options.resume).toBe("sdk-1");
     expect(options.allowedTools).toContain("mcp__watchtower__save_replies");
-    expect(options.skills).toEqual(["answer-pr", "grill-pr"]);
+    expect(options.skills).toEqual(["wt:answer-pr", "wt:grill-pr"]);
     expect(s.runUpdates().at(-1)).toEqual(["run1", { status: "done", runner: RUNNER_ID }]);
   });
 });
@@ -4317,13 +4436,14 @@ describe("merge runs", () => {
     expect(linear.setStatus).not.toHaveBeenCalled();
   });
 
-  it("get the write tools and push_branch, and no subagents, skills, PR or proof tools, open_pr or hand_back", async () => {
+  it("get the write tools and push_branch, and no subagents, Skill tool, PR or proof tools, open_pr or hand_back", async () => {
     const { runner, calls } = setup({ queue: [mergeRun()], found: inReview });
     await runner.claim();
     await runner.idle();
     const { options } = calls[0]!;
     expect(options.tools).toEqual(["Read", "Glob", "Grep", "Edit", "Write", "Bash"]);
-    expect(options.skills).toBeUndefined();
+    // The skills of the bundle, as each run kind other than a handoff and an answer run. The run has no Skill tool.
+    expect(options.skills).toEqual(["wt:answer-pr", "wt:grill-pr", "wt:grill-pr-review", "wt:handoff-pr", "wt:proof-pr"]);
     expect(options.permissionMode).toBe("bypassPermissions");
     expect(options.allowedTools).toEqual(
       expect.arrayContaining(["mcp__watchtower__push_branch", "mcp__watchtower__ask_question", "mcp__watchtower__record_extraction"]),
@@ -7626,12 +7746,12 @@ describe("chats", () => {
     expect(linearNote("disabled")).toContain("The settings of Claude Code disable the server.");
   });
 
-  it("gives the session the activity hooks and the stop after ask_question, and no push gate", async () => {
+  it("gives the session the activity hooks, the skill gate and the stop after ask_question, and no push gate", async () => {
     const { runner, calls } = setup({ queue: [chat()], env, script: chatDone });
     await runner.claim();
     await runner.idle();
     const hooks = calls[0]!.options.hooks!;
-    expect(hooks.PreToolUse).toBeUndefined();
+    expect(hooks.PreToolUse!.map((h) => h.matcher)).toEqual(["Skill"]);
     expect(hooks.PostToolUse![0]!.matcher).toBe("mcp__watchtower__ask_question");
     for (const event of ["PostToolUseFailure", "Stop", "SubagentStart", "SubagentStop"] as const) expect(hooks[event]).toHaveLength(1);
   });
@@ -8143,6 +8263,7 @@ describe("serve on the changes of the store", () => {
     const { fake, client } = fakeClient();
     const stream = fakeChanges();
     const runner = createRunner({
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
       query: () => (async function* () {})(),
@@ -8201,6 +8322,7 @@ describe("serve on the changes of the store", () => {
     const stream = fakeChanges();
     const calls: string[] = [];
     const runner = createRunner({
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
       query: () =>

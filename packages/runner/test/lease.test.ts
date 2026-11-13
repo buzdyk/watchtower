@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, ApiTimeoutError, type Client, type InProgressWatch, LEASE_TTL_MS, Run, RUN_TURN_OF_OTHER_RUNNER, UnreadableRunError } from "@watchtower/contract";
 import type { ChangeStream, StreamEvent } from "../src/events.ts";
 import { createRunner, LEASE_LAPSED, LEASE_RENEW_MS, serveUntilStop } from "../src/runner.ts";
-import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, MAIN_SHA, release, result, run, settled, type Script, wakeup } from "./fakes.ts";
+import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, init, issue, MAIN_SHA, release, result, run, settled, type Script, wakeup, memoryBundleFs } from "./fakes.ts";
 
 const A = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
 const B = { runner: "5d1f7c7e-8b0e-4f6e-b3a4-2d8f6a9c4b02", pid: 202 };
@@ -30,6 +30,7 @@ function runnerOn(
   const github = fakeGitHub();
   const fq = fakeQuery(script);
   const runner = createRunner({
+    bundleFs: memoryBundleFs(),
     client,
     query: fq.query,
     linear,

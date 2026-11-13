@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
+import { Team } from "@watchtower/contract";
 
 // When the runner queues a merge run on an open PR that is behind origin/<prBase> (ADR 0013).
 // never: no merge run. conflicts: only when a merge of origin/<prBase> has conflicts. always: on each new
@@ -181,4 +182,14 @@ export function parseConfig(text: string, path = "watchtower.yaml"): { config: C
     set.push(key as Setting);
   }
   return { config, set };
+}
+
+// The team of the runner (ADR 0033): WATCHTOWER_TEAM, else WT. The runs load the bundle of this team (ADR 0034). Only
+// this function reads WATCHTOWER_TEAM, so that WT-427 can change its default in one place. Throws on a value that is
+// not a team of the contract: the api refuses it, so no turn could load a bundle.
+export function teamFromEnv(env: NodeJS.ProcessEnv): Team {
+  const value = env.WATCHTOWER_TEAM || "WT";
+  const team = Team.safeParse(value);
+  if (!team.success) throw new Error(`WATCHTOWER_TEAM must be one of ${Team.options.join(", ")}, not "${value}".`);
+  return team.data;
 }

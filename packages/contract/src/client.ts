@@ -100,7 +100,8 @@ export function isLivePath(path: string): boolean {
 
 export type Client = ReturnType<typeof createClient>;
 
-export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs: defaultTimeoutMs = DEFAULT_TIMEOUT_MS }: ClientOptions) {
+// The request functions of a client.
+function createTransport({ baseUrl, token, fetch: doFetch = fetch, timeoutMs: defaultTimeoutMs = DEFAULT_TIMEOUT_MS }: ClientOptions) {
   const base = baseUrl.replace(/\/$/, "");
 
   // Returns the parsed JSON body, or undefined for a 204 response. With read false, a 2xx body is not read
@@ -163,6 +164,29 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
   };
 
   const id = (value: string) => encodeURIComponent(value);
+
+  return { request, call, query, id };
+}
+
+// The writes of the bundles (ADR 0034): a person writes a bundle. createClient has only the reads, so a run cannot write a bundle or set the bundle of a team.
+export function createBundleWriter(options: ClientOptions) {
+  const { call, id } = createTransport(options);
+  return {
+    // A bundle with no version. 409 when the name exists.
+    create: (input: s.CreateBundle) => call("POST", "/bundles", s.Bundle, input),
+    // A new version with exactly the files of the input. 409 when base is not the number of the current version,
+    // and when the files are equal to the files of the current version. 413 above BUNDLE_FILE_MAX_BYTES or
+    // BUNDLE_VERSION_MAX_BYTES.
+    write: (name: string, input: s.WriteBundleVersion) => call("POST", `/bundles/${id(name)}/versions`, s.BundleVersion, input),
+    // The team moves to the bundle. 404 when the bundle does not exist.
+    setTeam: (team: s.Team, input: s.SetTeamBundle) => call("PUT", `/teams/${id(team)}/bundle`, s.Bundle, input),
+  };
+}
+
+export type BundleWriter = ReturnType<typeof createBundleWriter>;
+
+export function createClient(options: ClientOptions) {
+  const { request, call, query, id } = createTransport(options);
 
   return {
     // GET /health answers when the api runs. contract is the CONTRACT_VERSION of the api. It is optional, so
@@ -390,6 +414,11 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // does not change.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
+      // The bundle version that the running turn of the runner loaded (ADR 0034), before its query starts. 409
+      // RUN_IS_NOT_RUNNING when the run is not running, and RUN_TURN_OF_OTHER_RUNNER when its turn is of another
+      // runner. 400 for a version that does not exist.
+      setBundle: (runId: string, input: { bundleVersionId: string; runner: string }, options?: RequestOptions) =>
+        call("PATCH", `/runs/${id(runId)}`, s.Run, input satisfies s.UpdateRun, options),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
       // runner-restarted wakeup, or is failed after INTERRUPT_LIMIT of them in a row. With resumeAt, the turn
       // ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the run does not fail.
@@ -454,7 +483,8 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       upsert: (issues: s.UpsertIssue[], opts: { fetchStartedAt?: string } = {}) =>
         call("PUT", `/issues${query(opts)}`, z.array(s.Issue), issues),
       // Deletes the rows of the issues that Linear deleted or moved out of the teams, and returns the keys
-      // of the rows it deleted. A key with no row is not in the answer.
+      // of the rows it deleted. A key with no row is not in the answer. The open watch of each key ends, also
+      // for a key with no row.
       remove: (keys: string[]) => call("POST", "/issues/remove", z.array(s.IssueKey), keys),
       // See IssueListQuery. An empty keys sends no filter, so the api gives all the rows.
       list: ({ keys = [], ...params }: { status?: string; keys?: string[] } = {}) =>
@@ -548,6 +578,18 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // is not the same as the stored publish; and when the tag or the GitHub URL is not release-<number>.
       publish: (releaseId: string, input: s.PutPublish, options?: RequestOptions) =>
         call("PUT", `/releases/${id(releaseId)}/publish`, s.Release, input, options),
+    },
+    // The reads of the bundles (ADR 0034). The writes are in createBundleWriter.
+    bundles: {
+      list: () => call("GET", "/bundles", z.array(s.Bundle)),
+      // Newest first.
+      versions: (name: string) => call("GET", `/bundles/${id(name)}/versions`, z.array(s.BundleVersionSummary)),
+      version: (name: string, number: number) => call("GET", `/bundles/${id(name)}/versions/${number}`, s.BundleVersion),
+    },
+    teams: {
+      // The current version of the bundle of the team. 404 when the team has no bundle, or its bundle has no version.
+      bundle: (team: s.Team, options?: RequestOptions) =>
+        call("GET", `/teams/${id(team)}/bundle`, s.BundleVersion, undefined, options),
     },
     supervisor: {
       // The API keeps only the last report of the supervisor of each team, and stamps the time.

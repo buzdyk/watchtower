@@ -8,6 +8,7 @@ import {
   IssueListQuery,
   IssueSyncStatus,
   ISSUE_LEFT_TEAM,
+  PUBLISH_ISSUE_LEFT_TEAM,
   type IssueTitle,
   RemoveIssues,
   SetIssueBlockers,
@@ -19,8 +20,11 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issueBlockers, issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
 import { notFound, now, readBody, teamOf, teamOfKey, teamOrAll, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
+import { failPublishesOf } from "./drafts.ts";
+import { dropChecks } from "./checks.ts";
 import { active, stopRun } from "./runs.ts";
 import { sight } from "./sightings.ts";
+import { closeWaits } from "./watches.ts";
 
 // The millisecond precision of toISOString(), so a time that a route reads back is equal to the stored time.
 const iso = (at: string) => new Date(at).toISOString();
@@ -39,7 +43,7 @@ const chunks = <T>(rows: T[]) =>
 const relation = (issue: string, blocker: string) => `${issue} ${blocker}`;
 
 // The columns of the contract Issue.
-const { sightable: _sightable, ...stored } = fields(issues);
+const { sightable: _sightable, previousKeys: _previousKeys, ...stored } = fields(issues);
 const issueColumns = { ...stored, blockers: blockersOf(issues.key) };
 
 // The order of GET /issues and GET /issues/titles: the newest update first, and the key breaks a tie.
@@ -60,16 +64,26 @@ async function firstSync(store: Store, team: Team, at: string, fetchStartedAt: s
   return start;
 }
 
-// The issue of each key left its team (ADR 0033): the runner of the team cannot read or write it in Linear. The open
-// watch of the key ends: it gets doneAt, and its active run stops with ISSUE_LEFT_TEAM, as in a stop of the user
-// (stopRun). The watch, its runs and its questions keep the key. A later move back to the team does not open the
-// watch again: the user starts a new watch.
+// The issue of each key left its team (ADR 0033). The open watch of the key ends with doneAt, and its active runs stop
+// with ISSUE_LEFT_TEAM (stopRun). A publish of a draft of a run of the watch that waits for the runner fails first with
+// PUBLISH_ISSUE_LEFT_TEAM (failPublishesOf): the runner of the old team cannot write the issue. The watch keeps the
+// key: a move back does not open it again, and reopen gives 409 while the issue has another key. As in Mark done, the
+// waits close (closeWaits), and a watch with no PR drops its waiting checks (dropChecks). On a move, the PUT deletes
+// the watched sighting of the watch before this call.
 async function endWatchesOf(tx: Store, keys: string[]) {
   if (!keys.length) return;
-  const open = await tx.select({ id: watches.id }).from(watches).where(and(inArray(watches.issue, keys), isNull(watches.doneAt)));
+  const open = await tx
+    .select({ id: watches.id, prUrl: watches.prUrl })
+    .from(watches)
+    .where(and(inArray(watches.issue, keys), isNull(watches.doneAt)));
   for (const watch of open) {
+    // A done or failed scoping run can have a publish that waits too: each run of the watch, not only the active ones.
+    const all = await tx.select({ id: runs.id }).from(runs).where(eq(runs.watchId, watch.id));
+    for (const run of all) await failPublishesOf(tx, run.id, PUBLISH_ISSUE_LEFT_TEAM);
     const busy = await tx.select(fields(runs)).from(runs).where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)));
     for (const run of busy) await stopRun(tx, run, ISSUE_LEFT_TEAM);
+    await closeWaits(tx, watch.id);
+    await dropChecks(tx, watch);
     await tx.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id));
   }
 }
@@ -79,7 +93,7 @@ export function issueRoutes(db: Api) {
     // Writes an issue only when it is new or its updatedAt is newer than the stored one.
     // An issue that moved to another team gets a new key. The rows of its previous keys go, and their children,
     // sightings and the items of the issue lists point to the new key. The open watch of a previous key ends
-    // (endWatchesOf). The watches, runs and questions keep the previous key.
+    // (endWatchesOf), and its watched sighting goes. The watches, runs and questions keep the previous key.
     .put("/", async (c) => {
       const { fetchStartedAt } = validate(UpsertIssuesQuery, c.req.query());
       const input = await readBody(c, UpsertIssues);
@@ -102,6 +116,16 @@ export function issueRoutes(db: Api) {
           if (gone.length) {
             await tx.delete(issues).where(inArray(issues.key, gone));
             await tx.update(issues).set({ parent: issue.key }).where(inArray(issues.parent, gone));
+            // On a key whose open watch ends (endWatchesOf), the watched sighting goes: of that watch, or of an
+            // earlier watch that is done. The new key then gets an open sighting (sight): the new team sees the issue
+            // as a new issue.
+            const ending = tx
+              .select({ issue: watches.issue })
+              .from(watches)
+              .where(and(inArray(watches.issue, gone), isNull(watches.doneAt)));
+            await tx
+              .delete(sightings)
+              .where(and(inArray(sightings.issue, ending), eq(sightings.status, "watched"), isNotNull(sightings.watchId)));
             // The sighting goes with the issue, so a decided issue does not come back with its new key.
             // The issue keeps one sighting: a decided one before an open one. The open sightings of the
             // previous keys that do not move go, with their hints.
@@ -132,6 +156,7 @@ export function issueRoutes(db: Api) {
           }
           const row = {
             ...issue,
+            previousKeys,
             closedAt: issue.closedAt && iso(issue.closedAt),
             updatedAt: iso(issue.updatedAt),
             syncedAt: at,
@@ -160,7 +185,8 @@ export function issueRoutes(db: Api) {
               setWhere: sql`excluded.updated_at > ${issues.updatedAt}`,
             })
             .returning();
-          for (const { sightable, ...rest } of rows) {
+          // The response leaves out previousKeys, as GET /issues does.
+          for (const { sightable, previousKeys: _previousKeys, ...rest } of rows) {
             await sight(tx, { ...rest, sightable });
             const { blockers } = (await first(
               tx.select({ blockers: blockersOf(issues.key) }).from(issues).where(eq(issues.key, rest.key)).limit(1),

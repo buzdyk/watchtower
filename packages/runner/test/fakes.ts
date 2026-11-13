@@ -2,6 +2,8 @@ import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
   Ask,
+  BundleFile,
+  BundleVersion,
   Activity,
   Check,
   WaitingChecks,
@@ -64,7 +66,9 @@ import type {
   UploadInput,
   WrittenIssue,
 } from "../src/linear.ts";
+import type { BundleFs } from "../src/bundle.ts";
 import type { CheckoutPort } from "../src/checkout.ts";
+import type { MakeTargets } from "../src/makefile.ts";
 import type { KillResult } from "../src/processes.ts";
 import { epicMember } from "../src/publish.ts";
 import type { OpenPr, PrMergeInput, PrState } from "../src/github.ts";
@@ -72,6 +76,21 @@ import type { QueryFn } from "../src/runner.ts";
 import { createToolset, type Toolset } from "../src/tools.ts";
 
 const now = "2026-10-23T10:00:00.000Z";
+
+// The bundle files of a version: the skills of the handoff and the answer runs, a binding and a script.
+export const BUNDLE_FILES: BundleFile[] = [
+  { path: "docs/agents/runner-tools.md", content: "# Runner tools\n", executable: false },
+  { path: "docs/skills/answer-pr/SKILL.md", content: "---\nname: answer-pr\n---\nAnswer.\n", executable: false },
+  { path: "docs/skills/grill-pr/SKILL.md", content: "---\nname: grill-pr\n---\nGrill.\n", executable: false },
+  { path: "docs/skills/grill-pr-review/SKILL.md", content: "---\nname: grill-pr-review\n---\nReview.\n", executable: false },
+  { path: "docs/skills/handoff-pr/SKILL.md", content: "---\nname: handoff-pr\n---\nHand off.\n", executable: false },
+  { path: "docs/skills/proof-pr/SKILL.md", content: "---\nname: proof-pr\n---\nProve.\n", executable: false },
+  { path: "scripts/open-threads", content: "#!/bin/sh\n", executable: true },
+];
+
+export function bundleVersion(over: Partial<BundleVersion> = {}): BundleVersion {
+  return { id: "bv1", bundle: "wt", number: 1, note: "seed", createdAt: now, files: BUNDLE_FILES, ...over };
+}
 // The time that the PR of the fake GitHub opened (createdAt), before the runs of the tests.
 export const PR_OPENED_AT = "2026-10-22T09:00:00.000Z";
 // The commit of origin/main in the fake GitHub.
@@ -182,6 +201,8 @@ export function run(over: Partial<Run> = {}): Run {
     waitsForCheck: null,
     fromSighting: false,
     stoppedAt: null,
+    bundleVersionId: null,
+    bundleVersion: null,
     handoffShape: null,
     ...over,
   };
@@ -356,8 +377,13 @@ export function fakeWorktrees(path = "/repo/.worktrees/wt-12") {
     ensureWorktree: vi.fn(async (_input: { key: string; branch: string; base?: string; fetched?: boolean }) => path),
     serial: <T>(fn: () => Promise<T>) => fn(),
     present: vi.fn(async (_path: string) => true),
+    // A repo in stack mode, with make install.
+    targets: vi.fn(async (): Promise<MakeTargets> => ({ ...STACK_TARGETS })),
   };
 }
+
+// The targets of a repo in stack mode, with make install, as the Makefile of Watch Tower has them.
+export const STACK_TARGETS: MakeTargets = { makefile: true, worktree: true, up: true, down: true, install: true };
 
 // A primary checkout that is current, with no local blocker. A check, and a skip after a local blocker, give
 // a skip with the reason, 2 commits behind origin.
@@ -500,6 +526,7 @@ export function release(over: Partial<Release> = {}): Release {
     prevSha: null,
     failedStep: null,
     prs: [],
+    commits: [],
     startedAt: "2026-10-28T10:00:00.000Z",
     finishedAt: null,
     number: null,
@@ -576,6 +603,9 @@ export function fakeClient() {
         run({ id: "run9", watchId: input.watchId, kind: "merge", status: "queued", baseSha: input.baseSha ?? null }),
       ),
       update: vi.fn(async (id: string, _input: unknown) => run({ id })),
+      setBundle: vi.fn(async (id: string, input: { bundleVersionId: string; runner: string }) =>
+        run({ id, bundleVersionId: input.bundleVersionId }),
+      ),
       failUnreadable: vi.fn(async (_id: string, _error: string): Promise<void> => {}),
       heartbeat: vi.fn(async (id: string) => run({ id, lastHeartbeatAt: now })),
       interrupt: vi.fn(async (id: string, reason: string, _more?: { resumeAt?: string }) =>
@@ -802,6 +832,7 @@ export function fakeClient() {
         prevSha: null,
         failedStep: null,
         prs: [],
+        commits: [],
         prsError: null,
         startedAt: now,
         finishedAt: now,
@@ -908,6 +939,10 @@ export function fakeClient() {
         createdAt: now,
       })),
     },
+    teams: {
+      // The current version of the bundle of the team (ADR 0034).
+      bundle: vi.fn(async (_team: string, _options?: unknown): Promise<BundleVersion> => bundleVersion()),
+    },
     wakeups: {
       pending: vi.fn(async (_params?: { kind?: "ops" }): Promise<Wakeup[]> => []),
       ack: vi.fn(async (_id: string, _input?: { delivered?: boolean }) => ({ ...wakeup() })),
@@ -996,4 +1031,22 @@ export function settled(): Promise<void> {
 // A stand-in for the /proc port. Each killRun finds no process of the run, unless a test sets its result.
 export function fakeProcesses() {
   return { killRun: vi.fn(async (_runId: string): Promise<KillResult> => ({ killed: [], left: [] })) };
+}
+
+// The file system of the bundle root in memory: each path to its content and mode.
+export function memoryBundleFs() {
+  const files = new Map<string, { content: string; mode: number }>();
+  const under = (dir: string) => [...files.keys()].filter((path) => path.startsWith(`${dir}/`));
+  const fs: BundleFs & { files: typeof files; dirs: (root: string) => string[] } = {
+    files,
+    write: async (path, content, mode) => void files.set(path, { content, mode }),
+    remove: async (path) => {
+      files.delete(path);
+      for (const p of under(path)) files.delete(p);
+    },
+    list: async (dir) => [...new Set(under(dir).map((path) => path.slice(dir.length + 1).split("/")[0]!))],
+    // The directories in the root.
+    dirs: (root) => [...new Set(under(root).map((path) => path.slice(root.length + 1).split("/")[0]!))],
+  };
+  return fs;
 }

@@ -28,6 +28,26 @@ function setup() {
   return { client: fake, linear, github, call, text, names: toolset.tools.map((t) => t.name) };
 }
 
+describe("the description of save_replies", () => {
+  it("names the pinned head of /wt:answer-pr, the skill of the bundle", () => {
+    const { client } = fakeClient();
+    const linear = fakeLinear();
+    const toolset = createToolset({
+      client,
+      runId: "run1",
+      watchId: "w1",
+      issue: "WT-12",
+      linear,
+      work: { run: { id: "run1", watchId: "w1", branch: "greg/wt-12", worktree }, linear, github: fakeGitHub(), base: async () => "main" },
+      handoff: { prUrl, answer: true },
+      kind: "answer",
+    });
+    const save = toolset.tools.find((t) => t.name === "save_replies")!;
+    expect(save.description).toContain("the pinned PR head of /wt:answer-pr §1");
+    expect(save.description).not.toMatch(/(^|\s)\/answer-pr/);
+  });
+});
+
 const reply = (over: Record<string, unknown> = {}) => ({
   threadId: "PRRT_1",
   pr: 9,

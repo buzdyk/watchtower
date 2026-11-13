@@ -22,6 +22,7 @@ import {
   TEST_LEASE,
   wakeup,
   type Script,
+  memoryBundleFs,
 } from "./fakes.ts";
 
 const PROMPT =
@@ -67,6 +68,7 @@ function setup(script: Script, store = createStore(), disk?: DiskPort) {
   const clock = store.clock;
   const github = fakeGitHub();
   const runner = createRunner({
+    bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
     client,
     query: q.query,

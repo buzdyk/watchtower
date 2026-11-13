@@ -15,9 +15,11 @@ import {
   stackReportFromEnv,
   type StackReportPort,
 } from "../src/stack-report.ts";
-import { fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, run, TEST_LEASE } from "./fakes.ts";
+import { fakeClient, fakeGitHub, fakeLinear, fakeWorktrees, run, TEST_LEASE, memoryBundleFs } from "./fakes.ts";
 
 const temps: string[] = [];
+// The Makefile of a repo in stack mode.
+const STACK_MAKEFILE = "worktree:\nup:\ndown:\n";
 afterEach(async () => {
   await Promise.all(temps.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
@@ -28,9 +30,11 @@ async function temp(): Promise<string> {
   return dir;
 }
 
-// A repo with the project main, and a worktree for each name with the project wt-<name>.
-async function repoWith(names: string[]) {
+// A repo with the project main, and a worktree for each name with the project wt-<name>. makefile: the Makefile of
+// the repo, by default the targets of a repo in stack mode. Null: no Makefile.
+async function repoWith(names: string[], makefile: string | null = STACK_MAKEFILE) {
   const repo = await temp();
+  if (makefile !== null) await writeFile(join(repo, "Makefile"), makefile);
   await writeFile(join(repo, ".env"), "COMPOSE_PROJECT_NAME=main\n");
   for (const name of names) {
     await mkdir(join(repo, ".worktrees", name), { recursive: true });
@@ -398,6 +402,44 @@ describe("the report of the stacks", () => {
   });
 });
 
+// The contract of a target repo (docs/target-repo.md): only a repo in stack mode gets a report to a run. The snapshot
+// does not change.
+describe("the report and the targets of the repo", () => {
+  it.each([
+    ["worktree only", "worktree:\n"],
+    ["only up", "worktree:\nup:\n"],
+    ["no worktree", "up:\ndown:\n"],
+    ["no Makefile", null],
+  ])("sends no report to a run, and the same snapshot with the run of the stack, for a repo with %s", async (_name, makefile) => {
+    const repo = await repoWith(["a"], makefile);
+    const { exec } = fakeExec({ [LS_LINE]: { exitCode: 0, output: lsOutput({ "wt-a": wt(repo, "a") }) } });
+    const { pass, puts, snapshots, client } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
+    await pass();
+    expect(puts).toEqual([]);
+    expect(client.runs.putStack).not.toHaveBeenCalled();
+    expect(snapshots).toEqual([{ stacks: [{ project: "wt-a", worktree: wt(repo, "a"), runId: "r1", services: [], error: null }], error: null }]);
+  });
+
+  it("sends no report to a run when the Makefile does not read, logs it, and sends the snapshot", async () => {
+    const repo = await repoWith(["a"], null);
+    await mkdir(join(repo, "Makefile"));
+    const { exec } = fakeExec({ [LS_LINE]: { exitCode: 0, output: lsOutput({ "wt-a": wt(repo, "a") }) } });
+    const { pass, puts, snapshots, log } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
+    await pass();
+    expect(puts).toEqual([]);
+    expect(snapshots).toEqual([{ stacks: [{ project: "wt-a", worktree: wt(repo, "a"), runId: "r1", services: [], error: null }], error: null }]);
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^stacks report: The Makefile of ${repo} does not read: EISDIR`)));
+  });
+
+  it("reports to the run for a repo in stack mode", async () => {
+    const repo = await repoWith(["a"]);
+    const { exec } = fakeExec();
+    const { pass, puts } = reportWith(repo, [run({ id: "r1", worktree: wt(repo, "a") })], exec);
+    await pass();
+    expect(puts).toEqual([{ runId: "r1", report: { project: "wt-a", services: [], error: null, worktreeRunnerPid: null } }]);
+  });
+});
+
 describe("the snapshot of the worktree stacks", () => {
   const web = '[{"Service":"web","State":"running","Health":""}]';
   const webService = [{ name: "web", state: "running", health: null }];
@@ -692,6 +734,7 @@ describe("the report of the runner of the cli", () => {
 describe("the report in the runner", () => {
   function runnerWith(stacksReport: StackReportPort | undefined, clock: { t: number }) {
     return createRunner({
+      bundleFs: memoryBundleFs(),
       client: fakeClient().client,
       query: () => (async function* () {})(),
       linear: fakeLinear(),

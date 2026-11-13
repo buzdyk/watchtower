@@ -312,10 +312,14 @@ export function createPoll({
     // publish of its draft.
     const questionOpen = asked || (keepWaiting && !draftRun);
     let prompt: string;
+    // The message of the user at the end of the prompt of a chat-reply turn. The turn gives a /<name> of a skill its
+    // name in the plugin.
+    let userMessage: string | undefined;
     if (wakeup.reason === "chat-reply") {
       const text = (await client.watches.messages(r.watchId)).find((m) => m.id === wakeup.refId)?.text;
       if (text === undefined) throw new Error(`No message ${wakeup.refId} in watch ${r.watchId}.`);
       prompt = chatReplyPrompt(text, questionOpen);
+      userMessage = text.trim();
     } else if (wakeup.reason === "question-answered") {
       prompt = answersPrompt(await batchQuestions(r.id, wakeups));
     } else {
@@ -477,6 +481,7 @@ export function createPoll({
         stopBeats,
         onInit,
         before: { status: r.status, error: r.error },
+        ...(userMessage !== undefined && { message: userMessage }),
       });
     } finally {
       stopBeats();

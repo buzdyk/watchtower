@@ -442,14 +442,15 @@ function Releases({
   );
 }
 
-// A release with no data is one line: a done release with no PRs that has a PR list, and a failed release with no
-// PRs. A failed release with PRs keeps its full row, so that its PRs show. A release with an error of the PR list or
-// of the publish keeps its full row, so that the error shows. A done release with no SHA or no previous SHA keeps its
-// full row, which says why it has no PR list.
+// A release with no data is one line: a done release with a PR list and no PRs or commits, and a failed release with
+// no PRs or commits. A release with PRs or commits keeps its full row, so that they show. A release with an error of
+// the PR list or of the publish keeps its full row, so that the error shows. A done release with no SHA or no
+// previous SHA keeps its full row, which says why it has no PR list.
 const compact = (release: Release) =>
   release.prsError === null &&
   release.publishError === null &&
   release.prs.length === 0 &&
+  release.commits.length === 0 &&
   (release.status === "failed" ||
     (release.status === "done" && release.sha !== null && release.prevSha !== null));
 
@@ -521,8 +522,10 @@ function ReleaseRow({ release }: { release: Release }) {
         <p className="run-error">No failed step recorded. Open the watch for the cause.</p>
       )}
       {/* prsError: the supervisor could not read the PR list. A release with no sha ended with no report of the
-          supervisor. A first release has no previous SHA, so it has no PR list (ADR 0023). */}
+          supervisor. A first release has no previous SHA, so it has no PR list (ADR 0023). A release with commits and no
+          PRs shows only its commits, so that it does not look empty. */}
       {release.prs.length === 0 &&
+        release.commits.length === 0 &&
         release.status !== "running" &&
         (release.prsError !== null ? (
           <p className="run-error">{release.prsError}</p>
@@ -546,6 +549,24 @@ function ReleaseRow({ release }: { release: Release }) {
             </li>
           ))}
         </ul>
+      )}
+      {/* The commits on the main line that no PR brought (ADR 0023). The visible label separates them from the PRs. */}
+      {release.commits.length > 0 && (
+        <>
+          <p id={`${id}-commits`} className="release-list-label">
+            Commits with no PR
+          </p>
+          <ul className="release-prs" aria-labelledby={`${id}-commits`}>
+            {release.commits.map((commit) => (
+              <li key={commit.sha}>
+                <a href={commit.url} target="_blank" rel="noreferrer">
+                  <code>{commit.sha.slice(0, 12)}</code>
+                </a>{" "}
+                {commit.subject}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </article>
   );

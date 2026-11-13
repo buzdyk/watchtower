@@ -33,7 +33,7 @@ function setup(name = "wt-1", link?: string) {
   git(dir, "init", "--quiet", "--bare", "--initial-branch=main", origin);
   git(dir, "clone", "--quiet", origin, repo);
   writeFileSync(join(repo, ".gitignore"), "/.worktrees\n.env\n.data/\nnode_modules/\n");
-  writeFileSync(join(repo, "Makefile"), `worktree:\n\t${SCRIPT}\ndown:\n\ttrue\n`);
+  writeFileSync(join(repo, "Makefile"), `worktree:\n\t${SCRIPT}\nup:\n\ttrue\ndown:\n\ttrue\n`);
   writeFileSync(join(repo, "README.md"), "first\n");
   git(repo, "add", ".");
   git(repo, "commit", "--quiet", "-m", "first");
