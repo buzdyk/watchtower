@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { ExtractionAction, extractionHintAnswer, PendingExtractionHint, type Extraction, type RunKind } from "@watchtower/contract";
+import { ExtractionAction, extractionHintAnswer, PendingExtractionHint, Team, type Extraction, type RunKind } from "@watchtower/contract";
 import { z } from "zod";
 import type { ExtractionInput } from "../../src/jev.ts";
 
@@ -15,7 +15,7 @@ export const Case = z.object({
   issue: PendingExtractionHint.shape.issue,
   title: z.string(),
   body: z.string(),
-  team: z.enum(["NS", "WT"]),
+  team: Team,
   dialog: z.array(z.object({ author: z.enum(["agent", "user"]), text: z.string() })),
   files: z.array(z.string()),
 });

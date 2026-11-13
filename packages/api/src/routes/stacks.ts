@@ -1,15 +1,15 @@
 import { Hono } from "hono";
 import { eq, inArray } from "drizzle-orm";
-import { PutStacks, type Stacks } from "@watchtower/contract";
+import { PutStacks, type Stacks, type Team } from "@watchtower/contract";
 import { type Api, first } from "../db/index.ts";
 import { runs, stacksReport, watches } from "../db/schema.ts";
-import { now, readBody } from "../http.ts";
+import { now, readBody, teamOf } from "../http.ts";
 
-// The last snapshot of the worktree stacks of the host (ADR 0032). A new snapshot replaces it as a whole, so a
-// stack that is not in the new snapshot is gone. The snapshot is only shown: no route acts on a stack.
+// The last snapshot of the worktree stacks of the host of each team (ADR 0032, ADR 0033). A new snapshot of a team
+// replaces the snapshot of that team as a whole, so a stack that is not in the new snapshot is gone. The snapshot is only shown: no route acts on a stack.
 export function stackRoutes(db: Api) {
-  const state = async (): Promise<Stacks> => {
-    const row = await first(db.select().from(stacksReport).limit(1));
+  const state = async (team: Team): Promise<Stacks> => {
+    const row = await first(db.select().from(stacksReport).where(eq(stacksReport.team, team)).limit(1));
     if (!row) return { reportedAt: null, error: null, stacks: [] };
     const stacks = row.stacks ?? [];
     const ids = stacks.flatMap((s) => (s.runId === null ? [] : [s.runId]));
@@ -40,6 +40,7 @@ export function stackRoutes(db: Api) {
       // The API stamps the time with its own clock, as it does for the checkout report. A run id that is not a
       // run is stored as null, so one bad row does not fail the snapshot.
       .put("/", async (c) => {
+        const team = teamOf(c);
         const input = await readBody(c, PutStacks);
         await db.write(async (tx) => {
           let stacks = input.stacks;
@@ -55,11 +56,11 @@ export function stackRoutes(db: Api) {
           const row = { stacks, error: input.error, reportedAt: now() };
           await tx
             .insert(stacksReport)
-            .values({ id: 1, ...row })
-            .onConflictDoUpdate({ target: stacksReport.id, set: row });
+            .values({ team, ...row })
+            .onConflictDoUpdate({ target: stacksReport.team, set: row });
         });
-        return c.json(await state());
+        return c.json(await state(team));
       })
-      .get("/", async (c) => c.json(await state()))
+      .get("/", async (c) => c.json(await state(teamOf(c))))
   );
 }

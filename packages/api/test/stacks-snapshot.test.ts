@@ -130,6 +130,25 @@ describe("stacks snapshot", () => {
     expect(got!.run).toMatchObject({ id: run.id, status: "done", watchDone: true });
   });
 
+  it("keeps one snapshot for each team, and reads WT with no team", async () => {
+    const { client } = await setup();
+    const ns = await client.stacks.put({ stacks: [stack({ project: "novel-ns-1" })], error: null }, { team: "NS" });
+    const wt = await client.stacks.put({ stacks: null, error: "docker compose ls failed" });
+    expect(await client.stacks.get({ team: "NS" })).toEqual(ns);
+    expect(ns.stacks.map((s) => s.project)).toEqual(["novel-ns-1"]);
+    expect(await client.stacks.get({ team: "WT" })).toEqual(wt);
+    expect(await client.stacks.get()).toEqual(wt);
+    expect(await client.stacks.get({ team: "OPS" })).toEqual({ reportedAt: null, error: null, stacks: [] });
+  });
+
+  it("answers 400 for a team that is not a team key", async () => {
+    const { call } = await setup();
+    for (const team of ["wt", "W1", ""]) {
+      expect((await call("GET", `/stacks?team=${team}`)).status).toBe(400);
+      expect((await call("PUT", `/stacks?team=${team}`, { stacks: [], error: null })).status).toBe(400);
+    }
+  });
+
   it("needs the token", async () => {
     const { call } = await setup();
     expect((await call("GET", "/stacks", undefined, null)).status).toBe(401);

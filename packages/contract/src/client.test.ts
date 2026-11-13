@@ -559,3 +559,36 @@ describe("wakeups.pending", () => {
     expect(fetch.mock.calls[0]![0]).toBe("http://api/wakeups?kind=ops");
   });
 });
+
+describe("the team of a route", () => {
+  const state = { team: "NS", report: null, lease: null };
+  const lease = { runner: "0b9e0b52-2f4b-4d43-9a43-6c1c0c0f0a01", pid: 101 };
+
+  it("sends no team when the call has none, so the api reads WT", async () => {
+    const { fetch, api } = client(200, { ...state, team: "WT" });
+    await api.runner.get();
+    expect(fetch.mock.calls[0]![0]).toBe("http://api/runner");
+  });
+
+  it("sends the team in the query of each route that keeps one state for each team", async () => {
+    const { fetch, api } = client(200, state);
+    await api.runner.get({ team: "NS" });
+    await api.runner.report({ claimStop: null, usageLimit: null }, { team: "NS" });
+    const leased = client(200, { ...lease, expiresAt: "2026-10-26T10:00:00.000Z" });
+    await leased.api.runner.lease(lease, { team: "NS", timeoutMs: 1_000 });
+    const released = client(204);
+    await released.api.runner.release({ runner: lease.runner }, { team: "NS" });
+    expect([...fetch.mock.calls, ...leased.fetch.mock.calls, ...released.fetch.mock.calls].map((c) => c[0])).toEqual([
+      "http://api/runner?team=NS",
+      "http://api/runner?team=NS",
+      "http://api/runner/lease?team=NS",
+      "http://api/runner/lease?team=NS",
+    ]);
+  });
+
+  it("lists the runners from GET /runners", async () => {
+    const { fetch, api } = client(200, [state]);
+    expect(await api.runner.list()).toEqual([state]);
+    expect(fetch.mock.calls[0]![0]).toBe("http://api/runners");
+  });
+});

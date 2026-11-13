@@ -59,6 +59,26 @@ describe("disk", () => {
     expect(await client.disk.get()).toEqual(first);
   });
 
+  it("keeps one report for each team, and reads WT with no team", async () => {
+    const { client } = await setup();
+    const free = { ...held, held: false };
+    const ns = await client.disk.report(free, { team: "NS" });
+    const wt = await client.disk.report(held);
+    expect(await client.disk.get({ team: "NS" })).toEqual(ns);
+    expect(ns.report).toMatchObject(free);
+    expect(await client.disk.get({ team: "WT" })).toEqual(wt);
+    expect(await client.disk.get()).toEqual(wt);
+    expect(await client.disk.get({ team: "OPS" })).toEqual({ report: null });
+  });
+
+  it("answers 400 for a team that is not a team key", async () => {
+    const { call } = await setup();
+    for (const team of ["wt", "W1", ""]) {
+      expect((await call("GET", `/disk?team=${team}`)).status).toBe(400);
+      expect((await call("PUT", `/disk?team=${team}`, held)).status).toBe(400);
+    }
+  });
+
   it("needs the token", async () => {
     const { call } = await setup();
     expect((await call("GET", "/disk", undefined, null)).status).toBe(401);

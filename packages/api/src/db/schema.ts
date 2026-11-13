@@ -688,21 +688,23 @@ export const suggestions = pgTable(
   (t) => [index("suggestions_watch_idx").on(t.watchId), uniqueIndex("suggestions_tool_call_idx").on(t.toolCallId)],
 );
 
-// One row: when the first sync started. Issues that Linear creates after it can become sightings.
+// One row for each team: when the first sync of the team started. Issues of the team that Linear creates after it
+// can become sightings.
 export const issueSync = pgTable("issue_sync", {
-  id: integer("id").primaryKey(),
+  team: text("team").primaryKey(),
   firstSyncAt: timestamptz("first_sync_at").notNull(),
 });
 
-// One row: when the last issue sync ended with no error. No row before the first such sync.
+// One row for each team: when the last issue sync of the team ended with no error. No row before the first such sync.
 export const issueSyncStatus = pgTable("issue_sync_status", {
-  id: integer("id").primaryKey(),
+  team: text("team").primaryKey(),
   lastSyncAt: timestamptz("last_sync_at").notNull(),
 });
 
-// One row: the last report of the update of the primary checkout of the runner. No row before the first report.
+// One row for each team: the last report of the update of the primary checkout of the runner of the team. No row
+// before the first report.
 export const checkoutReport = pgTable("checkout_report", {
-  id: integer("id").primaryKey(),
+  team: text("team").primaryKey(),
   status: text("status").$type<CheckoutUpdateStatus>().notNull(),
   base: text("base").notNull(),
   commit: text("commit"),
@@ -711,31 +713,31 @@ export const checkoutReport = pgTable("checkout_report", {
   reportedAt: timestamptz("reported_at").notNull(),
 });
 
-// The last check of the disks of the runner, in one row, as the checkout report.
+// The last check of the disks of the runner of each team, in one row for each team, as the checkout report.
 export const diskReport = pgTable("disk_report", {
-  id: integer("id").primaryKey(),
+  team: text("team").primaryKey(),
   minFree: bigint("min_free", { mode: "number" }).notNull(),
   disks: jsonb("disks").$type<DiskSpace[]>().notNull(),
   held: boolean("held").notNull(),
   reportedAt: timestamptz("reported_at").notNull(),
 });
 
-// One row: the last snapshot of the worktree stacks of the host (ADR 0032), as the checkout report. A new snapshot
+// One row for each team: the last snapshot of the worktree stacks of the host (ADR 0032), as the checkout report. A new snapshot
 // replaces the row. stacks is null when docker compose ls failed, and error says why. The run ids are checked on
 // the write: an id that is not a run is stored as null.
 export const stacksReport = pgTable("stacks_report", {
-  id: integer("id").primaryKey(),
+  team: text("team").primaryKey(),
   stacks: jsonb("stacks").$type<StackReport[]>(),
   error: text("error"),
   reportedAt: timestamptz("reported_at").notNull(),
 });
 
-// One row: the last report of the state of the claim of the runner, and the runner lease. No row
-// before the first report or lease. The three claim columns are all null when the runner claims runs.
+// One row for each team (ADR 0033): the last report of the state of the claim of the runner of the team, and its
+// runner lease. No row before the first report or lease of the team. The three claim columns are all null when the runner claims runs.
 // reportedAt is null when the lease made the row and no report came yet. The three lease columns are all
 // null when no runner holds the lease.
 export const runnerReport = pgTable("runner_report", {
-  id: integer("id").primaryKey(),
+  team: text("team").primaryKey(),
   claimStopReason: text("claim_stop_reason"),
   claimStopSince: timestamptz("claim_stop_since"),
   claimRetryAt: timestamptz("claim_retry_at"),
@@ -743,6 +745,9 @@ export const runnerReport = pgTable("runner_report", {
   usageLimitSince: timestamptz("usage_limit_since"),
   usageLimitResetsAt: timestamptz("usage_limit_resets_at"),
   usageLimitType: text("usage_limit_type"),
+  // The GitHub repo (owner/name) and the CONTRACT_VERSION of the runner. Null when the runner did not send them.
+  repo: text("repo"),
+  contract: text("contract"),
   reportedAt: timestamptz("reported_at"),
   leaseRunner: text("lease_runner"),
   leasePid: integer("lease_pid"),
