@@ -207,6 +207,39 @@ describe("the first messages and the chat prompt", () => {
   });
 });
 
+describe("the chat reply prompt", () => {
+  // A chat-reply turn on a waiting run of the kind, with the message of the user.
+  async function reply(kind: "chat" | "handoff", text: string) {
+    const { fake, runner, calls } = setup({ found: inReview });
+    fake.teams.bundle.mockResolvedValue(
+      bundleVersion({ files: [...BUNDLE_FILES, { path: "docs/skills/adr/SKILL.md", content: "---\nname: adr\n---\n", executable: false }] }),
+    );
+    const waiting = { status: "waiting" as const, sdkSessionId: "sdk-1" };
+    fake.runs.get.mockResolvedValue(
+      kind === "chat"
+        ? run({ issue: null, kind: "chat", ...waiting })
+        : run({ kind: "handoff", ...waiting, branch: "greg/wt-12", worktree: "/wt", handoffShape: { proof: "output", proofReason: "r", review: "full", reviewReason: "r" } }),
+    );
+    fake.watches.messages.mockResolvedValue([message({ id: "m1", text })]);
+    fake.wakeups.pending.mockResolvedValueOnce([wakeup({ reason: "chat-reply", refId: "m1" })]);
+    await runner.poll();
+    await runner.idle();
+    expect(calls).toHaveLength(1);
+    return calls[0]!.prompt;
+  }
+
+  it("gives a /<name> of a skill of the session in a chat reply the name of the plugin", async () => {
+    expect(await reply("chat", "/adr x")).toMatch(/\n\/wt:adr x$/);
+    expect(await reply("chat", "What is /adr?")).toMatch(/\nWhat is \/adr\?$/);
+  });
+
+  it("gives the name of the plugin only to a skill that the run lists", async () => {
+    // answer-pr is a skill of the version, and not a skill of a handoff run.
+    expect(await reply("handoff", "/answer-pr 9")).toMatch(/\n\/answer-pr 9$/);
+    expect(await reply("handoff", "/grill-pr 9")).toMatch(/\n\/wt:grill-pr 9$/);
+  });
+});
+
 describe("the skills of the target repo", () => {
   // The SDK filter holds for the main agent only. The skill gate denies a skill that is not listed, also a repo skill
   // with the name of a skill of the bundle, in the main agent and in a subagent.

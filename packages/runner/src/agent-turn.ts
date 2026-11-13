@@ -54,6 +54,9 @@ export type TurnOptions = {
   // The status and the error of the run before the lock of a resume turn. A stop before the turn starts puts
   // the run back to them. Undefined in the first turn of a claimed run.
   before?: { status: Run["status"]; error: string | null };
+  // The message of the user at the end of the prompt of a chat-reply turn. The turn gives a /<name> of a skill of the
+  // session at its start the name of the plugin, as it does for a prompt that starts with /<name>.
+  message?: string;
 };
 
 // interrupted: the runner stopped before the turn ended, or a Claude usage limit stopped it. A runner-restarted
@@ -238,6 +241,7 @@ export function createAgentTurn({
       stopBeats = () => {},
       onInit,
       before,
+      message: userMessage,
     }: TurnOptions = {},
   ): Promise<TurnEnd> {
     const scoping = r.kind === "scoping";
@@ -502,8 +506,11 @@ export function createAgentTurn({
       // A stop during an await above: the turn does not start.
       if (abortController.signal.aborted) throw new Error(STOPPED);
       started = true;
-      // A chat message /<name> of a skill of the bundle runs /wt:<name>.
-      const messages = query({ prompt: skillPrompt(prompt, bundle.skills), options });
+      // A chat message /<name> of a skill of the session runs /wt:<name>: the first message of a chat, and the message
+      // of the user at the end of the prompt of a chat-reply turn.
+      const head = userMessage !== undefined && prompt.endsWith(userMessage) ? prompt.slice(0, prompt.length - userMessage.length) : prompt;
+      const sent = head === prompt ? skillPrompt(prompt, runSkills) : `${head}${skillPrompt(userMessage!, runSkills)}`;
+      const messages = query({ prompt: sent, options });
       queried = true;
       await onStart?.();
       // The label of each subagent that an agent started in this query, by the ID of its Agent call. A
