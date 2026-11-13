@@ -3,6 +3,7 @@ import { chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import type { Client, Team } from "@watchtower/contract";
+import { parse } from "yaml";
 import { message } from "./errors.ts";
 
 // The instructions of the runs come from the store (ADR 0034). Each turn writes the current version of the bundle of
@@ -39,7 +40,7 @@ export type TurnBundle = {
   // The number of the version in its bundle.
   number: number;
   dir: string;
-  // The name of each skill directory of the version: docs/skills/<name>/SKILL.md.
+  // The name of each skill of the version (skillsOf).
   skills: string[];
   // Removes the directory. It logs its errors.
   remove: () => Promise<void>;
@@ -122,7 +123,7 @@ export function createBundles({
       await remove();
       throw fail(err);
     }
-    return { versionId: version.id, number: version.number, dir, skills: skillsOf(version.files), remove };
+    return { versionId: version.id, number: version.number, dir, skills: skillsOf(version.files, log), remove };
   }
 
   async function clearRoot(): Promise<void> {
@@ -138,12 +139,32 @@ export function createBundles({
 
 export type Bundles = ReturnType<typeof createBundles>;
 
-// The name of each skill directory of the files: a directory of docs/skills/ with a SKILL.md, in order.
-export function skillsOf(files: { path: string }[]): string[] {
+// The name of each skill of the files: a directory of docs/skills/ with a SKILL.md, in order. Claude Code names a skill
+// of a plugin by the name of the frontmatter of its SKILL.md, else by its directory. The SDK refuses a name with
+// parentheses, commas or control characters, or with a "*" at the end: the list skips it, and logs it.
+export function skillsOf(files: { path: string; content?: string }[], log: (message: string) => void = () => {}): string[] {
   const names = new Set<string>();
-  for (const { path } of files) {
+  for (const { path, content } of files) {
     const match = /^docs\/skills\/([^/]+)\/SKILL\.md$/.exec(path);
-    if (match) names.add(match[1]!);
+    if (!match) continue;
+    const name = frontmatterName(content ?? "") ?? match[1]!;
+    if (/[(),\u0000-\u001f\u007f-\u009f]/.test(name) || name.endsWith("*")) {
+      log(`bundle: skipped the skill ${JSON.stringify(name)} of ${path}: the Agent SDK refuses its name`);
+      continue;
+    }
+    names.add(name);
   }
   return [...names].sort();
+}
+
+// The name of the frontmatter of a SKILL.md. Undefined with no frontmatter, no name, or a frontmatter that is not YAML.
+function frontmatterName(content: string): string | undefined {
+  const block = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content)?.[1];
+  if (block === undefined) return undefined;
+  try {
+    const name = (parse(block) as { name?: unknown } | null)?.name;
+    return typeof name === "string" && name.trim() ? name.trim() : undefined;
+  } catch {
+    return undefined;
+  }
 }
