@@ -261,9 +261,9 @@ export function chatPrompt(message: string): string {
 
 // What a prompt on an issue gets besides the issue. `children` are the sub-issues of the issue, one level, for a
 // scoping prompt. `install` is false when the target repo has no make install (docs/target-repo.md), for a dev prompt.
-export type ScopingContext = { children?: LinearIssue[]; install?: boolean };
+export type IssueContext = { children?: LinearIssue[]; install?: boolean };
 
-export function issuePrompt(kind: RunKind, issue: LinearIssue, context: ScopingContext = {}): string {
+export function issuePrompt(kind: RunKind, issue: LinearIssue, context: IssueContext = {}): string {
   return kind === "implementation" ? implementationPrompt(issue, context.install ?? true) : scopingPrompt(issue, context);
 }
 
@@ -287,7 +287,7 @@ const SPEC_TEMPLATE = [
 ];
 
 // One run scopes the whole epic (ADR 0008). Watch Tower holds the drafts until the publish.
-function scopingPrompt(issue: LinearIssue, { children = [] }: ScopingContext): string {
+function scopingPrompt(issue: LinearIssue, { children = [] }: IssueContext): string {
   const epic = children.length
     ? [
         "The epic is the parent issue and its sub-issues. Scope them as one. Put the shared contracts in the parent spec, and let the children point to them.",
