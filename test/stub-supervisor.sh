@@ -15,4 +15,5 @@ child=$!
 trap 'kill -TERM "$child" 2>/dev/null' TERM
 env | grep -E '^(WORKTREE|WORKTREE_RUNNER|MAKE[A-Z_]*|MFLAGS|DATA|ENV_FILE|PRIMARY_ENV_FILE|WATCHTOWER_RUN|RUNNER|SUPERVISOR|RUNNER_CWD|DOCKER|COMPOSE|STOP_TIMEOUT|FOO)=' | sed 's/^/stub env /'
 echo "stub supervisor $$ api $WATCHTOWER_API_URL"
+echo "stub team ${WATCHTOWER_TEAM:-}"
 while kill -0 "$child" 2>/dev/null; do wait "$child"; done

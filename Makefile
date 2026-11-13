@@ -36,8 +36,9 @@ COMPOSE := BUILDX_NO_DEFAULT_ATTESTATIONS=1 $(DOCKER) compose $(if $(PROJECT),-p
 SERVICES := watchtower-db watchtower-api watchtower-web watchtower-browser
 # MAX_RUNS=N passes --max-runs N. Without it, max_runs of watchtower.yaml or the default of the runner decides.
 RUNNER ?= pnpm --filter @watchtower/runner start serve$(if $(MAX_RUNS), --max-runs $(MAX_RUNS))
-# The Linear team of the runner (ADR 0033): the runner works only for it. The runner itself has no default, and
-# exits without it. make runner and make up give it WT when the shell and the command line have none.
+# The Linear team of the runner and the supervisor (ADR 0033): they work only for it. They have no default
+# themselves, and exit without it. make runner, make supervisor and make up give them WT when the shell and the
+# command line have none.
 WATCHTOWER_TEAM ?= WT
 # The test points DATA at a temp dir.
 DATA ?= .data
@@ -333,7 +334,7 @@ if [ -n "$(PRIMARY_RUNNER_PORT)" ]; then \
 	exit 1; \
 fi; \
 mkdir -p $(DATA); rm -f $(SUPERVISOR_PID); \
-env $(UNSET_ENV) \
+env $(UNSET_ENV) WATCHTOWER_TEAM='$(WATCHTOWER_TEAM)' \
 	$(if $(WORKTREE),WORKTREE_RUNNER=1) setsid sh -c 'echo $$$$ > $(SUPERVISOR_PID); exec nohup $(SUPERVISOR)' </dev/null >>$(SUPERVISOR_LOG) 2>&1 & \
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s $(SUPERVISOR_PID) ] && break; sleep 0.1; done; \
 echo "supervisor: $$(cat $(SUPERVISOR_PID)), log in $(SUPERVISOR_LOG)"

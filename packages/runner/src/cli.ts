@@ -17,7 +17,7 @@ import { runnerRepos } from "./repos.ts";
 import { createRunner, serveThenExit } from "./runner.ts";
 import { stackReportFromEnv } from "./stack-report.ts";
 import { stackSweepFromEnv } from "./stacks.ts";
-import { createSupervisor, patientClient, stopOnSignals } from "./supervisor.ts";
+import { createSupervisor, patientClient, stopOnSignals, superviseThenExit } from "./supervisor.ts";
 import { teamClient, teamFromEnv, teamIfSet } from "./team.ts";
 import { createWorktrees, repoRoot } from "./worktree.ts";
 
@@ -164,6 +164,13 @@ async function supervise(): Promise<void> {
   // The same guard as the Makefile: a run of the runner never starts a second supervisor. Its ops commands
   // drop WATCHTOWER_RUN (commandEnv), so they could start a runner.
   if (process.env.WATCHTOWER_RUN) fail("supervise: WATCHTOWER_RUN is set: a run of the runner never starts a supervisor.");
+  // The team of the supervisor (ADR 0033). As for serve, there is no default.
+  let team: Team;
+  try {
+    team = teamFromEnv(process.env);
+  } catch (err) {
+    fail(`supervise: ${(err as Error).message}`);
+  }
   const checkout = cliCheckout();
   const shutdown = new AbortController();
   const supervisor = createSupervisor({
@@ -172,10 +179,12 @@ async function supervise(): Promise<void> {
     query,
     ops: createOps({ exec: spawnExec, cwd: checkout }),
     cwd: checkout,
+    team,
   });
   stopOnSignals(process, () => void supervisor.stop().then(() => shutdown.abort()));
-  console.error(`supervisor: pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
-  await supervisor.serve(shutdown.signal);
+  console.error(`supervisor: team ${team}, pid ${process.pid}, checkout ${checkout}, api ${api.baseUrl}`);
+  // Exits with SUPERVISOR_RESTART_EXIT after a runner run of a project, else with 0.
+  await superviseThenExit(supervisor, shutdown.signal);
 }
 
 function fail(message: string): never {

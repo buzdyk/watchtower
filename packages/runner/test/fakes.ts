@@ -34,6 +34,7 @@ import type {
   ReportDisk,
   ReportRunner,
   RunnerLease,
+  RunnerReport,
   TakeLease,
   Message,
   PendingExtractionHint,
@@ -591,9 +592,9 @@ export function fakeClient() {
       })),
     },
     runs: {
-      list: vi.fn(async (_params?: { issue?: string; status?: string }): Promise<Run[]> => []),
+      list: vi.fn(async (_params?: { issue?: string; status?: string; team?: string }): Promise<Run[]> => []),
       // The same rows as list, all readable, unless a test serves raw rows with serveRuns.
-      listReadable: vi.fn(async (params?: { issue?: string; status?: RunStatus }) => ({
+      listReadable: vi.fn(async (params?: { issue?: string; status?: RunStatus; team?: string }) => ({
         runs: await fake.runs.list(params),
         unreadable: [] as UnreadableRunError[],
       })),
@@ -772,7 +773,7 @@ export function fakeClient() {
     },
     runner: {
       report: vi.fn(async (input: ReportRunner) => ({ report: { ...input, reportedAt: now }, lease: lease.holder })),
-      get: vi.fn(async (_options?: unknown) => ({ report: null, lease: lease.holder })),
+      get: vi.fn(async (_options?: unknown) => ({ report: null as RunnerReport | null, lease: lease.holder })),
       // The teams with a runner report: record_extraction takes them.
       list: vi.fn(async () => [
         { team: "NS", report: null, lease: null },
@@ -949,7 +950,7 @@ export function fakeClient() {
       bundle: vi.fn(async (_team: string, _options?: unknown): Promise<BundleVersion> => bundleVersion()),
     },
     wakeups: {
-      pending: vi.fn(async (_params?: { kind?: "ops" }): Promise<Wakeup[]> => []),
+      pending: vi.fn(async (_params?: { kind?: "ops"; team?: string }): Promise<Wakeup[]> => []),
       ack: vi.fn(async (_id: string, _input?: { delivered?: boolean }) => ({ ...wakeup() })),
     },
   };
@@ -958,14 +959,18 @@ export function fakeClient() {
 
 // The runs of a fake api as raw JSON, read by the real client: list parses the whole list strictly, and
 // listReadable and get parse each row, as the contract does. Thus a row with an unknown kind is unreadable, and
-// list throws on it. The list filters by issue and by status. get answers 404 for a run that is not in rows.
-export function serveRuns(fake: ReturnType<typeof fakeClient>["fake"], rows: unknown[]): void {
+// list throws on it. The list filters by issue and by status. A row has no team: the api reads the team from the
+// watch. So the list does not filter by team, and lists gets the query of each list, for a check of its team.
+// get answers 404 for a run that is not in rows.
+export function serveRuns(fake: ReturnType<typeof fakeClient>["fake"], rows: unknown[]): { lists: URLSearchParams[] } {
+  const lists: URLSearchParams[] = [];
   const field = (x: unknown, key: string) => (x !== null && typeof x === "object" ? (x as Record<string, unknown>)[key] : undefined);
   const api = createClient({
     baseUrl: "http://api",
     fetch: (async (url: string) => {
       const { pathname: path, searchParams } = new URL(url);
       if (path === "/runs") {
+        lists.push(searchParams);
         const match = (key: string) => (x: unknown) => searchParams.get(key) === null || field(x, key) === searchParams.get(key);
         return Response.json(rows.filter(match("issue")).filter(match("status")));
       }
@@ -974,9 +979,10 @@ export function serveRuns(fake: ReturnType<typeof fakeClient>["fake"], rows: unk
       return found === undefined ? Response.json({ error: "run not found" }, { status: 404 }) : Response.json(found);
     }) as unknown as typeof fetch,
   });
-  fake.runs.list.mockImplementation((params) => api.runs.list(params as { issue?: string; status?: RunStatus }));
+  fake.runs.list.mockImplementation((params) => api.runs.list(params as { issue?: string; status?: RunStatus; team?: string }));
   fake.runs.listReadable.mockImplementation((params) => api.runs.listReadable(params));
   fake.runs.get.mockImplementation((id) => api.runs.get(id));
+  return { lists };
 }
 
 export type Script = (ctx: {

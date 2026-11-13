@@ -1,9 +1,27 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
-import { type Client, type OpsAction, type OpsFollowUp, type PutRelease, type Run, type RunnerLease, type RunStackService, type UnreadableRunError } from "@watchtower/contract";
+import { type Client, type OpsAction, type OpsFollowUp, type PutRelease, type Run, type RunnerLease, type RunStackService, type Team, type UnreadableRunError } from "@watchtower/contract";
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { z } from "zod";
-import { changesSupervisor, commandsText, commandText, FETCH_STEP, FF_MERGE_STEP, MERGE_STEP, PUSH_STEP, type CheckoutFacts, type ExecuteResult, type MainLine, type OpsPort, pullFollowUp, serviceProblem } from "./ops.ts";
+import {
+  changesSupervisor,
+  commandsText,
+  commandText,
+  CONTRACT_PATTERN,
+  FETCH_STEP,
+  FF_MERGE_STEP,
+  MERGE_STEP,
+  PUSH_STEP,
+  type CheckoutFacts,
+  type ExecuteResult,
+  type MainLine,
+  type OpsPort,
+  PROJECT_RUNNER_COMMAND,
+  pullFollowUp,
+  serviceProblem,
+} from "./ops.ts";
 import { unreadableLine } from "./errors.ts";
 import { maskStrings } from "./run-env.ts";
+import { teamClient } from "./team.ts";
 import { ASK_QUESTION, askQuestionTool } from "./tools.ts";
 import { logOnce } from "./unreadable.ts";
 
@@ -27,11 +45,27 @@ export const HEALTH_POLL_MS = 5_000;
 // The longest wait for an answer of the api in op_health. A read that does not answer is a fact, not an error.
 const PROBE_TIMEOUT_MS = 5_000;
 
+// A team other than WT: a project devcontainer (ADR 0033, Ops). Its supervisor has only the runner action.
+export const isProject = (team: Team) => team !== "WT";
+
+// The command of the action for a supervisor of the team, as one line.
+// ahead: the commits of main that origin/main does not have, as for commandText.
+export const opsCommandText = (action: OpsAction, ahead = 0, team: Team = "WT") =>
+  isProject(team) && action === "runner" ? PROJECT_RUNNER_COMMAND : commandText(action, ahead);
+
 // The message that the supervisor posts before it runs the command. A later turn of the run finds it, so the
 // command runs at most once in a run, also after a restart of the supervisor. Only the whole text counts: a text
 // of the agent can start with the same words. ahead: the commits of main that origin/main does not have, after the
 // fetch: the note names the steps that run.
-export const executeNote = (action: OpsAction, ahead = 0) => `The supervisor runs \`${commandText(action, ahead)}\`.`;
+export const executeNote = (action: OpsAction, ahead = 0, team: Team = "WT") => `The supervisor runs \`${opsCommandText(action, ahead, team)}\`.`;
+
+// The line of the summary of each runner run in a project that ends with no stop of the user: the supervisor exits
+// after the run, and the start script of the runner package starts it again (ADR 0033, Runner package).
+// PROJECT_RESTART_LINE is for a run whose watchtower install exited 0 in this process, PROJECT_RESTART_SAME_LINE
+// for each other run.
+export const PROJECT_RESTART_LINE = "The supervisor now stops, and the start script of the runner package starts it again on the new package.";
+export const PROJECT_RESTART_SAME_LINE = "The supervisor now stops, and the start script of the runner package starts it again.";
+export const projectRestartLine = (installed: boolean) => (installed ? PROJECT_RESTART_LINE : PROJECT_RESTART_SAME_LINE);
 
 // release: the end of the release, for PUT /runs/:id/release. Null when the supervisor cannot read the sha of HEAD.
 export type OpsFinish = { status: "done" | "failed"; summary: string; followUp: OpsFollowUp | null; release?: PutRelease | null };
@@ -41,7 +75,8 @@ export type OpsHealth = {
   // also with a new runner lease.
   healthy: boolean | null;
   problem: string | null;
-  services: RunStackService[] | { error: string };
+  // None in a project: its health has no compose services.
+  services?: RunStackService[] | { error: string };
   api: "answers" | "does not answer";
   lease: RunnerLease | null;
   runnerPid: number | null;
@@ -54,6 +89,9 @@ export type OpsToolContext = {
   // The same api with no retry: op_health reports an api that does not answer.
   probe: Client;
   run: Run & { opsAction: OpsAction };
+  // The team of the supervisor: the runner lease, and the running runs of pull and runner, are of this team. The
+  // tools send it on each call to a route of one team (teamClient).
+  team: Team;
   ops: OpsPort;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -70,6 +108,8 @@ export type OpsToolset = {
   finished: () => OpsFinish | null;
   // Resolves when the op_execute in progress ends, at once when none runs.
   executing: () => Promise<void>;
+  // runner in a project: true when watchtower install of op_execute in this process exited 0.
+  installed: () => boolean;
   // release: the failed report and its summary lines when a turn ends with no op_finish. release is null when the
   // sha of HEAD cannot be read.
   failedRelease: () => Promise<{ release: PutRelease | null; lines: string[] }>;
@@ -105,9 +145,10 @@ const FinishInput = z.object({
 });
 
 export function createOpsTools({
-  client,
-  probe,
+  client: apiClient,
+  probe: apiProbe,
   run: r,
+  team,
   ops,
   now = Date.now,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -116,7 +157,13 @@ export function createOpsTools({
   healthPollMs = HEALTH_POLL_MS,
   log = console.error,
 }: OpsToolContext): OpsToolset {
+  const client = teamClient(apiClient, team);
+  const probe = teamClient(apiProbe, team);
   const action = r.opsAction;
+  // runner in a project: the steps of the runner package, with no git and no compose.
+  const projectRunner = isProject(team) && action === "runner";
+  // The command for the tools: for pull and release, the command with and with no local commits.
+  const command = projectRunner ? PROJECT_RUNNER_COMMAND : commandsText(action);
   let asked = false;
   let finished: OpsFinish | null = null;
   let lastCheck: { blockers: string[] } | null = null;
@@ -131,6 +178,9 @@ export function createOpsTools({
   // release: the release row of the run, as op_execute read it before the steps. op_finish takes the PRs from its
   // prevSha. Null until op_execute reads it.
   let releaseRow: { prevSha: string | null } | null = null;
+  // runner in a project: the contract that op_execute installs in this turn. Null until op_execute runs the steps. A
+  // restart of the supervisor loses it, as executed.
+  let installedContract: string | null = null;
 
   const ok = (value: unknown): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(maskStrings(value, mask)) }] });
   const refuse = (text: string): CallToolResult => ({ content: [{ type: "text", text: mask(text) }], isError: true });
@@ -139,9 +189,12 @@ export function createOpsTools({
   const logUnreadable = logOnce(log);
 
   // The running runs other than this one. A run that the contract cannot read stays in the list with the raw
-  // fields that it has, so that op_execute still refuses while it runs: a newer runner can run it.
+  // fields that it has, so that op_execute still refuses while it runs: a newer runner can run it. up and release
+  // restart the api that the runner of each team uses, so they list the runs of each team. pull and runner list
+  // only the runs of the team of the supervisor. The list of each team goes through the client with no team.
+  const everyTeam = action === "up" || action === "release";
   const runningRuns = async (): Promise<RunningRun[]> => {
-    const { runs, unreadable } = await client.runs.listReadable({ status: "running" });
+    const { runs, unreadable } = await (everyTeam ? apiClient : client).runs.listReadable({ status: "running" });
     const readable = runs
       .filter((x) => x.id !== r.id && x.status === "running")
       .map((x) => ({ id: x.id, kind: x.kind, issue: x.issue, watchId: x.watchId }));
@@ -166,10 +219,36 @@ export function createOpsTools({
     (await client.questions.list({ runId: r.id, status: "answered" })).some((q) => q.runId === r.id && q.answer?.optionKey === GO_ON);
 
   // True when a turn of this run posted the note of the command, with or without local commits.
-  const notes = [executeNote(action), executeNote(action, 1)];
+  const notes = [executeNote(action, 0, team), executeNote(action, 1, team)];
   const ranBefore = async () => (await client.watches.messages(r.watchId)).some((m) => m.runId === r.id && notes.includes(m.text));
 
-  const check = tool(
+  // The contract version of the api, as GET /health gives it. Null when the api gives none, and the error when the
+  // read fails.
+  const apiContract = () =>
+    probe.health({ timeoutMs: PROBE_TIMEOUT_MS }).then(
+      (h) => h.contract ?? null,
+      (err: Error) => ({ error: err.message }),
+    );
+
+  const projectCheck = tool(
+    OP_CHECK,
+    "Read the state for the runner action: the running runs, the runner pid, the contract version of the api and the contract version of this supervisor. It changes nothing.",
+    {},
+    async () => {
+      const running = await runningRuns();
+      lastCheck = { blockers: [] };
+      return ok({
+        action,
+        command,
+        runningRuns: running,
+        runnerPid: await ops.runnerPid(),
+        apiContract: await apiContract(),
+        supervisorContract: CONTRACT_VERSION,
+      });
+    },
+  );
+
+  const check = projectRunner ? projectCheck : tool(
     OP_CHECK,
     pulls
       ? `Fetch origin main, then read the state for the ${action} action: the running runs, the branch, the changed tracked files, the commits ahead of and behind origin/main, the compose services and the runner pid. It changes no file. command is the command that op_execute runs for this checkout.`
@@ -204,7 +283,7 @@ export function createOpsTools({
 
   const execute = tool(
     OP_EXECUTE,
-    `Run the one fixed command of the ${action} action: ${commandsText(action)}. It runs once in a run. It checks the conditions of the action again, and refuses when one fails.`,
+    `Run the one fixed command of the ${action} action: ${command}. It runs once in a run. It checks the conditions of the action again, and refuses when one fails.`,
     {},
     async () => {
       // executing is set before the first await, so a concurrent call refuses too.
@@ -216,6 +295,22 @@ export function createOpsTools({
       let ahead = 0;
       try {
         if (await ranBefore()) return refuse(ONCE);
+        // runner in a project installs the package at the contract version of the api. With no version, or a value
+        // that is not one, nothing runs.
+        let contract: string | null = null;
+        if (projectRunner) {
+          const read = await client.health().then(
+            (h) => h.contract ?? null,
+            (err: Error) => err,
+          );
+          if (read instanceof Error) return refuse(`${command} does not run: ${sentence(`the supervisor cannot read the contract version of the api: ${read.message}`)} Nothing ran.`);
+          if (read === null || !CONTRACT_PATTERN.test(read)) {
+            return refuse(
+              `${command} does not run: ${read === null ? "the api gives no contract version" : `the contract version of the api, ${JSON.stringify(read)}, is not 64 lowercase hex characters`}. Nothing ran.`,
+            );
+          }
+          contract = read;
+        }
         // A release has the conditions of pull, then those of runner and up.
         if (pulls) {
           const name = action === "pull" ? "The pull" : "The release";
@@ -242,7 +337,7 @@ export function createOpsTools({
           if (running.length && !(await approved())) {
             const list = running.map((x) => `${x.id ?? "a run without an ID"} (${x.kind ?? "no kind"}, ${x.issue ?? "no issue"}${x.unreadable ? ", unreadable" : ""})`).join(", ");
             return refuse(
-              `${commandText(action, ahead)} does not run: these runs are running: ${list}. Ask the user with the options ${GO_ON} and ${STOP} first. Nothing ran.`,
+              `${opsCommandText(action, ahead, team)} does not run: these runs are running: ${list}. Ask the user with the options ${GO_ON} and ${STOP} first. Nothing ran.`,
             );
           }
           if (action === "runner" || action === "release") leaseBefore = (await client.runner.get()).lease;
@@ -260,8 +355,9 @@ export function createOpsTools({
           }
           releaseRow = { prevSha: row.prevSha };
         }
-        await client.runs.addMessage(r.id, { text: executeNote(action, ahead) });
-        executed = await ops.execute(action, releaseRow?.prevSha ?? null, ahead);
+        await client.runs.addMessage(r.id, { text: executeNote(action, ahead, team) });
+        installedContract = contract;
+        executed = contract !== null ? await ops.executeProjectRunner(contract) : await ops.execute(action, releaseRow?.prevSha ?? null, ahead);
       } finally {
         executing = null;
         done();
@@ -273,24 +369,19 @@ export function createOpsTools({
 
   // One read of the health. healthy is null for pull.
   async function readHealth(): Promise<OpsHealth> {
+    if (projectRunner) return readProjectHealth();
     const services = await ops.services().catch((err: Error) => ({ error: err.message }));
     const api = await probe.health({ timeoutMs: PROBE_TIMEOUT_MS }).then(
       () => "answers" as const,
       () => "does not answer" as const,
     );
-    const lease = await probe.runner.get({ timeoutMs: PROBE_TIMEOUT_MS }).then(
-      (s) => s.lease,
-      () => null,
-    );
+    const { lease, leaseError } = await readLease();
     const runnerPid = await ops.runnerPid();
     const stackProblem = () =>
       Array.isArray(services)
         ? services.map(serviceProblem).find((p) => p !== null) ?? (api === "answers" ? null : "The api does not answer GET /health.")
         : `docker compose ps failed: ${services.error}`;
-    const leaseProblem = () => {
-      const live = lease && Date.parse(lease.expiresAt) > now() && lease.runner !== leaseBefore?.runner;
-      return live ? null : api === "answers" ? "No new runner holds the runner lease." : "The api does not answer, so the runner lease is not known.";
-    };
+    const leaseProblem = () => (isNew(lease) ? null : api === "answers" ? noNewLease(leaseError) : "The api does not answer, so the runner lease is not known.");
     let problem: string | null = null;
     if (action === "up") problem = stackProblem();
     else if (action === "runner") problem = leaseProblem();
@@ -298,9 +389,49 @@ export function createOpsTools({
     return { healthy: action === "pull" ? null : problem === null, problem, services, api, lease, runnerPid };
   }
 
+  // runner in a project: healthy when the api answers, a new runner lease of the team is live, and the runner reports
+  // the contract that op_execute installed in this turn. A runner that reports no contract is not healthy. Before
+  // op_execute there is no installed contract to compare, and the read does not count for op_finish. No compose.
+  async function readProjectHealth(): Promise<OpsHealth> {
+    const api = await probe.health({ timeoutMs: PROBE_TIMEOUT_MS }).then(
+      () => "answers" as const,
+      () => "does not answer" as const,
+    );
+    const { lease, leaseError, contract } = await readLease();
+    const problem =
+      api !== "answers"
+        ? "The api does not answer GET /health."
+        : !isNew(lease)
+          ? noNewLease(leaseError)
+          : installedContract === null || contract === installedContract
+            ? null
+            : contract === null
+              ? `The new runner reports no contract, not the installed contract ${installedContract}.`
+              : `The new runner runs contract ${contract}, not the installed contract ${installedContract}.`;
+    return { healthy: problem === null, problem, api, lease, runnerPid: await ops.runnerPid() };
+  }
+
+  // The runner lease of the team, and the contract of the last report of its runner. leaseError: the error of a read
+  // that failed, then lease and contract are null.
+  async function readLease(): Promise<{ lease: RunnerLease | null; leaseError: string | null; contract: string | null }> {
+    return probe.runner.get({ timeoutMs: PROBE_TIMEOUT_MS }).then(
+      (s) => ({ lease: s.lease, leaseError: null, contract: s.report?.contract ?? null }),
+      (err: Error) => ({ lease: null, leaseError: err.message, contract: null }),
+    );
+  }
+
+  // True when a runner other than the runner before op_execute holds the lease, and the lease is live.
+  const isNew = (lease: RunnerLease | null) => !!lease && Date.parse(lease.expiresAt) > now() && lease.runner !== leaseBefore?.runner;
+
+  // The problem when no new lease is live: a read that failed is not a lease that no runner holds.
+  const noNewLease = (leaseError: string | null) =>
+    leaseError === null ? "No new runner holds the runner lease." : sentence(`The supervisor cannot read the runner lease: ${leaseError}`);
+
   const health = tool(
     OP_HEALTH,
-    action === "release"
+    projectRunner
+      ? `Read the health of the api (GET /health) and of the runner (the runner lease of the team and the contract of the runner). After op_execute it waits up to ${healthWaitMs.runner / 60_000} minute for a new runner lease and for the contract that op_execute installed.`
+      : action === "release"
       ? `Read the health of the compose services, of the api (GET /health) and of the runner (the runner lease). After op_execute it waits up to ${healthWaitMs.release / 60_000} minutes for each service to be healthy, and after the follow-up runner also for a new runner lease.`
       : `Read the health of the compose services, of the api (GET /health) and of the runner (the runner lease). After op_execute of up it waits up to ${healthWaitMs.up / 60_000} minutes for each service to be healthy. After op_execute of runner it waits up to ${healthWaitMs.runner / 60_000} minute for a new runner lease.`,
     {},
@@ -355,6 +486,11 @@ export function createOpsTools({
       return ok({ status: end, followUp, result: "The run ends now." });
     },
   );
+
+  // runner in a project: watchtower install is the first step, so it exited 0 when it is not the failed step.
+  function installed(): boolean {
+    return projectRunner && executed !== null && !executed.failedStep?.startsWith("watchtower install ");
+  }
 
   // pull: the follow-up of the files of the merge. When git cannot read the files after the merge, whatever its exit
   // code, the follow-up is up, as for a release (ADR 0017). Null when the merge did not move HEAD.
@@ -586,6 +722,7 @@ export function createOpsTools({
     executing: async () => {
       while (executing) await executing;
     },
+    installed,
     failedRelease: async () => {
       const end = await releaseEnd("failed");
       return { release: end.put, lines: end.errors.map(mask) };

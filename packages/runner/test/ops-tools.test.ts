@@ -4,12 +4,13 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { OpsAction } from "@watchtower/contract";
+import { ApiRequestError, OpsAction } from "@watchtower/contract";
+import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { executeNote, GO_ON, OP_CHECK, OP_EXECUTE, OP_FINISH, OP_HEALTH, OPS_TOOLS, STOP } from "../src/ops-tools.ts";
 import { commandEnv, composeJson, createOps, type Exec, FETCH_TIMEOUT_MS, githubRepo, INSTALL_TIMEOUT_MS, EXEC_OUTPUT_MAX, KILL_GRACE_MS, MERGE_TIMEOUT_MS, OPS_COMMANDS, MAIN_LINE_FORMAT, OUTPUT_TAIL, parseComposePs, parseMainLine, parseStatus, pullFollowUp, spawnExec, spawnStreams, STEP_TIMEOUTS } from "../src/ops.ts";
 import { ASK_QUESTION } from "../src/tools.ts";
 import { message, question, release, run, serveRuns } from "./fakes.ts";
-import { callTool, DIFF, type ExecState, HEALTHY, isRead, MERGE_BASE, opsSetup } from "./ops-fakes.ts";
+import { callTool, DIFF, type ExecState, fakeExec, HEALTHY, isRead, MERGE_BASE, opsSetup } from "./ops-fakes.ts";
 
 const running = [run({ id: "dev1", kind: "implementation", issue: "WT-7", status: "running" })];
 const answered = (optionKey: string, runId = "ops1") =>
@@ -161,6 +162,64 @@ describe("op_execute of runner and up", () => {
   }
 });
 
+// The supervisor of a team other than WT (ADR 0033, Ops): its checks read only the runs and the lease of its team.
+describe("the team of the supervisor", () => {
+  it("op_check and the go-on check of op_execute list only the running runs of the team", async () => {
+    const { call, fake } = await opsSetup("runner", {}, { team: "NS" });
+    fake.runs.list.mockResolvedValue([run({ id: "ns1", kind: "implementation", issue: "NS-3", status: "running" })]);
+    expect((await call(OP_CHECK)).json.runningRuns).toEqual([{ id: "ns1", kind: "implementation", issue: "NS-3", watchId: "w1" }]);
+    expect((await call(OP_EXECUTE)).text).toContain("these runs are running: ns1 (implementation, NS-3)");
+    expect(fake.runs.list.mock.calls).toEqual([[{ status: "running", team: "NS" }], [{ status: "running", team: "NS" }]]);
+  });
+
+  it("op_execute and op_health read the runner lease of the team", async () => {
+    const { call, fake } = await opsSetup("runner", {}, { team: "NS" });
+    expect((await call(OP_EXECUTE)).error).toBe(false);
+    await call(OP_HEALTH);
+    expect(fake.runner.get.mock.calls[0]).toEqual([{ team: "NS" }]);
+    expect(fake.runner.get.mock.calls.slice(1).every(([o]) => (o as { team?: string }).team === "NS")).toBe(true);
+    expect(fake.runner.get.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  // up and release restart the api that the runner of each team uses.
+  for (const action of ["up", "release"] as const) {
+    it(`op_check and the go-on check of op_execute of ${action} list the running runs of each team`, async () => {
+      const { call, fake, exec } = await opsSetup(action);
+      fake.runs.list.mockResolvedValue([run({ id: "ns1", kind: "implementation", issue: "NS-3", status: "running" })]);
+      expect((await call(OP_CHECK)).json.runningRuns).toEqual([{ id: "ns1", kind: "implementation", issue: "NS-3", watchId: "w1" }]);
+      const res = await call(OP_EXECUTE);
+      expect(res.error).toBe(true);
+      expect(res.text).toContain("these runs are running: ns1 (implementation, NS-3)");
+      expect(exec.lines().filter((l) => !isRead(l))).toEqual(fetches(action).concat(fetches(action)));
+      expect(fake.runs.list.mock.calls).toEqual([[{ status: "running" }], [{ status: "running" }]]);
+    });
+  }
+
+  it("op_check of pull lists only the running runs of the team", async () => {
+    const { call, fake } = await opsSetup("pull");
+    await call(OP_CHECK);
+    expect(fake.runs.list.mock.calls).toEqual([[{ status: "running", team: "WT" }]]);
+  });
+
+  it("is WT by default", async () => {
+    const { call, fake } = await opsSetup("runner");
+    await call(OP_EXECUTE);
+    await call(OP_HEALTH);
+    expect(fake.runs.list).toHaveBeenCalledWith({ status: "running", team: "WT" });
+    expect(fake.runner.get.mock.calls.every(([o]) => (o as { team?: string }).team === "WT")).toBe(true);
+  });
+});
+
+// The second wall after the check of op_execute: the steps take only a contract that matches CONTRACT_PATTERN.
+describe("executeProjectRunner", () => {
+  it("throws for a contract that is not 64 lowercase hex characters, and runs nothing", async () => {
+    const exec = fakeExec();
+    const ops = createOps({ exec: exec.exec, cwd: "/nowhere", env: {} });
+    await expect(ops.executeProjectRunner("C".repeat(64))).rejects.toThrow("is not 64");
+    expect(exec.exec).not.toHaveBeenCalled();
+  });
+});
+
 describe("op_execute of pull", () => {
   it("refuses with the reason when the state changed after op_check, and runs nothing", async () => {
     const cases = [
@@ -300,6 +359,25 @@ describe("the timeouts of the pull steps", () => {
       });
     }
   }
+
+  // runner in a project (ADR 0033): the line of the install has the contract, so STEP_TIMEOUTS has no key for it.
+  const INSTALL = `watchtower install ${CONTRACT_VERSION}`;
+
+  it("runner in a project: watchtower install gets the timeout of make install, and watchtower runner none", async () => {
+    const { call, exec } = await opsSetup("runner", {}, { team: "NS" });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 0 });
+    expect(exec.exec.mock.calls.map(([file, args, options]) => [[file, ...args].join(" "), options.timeout])).toEqual([
+      [INSTALL, INSTALL_TIMEOUT_MS],
+      ["watchtower runner", undefined],
+    ]);
+  });
+
+  it("runner in a project: a watchtower install that times out is the failedStep, and watchtower runner does not run", async () => {
+    const timedOut = { [INSTALL]: { exitCode: 124, output: `${INSTALL} timed out after 600 s\n` } };
+    const { call, exec } = await opsSetup("runner", { fail: timedOut }, { team: "NS" });
+    expect((await call(OP_EXECUTE)).json).toMatchObject({ exitCode: 124, failedStep: INSTALL });
+    expect(exec.lines()).toEqual([INSTALL]);
+  });
 
   // A merge that moves HEAD and then exits with exitCode: 124 for a merge that the timeout stops after it moved
   // HEAD. The facts of the pull come from HEAD (ADR 0017). fails: the read of git that fails after the merge.
@@ -1499,6 +1577,16 @@ describe("op_health", () => {
     expect(clock.at - start).toBeLessThan(70_000);
     await call(OP_FINISH, { status: "failed", summary: "The runner did not start." });
     expect(tools.finished()!.summary).toContain("The end of .data/runner.log:\n```\nline 1\nserve needs LINEAR_TOKEN");
+  });
+
+  it("runner: does not say that no new runner holds the lease when the read of the lease fails", async () => {
+    const { call, fake, tools } = await opsSetup("runner");
+    await call(OP_EXECUTE);
+    fake.runner.get.mockRejectedValue(new ApiRequestError(500, null));
+    expect((await call(OP_HEALTH)).json).toMatchObject({ healthy: false, api: "answers", lease: null, problem: "The supervisor cannot read the runner lease: HTTP 500." });
+    expect((await call(OP_FINISH, { status: "done", summary: "Done." })).error).toBe(true);
+    await call(OP_FINISH, { status: "failed", summary: "No lease." });
+    expect(tools.finished()!.summary).not.toContain("No new runner holds the runner lease.");
   });
 
   it("runner: gives healthy when a new runner takes the lease", async () => {

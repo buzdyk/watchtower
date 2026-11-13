@@ -140,6 +140,8 @@ export function fakeExec(over: Partial<ExecState> = {}) {
       return out(state.services.map((s) => JSON.stringify({ Service: s.name, State: s.state, Health: s.health ?? "" })).join("\n"));
     }
     if (line === "make install" || line === "make runner" || line === "make up") return out(`${line}: ok\n`);
+    // The bin of the runner package: the steps of runner in a project.
+    if (line.startsWith("watchtower install ") || line === "watchtower runner") return out(`${line}: ok\n`);
     return { exitCode: 127, output: `fake exec: no command ${line}\n` };
   });
   return { exec, calls, state, lines: () => calls.map((c) => c.line) };
@@ -163,7 +165,7 @@ export async function tempCheckout(): Promise<string> {
   return mkdtemp(join(tmpdir(), "ops-"));
 }
 
-// The ops tools of an ops run of the action, on a fake client and a fake exec, with a clock that sleep moves.
+// The ops tools of an ops run of the action of the supervisor of WT, on a fake client and a fake exec, with a clock that sleep moves.
 export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {}, context: Partial<OpsToolContext> = {}) {
   const { fake, client, lease } = fakeClient();
   const exec = fakeExec(over);
@@ -176,6 +178,7 @@ export async function opsSetup(action: OpsAction, over: Partial<ExecState> = {},
       client,
       probe: client,
       run: { ...r, opsAction: action },
+      team: "WT",
       ops,
       now: () => clock.at,
       sleep: async (ms) => {
