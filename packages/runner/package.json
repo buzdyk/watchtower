@@ -8,7 +8,8 @@
     "typecheck": "tsc -p .",
     "test": "vitest run",
     "eval:extraction": "tsx eval/extraction/run.ts",
-    "eval:injection": "tsx eval/injection/run.ts"
+    "eval:injection": "tsx eval/injection/run.ts",
+    "eval:handoff": "tsx eval/handoff/run.ts"
   },
   "devDependencies": {
     "tsx": "^4.23.15"

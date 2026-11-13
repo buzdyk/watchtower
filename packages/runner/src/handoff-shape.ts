@@ -1,0 +1,120 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { globRegex, HANDOFF_LIGHT_THRESHOLD, HANDOFF_OUTPUT_THRESHOLD, type HandoffShape } from "@watchtower/contract";
+import type { BranchFile, HandoffAnswer, JevPort } from "./jev.ts";
+import { message } from "./errors.ts";
+import type { ExecFn } from "./worktree.ts";
+
+const execFileAsync: ExecFn = promisify(execFile);
+
+// The branch of a worktree against at (for example origin/main), as the paths that differ between at and HEAD.
+// files go to Jev: the changes since the fork point of HEAD from at, or since the merge base when the reflog has
+// none, plus the changes since the merge base on the paths that at did not change. paths go to rule 4: the changes
+// since the merge base. --no-renames gives a rename as a delete and an add, and -z keeps a non-ASCII path as it is.
+export type BranchRead = { files: BranchFile[]; paths: string[] };
+export async function branchLineCounts(worktree: string, at: string, exec: ExecFn = execFileAsync): Promise<BranchRead> {
+  const git = async (args: string[]) => (await exec("git", args, { cwd: worktree, env: process.env, timeout: 10_000 })).stdout;
+  const numstat = async (from: string) => parseNumstat(await git(["diff", "-z", "--numstat", "--no-renames", from, "HEAD"]));
+  // git exits with 1 when the reflog of at has no fork point.
+  const [forkPoint, mergeBase] = await Promise.all([
+    git(["merge-base", "--fork-point", at, "HEAD"]).then((out) => out.trim(), () => ""),
+    git(["merge-base", "HEAD", at]).then((out) => out.trim()),
+  ]);
+  const [fromFork, fromBase, differ, baseOut] = await Promise.all([
+    numstat(forkPoint || mergeBase),
+    numstat(mergeBase),
+    numstat(at),
+    git(["diff", "-z", "--name-only", "--no-renames", mergeBase, at]),
+  ]);
+  const differs = new Set(differ.map((f) => f.path));
+  const inFork = new Set(fromFork.map((f) => f.path));
+  const baseChanged = new Set(baseOut.split("\0").filter((path) => path !== ""));
+  // A path that at did not change since the merge base: its change since the merge base is what the branch brings.
+  const dropped = fromBase.filter((f) => !inFork.has(f.path) && !baseChanged.has(f.path));
+  return {
+    files: [...fromFork, ...dropped].filter((f) => differs.has(f.path)).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+    paths: fromBase.map((f) => f.path).filter((path) => differs.has(path)),
+  };
+}
+
+// With --no-renames, each record of `git diff -z --numstat` is "added\tremoved\tpath" and ends with a NUL.
+function parseNumstat(out: string): BranchFile[] {
+  return out
+    .split("\0")
+    .filter((record) => record !== "")
+    .map((record) => {
+      const [added = "-", removed = "-", ...path] = record.split("\t");
+      // A binary file has - for each count.
+      const count = (n: string) => (n === "-" ? null : Number(n));
+      return { path: path.join("\t"), added: count(added), removed: count(removed) };
+    });
+}
+
+// The shape of the rules of ADR 0031 in their order. answer: the answer of Jev, or null when there is no token or
+// the call failed. held: the PR touches a merge hold path. Rule 4 applies only after rule 3: with no answer, the
+// pick ends at rule 2 and held does not change the shape.
+export function pickShape({ fullHandoff, answer, held }: { fullHandoff: boolean; answer: HandoffAnswer | null; held: boolean }): HandoffShape {
+  if (fullHandoff) return { proof: "shots", proofReason: "user", review: "full", reviewReason: "user", model: null, pOutput: null, pLight: null };
+  if (!answer) return { proof: "shots", proofReason: "no-jev", review: "full", reviewReason: "no-jev", model: null, pOutput: null, pLight: null };
+  const review = held ? ({ review: "full", reviewReason: "hold-path" } as const) : null;
+  const { model, pOutput, pLight } = answer;
+  return {
+    ...(pOutput >= HANDOFF_OUTPUT_THRESHOLD ? { proof: "output", proofReason: "jev" } : { proof: "shots", proofReason: "jev-unsure" }),
+    ...(review ?? (pLight >= HANDOFF_LIGHT_THRESHOLD ? { review: "light", reviewReason: "jev" } : { review: "full", reviewReason: "jev-unsure" })),
+    model,
+    pOutput,
+    pLight,
+  };
+}
+
+export type HandoffShapeInput = {
+  fullHandoff: boolean;
+  // The worktree of the run, and the ref of the base of its PR, for example origin/main.
+  worktree: string;
+  base: string;
+  title: string;
+  description: string;
+};
+
+// The pick of the shape at the start of a handoff run (ADR 0031). jev: undefined when the runner has no
+// JEV_API_TOKEN, and then the runner reads no branch files. A failed read of the branch files or a failed
+// Jev call logs one line, and the run gets the safe shape: the runner cannot ask Jev without the files,
+// and does not know the hold paths without them.
+export function createHandoffShape({
+  jev,
+  holdPaths,
+  lineCounts = branchLineCounts,
+  log,
+}: {
+  jev: JevPort | undefined;
+  holdPaths: string[];
+  lineCounts?: (worktree: string, at: string) => Promise<BranchRead>;
+  log: (message: string) => void;
+}) {
+  const globs = holdPaths.map(globRegex);
+  return async (runId: string, { fullHandoff, worktree, base, title, description }: HandoffShapeInput, signal?: AbortSignal): Promise<HandoffShape> => {
+    // The user override: no git read and no Jev call.
+    if (fullHandoff) return pickShape({ fullHandoff, answer: null, held: false });
+    // No token: the pick ends at rule 2, so the runner reads no branch files.
+    if (!jev) return pickShape({ fullHandoff, answer: null, held: false });
+    let files: BranchFile[];
+    let paths: string[];
+    try {
+      ({ files, paths } = await lineCounts(worktree, base));
+    } catch (err) {
+      log(`run ${runId}: the branch files against ${base}: ${message(err)}. The handoff gets the safe shape.`);
+      return pickShape({ fullHandoff, answer: null, held: false });
+    }
+    let answer: HandoffAnswer;
+    try {
+      answer = await jev.handoff({ title, description, files }, signal);
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      log(`run ${runId}: jev handoff: ${message(err)}. The handoff gets the safe shape.`);
+      return pickShape({ fullHandoff, answer: null, held: false });
+    }
+    // Rule 4 reads each path of the branch, also the paths that do not go to Jev.
+    const held = [...files.map((f) => f.path), ...paths].some((path) => globs.some((glob) => glob.test(path)));
+    return pickShape({ fullHandoff, answer, held });
+  };
+}

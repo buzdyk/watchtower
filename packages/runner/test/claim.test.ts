@@ -1,13 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { type Client, type Run, UnreadableRunError } from "@watchtower/contract";
+import { ApiRequestError, type Client, type HandoffShape, RUN_IS_STOPPED, RUN_TURN_OF_OTHER_RUNNER, type Run, UnreadableRunError, type WatchWithRuns } from "@watchtower/contract";
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { createClaim } from "../src/claim.ts";
 import type { GitHubPort } from "../src/github.ts";
+import { BLOCKS } from "../src/handoff/blocks.ts";
+import { createHandoffShape } from "../src/handoff-shape.ts";
+import type { JevPort } from "../src/jev.ts";
 import type { LinearPort } from "../src/linear.ts";
 import type { createOrder } from "../src/order.ts";
 import { createSlots } from "../src/slots.ts";
-import { fakeGitHub, fakeLinear, run, settled, wakeup } from "./fakes.ts";
+import { fakeGitHub, fakeLinear, run, settled, wakeup, watchWithRuns } from "./fakes.ts";
 
 const T0 = Date.parse("2026-10-28T10:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -17,8 +20,15 @@ function unreadableRun(runId: string | null): UnreadableRunError {
   return new UnreadableRunError(runId, { id: runId, kind: "scoping" }, parsed.error!);
 }
 
-function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2 } = {}) {
+const SHAPE: HandoffShape = { proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.85 };
+// The shape of a watch with fullHandoff (ADR 0031 rule 1).
+const USER_SHAPE: HandoffShape = { proof: "shots", proofReason: "user", review: "full", reviewReason: "user", model: null, pOutput: null, pLight: null };
+
+type PickShape = ReturnType<typeof createHandoffShape>;
+
+function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2, watch = watchWithRuns() as WatchWithRuns, pick = (async () => SHAPE) as PickShape } = {}) {
   const client = {
+    watches: { get: vi.fn(async () => watch) },
     health: vi.fn(async () => ({ contract: CONTRACT_VERSION })),
     runner: { report: vi.fn(async () => {}) },
     wakeups: { pending: vi.fn(async () => []) },
@@ -30,11 +40,12 @@ function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2 } = {}) {
         return next;
       }),
       failUnreadable: vi.fn(async () => {}),
-      update: vi.fn(async () => {}),
+      update: vi.fn(async (_id: string, _patch: Record<string, unknown>) => {}),
     },
   };
   const slots = createSlots({ maxRuns, wake: () => {} });
   const startRun = vi.fn(async () => "done" as const);
+  const handoffShape = vi.fn(pick);
   const lines: string[] = [];
   const clock = { now: T0 };
   const claim = createClaim({
@@ -55,13 +66,14 @@ function claimOf({ claims = [] as (Run | null | Error)[], maxRuns = 2 } = {}) {
     ensureWorktree: async () => "/repo/.worktrees/wt-12",
     watchPr: async () => ({ url: "https://github.com/buzdyk/watchtower/pull/9", base: "main", createdAt: iso(T0) }) as never,
     mergeBaseError: () => null,
+    handoffShape,
     noteAtInit: () => async () => {},
     beat: () => () => {},
     startRun,
     now: () => clock.now,
     log: (line) => lines.push(line),
   });
-  return { claim, client, slots, startRun, lines, clock };
+  return { claim, client, slots, startRun, handoffShape, lines, clock };
 }
 
 describe("createClaim", () => {
@@ -137,5 +149,129 @@ describe("createClaim", () => {
     claim.skipUnreadable("resume", unreadableRun("run-9"));
     claim.skipUnreadable("heartbeat check", unreadableRun("run-9"));
     expect(lines).toHaveLength(1);
+  });
+
+  describe("the shape of a handoff run (ADR 0031)", () => {
+    const claimRun = async (claimed: Run, watch = watchWithRuns(), pick?: PickShape) => {
+      const out = claimOf({ claims: [claimed], watch, ...(pick ? { pick } : {}) });
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      return out;
+    };
+
+    it("picks the shape with the flag of the watch, the worktree, the base of the PR and the issue, and writes it before the turn", async () => {
+      const claimed = run({ kind: "handoff" });
+      const { client, startRun, handoffShape, lines } = await claimRun(claimed, watchWithRuns({ fullHandoff: true }), async () => USER_SHAPE);
+      expect(handoffShape).toHaveBeenCalledWith(
+        claimed.id,
+        { fullHandoff: true, worktree: "/repo/.worktrees/wt-12", base: "origin/main", title: "Store the runs", description: "Keep each run in SQLite." },
+        expect.any(AbortSignal),
+      );
+      expect(client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: USER_SHAPE, runner: "runner-1" });
+      expect(client.runs.update.mock.invocationCallOrder[0]!).toBeLessThan(startRun.mock.invocationCallOrder[0]!);
+      expect(lines).toContain(`run ${claimed.id}: the handoff shape is shots (user) and full (user)`);
+    });
+
+    it("starts a run of a watch with fullHandoff with the shape shots and full of the user, and calls no Jev", async () => {
+      const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.95, pLight: 0.95 })) } satisfies JevPort;
+      const lineCounts = async () => ({ files: [{ path: "packages/web/src/App.tsx", added: 3, removed: 1 }], paths: ["packages/web/src/App.tsx"] });
+      const pick = createHandoffShape({ jev, holdPaths: [], lineCounts, log: () => {} });
+      const claimed = run({ kind: "handoff", handoffShape: null });
+      const out = await claimRun(claimed, watchWithRuns({ fullHandoff: true }), pick);
+      const stored = out.client.runs.update.mock.calls.find(([, patch]) => "handoffShape" in patch)![1].handoffShape as HandoffShape;
+      expect(stored).toEqual(USER_SHAPE);
+      expect(jev.handoff).not.toHaveBeenCalled();
+      const [started, input] = out.startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
+      expect(started.handoffShape).toEqual(USER_SHAPE);
+      expect(input.prompt).toContain("proof shots, review full");
+      expect(input.prompt).toContain(BLOCKS.fullReview.replaceAll("{{pr}}", "9"));
+      expect(input.prompt).not.toContain(BLOCKS.lightReview.replaceAll("{{pr}}", "9"));
+    });
+
+    // The claimed run has no shape on a first start.
+    it("starts a first start with the blocks of the shape that Jev picked, the shape that it stores", async () => {
+      const jev = { routing: vi.fn(), extraction: vi.fn(), injection: vi.fn(), handoff: vi.fn(async () => ({ model: "jev-latest@1.14.0", pOutput: 0.9, pLight: 0.9 })) } satisfies JevPort;
+      const lineCounts = async () => ({ files: [{ path: "packages/runner/src/claim.ts", added: 3, removed: 1 }], paths: ["packages/runner/src/claim.ts"] });
+      const pick = createHandoffShape({ jev, holdPaths: ["docs/adrs/**"], lineCounts, log: () => {} });
+      const claimed = run({ kind: "handoff", handoffShape: null });
+      const out = claimOf({ claims: [claimed], pick });
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      const stored = out.client.runs.update.mock.calls.find(([, patch]) => "handoffShape" in patch)![1].handoffShape as HandoffShape;
+      expect(stored).toMatchObject({ proof: "output", proofReason: "jev", review: "light", reviewReason: "jev", pOutput: 0.9, pLight: 0.9 });
+      const [started, input] = out.startRun.mock.calls[0]! as unknown as [Run, { prompt: string }];
+      expect(started.handoffShape).toEqual(stored);
+      expect(input.prompt).not.toContain("/handoff-pr 9");
+      expect(input.prompt).toContain("proof output, review light");
+      expect(input.prompt).toContain(BLOCKS.lightReview.replaceAll("{{pr}}", "9"));
+      expect(input.prompt).toContain(BLOCKS.outputProof.replaceAll("{{pr}}", "9"));
+      expect(input.prompt).not.toContain(BLOCKS.fullReview.replaceAll("{{pr}}", "9"));
+      expect(input.prompt).not.toContain(BLOCKS.shotsProof.replaceAll("{{pr}}", "9"));
+    });
+
+    it("keeps the shape that a run stored: no second pick and no second write", async () => {
+      const claimed = run({ kind: "handoff", handoffShape: SHAPE });
+      const { client, startRun, handoffShape } = await claimRun(claimed);
+      expect(handoffShape).not.toHaveBeenCalled();
+      expect(client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ handoffShape: expect.anything() }));
+      expect(startRun).toHaveBeenCalledWith(claimed, expect.objectContaining({ kind: "handoff", prompt: expect.stringContaining("proof output, review light") }), expect.any(Function));
+    });
+
+    it("fails the run with an error that names the write when the write of the shape fails, and starts no turn", async () => {
+      const claimed = run({ kind: "handoff" });
+      const out = claimOf({ claims: [claimed] });
+      out.client.runs.update.mockImplementation(async (_id: string, patch: Record<string, unknown>) => {
+        if ("handoffShape" in patch) throw new Error("HTTP 500");
+      });
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      expect(out.startRun).not.toHaveBeenCalled();
+      expect(out.client.runs.update).toHaveBeenCalledWith(claimed.id, {
+        status: "failed",
+        error: "the write of the handoff shape failed: HTTP 500",
+        runner: "runner-1",
+      });
+    });
+
+    it("starts no turn when the write of the shape answers that the turn is of another runner, and the error names the write", async () => {
+      const claimed = run({ kind: "handoff" });
+      const out = claimOf({ claims: [claimed] });
+      out.client.runs.update.mockImplementation(async (_id: string, patch: Record<string, unknown>) => {
+        if ("handoffShape" in patch) throw new ApiRequestError(409, { error: RUN_TURN_OF_OTHER_RUNNER });
+      });
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      expect(out.client.runs.update).toHaveBeenCalledWith(claimed.id, { handoffShape: SHAPE, runner: "runner-1" });
+      expect(out.startRun).not.toHaveBeenCalled();
+      expect(out.client.runs.update).toHaveBeenCalledWith(claimed.id, expect.objectContaining({
+        status: "failed",
+        error: expect.stringMatching(/^the write of the handoff shape failed: /),
+      }));
+    });
+
+    it("keeps a stop at the write of the shape as a stop: no fail write", async () => {
+      const claimed = run({ kind: "handoff" });
+      const out = claimOf({ claims: [claimed] });
+      out.client.runs.update.mockImplementation(async (_id: string, patch: Record<string, unknown>) => {
+        if ("handoffShape" in patch) throw new ApiRequestError(409, { error: RUN_IS_STOPPED });
+      });
+      await out.claim.claim();
+      await Promise.all(out.slots.claimTasks());
+      await settled();
+      expect(out.startRun).not.toHaveBeenCalled();
+      expect(out.client.runs.update).not.toHaveBeenCalledWith(claimed.id, expect.objectContaining({ status: "failed" }));
+      expect(out.lines).toContain(`run ${claimed.id}: the user stopped the run before its turn. The runner starts no turn.`);
+    });
+
+    it("picks no shape for an answer or a merge run", async () => {
+      for (const kind of ["answer", "merge"] as const) {
+        const { handoffShape } = await claimRun(run({ kind }));
+        expect(handoffShape).not.toHaveBeenCalled();
+      }
+    });
   });
 });
