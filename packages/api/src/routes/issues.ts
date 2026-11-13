@@ -8,6 +8,7 @@ import {
   IssueListQuery,
   IssueSyncStatus,
   ISSUE_LEFT_TEAM,
+  PUBLISH_ISSUE_LEFT_TEAM,
   type IssueTitle,
   RemoveIssues,
   SetIssueBlockers,
@@ -19,6 +20,7 @@ import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issueBlockers, issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
 import { notFound, now, readBody, teamOf, teamOfKey, teamOrAll, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
+import { failPublishesOf } from "./drafts.ts";
 import { dropChecks } from "./checks.ts";
 import { active, stopRun } from "./runs.ts";
 import { sight } from "./sightings.ts";
@@ -63,8 +65,9 @@ async function firstSync(store: Store, team: Team, at: string, fetchStartedAt: s
 }
 
 // The issue of each key left its team (ADR 0033). The open watch of the key ends with doneAt, and its active runs
-// stop with ISSUE_LEFT_TEAM (stopRun). The watch keeps the key: a move back does not open it again. While the store
-// has no row of the key, reopen gives 409 (requireIssueInStore). As in Mark done, the waits close (closeWaits), and a
+// stop with ISSUE_LEFT_TEAM (stopRun). A publish of a draft of the run that waits for the runner fails first with
+// PUBLISH_ISSUE_LEFT_TEAM (failPublishesOf): the runner of the old team cannot write the issue. The watch keeps the
+// key: a move back does not open it again, and reopen gives 409 while the issue has another key. As in Mark done, the waits close (closeWaits), and a
 // watch with no PR drops its waiting checks (dropChecks). On a move, the PUT deletes the watched sighting of the
 // watch before this call.
 async function endWatchesOf(tx: Store, keys: string[]) {
@@ -75,7 +78,10 @@ async function endWatchesOf(tx: Store, keys: string[]) {
     .where(and(inArray(watches.issue, keys), isNull(watches.doneAt)));
   for (const watch of open) {
     const busy = await tx.select(fields(runs)).from(runs).where(and(eq(runs.watchId, watch.id), inArray(runs.status, active)));
-    for (const run of busy) await stopRun(tx, run, ISSUE_LEFT_TEAM);
+    for (const run of busy) {
+      await failPublishesOf(tx, run.id, PUBLISH_ISSUE_LEFT_TEAM);
+      await stopRun(tx, run, ISSUE_LEFT_TEAM);
+    }
     await closeWaits(tx, watch.id);
     await dropChecks(tx, watch);
     await tx.update(watches).set({ doneAt: now() }).where(eq(watches.id, watch.id));

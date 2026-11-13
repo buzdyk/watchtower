@@ -1106,6 +1106,9 @@ export const STOPPED_BY_USER = "Stopped by the user.";
 // The error of the active run of a watch whose issue left its team (ADR 0033): the issue moved to another team, or
 // Linear deleted it. The run stops as in a stop of the user, and the watch ends.
 export const ISSUE_LEFT_TEAM = "The issue left the team of the watch.";
+// The error of the publish failure of a draft whose publish waited for the runner when the issue of its watch left its
+// team (ADR 0033). The runner of the old team cannot write the issue, so the publish ends with this error.
+export const PUBLISH_ISSUE_LEFT_TEAM = "the issue left its team";
 
 // --- Issues ----------------------------------------------------------------
 

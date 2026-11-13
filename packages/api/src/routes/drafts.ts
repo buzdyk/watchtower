@@ -13,6 +13,7 @@ import {
   SaveDraftDocRequest,
   type DocPublishStep,
   type DraftDoc,
+  type PublishFailure,
   type RunKind,
   type ScopingDraft,
 } from "@watchtower/contract";
@@ -125,6 +126,19 @@ async function endPublish(store: Store, root: string, wakeupId: string) {
     )
     .returning({ id: wakeups.id });
   if (!acked) throw conflict("the publish of the wakeup already ended");
+}
+
+// Ends each publish of a draft of the run that waits for the runner (a scoping-complete wakeup of the run), as a
+// failure that the runner reports (POST /drafts/:root/publish/fail): the draft stores the failure with the error, and
+// the wakeup is acked. A step of the runner after this gets 409.
+export async function failPublishesOf(store: Store, runId: string, error: string) {
+  const ended = await store
+    .update(wakeups)
+    .set({ ackedAt: now() })
+    .where(and(eq(wakeups.runId, runId), eq(wakeups.reason, "scoping-complete"), isNull(wakeups.ackedAt)))
+    .returning({ root: wakeups.refId });
+  const failure: PublishFailure = { step: "check", ref: null, error, changed: [] };
+  for (const { root } of ended) await store.update(drafts).set({ publishFailure: failure }).where(eq(drafts.root, root));
 }
 
 // With lock, the select locks the row of the draft until the end of the transaction (FOR UPDATE). Another
