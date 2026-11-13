@@ -116,13 +116,16 @@ export function issueRoutes(db: Api) {
           if (gone.length) {
             await tx.delete(issues).where(inArray(issues.key, gone));
             await tx.update(issues).set({ parent: issue.key }).where(inArray(issues.parent, gone));
-            // The watched sighting of a watch that ends (endWatchesOf) goes, so the new key gets an open sighting
-            // (sight): the new team sees the issue as a new issue.
+            // On a key whose open watch ends (endWatchesOf), the watched sighting goes: of that watch, or of an
+            // earlier watch that is done. The new key then gets an open sighting (sight): the new team sees the issue
+            // as a new issue.
             const ending = tx
-              .select({ id: watches.id })
+              .select({ issue: watches.issue })
               .from(watches)
               .where(and(inArray(watches.issue, gone), isNull(watches.doneAt)));
-            await tx.delete(sightings).where(and(inArray(sightings.issue, gone), inArray(sightings.watchId, ending)));
+            await tx
+              .delete(sightings)
+              .where(and(inArray(sightings.issue, ending), eq(sightings.status, "watched"), isNotNull(sightings.watchId)));
             // The sighting goes with the issue, so a decided issue does not come back with its new key.
             // The issue keeps one sighting: a decided one before an open one. The open sightings of the
             // previous keys that do not move go, with their hints.
