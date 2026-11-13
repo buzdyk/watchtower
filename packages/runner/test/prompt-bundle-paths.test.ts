@@ -5,6 +5,7 @@ import { ANSWER_SKILLS, HANDOFF_PR_SKILLS } from "../src/agent-turn.ts";
 import { PLUGIN } from "../src/bundle.ts";
 import { BLOCKS, type Shape, handoffSkills } from "../src/handoff/blocks.ts";
 import {
+  CHECKOUT_PATHS,
   OPS_RESTART_PROMPT,
   PROMPT_BUNDLE_PATHS,
   RESTART_PROMPT,
@@ -61,7 +62,7 @@ function promptTexts(): string[] {
 }
 
 // Each skill, docs/agents/ path and scripts/ path that the text names, as a path of the bundle. keep: the names of the
-// skill matches to take.
+// skill matches to take. A path of CHECKOUT_PATHS is in the checkout, not in the bundle.
 function namedPaths(text: string, skill: RegExp, keep: (name: string) => boolean = () => true): string[] {
   const found = new Set<string>();
   for (const m of text.matchAll(skill)) if (keep(m[1]!)) found.add(`docs/skills/${m[1]}/SKILL.md`);
@@ -69,7 +70,7 @@ function namedPaths(text: string, skill: RegExp, keep: (name: string) => boolean
   for (const m of text.matchAll(/docs\/skills\/[\w-]+\/SKILL\.md/g)) found.add(m[0]);
   for (const m of text.matchAll(/docs\/agents\/[\w.-]+\.md/g)) found.add(m[0]);
   for (const m of text.matchAll(/scripts\/\w[\w.-]*/g)) found.add(m[0].replace(/\.+$/, ""));
-  return [...found].sort();
+  return [...found].filter((path) => !CHECKOUT_PATHS.includes(path)).sort();
 }
 
 describe("PROMPT_BUNDLE_PATHS", () => {
