@@ -238,6 +238,8 @@ The publish queues the dev runs once. A click on a published draft gets 409. Whe
 
 With either setting, a queued dev run is held while an open blocker in its team has an active dev run and no branch on origin. Thus the children of an epic that are queued together wait for their blockers. When the branch comes on origin, the check of the queue frees the run, and the claim stacks it on that branch. When the dev run of the blocker ends with no branch, the run is freed and starts off `origin/main`.
 
+A blocker in another team does not hold or stack a dev run: its code is in another repo, and the runner does no work over two repos (WT-424).
+
 ## watchtower.yaml
 
 `watchtower.yaml` is at the root of the checkout that runs the runner, not of `WATCHTOWER_REPO`. The runner reads the file when it starts. A key or a value that the runner does not know stops its start. The start log names each value and its source.
