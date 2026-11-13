@@ -171,9 +171,10 @@ describe("serveThenExit at the stop", () => {
   }, 60_000);
 });
 
-// A process with the supervisor of NS on a stub api and a stub query, as cli supervise runs it: superviseThenExit
-// (src/cli.ts). The stub api gives one runner run to the claim. The turn of the agent ends with no op_finish, so
-// the run ends failed. Each call of the stub api goes to stderr, as "call <path>".
+// A process with the supervisor of NS on a stub api and a stub query that serves with superviseThenExit. The stub
+// api gives one runner run to the claim. The turn of the agent ends with no op_finish, so the run ends failed. Each
+// call of the stub api goes to stderr, as "call <path>". cli supervise calls superviseThenExit (src/cli.ts), and no
+// test runs that call: a run of the runner does not start a supervisor.
 const projectSupervise = `
 import { CONTRACT_VERSION } from "@watchtower/contract/version";
 import { createOps } from "./src/ops.ts";
@@ -209,7 +210,7 @@ const supervisor = createSupervisor({
 void superviseThenExit(supervisor, new AbortController().signal);
 `;
 
-describe("cli supervise in a project", () => {
+describe("superviseThenExit in a process of a project supervisor", () => {
   it("exits 75 after the end of a runner run", async () => {
     const child = spawn(join(dir, "node_modules/.bin/tsx"), ["-e", projectSupervise], { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
