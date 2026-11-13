@@ -20,11 +20,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// A store after the first sync of WT and NS, with one old issue of each team. The clock then moves to the later
-// syncs.
+// A store after its first sync, with one old issue. The clock then moves to the later syncs.
 async function synced() {
   const ctx = await setup();
-  await ctx.client.issues.upsert([issueInput({ key: "WT-1" }), issueInput({ key: "NS-1", team: "NS" })]);
+  await ctx.client.issues.upsert([issueInput({ key: "WT-1" })]);
   vi.setSystemTime(LATER_SYNC);
   return ctx;
 }
@@ -141,10 +140,7 @@ describe("sightings", () => {
 
   it("opens one sighting when an issue of the first sync moves to another team and to Todo after the first sync", async () => {
     const { client } = await setup();
-    await client.issues.upsert([
-      issueInput({ key: "WT-1", status: "In Progress", updatedAt: "2026-10-01T00:00:00.000Z" }),
-      issueInput({ key: "NS-1", team: "NS", status: "In Progress", updatedAt: "2026-10-01T00:00:00.000Z" }),
-    ]);
+    await client.issues.upsert([issueInput({ key: "WT-1", status: "In Progress", updatedAt: "2026-10-01T00:00:00.000Z" })]);
     vi.setSystemTime(LATER_SYNC);
     await client.issues.upsert([
       issueInput({ key: "NS-9", team: "NS", status: "Todo", previousKeys: ["WT-1"], updatedAt: after() }),
@@ -698,7 +694,6 @@ describe("the first sync", () => {
 
     const rows = await db.select({ key: issues.key, sightable: issues.sightable }).from(issues).orderBy(issues.key);
     expect(rows).toEqual([
-      { key: "NS-1", sightable: false },
       { key: "WT-1", sightable: false },
       { key: "WT-2", sightable: true },
       { key: "WT-3", sightable: false },
@@ -711,10 +706,7 @@ describe("the first sync", () => {
     await client.issues.upsert([issueInput({ key: "WT-1", title: "Edit", createdAt: after(), updatedAt: after(1) })]);
     await client.issues.upsert([issueInput({ key: "NS-9", team: "NS", previousKeys: ["WT-1"], createdAt: after(), updatedAt: after(2) })]);
 
-    expect(await db.select({ key: issues.key, sightable: issues.sightable }).from(issues).orderBy(issues.key)).toEqual([
-      { key: "NS-1", sightable: false },
-      { key: "NS-9", sightable: false },
-    ]);
+    expect(await db.select({ key: issues.key, sightable: issues.sightable }).from(issues)).toEqual([{ key: "NS-9", sightable: false }]);
     expect(await client.sightings.list()).toEqual([]);
   });
 
@@ -740,11 +732,15 @@ describe("the first sync", () => {
     const { client, db } = await setup();
     await client.issues.upsert([issueInput({ key: "WT-1" })]);
     vi.setSystemTime(LATER_SYNC);
-    // The first sync of NS is at LATER_SYNC. Both new issues were created between the two first syncs.
-    await client.issues.upsert([
-      issueInput({ key: "NS-1", team: "NS", status: "Todo", createdAt: after(), updatedAt: after() }),
-      issueInput({ key: "WT-2", status: "Todo", createdAt: after(), updatedAt: after() }),
-    ]);
+    // The first sync of NS starts at LATER_SYNC, the fetchStartedAt of its first PUT. Both new issues were created
+    // between the two first syncs.
+    await client.issues.upsert(
+      [
+        issueInput({ key: "NS-1", team: "NS", status: "Todo", createdAt: after(), updatedAt: after() }),
+        issueInput({ key: "WT-2", status: "Todo", createdAt: after(), updatedAt: after() }),
+      ],
+      { fetchStartedAt: LATER_SYNC },
+    );
 
     const rows = await db.select({ key: issues.key, sightable: issues.sightable }).from(issues).orderBy(issues.key);
     expect(rows).toEqual([
@@ -753,6 +749,22 @@ describe("the first sync", () => {
       { key: "WT-2", sightable: true },
     ]);
     expect((await client.sightings.list()).map((s) => s.issue)).toEqual(["WT-2"]);
+  });
+
+  it("starts the first sync of a team at the earliest first sync of the store when the PUT has no fetchStartedAt", async () => {
+    const { client, db } = await setup();
+    await client.issues.upsert([issueInput({ key: "WT-1" })], { fetchStartedAt: FIRST_SYNC });
+    vi.setSystemTime(LATER_SYNC);
+    // An incremental sync of the runner of today: the first issue of NS, created after the first sync of WT.
+    await client.issues.upsert([issueInput({ key: "NS-1", team: "NS", status: "Todo", createdAt: after(), updatedAt: after() })]);
+
+    expect(await firstSyncAt(db, "NS")).toEqual([FIRST_SYNC]);
+    const rows = await db.select({ key: issues.key, sightable: issues.sightable }).from(issues).orderBy(issues.key);
+    expect(rows).toEqual([
+      { key: "NS-1", sightable: true },
+      { key: "WT-1", sightable: false },
+    ]);
+    expect((await client.sightings.list()).map((s) => s.issue)).toEqual(["NS-1"]);
   });
 });
 

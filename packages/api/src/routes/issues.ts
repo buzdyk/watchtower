@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, max, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, max, min, notInArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import {
   Issue,
@@ -45,11 +45,15 @@ const issueColumns = { ...stored, blockers: blockersOf(issues.key) };
 const listOrder = [desc(issues.updatedAt), desc(issues.key)] as const;
 
 // When the first sync of the team started. The first call for the team sets it to the earlier of fetchStartedAt
-// and at.
+// and at. With no fetchStartedAt, the first call sets it to the earliest first sync of the other teams, when there
+// is one: the runner of today syncs all its teams with no team, and sends fetchStartedAt only on its first sync.
 async function firstSync(store: Store, team: Team, at: string, fetchStartedAt: string | undefined): Promise<string> {
   const row = await first(store.select().from(issueSync).where(eq(issueSync.team, team)).limit(1));
   if (row) return row.firstSyncAt;
-  const start = fetchStartedAt && iso(fetchStartedAt) < at ? iso(fetchStartedAt) : at;
+  const earliest = fetchStartedAt
+    ? undefined
+    : (await first(store.select({ at: min(issueSync.firstSyncAt) }).from(issueSync)))?.at;
+  const start = earliest ?? (fetchStartedAt && iso(fetchStartedAt) < at ? iso(fetchStartedAt) : at);
   await store.insert(issueSync).values({ team, firstSyncAt: start });
   return start;
 }
@@ -137,11 +141,11 @@ export function issueRoutes(db: Api) {
             syncedAt: at,
           };
           const { key: _key, ...changes } = row;
-          // A new issue is sightable when Linear created it after the first sync started. An issue that moved in
-          // from a team that Watch Tower does not store keeps its old createdAt, so it is sightable when Linear
-          // changed it after the first sync started. A stored or moved issue becomes sightable when a change after
-          // the first sync gives it another status, and never stops being sightable. A moved issue keeps the flag
-          // of its previous rows.
+          // A new issue is sightable when Linear created it after the first sync of its team started. An issue that
+          // moved in from a team that Watch Tower does not store keeps its old createdAt, so it is sightable when
+          // Linear changed it after the first sync of its new team started. A stored or moved issue becomes sightable
+          // when a change after the first sync of its team gives it another status, and never stops being sightable.
+          // A moved issue keeps the flag of its previous rows.
           const sightable = goneRows.length
             ? goneRows.some((r) => r.sightable) ||
               (row.updatedAt > firstSyncAt && goneRows.every((r) => r.status !== row.status))
