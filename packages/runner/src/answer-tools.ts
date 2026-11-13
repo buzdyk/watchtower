@@ -1,5 +1,6 @@
 import { tool, type SdkMcpToolDefinition } from "@anthropic-ai/claude-agent-sdk";
 import { CreateReplyRound, type Client } from "@watchtower/contract";
+import { PLUGIN } from "./bundle.ts";
 import type { GitHubPort } from "./github.ts";
 import { prOf } from "./pr-url.ts";
 
@@ -34,7 +35,7 @@ export function createAnswerTools(
   const tools = [
     tool(
       SAVE_REPLIES,
-      "Save the draft replies of this round as a reply round of the watch: headSha is the full sha of the pinned PR head of /answer-pr §1, and each reply is for one thread. The runner adds the HEAD of the worktree, which needs no uncommitted changes. A new call replaces the earlier draft round. The user sends the replies from the watch. Only the main agent can call it.",
+      `Save the draft replies of this round as a reply round of the watch: headSha is the full sha of the pinned PR head of /${PLUGIN}:answer-pr §1, and each reply is for one thread. The runner adds the HEAD of the worktree, which needs no uncommitted changes. A new call replaces the earlier draft round. The user sends the replies from the watch. Only the main agent can call it.`,
       { headSha, replies },
       async (args) => {
         let roundId: string | null = null;

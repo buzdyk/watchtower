@@ -5,7 +5,7 @@ import type { Release } from "@watchtower/contract";
 import { describe, expect, it, vi } from "vitest";
 import { publishCwdFromCheckout } from "../src/publish-check.ts";
 import { createRunner } from "../src/runner.ts";
-import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, MAIN_SHA, release, type Script } from "./fakes.ts";
+import { deferred, fakeClient, fakeGitHub, fakeLinear, fakeQuery, fakeWorktrees, MAIN_SHA, release, type Script, memoryBundleFs } from "./fakes.ts";
 
 const idle: Script = async function* () {};
 const url = "https://github.com/buzdyk/watchtower/releases/tag/release-3";
@@ -24,6 +24,7 @@ function setup(rows: Release[], { publish = true } = {}) {
   const linear = fakeLinear();
   const q = fakeQuery(idle);
   const runner = createRunner({
+    bundleFs: memoryBundleFs(),
     client,
     query: q.query,
     toolset: q.toolset,

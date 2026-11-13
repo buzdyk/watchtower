@@ -329,6 +329,23 @@ describe("push gate: answer run", () => {
     expect(mutation).toEqual({ allow: false, reason: expect.not.stringContaining("scripts/open-threads") });
   });
 
+  it("names open-threads with its full path in the plugin directory of the turn", () => {
+    const command = "gh api graphql -f query='query { repository(owner: \"o\", name: \"r\") { id } }'";
+    const decision = checkToolUse("Bash", { command }, { ...ctx, bundle: "/b/run1-t1" });
+    expect(decision).toEqual({ allow: false, reason: expect.stringContaining("Read the threads with /b/run1-t1/scripts/open-threads,") });
+  });
+
+  it("gives the plugin directory of pushGate to the deny reason", async () => {
+    const hook = pushGate(worktree, { handoff: { pr: 12, answer: true }, bundle: "/b/run1-t1" }) as HookCallback;
+    const command = "gh api graphql -f query='query { viewer { login } }'";
+    const out = await hook(
+      { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, tool_use_id: "t1" } as never,
+      "t1",
+      { signal: new AbortController().signal },
+    );
+    expect(out).toMatchObject({ hookSpecificOutput: { permissionDecisionReason: expect.stringContaining("/b/run1-t1/scripts/open-threads") } });
+  });
+
   it.each(["git fetch origin", "git commit -m fix", "gh pr view 12", "gh pr diff 12", "gh api repos/o/r/pulls/12/comments", "scripts/open-threads 12"])(
     "allows %s",
     (command) => {

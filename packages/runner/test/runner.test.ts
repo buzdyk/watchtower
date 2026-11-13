@@ -37,6 +37,7 @@ import {
   wakeup,
   watchWithRuns,
   type Script,
+  memoryBundleFs,
 } from "./fakes.ts";
 
 // A claimed scoping run, and how the runner starts its agent.
@@ -78,6 +79,7 @@ function setup(script: Script, heartbeatMs = 60_000, env: NodeJS.ProcessEnv = {}
   // The time for the runner. A test moves it.
   const clock = { now: 0 };
   const runner = createRunner({
+    bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
     client,
     query: q.query,
@@ -502,6 +504,7 @@ describe("startRun", () => {
       return [{ name: "get_issue", inputSchema: { type: "object" as const } }];
     };
     const runner = createRunner({
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
       query,
@@ -748,6 +751,7 @@ describe("startRun", () => {
       yield result();
     });
     const runner = createRunner({
+      bundleFs: memoryBundleFs(),
       lease: TEST_LEASE,
       client,
       query,
@@ -3431,6 +3435,7 @@ describe("restarts", () => {
       yield result();
     });
     const runner = createRunner({
+      bundleFs: memoryBundleFs(),
       client: fake as unknown as Client,
       query: second.query,
       toolset: second.toolset,
@@ -3507,6 +3512,7 @@ describe("restarts", () => {
     // The time that nextPoll adds to the clock of the runner.
     let shift = 0;
     const r = createRunner({
+      bundleFs: memoryBundleFs(),
       lease,
       client,
       query: q.query,

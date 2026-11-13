@@ -467,6 +467,14 @@ describe("the bundle version of a run", () => {
     expect(res.status).toBe(400);
     expect((await client.runs.get(claimed.id)).bundleVersionId).toBe(v1);
   });
+
+  it("setBundle of the client records the bundle version of the running turn, and the run stays running", async () => {
+    const { call, client } = await setup();
+    const { v1, v2 } = await versionIds(call);
+    const claimed = await claimedRun(client);
+    expect(await client.runs.setBundle(claimed.id, { bundleVersionId: v1, runner: RUNNER })).toMatchObject({ status: "running", bundleVersionId: v1 });
+    expect((await client.runs.setBundle(claimed.id, { bundleVersionId: v2, runner: RUNNER })).bundleVersionId).toBe(v2);
+  });
 });
 
 describe("the bundle clients", () => {

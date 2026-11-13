@@ -22,6 +22,7 @@ import {
   message,
   wakeup,
   type Script,
+  memoryBundleFs,
 } from "./fakes.ts";
 
 // The stop of a run by the user, in the runner (WT-698): the run-stopped wakeup and the heartbeat that gets 409
@@ -62,6 +63,7 @@ function setup({
   const github = fakeGitHub();
   const lines: string[] = [];
   const runner = createRunner({
+    bundleFs: memoryBundleFs(),
     lease: TEST_LEASE,
     client,
     query: q.query,

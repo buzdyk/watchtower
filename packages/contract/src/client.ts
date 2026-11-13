@@ -413,6 +413,11 @@ export function createClient(options: ClientOptions) {
       // does not change.
       update: (runId: string, input: s.UpdateRun) =>
         call("PATCH", `/runs/${id(runId)}`, s.Run, input),
+      // The bundle version that the running turn of the runner loaded (ADR 0034), before its query starts. 409
+      // RUN_IS_NOT_RUNNING when the run is not running, and RUN_TURN_OF_OTHER_RUNNER when its turn is of another
+      // runner. 400 for a version that does not exist.
+      setBundle: (runId: string, input: { bundleVersionId: string; runner: string }, options?: RequestOptions) =>
+        call("PATCH", `/runs/${id(runId)}`, s.Run, input satisfies s.UpdateRun, options),
       // The runner stopped before the turn of the running run ended. The run is interrupted and gets a
       // runner-restarted wakeup, or is failed after INTERRUPT_LIMIT of them in a row. With resumeAt, the turn
       // ended at a Claude usage limit: the wakeup is usage-limit, due at resumeAt, and the run does not fail.
