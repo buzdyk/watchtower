@@ -16,7 +16,7 @@ import {
 } from "@watchtower/contract";
 import { type Api, first, type Reader, type Store } from "../db/index.ts";
 import { fields, issueBlockers, issues, issueSync, issueSyncStatus, questions, runs, sightings, suggestions, watches } from "../db/schema.ts";
-import { notFound, now, readBody, teamOf, validate } from "../http.ts";
+import { notFound, now, readBody, teamOf, teamOrAll, validate } from "../http.ts";
 import { blockersOf, byKey } from "./blockers.ts";
 import { active } from "./runs.ts";
 import { sight } from "./sightings.ts";
@@ -172,13 +172,13 @@ export function issueRoutes(db: Api) {
       });
       return c.json(written satisfies Issue[]);
     })
-    // Replaces the stored "blocks" relations whose blocked issue is of the team, so such a relation that is not in
-    // the input goes. A relation of the input to an issue of another team is written too, and no relation of
-    // another team goes: the runner of today sends the relations of all its teams with no team (WT-427). Only the
-    // difference with the stored rows is written: a set with no change writes no row, so GET /events sends no
-    // change of issue_blockers.
+    // Replaces the stored "blocks" relations, so a relation that is not in the input goes. With no team, it replaces
+    // all the stored relations: the runner of today sends the relations of all its teams with no team (WT-427).
+    // With a team, it replaces only the relations whose blocked issue is of the team. A relation of the input to an
+    // issue of another team is written too. Only the difference with the stored rows is written: a set with no
+    // change writes no row, so GET /events sends no change of issue_blockers.
     .put("/blockers", async (c) => {
-      const team = teamOf(c);
+      const team = teamOrAll(c);
       const input = await readBody(c, SetIssueBlockers);
       // A relation that comes twice is stored once, with its first value.
       const wanted = new Map<string, typeof issueBlockers.$inferInsert>();
@@ -194,7 +194,7 @@ export function issueRoutes(db: Api) {
         for (const row of await tx.select().from(issueBlockers)) {
           const key = relation(row.issue, row.blocker);
           const next = wanted.get(key);
-          if (!next && teamOfKey(row.issue) === team) gone.push(row);
+          if (!next && (team === undefined || teamOfKey(row.issue) === team)) gone.push(row);
           else if (next && (next.status !== row.status || (next.closedAt ?? null) !== row.closedAt)) changed.push(next);
           wanted.delete(key);
         }
@@ -243,16 +243,18 @@ export function issueRoutes(db: Api) {
       });
       return c.json(removed.sort() satisfies string[]);
     })
-    // The cursor of the issues of the team only.
+    // The cursor of the issues of the team. With no team, the cursor of all the issues: the runner of today syncs
+    // all its teams with no team (WT-427).
     .get("/cursor", async (c) => {
-      const team = teamOf(c);
-      const at = (await first(db.select({ at: max(issues.updatedAt) }).from(issues).where(eq(issues.team, team))))?.at ?? null;
+      const team = teamOrAll(c);
+      const ofTeam = team === undefined ? undefined : eq(issues.team, team);
+      const at = (await first(db.select({ at: max(issues.updatedAt) }).from(issues).where(ofTeam)))?.at ?? null;
       const keys = at
         ? (
             await db
               .select({ key: issues.key })
               .from(issues)
-              .where(and(eq(issues.team, team), eq(issues.updatedAt, at)))
+              .where(and(ofTeam, eq(issues.updatedAt, at)))
               .orderBy(asc(issues.key))
           ).map((r) => r.key)
         : [];

@@ -463,10 +463,11 @@ export function createClient({ baseUrl, token, fetch: doFetch = fetch, timeoutMs
       // has no row for the key.
       get: (key: string) => call("GET", `/issues/${id(key)}`, s.Issue),
       // Replaces the stored "blocks" relations to the issues of the team with these, and returns all the stored
-      // ones.
+      // ones. With no team, it replaces all the stored relations.
       setBlockers: (blockings: s.IssueBlocking[], { team }: TeamOption = {}) =>
         call("PUT", `/issues/blockers${query({ team })}`, z.array(s.IssueBlocking), blockings),
-      // Only the cursor of the sync of the team, so that the runner does not get every row on each sync.
+      // Only the cursor of the sync of the team, so that the runner does not get every row on each sync. With no
+      // team, the cursor of all the issues.
       cursor: ({ team }: TeamOption = {}) => call("GET", `/issues/cursor${query({ team })}`, s.IssueCursor),
       // Records a sync of the team that ended with no error. The API stamps the time.
       synced: ({ team }: TeamOption = {}) => call("POST", `/issues/sync${query({ team })}`, s.IssueSyncStatus),

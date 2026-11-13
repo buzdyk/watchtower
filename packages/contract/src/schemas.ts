@@ -1095,8 +1095,8 @@ export const Team = Object.assign(z.string().regex(/^[A-Z]+$/), { options: ["NS"
 // The teams that record_extraction takes, until it takes only the teams that have a runner report (ADR 0033).
 export const ExtractionTeam = z.enum(Team.options);
 
-// The team of a route that keeps one state for each team: the runner report and lease, the checkout, disk and
-// stacks reports, and the cursor, sync status, first sync and blockers of the issues. WT when the query has none.
+// The team of a route that keeps one state for each team. WT when the query has none. The blockers and the cursor
+// of the issues act on all teams when the query has none.
 export const TeamQuery = z.object({ team: Team.default("WT") });
 
 export const IssuePr = z.object({ url: z.string().url(), title: z.string() });
@@ -1184,12 +1184,12 @@ export const RemoveIssues = z.array(IssueKey);
 // The sync sends no title: the API reads it from the synced issues.
 export const IssueBlocking = z.object({ issue: IssueKey, blocker: IssueBlocker.omit({ title: true }) });
 
-// All the "blocks" relations to the issues of the team. They replace the stored relations whose blocked
-// issue is of the team, so a removed relation goes.
+// The "blocks" relations. With a team, they replace the stored relations whose blocked issue is of the team. With
+// no team, they replace all the stored relations. So a removed relation goes.
 export const SetIssueBlockers = z.array(IssueBlocking);
 
-// Where the sync of a team continues: the highest stored updatedAt of the issues of the team, and the keys of
-// those issues with that updatedAt. Null and no keys when no issue of the team is stored.
+// Where the sync continues: the highest stored updatedAt of the issues of the team, and the keys of those issues
+// with that updatedAt. With no team, of all the issues. Null and no keys when no such issue is stored.
 export const IssueCursor = z.object({ at: Timestamp.nullable(), keys: z.array(IssueKey) });
 
 // When the last issue sync ended with no error. Null before the first such sync. When every sync
